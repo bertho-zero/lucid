@@ -34,7 +34,7 @@ contract Ledger {
 
 (define-public (credit (who principal) (amount uint))
   (begin
-    (map-set balances who (+ (match (map-get? balances who) lucid-opt-0 lucid-opt-0 u0) amount))
+    (map-set balances who (+ (default-to u0 (map-get? balances who)) amount))
     (var-set total (+ (var-get total) amount))
     (ok (var-get total))))
 

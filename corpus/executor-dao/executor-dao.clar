@@ -20,7 +20,7 @@
     (ok true)))
 
 (define-read-only (is-extension (extension principal))
-  (match (map-get? extensions extension) lucid-opt-0 lucid-opt-0 false))
+  (default-to false (map-get? extensions extension)))
 
 (define-public (set-extension (extension principal) (enabled bool))
   (begin

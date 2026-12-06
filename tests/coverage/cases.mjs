@@ -50,7 +50,7 @@ native('string-to-int?','int?',['"-7"'],'(some -7)');
 native('string-to-uint?','uint?',['"7"'],'(some u7)');
 for (const [name,size] of [['hash160',20],['sha256',32],['sha512',64],['sha512/256',32],['keccak256',32]])
   native(name,'Buff<'+size+'>',['0x0102'],new RegExp('^0x[0-9a-f]{'+(size*2)+'}$'));
-native('default-to','uint',['u7','(some u3)'],'u3');
+native('default-to','uint',['u7','(some u3)'],'u3','some(3u) ?? 7u');
 native('is-none','bool',['(some u3)'],'false','some(3u).is_none()');
 native('is-some','bool',['(some u3)'],'true','some(3u).is_some()');
 native('is-err','bool',['(err u5)'],'true','err(5u).is_err()');
@@ -115,7 +115,7 @@ for (const [name,type,raw,lucid,expected] of [
 direct('contract-call?','Result<uint,uint>','(contract-call? .service read u7)','.service.read(7u)','(ok u7)');
 export const traitCall={name:'contract-call?',raw:'(contract-call? target read u3)',lucid:'target.read(3u)',type:'Result<uint,uint>', parameter:true,expected:'(ok u3)'};
 export const matchCases=[
-  {name:'match',type:'uint',raw:'(match (if false (some u3) none) n n u7)',lucid:'(if false { some(3u) } else { none }) ?? 7u',expected:'u7'},
+  {name:'match',type:'uint',raw:'(match (if false (some u3) none) n n (+ u6 u1))',lucid:'(if false { some(3u) } else { none }) ?? (6u + 1u)',expected:'u7'},
   {name:'match',type:'uint',raw:'(begin (match (some u3) n (var-set counter n) true) (var-get counter))',body:'if let some(n) = some(3u) { counter = n; } return counter;',expected:'u3'},
 ];
 // Functions whose arguments are all evaluated: a Lucid spelling where one exists, and the

@@ -9,12 +9,12 @@
     (asserts! (is-eq contract-caller OWNER) OWNER_ONLY)
     (asserts! (> amount u0) ZERO_AMOUNT)
     (try! (ft-mint? token amount to))
-    (let ((previous (match (map-get? mints to) lucid-opt-0 lucid-opt-0 u0)))
+    (let ((previous (default-to u0 (map-get? mints to))))
       (map-set mints to (+ previous u1))
       (ok true))))
 
 (define-read-only (count (who principal))
-  (match (map-get? mints who) lucid-opt-0 lucid-opt-0 u0))
+  (default-to u0 (map-get? mints who)))
 
 (define-read-only (balance (who principal))
   (ft-get-balance token who))

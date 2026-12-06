@@ -552,7 +552,7 @@ mod tests {
             "(define-public (set-last (new-value uint) (feed <price-feed>))",
             "(asserts! (> new-value u0) ERR_OWNER_ONLY)",
             "(var-set last-id new-value)",
-            "(let ((previous-seen (match (map-get? user-balances tx-sender) lucid-opt-0 lucid-opt-0 { last-seen: u0, total-amount: u0 })))",
+            "(let ((previous-seen (default-to { last-seen: u0, total-amount: u0 } (map-get? user-balances tx-sender))))",
             "(map-set user-balances tx-sender { last-seen: new-value, total-amount: (get total-amount previous-seen) })",
             "(match (nft-get-owner? art-work new-value) minted-id (begin (print minted-id) true) true)",
             "(try! (ft-mint? clarity-coin new-value tx-sender))",
@@ -674,7 +674,7 @@ mod tests {
             "(define-map Ledger_V2 uint { ownerId: uint })",
             "(define-non-fungible-token Megapont-Ape-Club uint)",
             "(define-constant ERR-AUTH (err u1))",
-            "(define-read-only (legacyName (someArg uint)) (let ((tmp-value (match (map-get? Ledger_V2 someArg) lucid-opt-0 lucid-opt-0 { ownerId: (var-get lastId) }))) (get ownerId tmp-value)))",
+            "(define-read-only (legacyName (someArg uint)) (let ((tmp-value (default-to { ownerId: (var-get lastId) } (map-get? Ledger_V2 someArg)))) (get ownerId tmp-value)))",
             "(define-read-only (caller) (legacyName u1))",
             "(define-public (mint (principal uint)) (begin (asserts! (> principal u0) ERR-AUTH) (try! (nft-mint? Megapont-Ape-Club principal tx-sender)) (ok true)))",
             "(with-nft current-contract \"Megapont-Ape-Club\" (list id))",
@@ -1305,7 +1305,7 @@ mod tests {
             "(var-set i (- (+ (var-get i) STEP) 2))",
             "(let ((fee u3))",
             "(map-set m u1 (* a fee))",
-            "(map-get? m u2) lucid-opt-0 lucid-opt-0 u4) u5) (len (list u6 a)))",
+            "(ok (+ (+ (default-to u4 (map-get? m u2)) u5) (len (list u6 a))))",
             "(+ 7 -8)",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
@@ -1765,7 +1765,7 @@ mod tests {
             "(var-set total (unwrap! (map-get? ledger sum) (ok u0)))",
             "(match (map-get? ledger (var-get total)) n (var-set total (unwrap! (map-get? ledger n) (err u2))) true)",
             "(match (map-get? ledger u1) lucid-opt-0 lucid-opt-0 (unwrap! (map-get? ledger u2) (err u3)))",
-            "(match (map-get? ledger u3) lucid-opt-1 lucid-opt-1 u4)",
+            "(default-to u4 (map-get? ledger u3))",
             "(define-read-only (g (k uint)) (+ (unwrap! (map-get? ledger k) u0) u1))",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
@@ -1782,7 +1782,7 @@ mod tests {
         assert!(code.contains(
             "(let ((lucid-x-0 a)) (asserts! (is-some lucid-x-0) (+ b u1)) (unwrap-panic lucid-x-0))"
         ));
-        assert!(code.contains("(unwrap! a (match b lucid-opt-1 lucid-opt-1 u2))"));
+        assert!(code.contains("(unwrap! a (default-to u2 b))"));
     }
     #[test]
     fn exit_value_is_evaluated_only_when_the_function_leaves() {
@@ -1810,10 +1810,10 @@ mod tests {
             "(unwrap! o E)",
             "(unwrap! o (err (var-get total)))",
             "(unwrap! o (err k))",
-            "(unwrap! o (err (get amount (match found lucid-opt-0 lucid-opt-0 { amount: u1, tags: (list k u2) }))))",
-            "(let ((lucid-x-1 o)) (asserts! (is-some lucid-x-1) (err (if c u1 u2))) (unwrap-panic lucid-x-1))",
+            "(unwrap! o (err (get amount (default-to { amount: u1, tags: (list k u2) } found))))",
+            "(let ((lucid-x-0 o)) (asserts! (is-some lucid-x-0) (err (if c u1 u2))) (unwrap-panic lucid-x-0))",
             "(unwrap! o (and (and (> k u2) (not c)) (not (is-eq tx-sender contract-caller))))",
-            "(let ((lucid-x-2 o)) (asserts! (is-some lucid-x-2) (is-eq (is-some (map-get? ledger k)) c)) (unwrap-panic lucid-x-2))",
+            "(let ((lucid-x-1 o)) (asserts! (is-some lucid-x-1) (is-eq (is-some (map-get? ledger k)) c)) (unwrap-panic lucid-x-1))",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
         }
@@ -1996,7 +1996,7 @@ mod tests {
              miner-spend-winner h), f: (get-tenure-info? miner-spend-total h), g: (get-tenure-info? block-reward h) }",
             "{ a: (get-burn-block-info? header-hash bh), b: (get-burn-block-info? pox-addrs bh), \
              c: (get payout (get-burn-block-info? pox-addrs bh)) }",
-            "(match (get-stacks-block-info? time (- stacks-block-height u1)) lucid-opt-0 lucid-opt-0 u0)",
+            "(default-to u0 (get-stacks-block-info? time (- stacks-block-height u1)))",
             // A literal height is a uint.
             "(get-stacks-block-info? time u10)",
         ] {
@@ -2058,7 +2058,7 @@ mod tests {
             "(from-consensus-buff? (list 3 (string-ascii 4)) b)",
             "(from-consensus-buff? (optional (response uint int)) b)",
             "(to-consensus-buff? o)",
-            "(match (get amount (from-consensus-buff? { user: principal, amount: uint } b)) lucid-opt-0 lucid-opt-0 u0)",
+            "(default-to u0 (get amount (from-consensus-buff? { user: principal, amount: uint } b)))",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
         }
@@ -2173,7 +2173,7 @@ mod tests {
             "(+ (get amount (unwrap-panic (map-get? m k))) u1)",
             "(* (unwrap-panic (unwrap-panic (unwrap-panic x))) u2)",
             "(not (unwrap-panic x))",
-            "(ok (+ (unwrap-panic (try! x)) (match (unwrap-panic x) lucid-opt-0 lucid-opt-0 u4)))",
+            "(ok (+ (unwrap-panic (try! x)) (default-to u4 (unwrap-panic x))))",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
         }
@@ -2206,7 +2206,7 @@ mod tests {
         );
         for expected in [
             "(+ (+ (+ (+ (+ (+ (len xs) (len s)) (len (get tags t))) (len (var-get items))) (len LIMITS)) (len \"abc\")) (len (list u1 u2)))",
-            "(match (index-of? xs u2) lucid-opt-1 lucid-opt-1 (match (index-of? xs u3) lucid-opt-0 lucid-opt-0 u0))",
+            "(match (index-of? xs u2) lucid-opt-0 lucid-opt-0 (default-to u0 (index-of? xs u3)))",
             "(+ (unwrap-panic (element-at? xs at)) (unwrap-panic (element-at? xs u0)))",
             "(len (append (concat xs (list n)) first))",
             "(and (is-some o) (not (is-none o)))",
@@ -2375,11 +2375,11 @@ mod tests {
              private fn double(n: uint): uint { return n * 2; }",
         );
         for expected in [
-            "(match (element-at? xs u0) lucid-opt-0 lucid-opt-0 u0)",
-            "(match (element-at? (var-get items) i) lucid-opt-1 lucid-opt-1 (unwrap-panic (element-at? LIMITS u1)))",
-            "(match (element-at? (get tags t) (+ i u1)) lucid-opt-2 lucid-opt-2 (unwrap-panic (element-at? (list i u2) u0)))",
+            "(default-to u0 (element-at? xs u0))",
+            "(match (element-at? (var-get items) i) lucid-opt-0 lucid-opt-0 (unwrap-panic (element-at? LIMITS u1)))",
+            "(match (element-at? (get tags t) (+ i u1)) lucid-opt-1 lucid-opt-1 (unwrap-panic (element-at? (list i u2) u0)))",
             "(and (is-some (element-at? s u0)) (is-none (element-at? b i)))",
-            "(match (map-get? m first) lucid-opt-4 lucid-opt-4 (match (element-at? (map double xs) u0) lucid-opt-3 lucid-opt-3 u0))",
+            "(match (map-get? m first) lucid-opt-2 lucid-opt-2 (default-to u0 (element-at? (map double xs) u0)))",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
         }
@@ -2434,7 +2434,7 @@ mod tests {
             "(define-fungible-token silver u1000)",
             "(define-fungible-token copper)",
             "(map-set balances who amount)",
-            "(map-set balances (key-of who) (+ (match (map-get? balances who) lucid-opt-0 lucid-opt-0 u0) amount))",
+            "(map-set balances (key-of who) (+ (default-to u0 (map-get? balances who)) amount))",
             "(map-set notes id none)",
             "(var-set total (+ (var-get total) amount))",
             "(var-set total (- (var-get total) u1))",
@@ -2626,9 +2626,9 @@ mod tests {
         );
         for expected in [
             "(var-set approvals (unwrap! (as-max-len? (append (var-get approvals) tx-sender) u20) (err u1)))",
-            "(let ((wide (unwrap-panic (as-max-len? xs u10))) (short (match (as-max-len? xs u2) lucid-opt-0 lucid-opt-0 (list))))",
-            "(len (match (as-max-len? s u3) lucid-opt-1 lucid-opt-1 \"\"))",
-            "(len (match (as-max-len? b u0) lucid-opt-2 lucid-opt-2 0x))",
+            "(let ((wide (unwrap-panic (as-max-len? xs u10))) (short (default-to (list) (as-max-len? xs u2))))",
+            "(len (default-to \"\" (as-max-len? s u3)))",
+            "(len (default-to 0x (as-max-len? b u0)))",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
         }
@@ -2680,7 +2680,7 @@ mod tests {
             "(merge a b)",
             "(list (get x merged) (len s))",
             "(append (concat xs xs) u1)",
-            "(match (slice? s u0 u2) lucid-opt-1 lucid-opt-1 (match (replace-at? s u0 \"z\") lucid-opt-0 lucid-opt-0 s))",
+            "(match (slice? s u0 u2) lucid-opt-0 lucid-opt-0 (default-to s (replace-at? s u0 \"z\")))",
             "(unwrap! (principal-of? key) false)",
             "(principal-destruct? p)",
             "(principal-construct? 0x1a (hash160 key))",
@@ -3106,11 +3106,72 @@ mod tests {
         assert!(nested(19)[deep.at..].starts_with("{ a: n + 1"));
     }
     #[test]
+    fn a_default_without_effect_lowers_to_default_to() {
+        let code = compact(
+            "const LIMIT = 9u;
+             state total: uint = 0;
+             map m: Map<uint, uint>;
+             map pairs: Map<uint, { a: uint, b: bool }>;
+             private fn fallback(): uint { total += 1; return 9; }
+             public fn f(o: uint?, p: uint?, k: uint, a: uint): Result<uint, uint> {
+                 let x = m[k] ?? 0;
+                 let y = o ?? LIMIT;
+                 let z = o ?? total;
+                 let w = o ?? a;
+                 let q = pairs[k] ?? { a: a, b: true };
+                 let r = o ?? p ?? 4u;
+                 let s = o ?? m[a] ?? k;
+                 let calls = o ?? fallback();
+                 let sums = o ?? a + 1;
+                 let forced = o ?? p!;
+                 let read = o ?? m[k]!;
+                 return ok(x + y + z + w + q.a + r + s + calls + sums + forced + read);
+             }",
+        );
+        for expected in [
+            // An inert default: a literal, a constant, a `state`, a parameter, a tuple of them,
+            // a chain of `??` (right-associative), a map read.
+            "(x (default-to u0 (map-get? m k)))",
+            "(y (default-to LIMIT o))",
+            "(z (default-to (var-get total) o))",
+            "(w (default-to a o))",
+            "(q (default-to { a: a, b: true } (map-get? pairs k)))",
+            "(r (default-to (default-to u4 p) o))",
+            "(s (default-to (default-to k (map-get? m a)) o))",
+            // `default-to` evaluates its default first, even for `some(…)`: a call, arithmetic
+            // (an overflow), `!` (an abort) stay in the `none` branch of a `match`.
+            "(calls (match o lucid-opt-0 lucid-opt-0 (fallback)))",
+            "(sums (match o lucid-opt-1 lucid-opt-1 (+ a u1)))",
+            "(forced (match o lucid-opt-2 lucid-opt-2 (unwrap-panic p)))",
+            "(read (match o lucid-opt-3 lucid-opt-3 (unwrap-panic (map-get? m k))))",
+        ] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+        // On a value that is always `none`, `(default-to u0 (absent))` is valid Clarity, where
+        // the `match` was not: the type checker refuses `??` there all the same, a rule of Lucid
+        // since v0.13 (`tests/typing/invalid/default-always-none.luc` keeps a `match`).
+        let src = crate::ast::example(
+            "private fn absent(): uint? { return none; }
+             readonly fn f(): uint { return absent() ?? 0u; }",
+        );
+        let error = lower::compile(&src, 7).err().unwrap();
+        assert_eq!(
+            error.message,
+            "`??` on a value that is always none: the type of its content is undetermined"
+        );
+        assert!(src[error.at..].starts_with("absent() ?? 0u"));
+        let module = parser::Parser::parse(&src).unwrap();
+        let typed = typer::check(&module, None);
+        let built = lower::lower(&src, 7, &module, None, &typed).unwrap();
+        assert!(built
+            .program
+            .text
+            .contains("(define-read-only (f)\n  (default-to u0 (absent)))"));
+    }
+    #[test]
     fn postfix_precedes_lazy_right_associative_default() {
         let code=compile("private fn f(x: Result<uint?, uint>, y: uint?): Result<uint,uint> { return ok(x? ?? y ?? 4u); }").unwrap();
-        assert!(code.contains(
-            "(match (try! x) lucid-opt-1 lucid-opt-1 (match y lucid-opt-0 lucid-opt-0 u4))"
-        ));
+        assert!(code.contains("(default-to (default-to u4 y) (try! x))"));
     }
     #[test]
     fn nested_types_and_exact_abi_names() {
@@ -3135,13 +3196,13 @@ mod tests {
     #[test]
     fn fresh_names_avoid_lucid_and_native_bindings() {
         let code=compile("clarity { (define-constant lucid-opt-0 u9) } readonly fn f(x: uint?): uint { return x ?? lucid_opt_0; }").unwrap();
-        assert!(code.contains("(match x lucid-opt-1 lucid-opt-1 lucid-opt-0)"));
+        assert!(code.contains("(default-to lucid-opt-0 x)"));
         // A Lucid spelling that converts to a generated name is avoided too.
         let code = compile(
             "readonly fn f(x: uint?, lucid_opt_0: uint): uint { return x ?? lucid_opt_0; }",
         )
         .unwrap();
-        assert!(code.contains("(match x lucid-opt-1 lucid-opt-1 lucid-opt-0)"));
+        assert!(code.contains("(default-to lucid-opt-0 x)"));
     }
     #[test]
     fn escaped_names_and_context_are_distinct() {

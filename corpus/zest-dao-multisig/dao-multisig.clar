@@ -61,7 +61,7 @@
   (var-get nonce))
 
 (define-read-only (is-signer (addr principal))
-  (match (map-get? signers addr) lucid-opt-0 lucid-opt-0 false))
+  (default-to false (map-get? signers addr)))
 
 (define-read-only (get-proposal (id uint))
   (map-get? proposals id))

@@ -46,7 +46,7 @@ function checkShape({ vault, client }) {
     '(define-public (deposit-for (account-owner principal) (deposit-amount uint))',
     '(match (some next-id) to-print (print to-print) u0)',
     '(define-read-only (is-self (who principal)) (is-eq who .naming-vault))',
-    '(define-read-only (getDepositCount (principal principal)) (match (get last-deposit-id (map-get? account-records principal))',
+    '(define-read-only (getDepositCount (principal principal)) (default-to u0 (get last-deposit-id (map-get? account-records principal)))',
   ]) assert.ok(vault.includes(expected), 'expected Clarity: ' + expected);
   for (const expected of [
     '(use-trait PriceSource .naming-vault.price-source)',

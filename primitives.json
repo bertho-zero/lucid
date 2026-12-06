@@ -626,7 +626,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1323",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::default_to(…)",
+      "lucid_name": "opt ?? fallback (a fallback without effect)",
       "lowering": "apply-exact"
     },
     {
@@ -1518,7 +1518,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1332",
       "dispatch": "Special",
       "args": "special",
-      "lucid_name": "match value { … } | opt ?? fallback | if let some(v) = opt { … }",
+      "lucid_name": "match value { … } | opt ?? fallback (any other fallback) | if let some(v) = opt { … }",
       "lowering": "apply-exact",
       "surface_rule": "match | coalesce | if-let-some"
     },

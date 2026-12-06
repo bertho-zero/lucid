@@ -49,7 +49,7 @@ function checkShape(code) {
   const compact = code.split(/\s+/).join(' ');
   for (const expected of [
     // m[k] = v: map-set, the key then the value.
-    '(map-set balances who (+ (match (map-get? balances who) lucid-opt-0 lucid-opt-0 u0) amount))',
+    '(map-set balances who (+ (default-to u0 (map-get? balances who)) amount))',
     '(map-set notes id value)',
     '(map-set balances (key-of who) (value-of amount))',
     // x op= e : (var-set x (op (var-get x) e)), % → mod.

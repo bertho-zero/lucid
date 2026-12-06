@@ -39,14 +39,14 @@ contract Vault {
       (ok (- balance amount)))))
 
 (define-read-only (balance-of (who principal))
-  (match (map-get? balances who) lucid-opt-0 lucid-opt-0 u0))
+  (default-to u0 (map-get? balances who)))
 ```
 
 | Lucid form | Generated Clarity | Effect |
 |---|---|---|
 | `require(c, e);` | `(asserts! c e)` | If `c` is false, the function returns `e`. `e` is evaluated only in that case. |
 | `x ?? return e` | `(unwrap! x e)` if `e` is inert, otherwise `(let ((lucid-x-0 x)) (asserts! (is-some lucid-x-0) e) (unwrap-panic lucid-x-0))`, `is-ok` for a `Result` | If `x` is `none` or an `err(…)`, the function returns `e`. `e` is evaluated only in that case. Otherwise the expression is the content of `some(…)` or `ok(…)`. |
-| `x ?? d` | `(match x v v d)` | Fallback value: `d` is evaluated only for `none`, and the function continues. |
+| `x ?? d` | `(default-to d x)` if `d` is inert, otherwise `(match x v v d)` | Fallback value, and the function continues. `default-to` evaluates `d` even for `some`, so it takes only a `d` without effect (since v0.13, the rule of `?? return` below); any other `d` is evaluated only for `none`. |
 | `x?` | `(try! x)` | Propagates the error of `x` (or `none`) without replacing it. |
 | `if c { return e; }` | `(asserts! (not c) e)` | Guard: same exit as `require(!c, e)`. |
 

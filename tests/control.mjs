@@ -45,14 +45,14 @@ function checkShape(code) {
     '(let ((balance (unwrap! (map-get? ledger k) ERR_UNKNOWN))) (asserts! (> balance u0) ERR_EMPTY) (var-set log balance) (ok balance))',
     '(let ((v (unwrap! (map-get? ledger k) (ok u0))))',
     '(ok (+ (unwrap! r (err u9)) u1))',
-    '(ok (add (unwrap! (map-get? ledger a) ERR_UNKNOWN) (match (map-get? ledger b) lucid-opt-0 lucid-opt-0 u1000)))',
+    '(ok (add (unwrap! (map-get? ledger a) ERR_UNKNOWN) (default-to u1000 (map-get? ledger b))))',
     '(match (map-get? ledger k) next (begin (var-set count u500) (var-set log (unwrap! (map-get? ledger next) ERR_UNKNOWN)) true) true)',
     '(define-private (lookup (k uint)) (let ((v (unwrap! (map-get? ledger k) u0))) (+ v u1)))',
     // An exit value that is not inert: asserts! evaluates it for none or err only.
-    '(define-public (take (o (optional uint))) (let ((v (let ((lucid-x-1 o)) (asserts! (is-some lucid-x-1) (refuse u7)) (unwrap-panic lucid-x-1)))) (ok v)))',
-    '(ok (+ (let ((lucid-x-3 r)) (asserts! (is-ok lucid-x-3) (refuse u9)) (unwrap-panic lucid-x-3)) u1))',
-    '(define-read-only (bump (o (optional uint)) (b uint)) (let ((lucid-x-6 o)) (asserts! (is-some lucid-x-6) (+ b u1)) (unwrap-panic lucid-x-6)))',
-    '(asserts! (is-some lucid-x-7) (err (try! s)))',
+    '(define-public (take (o (optional uint))) (let ((v (let ((lucid-x-0 o)) (asserts! (is-some lucid-x-0) (refuse u7)) (unwrap-panic lucid-x-0)))) (ok v)))',
+    '(ok (+ (let ((lucid-x-2 r)) (asserts! (is-ok lucid-x-2) (refuse u9)) (unwrap-panic lucid-x-2)) u1))',
+    '(define-read-only (bump (o (optional uint)) (b uint)) (let ((lucid-x-5 o)) (asserts! (is-some lucid-x-5) (+ b u1)) (unwrap-panic lucid-x-5)))',
+    '(asserts! (is-some lucid-x-6) (err (try! s)))',
   ]) assert.ok(compact.includes(expected), 'expected Clarity: ' + expected);
   // unwrap! evaluates both its arguments: it only receives an inert exit value.
   assert.ok(!/\(unwrap! [^()]+ \((refuse|accept|fallback|\+|err \(try!)/.test(compact), 'unwrap! with an exit value that has effects');

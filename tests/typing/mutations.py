@@ -81,7 +81,10 @@ MUT = [
  (PLAIN, lambda m: '170141183460469231731687303715884105728'),
  (PLAIN, lambda m: f'({m.group(1)} + 1)'), (PLAIN, lambda m: f'({m.group(1)} - 1u)'),
  (PLAIN, lambda m: f'(if true {{ {m.group(1)} }} else {{ 0 }})'),
- (PLAIN, lambda m: f'(none ?? {m.group(1)})'), (PLAIN, lambda m: f'some({m.group(1)})'),
+ # `??` on a value that is always none, with a default that has an effect (arithmetic): the
+ # `match` remains, which Clarinet refuses too. An inert default gives `default-to` since v0.13,
+ # which Clarity accepts: the type checker refuses it all the same, a rule of Lucid.
+ (PLAIN, lambda m: f'(none ?? ({m.group(1)} + 0))'), (PLAIN, lambda m: f'some({m.group(1)})'),
  (PLAIN, lambda m: 'true'), (PLAIN, lambda m: 'none'), (PLAIN, lambda m: '"a"'),
  (r'\berr\((\d+)\)', lambda m: f'err(-{m.group(1)})'), (r'\berr\((\d+)\)', lambda m: m.group(1)),
  # What fixes or frees the type of a literal: annotations, declared types.

@@ -1,9 +1,14 @@
 // Invalid program: the type checker answers before Clarinet, on the faulty expression.
-// expected 7:16: error: `??` on a value that is always none: the type of its content is undetermined
+// expected 12:16: error: `??` on a value that is always none: the type of its content is undetermined
+// The default is a call, which `??` evaluates in the `none` branch of a `match`: Clarinet refuses
+// that `match` too. With a default without effect, `absent() ?? 0u` gives `(default-to u0 (absent))`
+// since v0.13, which Clarity accepts: the type checker refuses it all the same, a rule of Lucid
+// (src/main.rs, `a_default_without_effect_lowers_to_default_to`).
 
 contract Invalid {
     private fn absent(): uint? { return none; }
+    private fn fallback(): uint { return 0u; }
     readonly fn f(): uint {
-        return absent() ?? 0u;
+        return absent() ?? fallback();
     }
 }

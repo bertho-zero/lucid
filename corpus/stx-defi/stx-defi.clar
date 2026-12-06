@@ -15,10 +15,10 @@
 (define-constant ERR_OVERBORROW (err u300))
 
 (define-private (deposit-of (who principal))
-  (match (get amount (map-get? deposits { owner: who })) lucid-opt-0 lucid-opt-0 u0))
+  (default-to u0 (get amount (map-get? deposits { owner: who }))))
 
 (define-private (loan-of (who principal))
-  (match (map-get? loans who) lucid-opt-1 lucid-opt-1 { amount: u0, last-interaction-block: u0 }))
+  (default-to { amount: u0, last-interaction-block: u0 } (map-get? loans who)))
 
 (define-private (pay-out (amount uint) (recipient principal))
   (as-contract? ((with-stx amount)) (try! (stx-transfer? amount current-contract recipient))))

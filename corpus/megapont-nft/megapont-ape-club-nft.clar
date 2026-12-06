@@ -49,7 +49,7 @@
 (define-map mint-address bool principal)
 
 (define-read-only (get-balance (account principal))
-  (match (map-get? token-count account) lucid-opt-0 lucid-opt-0 u0))
+  (default-to u0 (map-get? token-count account)))
 
 (define-private (trnsfr (id uint) (sender principal) (recipient principal))
   (match (nft-transfer? Megapont-Ape-Club id sender recipient) success (let ((sender-balance (get-balance sender))

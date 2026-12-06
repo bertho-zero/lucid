@@ -3053,8 +3053,16 @@ impl<'a> Lower<'a> {
                 let b = self.reading(what, |l| l.expr(y, locals))?;
                 match op.as_str() {
                     "??" => {
-                        let v = self.fresh("opt");
-                        app(at, "match", vec![a, atom(at, &v), atom(at, v), b])
+                        // `default-to` is a function: it evaluates the default before the
+                        // value, and even for `some(…)`. Only a default whose evaluation cannot
+                        // be observed takes it (v0.13), as hand-written Clarity does; any other
+                        // is evaluated in the `none` branch of a `match`, for `none` only.
+                        if self.inert(y, locals) {
+                            app(at, "default-to", vec![b, a])
+                        } else {
+                            let v = self.fresh("opt");
+                            app(at, "match", vec![a, atom(at, &v), atom(at, v), b])
+                        }
                     }
                     "!=" => app(at, "not", vec![app(at, "is-eq", vec![a, b])]),
                     _ => app(
