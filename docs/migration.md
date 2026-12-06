@@ -4,7 +4,7 @@ How to move a project to a newer version of Lucid. Since v0.11, an abandoned for
 
 ## From v0.12 to v0.13
 
-Step 13a changes no form of the language. It changes the published Clarity, never what it does: each change gives the same results, events, balances and interface, measured in simnet on the corpus, the examples and every program of the test suites. **A contract deployed from 0.12 no longer recompiles byte for byte with 0.13**: to compare a deployed contract with its source, compile it with the version that produced it. Step 13b pins the compiler version in `lucid.json`, so that `lucidc build --check` and `lucidc verify` recompile with that version.
+Step 13a changes no form of the language. It changes the published Clarity, never what it does: each change gives the same results, events, balances and interface, measured in simnet on the corpus, the examples and every program of the test suites. **A contract deployed from 0.12 no longer recompiles byte for byte with 0.13**: to compare a deployed contract with its source, compile it with the version that produced it. Since step 13b, a project pins the exact version of the compiler that builds it, `"lucidc": "0.13.0"` in `lucid.json`, which any other version refuses, and `lucidc build --check` checks that its published Clarity (`"out_dir"`) is the Clarity compiled now ([Checking the published Clarity](project.md#checking-the-published-clarity-lucidc-build---check)).
 
 | v0.12 | v0.13 | Section |
 |---|---|---|
@@ -22,6 +22,8 @@ Step 13b changes no produced Clarity. Two changes can matter to a project or a s
 |---|---|---|
 | A relayed lint of Clarinet inside a function reported at the name of the function, with Clarinet's message and its place in the generated contract: `` warning[clarinet:noop]: adding zero has no effect (generated contract `lint`, line 4, column 3: `(+ x u0)`) `` | At the Lucid expression, in Lucid terms: `` warning[clarinet:noop]: `x + 0`: adding zero has no effect; write `x` ``; the lints on a declaration keep their place, with Lucid names (`` map `entries` is never used `` for a map published as `ledger`). The names `clarinet:<lint>` do not change | [Lints of Clarinet](warnings.md#lints-of-clarinet) |
 | `@allow(clarinet:noop)` before a statement: refused | Accepted for a lint placed at an expression, which it silences in that statement; still refused for a lint on a declaration and before an import | [Lints of Clarinet](warnings.md#lints-of-clarinet) |
+
+Step 13b also adds two optional fields to `lucid.json`, which change nothing for a manifest without them: `"out_dir"`, the folder where `lucidc build` writes the Clarity to publish and that `lucidc build --check` compares, and `"lucidc"`, the exact version of the compiler. To keep a published contract reproducible, pin the version that compiled it: a project built with 0.12 is rebuilt byte for byte by 0.12.0 only. Between two releases, `lucidc --version` prints a pre-release, `0.13.0-dev`, which a project pinned to a release refuses.
 
 ## From v0.11 to v0.12
 

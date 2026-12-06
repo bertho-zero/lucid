@@ -25,6 +25,7 @@ The manifest of the examples:
 ```json
 {
   "epoch": "4.1",
+  "out_dir": "examples/clarity",
   "contracts": [
     { "name": "marketplace", "source": "examples/Marketplace.luc" },
     { "name": "asset-reader", "source": "examples/AssetReader.luc" },
@@ -47,6 +48,8 @@ The manifest of the examples:
 | `epoch` | The string `"4.1"`, the only accepted value and the default. `"4.0"` is refused since v0.8. The command-line option `--epoch` takes precedence for the current compilation. |
 | `deny_warnings` | Optional boolean, `false` by default. When `true`, a warning fails the build, like the `--deny-warnings` option (see [Warnings](warnings.md)). Until v0.10 the key was written `denyWarnings`; since 0.11 that key is refused: `` lucidc: error: <path>/lucid.json: `denyWarnings` is written `deny_warnings` since 0.11 ``. |
 | `allow` | Optional list of warning names (`["unused-private"]`), empty by default. Each one is silenced in every contract of the project, as by an `@allow(name)` before each `contract`, and `deny_warnings` does not block on it. A relayed lint of Clarinet is named `clarinet:<lint>` (`"clarinet:unused_const"`, v0.12, see [Lints of Clarinet](warnings.md#lints-of-clarinet)). An unknown name is a manifest error that gives the close name and the list of warnings; `non-camel-case`, removed in 0.11, gives the reason, as does a lint of Clarinet that Lucid does not relay. |
+| `out_dir` | Optional folder, relative to the manifest (v0.13): `lucidc build` also writes each contract there as `<name>.clar`, the Clarity to publish, and `lucidc build --check` compares it ([Build outputs](#build-outputs)). |
+| `lucidc` | Optional exact version of the compiler that builds the project, `"0.13.0"` (v0.13): any other version refuses the manifest, so that the published Clarity can be rebuilt byte for byte ([The compiler pinned](#checking-the-published-clarity-lucidc-build---check)). |
 
 Keys are written in snake_case, like those of the generated `Clarinet.toml` and of the adjacent `.json` of a dependency; an unknown key is an error. Relative paths are resolved from the manifest's folder. Each contract and each dependency is declared once. Clarinet checks the references between contracts on the complete project; the supplied manifest declares Marketplace before Clarity Coin and Collectible. Lucid diagnostics give the file, the line and the column, including when an error in a dependency prevents the analysis of another contract.
 
@@ -55,6 +58,23 @@ Keys are written in snake_case, like those of the generated `Clarinet.toml` and 
 Each successful compilation creates a folder `build/<epoch>/gen-…/` next to the manifest. It contains the Clarity files, the Clarinet manifest, the simnet settings and the local sources of the traits used. The temporary annotation checks stay in the compiler's validation directory. Since v0.12, the Clarinet manifest has a `[linter]` section: `clarinet check` on it lints the contracts written in Lucid, without the lints that Lucid does not relay ([Lints of Clarinet](warnings.md#lints-of-clarinet)).
 
 The text file `build/<epoch>/CURRENT` holds the name of the active folder. The compiler replaces it atomically once the generation is complete. A refused compilation keeps the active version. Two simultaneous compilations each get their own folder, and each returns the path of its own result. Older generations are kept.
+
+**The files to publish** (v0.13). The folder `build/` changes name at each build and is not meant to be committed. With `"out_dir"` in the manifest, `lucidc build` also writes each contract of `contracts` there, as `<name>.clar`, once the generation is published: the Clarity to commit and to deploy (`"out_dir": "contracts"` writes into the `contracts/` folder of a Clarinet project). A file whose bytes are already those is not rewritten; the dependencies are not written there, and a file of `out_dir` that the manifest does not name is left as it is. A published file that would replace an input of the build is refused. The repository publishes the six examples in [examples/clarity](../examples/clarity).
+
+## Checking the published Clarity: `lucidc build --check`
+
+`lucidc build --check` (v0.13) compiles and validates the project as `lucidc build` does, the warnings and `deny_warnings` included, then compares each file of `out_dir` with the Clarity compiled now. It writes nothing: no generation, no `CURRENT`, no file of `out_dir`, nothing on standard output. A published file that differs is an error at its first difference, underlined to the end of that line; a missing file, an error without a position; then the count, and the exit status is 1:
+
+```text
+<path>/examples/clarity/token.clar:5:38: error: differs from the Clarity compiled from <path>/examples/Token.luc
+ 5 | (define-constant ZERO_AMOUNT (err u102))
+   |                                      ^^^
+lucidc: error: 1 published file is not the Clarity compiled now: `lucidc build` rewrites it; the manifest pins no compiler: pin this one, `"lucidc": "0.13.0-dev"`, so that the published Clarity can always be rebuilt byte for byte
+```
+
+`lucidc build` names the files by their absolute path, `<path>` being the folder of the manifest. Without `out_dir`, `--check` has nothing to compare and is refused. It is the step of a continuous integration that keeps the committed Clarity equal to its sources; the one of Lucid runs it on the examples ([Annotations in GitHub Actions](#annotations-in-github-actions)). For a single contract, `lucidc FILE.luc -o OUTPUT.clar --check` compares in the same way with `OUTPUT.clar`, without writing it.
+
+**The compiler pinned.** Another version of `lucidc` may write other Clarity for the same sources (0.13 rewrites the Clarity of 0.12, and the patch release 0.10.1 changed it too), and only the compiler decides it: Clarinet validates and lints, it writes nothing. To rebuild the published Clarity byte for byte, a project names the exact version that builds it, `"lucidc": "0.13.0"`: any other version refuses the manifest before reading a source, `` lucidc: error: <path>/lucid.json: this project pins lucidc 0.13.0, and this is lucidc 0.14.0: another version may produce other Clarity. Build it with lucidc 0.13.0, or change the pin and review the differences with `lucidc build --check` ``. The value is a version, `MAJOR.MINOR.PATCH` with an optional pre-release; a range (`^0.13`, `~0.13.0`) is refused. A build between two releases is a pre-release, `0.13.0-dev` for the development of 0.13, which no project pinned to a release accepts. `lucidc build` does not ask for a pin; `--check` suggests one when it finds a difference in a project without it.
 
 ## Compiling a single contract
 
@@ -72,7 +92,7 @@ nft_dep="$nft=examples/standards/nft-trait.clar"
 ./target/release/lucidc examples/AssetReader.luc --contract-name asset-reader --dep "$ft_dep" --dep "$nft_dep" -o asset-reader.clar
 ```
 
-The target is Clarity 7 at epoch 4.1, the only one (`--epoch 4.0` is refused since v0.8). To use a Clarinet binary from another location, set `CLARINET` or pass `--clarinet PATH`. Without `-o` (`--output`), the compiler writes the checked Clarity to standard output. Without `--contract-name`, the deployment name is the name of the `contract` block converted to kebab-case: `contract ClarityCoin` deploys as `clarity-coin` (see [Naming](naming.md)). `--dep` can be repeated. `lucidc --help` and `lucidc build --help` list the options; `lucidc --version` prints the version.
+The target is Clarity 7 at epoch 4.1, the only one (`--epoch 4.0` is refused since v0.8). To use a Clarinet binary from another location, set `CLARINET` or pass `--clarinet PATH`. Without `-o` (`--output`), the compiler writes the checked Clarity to standard output; with `-o OUTPUT.clar --check`, it writes nothing and compares the Clarity with `OUTPUT.clar` ([Checking the published Clarity](#checking-the-published-clarity-lucidc-build---check)). Without `--contract-name`, the deployment name is the name of the `contract` block converted to kebab-case: `contract ClarityCoin` deploys as `clarity-coin` (see [Naming](naming.md)). `--dep` can be repeated. `lucidc --help` and `lucidc build --help` list the options; `lucidc --version` prints the version.
 
 ## Dependencies
 
@@ -182,14 +202,14 @@ Under `--deny-warnings`, the warnings keep their severity, followed by the refus
 
 ### Annotations in GitHub Actions
 
-The first line of a diagnostic, `file:line:column: error: message` or `warning[name]:`, keeps this form, so that a problem matcher can read it: [.github/lucidc-problem-matcher.json](../.github/lucidc-problem-matcher.json) turns each diagnostic of a step into an annotation of the run, at its file and line, with the name of a warning as its code. The continuous integration of Lucid registers it around the build of the examples only, since the test suites print refused programs on purpose:
+The first line of a diagnostic, `file:line:column: error: message` or `warning[name]:`, keeps this form, so that a problem matcher can read it: [.github/lucidc-problem-matcher.json](../.github/lucidc-problem-matcher.json) turns each diagnostic of a step into an annotation of the run, at its file and line, with the name of a warning as its code. The continuous integration of Lucid registers it around `lucidc build --check` of the examples only, since the test suites print refused programs on purpose:
 
 ```yaml
 - name: Examples, diagnostics as annotations
   run: |
     echo "::add-matcher::.github/lucidc-problem-matcher.json"
     code=0
-    target/release/lucidc build --deny-warnings > /dev/null || code=$?
+    target/release/lucidc build --check --deny-warnings || code=$?
     echo "::remove-matcher owner=lucidc::"
     echo "::remove-matcher owner=lucidc-global::"
     exit "$code"

@@ -48,6 +48,8 @@ Options:
   --clarinet PATH           the Clarinet 4.2.0 binary; without it, the CLARINET variable,
                             then clarinet in the PATH
   --deny-warnings           turn warnings into errors
+  --check                   write nothing, and fail if the file of -o differs from the
+                            Clarity compiled now, or is missing
   --message-format FORMAT   human (the default), or json: each diagnostic as one JSON
                             object per line, on standard error
   -h, --help                print this help
@@ -108,6 +110,43 @@ fn failure(path: &Path, src: &str, e: &ast::Error) -> Failure {
         None => return diagnostic(path, src, e.at, &e.message),
     }
     .into()
+}
+// A published file compared with the Clarity compiled from `source` (`--check`): `None` when its
+// bytes are those; otherwise an error at its first difference, underlined to the end of that
+// line, or without a position when the file is missing.
+fn published(path: &Path, compiled: &str, source: &Path) -> Option<Diagnostic> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) if bytes == compiled.as_bytes() => return None,
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Some(Diagnostic::error(format!(
+                "{}: missing; it is the Clarity compiled from {}",
+                path.display(),
+                source.display()
+            )))
+        }
+        Err(e) => return Some(Diagnostic::error(format!("{}: {e}", path.display()))),
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let mut at = text
+        .bytes()
+        .zip(compiled.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    Some(Diagnostic::at(
+        path,
+        &text,
+        (at, end),
+        Severity::Error,
+        format!(
+            "differs from the Clarity compiled from {}",
+            source.display()
+        ),
+    ))
 }
 // A parsed source. Every contract of a build is parsed before any is lowered: a call to
 // another contract is resolved against the real names that contract exposes.
@@ -385,6 +424,7 @@ fn run() -> std::result::Result<(), Failure> {
     let mut deps = vec![];
     let mut clarinet = clarinet_tool();
     let mut deny = false;
+    let mut check = false;
     while let Some(arg) = args.next() {
         let mut value = || {
             args.next()
@@ -404,6 +444,7 @@ fn run() -> std::result::Result<(), Failure> {
             "--epoch" => epoch = value()?,
             "--clarinet" => clarinet = value()?.into(),
             "--deny-warnings" => deny = true,
+            "--check" => check = true,
             // Read before the other arguments (`message_format`).
             "--message-format" => {
                 value()?;
@@ -422,6 +463,11 @@ fn run() -> std::result::Result<(), Failure> {
         }
     }
     let input = input.ok_or_else(|| format!("no input file\n\n{HELP}"))?;
+    if check && output.is_none() {
+        return Err(
+            "`--check` compares the Clarity with the file of `-o OUTPUT.clar`: give it".into(),
+        );
+    }
     let mut modules = modules::Modules::default();
     let version = clarity_version(&epoch)?;
     let mut parsed = vec![Parsed::load(input.clone(), name, &mut modules)?];
@@ -455,6 +501,13 @@ fn run() -> std::result::Result<(), Failure> {
     report_warnings(std::slice::from_ref(&contract), &modules.warnings, deny)?;
     let deps: Vec<(String, PathBuf)> = deps.into_iter().chain(lucid).collect();
     let built = contract.built;
+    if check {
+        let path = output.expect("checked above");
+        return match published(&path, &built.program.text, &input) {
+            None => Ok(()),
+            Some(difference) => Err(difference.into()),
+        };
+    }
     if let Some(path) = output {
         let actual = fs::canonicalize(&path).ok();
         if let Some(target) = actual {

@@ -1,5 +1,6 @@
 {
   "epoch": "4.1",
+  "out_dir": "examples/clarity",
   "contracts": [
     { "name": "marketplace", "source": "examples/Marketplace.luc" },
     { "name": "asset-reader", "source": "examples/AssetReader.luc" },
