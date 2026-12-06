@@ -25,7 +25,7 @@
 
 (define-private (calculate-accrued-interest (principal uint) (start-block uint))
   (let ((elapsed-blocks (- burn-block-height start-block))
-        (interest (/ (* (* principal (var-get loan-interest-rate)) elapsed-blocks) u10000)))
+        (interest (/ (* principal (var-get loan-interest-rate) elapsed-blocks) u10000)))
     (asserts! (not (is-eq start-block u0)) (ok u0))
     (ok interest)))
 

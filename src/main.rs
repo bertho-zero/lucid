@@ -766,7 +766,8 @@ mod tests {
         ));
         assert!(
             code.contains(
-                "(get-total)) token-id) (get owner-id e)) (var-get native-count)) (getRaw))"
+                "(+ (+ (+ (var-get last-id) (var-get total) (var-get timelock) TIMELOCK) (get-total) token-id \
+                 (get owner-id e) (var-get native-count)) (getRaw))"
             ),
             "{code}"
         );
@@ -1812,7 +1813,7 @@ mod tests {
             "(unwrap! o (err k))",
             "(unwrap! o (err (get amount (default-to { amount: u1, tags: (list k u2) } found))))",
             "(let ((lucid-x-0 o)) (asserts! (is-some lucid-x-0) (err (if c u1 u2))) (unwrap-panic lucid-x-0))",
-            "(unwrap! o (and (and (> k u2) (not c)) (not (is-eq tx-sender contract-caller))))",
+            "(unwrap! o (and (> k u2) (not c) (not (is-eq tx-sender contract-caller))))",
             "(let ((lucid-x-1 o)) (asserts! (is-some lucid-x-1) (is-eq (is-some (map-get? ledger k)) c)) (unwrap-panic lucid-x-1))",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
@@ -1901,7 +1902,7 @@ mod tests {
             "(stx-burn? amount contract-caller)",
             "{ a: (stx-get-balance who), b: stx-liquid-supply, c: stacks-block-height, d: stacks-block-time, \
              e: burn-block-height, f: (+ tenure-height chain-id), g: is-in-mainnet, h: is-in-regtest, i: tx-sponsor? }",
-            "(+ (+ (get locked (stx-account who)) (stx-get-balance who)) burn-block-height)",
+            "(+ (get locked (stx-account who)) (stx-get-balance who) burn-block-height)",
             "(ok (contract-of reader))",
             "(let ((same reader)) (ok (is-eq (contract-of same) current-contract)))",
         ] {
@@ -2142,8 +2143,8 @@ mod tests {
         );
         assert!(code.contains("(define-data-var block uint u7)"), "{code}");
         assert!(code.contains(
-            "(let ((stx-entry { chain: chain })) (+ (+ (+ (+ (+ (+ (var-get block) (get chain stx-entry)) (get block entry)) \
-             (get stx entry)) (get tx entry)) (get contract entry)) stacks-block-height))"
+            "(let ((stx-entry { chain: chain })) (+ (var-get block) (get chain stx-entry) (get block entry) (get stx entry) \
+             (get tx entry) (get contract entry) stacks-block-height))"
         ), "{code}");
         // Another case is no ordinary name: a capital is refused with a spelling.
         assert!(compile("readonly fn f(Block: uint): uint { return Block; }")
@@ -2559,7 +2560,7 @@ mod tests {
             "(begin (map record xs) (let ((pairs (map pair xs bytes flags)) (big (len (filter is-big (map double xs)))) \
              (native (+ (fold + xs u0) (fold sum (map double (list u1 u2)) u0))) \
              (all (and (fold and flags true) (> (len (map to-int xs)) u0))))",
-            "(ok (+ (+ (fold sum xs big) (len pairs)) native))",
+            "(ok (+ (fold sum xs big) (len pairs) native))",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
         }
@@ -2684,7 +2685,7 @@ mod tests {
             "(unwrap! (principal-of? key) false)",
             "(principal-destruct? p)",
             "(principal-construct? 0x1a (hash160 key))",
-            "(is-standard p) (secp256k1-verify h sig key)) (secp256r1-verify h sig64 key))",
+            "(is-standard p) (secp256k1-verify h sig key) (secp256r1-verify h sig64 key)",
             "(is-ok (secp256k1-recover? h sig))",
             "(is-ok (to-ascii? u1))",
             "(is-ok (contract-hash? p))",
@@ -3167,6 +3168,56 @@ mod tests {
             .program
             .text
             .contains("(define-read-only (f)\n  (default-to u0 (absent)))"));
+    }
+    #[test]
+    fn nested_operations_are_flattened_by_rule_c() {
+        let code = compact(
+            "map m: Map<uint, uint>;
+             private fn g(n: uint): uint { return n; }
+             readonly fn logic(a: bool, b: bool, c: bool, d: bool): bool {
+                 return (a && b && c && d) || (a || b || c) || (a && b || c);
+             }
+             readonly fn sums(a: uint, b: uint, c: uint, d: uint, k: uint): uint {
+                 let s = a + b + c + d;
+                 let p = a * b * c;
+                 let q = a - b - c;
+                 let r = a / b / c;
+                 let call = a + b + g(c);
+                 let product = a + b + c * d;
+                 let right = a + (b + c);
+                 let forced = a + b + m[k]!;
+                 let rest = a % b % c;
+                 return s + p + q + r + call + product + right + forced + rest;
+             }
+             readonly fn signs(a: int, b: int, c: int): int { return -a - b - c; }
+             readonly fn joined(s: Ascii<4>, t: Ascii<4>, u: Ascii<4>): Ascii<16> {
+                 let tail = s.concat(t).concat(u);
+                 return tail.concat(s).concat(clarity<Ascii<0>> { \"\" });
+             }",
+        );
+        for expected in [
+            // `and` and `or` take a left operand that is the same operation, always; a right
+            // operand stays an argument.
+            "(or (and a b c d) (or a b c) (or (and a b) c))",
+            // Arithmetic and `concat` take an inert right operand: a name, a constant, a read.
+            "(s (+ a b c d))",
+            "(p (* a b c))",
+            "(q (- a b c))",
+            "(r (/ a b c))",
+            "(tail (concat s t u))",
+            // A call, arithmetic, `!`, a `clarity` block: the step before is checked first, so
+            // it stays nested; a right nesting and `mod` are never flattened, and the unary
+            // `(- a)` is an operand, never a subtraction that takes another.
+            "(call (+ (+ a b) (g c)))",
+            "(product (+ (+ a b) (* c d)))",
+            "(right (+ a (+ b c)))",
+            "(forced (+ (+ a b) (unwrap-panic (map-get? m k))))",
+            "(rest (mod (mod a b) c))",
+            "(- (- a) b c)",
+            "(concat (concat tail s) \"\")",
+        ] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
     }
     #[test]
     fn postfix_precedes_lazy_right_associative_default() {

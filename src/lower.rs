@@ -2785,7 +2785,28 @@ impl<'a> Lower<'a> {
         for a in args {
             forms.push(self.expr(a, locals)?)
         }
+        // CL2 (v0.13), rule C: `a.concat(b).concat(c)` is `(concat a b c)` when `c` is inert,
+        // as for arithmetic.
+        if let ("concat", [other]) = (row.1, args) {
+            if self.inert(other, locals) {
+                let b = forms.pop().unwrap();
+                let a = forms.pop().unwrap();
+                return Ok(Self::join(at, "concat", a, b));
+            }
+        }
         Ok(app(at, row.1, forms))
+    }
+    // `(op (op a b…) c)` as `(op a b… c)` when the left operand is a call of `op` with two
+    // operands or more; `(op a c)` otherwise.
+    fn join(at: At, op: &str, mut a: Form, b: Form) -> Form {
+        if let Body::List(v) = &mut a.body {
+            if v.len() >= 3 && matches!(&v[0].body, Body::Atom(h) if h == op) {
+                v.push(b);
+                a.at = at;
+                return a;
+            }
+        }
+        app(at, op, vec![a, b])
     }
     // `xs.map(f, ys)`, `xs.filter(f)`, `xs.fold(f, initial)`: the function comes first in
     // Clarity, then the receiver, then the other arguments, evaluated in the order of the
@@ -3065,17 +3086,31 @@ impl<'a> Lower<'a> {
                         }
                     }
                     "!=" => app(at, "not", vec![app(at, "is-eq", vec![a, b])]),
-                    _ => app(
-                        at,
-                        match op.as_str() {
+                    _ => {
+                        let name = match op.as_str() {
                             "==" => "is-eq",
                             "&&" => "and",
                             "||" => "or",
                             "%" => "mod",
                             s => s,
-                        },
-                        vec![a, b],
-                    ),
+                        };
+                        // CL2 (v0.13), rule C: `(and (and a b) c)` is `(and a b c)`, `and` and
+                        // `or` evaluating from left to right and stopping at the same operand.
+                        // Arithmetic checks each step of its left fold: `(+ (+ a b) c)` checks
+                        // `a + b` before evaluating `c`, `(+ a b c)` after, which only an inert
+                        // `c` makes unobservable. The unary `(- x)` is never an operand that
+                        // joins: it is a negation, not a subtraction.
+                        let joins = match name {
+                            "and" | "or" => true,
+                            "+" | "-" | "*" | "/" => self.inert(y, locals),
+                            _ => false,
+                        };
+                        if joins {
+                            Self::join(at, name, a, b)
+                        } else {
+                            app(at, name, vec![a, b])
+                        }
+                    }
                 }
             }
             Match(subject, arms, written) => {

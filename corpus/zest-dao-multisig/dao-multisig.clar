@@ -77,7 +77,7 @@
 
 (define-public (init (signer-list (list 20 principal)) (new-threshold uint))
   (let ((count (len signer-list)))
-    (asserts! (and (and (and (is-eq DEPLOYER tx-sender) (> new-threshold u0)) (<= new-threshold count)) (is-eq (var-get threshold) u0)) ERR_SANITY_SIGNER)
+    (asserts! (and (is-eq DEPLOYER tx-sender) (> new-threshold u0) (<= new-threshold count) (is-eq (var-get threshold) u0)) ERR_SANITY_SIGNER)
     (map set-signer signer-list)
     (var-set threshold new-threshold)
     (var-set signer-count count)
@@ -175,7 +175,7 @@
         (now stacks-block-time))
     (try! (check-signer-auth))
     (asserts! (< now (get expires-at proposal)) ERR_PROPOSAL_EXPIRED)
-    (asserts! (and (and (and (not (get executed proposal)) (is-eq (contract-of script) (get script proposal))) (>= approvals current-threshold)) (or (>= now mature-at) (get urgent proposal))) ERR_SANITY_PROPOSAL)
+    (asserts! (and (not (get executed proposal)) (is-eq (contract-of script) (get script proposal)) (>= approvals current-threshold) (or (>= now mature-at) (get urgent proposal))) ERR_SANITY_PROPOSAL)
     (map-set proposals id (merge proposal { executed: true }))
     (contract-call? .dao-executor execute-proposal script)))
 

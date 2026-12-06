@@ -215,7 +215,7 @@ The message is Clarinet's, about the Clarity: names are the published ones (`map
 | `unnecessary_tuple` | Relayed | A tuple of one field, written in the source (`{ a: x }`, `{ owner: principal }`); the spread `{ ...b, f: x }`, `(merge b { f: x })`, is not flagged |
 | `at_block`, `renamed_builtin` | Relayed, never seen | `at-block` and the renamed names are refused in Clarity 7, or not flagged (`element-at`, `index-of`): no Lucid contract triggers them |
 | `panic`, `unused_binding`, `unused_private_fn` | Not relayed | Lucid reports them as `unwrap-panic`, `unused-binding` and `unused-private`; Clarinet's `unused_binding` also flags a parameter, which Lucid never reports (a parameter belongs to the ABI) |
-| `flatten_variadic` | Not relayed | It flags the Clarity that Lucid writes for `a + b + c` or `a && b && c`, `(+ (+ a b) c)`, which the source cannot write otherwise |
+| `flatten_variadic` | Not relayed | It flags a nesting that Lucid keeps on purpose: since v0.13 `a && b && c` is `(and a b c)` and `a + b + c` is `(+ a b c)` when `c` is inert, but `a + b + f(x)` stays `(+ (+ a b) (f x))`, where `a + b` is checked before the call, and so does a right nesting `a + (b + c)`, which the source writes |
 | `unnecessary_public` | Not relayed | It flags a public function that only prints events (an event is only recorded by a transaction, which calls a public function) or that a trait requires public |
 | `case_binding`, `case_const`, `case_data_var`, `case_fn`, `case_map`, `case_token`, `case_trait` | Not relayed | Style: Lucid sets the Clarity names (naming rule, `@name`); `case_trait` would flag every trait alias in PascalCase |
 | `call_checker` | Error | Not a lint: an error of the generated contract, reported as such |

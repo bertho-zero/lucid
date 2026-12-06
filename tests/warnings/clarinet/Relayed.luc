@@ -2,7 +2,7 @@
 // declaration; a lint found inside a function gives its place in the generated contract.
 // The last function triggers lints of Clarinet that Lucid does not relay, as it reports them
 // itself (`panic`, `unused_binding`, `unused_private_fn`, `unused_const` for an imported
-// constant) or as they flag its own Clarity (`flatten_variadic` for `a + b + c`, `noop` for
+// constant) or as they flag its own Clarity (`flatten_variadic` for `a + b + c * d`, `noop` for
 // `-x`, `unnecessary_public`): each warning appears once.
 // warning 23:17 [unused-import] `SPARE` is imported and never used; remove it from the import
 // warning 24:20 [clarinet:unused_trait] imported trait `Reader` only appears in private functions, so cannot be used
@@ -45,7 +45,7 @@ contract Relayed {
     readonly fn duplicates(o: uint?, x: int, a: uint, b: uint, c: uint): int {
         let spare = 1;
         let forced = o!;
-        return -x + clarity::to_int(a + b + c + forced);
+        return -x + clarity::to_int(a + b + c * forced);
     }
     public fn quiet(): Result<bool, uint> { return ok(true); }
 }
