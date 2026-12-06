@@ -1001,7 +1001,7 @@ mod tests {
             "(try! (contract-call? .clarity-coin transfer u1)) (try! (contract-call? .clarity-coin transfer u1)) (try! (contract-call? .clarity-coin transfer u1))".to_owned(),
             "(try! (contract-call? .BNS-V2 get-bns-info u1))".to_owned(),
             "(try! (contract-call? other transfer u1 who who))".to_owned(),
-            "(let ((partner .clarity-coin)) (let ((same .clarity-coin)) (contract-call? ft get-balance who)))".to_owned(),
+            "(let ((partner .clarity-coin) (same .clarity-coin)) (contract-call? ft get-balance who))".to_owned(),
         ] {
             assert!(code.contains(&expected), "{expected}\n{code}");
         }
@@ -1312,6 +1312,85 @@ mod tests {
         }
     }
     #[test]
+    fn consecutive_bindings_share_one_let_and_never_move_past_a_statement() {
+        let body = "state total: uint = 0;
+             map ledger: Map<uint, uint>;
+             private fn refuse(n: uint): Result<uint, uint> { total = total + 1u; return err(n); }
+             public fn bound(r: Result<uint, uint>): Result<uint, uint> {
+                 let a = r?;
+                 let b = ledger[a] ?? return err(2u);
+                 let c = a + b;
+                 return ok(c);
+             }
+             public fn between(a: uint): Result<uint, uint> {
+                 let x = a + 1u;
+                 require(x > 2u, err(1u));
+                 let y = x * 2u;
+                 total = y;
+                 let z = y + 1u;
+                 return ok(z);
+             }
+             public fn s1(a: uint, o: uint?): Result<uint, uint> {
+                 let x = a + 1u;
+                 if let some(v) = o { return ok(v); }
+                 let y = x + 2u;
+                 let w = y + 3u;
+                 return ok(w);
+             }
+             private fn pick(o: Result<uint, uint>?, a: uint): Result<uint, uint> {
+                 let x = a + 1u;
+                 return o ?? return refuse(x);
+             }
+             private fn inner(o: Result<uint, uint>?, a: uint): Result<uint, uint> {
+                 let x = a + 1u;
+                 let y = o ?? return refuse(x);
+                 return y;
+             }";
+        let code = compact(body);
+        for expected in [
+            // Bindings that follow one another share one `let`, in their order, exits included.
+            "(let ((a (try! r)) (b (unwrap! (map-get? ledger a) (err u2))) (c (+ a b))) (ok c))",
+            // A statement between two bindings keeps them apart: `require`, an assignment.
+            "(let ((x (+ a u1))) (asserts! (> x u2) (err u1)) (let ((y (* x u2))) (var-set total y) \
+             (let ((z (+ y u1))) (ok z))))",
+            // S1 takes the rest into a branch: the bindings after it share a `let` there.
+            "(let ((x (+ a u1))) (match o v (ok v) (let ((y (+ x u2)) (w (+ y u3))) (ok w))))",
+            // The `let` of a lazy exit that is the rest joins it, in the same order; the `let`
+            // in the value of a binding stays where it is.
+            "(let ((x (+ a u1)) (lucid-x-0 o)) (asserts! (is-some lucid-x-0) (refuse x)) \
+             (unwrap-panic lucid-x-0))",
+            "(let ((x (+ a u1)) (y (let ((lucid-x-1 o)) (asserts! (is-some lucid-x-1) (refuse x)) \
+             (unwrap-panic lucid-x-1)))) y)",
+        ] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+        // The merged `let` stands where its first binding is written, each binding where it is.
+        let src = crate::ast::example(body);
+        let program = lower::compile(&src, 7).unwrap().program;
+        let at = |needle: &str| program.source_at(program.text.find(needle).unwrap());
+        assert!(src[at("(let ((a (try!")..].starts_with("let a = r?;"));
+        assert!(src[at("(b (unwrap!")..].starts_with("let b = ledger[a]"));
+        assert!(src[at("(c (+ a b))")..].starts_with("let c = a + b;"));
+        // One binding per line, each under the first, as hand-written Clarity aligns them; a
+        // single binding stays on the line of its `let`.
+        assert!(program.text.contains(
+            "  (let ((a (try! r))\n        (b (unwrap! (map-get? ledger a) (err u2)))\n        \
+             (c (+ a b)))\n    (ok c)))"
+        ));
+        assert!(program
+            .text
+            .contains("  (let ((x (+ a u1)))\n    (asserts! (> x u2) (err u1))\n"));
+        let line = program
+            .text
+            .lines()
+            .find(|l| l.contains("(let ((y (+ x u2))"))
+            .unwrap();
+        let column = line.find("(y").unwrap();
+        assert!(program
+            .text
+            .contains(&format!("{line}\n{}(w (+ y u3)))", " ".repeat(column))));
+    }
+    #[test]
     fn ignored_bindings_get_a_clarity_name_of_their_own() {
         let code = compact(
             "fungible coin: Token;
@@ -1328,9 +1407,7 @@ mod tests {
             // A leading `_` is published as a trailing one: `_kept` and `kept` coexist.
             "(define-private (g (memo_ (buff 4))) true)",
             "(define-public (f (o (optional uint)) (r (response uint uint)) (memo (buff 4)))",
-            "(let ((lucid-unused-0 (ft-mint? coin u1 tx-sender)))",
-            "(let ((kept_ (ft-mint? coin u2 tx-sender)))",
-            "(let ((kept (g memo)))",
+            "(let ((lucid-unused-0 (ft-mint? coin u1 tx-sender)) (kept_ (ft-mint? coin u2 tx-sender)) (kept (g memo)))",
             "(match o lucid-unused-1 (begin (print 1) true) true)",
             "(match r value_ kept lucid-unused-2 false)",
         ] {
@@ -1609,8 +1686,7 @@ mod tests {
              readonly fn g(k: uint): uint { return (ledger[k] ?? return 0u) + 1u; }",
         );
         for expected in [
-            "(let ((balance (unwrap! (map-get? ledger k) ERR_UNKNOWN)))",
-            "(let ((sum (add balance (unwrap! r (err u1)))))",
+            "(let ((balance (unwrap! (map-get? ledger k) ERR_UNKNOWN)) (sum (add balance (unwrap! r (err u1)))))",
             "(var-set total (unwrap! (map-get? ledger sum) (ok u0)))",
             "(match (map-get? ledger (var-get total)) n (begin (var-set total (unwrap! (map-get? ledger n) (err u2))) true) true)",
             "(match (map-get? ledger u1) lucid-opt-0 lucid-opt-0 (unwrap! (map-get? ledger u2) (err u3)))",
@@ -1681,8 +1757,9 @@ mod tests {
              }",
         );
         for expected in [
-            "(let ((a (let ((lucid-x-0 o)) (asserts! (is-some lucid-x-0) (refuse u1)) (unwrap-panic lucid-x-0))))",
-            "(let ((b (let ((lucid-x-1 r)) (asserts! (is-ok lucid-x-1) (refuse u2)) (unwrap-panic lucid-x-1))))",
+            // Each binding joins the first `let`; the `let` of each exit stays in its value.
+            "(let ((a (let ((lucid-x-0 o)) (asserts! (is-some lucid-x-0) (refuse u1)) (unwrap-panic lucid-x-0))) \
+             (b (let ((lucid-x-1 r)) (asserts! (is-ok lucid-x-1) (refuse u2)) (unwrap-panic lucid-x-1)))",
             "(asserts! (is-some lucid-x-2) (err (try! s)))",
             "(asserts! (is-some lucid-x-3) (err (unwrap! r (err u3))))",
             "(asserts! (is-some lucid-x-4) (err (+ (unwrap-panic o) u1)))",
@@ -2139,7 +2216,7 @@ mod tests {
             .text;
         let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
         for expected in [
-            "(let ((same token)) (let ((again same))",
+            "(let ((same token) (again same))",
             "(try! (contract-call? COIN transfer u1))",
             "(try! (contract-call? .clarity-coin transfer u2))",
             "(try! (contract-call? again transfer u3 who who))",
@@ -2176,8 +2253,7 @@ mod tests {
         );
         for expected in [
             "(define-data-var queue (list 4 uint) (list))",
-            "(let ((owners (list who tx-sender)))",
-            "(let ((empty (list)))",
+            "(let ((owners (list who tx-sender)) (empty (list)))",
             "(list (list a u1 (+ a u2)) (list) (var-get queue))",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
@@ -2405,10 +2481,9 @@ mod tests {
         );
         for expected in [
             "(define-public (pay (recipients (list 200 { to: principal, ustx: uint }))) (fold check-err (map send-stx recipients) (ok true)))",
-            "(begin (map record xs) (let ((pairs (map pair xs bytes flags)))",
-            "(let ((big (len (filter is-big (map double xs)))))",
-            "(let ((native (+ (fold + xs u0) (fold sum (map double (list u1 u2)) u0))))",
-            "(let ((all (and (fold and flags true) (> (len (map to-int xs)) u0))))",
+            "(begin (map record xs) (let ((pairs (map pair xs bytes flags)) (big (len (filter is-big (map double xs)))) \
+             (native (+ (fold + xs u0) (fold sum (map double (list u1 u2)) u0))) \
+             (all (and (fold and flags true) (> (len (map to-int xs)) u0))))",
             "(ok (+ (+ (fold sum xs big) (len pairs)) native))",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
@@ -2476,8 +2551,7 @@ mod tests {
         );
         for expected in [
             "(var-set approvals (unwrap! (as-max-len? (append (var-get approvals) tx-sender) u20) (err u1)))",
-            "(let ((wide (unwrap-panic (as-max-len? xs u10))))",
-            "(let ((short (match (as-max-len? xs u2) lucid-opt-0 lucid-opt-0 (list))))",
+            "(let ((wide (unwrap-panic (as-max-len? xs u10))) (short (match (as-max-len? xs u2) lucid-opt-0 lucid-opt-0 (list))))",
             "(len (match (as-max-len? s u3) lucid-opt-1 lucid-opt-1 \"\"))",
             "(len (match (as-max-len? b u0) lucid-opt-2 lucid-opt-2 0x))",
         ] {
@@ -3191,7 +3265,7 @@ mod tests {
         assert!(compact(
             "readonly fn f(): uint { let as = 1u; let restrict = as + 1u; let assets = 2u; return restrict + assets; }"
         )
-        .contains("(let ((restrict (+ as u1)))"));
+        .contains("(let ((as u1) (restrict (+ as u1)) (assets u2))"));
     }
     #[test]
     fn tokens_burn_through_their_declaration() {
@@ -3370,7 +3444,7 @@ mod tests {
              readonly fn e(xs: List<uint, 3>, o: uint?): bool { let ys = xs; return ys.len() > 0u && o.is_some(); }",
         );
         for expected in [
-            "(let ((x f)) (let ((y x)) (contract-call? y get-price u1)))",
+            "(let ((x f) (y x)) (contract-call? y get-price u1))",
             "(match f known (contract-call? known get-price u1) (err u0))",
             "(match f known (begin (print (contract-of known)) true) true)",
             "(define-public (d) (contract-call? SAME get-price u1))",

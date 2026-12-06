@@ -259,7 +259,7 @@ A leading `_` marks a value that is not meant to be read. It tells the reader, a
 
 ```lucid fragment
 let _ = coin.mint(1, to);                           // response ignored explicitly
-let _receipt = coin.mint(2, to);                    // (let ((receipt_ (ft-mint? coin u2 to))) …)
+let _receipt = coin.mint(2, to);                    // (let (… (receipt_ (ft-mint? coin u2 to))) …)
 match r { ok(_value) => true, err(_) => false }     // binders required by match, not read
 private fn record(_memo: Buff<34>?, amount: uint): uint { … }
 ```

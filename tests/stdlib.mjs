@@ -50,7 +50,7 @@ function checkShape(code) {
     '(define-read-only (liquid) stx-liquid-supply)',
     '{ sender: tx-sender, caller: contract-caller, sponsor: tx-sponsor?, self: current-contract, height: stacks-block-height, time: stacks-block-time, burn-height: burn-block-height, tenure-height: tenure-height, chain-id: chain-id, mainnet: is-in-mainnet, regtest: is-in-regtest }',
     '(ok (contract-of reader))',
-    '(let ((same reader)) (let ((direct (try! (contract-call? ECHO read n)))) (ok (+ (+ direct (try! (contract-call? same read n))) (try! (contract-call? reader read u1))))))',
+    '(let ((same reader) (direct (try! (contract-call? ECHO read n)))) (ok (+ (+ direct (try! (contract-call? same read n))) (try! (contract-call? reader read u1)))))',
     '(define-read-only (deposited (who principal)) (unwrap-panic (map-get? deposits who)))',
     '(is-eq (unwrap-panic (map-get? deposits a)) (unwrap-panic (map-get? deposits b)))',
     '(define-read-only (differs (a (optional uint)) (b (optional uint))) (not (is-eq a b)))',

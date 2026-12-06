@@ -108,7 +108,25 @@ impl Document {
                             self.text.push(' ')
                         }
                     }
-                    self.emit(n, indent + 2);
+                    match &n.body {
+                        // The bindings of a `let`, one per line, each under the first, as
+                        // hand-written Clarity aligns them.
+                        Body::List(bindings) if h == "let" && i == 1 && bindings.len() > 1 => {
+                            self.marks.push((self.text.len(), n.at));
+                            self.text.push('(');
+                            let column =
+                                self.text.len() - self.text.rfind('\n').map_or(0, |line| line + 1);
+                            for (j, binding) in bindings.iter().enumerate() {
+                                if j > 0 {
+                                    self.text.push('\n');
+                                    self.text.push_str(&" ".repeat(column))
+                                }
+                                self.emit(binding, indent + 4);
+                            }
+                            self.text.push(')');
+                        }
+                        _ => self.emit(n, indent + 2),
+                    }
                 }
                 self.text.push(')');
             }

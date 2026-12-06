@@ -140,13 +140,48 @@ fn fold(steps: Vec<Step>, mut tail: VecDeque<Form>) -> VecDeque<Form> {
                 tail.push_back(join(rest))
             }
             Step::Bind(at, n, v) => {
-                let mut args = vec![list(at, vec![list(at, vec![atom(at, n), v])])];
+                let binding = list(at, vec![atom(at, n), v]);
+                // Rule L (v0.13): when the rest is a single `let`, the binding joins it, as
+                // Clarity 7 binds in order: `(let ((a x)) (let ((b y)) body…))` is
+                // `(let ((a x) (b y)) body…)`, with the same evaluations, exits and names. A
+                // statement between the two leaves two forms, S1 an `if` or a `match`, and a
+                // `let` in the value of a binding is not the rest: no binding moves past them.
+                if let [only] = tail.make_contiguous() {
+                    if let Some(bindings) = let_bindings(only) {
+                        bindings.insert(0, binding);
+                        // The merged `let` stands where the first binding is written.
+                        only.at = at;
+                        if let Body::List(v) = &mut only.body {
+                            v[0].at = at;
+                            v[1].at = at;
+                        }
+                        continue;
+                    }
+                }
+                let mut args = vec![list(at, vec![binding])];
                 args.extend(tail.drain(..));
                 tail.push_back(app(at, "let", args))
             }
         }
     }
     tail
+}
+// The bindings of a form `(let (…) body…)`.
+fn let_bindings(f: &mut Form) -> Option<&mut Vec<Form>> {
+    let Body::List(v) = &mut f.body else {
+        return None;
+    };
+    match v.as_mut_slice() {
+        [head, Form {
+            body: Body::List(bindings),
+            ..
+        }, _, ..]
+            if matches!(&head.body, Body::Atom(h) if h == "let") =>
+        {
+            Some(bindings)
+        }
+        _ => None,
+    }
 }
 // Where a block that never ends leaves the function: its `return`, or the first one of the
 // statement whose branches all return.

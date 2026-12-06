@@ -63,7 +63,7 @@ function checkShape(code) {
     '(match r v (begin (var-set log v) true) lucid-err-0 (begin (var-set log u0) true))',
     '(match r lucid-ok-1 (ok (var-get log)) e (err (+ e u1000)))',
     // if let as a value.
-    '(let ((a (match o v v u7))) (let ((b (match r w w lucid-err-2 (match o v (+ v u1) u0)))) (+ a b)))',
+    '(let ((a (match o v v u7)) (b (match r w w lucid-err-2 (match o v (+ v u1) u0)))) (+ a b))',
     // Statement match: require alone in a branch, assignments.
     '(match manager m (asserts! (is-eq tx-sender m) ERR_DENIED) (asserts! (is-eq tx-sender owner) ERR_DENIED))',
     '(match o v (var-set log v) (var-set count (+ (var-get count) u1)))',

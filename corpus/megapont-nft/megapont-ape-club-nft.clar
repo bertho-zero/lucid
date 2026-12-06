@@ -52,11 +52,11 @@
   (match (map-get? token-count account) lucid-opt-0 lucid-opt-0 u0))
 
 (define-private (trnsfr (id uint) (sender principal) (recipient principal))
-  (match (nft-transfer? Megapont-Ape-Club id sender recipient) success (let ((sender-balance (get-balance sender)))
-      (let ((recipient-balance (get-balance recipient)))
-        (map-set token-count sender (- sender-balance u1))
-        (map-set token-count recipient (+ recipient-balance u1))
-        (ok success))) error (err error)))
+  (match (nft-transfer? Megapont-Ape-Club id sender recipient) success (let ((sender-balance (get-balance sender))
+                                                                             (recipient-balance (get-balance recipient)))
+      (map-set token-count sender (- sender-balance u1))
+      (map-set token-count recipient (+ recipient-balance u1))
+      (ok success)) error (err error)))
 
 (define-public (transfer (id uint) (sender principal) (recipient principal))
   (begin
@@ -114,16 +114,16 @@
     (ok true)))
 
 (define-public (buy-in-ustx (id uint) (comm <CommissionTrait>))
-  (let ((owner (unwrap! (nft-get-owner? Megapont-Ape-Club id) ERR_NOT_FOUND)))
-    (let ((listing (unwrap! (map-get? market id) ERR_LISTING)))
-      (let ((price (get price listing)))
-        (asserts! (is-eq (contract-of comm) (get commission listing)) ERR_WRONG_COMMISSION)
-        (try! (pay price owner))
-        (try! (contract-call? comm pay id price))
-        (try! (trnsfr id owner tx-sender))
-        (map-delete market id)
-        (print { a: "buy-in-ustx", id: id })
-        (ok true)))))
+  (let ((owner (unwrap! (nft-get-owner? Megapont-Ape-Club id) ERR_NOT_FOUND))
+        (listing (unwrap! (map-get? market id) ERR_LISTING))
+        (price (get price listing)))
+    (asserts! (is-eq (contract-of comm) (get commission listing)) ERR_WRONG_COMMISSION)
+    (try! (pay price owner))
+    (try! (contract-call? comm pay id price))
+    (try! (trnsfr id owner tx-sender))
+    (map-delete market id)
+    (print { a: "buy-in-ustx", id: id })
+    (ok true)))
 
 (define-public (set-base-uri (new-base-uri (string-ascii 80)))
   (begin
