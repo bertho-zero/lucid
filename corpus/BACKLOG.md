@@ -685,6 +685,14 @@ Five outputs of [`repro/outputs-v0.8.txt`](repro/outputs-v0.8.txt) gain a relaye
 | `17-nested-guard` | 1 `clarinet:unused_data_var`: `total`, written and never read |
 | `41-allocation-identifiers` | 1 `clarinet:unused_token`: the token `art`, never minted |
 
+## Readable published Clarity (v0.13, step 13a)
+
+The published Clarity is made to read like hand-written Clarity, one change at a time, each shown equivalent in simnet on the corpus, the examples and every program the suites compile ([CHANGELOG](../CHANGELOG.md)). The depth of the produced Clarity is fixed first.
+
+| # | Origin | Case | Detail | Proposal |
+|---|---|---|---|---|
+| F7 | S | A tuple `{ … }` counted one level at publication | stacks-core 4.1.0 counts a tuple literal twice: one level for the `VaryStackDepthChecker`, which refuses beyond 132, two for the parser, the list of pairs it becomes, which refuses beyond 134. The compiler counted one against 132: a `clarity` block holding three tuples or more on a deep path passed it and was refused by Clarinet, with Clarinet's message (45 levels of `(get a {a: …})` in a constant: 91 counted, 136 for the parser). | **Closed (v0.13, 13a)**: both counts and both limits; the error names the one exceeded. Nothing that Clarinet accepts is refused, and the Clarity is unchanged ([Depth](../docs/control-flow.md#depth-of-the-produced-clarity)). |
+
 ## Ranking of the ten most costly gaps
 
 Score = occurrences × weight (1: reading noise; 2: writing detour; 3: leaving the language over several lines or losing typing). Ranks 1, 2 and 3 of v0.7 (kebab-case, error convention, `unwrap!`) are resolved. The table below is the one from before the standard library; the "State" column says what is left of it.

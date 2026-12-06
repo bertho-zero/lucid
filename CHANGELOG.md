@@ -4,6 +4,12 @@ The history of Lucid, newest first: what each version changed, why, and what was
 
 Each entry cites the spelling of its own version: until v0.10, names and the standard library were written in camelCase (`xs.asMaxLen(20)`); since v0.11, in snake_case (`xs.as_max_len(20)`). Code examples taken from the user guide are given in today's spelling.
 
+## Unreleased — v0.13
+
+Step 13a makes the published Clarity read like hand-written Clarity, one change at a time, each shown equivalent in simnet on the corpus, the examples and every program the suites compile. A contract deployed from 0.12 no longer recompiles byte for byte with 0.13 once the Clarity changes: step 13b pins the compiler version in `lucid.json` ([Migration notes](docs/migration.md#from-v012-to-v013)).
+
+- *Depth of a tuple `{ … }`, counted as Clarity counts it.* stacks-core 4.1.0 measures nesting twice at publication: the `VaryStackDepthChecker` counts a tuple literal one level and refuses beyond 132, the parser counts it two, the list of pairs it becomes, and refuses beyond 134. The compiler counted one against 132, so a `clarity` block nesting three tuples or more on a deep path passed it and was refused by Clarinet with Clarinet's message (45 levels of `(get a {a: …})` in a constant: 91 counted, 136 for the parser). It now applies both counts; the error names the one exceeded (`` the Clarity produced nests 136 lists deep here, a tuple `{ … }` counting as two lists, and Clarity refuses an expression nested deeper than 134 … ``). Nothing that Clarinet accepts is refused, and no Clarity changes: `examples/clarity/`, the eight corpus `.clar` and every contract the suites compile are byte-identical (0 bytes, 0 runtime). `tests/depth.mjs` checks both limits against `clarinet check` with a tuple of a `clarity` block on each side of each.
+
 ## First public release
 
 What a public repository needs to receive reports and changes, and a tidier tree, without any change to the language, the compiler or the produced Clarity; the version numbers stay 0.12.0.

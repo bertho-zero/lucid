@@ -137,11 +137,15 @@ impl Document {
 
 // ---- Nesting of the published Clarity (F1 of v0.12) ----
 //
-// Clarity refuses at publication an expression nested deeper than 132 lists: the
-// `StackDepthChecker` of stacks-core 4.1.0 (`clarity/src/vm/ast/stack_depth_checker.rs`) refuses
-// from MAX_CALL_STACK_DEPTH (128) + AST_CALL_STACK_DEPTH_BUFFER (5), a tuple `{ … }` counting
-// as a list, the outermost form at 1. A Stacks node and `clarinet check` apply this limit.
+// Clarity refuses at publication an expression nested too deep, which stacks-core 4.1.0 counts
+// twice, the outermost form at 1 (`clarity/src/vm/ast`). The `VaryStackDepthChecker`
+// (`stack_depth_checker.rs`) counts a list or a tuple `{ … }` one level each and refuses from
+// MAX_CALL_STACK_DEPTH (128) + AST_CALL_STACK_DEPTH_BUFFER (5): 132 levels at most. The parser
+// (`parser/v2/mod.rs`) counts a tuple `{ … }` two levels, the list of pairs it becomes, and
+// refuses beyond one more than that: 134 at most. A tuple written `(tuple (k v))` is two lists
+// for both. A Stacks node and `clarinet check` apply both limits.
 pub const PUBLISHED_DEPTH: usize = 132;
+pub const PARSED_DEPTH: usize = 134;
 // The simnet of Clarinet 4.2.0 (clarinet-sdk), a WebAssembly build, reads a contract back as
 // JSON with the recursion limit of serde_json (128 levels; the native build lifts it, a node
 // never meets it: `clarity/src/vm/database/structures.rs`). A list of a function body takes three
@@ -155,9 +159,11 @@ pub struct Nesting {
     // The Clarity name of a function definition (`define-public`, `define-private`,
     // `define-read-only`).
     pub function: Option<String>,
-    // Its deepest list, and the offset of the first list deeper than PUBLISHED_DEPTH.
+    // Its deepest list as the checker counts it (a tuple `{ … }` one level), and the first list
+    // that Clarity refuses: its offset, its depth and the limit it exceeds (PUBLISHED_DEPTH for
+    // the checker's count, PARSED_DEPTH for the parser's, a tuple `{ … }` two levels).
     pub depth: usize,
-    pub refused: Option<usize>,
+    pub refused: Option<(usize, usize, usize)>,
     // For a function: the largest depth plus weight of a value (0 for a name, a number, a bool,
     // 1 for a buffer or a standard principal, 2 for a string or a contract principal), and the
     // first value beyond SIMNET_DEPTH: the offset of its list, the depth of that list and the
@@ -185,9 +191,10 @@ fn weight(atom: &str) -> usize {
 pub fn nesting(text: &str) -> Vec<Nesting> {
     let bytes = text.as_bytes();
     let mut out = vec![];
-    // The lists open: their offset and what they count for the simnet.
+    // The lists open: their offset and what they count for the parser and the simnet, which
+    // count a tuple `{ … }` two levels alike.
     let mut open: Vec<(usize, usize)> = vec![];
-    let mut simnet = 0;
+    let mut parsed = 0;
     // The leaves read since the top-level form opened, to find the name of a function.
     let mut words: Vec<&str> = vec![];
     let mut form: Option<Nesting> = None;
@@ -208,7 +215,7 @@ pub fn nesting(text: &str) -> Vec<Nesting> {
         if c == b'(' || c == b'{' {
             let counted = if c == b'{' { 2 } else { 1 };
             open.push((i, counted));
-            simnet += counted;
+            parsed += counted;
             let f = form.get_or_insert(Nesting {
                 function: None,
                 depth: 0,
@@ -217,15 +224,19 @@ pub fn nesting(text: &str) -> Vec<Nesting> {
                 beyond: None,
             });
             f.depth = f.depth.max(open.len());
-            if open.len() > PUBLISHED_DEPTH && f.refused.is_none() {
-                f.refused = Some(i);
+            if f.refused.is_none() {
+                if open.len() > PUBLISHED_DEPTH {
+                    f.refused = Some((i, open.len(), PUBLISHED_DEPTH));
+                } else if parsed > PARSED_DEPTH {
+                    f.refused = Some((i, parsed, PARSED_DEPTH));
+                }
             }
             i += 1;
             continue;
         }
         if c == b')' || c == b'}' {
             if let Some((_, counted)) = open.pop() {
-                simnet -= counted;
+                parsed -= counted;
             }
             if open.is_empty() {
                 out.extend(form.take());
@@ -262,7 +273,7 @@ pub fn nesting(text: &str) -> Vec<Nesting> {
             }
         }
         if f.function.is_some() {
-            let need = simnet + weight(leaf);
+            let need = parsed + weight(leaf);
             f.simnet = f.simnet.max(need);
             if need > SIMNET_DEPTH && f.beyond.is_none() {
                 let list = open.last().map_or(start, |(at, _)| *at);

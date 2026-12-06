@@ -24,7 +24,10 @@ import { Cl, cvToString } from '@stacks/transactions';
 //      the warning is given if and only if the simnet refuses to deploy the function, at the
 //      position of the first list too deep;
 //   3. 64 nested ifs: the compiler refuses them at the 133rd list; the same Clarity checked by
-//      `clarinet check` at 132 lists is accepted, at 133 refused.
+//      `clarinet check` at 132 lists is accepted, at 133 refused;
+//   4. a tuple written `{ … }` in a `clarity` block, one level for the checker of Clarity and two
+//      for its parser, which refuses beyond 134: on both sides of each limit, the compiler and
+//      `clarinet check` agree.
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const binaryPath = value => value.includes('/') ? resolve(value) : value;
 const compiler = binaryPath(process.env.LUCIDC || join(root, 'target', 'release', 'lucidc'));
@@ -184,10 +187,39 @@ try {
   assert.notEqual(at133.status, 0);
   assert.match(at133.said, /AST has too deep of an expression nesting/);
 
+  // 4. Tuples written `{ … }` in a `clarity` block: 131 lists around `{a: u1}` are published
+  //    (checker 132, parser 133) and 132 refused by the checker; 44 levels of `(get a {a: …})` in
+  //    a constant are published (parser 133, checker 89) and 45 refused by the parser (136).
+  const around = lists => `(define-read-only (f) ${'(begin '.repeat(lists - 1)}{a: u1}${')'.repeat(lists - 1)})`;
+  const gets = levels => `(define-constant c ${'(get a {a: '.repeat(levels)}u1${'})'.repeat(levels)})`;
+  for (const [clarity, refusal] of [
+    [around(131)],
+    [around(132), 'nests 133 lists deep here, and Clarity refuses an expression nested deeper than 132'],
+    [gets(44)],
+    [gets(45), 'nests 136 lists deep here, a tuple `{ … }` counting as two lists, and Clarity refuses an expression nested deeper than 134'],
+  ]) {
+    const source = `contract Deep {\n    clarity {\n        ${clarity}\n    }\n}\n`;
+    const compiled = compile(source);
+    writeFileSync(join(project, 'contracts', 'deep.clar'), clarity + '\n');
+    const out = spawnSync(clarinet, ['check'], { cwd: project, encoding: 'utf8' });
+    const said = out.stdout + out.stderr;
+    if (refusal) {
+      assert.equal(compiled.status, 1, compiled.stderr);
+      const column = source.split('\n')[2].lastIndexOf('{') + 1;
+      assert.ok(compiled.stderr.includes(`:3:${column}: error: the Clarity produced ${refusal} (\`AST has too deep`), compiled.stderr);
+      assert.notEqual(out.status, 0, said);
+      assert.match(said, /AST has too deep of an expression nesting/);
+    } else {
+      assert.equal(compiled.status, 0, compiled.stderr);
+      assert.equal(out.status, 0, said);
+    }
+  }
+
   console.log(`depth: S1 kept up to the simnet limit (18 guards, 40 lists), flat beyond (19 guards: 5 lists ` +
     `instead of 42); ${cases} nested programs around 5 kinds of values, the warning given exactly when the simnet ` +
     `refuses (${deployed} deployed, ${refused} refused, the S1 form included); 133 lists refused by the compiler ` +
-    `and by clarinet check, 132 accepted`);
+    `and by clarinet check, 132 accepted; a tuple { … } one level for the checker (132) and two for the parser ` +
+    `(134), both limits agreed with clarinet check`);
 } finally {
   rmSync(temporary, { recursive: true, force: true });
 }

@@ -2676,7 +2676,7 @@ mod tests {
     }
     #[test]
     fn the_depth_of_the_published_clarity_is_measured_as_clarity_counts_it() {
-        use clarity::{nesting, PUBLISHED_DEPTH, SIMNET_DEPTH};
+        use clarity::{nesting, PARSED_DEPTH, PUBLISHED_DEPTH, SIMNET_DEPTH};
         let nest = |depth: usize, leaf: &str| {
             format!(
                 "(define-public (f) {}{leaf}{})",
@@ -2705,8 +2705,8 @@ mod tests {
             let (_, depth, found) = beyond.beyond.expect(leaf);
             assert_eq!((depth, found), (limit + 1, weight), "{leaf}");
         }
-        // A tuple counts as two lists for the simnet, as one for publication; a comment counts
-        // nothing; a constant is not a function body.
+        // A tuple `{ … }` counts as two lists for the simnet, as one for the checker of
+        // publication; a comment counts nothing; a constant is not a function body.
         let [tuple] = nesting("(define-read-only (g) (ok {a: u1}))")
             .try_into()
             .ok()
@@ -2721,11 +2721,52 @@ mod tests {
         );
         let [constant] = nesting(&constant).try_into().ok().unwrap();
         assert!(constant.function.is_none() && constant.beyond.is_none());
-        // Publication: refused from 133 lists.
-        assert!(nesting(&nest(PUBLISHED_DEPTH, "u1"))[0].refused.is_none());
-        assert!(nesting(&nest(PUBLISHED_DEPTH + 1, "u1"))[0]
-            .refused
-            .is_some());
+        // Publication: refused from 133 lists, at the first list too deep.
+        let refused = |text: &str| nesting(text)[0].refused;
+        assert_eq!(refused(&nest(PUBLISHED_DEPTH, "u1")), None);
+        let text = nest(PUBLISHED_DEPTH + 1, "u1");
+        assert_eq!(
+            refused(&text),
+            Some((
+                text.rfind('(').unwrap(),
+                PUBLISHED_DEPTH + 1,
+                PUBLISHED_DEPTH
+            ))
+        );
+        // A tuple `{ … }` is one level for the checker and two for the parser, which refuses
+        // beyond 134 (stacks-core 4.1.0): 131 lists around `{a: u1}` are published (checker
+        // 132, parser 133), 132 are refused by the checker.
+        assert_eq!(refused(&nest(PUBLISHED_DEPTH - 1, "{a: u1}")), None);
+        let text = nest(PUBLISHED_DEPTH, "{a: u1}");
+        assert_eq!(
+            refused(&text),
+            Some((
+                text.find('{').unwrap(),
+                PUBLISHED_DEPTH + 1,
+                PUBLISHED_DEPTH
+            ))
+        );
+        // Braces along a path: 44 levels of `(get a {a: …})` are published (parser 133,
+        // checker 89), 45 are refused by the parser at the 45th brace (136); the same 44
+        // levels written `(tuple (a …))` nest 133 lists, refused by the checker. A tuple
+        // literal is never refused where its list form is published.
+        let gets = |n: usize| {
+            let open = "(get a {a: ".repeat(n);
+            format!("(define-constant c {open}u1{})", "})".repeat(n))
+        };
+        assert_eq!(refused(&gets(44)), None);
+        let text = gets(45);
+        let last = text.rfind('{').unwrap();
+        assert_eq!(refused(&text), Some((last, PARSED_DEPTH + 2, PARSED_DEPTH)));
+        let lists = |n: usize| {
+            let open = "(get a (tuple (a ".repeat(n);
+            format!("(define-constant c {open}u1{})", ")))".repeat(n))
+        };
+        let text = lists(44);
+        assert_eq!(
+            refused(&text),
+            Some((text.rfind("(a ").unwrap(), 133, PUBLISHED_DEPTH))
+        );
     }
     #[test]
     fn terminal_guards_are_lowered_flat_beyond_what_the_simnet_deploys() {
@@ -2811,6 +2852,25 @@ mod tests {
         ));
         let allowed = src(19).replace("public fn f", "@allow(deep-nesting)\npublic fn f");
         assert!(warned(&allowed).is_empty());
+        // A `clarity` block is measured as Clarity counts it, a tuple `{ … }` two levels for
+        // the parser: 44 levels of `(get a {a: …})` are published, 45 refused at the 45th brace.
+        let gets = |n: usize| {
+            let open = "(get a {a: ".repeat(n);
+            format!(
+                "contract Example {{\nclarity {{\n(define-constant c {open}u1{})\n}}\n}}",
+                "})".repeat(n)
+            )
+        };
+        assert!(lower::compile(&gets(44), 7).is_ok());
+        let text = gets(45);
+        let error = lower::compile(&text, 7).err().unwrap();
+        assert_eq!(error.at, text.match_indices('{').nth(46).unwrap().0);
+        assert_eq!(
+            error.message,
+            "the Clarity produced nests 136 lists deep here, a tuple `{ … }` counting as two \
+             lists, and Clarity refuses an expression nested deeper than 134 (`AST has too deep \
+             of an expression nesting`): move part of it into a private function"
+        );
     }
     #[test]
     fn postfix_precedes_lazy_right_associative_default() {

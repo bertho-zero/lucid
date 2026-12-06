@@ -154,16 +154,16 @@ S1 and the terminal guard `if c { A; return e; }` place the rest of the function
 
 | Limit | Where it applies | Lists, the `define` at 1 |
 |---|---|---|
-| Publication | A Stacks node and `clarinet check` refuse an expression nested deeper (`AST has too deep of an expression nesting`): `MAX_CALL_STACK_DEPTH` (128) plus `AST_CALL_STACK_DEPTH_BUFFER` (5), refused from 133 | 132 |
+| Publication | A Stacks node and `clarinet check` refuse an expression nested deeper (`AST has too deep of an expression nesting`), counted twice. The checker counts a tuple `{ … }` one level and refuses from 133: `MAX_CALL_STACK_DEPTH` (128) plus `AST_CALL_STACK_DEPTH_BUFFER` (5). The parser counts a tuple `{ … }` two levels, the list of pairs it becomes, and refuses beyond 134 | 132; 134 for the parser, a tuple `{ … }` counting two |
 | Execution | A call fails (`MaxStackDepthReached`) beyond 127 nested applications on the path that runs, the frames of the callers included | 128 on the path that runs, for a function called by a transaction |
 | Simnet of Clarinet (clarinet-sdk) | Its WebAssembly build reads each function body back as JSON, with the recursion limit of `serde_json`: it does not deploy the contract (`Failed to deserialize vm.Value`). The native build lifts the limit; a node never meets it | 41 around a name, a number, a bool or `none`; 40 around a buffer or a standard principal; 39 around a string or a contract principal |
 
 The compiler measures the Clarity it produces, function by function:
 
 - **S1 gives way to the flat form.** When S1 would nest a function beyond what the simnet deploys, the function is lowered without it: each terminal guard with statements becomes `(asserts! (not c) (begin A e))` and each terminal `if let` the form S2, as everywhere else, with the same behaviour. Nineteen guards with statements nest 42 lists with S1, 5 flat; eighteen keep S1, at 40. Below the limit, the Clarity does not change: the corpus and the examples nest at most 12 lists.
-- **Nesting written in the source** is reported where the first list goes too deep: by the warning [`deep-nesting`](warnings.md) beyond the simnet limit, which only the simnet has, and by an error beyond 132, which a node refuses (`` the Clarity produced nests 133 lists deep here, and Clarity refuses an expression nested deeper than 132 (`AST has too deep of an expression nesting`): move part of it into a private function ``). The execution limit depends on the path that runs and on the callers: it is not checked.
+- **Nesting written in the source** is reported where the first list goes too deep: by the warning [`deep-nesting`](warnings.md) beyond the simnet limit, which only the simnet has, and by an error beyond 132, which a node refuses (`` the Clarity produced nests 133 lists deep here, and Clarity refuses an expression nested deeper than 132 (`AST has too deep of an expression nesting`): move part of it into a private function ``), or beyond 134 as the parser counts, for example in a `clarity` block that nests tuples `{ … }` (`` the Clarity produced nests 136 lists deep here, a tuple `{ … }` counting as two lists, and Clarity refuses an expression nested deeper than 134 … ``). The execution limit depends on the path that runs and on the callers: it is not checked.
 
-The suite `tests/depth.mjs` checks the two lowerings in simnet, the warning against the simnet verdict around five kinds of values (a number, a string, a buffer, a standard principal, a contract principal), and the publication limit against `clarinet check`.
+The suite `tests/depth.mjs` checks the two lowerings in simnet, the warning against the simnet verdict around five kinds of values (a number, a string, a buffer, a standard principal, a contract principal), and both publication limits against `clarinet check`, a tuple `{ … }` of a `clarity` block on each side of each.
 
 ## Guards in the body of `as contract`
 

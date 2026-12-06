@@ -2,6 +2,14 @@
 
 How to move a project to a newer version of Lucid. Since v0.11, an abandoned form is refused with a message that gives the new one, so the compiler points at each place to change; these notes collect the rules. What each version changed, and why, is in [CHANGELOG.md](../CHANGELOG.md).
 
+## From v0.12 to v0.13
+
+Step 13a changes no form of the language. It changes the depth the compiler measures:
+
+| v0.12 | v0.13 | Section |
+|---|---|---|
+| A `clarity` block whose tuples `{ … }` nest beyond the 134 levels of the parser of Clarity, which counts a tuple two levels, while the compiler counted it one against 132: refused by Clarinet (`AST has too deep of an expression nesting`) | Refused by the compiler, at the position of the brace too deep. Nothing that Clarinet accepts is refused | [Depth](control-flow.md#depth-of-the-produced-clarity) |
+
 ## From v0.11 to v0.12
 
 Step 12a changes no form and no produced Clarity. Two changes can matter to a project:

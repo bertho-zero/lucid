@@ -641,19 +641,23 @@ pub fn lower(
         l.collect(d)?
     }
     let program = l.module(module)?;
-    // Nesting (F1 of v0.12): Clarity refuses a form deeper than PUBLISHED_DEPTH; the simnet of
-    // Clarinet cannot deploy a function body deeper than SIMNET_DEPTH, which a warning says.
+    // Nesting (F1 of v0.12): Clarity refuses a form deeper than PUBLISHED_DEPTH, or than
+    // PARSED_DEPTH when a tuple `{ … }` counts two levels; the simnet of Clarinet cannot deploy
+    // a function body deeper than SIMNET_DEPTH, which a warning says.
     let mut deep = vec![];
     for form in crate::clarity::nesting(&program.text) {
-        if let Some(offset) = form.refused {
+        if let Some((offset, depth, limit)) = form.refused {
+            let counted = if limit == crate::clarity::PARSED_DEPTH {
+                ", a tuple `{ … }` counting as two lists"
+            } else {
+                ""
+            };
             return fail(
                 program.source_at(offset),
                 format!(
-                    "the Clarity produced nests {} lists deep here, and Clarity refuses an \
-                     expression nested deeper than {} (`AST has too deep of an expression \
-                     nesting`): move part of it into a private function",
-                    crate::clarity::PUBLISHED_DEPTH + 1,
-                    crate::clarity::PUBLISHED_DEPTH
+                    "the Clarity produced nests {depth} lists deep here{counted}, and Clarity \
+                     refuses an expression nested deeper than {limit} (`AST has too deep of an \
+                     expression nesting`): move part of it into a private function"
                 ),
             );
         }
