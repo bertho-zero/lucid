@@ -79,8 +79,8 @@ pub struct Modules {
     loaded: BTreeMap<PathBuf, Rc<Exports>>,
     // The files being read, canonical, and as the diagnostics name them.
     loading: Vec<(PathBuf, PathBuf)>,
-    // The warnings of the libraries read (`unused-import`), rendered, once per build.
-    pub warnings: Vec<String>,
+    // The warnings of the libraries read (`unused-import`), once per build.
+    pub warnings: Vec<crate::Diagnostic>,
     // The `allow` of the manifest.
     pub allow: Vec<String>,
 }
@@ -545,7 +545,7 @@ impl Modules {
                 severity: crate::typer::Severity::Warning(name),
             };
             self.warnings
-                .push(crate::type_error(path, source, &diagnostic));
+                .push(crate::located(path, source, &diagnostic));
         }
     }
 }

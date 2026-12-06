@@ -1,4 +1,7 @@
-use crate::{clarity::Document, lint::Relayed, Contract, Failure};
+use crate::{
+    clarity::Document, diagnostics::Location, lint::Relayed, Contract, Diagnostic, Failure,
+    Severity,
+};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -185,18 +188,34 @@ fn check(
                 let span = &d["spans"][0];
                 let line = span["start_line"].as_u64().unwrap_or(1) as usize;
                 let col = span["start_column"].as_u64().unwrap_or(1) as usize;
-                let text = if let Some(c) = source {
+                let diagnostic = if let Some(c) = source {
                     let at = document(c, annotations).origin(line, col);
-                    crate::error_line(&c.path, &c.source, at, &format!("{kind}: {message}"))
+                    let message = format!("{kind}: {message}");
+                    Diagnostic::at(
+                        &c.path,
+                        &c.source,
+                        (at, at),
+                        Severity::Error,
+                        message,
+                        false,
+                    )
                 } else {
-                    format!("{}:{line}:{col}: error: {message}", dependency.display())
+                    // A Clarity dependency, at its place in the file that Clarinet checked, a copy
+                    // of the dependency.
+                    let checked = fs::read_to_string(dir.join(file)).unwrap_or_default();
+                    Diagnostic {
+                        severity: Severity::Error,
+                        message: message.to_owned(),
+                        location: Some(Location::at_line(dependency, &checked, line, col)),
+                        excerpt: false,
+                    }
                 };
-                messages.push(text);
+                messages.push(diagnostic);
             }
         }
     }
     if !messages.is_empty() {
-        return Err(Failure::Rendered(messages.join("\n")));
+        return Err(Failure(messages));
     }
     Err(format!("validation failed ({kind}): {report}").into())
 }

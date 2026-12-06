@@ -1,5 +1,6 @@
 mod ast;
 mod clarity;
+mod diagnostics;
 mod lexer;
 mod lint;
 mod lower;
@@ -10,8 +11,9 @@ mod project;
 mod typer;
 mod types;
 mod validate;
+use diagnostics::{Diagnostic, Failure, Severity};
 use std::{
-    env, fmt, fs,
+    env, fs,
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -58,38 +60,8 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
-            eprintln!("{failure}");
+            diagnostics::print(&failure.0);
             ExitCode::FAILURE
-        }
-    }
-}
-// Why `lucidc` stops. An error found in a source is rendered where it is found, at its
-// position: `file:line:column: error: message`, followed by the faulty line when the type
-// checker gives it. Any other error (command line, manifest, files, Clarinet) has no
-// position in a source: it is printed `lucidc: error: message`, and the message starts with
-// the path of the file concerned, if there is one.
-#[derive(Debug, PartialEq)]
-pub enum Failure {
-    // One or more diagnostics, already rendered with their position and severity.
-    Rendered(String),
-    // An error without a position in a source.
-    Message(String),
-}
-impl From<String> for Failure {
-    fn from(message: String) -> Self {
-        Self::Message(message)
-    }
-}
-impl From<&str> for Failure {
-    fn from(message: &str) -> Self {
-        Self::Message(message.to_owned())
-    }
-}
-impl fmt::Display for Failure {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Rendered(text) => out.write_str(text),
-            Self::Message(message) => write!(out, "lucidc: error: {message}"),
         }
     }
 }
@@ -115,19 +87,9 @@ fn clarinet_tool() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| "clarinet".into())
 }
-// `file:line:column`: the position of the byte `at` of `src`.
-fn position(path: &Path, src: &str, at: usize) -> String {
-    let before = &src[..at.min(src.len())];
-    let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
-    let col = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
-    format!("{}:{line}:{col}", path.display())
-}
 // An error at a position of a source: `file:line:column: error: message`.
-fn error_line(path: &Path, src: &str, at: usize, message: &str) -> String {
-    format!("{}: error: {message}", position(path, src, at))
-}
 fn diagnostic(path: &Path, src: &str, at: usize, message: &str) -> Failure {
-    Failure::Rendered(error_line(path, src, at, message))
+    Diagnostic::at(path, src, (at, at), Severity::Error, message, false).into()
 }
 // A parsed source. Every contract of a build is parsed before any is lowered: a call to
 // another contract is resolved against the real names that contract exposes.
@@ -185,56 +147,45 @@ fn relay(
 // `libraries`: the warnings of the files without `contract` that the contracts import.
 fn report_warnings(
     contracts: &[Contract],
-    libraries: &[String],
+    libraries: &[Diagnostic],
     deny: bool,
 ) -> Result<(), Failure> {
-    let all: Vec<String> = libraries
+    let mut all: Vec<Diagnostic> = libraries
         .iter()
         .cloned()
         .chain(
             contracts
                 .iter()
-                .flat_map(|c| c.warnings.iter().map(|d| type_error(&c.path, &c.source, d))),
+                .flat_map(|c| c.warnings.iter().map(|d| located(&c.path, &c.source, d))),
         )
         .collect();
     if all.is_empty() {
         return Ok(());
     }
     if !deny {
-        eprintln!("{}", all.join("\n"));
+        diagnostics::print(&all);
         return Ok(());
     }
-    let refusal = Failure::Message(format!(
+    let refusal = Diagnostic::error(format!(
         "compilation refused: {} warning{s} with --deny-warnings; fix them, or silence an \
          intended warning with `@allow(name)`",
         all.len(),
         s = if all.len() > 1 { "s" } else { "" }
     ));
-    Err(Failure::Rendered(format!("{}\n{refusal}", all.join("\n"))))
+    all.push(refusal);
+    Err(Failure(all))
 }
-// A type error or a warning: the usual `file:line:column: error: message`, then the line
-// of the source with the faulty expression underlined. A warning is introduced by
+// A type error or a warning of a source: the usual `file:line:column: error: message`, then
+// the line of the source with the faulty expression underlined. A warning is introduced by
 // `warning[name]` instead of `error`.
-fn type_error(path: &Path, src: &str, d: &typer::Diagnostic) -> String {
-    let severity = match d.severity {
-        typer::Severity::Error => "error".to_owned(),
-        typer::Severity::Warning(name) => format!("warning[{name}]"),
-    };
-    let at = d.at.min(src.len());
-    let start = src[..at].rfind('\n').map_or(0, |i| i + 1);
-    let stop = src[at..].find('\n').map_or(src.len(), |i| at + i);
-    let line = src[..at].bytes().filter(|&b| b == b'\n').count() + 1;
-    let width = |text: &str| text.chars().count();
-    let end = d.end.clamp(at, stop);
-    let gutter = line.to_string();
-    format!(
-        "{}: {severity}: {}\n {gutter} | {}\n {} | {}{}",
-        position(path, src, at),
-        d.message,
-        src[start..stop].replace('\t', " "),
-        " ".repeat(gutter.len()),
-        " ".repeat(width(&src[start..at])),
-        "^".repeat(width(&src[at..end]).max(1))
+fn located(path: &Path, src: &str, d: &typer::Diagnostic) -> Diagnostic {
+    Diagnostic::at(
+        path,
+        src,
+        (d.at, d.end),
+        d.severity,
+        d.message.clone(),
+        true,
     )
 }
 // Checks the types of every contract. A contract that calls another one of the project
@@ -356,12 +307,10 @@ fn compile(
             let built = lower::lower(&p.source, version, &p.module, Some(&known), &typed)
                 .map_err(|e| diagnostic(&p.path, &p.source, e.at, &e.message))?;
             if !typed.errors.is_empty() && typer_reports() {
-                let errors: Vec<String> = typed
-                    .errors
-                    .iter()
-                    .map(|d| type_error(&p.path, &p.source, d))
-                    .collect();
-                return Err(Failure::Rendered(errors.join("\n")));
+                let errors = typed.errors.iter();
+                return Err(Failure(
+                    errors.map(|d| located(&p.path, &p.source, d)).collect(),
+                ));
             }
             // Warnings are about a contract that compiles: with a type error left to
             // Clarinet (`LUCID_TYPER=off`), there is nothing sound to say.
@@ -3655,7 +3604,7 @@ mod tests {
         let typed = typer::check(&module, None);
         assert_eq!(typed.errors.len(), 1);
         assert_eq!(
-            type_error(Path::new("A.luc"), src, &typed.errors[0]),
+            located(Path::new("A.luc"), src, &typed.errors[0]).human(),
             "A.luc:3:14: error: `+` expects operands of the same type: uint on one side, int \
              here; a negative literal cannot be a uint\n 3 |   return a + -1;\n   |              ^^"
         );
@@ -3663,7 +3612,7 @@ mod tests {
         let src = "contract Sample { readonly fn f(c: bool): uint {\n  let x = if c { 1u } else {\n    -2 };\n  return 3u; } }";
         let module = parser::Parser::parse(src).unwrap();
         let typed = typer::check(&module, None);
-        let shown = type_error(Path::new("A.luc"), src, &typed.errors[0]);
+        let shown = located(Path::new("A.luc"), src, &typed.errors[0]).human();
         assert!(
             shown.ends_with(
                 "\n 2 |   let x = if c { 1u } else {\n   |           ^^^^^^^^^^^^^^^^^^"
@@ -3675,10 +3624,10 @@ mod tests {
     fn errors_are_introduced_by_error_and_warnings_by_their_name() {
         // An error at a position of a source, as gcc and clang print it.
         let src = "contract A {\n  x\n}";
-        assert_eq!(
-            diagnostic(Path::new("A.luc"), src, 15, "expected a declaration"),
-            Failure::Rendered("A.luc:2:3: error: expected a declaration".into())
-        );
+        let error = diagnostic(Path::new("A.luc"), src, 15, "expected a declaration");
+        let location = error.0[0].location.as_ref().unwrap();
+        assert_eq!((location.start.line, location.start.column), (2, 3));
+        assert!(!error.0[0].excerpt);
         assert_eq!(
             diagnostic(Path::new("A.luc"), src, 15, "expected a declaration").to_string(),
             "A.luc:2:3: error: expected a declaration"
@@ -3700,7 +3649,7 @@ mod tests {
         let found = lint::lint(&module, &typed, &[]);
         let warnings: Vec<String> = found
             .iter()
-            .map(|d| type_error(Path::new("A.luc"), src, d))
+            .map(|d| located(Path::new("A.luc"), src, d).human())
             .collect();
         assert_eq!(warnings.len(), 1);
         assert!(
@@ -3722,12 +3671,14 @@ mod tests {
             Ok(())
         );
         assert_eq!(
-            report_warnings(std::slice::from_ref(&contract), &[], true),
-            Err(Failure::Rendered(format!(
+            report_warnings(std::slice::from_ref(&contract), &[], true)
+                .unwrap_err()
+                .to_string(),
+            format!(
                 "{}\nlucidc: error: compilation refused: 1 warning with --deny-warnings; fix \
                  them, or silence an intended warning with `@allow(name)`",
                 warnings[0]
-            )))
+            )
         );
     }
     #[test]
@@ -3969,7 +3920,7 @@ contract Sample {
         let mut warnings: Vec<String> = modules
             .warnings
             .iter()
-            .map(|w| w.replace(&folder, ""))
+            .map(|w| w.human().replace(&folder, ""))
             .collect();
         warnings.extend(
             lint::lint(&module, &typed, &out.deep)

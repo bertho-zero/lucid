@@ -16,13 +16,8 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-// An error stops the build. A warning (lint.rs) is shown under its stable name and lets
-// the build go on, unless `--deny-warnings` is given.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Severity {
-    Error,
-    Warning(&'static str),
-}
+// An error or a warning (diagnostics.rs).
+pub use crate::diagnostics::Severity;
 pub struct Diagnostic {
     pub at: At,
     pub end: At,
