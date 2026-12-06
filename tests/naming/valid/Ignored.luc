@@ -1,0 +1,19 @@
+// Rule 6: `_x` marks a binding deliberately ignored and is published `x_`: it coexists with
+// `x`. `_` alone gets a generated name. No warning (compiled with --deny-warnings).
+// clarity: (define-private (record (memo_ (buff 4)) (amount uint)) amount)
+// clarity: (let ((total_ (ft-mint? coin amount tx-sender))) (let ((total (record 0x amount)))
+// clarity: (match (some total) lucid-unused-
+// clarity: (match r value_ true code (is-eq code u0))
+contract Ignored {
+    fungible coin: Token;
+
+    private fn record(_memo: Buff<4>, amount: uint): uint { return amount; }
+
+    public fn mint(amount: uint, r: Result<uint, uint>): Result<bool, uint> {
+        let _total = coin.mint(amount, tx.sender);
+        let total = record(0x, amount);
+        let present = match some(total) { some(_) => true, none => false };
+        let decided = match r { ok(_value) => true, err(code) => code == 0 };
+        return ok(present && decided);
+    }
+}

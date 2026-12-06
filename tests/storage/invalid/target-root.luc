@@ -1,0 +1,9 @@
+// Non-assignable target: a context root.
+// expected 6:9: error: `block = …`: `block` is a reserved root of Lucid (block.height, block.time, block.burn_height, block.tenure_height, block.info(height).property, block.tenure_info(height).property, block.burn_info(burn_height).property), not a state variable. Only a state variable (`x = v;`, `x += v;`) or a map entry (`m[k] = v;`) receives an assignment
+
+contract Invalid {
+    public fn f(): Result<bool, uint> {
+        block = 1;
+        return ok(true);
+    }
+}

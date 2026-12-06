@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:16: error: return type: `f` is declared to return uint, but this value is of type Result<uint, uint>; handle the response with `?`, `?? return e`, `!` or `match`
+
+contract Invalid {
+    private fn g(a: uint): Result<uint, uint> { return if a > 0u { ok(a) } else { err(1u) }; }
+    readonly fn f(a: uint): uint {
+        return g(a);
+    }
+}

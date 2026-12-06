@@ -1,0 +1,8 @@
+// A mutable binding.
+// expected 5:13: error: `let mut`: a binding is immutable, Clarity has no mutable local variable. Bind each new value under another name; for a value that changes between two calls, a `state` variable
+contract Probe {
+    readonly fn f(n: uint): uint {
+        let mut total = n;
+        return total;
+    }
+}

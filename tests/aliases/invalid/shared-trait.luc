@@ -1,0 +1,6 @@
+// A file shares data types: a type alias of a trait belongs to the contract that imports it.
+// expected 3:10: error: type alias `Handler` of "../shared/Handlers.luc" cannot be imported: `Trait` belongs to the contract that imports the trait; a file shares data types
+import { Handler } from "../shared/Handlers.luc";
+contract SharedTrait {
+    readonly fn f(): bool { return true; }
+}

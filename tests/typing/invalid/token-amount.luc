@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:26: error: argument `amount` of `coin.mint`: expected uint, found int; a negative literal cannot be a uint
+
+contract Invalid {
+    fungible coin: Token;
+    public fn f(to: principal): Result<bool, uint> {
+        return coin.mint(-5, to);
+    }
+}

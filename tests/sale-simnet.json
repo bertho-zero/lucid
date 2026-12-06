@@ -1,0 +1,40 @@
+[
+  {
+    "epoch": "4.1",
+    "clarity": 7,
+    "before": {
+      "buyer": 100000000,
+      "seller": 0,
+      "other": 0,
+      "owner": "(ok (some 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5))",
+      "offer": "(some { price: u25000000, revision: u2, seller: 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5 })",
+      "supply": "(ok u100000000)"
+    },
+    "after": {
+      "buyer": 100000000,
+      "seller": 0,
+      "other": 0,
+      "owner": "(ok (some 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5))",
+      "offer": "(some { price: u25000000, revision: u2, seller: 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5 })",
+      "supply": "(ok u100000000)"
+    },
+    "settled": {
+      "buyer": 75000000,
+      "seller": 25000000,
+      "other": 0,
+      "owner": "(ok (some 'ST2CY5V39NHDPWSXMW9QDT3HC3GD6Q6XX4CFRK9AG))",
+      "offer": "none",
+      "supply": "(ok u100000000)"
+    },
+    "trace": "├── ( contract-call? ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.clarity-coin transfer ( get price quote ) buyer ( get seller quote ) none )  marketplace:12:11\n│   │ ↳ args: u25000000 ST2CY5V39NHDPWSXMW9QDT3HC3GD6Q6XX4CFRK9AG ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5 none\n│   │ ✸ ft transfer event: transfer 25000000 clarity-coin from ST2C...K9AG to ST1S...YPD5\n│   └── (ok true)\n├── ( contract-call? ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.collectible settle-sale id quote buyer )  marketplace:13:5\n│   │ ↳ args: u1 (tuple (price u25000000) (revision u1) (seller ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5)) ST2CY5V39NHDPWSXMW9QDT3HC3GD6Q6XX4CFRK9AG\n│   └── (err u403)\n└── (err u403)",
+    "rolledBackEvents": [],
+    "committedEvents": [
+      "ft_transfer_event",
+      "nft_transfer_event"
+    ],
+    "sameBlockResults": [
+      "(ok true)",
+      "(err u403)"
+    ]
+  }
+]

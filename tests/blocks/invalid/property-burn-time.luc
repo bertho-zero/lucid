@@ -1,0 +1,8 @@
+// Bitcoin blocks have no `time` property: the two clocks are read elsewhere.
+// expected 6:36: error: `time` is not a property of `block.burn_info(burn_height)`; properties: header_hash, pox_addrs; it is read on `block.info(height).time` or `block.tenure_info(height).time`
+
+contract Invalid {
+    readonly fn f(bh: uint): uint? {
+        return block.burn_info(bh).time;
+    }
+}

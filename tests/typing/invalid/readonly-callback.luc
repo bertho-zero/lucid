@@ -1,0 +1,14 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// A function that writes, given to fold, is called on each element.
+// expected 12:16: error: `xs.fold(add, 0)` writes: `add` (line 7) writes state variable `total` at line 8, but `sum` is declared readonly: a readonly function writes nothing. Declare it `public` or `private`
+
+contract Invalid {
+    state total: uint = 0;
+    private fn add(n: uint, acc: uint): uint {
+        total = acc + n;
+        return total;
+    }
+    readonly fn sum(xs: List<uint, 5>): uint {
+        return xs.fold(add, 0);
+    }
+}

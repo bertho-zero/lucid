@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:16: error: return type: `f` is declared to return uint, but this value is of type uint?; the value is optional
+
+contract Invalid {
+    private fn latest(n: uint, acc: uint?): uint? { return if n > 0 { some(n) } else { acc }; }
+    readonly fn f(xs: List<uint, 3>): uint {
+        return xs.fold(latest, none);
+    }
+}

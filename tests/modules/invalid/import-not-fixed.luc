@@ -1,0 +1,7 @@
+// A constant whose value depends on where it is evaluated.
+// expected 3:10: error: constant `OWNER` of "../lib/Shared.luc" cannot be imported: its value is not fixed: `tx.sender` (line 10) depends on the contract, the transaction or the block that evaluates it. A constant is shared when its value is made of literals, `ok`, `err`, `some`, `none`, tuples, lists, principals and operators on such constants
+import { OWNER } from "../lib/Shared.luc";
+
+contract Probe {
+    readonly fn owner(): principal { return OWNER; }
+}

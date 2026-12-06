@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:18: error: unknown field `amout`: the value is of type { amount: uint, owner: principal }, whose fields are amount, owner; close names: amount
+
+contract Invalid {
+    readonly fn f(e: { owner: principal, amount: uint }): uint {
+        return e.amout;
+    }
+}

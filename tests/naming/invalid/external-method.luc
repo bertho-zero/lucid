@@ -1,0 +1,10 @@
+// Rule 4: an external name is designated by the spelling whose conversion gives its actual name; an
+// actual name that has capitals is written between backticks (corpus/repro/18).
+// --dep legacy-oracle=../legacy-oracle.clar
+// expected 8:31: error: `getRawValue`: capital letter in a name, which is written in snake_case; close actual name: getRawValue; write `` `getRawValue` ``
+
+contract Invalid {
+    readonly fn f(): uint {
+        return .legacy_oracle.getRawValue().`Raw_Field`;
+    }
+}

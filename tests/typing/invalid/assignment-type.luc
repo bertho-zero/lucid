@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:17: error: assignment of `count`: the state variable is declared uint, but this value is of type bool
+
+contract Invalid {
+    state count: uint = 0u;
+    public fn f(): Result<bool, uint> {
+        count = count > 1u;
+        return ok(true);
+    }
+}

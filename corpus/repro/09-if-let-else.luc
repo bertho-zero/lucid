@@ -1,0 +1,11 @@
+contract Repro {
+    map m: Map<uint, uint>;
+    public fn f(a: uint): Result<uint, uint> {
+        if let some(v) = m[a] {
+            print(v);
+        } else {
+            print(0u);
+        }
+        return ok(a);
+    }
+}

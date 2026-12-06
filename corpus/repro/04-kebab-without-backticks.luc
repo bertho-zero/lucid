@@ -1,0 +1,5 @@
+contract Repro {
+    readonly fn f(a: { `new-impl`: principal, n: uint }): principal {
+        return a.new-impl;
+    }
+}

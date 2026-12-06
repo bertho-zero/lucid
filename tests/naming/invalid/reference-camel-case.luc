@@ -1,0 +1,10 @@
+// Rule 1: a reference repeats the declared spelling; a capital is refused with
+// the snake_case spelling (corpus/repro/20).
+// expected 8:16: error: `lastId`: capital letter in a name. Names are written in snake_case: write `last_id` (→ last-id)
+
+contract Invalid {
+    state last_id: uint = 0;
+    readonly fn f(): uint {
+        return lastId;
+    }
+}

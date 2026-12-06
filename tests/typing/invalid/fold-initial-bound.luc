@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:30: error: `.fold(f, initial)`: `keep` receives the accumulator in its parameter `acc`, of type Buff<8>, but the initial value is of type Buff<9>; the maximum length of the value (9) exceeds the declared bound (8)
+
+contract Invalid {
+    private fn keep(n: uint, acc: Buff<8>): Buff<8> { return if n > 0 { acc } else { 0x }; }
+    readonly fn f(xs: List<uint, 3>, seed: Buff<9>): Buff<8> {
+        return xs.fold(keep, seed);
+    }
+}

@@ -1,0 +1,6 @@
+// A type alias with the name of an imported one.
+// expected 5:10: error: `Memo` is already the name of the imported type alias `Memo` (line 3); rename the type alias, or import it under another name with `as`
+import { Memo } from "../shared/Payments.luc";
+contract ImportedName {
+    type Memo = Buff<32>?;
+}

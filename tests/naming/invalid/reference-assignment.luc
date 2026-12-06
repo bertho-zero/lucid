@@ -1,0 +1,10 @@
+// Rule 1: assignment under another spelling.
+// expected 7:9: error: `Total` is not declared; close name: state variable `total` (line 5); write `total`
+
+contract Invalid {
+    state total: uint = 0;
+    public fn f(): Result<uint, uint> {
+        Total = 1;
+        return ok(total);
+    }
+}

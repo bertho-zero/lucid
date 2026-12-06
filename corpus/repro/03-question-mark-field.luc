@@ -1,0 +1,6 @@
+contract Repro {
+    map m: Map<uint, { amount: uint }>;
+    readonly fn f(a: uint): uint {
+        return m[a]?.amount ?? 0u;
+    }
+}

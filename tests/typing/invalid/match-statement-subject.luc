@@ -1,0 +1,13 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:15: error: `match` some / none expects an optional value (T?), found uint
+
+contract Invalid {
+    const ERR = err(1);
+    public fn f(n: uint): Result<bool, uint> {
+        match n {
+            some(v) => require(v > 1, ERR),
+            none => require(false, ERR),
+        }
+        return ok(true);
+    }
+}

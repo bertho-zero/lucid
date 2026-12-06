@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: `-` expects integers (int or uint), found bool
+
+contract Invalid {
+    readonly fn f(a: bool): uint {
+        return a - 1u;
+    }
+}

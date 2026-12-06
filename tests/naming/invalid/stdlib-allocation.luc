@@ -1,0 +1,9 @@
+// Rule 2: allocation.
+// expected 7:33: error: `allAssetsUnsafe`: write `all_assets_unsafe` (the standard library is written one way only, in snake_case)
+
+contract Invalid {
+    interface script { fn run(): Result<bool, uint>; }
+    public fn f(s: Trait<script>): Result<bool, uint> {
+        return as contract with allAssetsUnsafe { s.run()? };
+    }
+}

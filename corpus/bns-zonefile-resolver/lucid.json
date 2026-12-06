@@ -1,0 +1,3 @@
+{ "epoch": "4.1",
+  "contracts": [ { "name": "zonefile-resolver", "source": "ZonefileResolver.luc" } ],
+  "dependencies": [ { "name": "BNS-V2", "source": "../deps/BNS-V2.clar" } ] }

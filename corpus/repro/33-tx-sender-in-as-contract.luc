@@ -1,0 +1,7 @@
+contract Repro {
+    public fn withdraw(amount: uint): Result<bool, uint> {
+        return as contract with stx(amount) {
+            stx.transfer(amount, contract.self, tx.sender)?
+        };
+    }
+}

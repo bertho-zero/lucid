@@ -1,0 +1,8 @@
+// Backticks designate a name without Lucid spelling, not a property.
+// expected 6:30: error: `` `time` ``: backticks designate a name without a Lucid spelling; write `time`
+
+contract Invalid {
+    readonly fn f(h: uint): uint? {
+        return block.info(h).`time`;
+    }
+}

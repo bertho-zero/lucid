@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:16: error: `.fold(f, initial)`: `add` expects a parameter `n` of type uint, but the elements of this sequence are of type bool
+
+contract Invalid {
+    private fn add(n: uint, acc: uint): uint { return n + acc; }
+    readonly fn f(xs: List<bool, 3>): uint {
+        return xs.fold(add, 0u);
+    }
+}

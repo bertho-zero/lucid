@@ -1,0 +1,5 @@
+contract Repro {
+    readonly fn f(a: uint?, b: uint): bool {
+        return a!==b;
+    }
+}

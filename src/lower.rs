@@ -1,0 +1,3402 @@
+use crate::names::{self, Externals, Interface};
+use crate::typer::Typed;
+use crate::types::Ty;
+use crate::{ast::*, clarity::*};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::OnceLock;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    Value,
+    State,
+    Map,
+    Ft,
+    Nft,
+    Function,
+    Trait,
+    // A contract imported by name: never emitted, each use is the contract literal.
+    Contract,
+}
+impl Role {
+    fn label(self) -> &'static str {
+        match self {
+            Role::Value => "constant",
+            Role::State => "state variable",
+            Role::Map => "map",
+            Role::Ft | Role::Nft => "token",
+            Role::Function => "function",
+            Role::Trait => "trait",
+            Role::Contract => "contract",
+        }
+    }
+    fn kind(self) -> &'static str {
+        match self {
+            Role::Value => "a constant",
+            Role::State => "a state variable",
+            Role::Map => "a map",
+            Role::Ft | Role::Nft => "a token",
+            Role::Function => "a function",
+            Role::Trait => "a trait",
+            Role::Contract => "a contract",
+        }
+    }
+}
+// A contract-level definition, under its published Clarity name in `Lower::globals`.
+struct Symbol {
+    role: Role,
+    source: String,
+    at: At,
+    // The Lucid spelling a reference has to repeat; `None` for a definition of a `clarity`
+    // block, which any spelling whose conversion is its name designates (names.rs, `find`).
+    lucid: Option<String>,
+    // Declared in the source, or brought by an import.
+    origin: Origin,
+}
+impl Symbol {
+    // How a diagnostic names it: "the state variable `total` (line 4)", "the imported
+    // contract `coin` (line 1)", "the constant `BASE` of `limits.luc` (line 2), copied because
+    // the imported constant `LIMIT` uses it".
+    fn described(&self, line: usize) -> String {
+        match &self.origin {
+            Origin::Imported { .. } => format!(
+                "the imported {} `{}` (line {line})",
+                self.role.label(),
+                self.source
+            ),
+            Origin::Hidden { from, by } => {
+                format!("the constant {from}, copied because the imported constant `{by}` uses it")
+            }
+            _ => format!("the {} `{}` (line {line})", self.role.label(), self.source),
+        }
+    }
+}
+// A parameter or a binding, under the key of its Lucid spelling (`Name::key`). `interface`
+// names the trait of a `Trait<I>` parameter, so that its methods are resolved against the
+// real ones.
+#[derive(Clone)]
+struct Local {
+    source: String,
+    published: String,
+    interface: Option<String>,
+    at: At,
+    parameter: bool,
+}
+impl Local {
+    fn label(&self) -> &'static str {
+        if self.parameter {
+            "parameter"
+        } else {
+            "binding"
+        }
+    }
+}
+type Locals = BTreeMap<String, Local>;
+enum Target {
+    Local(Local),
+    Global(String, Role),
+}
+enum Step {
+    Value(Form),
+    Bind(At, String, Form),
+    // A statement whose continuing branch receives the rest of a terminal block: the existing
+    // guard `if c { …; return x; }` (`(if c (begin … x) rest)`), and S1 of the v0.11. With no
+    // continuing branch, the statement is the value of the block and the rest is dropped.
+    Split(Box<dyn FnOnce(VecDeque<Form>) -> Form>),
+}
+// A branch of a statement lowered in a terminal block: done (it returns), or open to the rest
+// of the block, which it continues with.
+enum Part {
+    Done(Form),
+    Rest(Box<dyn FnOnce(VecDeque<Form>) -> Form>),
+}
+// The test of a statement lowered: the condition or the subject, the pattern and the Clarity
+// names an `if let` or a `match` binds, and the scopes of the two blocks.
+struct Opened {
+    test: Form,
+    names: Option<(Pattern, String, String)>,
+    first: Locals,
+    second: Locals,
+}
+// Where a block stands, which decides what `return` can mean at its end (R1 of the v0.11).
+#[derive(Clone, Copy, PartialEq)]
+enum Pos {
+    // Its value is the result of the function: the body, a branch of a terminal `if` or
+    // `match`, the exit value of a guard.
+    Terminal,
+    // Its value is ignored: a branch of an `if`, `if let` or `match` used as a statement.
+    Instruction,
+    // Its value is read: by a `let`, an argument, an operand, a condition, the body of an asset
+    // scope… Clarity has no value "never": `return` cannot end it.
+    Value,
+}
+// Folds the steps of a block around what follows them.
+fn fold(steps: Vec<Step>, mut tail: VecDeque<Form>) -> VecDeque<Form> {
+    for s in steps.into_iter().rev() {
+        match s {
+            Step::Value(v) => tail.push_front(v),
+            Step::Split(join) => {
+                let rest = std::mem::take(&mut tail);
+                tail.push_back(join(rest))
+            }
+            Step::Bind(at, n, v) => {
+                let mut args = vec![list(at, vec![list(at, vec![atom(at, n), v])])];
+                args.extend(tail.drain(..));
+                tail.push_back(app(at, "let", args))
+            }
+        }
+    }
+    tail
+}
+// Where a block that never ends leaves the function: its `return`, or the first one of the
+// statement whose branches all return.
+fn exit_at(b: &Block) -> At {
+    match (b.returns, b.stmts.last()) {
+        (Some(at), _) => at,
+        (None, Some(Stmt::If(cond))) => exit_at(&cond.then),
+        _ => b.tail.at,
+    }
+}
+// Whether the statement binds a name over what follows it in its block.
+fn binds(b: &Block) -> bool {
+    b.stmts.iter().any(|s| matches!(s, Stmt::Let(..)))
+}
+// The binding a branch of a statement introduces when it is a name of the source: the rest of
+// the block cannot move inside it, Clarity forbids shadowing (limit 5 of the v0.11).
+fn named(n: Option<&Name>) -> bool {
+    n.is_some_and(|n| !n.placeholder())
+}
+// The branches of a statement that continue (open blocks, a missing `else`), each with
+// whether it binds a name of the source.
+fn continuing(cond: &Cond, out: &mut Vec<bool>) {
+    let (first, second) = match &cond.test {
+        Test::Bool(_) => (None, None),
+        Test::Let { binding, other, .. } => (Some(binding), other.as_ref()),
+    };
+    if cond.then.end == End::Open {
+        out.push(named(first));
+    }
+    match &cond.otherwise {
+        None => out.push(false),
+        Some(Else::Block(b)) => {
+            if b.end == End::Open {
+                out.push(named(second));
+            }
+        }
+        Some(Else::If(next)) => continuing(next, out),
+    }
+}
+const UNREAD_RETURN: &str = "Clarity has no value `never`: exit before with a guard \
+    `if c { return e; }` or write `x ?? return e`";
+const RETURN_IN_ASSET_SCOPE: &str =
+    "return is not accepted at the end of the body of `as contract` \
+    or `restrict assets`: the value of the body is wrapped in ok(…) and does not leave the \
+    function. Write the value of the body without return. To leave the function from the body: \
+    a guard `if c { return e; }`, require(c, e), x? or x ?? return e";
+const EXIT_OUTSIDE_FUNCTION: &str = "`?? return` exits a function: \
+    it is not accepted in a declaration";
+const LAZY_EXIT_UNKNOWN: &str = "`?? return`: the type of this value is not known to the \
+    compiler (result of a function of a Clarity dependency or of a clarity block), which \
+    therefore cannot reserve the exit value for the none or err(…) case. Yet it calls a \
+    function, writes or can fail: it would be evaluated even for some(…) or ok(…). Give an \
+    exit value without effect (constant, literal, err(…) of a constant), or handle the \
+    value with a terminal `match`";
+// What receives an assignment, for the diagnostics of a place that does not.
+const ASSIGNABLE: &str = "Only a state variable (`x = v;`, `x += v;`) or a map entry \
+    (`m[k] = v;`) receives an assignment";
+// `{ ...base, a: { ...base.a, b: value } }`: the value of `base` with the field at `path`
+// replaced, as a spread.
+fn spread(base: &str, path: &[String], value: &str) -> String {
+    match path {
+        [] => value.to_owned(),
+        [first, rest @ ..] => format!(
+            "{{ ...{base}, {first}: {} }}",
+            spread(&format!("{base}.{first}"), rest, value)
+        ),
+    }
+}
+// A name for a binding or a declaration that Clarity reserves: what to write instead.
+const RENAMED_NATIVES: &[(&str, &str)] = &[
+    ("len", "length"),
+    ("list", "items"),
+    ("get", "value"),
+    ("fold", "total"),
+    ("filter", "kept"),
+    ("print", "message"),
+    ("concat", "joined"),
+    ("append", "appended"),
+    ("merge", "merged"),
+    ("hash160", "digest"),
+    ("sha256", "digest"),
+    ("sha512", "digest"),
+    ("keccak256", "digest"),
+    ("pow", "power"),
+    ("sqrti", "root"),
+    ("log2", "logarithm"),
+    ("not", "negated"),
+    ("and", "both"),
+    ("or", "either"),
+    ("xor", "flipped"),
+    ("begin", "start"),
+    ("tuple", "record"),
+    ("is-eq", "equal"),
+    ("to-int", "signed"),
+    ("to-uint", "unsigned"),
+    ("tx-sender", "sender"),
+    ("contract-caller", "caller"),
+    ("block-height", "height"),
+    ("stx-liquid-supply", "liquid_supply"),
+];
+// How a contract or a trait of a path is written: its Lucid spelling, the name itself when
+// a path can read it (with hyphens, as in Clarity), or the name between backticks.
+fn path_writing(real: &str) -> String {
+    if let Some(spelled) = names::spelled(real) {
+        return spelled;
+    }
+    let segment = real.starts_with(|c: char| c.is_ascii_alphabetic())
+        && real
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-');
+    if segment && real.contains('-') && !real.ends_with('-') {
+        real.to_owned()
+    } else {
+        format!("`{real}`")
+    }
+}
+// Context values `root.field`: Lucid spelling and Clarity keyword.
+pub const CONTEXT: &[(&str, &str, &str)] = &[
+    ("tx", "sender", "tx-sender"),
+    ("tx", "sponsor", "tx-sponsor?"),
+    ("contract", "caller", "contract-caller"),
+    ("contract", "self", "current-contract"),
+    ("block", "height", "stacks-block-height"),
+    ("block", "time", "stacks-block-time"),
+    ("block", "burn_height", "burn-block-height"),
+    ("block", "tenure_height", "tenure-height"),
+    ("chain", "id", "chain-id"),
+    ("chain", "is_mainnet", "is-in-mainnet"),
+    ("chain", "is_regtest", "is-in-regtest"),
+    ("stx", "liquid_supply", "stx-liquid-supply"),
+];
+// Context functions `root.method(parameters)`: Lucid spelling, Clarity function, parameters.
+pub const CONTEXT_CALLS: &[(&str, &str, &str, &str)] = &[
+    (
+        "stx",
+        "transfer",
+        "stx-transfer?",
+        "amount, sender, recipient",
+    ),
+    (
+        "stx",
+        "transfer_memo",
+        "stx-transfer-memo?",
+        "amount, sender, recipient, memo",
+    ),
+    ("stx", "burn", "stx-burn?", "amount, sender"),
+    ("stx", "balance_of", "stx-get-balance", "who"),
+    ("stx", "account", "stx-account", "who"),
+    ("contract", "of", "contract-of", "target"),
+];
+// Blocks read at a height (v0.12): `block.info(height).time` is `(get-stacks-block-info? time
+// height)`. Lucid spelling of the family, Clarity function, parameter. `block.info(height)`
+// alone is no value: Clarity reads one property at a time, and charges each read.
+pub type Family = (&'static str, &'static str, &'static str);
+pub const BLOCK_FAMILIES: &[Family] = &[
+    ("info", "get-stacks-block-info?", "height"),
+    ("tenure_info", "get-tenure-info?", "height"),
+    ("burn_info", "get-burn-block-info?", "burn_height"),
+];
+// A property that a family reads, from the registry (`properties`): its Lucid spelling, its
+// Clarity name, and the Lucid type of its value, which the family returns as an optional.
+pub struct Property {
+    pub lucid: String,
+    pub clarity: String,
+    pub typing: String,
+}
+// The properties of a Clarity function of `BLOCK_FAMILIES`, in the order of their names.
+pub fn properties(function: &str) -> &'static [Property] {
+    static TABLE: OnceLock<BTreeMap<String, Vec<Property>>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let registry: Value =
+            serde_json::from_str(include_str!("../primitives.json")).expect("bundled registry");
+        let mut out = BTreeMap::new();
+        for row in registry["entries"].as_array().unwrap() {
+            let Some(listed) = row["properties"].as_object() else {
+                continue;
+            };
+            let found = listed
+                .iter()
+                .map(|(clarity, typing)| Property {
+                    lucid: clarity.replace('-', "_"),
+                    clarity: clarity.clone(),
+                    typing: typing.as_str().expect("property type").to_owned(),
+                })
+                .collect();
+            out.insert(row["clarity_name"].as_str().unwrap().to_owned(), found);
+        }
+        out
+    });
+    table.get(function).map_or(&[], Vec::as_slice)
+}
+// The family that `block.<family>` names, as written in `block.info(h).time`, and its name.
+pub fn block_family(target: &Expr) -> Option<(&Name, &'static Family)> {
+    match &target.kind {
+        ExprKind::Member(base, family)
+            if !family.exact && matches!(&base.kind, ExprKind::Namespace(r) if r == "block") =>
+        {
+            let row = BLOCK_FAMILIES.iter().find(|row| row.0 == family.text)?;
+            Some((family, row))
+        }
+        _ => None,
+    }
+}
+// The properties of a family, for a message, and the one to suggest: `time` when it has one.
+fn property_list(family: &Family) -> (String, &'static str) {
+    let all = properties(family.1);
+    let list = all
+        .iter()
+        .map(|p| p.lucid.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let suggested = all
+        .iter()
+        .find(|p| p.lucid == "time")
+        .or(all.first())
+        .map_or("", |p| p.lucid.as_str());
+    (list, suggested)
+}
+// `from_consensus_buff<T>` on a type that holds a trait reference (verified in simnet, Clarinet
+// 4.2.0: none for a contract that implements the trait, bare or in an optional, a tuple, a
+// list or a Result; only the values without a contract, none, [] or err(…), decode).
+fn undecodable(held: &str) -> String {
+    format!(
+        "`from_consensus_buff` cannot decode a Trait<I> (here `{held}`): Clarity accepts the \
+         type, but returns none for every value that holds a contract. To decode a contract \
+         principal, write `from_consensus_buff<principal>(…)`"
+    )
+}
+// Methods of the tokens and maps of the contract: role, Lucid spelling, Clarity function.
+const STORAGE_METHODS: &[(Role, &str, &str)] = &[
+    (Role::Ft, "mint", "ft-mint?"),
+    (Role::Ft, "balance_of", "ft-get-balance"),
+    (Role::Ft, "transfer", "ft-transfer?"),
+    (Role::Ft, "total_supply", "ft-get-supply"),
+    (Role::Ft, "burn", "ft-burn?"),
+    (Role::Nft, "burn", "nft-burn?"),
+    (Role::Nft, "owner_of", "nft-get-owner?"),
+    (Role::Nft, "transfer", "nft-transfer?"),
+    (Role::Nft, "mint", "nft-mint?"),
+    (Role::Map, "set", "map-set"),
+    (Role::Map, "insert", "map-insert"),
+    (Role::Map, "delete", "map-delete"),
+];
+// The row whose Lucid spelling `n` repeats, among `rows` (spelling, row). The standard library
+// is written one way, in snake_case (v0.11): a spelling that differs only by case or separators
+// (`balanceOf`) is refused with the one to write. `shown` puts a spelling in its context.
+fn written<T>(
+    n: &Name,
+    rows: impl IntoIterator<Item = (&'static str, T)>,
+    shown: &dyn Fn(&str) -> String,
+) -> Result<Option<T>> {
+    let mut close = None;
+    for (lucid, row) in rows {
+        if n.exact {
+            continue;
+        }
+        if lucid == n.text {
+            return Ok(Some(row));
+        }
+        if names::key(lucid) == names::key(&n.text) {
+            close = Some(lucid);
+        }
+    }
+    match close {
+        Some(lucid) => fail(
+            n.at,
+            format!(
+                "`{}`: write `{}` (the standard library is written one way only, \
+                 in snake_case)",
+                shown(&n.text),
+                shown(lucid)
+            ),
+        ),
+        None => Ok(None),
+    }
+}
+// Methods of a value `x.method(parameters)`: the receiver is the first Clarity argument.
+pub const VALUE_METHODS: &[(&str, &str, &str)] = &[
+    ("is_some", "is-some", ""),
+    ("is_none", "is-none", ""),
+    ("is_ok", "is-ok", ""),
+    ("is_err", "is-err", ""),
+    ("len", "len", ""),
+    ("index_of", "index-of?", "item"),
+    ("concat", "concat", "other"),
+    ("append", "append", "item"),
+    ("element_at", "element-at?", "index"),
+    ("slice", "slice?", "from, to"),
+    ("replace_at", "replace-at?", "index, item"),
+];
+// Methods of a sequence that apply a function of the contract, given by its name:
+// `xs.map(f, ys)` is `(map f xs ys)`, `xs.filter(f)` is `(filter f xs)`, `xs.fold(f, init)`
+// is `(fold f xs init)`. Lucid spelling, Clarity function, parameters.
+pub const SEQUENCE_FUNCTIONS: &[(&str, &str, &str)] = &[
+    ("map", "map", "f, …sequences"),
+    ("filter", "filter", "f"),
+    ("fold", "fold", "f, initial"),
+];
+// `xs.as_max_len(20)` is `(as-max-len? xs u20)`: the bound is a literal, read by Clarity
+// when the contract is analysed.
+pub const AS_MAX_LEN: (&str, &str, &str) = ("as_max_len", "as-max-len?", "bound");
+// The bound of `as_max_len`: an integer literal, with or without the suffix `u`, that fits
+// the length of a Clarity sequence type.
+pub fn literal_bound(e: &Expr) -> Option<u32> {
+    match &e.kind {
+        ExprKind::Literal(text) => text.strip_prefix('u').unwrap_or(text).parse().ok(),
+        _ => None,
+    }
+}
+// Every method of a value, as the diagnostics list them.
+fn value_methods() -> String {
+    VALUE_METHODS
+        .iter()
+        .chain(SEQUENCE_FUNCTIONS)
+        .chain(std::iter::once(&AS_MAX_LEN))
+        .map(|row| format!("{}({})", row.0, row.2))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+// Allowances of `as contract with …` and `restrict assets of … with …`: Lucid spelling,
+// Clarity form, parameters.
+const ALLOWANCES: &[(&str, &str, &str)] = &[
+    ("stx", "with-stx", "amount"),
+    ("ft", "with-ft", "contract, name, amount"),
+    ("nft", "with-nft", "contract, name, ids"),
+    ("stacking", "with-stacking", "amount"),
+    ("staking", "with-staking", "amount"),
+    ("pox", "with-pox", ""),
+    ("all_assets_unsafe", "with-all-assets-unsafe", ""),
+];
+// The engine refuses a longer list (`MAX_ALLOWANCES`).
+const MAX_ALLOWANCES: usize = 128;
+// A token name as `with-ft` and `with-nft` read it: a Clarity name of at most 128
+// characters, or `*` for every token of the contract. Any other one aborts the transaction.
+fn token_name(text: &str) -> bool {
+    text == "*"
+        || (text.len() <= 128
+            && text.starts_with(|c: char| c.is_ascii_alphabetic())
+            && text
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_!?+<>=/*".contains(&c)))
+}
+fn arity(parameters: &str) -> usize {
+    parameters.split(", ").filter(|p| !p.is_empty()).count()
+}
+fn plural(count: usize) -> String {
+    format!("{count} argument{}", if count == 1 { "" } else { "s" })
+}
+fn sequence(mut forms: VecDeque<Form>) -> Form {
+    if forms.len() == 1 {
+        forms.pop_front().unwrap()
+    } else {
+        app(forms[0].at, "begin", forms.into())
+    }
+}
+// A name that is not known while compiling: one written with hyphens is already a
+// Clarity name, any other gets its conversion.
+pub fn unresolved(n: &Name) -> String {
+    if n.exact || n.text.contains('-') {
+        n.text.clone()
+    } else {
+        names::publish(&n.text)
+    }
+}
+pub struct Output {
+    pub program: Document,
+    pub probe: Document,
+    // The function bodies nested beyond what the simnet of Clarinet deploys.
+    pub deep: Vec<Deep>,
+}
+// A function body that the simnet of Clarinet 4.2.0 cannot deploy (clarity.rs, SIMNET_DEPTH):
+// the source of its first list too deep, the Clarity name of the function, the depth of that
+// list and the weight of the value it holds (lint.rs, `deep-nesting`).
+pub struct Deep {
+    pub at: At,
+    pub function: String,
+    pub depth: usize,
+    pub weight: usize,
+}
+struct Lower<'a> {
+    src: &'a str,
+    version: u8,
+    env: Option<&'a Externals>,
+    natives: BTreeMap<String, Value>,
+    globals: BTreeMap<String, Symbol>,
+    // The key of the Lucid spelling of a definition that `@name` publishes under another
+    // name: its published name.
+    renamed: BTreeMap<String, String>,
+    // Methods of each trait alias or interface, by Clarity name. `None`: not known here.
+    traits: BTreeMap<String, Option<BTreeSet<String>>>,
+    // Every Clarity name a word of the source may yield: fresh names avoid them.
+    spellings: BTreeSet<String>,
+    // The type each type name stands for: the tuple of a struct, the type of an alias.
+    aliases: BTreeMap<String, Type>,
+    // Where each struct and type alias is declared, the type aliases, and the type names that
+    // are imported.
+    types: BTreeMap<String, At>,
+    type_aliases: BTreeSet<String>,
+    imported_types: BTreeSet<String>,
+    serial: usize,
+    check: bool,
+    helpers: Vec<Form>,
+    // The types the checker inferred: they tell a contract call from a value method.
+    typed: &'a Typed,
+    // Whether the current expression belongs to a function.
+    inside: bool,
+    // What reads the value being lowered, for the diagnostic of a misplaced `return`.
+    reading: Option<String>,
+    // Lowering without S1, which places the rest of a terminal block in a branch: for the
+    // functions (by position) whose Clarity would otherwise nest beyond what the simnet deploys.
+    flat: bool,
+    flattened: BTreeSet<At>,
+    // Lowering a constant copied from another file: it may read the constants copied with it,
+    // which the source cannot name.
+    copying: bool,
+}
+// The trait alias of a value the checker typed `Trait<I>`.
+fn trait_of(ty: &Ty) -> Option<String> {
+    match ty {
+        Ty::Trait(alias) => Some(alias.to_string()),
+        _ => None,
+    }
+}
+#[cfg(test)]
+pub fn compile(src: &str, version: u8) -> Result<Output> {
+    compile_with(src, version, None)
+}
+#[cfg(test)]
+pub fn compile_with(src: &str, version: u8, env: Option<&Externals>) -> Result<Output> {
+    let module = crate::parser::Parser::parse(src)?;
+    let typed = crate::typer::check(&module, env);
+    let output = lower(src, version, &module, env, &typed)?;
+    // A unit test compiles what Clarinet would accept: a type error is a failure too.
+    match typed.errors.into_iter().next() {
+        Some(first) => fail(first.at, first.message),
+        None => Ok(output),
+    }
+}
+// `env` holds the contracts known while compiling. Without it (library use and unit
+// tests), external names get the plain kebab-case conversion.
+pub fn lower(
+    src: &str,
+    version: u8,
+    module: &Module,
+    env: Option<&Externals>,
+    typed: &Typed,
+) -> Result<Output> {
+    let file = module
+        .imports
+        .iter()
+        .find(|i| matches!(i.from, Source::File(..)));
+    if let (Some(import), false) = (file, module.resolved) {
+        return fail(import.at, "unresolved import of a file");
+    }
+    let registry: Value =
+        serde_json::from_str(include_str!("../primitives.json")).expect("bundled registry");
+    let natives = registry["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| (v["clarity_name"].as_str().unwrap().to_string(), v.clone()))
+        .collect();
+    let spellings = src
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty())
+        .flat_map(|word| [names::kebab(word), names::publish(word)])
+        .collect();
+    let mut l = Lower {
+        src,
+        version,
+        env,
+        natives,
+        globals: BTreeMap::new(),
+        renamed: BTreeMap::new(),
+        traits: BTreeMap::new(),
+        spellings,
+        aliases: BTreeMap::new(),
+        types: BTreeMap::new(),
+        type_aliases: BTreeSet::new(),
+        imported_types: BTreeSet::new(),
+        serial: 0,
+        check: false,
+        helpers: vec![],
+        typed,
+        inside: false,
+        reading: None,
+        flat: false,
+        flattened: BTreeSet::new(),
+        copying: false,
+    };
+    for d in &module.decls {
+        l.collect(d)?
+    }
+    let program = l.module(module)?;
+    // Nesting (F1 of v0.12): Clarity refuses a form deeper than PUBLISHED_DEPTH; the simnet of
+    // Clarinet cannot deploy a function body deeper than SIMNET_DEPTH, which a warning says.
+    let mut deep = vec![];
+    for form in crate::clarity::nesting(&program.text) {
+        if let Some(offset) = form.refused {
+            return fail(
+                program.source_at(offset),
+                format!(
+                    "the Clarity produced nests {} lists deep here, and Clarity refuses an \
+                     expression nested deeper than {} (`AST has too deep of an expression \
+                     nesting`): move part of it into a private function",
+                    crate::clarity::PUBLISHED_DEPTH + 1,
+                    crate::clarity::PUBLISHED_DEPTH
+                ),
+            );
+        }
+        if let (Some(function), Some((offset, depth, weight))) = (form.function, form.beyond) {
+            deep.push(Deep {
+                at: program.source_at(offset),
+                function,
+                depth,
+                weight,
+            });
+        }
+    }
+    l.check = true;
+    l.serial = 0;
+    let probe = l.module(module)?;
+    Ok(Output {
+        program,
+        probe,
+        deep,
+    })
+}
+impl<'a> Lower<'a> {
+    fn fresh(&mut self, prefix: &str) -> String {
+        loop {
+            let name = format!("lucid-{prefix}-{}", self.serial);
+            self.serial += 1;
+            if !self.src.contains(&name)
+                && !self.globals.contains_key(&name)
+                && !self.spellings.contains(&name)
+            {
+                return name;
+            }
+        }
+    }
+    fn line(&self, at: At) -> usize {
+        self.src[..at.min(self.src.len())]
+            .bytes()
+            .filter(|&b| b == b'\n')
+            .count()
+            + 1
+    }
+    // Clarity name of a field: converted, never reserved (a field lives in its tuple). The
+    // parser has checked its form, or that its backticks hold a name without Lucid spelling.
+    fn field(&self, n: &Name) -> String {
+        n.clarity()
+    }
+    // `x.field`: a field the source declared is read under its spelling (v0.11). A field of a
+    // Clarity type is read under the spelling whose conversion is its name, as an external
+    // name; one with a capital is written between backticks.
+    fn member(&self, x: &Expr, n: &Name) -> Result<String> {
+        let clarity = self.field(n);
+        if n.exact {
+            return Ok(clarity);
+        }
+        let ty = self.typed.of(x);
+        let tuple = match ty.shape().0 {
+            Ty::Optional(inner) => inner.shape().0,
+            other => other,
+        };
+        if names::capital(&n.text) {
+            let real: Vec<String> = match tuple {
+                Ty::Tuple(fields) => fields.iter().map(|f| f.name.clone()).collect(),
+                _ => vec![],
+            };
+            let advice =
+                (!real.is_empty()).then(|| names::advice(&n.text, &real, "field", names::writing));
+            return fail(n.at, Self::capital(n, advice));
+        }
+        Ok(clarity)
+    }
+    // A name that Clarity lets a contract define: neither a native function nor a keyword, which
+    // the deployment refuses (or Clarinet reports as a runtime failure at best). The parser has
+    // checked its form.
+    fn legal(&self, n: &Name, clarity: &str, what: &str) -> Result<()> {
+        self.lucid_name(n, what)?;
+        let Some(row) = self.natives.get(clarity) else {
+            return Ok(());
+        };
+        self.native_name(n, clarity, what, row)
+    }
+    // A name that Lucid keeps for itself: a root, a function of the standard library.
+    fn lucid_name(&self, n: &Name, what: &str) -> Result<()> {
+        if !n.exact && ROOTS.contains(&n.text.as_str()) {
+            return fail(
+                n.at,
+                format!(
+                    "`{n}` is a reserved root of Lucid ({}); rename the {what}",
+                    Self::members(&n.text)
+                ),
+            );
+        }
+        if let Some((_, form)) = FUNCTIONS.iter().find(|f| !n.exact && f.0 == n.text) {
+            return fail(
+                n.at,
+                format!("`{n}` is a reserved function of Lucid (`{form}`); rename the {what}"),
+            );
+        }
+        Ok(())
+    }
+    // A name that Clarity reserves, a native function or a keyword (`row`).
+    fn native_name(&self, n: &Name, clarity: &str, what: &str, row: &Value) -> Result<()> {
+        let kind = match row["kind"].as_str() {
+            Some("definition") => return Ok(()),
+            Some("keyword") => "keyword",
+            _ => "native function",
+        };
+        if let Some((at, published)) = &n.published {
+            return fail(
+                *at,
+                format!(
+                    "@name(\"{published}\"): `{published}` is a name reserved by Clarity \
+                     ({kind}), which no definition can take: the deployment would fail, \
+                     and @name cannot help. Choose another published name"
+                ),
+            );
+        }
+        let subject = if clarity == n.text {
+            format!("`{n}` is a")
+        } else {
+            format!("`{n}` becomes `{clarity}`, a")
+        };
+        let instead = RENAMED_NATIVES
+            .iter()
+            .find(|(native, _)| *native == clarity)
+            .map_or(String::new(), |(_, name)| format!(", for example `{name}`"));
+        fail(
+            n.at,
+            format!(
+                "{subject} name reserved by Clarity ({kind}): the deployment would fail; rename \
+                 the {what}{instead}"
+            ),
+        )
+    }
+    // The definition that holds `name`, as its published name or as the key of its Lucid
+    // spelling when `@name` publishes another one.
+    fn holder(&self, name: &str) -> Option<&Symbol> {
+        self.globals.get(name).or_else(|| {
+            self.renamed
+                .get(name)
+                .and_then(|published| self.globals.get(published))
+        })
+    }
+    // A definition of the contract. Clarity has one namespace per contract: its published name
+    // has to be free. The key of its Lucid spelling too, when `@name` publishes another name:
+    // a reference finds a definition by its spelling.
+    fn define(
+        &mut self,
+        n: Option<&Name>,
+        at: At,
+        (source, lucid): (String, Option<String>),
+        published: String,
+        (role, origin): (Role, &Origin),
+    ) -> Result<()> {
+        let key = n.map(Name::key).filter(|key| *key != published);
+        for (name, renamed) in [(Some(&published), false), (key.as_ref(), true)] {
+            let Some(name) = name else { continue };
+            let Some(first) = self.holder(name) else {
+                continue;
+            };
+            let imported =
+                |o: &Origin| matches!(o, Origin::Imported { .. } | Origin::Hidden { .. });
+            if imported(&first.origin) || imported(origin) {
+                let held = first.described(self.line(first.at));
+                let subject = match origin {
+                    Origin::Hidden { from, by } => format!(
+                        "the constant {from}, copied because the imported constant `{by}` uses \
+                         it,"
+                    ),
+                    Origin::Imported { .. } => format!("the imported `{source}`"),
+                    _ => format!("`{source}`"),
+                };
+                let other = match &first.origin {
+                    Origin::Imported { .. } if first.role == Role::Contract => {
+                        "the contract under another name".to_owned()
+                    }
+                    Origin::Imported { .. } | Origin::Hidden { .. } => {
+                        format!("`{}` under another name with `as`", first.source)
+                    }
+                    _ => "it under another name with `as`".to_owned(),
+                };
+                let advice = match origin {
+                    Origin::Hidden { .. } => {
+                        format!("import `{source}` under another name with `as`")
+                    }
+                    Origin::Imported { .. } => format!("import {other}"),
+                    _ => format!("rename the declaration, or import {other}"),
+                };
+                // A contract imported by name is not in the Clarity: only its Lucid name.
+                let taken = if first.role == Role::Contract {
+                    format!("{subject} is already the name of {held}")
+                } else {
+                    format!("{subject} takes the Clarity name `{name}`, already held by {held}")
+                };
+                return fail(at, format!("{taken}; {advice}"));
+            }
+            let message = if first.source == source {
+                format!("duplicate contract name `{source}`")
+            } else if let (false, Some((at, _))) = (renamed, n.and_then(|n| n.published.as_ref())) {
+                return fail(
+                    *at,
+                    format!(
+                        "@name(\"{name}\"): `{name}` is already the name of the {} `{}` (line {})",
+                        first.role.label(),
+                        first.source,
+                        self.line(first.at)
+                    ),
+                );
+            } else {
+                format!(
+                    "`{}` (line {}) and `{source}` give the same Clarity name `{name}`; \
+                     rename one of the two declarations",
+                    first.source,
+                    self.line(first.at)
+                )
+            };
+            return fail(at, message);
+        }
+        if let Some(key) = key {
+            self.renamed.insert(key, published.clone());
+        }
+        self.globals.insert(
+            published,
+            Symbol {
+                role,
+                source,
+                at,
+                lucid,
+                origin: origin.clone(),
+            },
+        );
+        Ok(())
+    }
+    // Contract-level name written in Lucid, published under `Name::clarity`. The alias of a
+    // `use` is a type name: published as written (`verbatim`).
+    fn declare(&mut self, n: &Name, role: Role, verbatim: bool, origin: &Origin) -> Result<()> {
+        let clarity = if verbatim {
+            n.text.clone()
+        } else {
+            n.clarity()
+        };
+        if role == Role::Contract {
+            // Never emitted: only the names of Lucid matter.
+            self.lucid_name(n, "imported contract")?;
+        } else {
+            self.legal(n, &clarity, "declaration")?;
+        }
+        let spelling = (n.to_string(), Some(n.text.clone()));
+        // A type name has no other key than its spelling.
+        let renamed = (!verbatim).then_some(n);
+        self.define(renamed, n.at, spelling, clarity, (role, origin))
+    }
+    // A struct or a type alias named `n`: a type name is declared once, and neither takes the
+    // name of a trait imported under an alias, which a type names too (`Trait<Reader>`).
+    fn type_name(&mut self, n: &str, at: At, what: &str, origin: &Origin) -> Result<()> {
+        if let Some(first) = self.types.get(n) {
+            let line = self.line(*first);
+            let earlier = if self.type_aliases.contains(n) {
+                "type alias"
+            } else {
+                "struct"
+            };
+            return fail(
+                at,
+                if self.imported_types.contains(n) {
+                    format!(
+                        "`{n}` is already the name of the imported {earlier} `{n}` (line \
+                         {line}); rename the {what}, or import it under another name with `as`"
+                    )
+                } else if what == "type alias" || earlier == "type alias" {
+                    format!(
+                        "duplicate type name `{n}`: the {earlier} `{n}` (line {line}) already \
+                         has it; rename the {what}"
+                    )
+                } else {
+                    format!("duplicate contract name `{n}`")
+                },
+            );
+        }
+        if let Some(symbol) = self.globals.get(n) {
+            if symbol.role == Role::Trait && symbol.lucid.as_deref() == Some(n) {
+                let line = self.line(symbol.at);
+                return fail(
+                    at,
+                    format!(
+                        "`{n}` is already the name of the imported trait `{n}` (line {line}), \
+                         which `Trait<{n}>` names; rename the {what}"
+                    ),
+                );
+            }
+        }
+        if matches!(origin, Origin::Imported { .. }) {
+            self.imported_types.insert(n.to_owned());
+        }
+        self.types.insert(n.to_owned(), at);
+        Ok(())
+    }
+    fn collect(&mut self, d: &Decl) -> Result<()> {
+        use DeclKind::*;
+        let origin = &d.origin;
+        match &d.kind {
+            Const(n, ..) => self.declare(n, Role::Value, false, origin),
+            State(n, ..) => self.declare(n, Role::State, false, origin),
+            Map(n, ..) => self.declare(n, Role::Map, false, origin),
+            Ft(n, ..) => self.declare(n, Role::Ft, false, origin),
+            Nft(n, ..) => self.declare(n, Role::Nft, false, origin),
+            Fn(_, n, ..) => self.declare(n, Role::Function, false, origin),
+            Contract(n, contract) => {
+                // A contract of the same deployer must be known, as for a call.
+                self.contract(contract, true)?;
+                self.declare(n, Role::Contract, false, origin)
+            }
+            Struct(n, p) => {
+                self.type_name(n, d.at, "struct", origin)?;
+                self.aliases.insert(n.clone(), Type::Tuple(p.clone()));
+                Ok(())
+            }
+            Alias(n, t) => {
+                self.type_name(&n.text, n.at, "type alias", origin)?;
+                self.type_aliases.insert(n.text.clone());
+                self.aliases.insert(n.text.clone(), t.clone());
+                Ok(())
+            }
+            Interface(n, methods) => {
+                let mut seen: BTreeMap<String, &Name> = BTreeMap::new();
+                for (m, ..) in methods {
+                    let clarity = m.clarity();
+                    self.legal(m, &clarity, "method")?;
+                    if let Some(first) = seen.insert(clarity.clone(), m) {
+                        return fail(
+                            m.at,
+                            if first.text == m.text {
+                                format!("duplicate method `{m}`")
+                            } else {
+                                format!(
+                                    "duplicate method: `{first}` and `{m}` give the Clarity \
+                                     name `{clarity}`"
+                                )
+                            },
+                        );
+                    }
+                }
+                self.traits
+                    .insert(n.clarity(), Some(seen.into_keys().collect()));
+                self.declare(n, Role::Trait, false, origin)
+            }
+            Use(n, path) => {
+                let (_, methods) = self.trait_path(path)?;
+                self.traits.insert(n.text.clone(), methods);
+                self.declare(n, Role::Trait, true, origin)
+            }
+            Implements(_) => Ok(()),
+            Native(forms) => {
+                let mut interface = names::Interface::default();
+                for f in forms {
+                    let Some(arg) = f.items.get(1) else { continue };
+                    let (name, r) = match f.head() {
+                        "define-constant" => (&arg.text, Role::Value),
+                        "define-data-var" => (&arg.text, Role::State),
+                        "define-map" => (&arg.text, Role::Map),
+                        "define-fungible-token" => (&arg.text, Role::Ft),
+                        "define-non-fungible-token" => (&arg.text, Role::Nft),
+                        "define-trait" | "use-trait" => (&arg.text, Role::Trait),
+                        "define-public" | "define-private" | "define-read-only" => {
+                            let Some(n) = arg.items.first() else { continue };
+                            (&n.text, Role::Function)
+                        }
+                        _ => continue,
+                    };
+                    if r == Role::Trait {
+                        interface.native(f);
+                        self.traits
+                            .insert(name.clone(), interface.traits.remove(name));
+                    }
+                    self.define(None, f.at, (name.clone(), None), name.clone(), (r, origin))?;
+                }
+                Ok(())
+            }
+        }
+    }
+    // Clarity spelling of `.contract` or `'ADDRESS.contract`, and what the contract
+    // offers when it is known. `required`: the contract is called or holds a trait, so
+    // one of the same deployer has to be part of the project. A spelling designates the
+    // contract its conversion names, and no other (v0.11); written with hyphens, the name
+    // itself.
+    fn contract(&self, c: &ContractRef, required: bool) -> Result<(String, Option<&'a Interface>)> {
+        let n = &c.name;
+        let address = c.address.as_deref().map(|a| a.trim_start_matches('\''));
+        if !n.exact && !n.text.contains('-') && names::capital(&n.text) {
+            let advice = self.env.map(|env| {
+                names::advice(&n.text, &env.names(address), "contract", |real| {
+                    format!(".{}", path_writing(real))
+                })
+            });
+            return fail(n.at, Self::capital(n, advice));
+        }
+        let name = match self.env {
+            Some(env) if !n.exact => {
+                let known = env.names(address);
+                match names::find(&n.text, &known) {
+                    Some(real) => real,
+                    None => {
+                        let close = names::nearest(&n.text, &known);
+                        let same = close
+                            .iter()
+                            .any(|real| names::key(real) == names::key(&n.text));
+                        let converted = unresolved(n);
+                        let shown = if converted == n.text {
+                            format!("`{n}`")
+                        } else {
+                            format!("`{n}` (`{converted}`)")
+                        };
+                        let advice = names::advice(&n.text, &known, "contract", |real| {
+                            format!(".{}", path_writing(real))
+                        });
+                        if required && address.is_none() {
+                            return fail(
+                                n.at,
+                                format!(
+                                    "unknown contract {shown}: neither a contract of the \
+                                     project nor a dependency of this name; {advice}. A \
+                                     dependency is declared with --dep NAME=file.clar or in \
+                                     `dependencies` of the manifest"
+                                ),
+                            );
+                        }
+                        if same {
+                            return fail(
+                                n.at,
+                                format!(
+                                    "unknown contract {shown}: no known contract has this \
+                                     name; {advice}"
+                                ),
+                            );
+                        }
+                        converted
+                    }
+                }
+            }
+            _ => unresolved(n),
+        };
+        let interface = self.env.and_then(|env| env.interface(address, &name));
+        let prefix = c.address.as_deref().unwrap_or("");
+        Ok((format!("{prefix}.{name}"), interface))
+    }
+    // Real name behind a spelling, among the names `real` of `owner` ("from the traits of
+    // `.oracle`", "from the trait `Source`"): the name its conversion gives, and no other
+    // (v0.11). Between backticks, the name itself.
+    fn external(
+        &self,
+        n: &Name,
+        real: Option<&BTreeSet<String>>,
+        owner: &str,
+        write: fn(&str) -> String,
+    ) -> Result<String> {
+        let capital = !n.exact && !n.text.contains('-') && names::capital(&n.text);
+        let Some(real) = real else {
+            if capital {
+                return fail(n.at, Self::capital(n, None));
+            }
+            return Ok(unresolved(n));
+        };
+        if capital {
+            return fail(
+                n.at,
+                Self::capital(n, Some(names::advice(&n.text, real, "such", write))),
+            );
+        }
+        let found = if n.exact {
+            real.get(&n.text).cloned()
+        } else {
+            names::find(&n.text, real)
+        };
+        if let Some(name) = found {
+            return Ok(name);
+        }
+        let converted = unresolved(n);
+        let shown = names::code(&n.to_string());
+        let subject = if n.exact || converted == n.text {
+            format!("{shown} is absent")
+        } else {
+            format!("{shown} becomes `{converted}`, absent")
+        };
+        fail(
+            n.at,
+            format!(
+                "{subject} {owner}; {}",
+                names::advice(&n.text, real, "such", write)
+            ),
+        )
+    }
+    // A plain spelling with a capital, which no Lucid name has: the snake_case spelling of its
+    // words, or what `advice` says of the real names close to it (`getRawValue` is written
+    // between backticks).
+    fn capital(n: &Name, advice: Option<String>) -> String {
+        let advice = advice.unwrap_or_else(|| {
+            let fixed = names::snake_case(&n.text);
+            format!(
+                "write `{fixed}` (→ {}), or the actual name between backticks if it has \
+                 capitals",
+                names::kebab(&fixed)
+            )
+        });
+        format!("`{n}`: capital letter in a name, which is written in snake_case; {advice}")
+    }
+    fn trait_path(&self, path: &TraitPath) -> Result<(String, Option<BTreeSet<String>>)> {
+        let (contract, interface) = self.contract(&path.contract, true)?;
+        let traits: Option<BTreeSet<String>> =
+            interface.map(|i| i.traits.keys().cloned().collect());
+        let name = self.external(
+            &path.name,
+            traits.as_ref(),
+            &format!("from the traits of `{contract}`"),
+            path_writing,
+        )?;
+        let methods = interface.and_then(|i| i.traits.get(&name).cloned());
+        Ok((format!("{contract}.{name}"), methods))
+    }
+    // What a name of the source designates: a binding in scope, then a definition of the
+    // contract. A reference repeats the spelling of its declaration exactly (v0.11): `Total`
+    // does not name `total`, and the diagnostic says what to write; a definition of a `clarity`
+    // block, which has no spelling, is named by the spelling whose conversion is its name.
+    // Between backticks, a name designates a definition without Lucid spelling only.
+    fn resolve(&self, n: &Name, locals: &Locals) -> Result<Option<Target>> {
+        if n.exact {
+            if let Some(local) = locals.values().find(|l| l.published == n.text) {
+                return fail(
+                    n.at,
+                    self.respell(n, local.label(), &local.source, local.at),
+                );
+            }
+            let Some(symbol) = self.globals.get(&n.text) else {
+                return Ok(None);
+            };
+            if let Some(lucid) = &symbol.lucid {
+                return fail(n.at, self.respell(n, symbol.role.label(), lucid, symbol.at));
+            }
+            return Ok(Some(Target::Global(n.text.clone(), symbol.role)));
+        }
+        // A spelling with a capital, not a constant, designates nothing (names.rs): the
+        // declaration close to it is suggested.
+        if names::capital(&n.text) {
+            return match self.near(n, locals) {
+                Some(message) => fail(n.at, message),
+                None => Ok(None),
+            };
+        }
+        let key = n.key();
+        if let Some(local) = locals.get(&key) {
+            if local.source != n.text {
+                return fail(
+                    n.at,
+                    self.misspelled(n, local.label(), &local.source, local.at),
+                );
+            }
+            if n.ignored() {
+                return fail(
+                    n.at,
+                    format!(
+                        "`{n}` is marked ignored: remove the `_` from its declaration (line {}) \
+                         to read it",
+                        self.line(local.at)
+                    ),
+                );
+            }
+            return Ok(Some(Target::Local(local.clone())));
+        }
+        let published = self.renamed.get(&key).unwrap_or(&key);
+        if let Some(symbol) = self.globals.get(published) {
+            if let Some(lucid) = symbol.lucid.as_ref().filter(|lucid| **lucid != n.text) {
+                return fail(
+                    n.at,
+                    self.misspelled(n, symbol.role.label(), lucid, symbol.at),
+                );
+            }
+            if let (Origin::Hidden { from, by }, false) = (&symbol.origin, self.copying) {
+                return fail(
+                    n.at,
+                    format!(
+                        "`{n}` is not imported: the imported constant `{by}` uses the constant \
+                         {from}, copied under this name. To read it, add it to the import of \
+                         `{by}`"
+                    ),
+                );
+            }
+            return Ok(Some(Target::Global(published.clone(), symbol.role)));
+        }
+        if let Some(message) = self.near(n, locals) {
+            return fail(n.at, message);
+        }
+        Ok(None)
+    }
+    // A backtick reference to a name declared in Lucid.
+    fn respell(&self, n: &Name, label: &str, lucid: &str, at: At) -> String {
+        let (shown, spelled) = (names::code(&n.to_string()), names::code(lucid));
+        format!(
+            "{shown}: the {label} {spelled} (line {}) publishes this name, but a reference \
+             repeats its Lucid name: write {spelled}",
+            self.line(at)
+        )
+    }
+    // A reference whose spelling is not the declared one, though both give the same key.
+    fn misspelled(&self, n: &Name, label: &str, lucid: &str, at: At) -> String {
+        let (shown, spelled) = (names::code(&n.to_string()), names::code(lucid));
+        format!(
+            "{shown} is not declared; the {label} {spelled} (line {}) gives the same Clarity \
+             name `{}`: write {spelled}",
+            self.line(at),
+            n.key()
+        )
+    }
+    // A declaration close to an undeclared reference, by case and separators, or under its
+    // published name: what to write instead.
+    fn near(&self, n: &Name, locals: &Locals) -> Option<String> {
+        // A struct or a type alias names a type, which an expression cannot use.
+        if let Some(&at) = self.types.get(&n.text).filter(|_| !n.exact) {
+            let what = if self.type_aliases.contains(&n.text) {
+                "a type alias"
+            } else {
+                "a struct"
+            };
+            return Some(format!(
+                "`{n}` is {what} (line {}), a type, not a value: it is written where a type is \
+                 expected (`x: {n}`)",
+                self.line(at)
+            ));
+        }
+        let folded = names::key(&n.text);
+        let key = n.key();
+        // Label, Lucid spelling and position of each declaration close to `n`.
+        let mut close: Vec<(&str, String, At)> = locals
+            .values()
+            .filter(|l| names::key(&l.source) == folded || l.published == key)
+            .map(|l| (l.label(), l.source.clone(), l.at))
+            .collect();
+        close.extend(self.globals.iter().filter_map(|(published, s)| {
+            let writing = s.lucid.clone().unwrap_or_else(|| names::writing(published));
+            let near = names::key(&writing) == folded || names::key(published) == folded;
+            (near && writing != n.text).then(|| (s.role.label(), writing, s.at))
+        }));
+        // The declaration whose spelling is the snake_case of the reference comes first.
+        let snake = names::snake_case(&n.text);
+        close.sort_by_key(|(_, lucid, _)| *lucid != snake);
+        let (label, lucid, at) = close.into_iter().next()?;
+        let line = self.line(at);
+        let (shown, spelled) = (names::code(&n.to_string()), names::code(&lucid));
+        if lucid.strip_prefix('_') == Some(n.text.as_str()) {
+            return Some(format!(
+                "{shown} is not declared; the {label} {spelled} (line {line}) is marked ignored: \
+                 to read it, remove the `_` from its declaration"
+            ));
+        }
+        Some(format!(
+            "{shown} is not declared; close name: {label} {spelled} (line {line}); write \
+             {spelled}"
+        ))
+    }
+    fn global(&self, n: &Name, locals: &Locals, role: Role) -> Result<Option<String>> {
+        Ok(match self.resolve(n, locals)? {
+            Some(Target::Global(clarity, r)) if r == role => Some(clarity),
+            _ => None,
+        })
+    }
+    // `Trait<I>`: the alias of a `use` is a type name, found as written; an `interface` or a
+    // trait of a `clarity` block, like any definition.
+    fn trait_named(&self, n: &Name) -> Result<Option<String>> {
+        if let Some(symbol) = self.globals.get(&n.text) {
+            if !n.exact && symbol.role == Role::Trait && symbol.lucid.as_ref() == Some(&n.text) {
+                return Ok(Some(n.text.clone()));
+            }
+        }
+        self.global(n, &Locals::new(), Role::Trait)
+    }
+    // The binding of a `let`, of a `match` arm or of an `if let`. `_` binds nothing:
+    // Clarity wants a name there, it gets one that nothing else can use.
+    fn binder(
+        &mut self,
+        locals: &mut Locals,
+        n: &Name,
+        interface: Option<String>,
+    ) -> Result<String> {
+        if n.placeholder() {
+            return Ok(self.fresh("unused"));
+        }
+        self.bind(locals, n, interface, false)
+    }
+    // Introduces a parameter or a binding. Clarity has no shadowing: the name must be
+    // new among the bindings in scope and among the definitions of the contract.
+    fn bind(
+        &self,
+        locals: &mut Locals,
+        n: &Name,
+        interface: Option<String>,
+        parameter: bool,
+    ) -> Result<String> {
+        let clarity = n.clarity();
+        let what = if parameter { "parameter" } else { "binding" };
+        self.legal(n, &clarity, what)?;
+        let source = n.text.clone();
+        let key = n.key();
+        let twin = locals
+            .get(&key)
+            .or_else(|| locals.values().find(|l| l.published == clarity));
+        if let Some(first) = twin {
+            return fail(
+                n.at,
+                if first.source == source {
+                    format!("duplicate binding `{n}`")
+                } else {
+                    format!(
+                        "duplicate binding: `{}` and `{n}` give the same Clarity name \
+                         `{clarity}`; rename one of the two",
+                        first.source
+                    )
+                },
+            );
+        }
+        if let Some(symbol) = self.globals.get(&clarity) {
+            if symbol.role == Role::Contract {
+                return fail(
+                    n.at,
+                    format!(
+                        "the {what} `{n}` takes the name of the imported contract `{}` (line {}), \
+                         which a reference could not tell from it: rename the {what}",
+                        symbol.source,
+                        self.line(symbol.at)
+                    ),
+                );
+            }
+            return fail(
+                n.at,
+                format!(
+                    "the {what} `{n}` takes the Clarity name `{clarity}`, already held by \
+                     {}. Clarity forbids shadowing a definition of the contract: rename the \
+                     {what}",
+                    symbol.described(self.line(symbol.at))
+                ),
+            );
+        }
+        if let Some(symbol) = self.renamed.get(&key).and_then(|p| self.globals.get(p)) {
+            return fail(
+                n.at,
+                format!(
+                    "the {what} `{n}` is spelled like the {} `{}` (line {}), published under \
+                     another name by @name: a reference could not tell which one it designates; \
+                     rename the {what}",
+                    symbol.role.label(),
+                    symbol.source,
+                    self.line(symbol.at)
+                ),
+            );
+        }
+        locals.insert(
+            key,
+            Local {
+                source,
+                published: clarity.clone(),
+                interface,
+                at: n.at,
+                parameter,
+            },
+        );
+        Ok(clarity)
+    }
+    fn module(&mut self, m: &Module) -> Result<Document> {
+        let mut forms = vec![];
+        let mut uses = vec![];
+        for d in &m.decls {
+            let lowered = self.decl(d)?;
+            if let DeclKind::Use(alias, _) = &d.kind {
+                uses.push((forms.len(), alias.text.clone()));
+            }
+            forms.extend(lowered)
+        }
+        forms.append(&mut self.helpers);
+        // An imported trait is declared by `use-trait` when the contract names it in a type,
+        // `<Alias>`, in Lucid or in a `clarity` block; `implements` takes its path.
+        let others: Vec<Form> = forms
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !uses.iter().any(|(at, _)| at == i))
+            .map(|(_, f)| f.clone())
+            .collect();
+        let text = Document::render(&others).text;
+        for (index, alias) in uses.into_iter().rev() {
+            if !text.contains(&format!("<{alias}>")) {
+                forms.remove(index);
+            }
+        }
+        Ok(Document::render(&forms))
+    }
+    // The type a type alias stands for, through any number of aliases; any other type as it
+    // is written. An unknown name, or a recursive alias, stays: `ty` reports it.
+    fn underlying(&self, t: &Type) -> Type {
+        let mut t = t.clone();
+        for _ in 0..=self.type_aliases.len() {
+            match &t {
+                Type::Named(n) if self.type_aliases.contains(n) => match self.aliases.get(n) {
+                    Some(named) => t = named.clone(),
+                    None => break,
+                },
+                _ => break,
+            }
+        }
+        t
+    }
+    fn ty(&self, t: &Type, at: At) -> Result<Form> {
+        self.expand(t, at, &mut BTreeSet::new())
+    }
+    fn expand(&self, t: &Type, at: At, open: &mut BTreeSet<String>) -> Result<Form> {
+        match t {
+            Type::Bound(n) => Ok(atom(at, n)),
+            Type::Named(n) if matches!(n.as_str(), "int" | "uint" | "principal" | "bool") => {
+                Ok(atom(at, n))
+            }
+            Type::Named(n) | Type::Alias(n) => {
+                let Some(named) = self.aliases.get(n).cloned() else {
+                    return fail(at, format!("unknown type `{n}`"));
+                };
+                if !open.insert(n.clone()) {
+                    return fail(
+                        at,
+                        if self.type_aliases.contains(n) {
+                            format!(
+                                "recursive type alias `{n}`: a type alias is replaced by its \
+                                 type, which cannot contain the alias, directly or through \
+                                 another type"
+                            )
+                        } else {
+                            format!("recursive struct `{n}`")
+                        },
+                    );
+                }
+                let out = self.expand(&named, at, open);
+                open.remove(n);
+                out
+            }
+            Type::Trait(n) => {
+                let Some(alias) = self.trait_named(n)? else {
+                    return fail(n.at, format!("unknown trait `{n}`"));
+                };
+                Ok(atom(at, format!("<{alias}>")))
+            }
+            Type::Tuple(p) => {
+                let mut fields = vec![];
+                for (n, t) in p.iter() {
+                    fields.push(list(
+                        at,
+                        vec![atom(at, self.field(n)), self.expand(t, at, open)?],
+                    ))
+                }
+                Ok(app(at, "tuple", fields))
+            }
+            Type::Form(n, args) => {
+                let (name, rev) = match n.as_str() {
+                    "Result" => ("response", false),
+                    "List" => ("list", true),
+                    "Buff" => ("buff", false),
+                    "Ascii" => ("string-ascii", false),
+                    "Utf8" => ("string-utf8", false),
+                    "optional" => ("optional", false),
+                    _ => unreachable!(),
+                };
+                let mut a = args
+                    .iter()
+                    .map(|v| self.expand(v, at, open))
+                    .collect::<Result<Vec<_>>>()?;
+                if rev {
+                    a.reverse()
+                }
+                Ok(app(at, name, a))
+            }
+        }
+    }
+    // The `Trait<I>` that a type to decode holds, through its structs.
+    fn holds_trait(&self, t: &Type, open: &mut BTreeSet<String>) -> Option<String> {
+        match t {
+            Type::Trait(n) => Some(format!("Trait<{n}>")),
+            Type::Form(_, args) => args.iter().find_map(|t| self.holds_trait(t, open)),
+            Type::Tuple(fields) => fields.iter().find_map(|(_, t)| self.holds_trait(t, open)),
+            Type::Named(n) | Type::Alias(n) => {
+                let named = self.aliases.get(n)?.clone();
+                if !open.insert(n.clone()) {
+                    return None;
+                }
+                let held = self.holds_trait(&named, open);
+                open.remove(n);
+                held
+            }
+            Type::Bound(_) => None,
+        }
+    }
+    fn params(&self, at: At, p: &Params) -> Result<Vec<Form>> {
+        p.iter()
+            .map(|(n, t)| Ok(list(at, vec![atom(at, n.clarity()), self.ty(t, at)?])))
+            .collect()
+    }
+    // Witnesses run only through static analysis in a separate temporary contract.
+    // The exported contract never calls a witness or pays for one.
+    fn witness(&mut self, at: At, t: &Type) -> Result<String> {
+        let name = self.fresh("check");
+        let arg = self.fresh("arg");
+        let ty = self.ty(t, at)?;
+        let sig = app(at, &name, vec![list(at, vec![atom(at, arg), ty])]);
+        self.helpers
+            .push(app(at, "define-private", vec![sig, atom(at, "true")]));
+        Ok(name)
+    }
+    fn annotated(&mut self, at: At, t: Option<&Type>, e: Form) -> Result<Form> {
+        let Some(t) = t else { return Ok(e) };
+        if !self.check {
+            self.ty(t, at)?;
+            return Ok(e);
+        }
+        let witness = self.witness(at, t)?;
+        let n = self.fresh("value");
+        let binds = list(at, vec![list(at, vec![atom(at, &n), e])]);
+        Ok(app(
+            at,
+            "let",
+            vec![binds, app(at, &witness, vec![atom(at, &n)]), atom(at, &n)],
+        ))
+    }
+    fn decl(&mut self, d: &Decl) -> Result<Vec<Form>> {
+        use DeclKind::*;
+        let at = d.at;
+        let empty = Locals::new();
+        let f = match &d.kind {
+            Native(forms) => return Ok(forms.iter().map(|f| raw(f.at, &f.text)).collect()),
+            Struct(n, _) => {
+                let t = Type::Alias(n.clone());
+                self.ty(&t, at)?;
+                if self.check {
+                    self.witness(at, &t)?;
+                }
+                return Ok(vec![]);
+            }
+            // Nothing is emitted: each use is replaced by the type, checked here once.
+            Alias(n, _) => {
+                let t = Type::Alias(n.text.clone());
+                self.ty(&t, n.at)?;
+                if self.check {
+                    self.witness(n.at, &t)?;
+                }
+                return Ok(vec![]);
+            }
+            Contract(..) => return Ok(vec![]),
+            Const(n, t, e) => {
+                self.copying = matches!(d.origin, Origin::Imported { .. } | Origin::Hidden { .. });
+                let expr = self.expr(e, &empty);
+                self.copying = false;
+                let expr = expr?;
+                app(
+                    at,
+                    "define-constant",
+                    vec![atom(at, n.clarity()), self.annotated(at, t.as_ref(), expr)?],
+                )
+            }
+            State(n, t, e) => app(
+                at,
+                "define-data-var",
+                vec![
+                    atom(at, n.clarity()),
+                    self.ty(t, at)?,
+                    self.expr(e, &empty)?,
+                ],
+            ),
+            Map(n, k, v) => app(
+                at,
+                "define-map",
+                vec![atom(at, n.clarity()), self.ty(k, at)?, self.ty(v, at)?],
+            ),
+            Ft(n, cap) => {
+                let mut args = vec![atom(at, n.clarity())];
+                if let Some(c) = cap {
+                    args.push(self.expr(c, &empty)?)
+                }
+                app(at, "define-fungible-token", args)
+            }
+            Nft(n, t) => app(
+                at,
+                "define-non-fungible-token",
+                vec![atom(at, n.clarity()), self.ty(t, at)?],
+            ),
+            Fn(vis, name, p, ret, b) => {
+                let n = &name.clarity();
+                if vis == "public"
+                    && !matches!(self.underlying(ret), Type::Form(k, _) if k == "Result")
+                {
+                    return fail(at, "a public function must declare Result<T,E>");
+                }
+                let mut locals = Locals::new();
+                for (n, t) in p {
+                    let interface = match self.underlying(t) {
+                        Type::Trait(alias) => self.trait_named(&alias)?,
+                        _ => None,
+                    };
+                    self.bind(&mut locals, n, interface, true)?;
+                }
+                let params = self.params(at, p)?;
+                let sig = app(at, n, params.clone());
+                let op = match vis.as_str() {
+                    "readonly" => "define-read-only",
+                    "public" => "define-public",
+                    _ => "define-private",
+                };
+                self.inside = true;
+                self.flat = self.flattened.contains(&at);
+                let serial = self.serial;
+                let mut body = self.block(b, &locals, Pos::Terminal);
+                // S1 nests the rest of a terminal block in a branch. Beyond what the simnet of
+                // Clarinet deploys, the function is lowered without it, as its guards are
+                // elsewhere (`(asserts! (not c) (begin A e))`, S2), if that nests less. The
+                // probe repeats the choice made for the program.
+                if let (Ok(form), false, false) = (&body, self.check, self.flat) {
+                    let nested = |f: &Form| {
+                        let defined = app(at, op, vec![sig.clone(), f.clone()]);
+                        let text = Document::render(&[defined]).text;
+                        crate::clarity::nesting(&text)
+                            .first()
+                            .map_or(0, |n| n.simnet)
+                    };
+                    let with_s1 = nested(form);
+                    if with_s1 > crate::clarity::SIMNET_DEPTH {
+                        let after = self.serial;
+                        self.serial = serial;
+                        self.flat = true;
+                        let flat = self.block(b, &locals, Pos::Terminal);
+                        match flat {
+                            Ok(flat) if nested(&flat) < with_s1 => {
+                                body = Ok(flat);
+                                self.flattened.insert(at);
+                                self.serial = self.serial.max(after);
+                            }
+                            _ => self.serial = after,
+                        }
+                    }
+                }
+                self.flat = false;
+                self.inside = false;
+                let body = body?;
+                if self.check {
+                    let w = self.witness(at, ret)?;
+                    let checker = self.fresh("returns");
+                    let args = p.iter().map(|(a, _)| atom(at, a.clarity())).collect();
+                    self.helpers.push(app(
+                        at,
+                        "define-private",
+                        vec![
+                            app(at, &checker, params),
+                            app(at, &w, vec![app(at, n, args)]),
+                        ],
+                    ));
+                }
+                app(at, op, vec![sig, body])
+            }
+            Use(n, path) => app(
+                at,
+                "use-trait",
+                vec![atom(at, &n.text), atom(at, self.trait_path(path)?.0)],
+            ),
+            Implements(path) => app(at, "impl-trait", vec![atom(at, self.trait_path(path)?.0)]),
+            Interface(n, methods) => {
+                let mut out = vec![];
+                for (name, p, t) in methods {
+                    let args = p
+                        .iter()
+                        .map(|(_, t)| self.ty(t, at))
+                        .collect::<Result<_>>()?;
+                    out.push(app(
+                        at,
+                        &name.clarity(),
+                        vec![list(at, args), self.ty(t, at)?],
+                    ))
+                }
+                app(
+                    at,
+                    "define-trait",
+                    vec![atom(at, n.clarity()), list(at, out)],
+                )
+            }
+        };
+        Ok(vec![f])
+    }
+    fn block(&mut self, b: &Block, parent: &Locals, pos: Pos) -> Result<Form> {
+        Ok(sequence(self.block_forms(b, parent, pos)?))
+    }
+    // `return` ends a block whose value is read: the diagnostic says what reads it.
+    fn misplaced_return(&self) -> String {
+        format!(
+            "return ends a block whose value is read (here: {}): {UNREAD_RETURN}",
+            self.reading.as_deref().unwrap_or("a read value")
+        )
+    }
+    // Lowers with `what` as the reader of the values below, for the diagnostic of a `return`
+    // that ends a block whose value is read.
+    fn reading<T>(
+        &mut self,
+        what: impl Into<String>,
+        lower: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let outer = self.reading.replace(what.into());
+        let result = lower(self);
+        self.reading = outer;
+        result
+    }
+    // The expressions of a block, in order: a single one unless the block starts with
+    // statements that bind nothing.
+    fn block_forms(&mut self, b: &Block, parent: &Locals, pos: Pos) -> Result<VecDeque<Form>> {
+        if pos == Pos::Value && b.end == End::Return {
+            return fail(exit_at(b), self.misplaced_return());
+        }
+        let mut locals = parent.clone();
+        // A match arm written as one instruction: `(asserts! c e)` alone, without `true`.
+        if let ([s @ (Stmt::Require(..) | Stmt::Store(..))], true, Pos::Instruction) =
+            (b.stmts.as_slice(), b.bare, pos)
+        {
+            let mut steps = vec![];
+            self.step(s, &mut locals, false, &mut steps)?;
+            if let [Step::Value(form)] = steps.as_slice() {
+                return Ok(VecDeque::from([form.clone()]));
+            }
+        }
+        let mut steps = Vec::new();
+        for s in &b.stmts {
+            self.step(s, &mut locals, pos == Pos::Terminal, &mut steps)?;
+        }
+        let tail = match (b.returns, pos) {
+            // `return e;` leaves the function from an instruction block: `asserts!` is the only
+            // form that exits after statements, whatever the position (limit 3).
+            (Some(at), Pos::Instruction) => {
+                let exit = self.expr_in(&b.tail, &locals, Pos::Terminal)?;
+                app(at, "asserts!", vec![atom(at, "false"), exit])
+            }
+            (Some(_), _) => self.expr_in(&b.tail, &locals, Pos::Terminal)?,
+            (None, _) => self.expr_in(&b.tail, &locals, pos)?,
+        };
+        Ok(fold(steps, VecDeque::from([tail])))
+    }
+    // A statement of a block. `terminal`: the value of the block is the result of the
+    // function, and a statement that leaves it may take the rest of the block as a branch.
+    fn step(
+        &mut self,
+        s: &Stmt,
+        locals: &mut Locals,
+        terminal: bool,
+        steps: &mut Vec<Step>,
+    ) -> Result<()> {
+        let step = match s {
+            Stmt::Let(at, n, t, e) => {
+                let expr = self.reading(format!("the value of `{n}`"), |l| l.expr(e, locals))?;
+                // A binding whose value is a `Trait<I>` is one too: `let same = token;`.
+                let interface = trait_of(self.typed.of(e));
+                let name = self.binder(locals, n, interface)?;
+                Step::Bind(*at, name, self.annotated(*at, t.as_ref(), expr)?)
+            }
+            Stmt::Store(at, place, op, e) => {
+                let what = format!("the value assigned to `{}`", self.written(place));
+                let form = self.reading(what, |l| l.store(*at, place, op.as_deref(), e, locals))?;
+                Step::Value(form)
+            }
+            Stmt::Require(at, c, e) => {
+                let test = self.reading("the condition of require", |l| l.expr(c, locals))?;
+                let exit = self.reading("the exit value of require", |l| l.exit(e, locals))?;
+                Step::Value(app(*at, "asserts!", vec![test, exit]))
+            }
+            Stmt::If(cond) => return self.conditional(cond, locals, terminal, steps),
+            Stmt::Eval(e) if matches!(e.kind, ExprKind::Assets(_)) => {
+                return fail(
+                    e.at,
+                    "ignored result: this block returns a Result<T, uint> that says whether the \
+                     allocations were respected; handle it with `?`, \
+                     `?? return e`, `match` or `let _ = … ;`",
+                )
+            }
+            Stmt::Eval(e) => {
+                let what = "a statement whose branches end with values";
+                Step::Value(self.reading(what, |l| l.expr(e, locals))?)
+            }
+        };
+        steps.push(step);
+        Ok(())
+    }
+    // An `if`, `if let` or `match` used as a statement (R4 to R6 of the v0.11). Its branches
+    // are instruction blocks; one that ends with `return e` leaves the function.
+    fn conditional(
+        &mut self,
+        cond: &Cond,
+        locals: &Locals,
+        terminal: bool,
+        steps: &mut Vec<Step>,
+    ) -> Result<()> {
+        let mut open = vec![];
+        continuing(cond, &mut open);
+        // Every branch returns, in a terminal block: the statement is the value of the block,
+        // `(if c x y)`, and nothing follows it (the parser refuses an unreachable statement).
+        if terminal && open.is_empty() {
+            let form = match self.split(cond, locals)? {
+                Part::Done(form) => form,
+                Part::Rest(_) => unreachable!("no branch continues"),
+            };
+            steps.push(Step::Split(Box::new(move |_| form)));
+            return Ok(());
+        }
+        if let Test::Bool(test) = &cond.test {
+            // The guard `if c { return e; }`: `(asserts! (not c) e)`, wherever it stands.
+            if cond.then.stmts.is_empty() && cond.then.returns.is_some() {
+                let pass = self.reading("the condition of if", |l| l.negated(test, locals))?;
+                let value = self.expr_in(&cond.then.tail, locals, Pos::Terminal)?;
+                steps.push(Step::Value(app(cond.at, "asserts!", vec![pass, value])));
+                return self.otherwise(cond.otherwise.as_ref(), locals, terminal, steps);
+            }
+        }
+        // S1: in a terminal block, the only branch that continues takes the rest of the block,
+        // when it binds no name of the source (`(if c (begin A e) rest)`, `(match o v (begin A
+        // e) rest)`).
+        if terminal && open == [false] && !self.flat {
+            let Part::Rest(join) = self.split(cond, locals)? else {
+                unreachable!("one branch continues")
+            };
+            steps.push(Step::Split(join));
+            return Ok(());
+        }
+        if let Test::Bool(test) = &cond.test {
+            // `if c { A; return e; }` outside S1: `(asserts! (not c) (begin A e))`, then the
+            // rest of the chain.
+            if cond.then.end == End::Return {
+                let pass = self.reading("the condition of if", |l| l.negated(test, locals))?;
+                let exit = self.block(&cond.then, locals, Pos::Terminal)?;
+                steps.push(Step::Value(app(cond.at, "asserts!", vec![pass, exit])));
+                return self.otherwise(cond.otherwise.as_ref(), locals, terminal, steps);
+            }
+        }
+        // The general form (S2): each branch an instruction block that ends with `true`, or
+        // with `(asserts! false e)` when it returns.
+        let form = self.instruction(cond, locals)?;
+        steps.push(Step::Value(form));
+        Ok(())
+    }
+    // What remains of a chain once its first branch is lowered to `asserts!`.
+    fn otherwise(
+        &mut self,
+        rest: Option<&Else>,
+        locals: &Locals,
+        terminal: bool,
+        steps: &mut Vec<Step>,
+    ) -> Result<()> {
+        match rest {
+            None => Ok(()),
+            Some(Else::If(next)) => self.conditional(next, locals, terminal, steps),
+            // A block that binds a name stays one form: its bindings would cover the rest.
+            Some(Else::Block(b)) if binds(b) => {
+                steps.push(Step::Value(self.block(b, locals, Pos::Instruction)?));
+                Ok(())
+            }
+            Some(Else::Block(b)) => {
+                let mut inside = locals.clone();
+                for s in &b.stmts {
+                    self.step(s, &mut inside, terminal, steps)?;
+                }
+                if let Some(at) = b.returns {
+                    let exit = self.expr_in(&b.tail, &inside, Pos::Terminal)?;
+                    steps.push(Step::Value(app(
+                        at,
+                        "asserts!",
+                        vec![atom(at, "false"), exit],
+                    )));
+                }
+                Ok(())
+            }
+        }
+    }
+    // The test of a statement: `if c`, or the subject of `if let` / `match` and the Clarity
+    // names of its bindings, in the scopes of its two blocks.
+    fn opened(&mut self, test: &Test, locals: &Locals) -> Result<Opened> {
+        let mut first = locals.clone();
+        let mut second = locals.clone();
+        match test {
+            Test::Bool(test) => {
+                let test = self.reading("the condition of if", |l| l.expr(test, locals))?;
+                Ok(Opened {
+                    test,
+                    names: None,
+                    first,
+                    second,
+                })
+            }
+            Test::Let {
+                pattern,
+                binding,
+                subject,
+                other,
+                ..
+            } => {
+                let test = self.reading("the subject of if let or match", |l| {
+                    l.expr(subject, locals)
+                })?;
+                let name =
+                    self.binder(&mut first, binding, trait_of(self.typed.binding(binding)))?;
+                let other = match other {
+                    // The other side of a response, which the source does not write.
+                    Some(n) if n.text.is_empty() => self.fresh(match pattern {
+                        Pattern::Err => "ok",
+                        _ => "err",
+                    }),
+                    Some(n) => self.binder(&mut second, n, trait_of(self.typed.binding(n)))?,
+                    None => String::new(),
+                };
+                Ok(Opened {
+                    test,
+                    names: Some((*pattern, name, other)),
+                    first,
+                    second,
+                })
+            }
+        }
+    }
+    // `(if c a b)` or `(match x v a b)`, `(match x v a e b)` for a response.
+    fn branching(
+        at: At,
+        test: Form,
+        opened: Option<(Pattern, String, String)>,
+        a: Form,
+        b: Form,
+    ) -> Form {
+        match opened {
+            None => app(at, "if", vec![test, a, b]),
+            Some((Pattern::Some, v, _)) => app(at, "match", vec![test, atom(at, v), a, b]),
+            Some((Pattern::Ok, v, e)) => {
+                app(at, "match", vec![test, atom(at, v), a, atom(at, e), b])
+            }
+            Some((Pattern::Err, e, v)) => {
+                app(at, "match", vec![test, atom(at, v), b, atom(at, e), a])
+            }
+        }
+    }
+    // A statement in the general form: its blocks are instructions.
+    fn instruction(&mut self, cond: &Cond, locals: &Locals) -> Result<Form> {
+        let Opened {
+            test,
+            names,
+            first,
+            second,
+        } = self.opened(&cond.test, locals)?;
+        let then = self.block(&cond.then, &first, Pos::Instruction)?;
+        let other = match &cond.otherwise {
+            None => atom(cond.at, "true"),
+            Some(Else::Block(b)) => self.block(b, &second, Pos::Instruction)?,
+            Some(Else::If(next)) => self.instruction(next, &second)?,
+        };
+        Ok(Self::branching(cond.at, test, names, then, other))
+    }
+    // A statement in a terminal block: the branches that return are terminal, and the branch
+    // that continues, if any, receives the rest of the block.
+    fn split(&mut self, cond: &Cond, locals: &Locals) -> Result<Part> {
+        let Opened {
+            test,
+            names: opened,
+            first,
+            second,
+        } = self.opened(&cond.test, locals)?;
+        let then = self.part(&cond.then, &first)?;
+        let other = match &cond.otherwise {
+            None => Part::Rest(Box::new(sequence)),
+            Some(Else::Block(b)) => self.part(b, &second)?,
+            Some(Else::If(next)) => self.split(next, &second)?,
+        };
+        let at = cond.at;
+        Ok(match (then, other) {
+            (Part::Done(a), Part::Done(b)) => Part::Done(Self::branching(at, test, opened, a, b)),
+            (Part::Rest(a), Part::Done(b)) => Part::Rest(Box::new(move |rest| {
+                Self::branching(at, test, opened, a(rest), b)
+            })),
+            (Part::Done(a), Part::Rest(b)) => Part::Rest(Box::new(move |rest| {
+                Self::branching(at, test, opened, a, b(rest))
+            })),
+            (Part::Rest(_), Part::Rest(_)) => unreachable!("one branch continues"),
+        })
+    }
+    // A branch of a statement in a terminal block.
+    fn part(&mut self, b: &Block, locals: &Locals) -> Result<Part> {
+        if b.end != End::Open {
+            return Ok(Part::Done(self.block(b, locals, Pos::Terminal)?));
+        }
+        // Its bindings would cover the rest: the branch stays one form, before the rest.
+        if binds(b) {
+            let form = self.block(b, locals, Pos::Instruction)?;
+            return Ok(Part::Rest(Box::new(move |rest| {
+                let mut forms = VecDeque::from([form]);
+                forms.extend(rest);
+                sequence(forms)
+            })));
+        }
+        let mut inside = locals.clone();
+        let mut steps = vec![];
+        for s in &b.stmts {
+            self.step(s, &mut inside, true, &mut steps)?;
+        }
+        Ok(Part::Rest(Box::new(move |rest| {
+            sequence(fold(steps, rest))
+        })))
+    }
+    // An expression as the source writes it, on one line, for a diagnostic.
+    fn written(&self, e: &Expr) -> String {
+        self.src[e.at..e.end.max(e.at)]
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+    // `place = e;` and `place op= e;`. A `state` variable is written by `var-set`, `x op= e`
+    // being `x = x op e`; an entry of a map by `map-set`, the key evaluated before the value.
+    // Anything else is refused with what to write instead, in the names of the source.
+    fn store(
+        &mut self,
+        at: At,
+        place: &Expr,
+        op: Option<&str>,
+        value: &Expr,
+        locals: &Locals,
+    ) -> Result<Form> {
+        use ExprKind::*;
+        let assign = op.map_or("=".to_owned(), |op| format!("{op}="));
+        let statement = format!("`{} {assign} …`", self.written(place));
+        match &place.kind {
+            Name(n) if n.placeholder() => fail(
+                place.at,
+                "`_` receives no assignment: to ignore a value, write `let _ = …;`",
+            ),
+            Name(n) => match self.resolve(n, locals)? {
+                Some(Target::Global(name, Role::State)) => {
+                    let mut v = self.expr(value, locals)?;
+                    if let Some(op) = op {
+                        let operator = if op == "%" { "mod" } else { op };
+                        let current = app(at, "var-get", vec![atom(at, &name)]);
+                        v = app(at, operator, vec![current, v]);
+                    }
+                    Ok(app(at, "var-set", vec![atom(at, name), v]))
+                }
+                target => fail(
+                    place.at,
+                    self.unassignable(&statement, n, target.as_ref(), None),
+                ),
+            },
+            Index(x, k) => {
+                let named = match &x.kind {
+                    Name(n) => self.resolve(n, locals)?.map(|target| (n, target)),
+                    _ => None,
+                };
+                match named {
+                    Some((_, Target::Global(name, Role::Map))) => {
+                        if op.is_some() {
+                            return fail(place.at, self.compound_entry(place, op, value));
+                        }
+                        let key = self.expr(k, locals)?;
+                        let v = self.expr(value, locals)?;
+                        Ok(app(at, "map-set", vec![atom(at, name), key, v]))
+                    }
+                    Some((n, Target::Global(_, Role::State))) => {
+                        let noun = match self.typed.of(x).shape().0 {
+                            Ty::Buff(_) => "a buffer is a value",
+                            Ty::Ascii(_) | Ty::Utf8(_) => "a string is a value",
+                            _ => "a list is a value",
+                        };
+                        fail(
+                            place.at,
+                            format!(
+                                "{statement}: {noun} and is not modified in place: write \
+                                 `{n} = {n}.replace_at({}, {}) ?? return ERR;`, which returns \
+                                 none if the index is out of bounds",
+                                self.written(k),
+                                self.written(value)
+                            ),
+                        )
+                    }
+                    Some((n, target)) => fail(
+                        place.at,
+                        self.unassignable(&statement, n, Some(&target), Some(place)),
+                    ),
+                    None => fail(place.at, Self::not_a_place(&statement)),
+                }
+            }
+            Member(..) => {
+                // The fields from the root of the place: `s.a.b` is `s` and `[a, b]`.
+                let mut path = vec![];
+                let mut root = place;
+                while let Member(x, f) = &root.kind {
+                    if matches!(x.kind, Namespace(_)) {
+                        break;
+                    }
+                    path.push(f);
+                    root = x;
+                }
+                path.reverse();
+                if path.is_empty() {
+                    return fail(place.at, Self::not_a_place(&statement));
+                }
+                let target = match &root.kind {
+                    Name(n) => self.resolve(n, locals)?.map(|t| (n, t)),
+                    _ => None,
+                };
+                let entry = match &root.kind {
+                    Index(m, _) => match &m.kind {
+                        Name(n) => {
+                            matches!(self.resolve(n, locals)?, Some(Target::Global(_, Role::Map)))
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                let rebuilt = |base: &str| -> String {
+                    let fields: Vec<String> = path.iter().map(|f| f.to_string()).collect();
+                    let update = match op {
+                        Some(op) => {
+                            format!("{base}.{} {op} {}", fields.join("."), self.written(value))
+                        }
+                        None => self.written(value),
+                    };
+                    spread(base, &fields, &update)
+                };
+                match target {
+                    Some((n, Target::Global(_, Role::State))) => fail(
+                        place.at,
+                        format!(
+                            "{statement}: Clarity always rewrites the whole value of a state \
+                             variable: write `{n} = {};`",
+                            rebuilt(&n.to_string())
+                        ),
+                    ),
+                    Some((n, target)) => fail(
+                        place.at,
+                        self.unassignable(&statement, n, Some(&target), Some(place)),
+                    ),
+                    None if entry => fail(
+                        place.at,
+                        format!(
+                            "{statement}: the entry may be absent and Clarity rewrites it \
+                             whole: write `let entry = {root} ?? return ERR; {root} = {};`",
+                            rebuilt("entry"),
+                            root = self.written(root)
+                        ),
+                    ),
+                    None => fail(place.at, Self::not_a_place(&statement)),
+                }
+            }
+            Namespace(root) => fail(
+                place.at,
+                format!(
+                    "{statement}: `{root}` is a reserved root of Lucid ({}), not a state \
+                     variable. {ASSIGNABLE}",
+                    Self::members(root)
+                ),
+            ),
+            _ => fail(place.at, Self::not_a_place(&statement)),
+        }
+    }
+    fn not_a_place(statement: &str) -> String {
+        format!("{statement}: this expression receives no assignment. {ASSIGNABLE}")
+    }
+    // Why the definition or the binding `n` cannot be assigned: a binding is immutable, a
+    // constant is fixed at deployment. `place` is the whole place when it is not `n` itself.
+    fn unassignable(
+        &self,
+        statement: &str,
+        n: &Name,
+        target: Option<&Target>,
+        place: Option<&Expr>,
+    ) -> String {
+        let part = match place {
+            Some(_) => ": a part of a value is not modified in place, and",
+            None => ":",
+        };
+        match target {
+            Some(Target::Local(local)) => format!(
+                "{statement}{part} `{n}` is {}, immutable: Clarity has no mutable local \
+                 variable. Bind the new value under another name, `let other_name = …;`. \
+                 {ASSIGNABLE}",
+                if local.parameter {
+                    "a parameter"
+                } else {
+                    "a binding"
+                }
+            ),
+            Some(Target::Global(_, Role::Value)) => format!(
+                "{statement}{part} `{n}` is a constant, fixed at deployment. For a \
+                 value that changes, declare a state variable: `state name: T = …;`"
+            ),
+            Some(Target::Global(_, Role::Map)) => {
+                format!("{statement}: `{n}` is a map; an entry is written `{n}[key] = value;`")
+            }
+            Some(Target::Global(_, role)) => {
+                format!(
+                    "{statement}: `{n}` is {}, not a state variable. {ASSIGNABLE}",
+                    role.kind()
+                )
+            }
+            None => format!("{statement}: `{n}` is not declared. {ASSIGNABLE}"),
+        }
+    }
+    // `m[k] op= e`: the entry may be absent, and the type of `m[k]` is optional.
+    fn compound_entry(&self, place: &Expr, op: Option<&str>, value: &Expr) -> String {
+        let written = self.written(place);
+        let op = op.unwrap_or("+");
+        let ty = self.typed.of(place);
+        let (shown, numeric) = match ty.shape().0 {
+            Ty::Optional(inner) => (
+                ty.to_string(),
+                matches!(inner.shape().0, Ty::Int | Ty::Uint | Ty::Unknown),
+            ),
+            _ => ("an optional value".to_owned(), true),
+        };
+        let shown = if shown.starts_with("an ") {
+            shown
+        } else {
+            format!("of type {shown}")
+        };
+        if numeric {
+            format!(
+                "`{written}` is {shown} (the key may be absent): write `{written} = \
+                 ({written} ?? 0) {op} {};`",
+                self.written(value)
+            )
+        } else {
+            format!(
+                "`{written}` is {shown} (the key may be absent), and `{op}=` applies to \
+                 a numeric state variable (int or uint)"
+            )
+        }
+    }
+    // Condition under which a guard lets execution continue.
+    fn negated(&mut self, test: &Expr, locals: &Locals) -> Result<Form> {
+        match &test.kind {
+            ExprKind::Unary(op, x) if op == "!" => self.expr(x, locals),
+            ExprKind::Binary(op, x, y) if op == "!=" => {
+                let args = vec![self.expr(x, locals)?, self.expr(y, locals)?];
+                Ok(app(test.at, "is-eq", args))
+            }
+            _ => Ok(app(test.at, "not", vec![self.expr(test, locals)?])),
+        }
+    }
+    // Value handed to `asserts!` or `unwrap!`: the function returns it as is. The checker
+    // types it against the declared result (typer.rs, `leave`).
+    fn exit(&mut self, e: &Expr, locals: &Locals) -> Result<Form> {
+        if !self.inside {
+            return fail(e.at, EXIT_OUTSIDE_FUNCTION);
+        }
+        self.expr(e, locals)
+    }
+    // Whether evaluating `e` is unobservable: no write, event, call, exit (`?`, `?? return`)
+    // nor runtime error (an arithmetic overflow, a division by zero, `x!`). Only such a value
+    // may be evaluated in advance by `unwrap!`. In doubt, the answer is no.
+    fn inert(&self, e: &Expr, locals: &Locals) -> bool {
+        use ExprKind::*;
+        match &e.kind {
+            // Literals, `none` included, contract literals and keywords.
+            Literal(_) | Path(_) | Intrinsic(_) => true,
+            // A parameter, a binding, a constant, a `state` variable (`var-get`).
+            Name(n) => matches!(
+                self.resolve(n, locals),
+                Ok(Some(
+                    Target::Local(_) | Target::Global(_, Role::Value | Role::State)
+                ))
+            ),
+            // `tx.sender`, `block.height`… are keywords; `x.field` is `get`.
+            Member(x, _) => matches!(x.kind, Namespace(_)) || self.inert(x, locals),
+            // `map-get?` on a map, `element-at?` on a sequence: `none` when absent.
+            Index(x, k) => {
+                let map = match &x.kind {
+                    Name(n) => {
+                        matches!(
+                            self.resolve(n, locals),
+                            Ok(Some(Target::Global(_, Role::Map)))
+                        )
+                    }
+                    _ => false,
+                };
+                (map || self.inert(x, locals)) && self.inert(k, locals)
+            }
+            Call(target, args) => {
+                matches!(&target.kind, Name(n) if !n.exact
+                    && matches!(n.text.as_str(), "ok" | "err" | "some"))
+                    && args.iter().all(|a| self.inert(a, locals))
+            }
+            List(items) => items.iter().all(|x| self.inert(x, locals)),
+            Tuple(fields) => fields.iter().all(|(_, x)| self.inert(x, locals)),
+            // `merge` of inert values cannot fail.
+            Spread(base, fields) => {
+                self.inert(base, locals) && fields.iter().all(|(_, x)| self.inert(x, locals))
+            }
+            // Arithmetic is left out: it may overflow or divide by zero.
+            Unary(op, x) => op == "!" && self.inert(x, locals),
+            Binary(op, x, y) => {
+                matches!(
+                    op.as_str(),
+                    "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||" | "??"
+                ) && self.inert(x, locals)
+                    && self.inert(y, locals)
+            }
+            _ => false,
+        }
+    }
+    // `x ?? return e` when `e` is not inert: `(unwrap! x e)` would evaluate `e` even for
+    // `some(…)` or `ok(…)`. The subject is bound once, and `asserts!`, a special form,
+    // evaluates `e` only when it leaves. Clarity tracks `e` as a result of the function
+    // exactly as with `unwrap!`.
+    fn lazy_exit(&mut self, at: At, x: &Expr, subject: Form, value: Form) -> Result<Form> {
+        let test = match self.typed.of(x).shape().0 {
+            Ty::Optional(_) => "is-some",
+            Ty::Response(..) => "is-ok",
+            Ty::Unknown => return fail(x.at, LAZY_EXIT_UNKNOWN),
+            // Neither optional nor a response: the checker reports it in Lucid terms, and
+            // Clarinet refuses `unwrap!` there too.
+            _ => return Ok(app(at, "unwrap!", vec![subject, value])),
+        };
+        let v = self.fresh("x");
+        Ok(app(
+            at,
+            "let",
+            vec![
+                list(at, vec![list(at, vec![atom(at, &v), subject])]),
+                app(
+                    at,
+                    "asserts!",
+                    vec![app(at, test, vec![atom(at, &v)]), value],
+                ),
+                app(at, "unwrap-panic", vec![atom(at, v)]),
+            ],
+        ))
+    }
+    // Fields and functions of a context root, for diagnostics.
+    fn members(root: &str) -> String {
+        let fields = CONTEXT
+            .iter()
+            .filter(|row| row.0 == root)
+            .map(|row| format!("{root}.{}", row.1));
+        let calls = CONTEXT_CALLS
+            .iter()
+            .filter(|row| row.0 == root)
+            .map(|row| format!("{root}.{}({})", row.1, row.3));
+        let families = BLOCK_FAMILIES
+            .iter()
+            .filter(|_| root == "block")
+            .map(|row| format!("block.{}({}).property", row.0, row.2));
+        fields
+            .chain(calls)
+            .chain(families)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+    // The registry entry of a primitive, when the target version of Clarity has it.
+    // `written` is the Lucid spelling when it differs from the Clarity name.
+    fn available(&self, at: At, n: &str, written: Option<&str>) -> Result<&Value> {
+        let Some(row) = self.natives.get(n) else {
+            // Only close names help here: the registry is too long to be listed.
+            let hint = names::hint(n, self.natives.keys(), "primitive");
+            let close = Some(hint).filter(|h| h.starts_with("close names"));
+            return fail(
+                at,
+                format!(
+                    "unknown Clarity primitive `{n}`{}",
+                    close.map_or(String::new(), |h| format!("; {h}"))
+                ),
+            );
+        };
+        let version = u64::from(self.version);
+        if row["introduced_in"].as_u64().unwrap() > version
+            || row["removed_in"].as_u64().is_some_and(|v| v <= version)
+        {
+            let subject = match written {
+                Some(lucid) => format!("`{lucid}` (`{n}`)"),
+                None => format!("`{n}`"),
+            };
+            return fail(at, format!("{subject} is unavailable in Clarity {version}"));
+        }
+        Ok(row)
+    }
+    // `clarity::name` or `clarity::name(…)`. A call is accepted when the registry states
+    // that every argument is an ordinary evaluated expression.
+    fn intrinsic(&self, at: At, n: &str, call: bool) -> Result<()> {
+        let row = self.available(at, n, None)?;
+        let kind = row["kind"].as_str().unwrap_or("");
+        if call && row["args"] == "evaluated" || !call && kind == "keyword" {
+            return Ok(());
+        }
+        let lucid = row["lucid_name"].as_str().unwrap_or("");
+        let advice = match (kind, call) {
+            ("keyword", _) => "keyword: write it without parentheses".to_owned(),
+            ("definition", _) => format!(
+                "declaration: write `{lucid}` or a clarity {{ ({n} …) }} block at the level \
+                 of the contract"
+            ),
+            (_, false) => "function: call it with its arguments".to_owned(),
+            _ if row["effects"] == "allowance" => format!(
+                "allocation: write `{lucid}` after `with`, in `as contract with … \
+                 {{ … }}` or `restrict assets of … with … {{ … }}`"
+            ),
+            _ if lucid.starts_with("clarity<T>") => format!(
+                "special form with an argument that is not an evaluated expression: write \
+                 a clarity<T> {{ ({n} …) }} block"
+            ),
+            _ => format!(
+                "special form with an argument that is not an evaluated expression: \
+                 use the Lucid form `{lucid}` or a clarity<T> {{ ({n} …) }} block"
+            ),
+        };
+        fail(
+            at,
+            format!("`{n}` requires its Clarity syntactic position ({advice})"),
+        )
+    }
+    // `root.field`
+    fn context(&self, at: At, root: &str, n: &Name) -> Result<String> {
+        let shown = |member: &str| format!("{root}.{member}");
+        let fields = CONTEXT.iter().filter(|row| row.0 == root);
+        if let Some(row) = written(n, fields.map(|row| (row.1, row)), &shown)? {
+            self.available(at, row.2, Some(&format!("{root}.{}", row.1)))?;
+            return Ok(row.2.to_owned());
+        }
+        let calls = CONTEXT_CALLS.iter().filter(|row| row.0 == root);
+        if let Some(row) = written(n, calls.map(|row| (row.1, row)), &shown)? {
+            return fail(
+                n.at,
+                format!("`{root}.{}` is a function: call it with ({})", row.1, row.3),
+            );
+        }
+        let families = BLOCK_FAMILIES.iter().filter(|_| root == "block");
+        if let Some(row) = written(n, families.map(|row| (row.0, row)), &shown)? {
+            let (list, suggested) = property_list(row);
+            return fail(
+                n.at,
+                format!(
+                    "`block.{}` reads a block at a height, one property at a time: write \
+                     `block.{}({}).{suggested}`; properties: {list}",
+                    row.0, row.0, row.2
+                ),
+            );
+        }
+        fail(
+            n.at,
+            format!(
+                "`{root}.{n}` does not exist; available: {}",
+                Self::members(root)
+            ),
+        )
+    }
+    // `block.info(height).property` and its two siblings: one Clarity call per property read,
+    // the height evaluated each time, as in Clarity.
+    fn block_info(
+        &mut self,
+        at: At,
+        family: (&Name, &'static Family),
+        property: &Name,
+        args: &[Expr],
+        locals: &Locals,
+    ) -> Result<Form> {
+        let (written_family, row) = family;
+        let (name, function, parameter) = *row;
+        let form = format!("block.{name}({parameter})");
+        self.available(at, function, Some(&form))?;
+        let shown = |p: &str| format!("{form}.{p}");
+        let known = properties(function).iter().map(|p| (p.lucid.as_str(), p));
+        let Some(found) = written(property, known, &shown)? else {
+            return fail(property.at, Self::unknown_property(row, property));
+        };
+        let [height] = args else {
+            return fail(
+                written_family.at,
+                format!(
+                    "`{form}` expects 1 argument ({parameter}), found {}",
+                    args.len()
+                ),
+            );
+        };
+        let height = self.reading(format!("an argument of `block.{name}`"), |l| {
+            l.expr(height, locals)
+        })?;
+        Ok(app(
+            at,
+            function,
+            vec![atom(property.at, &found.clarity), height],
+        ))
+    }
+    // A property that the family does not read: the properties it reads, the families that read
+    // this one, or a close name.
+    fn unknown_property(row: &Family, property: &Name) -> String {
+        let form = format!("block.{}({})", row.0, row.2);
+        let (list, _) = property_list(row);
+        let mut message = format!("`{property}` is not a property of `{form}`; properties: {list}");
+        let elsewhere: Vec<String> = BLOCK_FAMILIES
+            .iter()
+            .filter(|other| {
+                other.0 != row.0 && properties(other.1).iter().any(|p| p.lucid == property.text)
+            })
+            .map(|other| format!("`block.{}({}).{}`", other.0, other.2, property.text))
+            .collect();
+        if property.exact {
+            return message;
+        }
+        if !elsewhere.is_empty() {
+            message.push_str(&format!("; it is read on {}", elsewhere.join(" or ")));
+            return message;
+        }
+        let known: Vec<String> = properties(row.1).iter().map(|p| p.lucid.clone()).collect();
+        if let [close] = names::nearest(&property.text, &known).as_slice() {
+            message.push_str(&format!("; close name: {close}; write `{form}.{close}`"));
+        }
+        message
+    }
+    // `root.method(args…)`
+    fn context_call(
+        &mut self,
+        at: At,
+        root: &str,
+        method: &Name,
+        args: &[Expr],
+        locals: &Locals,
+    ) -> Result<Form> {
+        let shown = |member: &str| format!("{root}.{member}");
+        let families = BLOCK_FAMILIES.iter().filter(|_| root == "block");
+        if let Some(row) = written(method, families.map(|row| (row.0, row)), &shown)? {
+            let (list, suggested) = property_list(row);
+            return fail(
+                at,
+                format!(
+                    "`block.{name}({parameter})` is not a value: Clarity reads one property at \
+                     a time, and charges each read. Write `block.{name}({parameter}).{suggested}`; \
+                     properties: {list}",
+                    name = row.0,
+                    parameter = row.2,
+                ),
+            );
+        }
+        let calls = CONTEXT_CALLS.iter().filter(|row| row.0 == root);
+        let Some(row) = written(method, calls.map(|row| (row.1, row)), &shown)? else {
+            let fields = CONTEXT.iter().filter(|row| row.0 == root);
+            return fail(
+                method.at,
+                match written(method, fields.map(|row| (row.1, row)), &shown)? {
+                    Some(row) => format!(
+                        "`{root}.{}` is a value: write it without parentheses",
+                        row.1
+                    ),
+                    None => format!(
+                        "`{root}.{method}` does not exist; available: {}",
+                        Self::members(root)
+                    ),
+                },
+            );
+        };
+        let written = format!("{root}.{}", row.1);
+        self.available(at, row.2, Some(&written))?;
+        if args.len() != arity(row.3) {
+            return fail(
+                method.at,
+                format!(
+                    "`{written}` expects {} ({}), found {}",
+                    plural(arity(row.3)),
+                    row.3,
+                    args.len()
+                ),
+            );
+        }
+        let mut forms = vec![];
+        for a in args {
+            // `contract-of` reads a trait reference, not a value.
+            if row.2 == "contract-of" {
+                let target = match &a.kind {
+                    ExprKind::Name(n) => match self.resolve(n, locals)? {
+                        Some(Target::Local(local)) if local.interface.is_some() => {
+                            Some(local.published)
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(name) = target else {
+                    return fail(
+                        a.at,
+                        "`contract.of` expects the name of a parameter of type Trait<I>",
+                    );
+                };
+                forms.push(atom(a.at, name));
+            } else {
+                forms.push(self.expr(a, locals)?);
+            }
+        }
+        Ok(app(at, row.2, forms))
+    }
+    // `x.method(args…)` where `x` is an ordinary value.
+    fn value_method(
+        &mut self,
+        at: At,
+        base: &Expr,
+        method: &Name,
+        args: &[Expr],
+        locals: &Locals,
+    ) -> Result<Form> {
+        // The receiver first: an unknown name is reported as such, whatever the method.
+        let receiver = self.expr(base, locals)?;
+        let shown = |m: &str| format!("x.{m}");
+        let sequences = SEQUENCE_FUNCTIONS.iter().map(|row| (row.0, row));
+        if let Some(row) = written(method, sequences, &shown)? {
+            return self.sequence_function(at, receiver, row, method, args, locals);
+        }
+        let bounded = std::iter::once((AS_MAX_LEN.0, ()));
+        if written(method, bounded, &shown)?.is_some() {
+            let (lucid, clarity, parameters) = AS_MAX_LEN;
+            self.available(at, clarity, Some(&format!("x.{lucid}({parameters})")))?;
+            let [bound] = args else {
+                return fail(
+                    method.at,
+                    format!(
+                        "`{lucid}({parameters})` expects 1 argument, the wanted maximum \
+                         length, found {}",
+                        args.len()
+                    ),
+                );
+            };
+            let Some(length) = literal_bound(bound) else {
+                return fail(
+                    bound.at,
+                    format!(
+                        "`{lucid}` expects a literal bound, from 0 to {}: Clarity reads it at \
+                         compile time, like the bound of a List<T, N> type. Write for example \
+                         `xs.{lucid}(20)`",
+                        u32::MAX
+                    ),
+                );
+            };
+            return Ok(app(
+                at,
+                clarity,
+                vec![receiver, atom(bound.at, format!("u{length}"))],
+            ));
+        }
+        let Some(row) = written(method, VALUE_METHODS.iter().map(|row| (row.0, row)), &shown)?
+        else {
+            let hint = if names::key(&method.text) == "push" {
+                "; a list is not modified: `xs.append(x)` returns a new list"
+            } else {
+                ""
+            };
+            return fail(
+                method.at,
+                format!(
+                    "unknown method `{method}` on a value{hint}; value methods: \
+                     {}. A contract call is written on a Trait<I> parameter, on a `.contract` \
+                     literal or on a constant that holds one",
+                    value_methods()
+                ),
+            );
+        };
+        self.available(at, row.1, Some(&format!("x.{}({})", row.0, row.2)))?;
+        if args.len() != arity(row.2) {
+            return fail(
+                method.at,
+                format!(
+                    "`{}({})` expects {}, found {}",
+                    row.0,
+                    row.2,
+                    plural(arity(row.2)),
+                    args.len()
+                ),
+            );
+        }
+        let mut forms = vec![receiver];
+        for a in args {
+            forms.push(self.expr(a, locals)?)
+        }
+        Ok(app(at, row.1, forms))
+    }
+    // `xs.map(f, ys)`, `xs.filter(f)`, `xs.fold(f, initial)`: the function comes first in
+    // Clarity, then the receiver, then the other arguments, evaluated in the order of the
+    // source.
+    fn sequence_function(
+        &mut self,
+        at: At,
+        receiver: Form,
+        row: &(&str, &str, &str),
+        method: &Name,
+        args: &[Expr],
+        locals: &Locals,
+    ) -> Result<Form> {
+        let (lucid, clarity, parameters) = *row;
+        let shown = format!("{lucid}({parameters})");
+        self.available(at, clarity, Some(&format!("x.{shown}")))?;
+        let wanted = match clarity {
+            "map" => 1..=usize::MAX,
+            "filter" => 1..=1,
+            _ => 2..=2,
+        };
+        if !wanted.contains(&args.len()) {
+            let expected = match clarity {
+                "map" => "at least 1 argument, the function to apply".to_owned(),
+                "filter" => "1 argument, the function that decides".to_owned(),
+                _ => "2 arguments, the function then the initial value".to_owned(),
+            };
+            return fail(
+                method.at,
+                format!("`{shown}` expects {expected}, found {}", args.len()),
+            );
+        }
+        let mut forms = vec![self.function_name(&args[0], lucid, locals)?, receiver];
+        for a in &args[1..] {
+            forms.push(self.expr(a, locals)?);
+        }
+        Ok(app(at, clarity, forms))
+    }
+    // The function handed to `map`, `filter` or `fold`: Clarity reads a name there, never a
+    // value. It is a function of the contract, or `clarity::name` for one of the native
+    // functions Clarity accepts at this place.
+    fn function_name(&self, e: &Expr, method: &str, locals: &Locals) -> Result<Form> {
+        let advice = format!(
+            "`{method}` expects the name of a function of the contract (private, readonly or \
+             public), or `clarity::name` for a simple native function"
+        );
+        match &e.kind {
+            ExprKind::Name(n) => match self.resolve(n, locals)? {
+                Some(Target::Global(name, Role::Function)) => Ok(atom(e.at, name)),
+                Some(Target::Local(_)) => fail(
+                    e.at,
+                    format!(
+                        "`{n}` is a local binding, not a function: Clarity has no function \
+                         values. {advice}"
+                    ),
+                ),
+                Some(Target::Global(_, role)) => fail(
+                    e.at,
+                    format!(
+                        "`{n}` is {} of the contract, not a function. {advice}",
+                        role.kind()
+                    ),
+                ),
+                None => {
+                    let functions: Vec<String> = self
+                        .globals
+                        .iter()
+                        .filter(|(_, symbol)| symbol.role == Role::Function)
+                        .map(|(_, symbol)| symbol.source.clone())
+                        .collect();
+                    fail(
+                        e.at,
+                        format!(
+                            "unknown function `{n}`: {advice}; {}",
+                            names::hint(&n.text, &functions, "function")
+                        ),
+                    )
+                }
+            },
+            ExprKind::Intrinsic(name) => {
+                let row = self.available(e.at, name, None)?;
+                if row["callback"] == true {
+                    return Ok(atom(e.at, name));
+                }
+                let lucid = row["lucid_name"].as_str().unwrap_or("");
+                fail(
+                    e.at,
+                    format!(
+                        "`{name}` cannot be passed to `{method}`: Clarity accepts there only \
+                         its simple native functions (arithmetic, comparisons, and, or, \
+                         not, conversions, hashes…), not its special forms. Write a \
+                         private function that calls it{}",
+                        if lucid.is_empty() || lucid.starts_with("clarity") {
+                            String::new()
+                        } else {
+                            format!(" (Lucid form: `{lucid}`)")
+                        }
+                    ),
+                )
+            }
+            ExprKind::Call(..) => fail(
+                e.at,
+                format!(
+                    "{advice}, without parentheses or arguments: the function is called for \
+                     each element"
+                ),
+            ),
+            _ => fail(
+                e.at,
+                format!(
+                    "{advice}. Clarity has neither anonymous functions nor function values: \
+                     declare a private function and pass its name"
+                ),
+            ),
+        }
+    }
+    fn expr(&mut self, e: &Expr, locals: &Locals) -> Result<Form> {
+        self.expr_in(e, locals, Pos::Value)
+    }
+    // `pos` is passed on to the branches of `if` and `match` only: any other expression
+    // reads the value of its operands, where a block cannot end with `return`.
+    fn expr_in(&mut self, e: &Expr, locals: &Locals, pos: Pos) -> Result<Form> {
+        use ExprKind::*;
+        let at = e.at;
+        Ok(match &e.kind {
+            // An integer written without a suffix that its context makes a uint.
+            Literal(v) if self.typed.uint(e) => atom(at, format!("u{v}")),
+            Literal(v) => atom(at, v),
+            Path(c) => atom(at, self.contract(c, false)?.0),
+            Native(t, f) => self.annotated(at, Some(t), raw(f.at, &f.text))?,
+            Decode(t, b) => {
+                self.available(
+                    at,
+                    "from-consensus-buff?",
+                    Some("from_consensus_buff<T>(buffer)"),
+                )?;
+                if let Some(held) = self.holds_trait(t, &mut BTreeSet::new()) {
+                    return fail(at, undecodable(&held));
+                }
+                let ty = self.ty(t, at)?;
+                let buffer =
+                    self.reading("the buffer of `from_consensus_buff`", |l| l.expr(b, locals))?;
+                app(at, "from-consensus-buff?", vec![ty, buffer])
+            }
+            Intrinsic(n) => {
+                self.intrinsic(at, n, false)?;
+                atom(at, n)
+            }
+            Name(n) => match self.resolve(n, locals)? {
+                Some(Target::Local(local)) => atom(at, local.published),
+                Some(Target::Global(name, Role::Value)) => atom(at, name),
+                Some(Target::Global(name, Role::State)) => app(at, "var-get", vec![atom(at, name)]),
+                _ if n.placeholder() => {
+                    return fail(
+                        at,
+                        "`_` ignores a value and is not read; to read it, name the binding",
+                    )
+                }
+                _ => match FUNCTIONS.iter().find(|f| !n.exact && f.0 == n.text) {
+                    Some((_, form)) => {
+                        return fail(
+                            at,
+                            format!(
+                                "`{n}` is a function of the standard library: call it, `{form}`"
+                            ),
+                        )
+                    }
+                    None => return fail(at, format!("unknown value `{n}`")),
+                },
+            },
+            Namespace(n) => {
+                return fail(
+                    at,
+                    format!("expected a context field after `{n}`: {}", Self::members(n)),
+                )
+            }
+            Member(x, n) => match &x.kind {
+                Namespace(root) => atom(at, self.context(at, root, n)?),
+                Call(target, args) if block_family(target).is_some() => {
+                    let family = block_family(target).unwrap();
+                    self.block_info(at, family, n, args, locals)?
+                }
+                _ => app(
+                    at,
+                    "get",
+                    vec![atom(at, self.member(x, n)?), self.expr(x, locals)?],
+                ),
+            },
+            // `m[key]` reads a map, which is a name; on any value, `xs[i]` reads an item of
+            // a sequence. The checker verifies that the value is one (typer.rs, `Index`).
+            Index(x, k) => {
+                let named = match &x.kind {
+                    Name(n) => self.resolve(n, locals)?.map(|target| (n, target)),
+                    _ => None,
+                };
+                match named {
+                    Some((_, Target::Global(name, Role::Map))) => {
+                        app(at, "map-get?", vec![atom(at, name), self.expr(k, locals)?])
+                    }
+                    Some((
+                        n,
+                        Target::Global(
+                            _,
+                            role @ (Role::Ft | Role::Nft | Role::Function | Role::Trait),
+                        ),
+                    )) => {
+                        return fail(
+                            at,
+                            format!(
+                                "`{n}` is {}, not a value: brackets read a map \
+                                 (`m[key]`) or an element of a list, a buffer or a \
+                                 string (`xs[i]`)",
+                                role.kind()
+                            ),
+                        )
+                    }
+                    _ => {
+                        self.available(at, "element-at?", Some("xs[i]"))?;
+                        let sequence = self.expr(x, locals)?;
+                        app(at, "element-at?", vec![sequence, self.expr(k, locals)?])
+                    }
+                }
+            }
+            Call(target, args) => self.call(at, target, args, locals)?,
+            Try(x) => {
+                let value = self.reading("the value of `?`", |l| l.expr(x, locals))?;
+                app(at, "try!", vec![value])
+            }
+            Force(x) => {
+                let value = self.reading("the value of `!`", |l| l.expr(x, locals))?;
+                app(at, "unwrap-panic", vec![value])
+            }
+            List(items) => {
+                let mut out = vec![];
+                for x in items {
+                    out.push(self.reading("a list element", |l| l.expr(x, locals))?)
+                }
+                app(at, "list", out)
+            }
+            // `unwrap!` leaves the function from any position, so no terminal block is required.
+            // It is a native function: the VM evaluates the exit value before it looks at the
+            // subject. It only receives an exit value whose evaluation cannot be observed; any
+            // other one is evaluated behind `asserts!`, for `none` or `err(…)` only.
+            Unwrap(x, exit) => {
+                let subject = self.reading("the value of `?? return`", |l| l.expr(x, locals))?;
+                let value =
+                    self.reading("the exit value of `?? return`", |l| l.exit(exit, locals))?;
+                if self.inert(exit, locals) {
+                    app(at, "unwrap!", vec![subject, value])
+                } else {
+                    self.lazy_exit(at, x, subject, value)?
+                }
+            }
+            Unary(op, x) => {
+                let mut v =
+                    self.reading(format!("the operand of `{op}`"), |l| l.expr(x, locals))?;
+                if op == "-" {
+                    v = self.annotated(at, Some(&Type::Named("int".into())), v)?
+                }
+                app(at, if op == "!" { "not" } else { "-" }, vec![v])
+            }
+            Binary(op, x, y) => {
+                let what = format!("an operand of `{op}`");
+                let a = self.reading(what.clone(), |l| l.expr(x, locals))?;
+                let b = self.reading(what, |l| l.expr(y, locals))?;
+                match op.as_str() {
+                    "??" => {
+                        let v = self.fresh("opt");
+                        app(at, "match", vec![a, atom(at, &v), atom(at, v), b])
+                    }
+                    "!=" => app(at, "not", vec![app(at, "is-eq", vec![a, b])]),
+                    _ => app(
+                        at,
+                        match op.as_str() {
+                            "==" => "is-eq",
+                            "&&" => "and",
+                            "||" => "or",
+                            "%" => "mod",
+                            s => s,
+                        },
+                        vec![a, b],
+                    ),
+                }
+            }
+            Match(subject, arms, written) => {
+                let what = if written.is_some() {
+                    "the subject of if let"
+                } else {
+                    "the subject of match"
+                };
+                let mut args = vec![self.reading(what, |l| l.expr(subject, locals))?];
+                match arms.as_ref() {
+                    MatchArms::Optional { some, none } => {
+                        args.extend(self.bound_arm(some, locals, pos, "unused")?);
+                        args.push(self.block(none, locals, pos)?);
+                    }
+                    MatchArms::Response { ok, err } => {
+                        args.extend(self.bound_arm(ok, locals, pos, "ok")?);
+                        args.extend(self.bound_arm(err, locals, pos, "err")?);
+                    }
+                }
+                app(at, "match", args)
+            }
+            Branch(c, t, f) => {
+                let test = self.reading("the condition of if", |l| l.expr(c, locals))?;
+                app(
+                    at,
+                    "if",
+                    vec![
+                        test,
+                        self.block(t, locals, pos)?,
+                        self.block(f, locals, pos)?,
+                    ],
+                )
+            }
+            Assets(scope) => self.asset_scope(at, scope, locals)?,
+            Tuple(fields) => {
+                let mut out = vec![];
+                for (n, x) in fields {
+                    let value = self.reading(format!("the field `{n}`"), |l| l.expr(x, locals))?;
+                    out.push(list(at, vec![atom(at, self.field(n)), value]))
+                }
+                app(at, "tuple", out)
+            }
+            // `{ ...base, f: x }`: `merge` evaluates the base, then the fields in order. The
+            // checker refuses a base that is not a tuple (typer.rs, `Spread`).
+            Spread(base, fields) => {
+                self.available(at, "merge", Some("{ ...base, field: value }"))?;
+                let base = self.reading("the base of the spread", |l| l.expr(base, locals))?;
+                let mut out = vec![];
+                for (n, x) in fields {
+                    let value = self.reading(format!("the field `{n}`"), |l| l.expr(x, locals))?;
+                    out.push(list(at, vec![atom(at, self.field(n)), value]))
+                }
+                app(at, "merge", vec![base, app(at, "tuple", out)])
+            }
+        })
+    }
+    // `as contract with … { … }` and `restrict assets of owner with … { … }`.
+    fn asset_scope(&mut self, at: At, scope: &AssetScope, locals: &Locals) -> Result<Form> {
+        let (written, form) = match scope.owner {
+            None => ("as contract", "as-contract?"),
+            Some(_) => ("restrict assets", "restrict-assets?"),
+        };
+        self.available(at, form, Some(written))?;
+        if scope.allowances.len() > MAX_ALLOWANCES {
+            return fail(
+                scope.allowances[MAX_ALLOWANCES].name.at,
+                format!(
+                    "too many allocations: `{written}` accepts {MAX_ALLOWANCES} at most, \
+                     found {}",
+                    scope.allowances.len()
+                ),
+            );
+        }
+        // The owner and the allowances are evaluated first, in order, outside the scope.
+        let mut args = vec![];
+        if let Some(owner) = &scope.owner {
+            args.push(self.expr(owner, locals)?);
+        }
+        let mut allowances = vec![];
+        for a in &scope.allowances {
+            allowances.push(self.allowance(a, scope, locals)?);
+        }
+        args.push(list(at, allowances));
+        // The target wraps the value of the body in `ok(…)` and refuses a response there:
+        // the checker reports a body whose value is one (typer.rs, `assets`). Its value is
+        // read: a `return` cannot end it, a guard before its end can.
+        if scope.body.end == End::Return {
+            return fail(exit_at(&scope.body), RETURN_IN_ASSET_SCOPE);
+        }
+        let body = self.reading(format!("the body of `{written}`"), |l| {
+            l.block_forms(&scope.body, locals, Pos::Value)
+        })?;
+        args.extend(body);
+        Ok(app(at, form, args))
+    }
+    fn allowance(&mut self, a: &Allowance, scope: &AssetScope, locals: &Locals) -> Result<Form> {
+        let n = &a.name;
+        let rows = ALLOWANCES.iter().map(|row| (row.0, row));
+        let Some(row) = written(n, rows, &|lucid| lucid.to_owned())? else {
+            return fail(
+                n.at,
+                format!(
+                    "unknown allocation {}; allocations: {}",
+                    names::code(&n.to_string()),
+                    crate::parser::ALLOWANCES
+                ),
+            );
+        };
+        let (lucid, clarity, parameters) = *row;
+        let shown = if parameters.is_empty() {
+            lucid.to_owned()
+        } else {
+            format!("{lucid}({parameters})")
+        };
+        if let Err(mut error) = self.available(n.at, clarity, Some(&shown)) {
+            if clarity == "with-stacking" && self.available(n.at, "with-staking", None).is_ok() {
+                error.message.push_str(
+                    "; since Clarity 6 the allocation is written `staking(amount)` \
+                     (`with-staking`)",
+                );
+            }
+            return Err(error);
+        }
+        if clarity == "with-all-assets-unsafe" {
+            if scope.owner.is_some() {
+                return fail(
+                    n.at,
+                    "`all_assets_unsafe` is accepted only by `as contract`: to restrict \
+                     nothing, remove `restrict assets`",
+                );
+            }
+            if scope.allowances.len() > 1 {
+                return fail(
+                    n.at,
+                    "`all_assets_unsafe` allows everything and is used alone: remove the other \
+                     allocations, or remove `all_assets_unsafe` so that they apply",
+                );
+            }
+        }
+        let given = a.args.as_deref().unwrap_or(&[]);
+        let at = n.at;
+        // A token declared by this contract is named once: `ft(token, amount)`.
+        let own = |role: Role| match given.first().map(|e| &e.kind) {
+            Some(ExprKind::Name(token)) => self.global(token, locals, role),
+            _ => Ok(None),
+        };
+        let (role, other) = match clarity {
+            "with-ft" => (Some(Role::Ft), Role::Nft),
+            "with-nft" => (Some(Role::Nft), Role::Ft),
+            _ => (None, Role::Value),
+        };
+        if let Some(role) = role {
+            let what = if role == Role::Ft { "amount" } else { "ids" };
+            if let Some(token) = own(role)? {
+                if given.len() != 2 {
+                    return fail(
+                        at,
+                        format!(
+                            "`{lucid}` on the token `{token}` of this contract expects 2 \
+                             arguments ({token}, {what}), found {}",
+                            given.len()
+                        ),
+                    );
+                }
+                self.available(at, "current-contract", Some("contract.self"))?;
+                return Ok(app(
+                    at,
+                    clarity,
+                    vec![
+                        atom(at, "current-contract"),
+                        atom(given[0].at, format!("\"{token}\"")),
+                        self.expr(&given[1], locals)?,
+                    ],
+                ));
+            }
+            if let Some(token) = own(other)? {
+                return fail(
+                    given[0].at,
+                    format!(
+                        "`{token}` is a {} token: write `{}({token}, …)`",
+                        if other == Role::Ft {
+                            "fungible"
+                        } else {
+                            "non-fungible"
+                        },
+                        if other == Role::Ft { "ft" } else { "nft" }
+                    ),
+                );
+            }
+            if given.len() != 3 {
+                return fail(
+                    at,
+                    format!(
+                        "`{lucid}` expects 3 arguments ({parameters}) or, for a token \
+                         declared in this contract, 2 arguments (token, {what}), found {}",
+                        given.len()
+                    ),
+                );
+            }
+            if let ExprKind::Literal(text) = &given[1].kind {
+                let name = text.strip_prefix('"').and_then(|t| t.strip_suffix('"'));
+                // On this very contract the name is known: it has to be a declared token.
+                let own = matches!(&given[0].kind, ExprKind::Member(root, member)
+                    if matches!(&root.kind, ExprKind::Namespace(r) if r == "contract")
+                        && member.text == "self");
+                if let (true, Some(name)) = (own, name.filter(|name| *name != "*")) {
+                    if self.globals.get(name).map(|symbol| symbol.role) != Some(role) {
+                        let declared: Vec<&str> = self
+                            .globals
+                            .iter()
+                            .filter(|(_, symbol)| symbol.role == role)
+                            .map(|(clarity, _)| clarity.as_str())
+                            .collect();
+                        return fail(
+                            given[1].at,
+                            format!(
+                                "{text} is not a {} token of this contract ({}). Write \
+                                 `{lucid}(token, {what})` with the Lucid name of the token, or \
+                                 \"*\" for all",
+                                if role == Role::Ft {
+                                    "fungible"
+                                } else {
+                                    "non-fungible"
+                                },
+                                if declared.is_empty() {
+                                    "none is declared".to_owned()
+                                } else {
+                                    format!("declared: {}", declared.join(", "))
+                                }
+                            ),
+                        );
+                    }
+                }
+                if name.is_some_and(|name| !token_name(name)) {
+                    return fail(
+                        given[1].at,
+                        format!(
+                            "invalid token name {text}: write the Clarity name of the token as \
+                             its contract declares it (for example \"wrapped-token\"), or \
+                             \"*\" for all the tokens of the contract"
+                        ),
+                    );
+                }
+            }
+        } else if given.len() != arity(parameters) || (parameters.is_empty() && a.args.is_some()) {
+            return fail(
+                at,
+                if parameters.is_empty() {
+                    format!("`{lucid}` is written without parentheses or arguments")
+                } else {
+                    format!(
+                        "`{shown}` expects {}, found {}",
+                        plural(arity(parameters)),
+                        given.len()
+                    )
+                },
+            );
+        }
+        let mut forms = vec![];
+        for e in given {
+            forms.push(self.expr(e, locals)?);
+        }
+        Ok(app(at, clarity, forms))
+    }
+    // The binding and the body of a `match` arm. A binding the source does not write (the
+    // other side of `if let ok(v) = r`) gets a fresh name: `lucid-err-N`, `lucid-ok-N`.
+    fn bound_arm(
+        &mut self,
+        arm: &BoundArm,
+        locals: &Locals,
+        pos: Pos,
+        side: &str,
+    ) -> Result<[Form; 2]> {
+        let mut scope = locals.clone();
+        let name = if arm.name.text.is_empty() {
+            self.fresh(side)
+        } else {
+            let interface = trait_of(self.typed.binding(&arm.name));
+            self.binder(&mut scope, &arm.name, interface)?
+        };
+        Ok([atom(arm.name.at, name), self.block(&arm.body, &scope, pos)?])
+    }
+    fn call(&mut self, at: At, target: &Expr, args: &[Expr], locals: &Locals) -> Result<Form> {
+        use ExprKind::*;
+        let mut prefix = vec![];
+        let op = match &target.kind {
+            Name(n) if !n.exact && matches!(n.text.as_str(), "ok" | "err" | "some" | "print") => {
+                n.text.clone()
+            }
+            Name(n) if !n.exact && n.text == "to_consensus_buff" => {
+                self.available(at, "to-consensus-buff?", Some("to_consensus_buff(value)"))?;
+                "to-consensus-buff?".to_owned()
+            }
+            Name(n) => match self.global(n, locals, Role::Function)? {
+                Some(name) => name,
+                None => return fail(at, "expected a callable function or method"),
+            },
+            Intrinsic(n) => {
+                self.intrinsic(at, n, true)?;
+                n.clone()
+            }
+            Member(base, method) => {
+                if let Namespace(root) = &base.kind {
+                    return self.context_call(at, root, method, args, locals);
+                }
+                // `block.info(h).time()`: a property is a value.
+                if let Call(family, _) = &base.kind {
+                    if let Some((_, row)) = block_family(family) {
+                        if properties(row.1).iter().any(|p| p.lucid == method.text) {
+                            return fail(
+                                method.at,
+                                format!(
+                                    "`block.{}({}).{method}` is a value: write it without \
+                                     parentheses",
+                                    row.0, row.2
+                                ),
+                            );
+                        }
+                    }
+                }
+                let receiver = match &base.kind {
+                    Name(n) => self.resolve(n, locals)?,
+                    _ => None,
+                };
+                match (&base.kind, receiver) {
+                    (
+                        Name(n),
+                        Some(Target::Global(name, r @ (Role::Ft | Role::Nft | Role::Map))),
+                    ) => {
+                        prefix.push(atom(at, name));
+                        let rows = STORAGE_METHODS
+                            .iter()
+                            .filter(|row| row.0 == r)
+                            .map(|row| (row.1, row.2));
+                        let Some(op) = written(method, rows, &|m| format!("{n}.{m}"))? else {
+                            return fail(at, format!("unknown method `{method}`"));
+                        };
+                        op.to_owned()
+                    }
+                    // Static call: the method is one of the functions the contract exposes.
+                    (Path(contract), _) => {
+                        let (callee, interface) = self.contract(contract, true)?;
+                        let name = self.external(
+                            method,
+                            interface.map(|i| &i.functions),
+                            &format!("from the public and readonly functions of `{callee}`"),
+                            names::writing,
+                        )?;
+                        prefix.extend([atom(at, callee), atom(at, name)]);
+                        "contract-call?".to_owned()
+                    }
+                    // Static call through a constant whose type is a contract literal.
+                    (_, Some(Target::Global(name, Role::Value)))
+                        if self.typed.contract(&name).is_some() =>
+                    {
+                        let contract = self.typed.contract(&name).unwrap().clone();
+                        let (callee, interface) = self.contract(&contract, true)?;
+                        let method = self.external(
+                            method,
+                            interface.map(|i| &i.functions),
+                            &format!("from the public and readonly functions of `{callee}`"),
+                            names::writing,
+                        )?;
+                        prefix.extend([atom(at, name), atom(at, method)]);
+                        "contract-call?".to_owned()
+                    }
+                    // Call through a `Trait<I>` parameter: the method is one of the trait.
+                    (_, Some(Target::Local(local))) if local.interface.is_some() => {
+                        let interface = local.interface.clone().unwrap_or_default();
+                        let methods = self.traits.get(&interface).and_then(Option::as_ref);
+                        let shown = self
+                            .globals
+                            .get(&interface)
+                            .map_or(interface.clone(), |s| s.source.clone());
+                        let name = self.external(
+                            method,
+                            methods,
+                            &format!("from the trait `{shown}`"),
+                            names::writing,
+                        )?;
+                        prefix.extend([atom(at, local.published), atom(at, name)]);
+                        "contract-call?".to_owned()
+                    }
+                    // Any other receiver is a value: only the value methods apply.
+                    _ => return self.value_method(at, base, method, args, locals),
+                }
+            }
+            _ => return fail(at, "expected a callable function or method"),
+        };
+        let what = format!("an argument of `{}`", self.written(target));
+        for a in args {
+            prefix.push(self.reading(what.clone(), |l| l.expr(a, locals))?)
+        }
+        Ok(app(at, &op, prefix))
+    }
+}

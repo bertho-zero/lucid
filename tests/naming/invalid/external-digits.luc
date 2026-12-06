@@ -1,0 +1,7 @@
+// Rule 4: the conversion is exact, a digit stays where it is written: `sip010_trait` gives
+// `sip010-trait`, a name other than `sip-010-trait` (corpus/repro/21).
+// --dep traits=../traits.clar
+// expected 5:10: error: `sip010_trait` becomes `sip010-trait`, absent from the traits of `.traits`; close actual name: sip-010-trait; write `sip_010_trait`
+import { sip010_trait as Fungible } from .traits;
+
+contract Invalid {}

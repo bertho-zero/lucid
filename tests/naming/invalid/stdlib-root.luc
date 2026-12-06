@@ -1,0 +1,8 @@
+// Rule 2: the standard library is written one way only, in snake_case.
+// expected 6:22: error: `block.burnHeight`: write `block.burn_height` (the standard library is written one way only, in snake_case)
+
+contract Invalid {
+    readonly fn f(): uint {
+        return block.burnHeight;
+    }
+}

@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:41: error: argument of `clarity::buff-to-uint-be`: expected Buff<16>, found Buff<17>; the maximum length of the value (17) exceeds the declared bound (16)
+
+contract Invalid {
+    readonly fn f(data: Buff<17>): uint {
+        return clarity::buff_to_uint_be(data);
+    }
+}

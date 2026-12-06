@@ -1,0 +1,6 @@
+// A library imports from files only.
+// --dep traits=../lib/traits.clar
+// expected 4:1: error: a file without `contract` imports the structs and constants of other files; a contract or a trait is imported by the contract that uses it
+import traits from .traits;
+
+struct Order { id: uint }

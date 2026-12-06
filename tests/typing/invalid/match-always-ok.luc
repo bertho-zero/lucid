@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:22: error: `match` on a value of type Result<uint, _>: it is always `ok(…)`, the type of its error is undetermined and Clarity cannot type the `err(…)` branch; extract the value with `!`
+
+contract Invalid {
+    private fn g(): Result<uint, uint> { return ok(1u); }
+    readonly fn f(): uint {
+        return match g() { ok(a) => a, err(e) => e };
+    }
+}

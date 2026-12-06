@@ -1,0 +1,9 @@
+// Rule 1: method of an interface of the contract called under another spelling.
+// expected 7:18: error: `runIt`: capital letter in a name, which is written in snake_case; close actual name: run-it; write `run_it`
+
+contract Invalid {
+    interface script { fn run_it(): Result<bool, uint>; }
+    public fn f(s: Trait<script>): Result<bool, uint> {
+        return s.runIt();
+    }
+}

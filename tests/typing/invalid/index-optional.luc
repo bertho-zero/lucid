@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: brackets read a map (`m[key]`) or an element of a list, a buffer or a string (`xs[i]`), but this value is of type List<uint, 2>?; the value is optional: handle the absence first, for example `(rows[0] ?? [])[1]`, or with `?? return e`, `!` or `match`
+
+contract Invalid {
+    readonly fn f(rows: List<List<uint, 2>, 2>): uint? {
+        return rows[0][1];
+    }
+}

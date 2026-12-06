@@ -1,0 +1,7 @@
+// A match on values.
+// expected 5:26: error: expected a pattern some(v), none, ok(v) or err(e)
+contract Probe {
+    readonly fn f(n: uint): uint {
+        return match n { 0 => 1, _ => 2 };
+    }
+}

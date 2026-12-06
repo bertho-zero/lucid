@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: `.append(item)` applies to a list, found Ascii<3>; for a buffer or a string: `.concat(…)`
+
+contract Invalid {
+    readonly fn f(): uint {
+        return "abc".append("d").len();
+    }
+}

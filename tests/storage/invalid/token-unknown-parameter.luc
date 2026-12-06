@@ -1,0 +1,6 @@
+// Unknown token parameter: only max_supply exists.
+// expected 5:26: error: unknown parameter `supply`: only max_supply exists, the supply cap of the token: `Token(max_supply: 1_000_000)`
+
+contract Invalid {
+    fungible gold: Token(supply: 1_000_000);
+}

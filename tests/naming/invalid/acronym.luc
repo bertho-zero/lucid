@@ -1,0 +1,8 @@
+// Rule 5: a capital would change the published name; an acronym is written like a word, in lowercase.
+// expected 5:17: error: `getNFTById`: capital letter in a name. Names are written in snake_case: write `get_nft_by_id` (→ get-nft-by-id); for another published name, @name("…")
+
+contract Invalid {
+    readonly fn getNFTById(id: uint): uint {
+        return id;
+    }
+}

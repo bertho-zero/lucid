@@ -1,0 +1,153 @@
+// Storage (v0.11, step 11b): assignment of a map entry, compound assignments, spread,
+// token supply cap. Run in simnet next to reference.clar, the same program written by
+// hand in Clarity (tests/storage.mjs).
+contract Storage {
+    const ERR_UNKNOWN = err(404);
+    const ERR_TAKEN = err(409);
+    const ERR_RANGE = err(416);
+    const CAP = 1_000;
+
+    struct Proposal { executed: bool, votes: uint, title: Ascii<8> }
+
+    map balances: Map<principal, uint>;
+    map proposals: Map<uint, Proposal>;
+    map notes: Map<uint, uint?>;
+    state total: uint = 0;
+    state drift: int = 0;
+    state config: { fee: uint, paused: bool, inner: { low: uint, high: uint } } = {
+        fee: 1,
+        paused: false,
+        inner: { low: 1, high: 2 },
+    };
+    state journal: List<uint, 4> = [0, 0, 0, 0];
+    fungible gold: Token(max_supply: CAP);
+    fungible copper: Token;
+
+    // m[k] = v: the key is new or already present, the value is always written.
+    public fn credit(who: principal, amount: uint): Result<uint, uint> {
+        balances[who] = (balances[who] ?? 0) + amount;
+        total += amount;
+        return ok(balances[who] ?? 0);
+    }
+    readonly fn balance_of(who: principal): uint? {
+        return balances[who];
+    }
+    // The methods keep their result: set always returns true, insert false on a key already
+    // present (writing nothing), delete false on an absent key.
+    public fn set_result(who: principal, amount: uint): Result<bool, uint> {
+        return ok(balances.set(who, amount));
+    }
+    public fn insert_result(who: principal, amount: uint): Result<bool, uint> {
+        return ok(balances.insert(who, amount));
+    }
+    public fn insert_once(who: principal, amount: uint): Result<bool, uint> {
+        require(balances.insert(who, amount), ERR_TAKEN);
+        return ok(true);
+    }
+    public fn insert_ignored(who: principal, amount: uint): Result<uint, uint> {
+        let _ = balances.insert(who, amount);
+        return ok(balances[who] ?? 0);
+    }
+    public fn delete_result(who: principal): Result<bool, uint> {
+        return ok(balances.delete(who));
+    }
+    // m[k] = none on a Map<K, V?>: the entry exists and is none, nothing is deleted.
+    public fn note(id: uint, value: uint?): Result<bool, uint> {
+        notes[id] = value;
+        return ok(true);
+    }
+    readonly fn note_of(id: uint): uint?? {
+        return notes[id];
+    }
+    // The key is evaluated before the value.
+    private fn key_of(who: principal): principal {
+        print("key");
+        return who;
+    }
+    private fn value_of(amount: uint): uint {
+        print("value");
+        return amount;
+    }
+    public fn ordered(who: principal, amount: uint): Result<bool, uint> {
+        balances[key_of(who)] = value_of(amount);
+        return ok(true);
+    }
+
+    // x op= e: x = x op e, on a uint and on an int; an overflow stops the transaction.
+    public fn arithmetic(amount: uint): Result<uint, uint> {
+        total += amount;
+        total -= 1;
+        total *= 3;
+        total /= 2;
+        total %= 1000;
+        return ok(total);
+    }
+    public fn signed(step: int): Result<int, uint> {
+        drift -= step;
+        drift += 2;
+        drift *= -1;
+        return ok(drift);
+    }
+    public fn withdraw(amount: uint): Result<uint, uint> {
+        total -= amount;
+        return ok(total);
+    }
+
+    // Spread: a map entry rewritten whole, a field replaced or added.
+    public fn open(id: uint, title: Ascii<8>): Result<bool, uint> {
+        require(proposals.insert(id, { executed: false, votes: 0, title: title }), ERR_TAKEN);
+        return ok(true);
+    }
+    public fn vote(id: uint): Result<uint, uint> {
+        let proposal = proposals[id] ?? return ERR_UNKNOWN;
+        proposals[id] = { ...proposal, votes: proposal.votes + 1 };
+        return ok(proposal.votes + 1);
+    }
+    public fn execute(id: uint): Result<bool, uint> {
+        let proposal = proposals[id] ?? return ERR_UNKNOWN;
+        proposals[id] = { ...proposal, executed: true, votes: 0 };
+        return ok(true);
+    }
+    readonly fn proposal_of(id: uint): Proposal? {
+        return proposals[id];
+    }
+    public fn announce(id: uint): Result<bool, uint> {
+        let proposal = proposals[id] ?? return ERR_UNKNOWN;
+        print({ ...proposal, event: "announce", id: id });
+        return ok(true);
+    }
+    // A literal takes the type of the field it replaces; a nested field is rewritten by a
+    // nested spread.
+    public fn set_fee(fee: uint): Result<{ fee: uint, paused: bool, inner: { low: uint, high: uint } }, uint> {
+        config = { ...config, fee: 5 };
+        config = { ...config, fee: config.fee + fee, inner: { ...config.inner, high: 9 } };
+        return ok(config);
+    }
+    // The base is evaluated first, then the fields: the write of bump is lost, as in
+    // (var-set config (merge (var-get config) …)).
+    private fn bump(): uint {
+        config = { ...config, fee: config.fee + 100, paused: false };
+        print(config);
+        return 7;
+    }
+    public fn order(): Result<{ fee: uint, paused: bool, inner: { low: uint, high: uint } }, uint> {
+        config = { ...config, paused: true, fee: bump() };
+        return ok(config);
+    }
+    // A list is a value: an element is replaced with replace_at.
+    public fn replace(i: uint, value: uint): Result<List<uint, 4>, uint> {
+        journal = journal.replace_at(i, value) ?? return ERR_RANGE;
+        return ok(journal);
+    }
+
+    // Supply cap: the supply starts from 0; a mint beyond the cap stops the transaction.
+    public fn mint_gold(amount: uint): Result<bool, uint> {
+        return gold.mint(amount, tx.sender);
+    }
+    public fn mint_copper(amount: uint): Result<bool, uint> {
+        return copper.mint(amount, tx.sender);
+    }
+    readonly fn supplies(): { gold: uint, copper: uint } {
+        return { gold: gold.total_supply(), copper: copper.total_supply() };
+    }
+}

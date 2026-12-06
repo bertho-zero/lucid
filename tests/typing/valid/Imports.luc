@@ -1,0 +1,27 @@
+// --dep ledger=ledger.clar
+// A contract imported by name (v0.12): each use of `ledger` is the contract literal, so a call to
+// a read-only function stays read-only, and the name is a value, compared or given to a trait
+// parameter. The same calls through a constant are dynamic for Clarity.
+
+import ledger, { priced as Priced } from .ledger;
+
+contract Imports {
+    const LEDGER = .ledger;
+
+    readonly fn balance(who: principal): uint {
+        return ledger.balance(who) + ledger.entry(who).amount;
+    }
+    readonly fn is_ledger(who: principal): bool {
+        return who == ledger;
+    }
+    public fn credit(amount: uint): Result<bool, uint> {
+        ledger.credit(tx.sender, amount)?;
+        return LEDGER.credit(contract.caller, amount);
+    }
+    public fn priced(feed: Trait<Priced>, id: uint): Result<uint, uint> {
+        return feed.price(id);
+    }
+    public fn direct(id: uint): Result<uint, uint> {
+        return priced(ledger, id + 1);
+    }
+}

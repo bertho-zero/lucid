@@ -1,0 +1,8 @@
+// A declaration named like an imported contract.
+// --dep traits=../lib/traits.clar
+// expected 7:17: error: `traits` is already the name of the imported contract `traits` (line 4); rename the declaration, or import the contract under another name
+import traits from .traits;
+
+contract Probe {
+    readonly fn traits(): principal { return .traits; }
+}

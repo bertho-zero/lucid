@@ -1,0 +1,9 @@
+// Rule 7: a binding is named without backticks.
+// expected 6:13: error: `` `tmp-value` ``: the binding is named without backticks, for example `tmp_value`
+
+contract Invalid {
+    readonly fn f(): uint {
+        let `tmp-value` = 1;
+        return 1;
+    }
+}

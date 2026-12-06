@@ -1,0 +1,54 @@
+| contract | clar | clar code | luc | luc code | backticks | distinct names | blocks | clarity:: | fn orig | fn luc | fn with block |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| stx-defi | 196 | 130 | 96 | 75 | 20 | 4 | 3 | 6 | 8 | 11 | 3 |
+| megapont-nft | 171 | 125 | 167 | 138 | 36 | 11 | 3 | 5 | 17 | 18 | 3 |
+| send-many | 10 | 10 | 21 | 16 | 0 | 0 | 2 | 0 | 3 | 3 | 2 |
+| bns-zonefile-resolver | 165 | 113 | 69 | 53 | 18 | 8 | 0 | 6 | 3 | 3 | 0 |
+| executor-dao | 82 | 58 | 86 | 61 | 8 | 4 | 7 | 3 | 9 | 9 | 5 |
+| zest-dao-multisig | 343 | 233 | 269 | 213 | 73 | 21 | 4 | 21 | 22 | 22 | 4 |
+| zest-dao-executor | 77 | 29 | 46 | 36 | 7 | 3 | 1 | 1 | 5 | 5 | 1 |
+| zest-dao-treasury | 54 | 24 | 40 | 31 | 3 | 2 | 4 | 0 | 2 | 2 | 1 |
+| **total** | 1098 | 722 | 794 | 623 | 165 | 53 | 24 | 42 | 69 | 73 | 19 |
+
+## stx-defi
+ clarity:: {'burn-block-height': 3, 'unwrap-panic': 2, 'unwrap!': 1}
+ forms in blocks {'stx-transfer?': 3, 'as-contract?': 1, 'with-stx': 1, 'try!': 1}
+ backticks {'last-interaction-block': 7, 'pool-reserve': 6, 'total-deposits': 5, 'loan-interest-rate': 2}
+
+## megapont-nft
+ clarity:: {'is-none': 2, 'unwrap!': 2, 'merge': 1}
+ forms in blocks {'contract-of': 2, 'stx-transfer?': 1}
+ backticks {'Megapont-Ape-Club': 6, 'token-count': 5, 'last-id': 5, 'mint-address': 4, 'new-owner': 4, 'metadata-frozen': 3, 'base-uri': 3, 'nft-trait': 2, 'new-base-uri': 2, 'commission-trait': 1, 'mintpass-sale-active': 1}
+
+## send-many
+ clarity:: {}
+ forms in blocks {'get': 2, 'stx-transfer?': 1, 'fold': 1, 'map': 1, 'ok': 1}
+ backticks {}
+
+## bns-zonefile-resolver
+ clarity:: {'unwrap!': 4, 'burn-block-height': 2}
+ forms in blocks {}
+ backticks {'BNS-V2': 5, 'new-zonefile': 4, 'get-namespace-properties': 2, 'get-bns-info': 2, 'namespace-manager': 2, 'can-resolve-name': 1, 'renewal-height': 1, 'namespace-import': 1}
+
+## executor-dao
+ clarity:: {'current-contract': 2, 'stacks-block-height': 1}
+ forms in blocks {'contract-of': 3, 'as-contract?': 3, 'with-all-assets-unsafe': 3, 'try!': 3, 'contract-call?': 2, 'map': 1, 'execute': 1}
+ backticks {'executed-proposals': 3, 'proposal-trait': 2, 'extension-trait': 2, 'extension-list': 1}
+
+## zest-dao-multisig
+ clarity:: {'stacks-block-time': 5, 'unwrap-panic': 4, 'len': 3, 'is-some': 2, 'index-of': 2, 'is-none': 2, 'merge': 2, 'unwrap!': 1}
+ forms in blocks {'map': 1, 'list': 1, 'unwrap-panic': 1, 'as-max-len?': 1, 'append': 1, 'contract-of': 1}
+ backticks {'signer-count': 11, 'new-impl': 10, 'new-threshold': 10, 'pending-impl-update': 9, 'scheduled-at': 4, 'expires-at': 4, 'default-expiry-duration': 4, 'created-at': 3, 'dao-executor': 3, 'signers-count': 3, 'signer-list': 2, 'dao-traits': 1, 'proposal-script': 1, 'old-threshold': 1, 'old-duration': 1, 'new-duration': 1, 'executable-at': 1, 'set-impl': 1, 'executed-at': 1, 'cancelled-impl': 1, 'execute-proposal': 1}
+
+## zest-dao-executor
+ clarity:: {'is-none': 1}
+ forms in blocks {'as-contract?': 1, 'with-all-assets-unsafe': 1, 'try!': 1, 'contract-call?': 1}
+ backticks {'new-impl': 4, 'dao-traits': 2, 'proposal-script': 1}
+
+## zest-dao-treasury
+ clarity:: {}
+ forms in blocks {'contract-of': 2, 'as-contract?': 2, 'try!': 2, 'contract-call?': 2, 'with-stx': 1, 'with-ft': 1}
+ backticks {'ft-trait': 2, 'dao-executor': 1}
+
+TOTAL clarity:: {'unwrap!': 8, 'unwrap-panic': 6, 'burn-block-height': 5, 'is-none': 5, 'stacks-block-time': 5, 'merge': 3, 'len': 3, 'current-contract': 2, 'is-some': 2, 'index-of': 2, 'stacks-block-height': 1}
+TOTAL forms in blocks {'contract-of': 8, 'as-contract?': 7, 'try!': 7, 'stx-transfer?': 5, 'contract-call?': 5, 'with-all-assets-unsafe': 4, 'map': 3, 'with-stx': 2, 'get': 2, 'fold': 1, 'ok': 1, 'execute': 1, 'list': 1, 'unwrap-panic': 1, 'as-max-len?': 1, 'append': 1, 'with-ft': 1}

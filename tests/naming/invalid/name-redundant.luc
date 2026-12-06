@@ -1,0 +1,6 @@
+// Rule 7: @name does not repeat the conversion of the Lucid name.
+// expected 5:11: error: @name("last-id") is redundant: `last_id` already publishes `last-id`
+
+contract Invalid {
+    @name("last-id") state last_id: uint = 0;
+}

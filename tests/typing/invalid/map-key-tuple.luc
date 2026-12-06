@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:18: error: key of map `m`: expected { id: uint, who: principal }, found { who: principal }
+
+contract Invalid {
+    map m: Map<{ who: principal, id: uint }, uint>;
+    readonly fn f(who: principal): uint? {
+        return m[{ who: who }];
+    }
+}

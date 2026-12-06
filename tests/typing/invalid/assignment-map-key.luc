@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:18: error: key of map `balances`: expected principal, found uint
+
+contract Invalid {
+    map balances: Map<principal, uint>;
+    public fn f(id: uint): Result<bool, uint> {
+        balances[id] = 1;
+        return ok(true);
+    }
+}

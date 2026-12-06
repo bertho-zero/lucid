@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:17: error: unary `-` expects an int, found uint; a uint cannot be negated: convert with `clarity::to_int(…)`, or subtract `0u - x`
+
+contract Invalid {
+    readonly fn f(n: uint): int {
+        return -n;
+    }
+}

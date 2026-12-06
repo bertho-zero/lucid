@@ -1,0 +1,238 @@
+// Asset outflows: as contract, restrict assets, allocations and burn.
+// Each function isolates one point of the semantics of Clarity 4+, checked by tests/assets.mjs.
+contract Assets {
+    const ERR_LIMIT = err(900u);
+    const ERR_BODY = err(55u);
+
+    fungible coin: Token;
+    fungible gold_bar: Token;
+    nonfungible art: Token<uint>;
+    state log: uint = 0u;
+
+    readonly fn get_log(): uint {
+        return log;
+    }
+    readonly fn get_owner(id: uint): principal? {
+        return art.owner_of(id);
+    }
+    public fn reset(): Result<bool, uint> {
+        log = 0u;
+        return ok(true);
+    }
+    public fn fund(amount: uint): Result<bool, uint> {
+        return stx.transfer(amount, tx.sender, contract.self);
+    }
+    public fn mint_self(amount: uint, id: uint): Result<bool, uint> {
+        coin.mint(amount, contract.self)?;
+        gold_bar.mint(amount, contract.self)?;
+        return art.mint(id, contract.self);
+    }
+    public fn mint_to(amount: uint, id: uint, to: principal): Result<bool, uint> {
+        coin.mint(amount, to)?;
+        return art.mint(id, to);
+    }
+    private fn mark(n: uint): uint {
+        log = log * 10u + n;
+        return n;
+    }
+    private fn failing(now: bool): Result<bool, uint> {
+        if now { return ERR_BODY; }
+        return ok(true);
+    }
+
+    // Capped outflow: the result of the block is that of the function.
+    public fn pay_out(allowed: uint, amount: uint, to: principal): Result<bool, uint> {
+        return as contract with stx(allowed) {
+            log = log + 1u;
+            stx.transfer(amount, contract.self, to)?
+        };
+    }
+    // Without `with`, nothing can go out.
+    public fn pay_nothing(amount: uint, to: principal): Result<bool, uint> {
+        return as contract {
+            stx.transfer(amount, tx.sender, to)?;
+        };
+    }
+    public fn pay_unsafe(amount: uint, to: principal): Result<bool, uint> {
+        return as contract with all_assets_unsafe {
+            stx.transfer(amount, tx.sender, to)?;
+        };
+    }
+    // The result handled by ?, by ?? return and by match.
+    public fn pay_try(allowed: uint, amount: uint, to: principal): Result<uint, uint> {
+        log = 3u;
+        as contract with stx(allowed) {
+            stx.transfer(amount, tx.sender, to)?;
+        }?;
+        return ok(stx.balance_of(contract.self));
+    }
+    public fn pay_or_limit(allowed: uint, amount: uint, to: principal): Result<uint, uint> {
+        let left = as contract with stx(allowed) {
+            stx.transfer(amount, tx.sender, to)?;
+            stx.balance_of(tx.sender)
+        } ?? return ERR_LIMIT;
+        return ok(left);
+    }
+    public fn pay_code(allowed: uint, amount: uint, to: principal): Result<{ paid: bool, code: uint }, uint> {
+        return match as contract with stx(allowed) { stx.transfer(amount, tx.sender, to)? } {
+            ok(done) => ok({ paid: done, code: 0u }),
+            err(index) => ok({ paid: false, code: index + 1000u }),
+        };
+    }
+
+    // Exits from the body: ?, require and ?? return leave the enclosing function.
+    public fn body_try(allowed: uint, amount: uint, to: principal): Result<Result<bool, uint>, uint> {
+        let r = as contract with stx(allowed) {
+            log = 77u;
+            stx.transfer(amount, tx.sender, to)?;
+            failing(true)?;
+            true
+        };
+        log = 99u;
+        return ok(r);
+    }
+    public fn body_require(allowed: uint, amount: uint, to: principal): Result<Result<bool, uint>, uint> {
+        let r = as contract with stx(allowed) {
+            log = 5u;
+            stx.transfer(amount, tx.sender, to)?;
+            require(amount == 0u, ok(err(42u)));
+            true
+        };
+        log = 6u;
+        return ok(r);
+    }
+    public fn body_unwrap(allowed: uint, amount: uint, to: principal, bonus: uint?): Result<Result<uint, uint>, uint> {
+        let r = as contract with stx(allowed) {
+            log = 5u;
+            stx.transfer(amount, tx.sender, to)?;
+            bonus ?? return err(66u)
+        };
+        log = 6u;
+        return ok(r);
+    }
+    // x! stops the transaction, unless an allocation is already exceeded at that moment.
+    public fn body_force(allowed: uint, amount: uint, to: principal, bonus: uint?): Result<Result<uint, uint>, uint> {
+        let r = as contract with stx(allowed) {
+            stx.transfer(amount, tx.sender, to)?;
+            bonus!
+        };
+        log = 6u;
+        return ok(r);
+    }
+    private fn inner(to: principal): Result<uint, uint> {
+        return as contract with stx(10u) {
+            log = 21u;
+            stx.transfer(5u, tx.sender, to)?;
+            failing(true)?;
+            1u
+        };
+    }
+    public fn via_private(to: principal): Result<{ r: Result<uint, uint>, seen: uint }, uint> {
+        let r = inner(to);
+        return ok({ r: r, seen: log });
+    }
+
+    // Identities seen in the bodies.
+    public fn who(): Result<{
+        outer: { sender: principal, caller: principal },
+        inside: { sender: principal, caller: principal },
+        restricted: { sender: principal, caller: principal }
+    }, uint> {
+        return ok({
+            outer: { sender: tx.sender, caller: contract.caller },
+            inside: as contract { { sender: tx.sender, caller: contract.caller } }?,
+            restricted: restrict assets of tx.sender { { sender: tx.sender, caller: contract.caller } }?,
+        });
+    }
+    // The allocations are evaluated in order, before the body.
+    public fn order(to: principal): Result<uint, uint> {
+        return as contract with stx(mark(1u)), ft(coin, mark(2u)) {
+            stx.transfer(mark(1u), tx.sender, to)?;
+            log
+        };
+    }
+
+    // Multiple allocations: STX, fungible token and NFT of the contract.
+    public fn several(stx_allowed: uint, coin_allowed: uint, ids: List<uint, 5>,
+                      amount: uint, coins: uint, id: uint, to: principal): Result<bool, uint> {
+        return as contract with stx(stx_allowed), ft(coin, coin_allowed), nft(art, ids) {
+            if amount > 0u { stx.transfer(amount, tx.sender, to)?; }
+            if coins > 0u { coin.transfer(coins, tx.sender, to)?; }
+            if id > 0u { art.transfer(id, tx.sender, to)?; }
+        };
+    }
+    public fn two_caps(first: uint, second: uint, amount: uint, to: principal): Result<bool, uint> {
+        return as contract with stx(first), stx(second) { stx.transfer(amount, tx.sender, to)? };
+    }
+    // Explicit token name, and "*" for all the tokens of a contract.
+    public fn named(name: Ascii<128>, allowed: uint, coins: uint, to: principal): Result<bool, uint> {
+        return as contract with ft(contract.self, name, allowed) { coin.transfer(coins, tx.sender, to)? };
+    }
+    public fn wildcard(allowed: uint, coins: uint, bars: uint, to: principal): Result<bool, uint> {
+        return as contract with ft(contract.self, "*", allowed), nft(contract.self, "*", []) {
+            coin.transfer(coins, tx.sender, to)?;
+            gold_bar.transfer(bars, tx.sender, to)?
+        };
+    }
+    public fn nested(outer: uint, inside: uint, amount: uint, to: principal): Result<Result<bool, uint>, uint> {
+        return ok(as contract with stx(outer) {
+            as contract with stx(inside) { stx.transfer(amount, tx.sender, to)? }?
+        });
+    }
+
+    // restrict assets: what a called contract can take from tx.sender.
+    public fn guarded(allowed: uint, amount: uint): Result<Result<bool, uint>, uint> {
+        let r = restrict assets of tx.sender with stx(allowed) {
+            log = 44u;
+            .taker.take(amount)?
+        };
+        return ok(r);
+    }
+    public fn guarded_try(allowed: uint, amount: uint): Result<bool, uint> {
+        log = 3u;
+        restrict assets of tx.sender with stx(allowed) {
+            .taker.take(amount)?;
+        }?;
+        return ok(true);
+    }
+    public fn guarded_fail(allowed: uint, amount: uint): Result<Result<bool, uint>, uint> {
+        let r = restrict assets of tx.sender with stx(allowed) {
+            .taker.take(amount)?;
+            .taker.fail()?
+        };
+        log = 8u;
+        return ok(r);
+    }
+    public fn guarded_other(owner: principal, amount: uint): Result<bool, uint> {
+        return restrict assets of owner { .taker.take(amount)? };
+    }
+    public fn guarded_coin(allowed: uint, coins: uint, to: principal): Result<bool, uint> {
+        return restrict assets of tx.sender with ft(coin, allowed) { coin.transfer(coins, tx.sender, to)? };
+    }
+
+    // burn: outside any block, then from the contract under an allocation.
+    public fn burn_coin(amount: uint): Result<bool, uint> {
+        return coin.burn(amount, tx.sender);
+    }
+    public fn burn_art(id: uint): Result<bool, uint> {
+        return art.burn(id, tx.sender);
+    }
+    public fn burn_held(allowed: uint, ids: List<uint, 5>, coins: uint, id: uint): Result<bool, uint> {
+        return as contract with ft(coin, allowed), nft(art, ids) {
+            coin.burn(coins, tx.sender)?;
+            if id > 0u { art.burn(id, tx.sender)?; }
+        };
+    }
+    public fn burn_stx(allowed: uint, amount: uint): Result<bool, uint> {
+        return as contract with stx(allowed) { stx.burn(amount, tx.sender)? };
+    }
+    // Transfers and burns of the same asset add up against its allocation.
+    public fn move_and_burn(allowed: uint, amount: uint, to: principal): Result<bool, uint> {
+        return as contract with stx(allowed), ft(coin, allowed) {
+            stx.transfer(amount, tx.sender, to)?;
+            stx.burn(amount, tx.sender)?;
+            coin.transfer(amount, tx.sender, to)?;
+            coin.burn(amount, tx.sender)?
+        };
+    }
+}

@@ -1,0 +1,6 @@
+// A type alias used as a value.
+// expected 5:38: error: `Fee` is a type alias (line 4), a type, not a value: it is written where a type is expected (`x: Fee`)
+contract Value {
+    type Fee = uint;
+    readonly fn fee(): uint { return Fee; }
+}

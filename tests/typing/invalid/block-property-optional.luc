@@ -1,0 +1,8 @@
+// A property is optional: the block may not be readable.
+// expected 6:16: error: return type: `f` is declared to return uint, but this value is of type uint?; the value is optional: handle it with `?? default`, `?? return e`, `!` or `match`
+
+contract Invalid {
+    readonly fn f(h: uint): uint {
+        return block.info(h).time;
+    }
+}

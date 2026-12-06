@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:16: error: `art.burn` expects 2 arguments (id: uint, owner: principal), found 1
+
+contract Invalid {
+    nonfungible art: Token<uint>;
+    public fn f(a: uint): Result<bool, uint> {
+        return art.burn(a);
+    }
+}

@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:30: error: the base of a spread is optional: `proposals[id]` is of type { executed: bool, votes: uint }?. Handle the absence first: `let entry = proposals[id] ?? return ERR;` then `{ ...entry, … }`
+
+contract Invalid {
+    map proposals: Map<uint, { executed: bool, votes: uint }>;
+    public fn execute(id: uint): Result<bool, uint> {
+        proposals[id] = { ...proposals[id], executed: true };
+        return ok(true);
+    }
+}

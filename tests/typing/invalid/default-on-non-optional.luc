@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: `??` expects an optional value (T?) on the left, found uint; remove `??`: there is no absence to replace
+
+contract Invalid {
+    readonly fn f(n: uint): uint {
+        return n ?? 0u;
+    }
+}

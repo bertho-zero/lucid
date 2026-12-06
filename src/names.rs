@@ -1,0 +1,1004 @@
+// Mapping between Lucid names and Clarity names.
+use crate::ast::{DeclKind, Module, Sexp, FUNCTIONS, ROOTS};
+use crate::lexer::Lexer;
+use crate::typer::Signatures;
+use std::collections::{BTreeMap, BTreeSet};
+
+// Three classes of names, told apart by their form (v0.11):
+// - a constant, `[A-Z][A-Z0-9]*(_[A-Z0-9]+)*`, is published as written (`ERR_NOT_FOUND`);
+// - a type name (struct, trait alias of a `use`, imported type, label of a module or of a
+//   contract), PascalCase `[A-Z][A-Za-z0-9]*`, is never converted: a struct is never emitted,
+//   a trait alias is emitted as written; the label of a contract gives its deployment name
+//   (`label`);
+// - any other name is in snake_case, `[a-z][a-z0-9]*(_[a-z0-9]+)*`: lowercase letters, digits
+//   and single `_` between words, starting with a letter. It is converted (`kebab`): every
+//   `_` becomes `-`, and nothing else changes (v0.11d).
+// A leading `_` marks a binding ignored on purpose; it is published as a trailing `_`.
+
+// `[A-Z][A-Z0-9]*(_[A-Z0-9]+)*`
+pub fn is_constant(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.first().is_some_and(u8::is_ascii_uppercase)
+        && !name.ends_with('_')
+        && !name.contains("__")
+        && b.iter()
+            .all(|&c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+}
+// `[A-Z][A-Za-z0-9]*`
+pub fn is_type(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.first().is_some_and(u8::is_ascii_uppercase) && b.iter().all(u8::is_ascii_alphanumeric)
+}
+// The conversion of any other name: every `_` becomes `-`. A leading `_` becomes a trailing
+// one: `_total_due` gives `total-due_`, a name distinct from `total-due`. Defined for any
+// word, valid or not: a capital stays as it is (the parser refuses it where a name is
+// declared or read, lower.rs where it designates an external name).
+pub fn kebab(source: &str) -> String {
+    let (body, ignored) = match source.strip_prefix('_') {
+        Some(rest) if !rest.is_empty() => (rest, true),
+        _ => (source, false),
+    };
+    let mut name = body.replace('_', "-");
+    if ignored {
+        name.push('_');
+    }
+    name
+}
+// The Clarity name a Lucid spelling publishes: a constant as written, any other converted.
+pub fn publish(name: &str) -> String {
+    if is_constant(name) {
+        name.to_owned()
+    } else {
+        kebab(name)
+    }
+}
+// The Lucid spelling of a Clarity name, when it has one: the inverse of `publish`, every `-`
+// written `_`. `None` for a name no Lucid spelling gives (`getRawValue`, `ERR-AUTH`,
+// `sha512/256`, `a_sum`): it is written between backticks. For every name `n` it accepts,
+// `publish(&lucid(n)?) == n`.
+pub fn lucid(clarity: &str) -> Option<String> {
+    if is_constant(clarity) {
+        return Some(clarity.to_owned());
+    }
+    let (body, ignored) = match clarity.strip_suffix('_') {
+        Some(rest) => (rest, true),
+        None => (clarity, false),
+    };
+    let lower = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    };
+    if !body.as_bytes().first().is_some_and(u8::is_ascii_lowercase) || !body.split('-').all(lower) {
+        return None;
+    }
+    let spelled = body.replace('-', "_");
+    Some(if ignored {
+        format!("_{spelled}")
+    } else {
+        spelled
+    })
+}
+// The deployment name of a contract compiled alone, from its label in PascalCase: a `-`
+// opens each word at a capital that does not start the label, and everything is lowercased
+// (`ClarityCoin` gives `clarity-coin`, `Sip010Token` gives `sip010-token`). The parser has
+// checked the form (`label_problem`).
+pub fn label(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 4);
+    for (i, ch) in name.chars().enumerate() {
+        if ch.is_ascii_uppercase() && i > 0 {
+            out.push('-');
+        }
+        out.push(ch.to_ascii_lowercase());
+    }
+    out
+}
+// Words of the language, never names (parser.rs).
+pub const RESERVED: &[&str] = &[
+    "const",
+    "state",
+    "map",
+    "struct",
+    "fungible",
+    "nonfungible",
+    "interface",
+    "fn",
+    "public",
+    "private",
+    "readonly",
+    "use",
+    "from",
+    "implements",
+    "clarity",
+    "if",
+    "match",
+    "else",
+    "return",
+    "let",
+    "require",
+    "true",
+    "false",
+    "none",
+    "int",
+    "uint",
+    "principal",
+    "bool",
+    "List",
+    "Result",
+    "Buff",
+    "Ascii",
+    "Utf8",
+    "Map",
+    "Token",
+    "Trait",
+    "some",
+    "ok",
+    "err",
+];
+// The Lucid spelling of a Clarity name when the source can write it as a plain name: neither
+// a word of the language, nor a context root (`block` names the root; `` `block` `` a name),
+// nor a function of the standard library (`to_consensus_buff`).
+pub fn spelled(clarity: &str) -> Option<String> {
+    lucid(clarity).filter(|l| !RESERVED.contains(&l.as_str()) && !reserved(l))
+}
+// A context root or a free function of the standard library: never an ordinary name.
+pub fn reserved(spelling: &str) -> bool {
+    ROOTS.contains(&spelling) || FUNCTIONS.iter().any(|f| f.0 == spelling)
+}
+// How a Clarity name is written in Lucid: its Lucid spelling, or the name between backticks.
+pub fn writing(clarity: &str) -> String {
+    spelled(clarity).unwrap_or_else(|| format!("`{clarity}`"))
+}
+// The words of a spelling, lowercased, for suggestions: `_` or `-` separates, a capital after a
+// lowercase letter or a digit opens a word, and so does the last capital of a run followed
+// by a lowercase letter, unless that letter is a plural `s` (`getNFTById` gives get, nft, by,
+// id; `tokenURI` gives token, uri; `NFTs` gives nfts).
+fn words(name: &str) -> Vec<String> {
+    let b = name.as_bytes();
+    let mut out: Vec<String> = vec![];
+    let mut word = String::new();
+    for (i, &ch) in b.iter().enumerate() {
+        if !ch.is_ascii_alphanumeric() {
+            if !word.is_empty() {
+                out.push(std::mem::take(&mut word));
+            }
+            continue;
+        }
+        if ch.is_ascii_uppercase() && i > 0 && !word.is_empty() {
+            let prev = b[i - 1];
+            let next = b.get(i + 1).copied();
+            let plural = next == Some(b's') && !b.get(i + 2).is_some_and(u8::is_ascii_lowercase);
+            let ends_run = prev.is_ascii_uppercase()
+                && next.is_some_and(|c| c.is_ascii_lowercase())
+                && !plural;
+            if prev.is_ascii_lowercase() || prev.is_ascii_digit() || ends_run {
+                out.push(std::mem::take(&mut word));
+            }
+        }
+        word.push(char::from(ch.to_ascii_lowercase()));
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+// The snake_case spelling of the words of `name` (`getNFTById` gives `get_nft_by_id`,
+// `MAX_SUPPLY` gives `max_supply`), a leading `_` kept. A word of the language or a root gets
+// `_value`: `Principal` gives `principal_value`.
+pub fn snake_case(name: &str) -> String {
+    let spelled = words(name).join("_");
+    let spelled = if RESERVED.contains(&spelled.as_str()) || reserved(&spelled) {
+        format!("{spelled}_value")
+    } else {
+        spelled
+    };
+    if name.starts_with('_') {
+        format!("_{spelled}")
+    } else {
+        spelled
+    }
+}
+// A Lucid spelling of the other class for any name: its own when it has one.
+pub fn suggest(name: &str) -> String {
+    spelled(name).unwrap_or_else(|| snake_case(name))
+}
+// The constant spelling of `name` (`max_supply` gives `MAX_SUPPLY`).
+pub fn constant_spelling(name: &str) -> String {
+    words(name).join("_").to_ascii_uppercase()
+}
+// The PascalCase spelling of `name` (`quote` gives `Quote`, `NFTMarket` gives `NftMarket`).
+pub fn type_spelling(name: &str) -> String {
+    words(name)
+        .iter()
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+// Whether `name` is a name of the other class, a leading `_` allowed:
+// `_?[a-z][a-z0-9]*(_[a-z0-9]+)*`. The tests check it against `other_problem`.
+#[cfg(test)]
+pub fn other_valid(name: &str) -> bool {
+    let body = name.strip_prefix('_').unwrap_or(name);
+    let b = body.as_bytes();
+    b.first().is_some_and(u8::is_ascii_lowercase)
+        && !body.contains("__")
+        && !body.ends_with('_')
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_')
+}
+// Why `name` is not a name of the other class, or `None`. `publishable`: the name is
+// published (declaration, parameter), so that `@name` can fix another published name. A
+// leading `_` is accepted here; where it is allowed is the caller's business.
+pub fn other_problem(name: &str, publishable: bool) -> Option<String> {
+    let body = name.strip_prefix('_').unwrap_or(name);
+    let b = body.as_bytes();
+    if !b.first().is_some_and(u8::is_ascii_alphabetic) {
+        return Some(if body.is_empty() {
+            format!("`{name}` names nothing")
+        } else {
+            format!("`{name}`: a name starts with a letter")
+        });
+    }
+    let has_lower = b.iter().any(u8::is_ascii_lowercase);
+    let has_upper = b.iter().any(u8::is_ascii_uppercase);
+    if has_upper && !has_lower {
+        return Some(format!(
+            "`{name}`: all capitals are reserved for constants; write `{}`",
+            snake_case(name)
+        ));
+    }
+    if has_upper {
+        // A capital would change the published name: `_` ↔ `-` cannot convert it.
+        let fixed = snake_case(name);
+        let other = if publishable {
+            "; for another published name, @name(\"…\")"
+        } else {
+            ""
+        };
+        return Some(format!(
+            "`{name}`: capital letter in a name. Names are written in snake_case: write \
+             `{fixed}` (→ {}){other}",
+            kebab(&fixed)
+        ));
+    }
+    if body.contains("__") {
+        return Some(format!(
+            "`{name}`: doubled `_`; write `{}`",
+            snake_case(name)
+        ));
+    }
+    if body.ends_with('_') {
+        return Some(format!(
+            "`{name}`: trailing `_`. A leading `_` marks a binding ignored on purpose \
+             (`_{}`); otherwise, write `{}`",
+            snake_case(name.trim_end_matches('_')),
+            snake_case(name)
+        ));
+    }
+    None
+}
+// Why a plain name read in the source (a value, a function, `Trait<…>`) is not one: a name
+// that starts with a lowercase letter and has a capital (`lastId`, `getNFTById`), which no
+// declaration has. `None` otherwise: a name that starts with a capital is a constant, a type,
+// or a mistake that lower.rs reports with the close declaration (`Timelock`, `Err_X`).
+pub fn reference_problem(name: &str) -> Option<String> {
+    let body = name.strip_prefix('_').unwrap_or(name);
+    let lowercase = body.as_bytes().first().is_some_and(u8::is_ascii_lowercase);
+    (lowercase && capital(name))
+        .then(|| other_problem(name, false))
+        .flatten()
+}
+// Why `name` is not a constant, or `None`.
+pub fn constant_problem(name: &str) -> Option<String> {
+    (!is_constant(name)).then(|| {
+        format!(
+            "constant `{name}` is written {}: it is published as written (Clarity/Clarinet \
+             convention)",
+            constant_spelling(name)
+        )
+    })
+}
+// Why `name` is not a type name, or `None`.
+pub fn type_problem(name: &str, what: &str) -> Option<String> {
+    (!is_type(name)).then(|| {
+        format!(
+            "{what} `{name}` is written in PascalCase, without `_`: `{}`",
+            type_spelling(name)
+        )
+    })
+}
+// Why `name` is not the label of a contract, or `None`: PascalCase, one capital per word, so
+// that its deployment name (`label`) has a `-` at each capital and nowhere else.
+pub fn label_problem(name: &str) -> Option<String> {
+    let b = name.as_bytes();
+    let pascal = is_type(name)
+        && b.windows(2)
+            .all(|w| !(w[0].is_ascii_uppercase() && w[1].is_ascii_uppercase()));
+    if pascal {
+        return None;
+    }
+    let fixed = type_spelling(name);
+    let fixed = if fixed.is_empty() {
+        "Contract".to_owned()
+    } else {
+        fixed
+    };
+    let why = if is_type(name) {
+        ", one capital per word, an acronym is written as a word"
+    } else if name.contains('_') {
+        ", without `_`"
+    } else {
+        ""
+    };
+    Some(format!(
+        "contract `{name}` is written in PascalCase{why}: `{fixed}` (deployed as `{}` \
+         without --contract-name)",
+        label(&fixed)
+    ))
+}
+
+// Comparison key, for suggestions only: lowercase, no `-` nor `_`.
+pub fn key(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, '-' | '_'))
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+// The real name a spelling designates among `real` (v0.11): written with hyphens (a path),
+// the name itself; otherwise the name its conversion gives, and no other. A spelling with a
+// capital, neither a constant nor written with hyphens, designates nothing: no Lucid name
+// has one (`getRawValue` is written between backticks).
+pub fn find<'a>(wanted: &str, real: impl IntoIterator<Item = &'a String>) -> Option<String> {
+    let target = if wanted.contains('-') {
+        wanted.to_owned()
+    } else if capital(wanted) {
+        return None;
+    } else {
+        publish(wanted)
+    };
+    real.into_iter().find(|n| **n == target).cloned()
+}
+// Whether a plain spelling has a capital and is not a constant: it designates no name of the
+// third class, nor any external name (a contract, a trait, a method, a field).
+pub fn capital(name: &str) -> bool {
+    name.bytes().any(|c| c.is_ascii_uppercase()) && !is_constant(name)
+}
+// The real names close to `wanted`: the ones it differs from by case and separators only,
+// otherwise the closest ones.
+pub fn nearest<'a>(wanted: &str, real: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    let folded = key(wanted);
+    let real: Vec<&String> = real.into_iter().collect();
+    let same: Vec<String> = real
+        .iter()
+        .filter(|n| key(n) == folded)
+        .map(|n| (*n).clone())
+        .collect();
+    if !same.is_empty() {
+        return same;
+    }
+    let mut ranked: Vec<(usize, &String)> = real
+        .iter()
+        .map(|n| (distance(&folded, &key(n)), *n))
+        .collect();
+    ranked.sort();
+    let limit = (folded.chars().count() / 3).max(2);
+    ranked
+        .into_iter()
+        .filter(|(d, _)| *d <= limit)
+        .take(3)
+        .map(|(_, n)| n.clone())
+        .collect()
+}
+// A fragment of code quoted in a message: between backticks, or between double backticks
+// with inner spaces when it holds a backtick itself (`` `getRawValue` ``), as in Markdown.
+pub fn code(text: &str) -> String {
+    if text.contains('`') {
+        format!("`` {text} ``")
+    } else {
+        format!("`{text}`")
+    }
+}
+// Sentence, without its final period, that ends a diagnostic about an external name: the real
+// names close to `wanted` and how to write them.
+pub fn advice<'a>(
+    wanted: &str,
+    real: impl IntoIterator<Item = &'a String> + Clone,
+    kind: &str,
+    write: impl Fn(&str) -> String,
+) -> String {
+    let close = nearest(wanted, real.clone());
+    match close.as_slice() {
+        [] => hint(wanted, real, kind).trim_end_matches('.').to_owned(),
+        [one] => format!("close actual name: {one}; write {}", code(&write(one))),
+        many => format!(
+            "close actual names: {}",
+            many.iter()
+                .map(|n| format!("{n} ({})", code(&write(n))))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let substitution = diagonal + usize::from(x != y);
+            diagonal = row[j + 1];
+            row[j + 1] = substitution.min(row[j] + 1).min(diagonal + 1);
+        }
+    }
+    row[b.len()]
+}
+
+// Sentence appended to a "not found" diagnostic: the closest real names when there are
+// some, otherwise the first known names.
+pub fn hint<'a>(wanted: &str, real: impl IntoIterator<Item = &'a String>, kind: &str) -> String {
+    let wanted = key(wanted);
+    let mut ranked: Vec<(usize, &String)> = real
+        .into_iter()
+        .map(|n| (distance(&wanted, &key(n)), n))
+        .collect();
+    if ranked.is_empty() {
+        return format!("no {kind} name is known here");
+    }
+    ranked.sort();
+    let limit = (wanted.chars().count() / 3).max(2);
+    let close: Vec<&str> = ranked
+        .iter()
+        .filter(|(d, _)| *d <= limit)
+        .take(3)
+        .map(|(_, n)| n.as_str())
+        .collect();
+    if !close.is_empty() {
+        return format!("close names: {}", close.join(", "));
+    }
+    let mut all: Vec<&str> = ranked.iter().map(|(_, n)| n.as_str()).collect();
+    all.sort();
+    let more = if all.len() > 8 { ", …" } else { "" };
+    all.truncate(8);
+    format!("available names: {}{more}", all.join(", "))
+}
+
+// What a contract offers to its callers, under its real Clarity names.
+#[derive(Default, Debug)]
+pub struct Interface {
+    pub functions: BTreeSet<String>,
+    // Those of `functions` that are read-only: the only ones a read-only function can call
+    // (`contract-call?` of a public function counts as a write for Clarity).
+    pub read_only: BTreeSet<String>,
+    pub traits: BTreeMap<String, BTreeSet<String>>,
+    // The same, typed. For a Lucid contract of the project they are known (`ready`) once
+    // the contract is checked: its functions have the types inferred from their bodies.
+    pub signatures: Signatures,
+    pub ready: bool,
+}
+impl Interface {
+    pub fn native(&mut self, form: &Sexp) {
+        match form.head() {
+            head @ ("define-public" | "define-read-only") => {
+                if let Some(name) = form.items.get(1).and_then(|sig| sig.items.first()) {
+                    self.functions.insert(name.text.clone());
+                    if head == "define-read-only" {
+                        self.read_only.insert(name.text.clone());
+                    }
+                }
+                if let Some((name, signature)) = crate::typer::clarity_function(form) {
+                    self.signatures.functions.insert(name, signature);
+                }
+            }
+            "define-trait" => {
+                if let [_, name, methods, ..] = form.items.as_slice() {
+                    let methods = methods
+                        .items
+                        .iter()
+                        .filter_map(|m| m.items.first())
+                        .map(|m| m.text.clone())
+                        .collect();
+                    self.traits.insert(name.text.clone(), methods);
+                }
+                if let Some((name, methods)) = crate::typer::clarity_trait(form) {
+                    self.signatures.traits.insert(name, methods);
+                }
+            }
+            _ => {}
+        }
+    }
+    // A Clarity dependency. `None` when the file is not readable as S-expressions:
+    // the contract is then known by name only.
+    pub fn from_clarity(source: &str) -> Option<Self> {
+        let closed = format!("{source}\n}}");
+        let forms = Lexer::new(&closed).native_forms(0).ok()?;
+        let mut interface = Self {
+            ready: true,
+            ..Self::default()
+        };
+        for form in &forms {
+            interface.native(form);
+        }
+        Some(interface)
+    }
+    pub fn from_module(module: &Module) -> Self {
+        let mut interface = Self::default();
+        for d in &module.decls {
+            match &d.kind {
+                DeclKind::Fn(visibility, name, ..) if visibility != "private" => {
+                    interface.functions.insert(name.clarity());
+                    if visibility == "readonly" {
+                        interface.read_only.insert(name.clarity());
+                    }
+                }
+                DeclKind::Interface(name, methods) => {
+                    let methods = methods.iter().map(|(m, ..)| m.clarity()).collect();
+                    interface.traits.insert(name.clarity(), methods);
+                }
+                DeclKind::Native(forms) => forms.iter().for_each(|f| interface.native(f)),
+                _ => {}
+            }
+        }
+        interface
+    }
+}
+
+// Contracts whose real names are known while compiling: the contracts of the project and
+// the dependencies. Keys are `name` for a contract of the same deployer, `ADDRESS.name`
+// for a published one.
+#[derive(Default, Debug)]
+pub struct Externals {
+    pub contracts: BTreeMap<String, Option<Interface>>,
+}
+impl Externals {
+    // Real names of the known contracts deployed at `address` (`None`: same deployer).
+    pub fn names(&self, address: Option<&str>) -> Vec<String> {
+        self.contracts
+            .keys()
+            .filter_map(|id| match (id.split_once('.'), address) {
+                (None, None) => Some(id.clone()),
+                (Some((a, n)), Some(wanted)) if a == wanted => Some(n.to_owned()),
+                _ => None,
+            })
+            .collect()
+    }
+    pub fn interface(&self, address: Option<&str>, name: &str) -> Option<&Interface> {
+        let id = match address {
+            Some(a) => format!("{a}.{name}"),
+            None => name.to_owned(),
+        };
+        self.contracts.get(&id).and_then(Option::as_ref)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Every name a Clarity definition, parameter, binding or field of the corpus carries, in
+    // the eight originals and their dependencies (corpus/*/original.clar, corpus/deps).
+    const REAL_NAMES: &str = "
+    APE-LIMIT BNS-V2 CONTRACT-OWNER DEPLOYER ERR-AUTH ERR-CHARSET-INVALID ERR-DAO
+    ERR-FAST-MINTED-BEFORE ERR-HASH-MALFORMED ERR-IMPL-UPDATE-NOT-READY
+    ERR-IMPL-UPDATE-PENDING ERR-IMPORTED-BEFORE ERR-INIT ERR-INVALID-PERIOD
+    ERR-LIFETIME-EQUAL-0 ERR-LISTED ERR-LISTING ERR-METADATA-FROZEN
+    ERR-MIGRATION-IN-PROGRESS ERR-MINT-ALREADY-SET ERR-NAME-BLANK ERR-NAME-NOT-AVAILABLE
+    ERR-NAME-NOT-CLAIMABLE-YET ERR-NAME-PREORDERED-BEFORE-NAMESPACE-LAUNCH ERR-NAME-REVOKED
+    ERR-NAMESPACE-ALREADY-EXISTS ERR-NAMESPACE-ALREADY-LAUNCHED ERR-NAMESPACE-BLANK
+    ERR-NAMESPACE-HAS-MANAGER ERR-NAMESPACE-NOT-FOUND ERR-NAMESPACE-NOT-LAUNCHED
+    ERR-NAMESPACE-PREORDER-LAUNCHABILITY-EXPIRED ERR-NO-NAME ERR-NO-NAMESPACE
+    ERR-NO-NAMESPACE-MANAGER ERR-NO-PRIMARY-NAME ERR-NO-ZONEFILE-FOUND ERR-NOT-AUTHORIZED
+    ERR-NOT-FOUND ERR-NOT-LISTED ERR-OPERATION-UNAUTHORIZED ERR-OVERFLOW
+    ERR-PREORDER-CLAIMABILITY-EXPIRED ERR-PREORDER-NOT-FOUND ERR-PREORDERED-BEFORE
+    ERR-PROPOSAL-EXPIRED ERR-SANITY-PROPOSAL ERR-SANITY-SIGNER ERR-SIGNER ERR-SOLD-OUT
+    ERR-STX-BURNT-INSUFFICIENT ERR-UNWRAP ERR-WRONG-COMMISSION HASH160LEN
+    IMPL-UPDATE-TIMELOCK MAX-SIGNERS Megapont-Ape-Club NAME-GRACE-PERIOD-DURATION
+    NAMESPACE-LAUNCHABILITY-TTL NAMESPACE-PRICE-TIERS PREORDER-CLAIMABILITY-TTL TIMELOCK
+    WALLET_1 WALLET_2 WALLET_3 WALLET_4 ZEST-STX-WRAPPER-CONTRACT a account add-signer addr
+    amount approvals approve asset-contract b base base-uri beneficiary bns-index borrow
+    buckets buy-in-ustx buyer calculate-accrued-interest called-from-mint
+    can-namespace-be-registered can-resolve-name can-update-price can-update-price-function
+    cancel-impl-update cancelled-impl char check-dao-auth check-err check-impl-auth
+    check-signer-auth claim-preorder claim-yield claimed coeff comm comm-trait commission
+    compute-name-price construct contract-uri count created-at current-balance
+    current-loan-details default-expiry-duration deposit deposits duration elapsed-blocks
+    enabled err-already-executed err-invalid-extension err-no-interest err-overborrow
+    err-overpay err-unauthorised event executable-at execute execute-impl-update
+    execute-proposal executed executed-at executed-proposals executive expires-at exponent
+    extension extension-list extension-trait extensions flip-migration-complete
+    freeze-manager freeze-metadata ft-trait get-amount-owed get-approval-count get-balance
+    get-balance-by-sender get-bns-from-id get-bns-info get-contract-uri get-decimals
+    get-exp-at-index get-id-from-bns get-impl get-last-token-id get-listing-in-ustx get-name
+    get-name-price get-namespace-price get-namespace-properties get-nonce get-owner
+    get-owner-name get-pending-impl-update get-primary get-primary-name get-proposal
+    get-renewal-height get-signer-count get-symbol get-threshold get-token-uri
+    get-total-supply handle-existing-name handle-renewal-after-grace-period
+    handle-renewal-in-grace-period has-approved has-invalid-chars has-nonalpha-chars
+    has-vowels-chars hashed-salted-fqn hashed-salted-fqn-preorder hashed-salted-namespace id
+    id-to-be-minted impl import imported-at index index-to-name init is-char-valid is-digit
+    is-extension is-lowercase-alpha is-namespace-available is-nonalpha is-self-or-extension
+    is-sender-owner is-signer is-special-char is-vowel item last-id last-interaction-block
+    launched-at lifetime list-in-ustx listing loan-interest-rate loans manager
+    manager-frozen manager-transferable manager-transfers market max memo metadata-frozen
+    migration-complete min mint mint-address mint-index mintpass-sale-active mng-burn
+    mng-manager-transfer mng-name-preorder mng-name-register mng-transfer name name-airdrop
+    name-and-namespace name-claim-fast name-id name-import name-index name-namespace
+    name-preorder name-preorders name-properties name-register name-renewal name-resolve
+    name-single-preorder name-to-index namespace namespace-airdrop namespace-freeze-price
+    namespace-import namespace-launch namespace-len namespace-manager namespace-preorder
+    namespace-preorders namespace-properties namespace-props namespace-reveal namespace-salt
+    namespace-single-preorder namespace-update-price namespaces new-base-uri
+    new-contract-uri new-duration new-impl new-manager new-owner new-threshold new-token-uri
+    new-zonefile next-id nft-trait no-vowel-discount nonalpha-discount nonce old-duration
+    old-threshold owner p-func-b1 p-func-b10 p-func-b11 p-func-b12 p-func-b13 p-func-b14
+    p-func-b15 p-func-b16 p-func-b2 p-func-b3 p-func-b4 p-func-b5 p-func-b6 p-func-b7
+    p-func-b8 p-func-b9 p-func-base p-func-coeff p-func-no-vowel-discount
+    p-func-non-alpha-discount pending-impl-update pool-reserve preorder preordered-by price
+    price-function pricing primary-name primary-name-id prior proof-hash properties proposal
+    proposal-script proposal-trait proposals propose purchase-transfer recipient recipients
+    register-new-name registered-at remove-signer renewal renewal-height repay
+    request-extension-callback resolve-name result revealed-at revoke-name revoked salt
+    schedule-impl-update scheduled-at script send-many send-stx send-to sender
+    sender-balance set-base-uri set-default-expiry-duration set-extension set-extensions
+    set-extensions-iter set-impl set-mint-address set-primary-name set-signer set-threshold
+    signer signer-count signer-list signers signers-count sip-010-trait start-block status
+    stub-set-name stub-set-namespace stx-burn stx-burned stx-to-burn the-mint threshold to
+    token token-count token-decimals token-name token-symbol token-uri topic total-deposits
+    transfer trnsfr turn-off-manager-transfers unlist-in-ustx update update-contract-uri
+    update-primary-name-owner update-primary-name-recipient update-token-uri update-zonefile
+    upgradable urgent user-deposit ustx who withdraw zonefile
+    ";
+
+    // Clarity names `publish` gives: `[a-z][a-z0-9]*(-[a-z0-9]+)*`, then an optional `_`.
+    fn in_image(name: &str) -> bool {
+        let body = name.strip_suffix('_').unwrap_or(name);
+        body.starts_with(|c: char| c.is_ascii_lowercase())
+            && body.split('-').all(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            })
+    }
+    fn valid(name: &str) -> bool {
+        is_constant(name) || other_problem(name, true).is_none()
+    }
+
+    #[test]
+    fn conversion_follows_the_documented_rule() {
+        for (lucid, clarity) in [
+            ("get_balance", "get-balance"),
+            ("last_id", "last-id"),
+            ("to_print", "to-print"),
+            ("transfer", "transfer"),
+            ("nfts", "nfts"),
+            ("get_nft_by_id", "get-nft-by-id"),
+            ("token_id", "token-id"),
+            ("token_uri", "token-uri"),
+            ("sip010_trait", "sip010-trait"),
+            ("sip_010_trait", "sip-010-trait"),
+            ("get_pool_v_1_2", "get-pool-v-1-2"),
+            ("get_x_coordinate", "get-x-coordinate"),
+            ("swap_x_for_y", "swap-x-for-y"),
+            ("v2_pool", "v2-pool"),
+            ("pool_v2", "pool-v2"),
+            ("sha256_hash", "sha256-hash"),
+            ("to_uint128", "to-uint128"),
+            ("amount1", "amount1"),
+            ("amount_1", "amount-1"),
+            ("x2y", "x2y"),
+            ("is_ok", "is-ok"),
+            ("_total_due", "total-due_"),
+            ("_memo", "memo_"),
+            ("_ok_value", "ok-value_"),
+        ] {
+            assert_eq!(other_problem(lucid, true), None, "{lucid}");
+            assert_eq!(kebab(lucid), clarity, "{lucid}");
+            assert_eq!(publish(lucid), clarity, "{lucid}");
+            // A converted name converts to itself.
+            assert_eq!(
+                kebab(clarity.trim_end_matches('_')),
+                clarity.trim_end_matches('_')
+            );
+        }
+        // A constant is published as written.
+        for constant in ["ERR_NOT_FOUND", "WALLET_1", "OWNER", "A", "MAX_2X"] {
+            assert!(is_constant(constant), "{constant}");
+            assert_eq!(publish(constant), constant);
+        }
+        // `_x` and `x` are two Clarity names.
+        assert_ne!(publish("_total"), publish("total"));
+        // The label of a contract gives its deployment name.
+        for (lucid, clarity) in [
+            ("ClarityCoin", "clarity-coin"),
+            ("MegapontApeClub", "megapont-ape-club"),
+            ("Sip010Token", "sip010-token"),
+            ("Token", "token"),
+            ("P", "p"),
+        ] {
+            assert_eq!(label_problem(lucid), None, "{lucid}");
+            assert_eq!(label(lucid), clarity, "{lucid}");
+        }
+    }
+    #[test]
+    fn the_inverse_writes_every_hyphen_as_an_underscore() {
+        for (clarity, expected) in [
+            ("get-balance", Some("get_balance")),
+            ("clarity-coin", Some("clarity_coin")),
+            ("sip-010-trait", Some("sip_010_trait")),
+            ("sip010-trait", Some("sip010_trait")),
+            ("get-pool-v-1-2", Some("get_pool_v_1_2")),
+            ("get-x-coordinate", Some("get_x_coordinate")),
+            ("a-b-c", Some("a_b_c")),
+            ("total-due_", Some("_total_due")),
+            ("x_", Some("_x")),
+            ("ERR_NOT_FOUND", Some("ERR_NOT_FOUND")),
+            ("getRawValue", None),
+            ("ERR-AUTH", None),
+            ("Megapont-Ape-Club", None),
+            ("BNS-V2", None),
+            ("sha512/256", None),
+            ("slice?", None),
+            ("raw_field", None),
+            ("a_sum_no_deci", None),
+            ("cityId", None),
+            ("a--b", None),
+            ("-a", None),
+            ("a-", None),
+            ("1a", None),
+            ("", None),
+        ] {
+            assert_eq!(lucid(clarity).as_deref(), expected, "{clarity}");
+        }
+        // A word of the language is written between backticks.
+        assert_eq!(writing("principal"), "`principal`");
+        assert_eq!(writing("block"), "`block`");
+        assert_eq!(writing("get-raw"), "get_raw");
+        assert_eq!(writing("getRawValue"), "`getRawValue`");
+        assert_eq!(writing("a_sum"), "`a_sum`");
+    }
+    #[test]
+    fn conversion_and_inverse_round_trip() {
+        // Every Clarity name of the image, up to four words taken among a few shapes, with
+        // and without the trailing `_` of an ignored binding.
+        let words = ["a", "b", "z", "ab", "q9", "x2y", "0", "12", "7b"];
+        let mut names: Vec<String> = vec![];
+        let mut frontier: Vec<String> = words
+            .iter()
+            .filter(|w| !w.starts_with(|c: char| c.is_ascii_digit()))
+            .map(|w| (*w).to_owned())
+            .collect();
+        for _ in 0..4 {
+            names.extend(frontier.iter().cloned());
+            frontier = frontier
+                .iter()
+                .flat_map(|n| words.iter().map(move |w| format!("{n}-{w}")))
+                .collect();
+        }
+        let mut count = 0;
+        for name in names.iter().flat_map(|n| [n.clone(), format!("{n}_")]) {
+            assert!(in_image(&name), "{name}");
+            let spelled = lucid(&name).unwrap_or_else(|| panic!("{name}"));
+            assert!(valid(&spelled), "{name} → {spelled}");
+            assert_eq!(publish(&spelled), name, "{name} → {spelled}");
+            assert_eq!(lucid(&publish(&spelled)).as_deref(), Some(spelled.as_str()));
+            // Character for character: `-` and `_` swap, and nothing else moves.
+            let swapped: String = name
+                .trim_end_matches('_')
+                .chars()
+                .map(|c| if c == '-' { '_' } else { c })
+                .collect();
+            assert_eq!(spelled.trim_start_matches('_'), swapped, "{name}");
+            count += 1;
+        }
+        assert_eq!(count, 9840);
+        // Every Lucid spelling, valid or not, made of a few parts: a valid one publishes a
+        // name of the image whose inverse gives it back, so that each Clarity name has exactly
+        // one spelling; an invalid one is refused with a valid spelling to write.
+        let parts = [
+            "get", "x", "_balance", "_id", "_2", "2", "_v", "B", "Balance", "_", "__", "Id",
+        ];
+        let mut spellings: BTreeSet<String> = BTreeSet::new();
+        let mut frontier: Vec<String> = ["get", "x", "Get", "_get", "_x", "NFT"]
+            .iter()
+            .map(|w| (*w).to_owned())
+            .collect();
+        for _ in 0..4 {
+            spellings.extend(frontier.iter().cloned());
+            frontier = frontier
+                .iter()
+                .flat_map(|n| parts.iter().map(move |p| format!("{n}{p}")))
+                .collect();
+        }
+        let (mut accepted, mut refused) = (0, 0);
+        let mut published: BTreeMap<String, String> = BTreeMap::new();
+        for spelling in &spellings {
+            assert_eq!(
+                other_valid(spelling),
+                other_problem(spelling, true).is_none(),
+                "{spelling}"
+            );
+            if !other_valid(spelling) {
+                if is_constant(spelling) {
+                    continue;
+                }
+                refused += 1;
+                let fixed = snake_case(spelling);
+                assert!(other_valid(&fixed), "{spelling} → {fixed}");
+                assert!(
+                    other_problem(spelling, true)
+                        .unwrap()
+                        .contains(&format!("`{fixed}`")),
+                    "{spelling} → {fixed}"
+                );
+                continue;
+            }
+            accepted += 1;
+            let clarity = publish(spelling);
+            assert!(in_image(&clarity), "{spelling} → {clarity}");
+            assert_eq!(lucid(&clarity).as_ref(), Some(spelling), "{spelling}");
+            if let Some(other) = published.insert(clarity.clone(), spelling.clone()) {
+                panic!("{other} and {spelling} both publish {clarity}");
+            }
+        }
+        assert_eq!((accepted, refused), (1720, 8967));
+        // The real names of the corpus: those of the image, and the constants, have a Lucid
+        // spelling that publishes them; the others are written between backticks or given
+        // to `@name`.
+        let real: Vec<&str> = REAL_NAMES.split_whitespace().collect();
+        let mut spelled = 0;
+        for name in &real {
+            match lucid(name) {
+                Some(spelling) => {
+                    assert!(valid(&spelling), "{name} → {spelling}");
+                    assert_eq!(publish(&spelling), *name);
+                    assert_eq!(spelling.replace('_', "-"), name.replace('_', "-"));
+                    spelled += 1;
+                }
+                None => assert!(!in_image(name) && !is_constant(name), "{name}"),
+            }
+        }
+        assert_eq!((real.len(), spelled), (390, 330));
+    }
+    #[test]
+    fn the_three_classes_are_told_apart_by_their_form() {
+        for constant in ["ERR_X", "WALLET_1", "T", "MAX_SUPPLY"] {
+            assert!(is_constant(constant), "{constant}");
+            assert!(other_problem(constant, true).is_some(), "{constant}");
+        }
+        for not_constant in ["Err_X", "ERR__X", "ERR_", "_ERR", "max_supply", "ERR-X"] {
+            assert!(!is_constant(not_constant), "{not_constant}");
+        }
+        assert_eq!(
+            constant_problem("max_supply").unwrap(),
+            "constant `max_supply` is written MAX_SUPPLY: it is published as written \
+             (Clarity/Clarinet convention)"
+        );
+        for ty in ["Quote", "T", "Sip010Trait", "NFTTrait"] {
+            assert!(is_type(ty), "{ty}");
+        }
+        for not_type in ["quote", "Sale_Quote", "_Quote"] {
+            assert!(type_problem(not_type, "struct").is_some(), "{not_type}");
+        }
+        for (name, message) in [
+            ("getBalance", "`getBalance`: capital letter in a name. Names are written in snake_case: write `get_balance` (→ get-balance); for another published name, @name(\"…\")"),
+            ("getNFTById", "write `get_nft_by_id` (→ get-nft-by-id)"),
+            ("tokenURI", "write `token_uri` (→ token-uri)"),
+            ("tokenID", "write `token_id` (→ token-id)"),
+            ("lastId", "write `last_id` (→ last-id)"),
+            ("NFTs", "`NFTs`: capital letter in a name. Names are written in snake_case: write `nfts` (→ nfts)"),
+            ("LastId", "write `last_id`"),
+            ("last_Id", "write `last_id`"),
+            ("sip010Trait", "write `sip010_trait`"),
+            ("swapXForY", "write `swap_x_for_y` (→ swap-x-for-y)"),
+            ("_totalDue", "write `_total_due` (→ total-due_)"),
+            ("Principal", "write `principal_value`"),
+            ("TOTAL", "`TOTAL`: all capitals are reserved for constants; write `total`"),
+            ("TOTAL_SUPPLY", "write `total_supply`"),
+            ("a__b", "`a__b`: doubled `_`; write `a_b`"),
+            ("total_", "`total_`: trailing `_`"),
+            ("2x", "`2x`: a name starts with a letter"),
+        ] {
+            let problem = other_problem(name, true).unwrap_or_default();
+            assert!(problem.contains(message), "{name} : {problem}");
+        }
+        // A binding cannot be published under another name: no `@name` advice.
+        assert!(!other_problem("lastId", false).unwrap().contains("@name"));
+        for name in ["x", "last_id", "sip_010_trait", "_memo", "a1_b2"] {
+            assert_eq!(other_problem(name, true), None, "{name}");
+        }
+        // A reference: constants and types are left to their declaration.
+        assert!(reference_problem("lastId").is_some());
+        assert!(reference_problem("_totalDue").is_some());
+        for name in [
+            "last_id", "ERR_X", "Quote", "Timelock", "T", "Err_X", "Last_id",
+        ] {
+            assert_eq!(reference_problem(name), None, "{name}");
+        }
+        // The label of a contract is in PascalCase, one capital per word.
+        for (name, message) in [
+            ("clarity_coin", "contract `clarity_coin` is written in PascalCase, without `_`: `ClarityCoin` (deployed as `clarity-coin` without --contract-name)"),
+            ("NFTMarket", "contract `NFTMarket` is written in PascalCase, one capital per word, an acronym is written as a word: `NftMarket` (deployed as `nft-market` without --contract-name)"),
+            ("Clarity_Coin", "`ClarityCoin`"),
+            ("vault", "contract `vault` is written in PascalCase: `Vault` (deployed as `vault` without --contract-name)"),
+        ] {
+            let problem = label_problem(name).unwrap_or_default();
+            assert!(problem.contains(message), "{name} : {problem}");
+        }
+    }
+    #[test]
+    fn a_spelling_designates_the_name_its_conversion_gives() {
+        let real = ["get-raw-value", "getRawValue", "BNS-V2", "naming-vault"].map(String::from);
+        assert_eq!(
+            find("get_raw_value", &real).as_deref(),
+            Some("get-raw-value")
+        );
+        assert_eq!(find("naming_vault", &real).as_deref(), Some("naming-vault"));
+        // Written with hyphens, a path is the name itself.
+        assert_eq!(find("BNS-V2", &real).as_deref(), Some("BNS-V2"));
+        // A spelling with a capital designates nothing: no Lucid name has one.
+        assert_eq!(find("getRawValue", &real), None);
+        assert_eq!(find("bnsV2", &real), None);
+        assert_eq!(nearest("bnsV2", &real), ["BNS-V2"]);
+        let only = ["getRawValue".to_owned()];
+        assert_eq!(find("getRawValue", &only), None);
+        assert_eq!(
+            advice("getRawValue", &only, "function", writing),
+            "close actual name: getRawValue; write `` `getRawValue` ``"
+        );
+        assert_eq!(
+            advice("getRawValue", &real[..1], "function", writing),
+            "close actual name: get-raw-value; write `get_raw_value`"
+        );
+    }
+    #[test]
+    fn comparison_key_ignores_case_and_separators() {
+        for (lucid, clarity) in [
+            ("sip010Trait", "sip-010-trait"),
+            ("sip_010_trait", "sip-010-trait"),
+            ("clarityCoin", "clarity-coin"),
+            ("get_bns_info", "get-bns-info"),
+            ("bnsV2", "BNS-V2"),
+            ("get_owner", "get-owner"),
+        ] {
+            assert_eq!(key(lucid), key(clarity), "{lucid}");
+        }
+        assert_ne!(key("get_owner"), key("get-owners"));
+    }
+    #[test]
+    fn clarity_dependencies_expose_functions_and_traits() {
+        let interface = Interface::from_clarity(
+            ";; ) comment
+             (define-constant label \"(define-public (fake))\")
+             (define-private (hidden) u1)
+             (define-public (set-owner (who principal)) (ok true))
+             (define-read-only (get-owner) (ok none))
+             (define-trait sip-010-trait ((get-balance (principal) (response uint uint)) (transfer (uint) (response bool uint))))",
+        )
+        .unwrap();
+        let functions: Vec<_> = interface.functions.iter().map(String::as_str).collect();
+        assert_eq!(functions, ["get-owner", "set-owner"]);
+        let methods: Vec<_> = interface.traits["sip-010-trait"].iter().collect();
+        assert_eq!(methods, ["get-balance", "transfer"]);
+        assert!(Interface::from_clarity("(define-public (f) (ok true)").is_none());
+    }
+    #[test]
+    fn hints_prefer_close_names() {
+        let real = ["get-balance", "get-owner", "transfer"].map(String::from);
+        assert_eq!(
+            hint("getBalanse", &real, "function"),
+            "close names: get-balance"
+        );
+        assert_eq!(
+            hint("zzzzzzzzzzzz", &real, "function"),
+            "available names: get-balance, get-owner, transfer"
+        );
+    }
+}

@@ -1,0 +1,8 @@
+// Rule 1: parameter read under another spelling.
+// expected 6:16: error: `tokenId`: capital letter in a name. Names are written in snake_case: write `token_id` (→ token-id)
+
+contract Invalid {
+    readonly fn f(token_id: uint): uint {
+        return tokenId;
+    }
+}

@@ -1,0 +1,9 @@
+// Rule 1: binding read under another spelling.
+// expected 7:16: error: `newValue`: capital letter in a name. Names are written in snake_case: write `new_value` (→ new-value)
+
+contract Invalid {
+    readonly fn f(): uint {
+        let new_value = 1;
+        return newValue;
+    }
+}

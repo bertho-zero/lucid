@@ -1,0 +1,6 @@
+// A type alias of a type that is not declared.
+// expected 4:10: error: unknown type `Amout`
+contract Unknown {
+    type Fee = Amout;
+    type Amount = uint;
+}

@@ -1,0 +1,1 @@
+{ "epoch": "4.1", "contracts": [ { "name": "send-many", "source": "SendMany.luc" } ] }

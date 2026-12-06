@@ -1,0 +1,102 @@
+// Lucid port of "DeFi Lending" (stx-defi), Stacks cookbook.
+// STX deposit, borrowing up to 50 % of the deposit, interest per Bitcoin block, yield.
+// As in the original: the single-field tuples of `deposits`, and an interest rate that no
+// function changes (Clarinet: unnecessary_tuple, unused_data_var).
+@allow(clarinet:unnecessary_tuple, clarinet:unused_data_var)
+contract StxDefi {
+    struct Loan { amount: uint, last_interaction_block: uint }
+
+    // Deposit per owner, and loan per borrower.
+    map deposits: Map<{ owner: principal }, { amount: uint }>;
+    map loans: Map<principal, Loan>;
+
+    state total_deposits: uint = 0;
+    state pool_reserve: uint = 0;
+    // 10 % (on a base of 100).
+    state loan_interest_rate: uint = 10;
+
+    const ERR_NO_INTEREST = err(100);
+    const ERR_OVERPAY = err(200);
+    const ERR_OVERBORROW = err(300);
+
+    private fn deposit_of(who: principal): uint {
+        return deposits[{ owner: who }].amount ?? 0;
+    }
+
+    private fn loan_of(who: principal): Loan {
+        return loans[who] ?? { amount: 0, last_interaction_block: 0 };
+    }
+
+    // STX outflow from the contract to `recipient`, capped at `amount`.
+    private fn pay_out(amount: uint, recipient: principal): Result<bool, uint> {
+        return as contract with stx(amount) {
+            stx.transfer(amount, contract.self, recipient)?
+        };
+    }
+
+    // The parameter of the original is named `principal`, a Lucid keyword: @name keeps that name.
+    private fn calculate_accrued_interest(@name("principal") loan_principal: uint, start_block: uint): Result<uint, uint> {
+        let elapsed_blocks = block.burn_height - start_block;
+        let interest = loan_principal * loan_interest_rate * elapsed_blocks / 10000;
+        // A loan never opened (block 0) bears no interest.
+        if start_block == 0 { return ok(0); }
+        return ok(interest);
+    }
+
+    public fn deposit(amount: uint): Result<bool, uint> {
+        let current_balance = deposit_of(tx.sender);
+        stx.transfer(amount, tx.sender, contract.self)?;
+        deposits[{ owner: tx.sender }] = { amount: current_balance + amount };
+        total_deposits += amount;
+        return ok(true);
+    }
+
+    // `accrued_interest!`: the original also forces this result (unwrap-panic), which is always ok.
+    @allow(unwrap-panic)
+    public fn borrow(amount: uint): Result<bool, uint> {
+        let allowed_borrow = deposit_of(tx.sender) / 2;
+        let loan = loan_of(tx.sender);
+        let accrued_interest = calculate_accrued_interest(loan.amount, loan.last_interaction_block);
+        // Computed (and discarded) by the original: kept for possible overflows.
+        let _total_due = loan.amount + accrued_interest!;
+        require(amount <= allowed_borrow, ERR_OVERBORROW);
+        pay_out(amount, tx.sender)?;
+        loans[tx.sender] = { amount: amount, last_interaction_block: block.burn_height };
+        return ok(true);
+    }
+
+    readonly fn get_balance_by_sender(): Result<{ amount: uint }?, uint> {
+        return ok(deposits[{ owner: tx.sender }]);
+    }
+
+    readonly fn get_balance(): Result<uint, uint> {
+        return ok(total_deposits);
+    }
+
+    // Same unwrap-panic as the original, on a result that is always ok.
+    @allow(unwrap-panic)
+    readonly fn get_amount_owed(): Result<uint, uint> {
+        let loan = loan_of(tx.sender);
+        let accrued_interest = calculate_accrued_interest(loan.amount, loan.last_interaction_block);
+        return ok(loan.amount + accrued_interest!);
+    }
+
+    public fn repay(amount: uint): Result<bool, uint> {
+        let loan = loan_of(tx.sender);
+        let accrued_interest =
+            calculate_accrued_interest(loan.amount, loan.last_interaction_block) ?? return ERR_NO_INTEREST;
+        let total_due = loan.amount + accrued_interest;
+        require(total_due >= amount, ERR_OVERPAY);
+        stx.transfer(amount, tx.sender, contract.self)?;
+        loans[tx.sender] = { amount: total_due - amount, last_interaction_block: block.burn_height };
+        pool_reserve += accrued_interest;
+        return ok(true);
+    }
+
+    public fn claim_yield(): Result<bool, uint> {
+        let yield_amount = pool_reserve * deposit_of(tx.sender) / total_deposits;
+        pay_out(yield_amount, tx.sender)?;
+        pool_reserve -= yield_amount;
+        return ok(true);
+    }
+}

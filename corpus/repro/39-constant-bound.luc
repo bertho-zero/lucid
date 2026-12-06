@@ -1,0 +1,8 @@
+contract Repro {
+    const MAX_SIGNERS = 20;
+    state signers: List<principal, 20> = [];
+    public fn add(who: principal): Result<bool, uint> {
+        signers = signers.append(who).as_max_len(MAX_SIGNERS) ?? return err(1);
+        return ok(true);
+    }
+}

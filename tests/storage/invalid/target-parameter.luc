@@ -1,0 +1,10 @@
+// Non-assignable target: a parameter is immutable.
+// expected 7:9: error: `amount = …`: `amount` is a parameter, immutable: Clarity has no mutable local variable. Bind the new value under another name, `let other_name = …;`. Only a state variable (`x = v;`, `x += v;`) or a map entry (`m[k] = v;`) receives an assignment
+
+contract Invalid {
+    state total: uint = 0;
+    public fn f(amount: uint): Result<uint, uint> {
+        amount = amount + 1;
+        return ok(amount);
+    }
+}

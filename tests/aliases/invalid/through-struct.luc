@@ -1,0 +1,6 @@
+// A cycle through a struct: the struct holds the alias, the alias names the struct.
+// expected 4:10: error: recursive type alias `Tree`: a type alias is replaced by its type, which cannot contain the alias, directly or through another type
+contract ThroughStruct {
+    type Tree = List<Node, 4>;
+    struct Node { children: Tree }
+}

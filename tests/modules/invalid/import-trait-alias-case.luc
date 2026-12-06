@@ -1,0 +1,6 @@
+// The local name of a trait is a type name, in PascalCase.
+// --dep traits=../lib/traits.clar
+// expected 4:20: error: trait alias `reader_trait` is written in PascalCase, without `_`: `ReaderTrait`
+import { reader as reader_trait } from .traits;
+
+contract Probe {}

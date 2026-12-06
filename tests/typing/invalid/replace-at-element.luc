@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:33: error: `.replace_at(index, item)` replaces an element of type uint, found bool
+
+contract Invalid {
+    readonly fn f(xs: List<uint, 3>): List<uint, 3>? {
+        return xs.replace_at(0, true);
+    }
+}

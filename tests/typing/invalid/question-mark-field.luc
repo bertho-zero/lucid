@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:21: error: `??` expects an optional value (T?) on the left, found uint; remove `??`: there is no absence to replace
+
+contract Invalid {
+    map m: Map<uint, { amount: uint }>;
+    readonly fn f(a: uint): uint? {
+        return some(m[a]?.amount ?? 0u);
+    }
+}

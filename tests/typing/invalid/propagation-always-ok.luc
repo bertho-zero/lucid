@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:17: error: `?` on a response that is always `ok(…)`, of type Result<uint, _> (`g` never returns `err(…)`): the type of its error is undetermined, there is nothing to propagate. Extract the value with `!`
+
+contract Invalid {
+    private fn g(): Result<uint, uint> { return ok(1u); }
+    public fn f(): Result<uint, uint> {
+        let v = g()?;
+        return ok(v);
+    }
+}

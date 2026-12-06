@@ -1,0 +1,6 @@
+// A contract imported under the name of a function of the standard library.
+// --dep traits=../lib/traits.clar
+// expected 4:8: error: `to_consensus_buff` is a reserved function of Lucid (`to_consensus_buff(value)`); rename the imported contract
+import to_consensus_buff from .traits;
+
+contract Probe {}

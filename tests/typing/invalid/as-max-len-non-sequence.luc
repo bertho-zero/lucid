@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: `.as_max_len(bound)` applies to a list, a buffer or a string, found uint
+
+contract Invalid {
+    readonly fn f(n: uint): uint {
+        return n.as_max_len(2)!;
+    }
+}

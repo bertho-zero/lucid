@@ -1,0 +1,8 @@
+// Rule 8: likewise for a parameter.
+// expected 5:19: error: `list` is a name reserved by Clarity (native function): the deployment would fail; rename the parameter, for example `items`
+
+contract Invalid {
+    readonly fn f(list: List<uint, 4>): uint {
+        return 1;
+    }
+}

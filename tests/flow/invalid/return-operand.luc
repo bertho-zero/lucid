@@ -1,0 +1,7 @@
+// A return ends the branch of an if used as an operand.
+// expected 5:28: error: return ends a block whose value is read (here: an operand of `+`): Clarity has no value `never`: exit before with a guard `if c { return e; }` or write `x ?? return e`
+contract Probe {
+    readonly fn f(c: bool): uint {
+        return 1 + (if c { return 1; } else { 2 });
+    }
+}

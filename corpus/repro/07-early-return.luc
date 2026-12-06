@@ -1,0 +1,6 @@
+contract Repro {
+    public fn f(a: uint): Result<bool, uint> {
+        if a == 0u { return err(1u); }
+        return ok(true);
+    }
+}

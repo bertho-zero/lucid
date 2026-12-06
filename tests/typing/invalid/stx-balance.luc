@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:31: error: argument of `stx.balance_of`: expected principal, found uint
+
+contract Invalid {
+    readonly fn f(n: uint): uint {
+        return stx.balance_of(n);
+    }
+}

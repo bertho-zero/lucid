@@ -1,0 +1,121 @@
+# Lucid roadmap
+
+The goal is to write a Stacks contract in Lucid, read the Clarity it produces, and know which constructs were verified on the VM. Since v0.8 the only target is Clarity 7 at epoch 4.1; the Clarity 6 target (epoch 4.0) was removed. The registry keeps the knowledge of Clarity versions 1 to 7, and a Lucid contract can depend on a contract already deployed in an earlier version.
+
+## Done
+
+The [changelog](CHANGELOG.md) records each version in detail: what changed, why, the facts verified on the VM, and the measurements (corpus, coverage matrix, tests, concordance oracle, mutations).
+
+| Version | Content |
+|---|---|
+| 0.6 | One type definition shared by several contracts (`import type`) |
+| 0.7 | Measured language coverage: the [coverage matrix](docs/coverage-matrix.html) |
+| 0.8 | Language core (early exit, guards, error constants), standard library, asset outflows, corpus of eight real contracts; Clarity 7 as the only target |
+| 0.9 | Local type checker, inferred integer literals, warnings |
+| 0.10 | Lists in Lucid: `map`, `filter`, `fold`, `as_max_len`, indexing |
+| 0.10.1 | Fix: the exit value of `?? return` is evaluated only when exiting |
+| 0.11 | Consistency: one spelling per thing (naming rule, storage, control flow, strict snake_case) |
+| Publication | Repository in English and ready to publish (below) |
+| 0.12 | Unified imports, Lucid forms for the last four block-only primitives, effect analysis of `readonly` functions and depth of the produced Clarity, type aliases, the warning `unchecked-sender`, the lints of Clarinet relayed, documentation compiled by the tests (below) |
+| First push | Security policy, issue forms, continuous integration (below) |
+
+## Publication — done
+
+Make the repository publishable without changing the language: same forms, same Clarity output (byte for byte), same diagnostics apart from their wording, same tests.
+
+- *Compiler in English (P1).* Compiler messages, code comments and tests in English; warnings read `warning[name]: message`; test, reproduction and measurement files renamed (`repro/replay.sh`, `repro/outputs-v0.8.txt`, `metrics-before-*.txt`…). Clarity output and test results unchanged.
+- *Documentation in English (P2).* A short [README](README.md); a language guide by topic in [docs/](docs/README.md); `Lucid-v0.1.md` renamed and updated as [SPEC.md](SPEC.md); version history and measurements in [CHANGELOG.md](CHANGELOG.md); migration notes in [docs/migration.md](docs/migration.md); [CONTRIBUTING.md](CONTRIBUTING.md) with the verification commands and invariants; the coverage matrix in English (now [docs/coverage-matrix.html](docs/coverage-matrix.html)); a link checker (`tests/links.mjs`) in `npm test`. The French outputs of the v0.7 binary (`corpus/repro/outputs-v0.7.txt`) were removed; git history keeps them.
+- *Licences.* Lucid under `MIT OR Apache-2.0` ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)); the original MIT `LICENSE` texts of the corpus contracts published under that licence, in [corpus/LICENSES/](corpus/LICENSES/), next to their provenance ([corpus/SOURCES.md](corpus/SOURCES.md)).
+- *Review before going online.* Sources, examples, corpus and provenance, matrix, and the build and test instructions were reviewed, and the git history was audited (secrets, personal data, large or unwanted files).
+
+## v0.12 — unified imports and safety (done, released as 0.12.0)
+
+Released on 2026-12-06, in five steps after Publication. **Summary**, from 0.11.0 to 0.12.0: the coverage matrix has 105 Lucid forms, 43 qualified forms and no entry that needs a `clarity` block (100, 44 and 4); 15 warnings (10), and 11 lints of Clarinet relayed; 156 Rust tests (132); 192 invalid programs confirmed by Clarinet (167), and 177 forms refused at the exact position without Clarinet (96); concordance oracle, 213 contracts and 5,542 types compared (138 and 4,222), no mismatch; 2,000 mutations, no false positive; 88 programs of the documentation compiled and their output compared. At the closing, a struct can no longer take the name of a trait imported under an alias, as a type alias already could not. The table and the detail of each step are in the [changelog](CHANGELOG.md).
+
+**Last step, after a review of StxScript — done (step 12e).** Four items taken from that review ([CHANGELOG.md](CHANGELOG.md)):
+
+- *Warning `unchecked-sender`*: a token of the contract moved or burned from a parameter of a public function that no guard relates to the caller, directly or through a private function; `ft-transfer?`, `nft-transfer?`, `ft-burn?` and `nft-burn?` do not check their sender, unlike `stx-transfer?` (verified in simnet). The corpus and the examples check theirs ([Warnings](docs/warnings.md)).
+- *Type aliases*, `type Memo = Buff<34>?;`: a synonym, replaced by its type at each use, shared by files like a struct ([Type aliases](docs/types.md#type-aliases)).
+- *Lints of Clarinet relayed*: the `Clarinet.toml` of a build configures them (`[linter]`), without those that Lucid reports itself or that flag its own Clarity; the others are warnings `clarinet:<lint>`, at the Lucid declaration, controlled by `@allow`, `allow` and `--deny-warnings` ([Lints of Clarinet](docs/warnings.md#lints-of-clarinet)).
+- *Documentation snippets compiled*: `tests/docs.mjs` compiles the Lucid of README.md, SPEC.md and docs/, and compares the Clarity or the diagnostic shown next to it; info strings `lucid`, `lucid error`, `lucid fragment`, `lucid file=PATH`, and the program of a diagnostic in an HTML comment when the page does not show it ([Testing](docs/testing.md#documentation-snippets)).
+
+**Unified imports — done (step 12d).** One import mechanism, at the top of the file, in the manner of TypeScript ([Contracts, imports and traits](docs/contracts.md#imports)):
+
+- a file is a module: any `.luc` file shares its structs and its pure constants, `import { Quote, ERR_X } from "./types/Sale.luc";`; a constant is copied into each contract that imports it, the constants it uses first, and its integer literals carry their type, so that it does not depend on the importer;
+- a contract is imported by its name, `import coin from .clarity_coin;`, each use being the contract literal: a read-only function of an imported contract can be called from a `readonly` function, which a call through a constant cannot (ST5);
+- a trait is imported from its contract under a type name, `import oracle, { price_source as PriceSource } from .oracle;`, its `use-trait` emitted when a type names it; `implements` in the contract header declares the traits it implements, by alias or by path;
+- a new warning, `unused-import`;
+- `use … from`, `import type`, `module` and `implements` among the declarations are refused, with a message giving the new form; examples, corpus and tests migrated, with byte-identical Clarity;
+- `--dep NAME=File.luc` compiles the Lucid dependency with the input, instead of reading it as Clarity.
+
+**Two safety points carried over from v0.11 — done (step 12c):**
+
+- *Effect analysis* (ST4): the type checker refuses, in a `readonly` function, everything that the read-only checker of Clarity counts as a write, at its position: the primitives that write in any form (`m.set(k, v)`, a mint, a transfer…), a call of a function whose body writes, followed through the calls, such a function given to `map`, `filter` or `fold`, a call through a trait or a constant, a public function of another contract. Clarinet only refused these until then; the rule was read in stacks-core 4.1.0 and verified with `clarinet check` ([Read-only functions](docs/types.md#read-only-functions-what-clarity-counts-as-a-write); [corpus/BACKLOG.md](corpus/BACKLOG.md), ST4).
+- *Nesting depth of the produced Clarity* (F1): a node and `clarinet check` refuse more than 132 nested lists; the simnet of Clarinet, a WebAssembly build, cannot deploy a function body deeper than 41 (`Failed to deserialize vm.Value`, a limit a node does not have). The compiler measures the Clarity it produces: S1 gives way to the flat form beyond the simnet limit, nesting written in the source gets the warning `deep-nesting`, and an error beyond 132 ([Depth](docs/control-flow.md#depth-of-the-produced-clarity); [corpus/BACKLOG.md](corpus/BACKLOG.md), F1).
+
+**The four primitives that still needed a `clarity` block — done (step 12b).** Each has an argument that is a type or a property name. The syntax is the one a design study recommended, then validated: one family per Clarity function under the root `block`, then the property; the type to decode between angle brackets.
+
+| Lucid | Clarity |
+|---|---|
+| `block.info(h).time` | `(get-stacks-block-info? time h)` |
+| `block.tenure_info(h).vrf_seed` | `(get-tenure-info? vrf-seed h)` |
+| `block.burn_info(bh).header_hash` | `(get-burn-block-info? header-hash bh)` |
+| `from_consensus_buff<T>(b)` | `(from-consensus-buff? <type> b)` |
+
+- Also `to_consensus_buff(x)`, with a `Buff<N>` bound computed from the type of `x`, as Clarity computes it.
+- Two warnings: `unreadable-height`, for a height whose information can never be read (for example `block.info(block.height)`, always `none`; the pattern was found in 52 mainnet files), and `height-domain`, for a height of the wrong kind.
+- A trait type `Trait<I>` is refused as a decoding target.
+- Decoding pitfall documented (D1): `from-consensus-buff?` silently drops an extra tuple field, so a contract that authenticates decoded data must sign the hash of the received bytes ([corpus/BACKLOG.md](corpus/BACKLOG.md)).
+
+The coverage matrix has no entry left that needs a `clarity` block: 105 Lucid forms, 43 qualified forms, 0 blocks (100, 44 and 4 before the step). Detail in the [changelog](CHANGELOG.md).
+
+**Nested block comments — done (step 12a).** `/* … */` comments nest, as in Rust; until then a block comment ended at the first `*/`. Step 12a also writes errors as gcc and clang do, `path:line:col: error: message` (`lucidc: error: message` without a position), completes `--help` and aligns the grammar of the specification with the parser ([CHANGELOG.md](CHANGELOG.md)).
+
+## Before the first push — done
+
+The repository gets what a public project needs to receive reports and changes, without any change to the language or to the produced Clarity ([CHANGELOG.md](CHANGELOG.md)).
+
+- *Security policy* ([SECURITY.md](SECURITY.md)): reports through the private vulnerability reporting of GitHub; only the latest release supported; acknowledgement within 7 days, coordinated disclosure within 90; in scope, a miscompilation, a documented error or warning not raised on its pattern, a non-deterministic output, a refused form accepted with another behaviour (a miscompiled contract can lose funds).
+- *Issue forms* ([.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE/)), the compilation bug first: the `.luc`, the `.clar` produced, the command, `lucidc --version`, the version of Clarinet, the expected and the observed behaviour in simnet; then a diagnostic, a proposal, the documentation. No blank issue; the security policy is linked from the chooser. A pull request template repeats the checks of [CONTRIBUTING.md](CONTRIBUTING.md).
+- *Continuous integration* ([.github/workflows/ci.yml](.github/workflows/ci.yml)): the commands of [CONTRIBUTING.md](CONTRIBUTING.md#continuous-integration) on Ubuntu 24.04, with Rust 1.100.1 pinned by `rust-toolchain.toml`, Node.js 24 (Node.js 20 reached its end of life; `engines` asks for 24 or later) and Clarinet 4.2.0 checked against its SHA-256, then `git status --porcelain` empty on the whole tree. Read-only token, actions pinned by commit, a superseded run cancelled.
+
+## v0.13 — tooling and readable Clarity (next)
+
+Make Lucid comfortable to write and to read back.
+
+- *Comments in the published Clarity, measured first.* A comment costs about one runtime unit per byte at each call ([The examples](docs/examples.md): the transfer of Clarity Coin costs 3,770 units as delivered, 1,344 bytes without comments, and 4,754 once a comment brings it to the 2,328 bytes of the Cookbook contract, +26 %). Measure the cost per byte of comment (runtime and read length), then decide whether comments are emitted: probably not by default, with an explicit option; `lucidc verify` (below) will need the same option.
+- *Source maps*, then the full relay of the lints of Clarinet: at the Lucid expression, in Lucid terms, with stable names, `@allow` and `allow` filtered by Lucid itself, never by emitting `;; #[allow]` comments, which would cost runtime at each call.
+- *Formatter.* `lucidc fmt`, lossless (comments, `///`, blank lines kept), idempotent, without options, with `--check`, and the same Clarity before and after on the whole repository.
+- *Language server.* Diagnostics and warnings, types on hover, go to definition, completion of the standard library from [primitives.json](primitives.json); recovery after a syntax error. A tree-sitter grammar and a VS Code extension.
+- *`--message-format json`* (file, line, column, range, severity, name, message, suggestions), for the language server and CI.
+- *Published Clarity checked in CI.* `lucidc build --check`, which writes nothing and fails when a published file differs, and a compiler version pinned in `lucid.json`, refused with a message by another version.
+- *Doc comments.* `///` comments attached by the parser to the declaration, shown on hover, and copied as `;;` in the published Clarity if the measure of comments allows it. Structured tags in the manner of NatSpec, or free text: to be studied.
+- *Readable published Clarity.* Sequential `let`; tuples written `{a: x}`; an `if let` whose body is a single `require` lowers to a bare `asserts!`, without `(begin … true)` (F3, which changes the Clarity of a program accepted today).
+
+## Later
+
+- `lucidc new --template token|nft|marketplace|dao`: the templates are the examples already tested, compiled with `--deny-warnings` by the suite.
+- `lucidc verify 'SP….token'`: recompile with the pinned compiler and compare, byte for byte, with the deployed contract.
+- The SIP traits shipped with the compiler, and `lucidc deps add 'SP….name'`, which fetches a deployed contract with its version and epoch and pins it.
+- Trait conformance checked by Lucid before Clarinet, in Lucid terms, with the exact admission rule of Clarinet.
+- Tests written in Lucid, compiled to the conventions of Rendezvous and clarunit, run by the VM.
+- `lucidc doc`, with an error catalogue built from the `ERR_` constants.
+- Guides: Lucid for Solidity and TypeScript developers, from Clarity to Lucid, auditing the produced Clarity.
+- A web playground, the compiler built for WebAssembly, an output not validated by Clarinet shown as such.
+
+## Rejected after review
+
+| Proposal | Why not |
+|---|---|
+| Generics | A function or an ABI that the source does not show, against a published Clarity read as written |
+| Lambdas | Clarity has no closures: `map`, `filter` and `fold` take a named function |
+| Ternary operator | `if c { a } else { b }` is already an expression |
+| `for` and `while` loops | Clarity has no loops; a bounded walk is `fold`, refused with a message |
+| Hidden defaults (a length, a string type, a list bound guessed) | Fail closed: the compiler says what to write instead of guessing |
+| `lint --fix` that renames | A name is published: renaming changes the ABI |
+| A configurable formatter | The formatter ends the debates of style |
+| Mocked tests | The simnet is the oracle: tests run the produced Clarity on the VM |
+
+## Towards v1 — stabilise the public surface
+
+Freeze the grammar, the specification and the ABI naming rules. Extend the examples to the contract families that are still little covered. Document the supported Clarity versions, the ABI naming rules and the migration procedure. Split `src/typer.rs`. The decision to publish a v1 will depend on the measured coverage and on the divergences still open on the target.

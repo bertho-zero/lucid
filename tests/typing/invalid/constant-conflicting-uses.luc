@@ -1,0 +1,13 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 10:25: error: `+` expects operands of the same type: int on one side, uint here; this value comes from a literal without suffix, read as a uint because another of its uses requires it: the same literal cannot be an int here and a uint elsewhere. Annotate the declaration (`: int`) or separate the two uses
+
+contract Invalid {
+    const STEP = 5;
+    state count: uint = 0;
+    state drift: int = 0;
+    public fn f(): Result<bool, uint> {
+        count = count + STEP;
+        drift = drift + STEP;
+        return ok(true);
+    }
+}

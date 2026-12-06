@@ -1,0 +1,25 @@
+// unused-import: a name imported that the contract never uses: a struct, a constant, a contract,
+// a trait. A trait named by `implements`, by a type or in a `clarity` block is used.
+// --dep oracle=shared/oracle.clar
+// --dep traits=shared/oracle.clar
+// --dep feeds=shared/oracle.clar
+// --dep sources=shared/oracle.clar
+// --dep kept=shared/oracle.clar
+// warning 13:10 [unused-import] `Quote` is imported and never used; remove it from the import
+// warning 13:30 [unused-import] `ERR_LATE` is imported and never used; remove it from the import
+// warning 14:8 [unused-import] `oracle` is imported and never used; remove it from the import
+// warning 15:26 [unused-import] `Source` is imported and never used; remove it from the import
+
+import { Quote, Pair, PRICE, ERR_LATE } from "./shared/Quotes.luc";
+import oracle from .oracle;
+import { price_source as Source } from .traits;
+import feeds, { price_source as Feed } from .feeds;
+import { price_source as Block } from .sources;
+@allow(unused-import) import { price_source as Kept } from .kept;
+
+contract UnusedImport implements Feed {
+    public fn price(id: uint): Result<uint, uint> { return ok(id + PRICE); }
+    readonly fn sum(p: Pair): uint { return p.a + p.b; }
+    readonly fn fed(id: uint): Result<uint, uint> { return feeds.price(id); }
+    clarity { (define-public (via (s <Block>)) (contract-call? s price u1)) }
+}

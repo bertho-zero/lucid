@@ -1,0 +1,5 @@
+// `module Sale { … }`: since v0.12 a file without `contract` is the module.
+// expected 3:1: error: `module` no longer exists since v0.12: a file without `contract` is a module. Write its structs and constants at the top level of the file, without `module … {` and its closing `}`
+module Sale {
+    struct Quote { seller: principal, price: uint }
+}

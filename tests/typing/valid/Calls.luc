@@ -1,0 +1,34 @@
+// --dep ledger=ledger.clar
+// Calls of a Clarity dependency. The type of the receiver decides the form of the call: a
+// constant that holds a contract literal, or a constant that repeats another one,
+// gives a static call. The result of a readonly function is not a response:
+// it can end the body of an assets block.
+
+import { priced as Priced } from .ledger;
+
+contract Calls {
+    const LEDGER = .ledger;
+    const SAME = LEDGER;
+
+    public fn credit(amount: uint): Result<bool, uint> {
+        return SAME.credit(tx.sender, amount);
+    }
+    public fn twice(amount: uint): Result<bool, uint> {
+        .ledger.credit(tx.sender, amount)?;
+        let done = LEDGER.credit(contract.caller, amount)?;
+        return ok(done);
+    }
+    readonly fn balance(who: principal): uint {
+        return clarity<uint> { (contract-call? .ledger balance who) } + .ledger.balance(who);
+    }
+    public fn from_contract(): Result<uint, uint> {
+        return as contract { LEDGER.balance(contract.self) };
+    }
+    public fn priced(feed: Trait<Priced>, id: uint): Result<uint, uint> {
+        let known = feed;
+        return ok(known.price(id)? + feed.price(id + 1u)?);
+    }
+    public fn direct(id: uint): Result<uint, uint> {
+        return priced(.ledger, id);
+    }
+}

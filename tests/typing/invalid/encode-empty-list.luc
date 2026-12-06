@@ -1,0 +1,8 @@
+// Clarity cannot size the encoding of an empty list whose element type is undetermined.
+// expected 6:34: error: `to_consensus_buff` on a value of type List<_, 0>: Clarity cannot size the encoding of an empty list `[]` whose element type is undetermined (`_`)
+
+contract Invalid {
+    readonly fn f(): Buff<5>? {
+        return to_consensus_buff([]);
+    }
+}

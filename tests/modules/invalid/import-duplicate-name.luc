@@ -1,0 +1,7 @@
+// Two imports bind the same name.
+// --dep traits=../lib/traits.clar
+// expected 5:10: error: duplicate import `Quote`: the name is already imported (line 4); import it under another name with `as`
+import { reader as Quote } from .traits;
+import { Quote } from "../lib/Shared.luc";
+
+contract Probe {}

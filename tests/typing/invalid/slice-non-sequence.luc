@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: `.slice(from, to)` applies to a list, a buffer or a string, found uint
+
+contract Invalid {
+    readonly fn f(n: uint): uint? {
+        return n.slice(0, 1);
+    }
+}

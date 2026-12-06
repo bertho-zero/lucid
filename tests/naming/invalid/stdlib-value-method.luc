@@ -1,0 +1,8 @@
+// Rule 2: value method.
+// expected 6:19: error: `x.indexOf`: write `x.index_of` (the standard library is written one way only, in snake_case)
+
+contract Invalid {
+    readonly fn f(xs: List<uint, 4>): uint? {
+        return xs.indexOf(1);
+    }
+}

@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: return type: `f` is declared to return Ascii<2>?, but this value is of type Ascii<3>?
+
+contract Invalid {
+    readonly fn f(text: Ascii<8>): Ascii<2>? {
+        return [text[0] ?? "", "ab", "abc"][0];
+    }
+}

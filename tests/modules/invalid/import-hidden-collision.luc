@@ -1,0 +1,8 @@
+// A constant copied for an imported one takes its Clarity name.
+// expected 6:11: error: `BASE` takes the Clarity name `BASE`, already held by the constant `BASE` of `Shared.luc` (line 4), copied because the imported constant `LIMIT` uses it; rename the declaration, or import `BASE` under another name with `as`
+import { LIMIT } from "../lib/Shared.luc";
+
+contract Probe {
+    const BASE = 1u;
+    readonly fn f(): uint { return LIMIT + BASE; }
+}

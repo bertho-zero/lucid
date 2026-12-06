@@ -1,0 +1,36 @@
+// Warning unused-private: a private function never called.
+// warning 11:16 [unused-private] private function `orphan` is called nowhere in the contract
+// warning 14:16 [unused-private] private function `chained` is called nowhere in the contract
+// Clarinet lints that are not the subject of this file: the state variable is never written.
+@allow(clarinet:unused_data_var)
+contract UnusedPrivate {
+    const START = initial();
+    state count: uint = seeded();
+
+    // Positives: never called; called by… nobody (`leaf` is called, by `chained`).
+    private fn orphan(a: uint): uint {
+        return a;
+    }
+    private fn chained(a: uint): uint {
+        return leaf(a);
+    }
+
+    // Negatives: called by a function, by a constant, by an initial value, from
+    // a clarity block; public and readonly functions, never concerned.
+    private fn leaf(a: uint): uint { return a + 1; }
+    private fn helper(a: uint): uint { return a * 2; }
+    private fn initial(): uint { return 7; }
+    private fn seeded(): uint { return 1; }
+    private fn double(a: uint): uint { return a * 2; }
+    readonly fn doubled(xs: List<uint, 4>): List<uint, 4> {
+        return clarity<List<uint, 4>> { (map double xs) };
+    }
+    readonly fn exposed(a: uint): uint { return helper(a) + START + count; }
+    public fn never_called(): Result<bool, uint> { return ok(true); }
+
+    // Local suppression: kept for a next version.
+    @allow(unused-private)
+    private fn reserved(a: uint): uint {
+        return a;
+    }
+}

@@ -1,0 +1,9 @@
+// Non-assignable target: the field of a parameter.
+// expected 6:9: error: `entry.fee = …`: a part of a value is not modified in place, and `entry` is a parameter, immutable: Clarity has no mutable local variable. Bind the new value under another name, `let other_name = …;`. Only a state variable (`x = v;`, `x += v;`) or a map entry (`m[k] = v;`) receives an assignment
+
+contract Invalid {
+    public fn f(entry: { fee: uint }): Result<uint, uint> {
+        entry.fee = 2;
+        return ok(entry.fee);
+    }
+}

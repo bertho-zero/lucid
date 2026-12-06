@@ -1,0 +1,8 @@
+contract Repro {
+    const A = 1u;
+
+    readonly fn f(a: uint): Result<uint, uint> {
+        let b = a + A;
+        return some(b);
+    }
+}

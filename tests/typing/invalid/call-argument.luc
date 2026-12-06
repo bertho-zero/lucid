@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:22: error: argument `b` of `g`: expected uint, found bool
+
+contract Invalid {
+    private fn g(a: uint, b: uint): uint { return a + b; }
+    readonly fn f(): uint {
+        return g(1u, true);
+    }
+}

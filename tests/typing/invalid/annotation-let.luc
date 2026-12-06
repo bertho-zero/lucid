@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:23: error: `x` is annotated uint, but this value is of type int; a negative literal cannot be a uint
+
+contract Invalid {
+    readonly fn f(): uint {
+        let x: uint = -1;
+        return x;
+    }
+}

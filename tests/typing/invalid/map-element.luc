@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:16: error: `.map(f, …sequences)`: `inc` expects a parameter `n` of type uint, but the elements of this sequence are of type int
+
+contract Invalid {
+    private fn inc(n: uint): uint { return n + 1; }
+    readonly fn f(xs: List<int, 3>): uint {
+        return xs.map(inc).len();
+    }
+}

@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:41: error: return type: `f` is declared to return Buff<2>, but this value is of type Buff<3>; the maximum length of the value (3) exceeds the declared bound (2)
+
+contract Invalid {
+    readonly fn f(short: bool): Buff<2> {
+        return if short { 0x01 } else { 0x010203 };
+    }
+}

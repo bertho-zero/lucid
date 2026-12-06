@@ -1,0 +1,5 @@
+contract Repro {
+    readonly fn f(xs: List<uint, 3>, factor: uint): List<uint, 3> {
+        return xs.map(x => x * factor);
+    }
+}

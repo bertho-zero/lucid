@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:30: error: index of `.element_at(index)`: expected uint, found int; a negative literal cannot be a uint
+
+contract Invalid {
+    readonly fn f(xs: List<uint, 3>): uint? {
+        return xs.element_at(-1);
+    }
+}

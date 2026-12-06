@@ -1,0 +1,7 @@
+// return without a value.
+// expected 5:15: error: return expects a value: `return e;`. A function always returns a value, for example ok(true) or true
+contract Probe {
+    public fn f(): Result<bool, uint> {
+        return;
+    }
+}

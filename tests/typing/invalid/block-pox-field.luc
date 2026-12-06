@@ -1,0 +1,8 @@
+// A field of the tuple of pox_addrs.
+// expected 6:46: error: unknown field `amount`: the value is of type { addrs: List<{ hashbytes: Buff<32>, version: Buff<1> }, 2>, payout: uint }?, whose fields are addrs, payout
+
+contract Invalid {
+    readonly fn f(bh: uint): uint? {
+        return block.burn_info(bh).pox_addrs.amount;
+    }
+}

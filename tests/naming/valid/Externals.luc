@@ -1,0 +1,28 @@
+// Rule 4: an external name is designated by the spelling whose conversion gives its actual name
+// (`_` becomes `-`), a path by its hyphens, a name without a Lucid spelling between
+// backticks. The field of a Clarity type is read the same way. The same Clarity file is
+// deployed twice, as `traits` and as `BNS-V2`: its trait is imported from each.
+// --dep traits=../traits.clar
+// --dep BNS-V2=../traits.clar
+// clarity: (use-trait Fungible .traits.sip-010-trait)
+// clarity: (use-trait Same .BNS-V2.sip-010-trait)
+// clarity: (+ (get unit-price (contract-call? .traits get-quote id)) (get last-update (contract-call? .traits get-quote id)))
+// clarity: (get Raw_Field (contract-call? .traits getRawValue))
+// clarity: (contract-call? .BNS-V2 get-price id)
+// clarity: (contract-call? token get-balance who)
+import { sip_010_trait as Fungible } from .traits;
+import { sip-010-trait as Same } from .BNS-V2;
+
+contract Externals {
+    readonly fn quoted(id: uint): uint {
+        return .traits.get_quote(id).unit_price + .traits.get_quote(id).last_update;
+    }
+    readonly fn raw(): uint { return .traits.`getRawValue`().`Raw_Field`; }
+    readonly fn price(id: uint): Result<uint, uint> { return .BNS-V2.get_price(id); }
+    public fn balance(token: Trait<Fungible>, who: principal): Result<uint, uint> {
+        return token.get_balance(who);
+    }
+    public fn same(token: Trait<Same>, who: principal): Result<uint, uint> {
+        return token.get_balance(who);
+    }
+}

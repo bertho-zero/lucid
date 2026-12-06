@@ -1,0 +1,6 @@
+// Supply cap without a name: Token(max_supply: …).
+// expected 5:26: error: name the supply cap: `Token(max_supply: 1_000_000)`
+
+contract Invalid {
+    fungible gold: Token(1_000_000);
+}

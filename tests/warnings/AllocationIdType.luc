@@ -1,0 +1,45 @@
+// Warning allocation-id-type: identifiers of an nft(…) allocation of another type than the token's.
+// warning 14:42 [allocation-id-type] the identifiers of this allocation are of type int, but the token `art` is a Token<uint>: no identifier can match, the allocation lets no token out. A literal without suffix is an int here, as Clarity accepts identifiers of any type: write `[1u, 2u]`
+// warning 17:59 [allocation-id-type] the identifiers of this allocation are of type int, but the token `art` is a Token<uint>: no identifier can match, the allocation lets no token out
+// warning 20:60 [allocation-id-type] the identifiers of this allocation are of type uint, but the token `deed` is a Token<{ serial: uint }>
+// warning 23:59 [allocation-id-type] the identifiers of this allocation are of type bool, but the token `art` is a Token<uint>
+// Clarinet lints that are not the subject of this file: the tokens are declared for their allocations, never minted.
+@allow(clarinet:unnecessary_tuple, clarinet:unused_token)
+contract AllocationIdType {
+    nonfungible art: Token<uint>;
+    nonfungible deed: Token<{ serial: uint }>;
+
+    // Positives: literals without suffix, list of another type, token named through contract.self.
+    public fn literals(to: principal): Result<bool, uint> {
+        return as contract with nft(art, [1, 2]) { art.transfer(1, contract.self, to)? };
+    }
+    public fn signed(ids: List<int, 3>): Result<bool, uint> {
+        return restrict assets of tx.sender with nft(art, ids) { true };
+    }
+    public fn plain(): Result<bool, uint> {
+        return restrict assets of tx.sender with nft(deed, [1u]) { true };
+    }
+    public fn named(): Result<bool, uint> {
+        return as contract with nft(contract.self, "art", [true]) { true };
+    }
+
+    // Negatives: the type of the token, an empty list, all tokens, the token of another contract.
+    public fn exact(id: uint, to: principal): Result<bool, uint> {
+        return as contract with nft(art, [id, 2u]) { art.transfer(id, contract.self, to)? };
+    }
+    public fn tuples(): Result<bool, uint> {
+        return as contract with nft(deed, [{ serial: 1u }]), nft(art, []) { true };
+    }
+    public fn every(): Result<bool, uint> {
+        return as contract with nft(contract.self, "*", [1]) { true };
+    }
+    public fn foreign(): Result<bool, uint> {
+        return as contract with nft(.gallery, "art", [1]) { true };
+    }
+
+    // Local suppression.
+    @allow(allocation-id-type)
+    public fn allowed(): Result<bool, uint> {
+        return as contract with nft(art, [1]) { true };
+    }
+}

@@ -1,0 +1,2775 @@
+// Warnings: what compiles, and what Clarity accepts, but usually hides a defect. A warning
+// has a stable name, shown between brackets and given to `@allow(name)` to silence it in
+// a statement, a function or the whole contract. It never changes the Clarity produced.
+//
+// The pass runs on a contract that was lowered and typed without error: every name is
+// known to resolve, with the rules of lower.rs.
+use crate::ast::*;
+use crate::lower::{block_family, Deep, Family};
+use crate::names;
+use crate::typer::{Diagnostic, FoldOrder, Severity, Typed};
+use crate::types::{join, Ty};
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+pub const UNWRAP_PANIC: &str = "unwrap-panic";
+pub const SENDER_IN_AS_CONTRACT: &str = "sender-in-as-contract";
+pub const ALL_ASSETS_UNSAFE: &str = "all-assets-unsafe";
+pub const UNUSED_BINDING: &str = "unused-binding";
+pub const UNUSED_PRIVATE: &str = "unused-private";
+pub const ALLOCATION_ID_TYPE: &str = "allocation-id-type";
+pub const UNCHECKED_RESPONSES: &str = "unchecked-responses";
+pub const UNCHECKED_INSERT: &str = "unchecked-insert";
+pub const FOLD_ORDER: &str = "fold-order";
+pub const UNUSED_ALLOW: &str = "unused-allow";
+pub const UNREADABLE_HEIGHT: &str = "unreadable-height";
+pub const HEIGHT_DOMAIN: &str = "height-domain";
+pub const DEEP_NESTING: &str = "deep-nesting";
+pub const UNUSED_IMPORT: &str = "unused-import";
+pub const UNCHECKED_SENDER: &str = "unchecked-sender";
+// Warnings that no longer exist: `@allow` and the `allow` of the manifest refuse their name,
+// with why.
+pub const RETIRED: &[(&str, &str)] = &[(
+    "non-camel-case",
+    "removed in 0.11: names are written in snake_case",
+)];
+// The lints of Clarinet 4.2.0 that Lucid relays (step 12e), as warnings named
+// `clarinet:<lint>`: those that the Clarinet.toml of a build enables (validate.rs). Clarinet
+// finds them in the Clarity produced; Lucid reports them on the Lucid declaration, with the
+// place in the generated contract.
+pub const RELAYED: &[&str] = &[
+    "clarinet:at_block",
+    "clarinet:error_const",
+    "clarinet:noop",
+    "clarinet:renamed_builtin",
+    "clarinet:unnecessary_as_max_len",
+    "clarinet:unnecessary_tuple",
+    "clarinet:unused_const",
+    "clarinet:unused_data_var",
+    "clarinet:unused_map",
+    "clarinet:unused_token",
+    "clarinet:unused_trait",
+];
+// The lints of Clarinet that the Clarinet.toml of a build disables, and why. `call_checker`, an
+// error, cannot be disabled: Lucid reports it as an error of the generated contract.
+pub const NOT_RELAYED: &[(&str, &str)] = &[
+    ("panic", "Lucid reports `x!` as `unwrap-panic`"),
+    ("unused_binding", "Lucid reports it as `unused-binding`"),
+    ("unused_private_fn", "Lucid reports it as `unused-private`"),
+    (
+        "flatten_variadic",
+        "it flags the Clarity that Lucid writes for `a + b + c` or `a && b && c`, which the source \
+         cannot write otherwise",
+    ),
+    (
+        "unnecessary_public",
+        "it flags a public function that only prints events, or that a trait requires public",
+    ),
+    ("case_binding", "Lucid sets the Clarity names (naming rule, `@name`)"),
+    ("case_const", "Lucid sets the Clarity names (naming rule, `@name`)"),
+    ("case_data_var", "Lucid sets the Clarity names (naming rule, `@name`)"),
+    ("case_fn", "Lucid sets the Clarity names (naming rule, `@name`)"),
+    ("case_map", "Lucid sets the Clarity names (naming rule, `@name`)"),
+    ("case_token", "Lucid sets the Clarity names (naming rule, `@name`)"),
+    ("case_trait", "Lucid sets the Clarity names (naming rule, `@name`)"),
+];
+// A name that `@allow` or the `allow` of the manifest (`place`) accepts: a warning of Lucid or a
+// relayed lint of Clarinet.
+pub fn known(name: &str, place: &str, near: bool) -> std::result::Result<(), String> {
+    if WARNINGS.iter().any(|(known, _)| *known == name) || RELAYED.contains(&name) {
+        return Ok(());
+    }
+    let Some(lint) = name.strip_prefix("clarinet:") else {
+        return Err(unknown(name, place, near));
+    };
+    if let Some((_, why)) = NOT_RELAYED.iter().find(|(n, _)| *n == lint) {
+        return Err(format!(
+            "the Clarinet lint `{lint}` in {place} is not relayed by Lucid: {why}"
+        ));
+    }
+    let relayed: Vec<String> = RELAYED.iter().map(|r| (*r).to_owned()).collect();
+    let close = match names::nearest(name, &relayed).as_slice() {
+        _ if !near => String::new(),
+        [] => String::new(),
+        close => format!("; close name: {}", close.join(", ")),
+    };
+    Err(format!(
+        "unknown Clarinet lint `{lint}` in {place}{close}; relayed lints: {}",
+        RELAYED.join(", ")
+    ))
+}
+// The diagnostic of an unknown warning named by `@allow` or by `allow` (`place`): the reason
+// of a retired one, the close names when `near`, and the list of warnings.
+pub fn unknown(name: &str, place: &str, near: bool) -> String {
+    let known: Vec<String> = WARNINGS.iter().map(|w| w.0.to_owned()).collect();
+    let why = match RETIRED.iter().find(|(retired, _)| *retired == name) {
+        Some((_, why)) => format!(" ({why})"),
+        None => String::new(),
+    };
+    let close = match names::nearest(name, &known).as_slice() {
+        _ if !near || !why.is_empty() => String::new(),
+        [] => String::new(),
+        close => format!("; close name: {}", close.join(", ")),
+    };
+    format!(
+        "unknown warning `{name}` in {place}{why}{close}; warnings: {}",
+        known.join(", ")
+    )
+}
+// Every warning: its name and what it reports.
+pub const WARNINGS: &[(&str, &str)] = &[
+    (
+        UNWRAP_PANIC,
+        "`x!` aborts the transaction without an error code",
+    ),
+    (
+        SENDER_IN_AS_CONTRACT,
+        "tx.sender or contract.caller read in `as contract`, where it is the contract",
+    ),
+    (
+        ALL_ASSETS_UNSAFE,
+        "all_assets_unsafe allocation: no limit on asset outflows",
+    ),
+    (UNUSED_BINDING, "let or match / if let binder never read"),
+    (UNUSED_PRIVATE, "private function never called"),
+    (
+        ALLOCATION_ID_TYPE,
+        "identifiers of an nft(…) allocation of another type than those of the token",
+    ),
+    (
+        UNCHECKED_RESPONSES,
+        "list of responses left unhandled in the middle of a block",
+    ),
+    (
+        UNCHECKED_INSERT,
+        "m.insert(k, v) as a statement: nothing is written if the key exists, and nothing says so",
+    ),
+    (
+        FOLD_ORDER,
+        "fold with a function whose parameter order looks like that of a reduce",
+    ),
+    (
+        UNREADABLE_HEIGHT,
+        "block.info or block.tenure_info at the current height or later, block.burn_info after \
+         the current Bitcoin block: always none",
+    ),
+    (
+        HEIGHT_DOMAIN,
+        "a height of another kind given to block.info, block.tenure_info or block.burn_info",
+    ),
+    (
+        DEEP_NESTING,
+        "function whose Clarity nests too deep for the simnet of Clarinet to deploy it",
+    ),
+    (UNUSED_IMPORT, "imported name never used"),
+    (
+        UNCHECKED_SENDER,
+        "a token transfer or burn from a parameter of a public function that nothing compares \
+         with the caller",
+    ),
+    (UNUSED_ALLOW, "@allow(name) that silences no warning"),
+];
+// The names a parameter of an accumulator, or of an item, usually has: a function given to
+// `fold` that puts them in the other order was probably written for a `reduce`.
+const ACCUMULATORS: &[&str] = &[
+    "acc",
+    "accum",
+    "accumulator",
+    "total",
+    "sum",
+    "carry",
+    "memo",
+    "prev",
+    "previous",
+    "prior",
+    "running",
+    "agg",
+];
+const ITEMS: &[&str] = &[
+    "x", "item", "element", "elem", "el", "entry", "current", "cur",
+];
+// The height an expression states: `block.height`, `block.tenure_height` or
+// `block.burn_height`, alone or plus or minus an integer literal. Anything else says nothing:
+// the warnings stay silent rather than guess.
+fn height(e: &Expr) -> Option<Height> {
+    let member = |x: &Expr| match &x.kind {
+        ExprKind::Member(base, n) if !n.exact => match &base.kind {
+            ExprKind::Namespace(root) if root == "block" => Domain::of(&n.text),
+            _ => None,
+        },
+        _ => None,
+    };
+    let literal = |x: &Expr| match &x.kind {
+        ExprKind::Literal(text) => text.trim_start_matches('u').parse::<i128>().ok(),
+        _ => None,
+    };
+    if let Some(domain) = member(e) {
+        return Some(Height { domain, offset: 0 });
+    }
+    let ExprKind::Binary(op, x, y) = &e.kind else {
+        return None;
+    };
+    let (domain, offset) = match (op.as_str(), member(x), member(y)) {
+        ("+", Some(domain), None) => (domain, literal(y)?),
+        ("+", None, Some(domain)) => (domain, literal(x)?),
+        ("-", Some(domain), None) => (domain, -literal(y)?),
+        _ => return None,
+    };
+    Some(Height { domain, offset })
+}
+fn among(name: &str, names: &[&str]) -> bool {
+    let bare = name.trim_start_matches('_').to_ascii_lowercase();
+    names.contains(&bare.as_str())
+}
+
+// The kind of a height: `block.height` counts Stacks blocks, `block.tenure_height` tenures,
+// `block.burn_height` Bitcoin blocks. On mainnet, the three differ.
+#[derive(Clone, Copy, PartialEq)]
+enum Domain {
+    Stacks,
+    Tenure,
+    Burn,
+}
+impl Domain {
+    fn of(member: &str) -> Option<Domain> {
+        match member {
+            "height" => Some(Domain::Stacks),
+            "tenure_height" => Some(Domain::Tenure),
+            "burn_height" => Some(Domain::Burn),
+            _ => None,
+        }
+    }
+    fn what(self) -> &'static str {
+        match self {
+            Domain::Stacks => "a Stacks block height",
+            Domain::Tenure => "a tenure count",
+            Domain::Burn => "a Bitcoin block height",
+        }
+    }
+}
+// A height whose kind the source states: a member of `block`, alone or plus or minus an integer
+// literal (`block.height - 1`). `offset` is what the literal adds.
+#[derive(Clone, Copy)]
+struct Height {
+    domain: Domain,
+    offset: i128,
+}
+// A definition of the contract, under its published Clarity name.
+struct Global {
+    used: bool,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Bound {
+    Parameter,
+    Let,
+    Arm,
+}
+struct Binding<'a> {
+    name: &'a Name,
+    kind: Bound,
+    used: bool,
+    // The `@allow` in force where the binding is declared: they silence `unused-binding`,
+    // reported once the function is walked.
+    allowed: Vec<usize>,
+    // `let h = block.height;`: the height it holds, and the expression it is bound to.
+    height: Option<(Height, &'a Expr)>,
+}
+// An `@allow(name)`, and whether it silenced a warning. `outer`: the `@allow` in force where it
+// stands, itself included; an `unused-allow` among them silences its own `unused-allow`.
+struct Silence<'a> {
+    allow: &'a Allow,
+    used: bool,
+    outer: Vec<usize>,
+}
+// Bindings in scope, by Clarity name: their index in `Lint::bindings`.
+type Locals = BTreeMap<String, usize>;
+
+struct Lint<'a> {
+    typed: &'a Typed,
+    globals: BTreeMap<String, Global>,
+    // The key of the Lucid spelling of a definition that `@name` publishes under another
+    // name: its published name (lower.rs, `define`).
+    renamed: BTreeMap<String, String>,
+    bindings: Vec<Binding<'a>>,
+    // Every `@allow` of the contract, and those in force where the walk stands (the contract's,
+    // the function's, the statements'), innermost last: indices in `silences`.
+    silences: Vec<Silence<'a>>,
+    allowed: Vec<usize>,
+    // Depth of `as contract` bodies around the current expression.
+    as_contract: usize,
+    // The maps of the contract, by published name.
+    maps: BTreeSet<String>,
+    // The structs a type of the contract names.
+    types: BTreeSet<String>,
+    // The text of the contract: a warning quotes the source as written.
+    source: &'a str,
+    out: Vec<Diagnostic>,
+}
+
+// `deep`: the function bodies that the simnet of Clarinet cannot deploy (lower.rs).
+pub fn lint<'a>(module: &'a Module, typed: &'a Typed, deep: &[Deep]) -> Vec<Diagnostic> {
+    let mut l = Lint {
+        typed,
+        globals: BTreeMap::new(),
+        renamed: BTreeMap::new(),
+        bindings: vec![],
+        silences: vec![],
+        allowed: vec![],
+        as_contract: 0,
+        maps: BTreeSet::new(),
+        types: BTreeSet::new(),
+        source: &module.source,
+        out: vec![],
+    };
+    for d in &module.decls {
+        l.collect(d);
+    }
+    l.open(&module.allow);
+    let mut functions = vec![];
+    for d in &module.decls {
+        let mark = l.open(&d.allow);
+        functions.push(l.allowed[mark..].to_vec());
+        // What the imports bring is checked in its own file.
+        if matches!(d.origin, Origin::Source | Origin::Header(_)) {
+            l.declaration(d);
+        }
+        for nested in deep {
+            l.deep(d, nested);
+        }
+        l.close(mark);
+    }
+    for (d, allowed) in module.decls.iter().zip(functions) {
+        let DeclKind::Fn(visibility, n, ..) = &d.kind else {
+            continue;
+        };
+        if visibility == "private" && l.globals.get(&n.clarity()).is_some_and(|g| !g.used) {
+            let mark = l.allowed.len();
+            l.allowed.extend(allowed);
+            l.warn(
+                UNUSED_PRIVATE,
+                n.at,
+                n.end(),
+                format!(
+                    "private function `{n}` is called nowhere in the contract; remove \
+                     it, or keep it with `@allow({UNUSED_PRIVATE})`"
+                ),
+            );
+            l.close(mark);
+        }
+    }
+    l.unchecked_senders(module);
+    l.unused_imports(module);
+    l.unused_allows();
+    l.out.sort_by_key(|d| (d.at, d.end));
+    l.out
+}
+
+impl<'a> Lint<'a> {
+    // `deep-nesting`, for a function of the declaration `d`: Lucid, or of a `clarity` block.
+    fn deep(&mut self, d: &Decl, nested: &Deep) {
+        let defines = |f: &Sexp| {
+            matches!(
+                f.head(),
+                "define-public" | "define-private" | "define-read-only"
+            ) && f
+                .items
+                .get(1)
+                .and_then(|s| s.items.first())
+                .map(|n| n.text.as_str())
+                == Some(nested.function.as_str())
+        };
+        let shown = match &d.kind {
+            DeclKind::Fn(_, n, ..) if n.clarity() == nested.function => n.to_string(),
+            DeclKind::Native(forms) if forms.iter().any(defines) => nested.function.clone(),
+            _ => return,
+        };
+        let (around, limit) = match nested.weight {
+            0 => ("", crate::clarity::SIMNET_DEPTH),
+            1 => (
+                " around a buffer or a standard principal",
+                crate::clarity::SIMNET_DEPTH - 1,
+            ),
+            _ => (
+                " around a string or a contract principal",
+                crate::clarity::SIMNET_DEPTH - 2,
+            ),
+        };
+        // The word, or the sign, the source writes there.
+        let rest = self.source.get(nested.at..).unwrap_or("");
+        let word = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(rest.len());
+        let end = nested.at + word.max(rest.chars().next().map_or(0, char::len_utf8));
+        self.warn(
+            DEEP_NESTING,
+            nested.at,
+            end,
+            format!(
+                "the Clarity of `{shown}` nests {} lists deep here{around}, beyond the {limit} \
+                 that the simnet of Clarinet 4.2.0 deploys in a function body (`Failed to \
+                 deserialize vm.Value`); `clarinet check` and a Stacks node accept {}. To test \
+                 the contract in the simnet, move part of the body into a private function",
+                nested.depth,
+                crate::clarity::PUBLISHED_DEPTH
+            ),
+        );
+    }
+    fn warn(&mut self, name: &'static str, at: At, end: At, message: String) {
+        let allowed = std::mem::take(&mut self.allowed);
+        self.warn_under(&allowed, name, at, end, message);
+        self.allowed = allowed;
+    }
+    // A warning where the `@allow` in force are `allowed`: the innermost one that names it
+    // silences it, and is used.
+    fn warn_under(
+        &mut self,
+        allowed: &[usize],
+        name: &'static str,
+        at: At,
+        end: At,
+        message: String,
+    ) {
+        let silence = allowed
+            .iter()
+            .rev()
+            .find(|&&i| self.silences[i].allow.name == name);
+        if let Some(&i) = silence {
+            self.silences[i].used = true;
+            return;
+        }
+        self.out.push(Diagnostic {
+            at,
+            end: end.max(at),
+            message,
+            severity: Severity::Warning(name),
+        });
+    }
+    // Puts the `@allow` written before a contract, a function or a statement in force; `close`
+    // with the mark it returns ends them.
+    fn open(&mut self, allow: &'a [Allow]) -> usize {
+        let mark = self.allowed.len();
+        for a in allow {
+            self.allowed.push(self.silences.len());
+            self.silences.push(Silence {
+                allow: a,
+                used: false,
+                outer: vec![],
+            });
+        }
+        for &i in &self.allowed[mark..] {
+            self.silences[i].outer = self.allowed.clone();
+        }
+        mark
+    }
+    fn close(&mut self, mark: usize) {
+        self.allowed.truncate(mark);
+    }
+    // `unused-import`: a name imported that the contract never uses. A contract imported by
+    // name is used when the source reads it (parser.rs); a trait when a type or `implements`
+    // names it; a struct when a type names it; a constant when the contract reads it.
+    fn unused_imports(&mut self, module: &'a Module) {
+        for import in &module.imports {
+            let mark = self.open(&import.allow);
+            let mut unused: Vec<&Name> = vec![];
+            if let Some(binding) = import.binding.as_ref().filter(|_| !import.used) {
+                unused.push(binding);
+            }
+            for item in &import.items {
+                let local = item.local();
+                let used = match &import.from {
+                    Source::Contract(_) => self.globals.get(&local.text).is_some_and(|g| g.used),
+                    // A struct or a constant: `LIMITS` has the form of both.
+                    Source::File(..) => {
+                        let key = local.key();
+                        let published = self.renamed.get(&key).cloned().unwrap_or(key);
+                        self.types.contains(&local.text)
+                            || self.globals.get(&published).is_some_and(|g| g.used)
+                    }
+                };
+                if !used {
+                    unused.push(local);
+                }
+            }
+            for n in unused {
+                self.warn(
+                    UNUSED_IMPORT,
+                    n.at,
+                    n.end(),
+                    format!("`{n}` is imported and never used; remove it from the import"),
+                );
+            }
+            self.close(mark);
+        }
+    }
+    // `unused-allow`: an `@allow(name)` written in the source that silenced nothing, as an
+    // `#[expect]` of Rust. The `allow` of the manifest is not reported (docs/warnings.md).
+    fn unused_allows(&mut self) {
+        // A relayed lint of Clarinet is known after the validation: `relay` reports its `@allow`.
+        let idle: Vec<usize> = (0..self.silences.len())
+            .filter(|&i| {
+                let silence = &self.silences[i];
+                !silence.used
+                    && silence.allow.at.is_some()
+                    && !silence.allow.name.starts_with("clarinet:")
+            })
+            .collect();
+        // An `@allow(unused-allow)` may silence the others: it is looked at last.
+        let (others, own): (Vec<usize>, Vec<usize>) = idle
+            .into_iter()
+            .partition(|&i| self.silences[i].allow.name != UNUSED_ALLOW);
+        for i in others.into_iter().chain(own) {
+            if self.silences[i].used {
+                continue;
+            }
+            let (name, (at, end)) = {
+                let a = self.silences[i].allow;
+                (a.name.clone(), a.at.unwrap())
+            };
+            let outer = std::mem::take(&mut self.silences[i].outer);
+            let outer: Vec<usize> = outer.into_iter().filter(|&j| j != i).collect();
+            self.warn_under(
+                &outer,
+                UNUSED_ALLOW,
+                at,
+                end,
+                format!(
+                    "`@allow({name})` silences no warning where it is written: remove \
+                     it. An @allow without purpose would later silence, unreviewed, a \
+                     new warning"
+                ),
+            );
+        }
+    }
+    // Same keys as lower.rs: published names, a `use` alias as written.
+    fn collect(&mut self, d: &Decl) {
+        use DeclKind::*;
+        let mut define = |n: &Name| {
+            if n.key() != n.clarity() {
+                self.renamed.insert(n.key(), n.clarity());
+            }
+            self.globals
+                .entry(n.clarity())
+                .or_insert(Global { used: false });
+        };
+        match &d.kind {
+            Map(n, ..) => {
+                define(n);
+                self.maps.insert(n.clarity());
+            }
+            Const(n, ..) | State(n, ..) | Ft(n, _) | Nft(n, _) | Fn(_, n, ..) | Interface(n, _) => {
+                define(n)
+            }
+            Use(n, _) => {
+                self.globals
+                    .entry(n.text.clone())
+                    .or_insert(Global { used: false });
+            }
+            Struct(..) | Alias(..) | Implements(_) | Contract(..) => {}
+            Native(forms) => {
+                for f in forms {
+                    let Some(arg) = f.items.get(1) else { continue };
+                    let name = match f.head() {
+                        "define-public" | "define-private" | "define-read-only" => {
+                            match arg.items.first() {
+                                Some(n) => &n.text,
+                                None => continue,
+                            }
+                        }
+                        head if head.starts_with("define-") || head == "use-trait" => &arg.text,
+                        _ => continue,
+                    };
+                    if f.head() == "define-map" {
+                        self.maps.insert(name.clone());
+                    }
+                    self.globals
+                        .entry(name.clone())
+                        .or_insert(Global { used: false });
+                }
+            }
+        }
+    }
+    fn declaration(&mut self, d: &'a Decl) {
+        use DeclKind::*;
+        let empty = Locals::new();
+        match &d.kind {
+            Const(_, annotation, init) => {
+                if let Some(t) = annotation {
+                    self.ty(t);
+                }
+                self.expr(init, &empty);
+            }
+            State(_, t, init) => {
+                self.ty(t);
+                self.expr(init, &empty);
+            }
+            Map(_, key, value) => {
+                self.ty(key);
+                self.ty(value);
+            }
+            Ft(_, supply) => {
+                if let Some(init) = supply {
+                    self.expr(init, &empty);
+                }
+            }
+            Nft(_, t) => self.ty(t),
+            Struct(_, fields) => self.fields(fields),
+            Alias(_, t) => self.ty(t),
+            Fn(_, _, params, result, body) => {
+                let first = self.bindings.len();
+                let mut locals = Locals::new();
+                for (n, t) in params {
+                    self.ty(t);
+                    self.bind(&mut locals, n, Bound::Parameter);
+                }
+                self.ty(result);
+                self.block(body, &locals);
+                self.unused(first);
+            }
+            Interface(_, methods) => {
+                for (_, params, result) in methods {
+                    for (_, t) in params {
+                        self.ty(t);
+                    }
+                    self.ty(result);
+                }
+            }
+            Implements(_) => {
+                // `contract X implements Alias`: the imported trait is used.
+                if let Origin::Header(Some(alias)) = &d.origin {
+                    if let Some(global) = self.globals.get_mut(alias) {
+                        global.used = true;
+                    }
+                }
+            }
+            Use(..) | Contract(..) => {}
+            Native(forms) => {
+                for f in forms {
+                    self.native(f, &empty);
+                }
+            }
+        }
+    }
+    // The fields of a structure or of a tuple type, declared in Lucid.
+    fn fields(&mut self, fields: &Fields) {
+        for (_, t) in fields.iter() {
+            self.ty(t);
+        }
+    }
+    // The bindings of a function that nothing reads.
+    fn unused(&mut self, first: usize) {
+        let idle: Vec<(&'a Name, Vec<usize>)> = self.bindings[first..]
+            .iter()
+            .filter(|b| !b.used && b.kind != Bound::Parameter && !b.name.text.starts_with('_'))
+            .map(|b| (b.name, b.allowed.clone()))
+            .collect();
+        for (n, allowed) in idle {
+            self.warn_under(
+                &allowed,
+                UNUSED_BINDING,
+                n.at,
+                n.end(),
+                format!(
+                    "`{n}` is never read; to ignore the value on purpose, write \
+                     `_{n}` or `_`",
+                    n = n.text
+                ),
+            );
+        }
+        self.bindings.truncate(first);
+    }
+    fn bind(&mut self, locals: &mut Locals, n: &'a Name, kind: Bound) {
+        if n.placeholder() {
+            return;
+        }
+        locals.insert(n.key(), self.bindings.len());
+        self.bindings.push(Binding {
+            name: n,
+            kind,
+            used: false,
+            allowed: self.allowed.clone(),
+            height: None,
+        });
+    }
+    // A name of the source used as a value, a callee, a receiver or a storage: the rules
+    // of `Lower::resolve`, which refuses a spelling that is not the declared one. What it
+    // names is used.
+    fn reference(&mut self, n: &Name, locals: &Locals) {
+        let key = n.key();
+        if let Some(&index) = locals.get(&key).filter(|_| !n.exact) {
+            self.bindings[index].used = true;
+            return;
+        }
+        let published = self.renamed.get(&key).cloned().unwrap_or(key);
+        if let Some(global) = self.globals.get_mut(&published) {
+            global.used = true;
+        }
+    }
+    // `Trait<alias>` refers to a trait of the contract.
+    fn ty(&mut self, t: &Type) {
+        match t {
+            // The alias of a `use` is a type name, found as written.
+            Type::Trait(n) => match self.globals.get_mut(&n.text) {
+                Some(global) if !n.exact => global.used = true,
+                _ => self.reference(n, &Locals::new()),
+            },
+            Type::Form(_, args) => args.iter().for_each(|t| self.ty(t)),
+            Type::Tuple(fields) => self.fields(fields),
+            Type::Named(n) | Type::Alias(n) => {
+                self.types.insert(n.clone());
+            }
+            Type::Bound(_) => {}
+        }
+    }
+    // A Clarity fragment reads the bindings and calls the functions it names.
+    fn native(&mut self, form: &Sexp, locals: &Locals) {
+        if form.items.is_empty() {
+            // `<Alias>`: a trait reference.
+            let text = form
+                .text
+                .strip_prefix('<')
+                .and_then(|t| t.strip_suffix('>'))
+                .unwrap_or(&form.text);
+            if let Some(&index) = locals.get(text) {
+                self.bindings[index].used = true;
+            } else if let Some(global) = self.globals.get_mut(text) {
+                global.used = true;
+            }
+        }
+        for item in &form.items {
+            self.native(item, locals);
+        }
+    }
+    fn block(&mut self, b: &'a Block, parent: &Locals) {
+        let mut locals = parent.clone();
+        for (i, s) in b.stmts.iter().enumerate() {
+            // `@allow(…)` before a statement: in force in the statement and its blocks.
+            let mark = self.open(b.allowed(i));
+            match s {
+                Stmt::Let(_, n, annotation, e) => {
+                    if let Some(t) = annotation {
+                        self.ty(t);
+                    }
+                    self.expr(e, &locals);
+                    let first = self.bindings.len();
+                    self.bind(&mut locals, n, Bound::Let);
+                    if let Some(binding) = self.bindings.get_mut(first) {
+                        binding.height = height(e).map(|h| (h, e));
+                    }
+                }
+                Stmt::Store(_, place, _, e) => {
+                    self.expr(place, &locals);
+                    self.expr(e, &locals);
+                }
+                Stmt::Require(_, test, exit) => {
+                    self.expr(test, &locals);
+                    self.expr(exit, &locals);
+                }
+                Stmt::If(cond) => self.conditional(cond, &locals),
+                Stmt::Eval(e) => {
+                    self.expr(e, &locals);
+                    self.unchecked(e);
+                    self.unchecked_insert(e, &locals);
+                }
+            }
+            self.close(mark);
+        }
+        let mark = self.open(b.allowed(b.stmts.len()));
+        self.expr(&b.tail, &locals);
+        self.close(mark);
+    }
+    // `xs.map(pay);` where `pay` gives a response: Clarity refuses a response left in a
+    // block, not a list of them. The failures of the function would go unnoticed.
+    fn unchecked(&mut self, e: &Expr) {
+        let ty = self.typed.of(e);
+        let Ty::List(item, _) = ty.shape().0 else {
+            return;
+        };
+        if !item.is_response() {
+            return;
+        }
+        let message = format!(
+            "this statement returns a list of responses, of type {ty}, that nothing handles: an \
+             err(…) returned for an element would go unnoticed, without aborting the transaction. \
+             Reduce the list with `.fold(f, ok(true))`, where f keeps the first error, then \
+             handle the result with `?`; to ignore it on purpose, `let _ = … ;`"
+        );
+        self.warn(UNCHECKED_RESPONSES, e.at, e.end, message);
+    }
+    // `m.insert(k, v);`: `map-insert` writes nothing when the key is present, and its result,
+    // `false` then, is the only sign of it. Left in a block, the write may be lost unnoticed.
+    fn unchecked_insert(&mut self, e: &Expr, locals: &Locals) {
+        let ExprKind::Call(target, args) = &e.kind else {
+            return;
+        };
+        let ExprKind::Member(map, method) = &target.kind else {
+            return;
+        };
+        let ExprKind::Name(m) = &map.kind else { return };
+        // The rules of `Lower::resolve`: a binding first, then a definition.
+        let published = if m.exact {
+            m.text.clone()
+        } else {
+            let key = m.key();
+            if locals.contains_key(&key) {
+                return;
+            }
+            self.renamed.get(&key).cloned().unwrap_or(key)
+        };
+        if method.exact || method.text != "insert" || !self.maps.contains(&published) {
+            return;
+        }
+        let written = |x: &Expr| {
+            let text = self.source.get(x.at..x.end).unwrap_or("…");
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let (k, v) = match args.as_slice() {
+            [k, v] => (written(k), written(v)),
+            _ => return,
+        };
+        let call = written(e);
+        let message = format!(
+            "`{call}` writes nothing if the key already exists, and its result (false in that case) \
+             is ignored. To write in every case: `{m}[{k}] = {v};`; to require a new \
+             key: `require({call}, ERR)`; to ignore it on purpose: `let _ = {call};`"
+        );
+        self.warn(UNCHECKED_INSERT, e.at, e.end, message);
+    }
+    fn arm(&mut self, arm: &'a BoundArm, locals: &Locals) {
+        let mut inside = locals.clone();
+        self.bind(&mut inside, &arm.name, Bound::Arm);
+        self.block(&arm.body, &inside);
+    }
+    fn conditional(&mut self, cond: &'a Cond, locals: &Locals) {
+        let mut inside = locals.clone();
+        let mut other = locals.clone();
+        match &cond.test {
+            Test::Bool(test) => self.expr(test, locals),
+            Test::Let {
+                binding,
+                subject,
+                other: binder,
+                ..
+            } => {
+                self.expr(subject, locals);
+                self.bind(&mut inside, binding, Bound::Arm);
+                if let Some(binder) = binder {
+                    self.bind(&mut other, binder, Bound::Arm);
+                }
+            }
+        }
+        self.block(&cond.then, &inside);
+        match &cond.otherwise {
+            None => {}
+            Some(Else::Block(b)) => self.block(b, &other),
+            Some(Else::If(next)) => self.conditional(next, &other),
+        }
+    }
+    fn expr(&mut self, e: &'a Expr, locals: &Locals) {
+        use ExprKind::*;
+        match &e.kind {
+            Namespace(_) | Literal(_) | Path(_) | Intrinsic(_) => {}
+            Name(n) => self.reference(n, locals),
+            Native(t, form) => {
+                self.ty(t);
+                self.native(form, locals);
+            }
+            Decode(t, buffer) => {
+                self.ty(t);
+                self.expr(buffer, locals);
+            }
+            Member(x, n) => match &x.kind {
+                Namespace(root) => self.context(e, root, n),
+                Call(target, args) => {
+                    self.expr(x, locals);
+                    if let (Some((_, row)), [at]) = (block_family(target), args.as_slice()) {
+                        self.block_height(e, row, at, locals);
+                    }
+                }
+                _ => self.expr(x, locals),
+            },
+            Index(x, k) => {
+                self.expr(x, locals);
+                self.expr(k, locals);
+            }
+            Call(target, args) => {
+                match &target.kind {
+                    // The method is not a field; the receiver is read.
+                    Member(x, _) if !matches!(x.kind, Namespace(_)) => self.expr(x, locals),
+                    Member(..) => {}
+                    _ => self.expr(target, locals),
+                }
+                for a in args {
+                    self.expr(a, locals);
+                }
+                if let Some(f) = args.first() {
+                    self.fold_order(e, f);
+                }
+            }
+            Unary(_, x) | Try(x) => self.expr(x, locals),
+            Force(x) => {
+                self.expr(x, locals);
+                self.warn(
+                    UNWRAP_PANIC,
+                    e.at,
+                    e.end,
+                    format!(
+                        "`!` aborts the transaction without an error code if the value is none \
+                         or err(…): the caller will not know why. Prefer \
+                         `?? return err(…)`, `?` or `match`; if the failure is impossible, \
+                         say so with `@allow({UNWRAP_PANIC})`"
+                    ),
+                );
+            }
+            List(items) => items.iter().for_each(|x| self.expr(x, locals)),
+            Binary(_, x, y) | Unwrap(x, y) => {
+                self.expr(x, locals);
+                self.expr(y, locals);
+            }
+            Branch(test, then, other) => {
+                self.expr(test, locals);
+                self.block(then, locals);
+                self.block(other, locals);
+            }
+            Match(subject, arms, _) => {
+                self.expr(subject, locals);
+                match arms.as_ref() {
+                    MatchArms::Optional { some, none } => {
+                        self.arm(some, locals);
+                        self.block(none, locals);
+                    }
+                    MatchArms::Response { ok, err } => {
+                        self.arm(ok, locals);
+                        self.arm(err, locals);
+                    }
+                }
+            }
+            Tuple(fields) => fields.iter().for_each(|(_, x)| self.expr(x, locals)),
+            Spread(base, fields) => {
+                self.expr(base, locals);
+                fields.iter().for_each(|(_, x)| self.expr(x, locals));
+            }
+            Assets(scope) => self.assets(scope, locals),
+        }
+    }
+    // `block.info(h).time` where the source states the kind of `h`, directly or through a `let`:
+    // the current block or a later one is never readable (`unreadable-height`), and each
+    // family takes one kind of height (`height-domain`).
+    fn block_height(&mut self, read: &Expr, family: &Family, arg: &'a Expr, locals: &Locals) {
+        let (direct, alias) = match &arg.kind {
+            ExprKind::Name(n) if !n.exact => match locals.get(&n.key()) {
+                Some(&i) => match self.bindings[i].height {
+                    Some((h, init)) => (h, Some(init)),
+                    None => return,
+                },
+                None => return,
+            },
+            _ => match height(arg) {
+                Some(h) => (h, None),
+                None => return,
+            },
+        };
+        let text = |x: &Expr| {
+            let text = self.source.get(x.at..x.end).unwrap_or("…");
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let (name, _, parameter) = *family;
+        let expected = if name == "burn_info" {
+            Domain::Burn
+        } else {
+            Domain::Stacks
+        };
+        let subject = match alias {
+            Some(init) => format!(
+                "`{}`, where `{}` is bound to `{}`,",
+                text(read),
+                text(arg),
+                text(init)
+            ),
+            None => format!("`{}`", text(read)),
+        };
+        if direct.domain == expected {
+            let message = match expected {
+                Domain::Burn if direct.offset > 0 => format!(
+                    "{subject} is always none: Clarity reads only the Bitcoin blocks up to the \
+                     current one, `block.burn_height`"
+                ),
+                Domain::Stacks if direct.offset >= 0 => format!(
+                    "{subject} is always none: Clarity reads only the blocks before the current \
+                     one, whose heights are below `block.height`{}; the last readable block is \
+                     `block.height - 1`",
+                    if name == "info" {
+                        ". The time of the current block is `block.time`"
+                    } else {
+                        ""
+                    }
+                ),
+                _ => return,
+            };
+            self.warn(UNREADABLE_HEIGHT, arg.at, arg.end, message);
+            return;
+        }
+        let shown = match alias {
+            Some(init) => format!("`{}`, bound to `{}`,", text(arg), text(init)),
+            None => format!("`{}`", text(arg)),
+        };
+        let advice = match (expected, direct.domain) {
+            (Domain::Stacks, Domain::Tenure) => {
+                ". The two differ on mainnet, where a tenure holds several blocks"
+            }
+            (Domain::Stacks, _) => ". For a Bitcoin block, read `block.burn_info(burn_height)`",
+            (_, Domain::Stacks) => {
+                ". For the Bitcoin block of a Stacks block, read \
+                 `block.tenure_info(height).burnchain_header_hash`"
+            }
+            _ => "",
+        };
+        let example = match expected {
+            Domain::Burn => "`block.burn_height`",
+            _ => "`block.height - 1`",
+        };
+        self.warn(
+            HEIGHT_DOMAIN,
+            arg.at,
+            arg.end,
+            format!(
+                "{shown} is {}, but `block.{name}({parameter})` takes {}, such as {example}{advice}",
+                direct.domain.what(),
+                expected.what()
+            ),
+        );
+    }
+    // `tx.sender` and `contract.caller` inside `as contract`: both are the contract there.
+    fn context(&mut self, e: &Expr, root: &str, n: &Name) {
+        if self.as_contract == 0 {
+            return;
+        }
+        let written = match (root, n.text.as_str()) {
+            ("tx", "sender") => "tx.sender",
+            ("contract", "caller") => "contract.caller",
+            _ => return,
+        };
+        self.warn(
+            SENDER_IN_AS_CONTRACT,
+            e.at,
+            e.end,
+            format!(
+                "in the body of `as contract`, {written} is the contract itself, not \
+                 the caller. For the caller, bind it before the block (`let caller = \
+                 {written};`); for the contract, write contract.self"
+            ),
+        );
+    }
+    // `nft(token, [1, 2])` on a `Token<uint>`: Clarity accepts identifiers of any type, and
+    // an allowance whose identifiers have another type than the token covers nothing.
+    fn allocation_ids(&mut self, ids: &Expr) {
+        let Some((token, wanted)) = self.typed.token_ids(ids) else {
+            return;
+        };
+        let Ty::List(item, _) = self.typed.of(ids).shape().0 else {
+            return;
+        };
+        if join(wanted, item).is_some() {
+            return;
+        }
+        let literals = matches!(&ids.kind, ExprKind::List(items) if !items.is_empty()
+            && items.iter().all(|x| matches!(&x.kind, ExprKind::Literal(text)
+                if text.bytes().all(|c| c.is_ascii_digit()))));
+        let advice = match (wanted, &ids.kind) {
+            (Ty::Uint, ExprKind::List(items)) if literals => {
+                let suffixed: Vec<String> = items
+                    .iter()
+                    .map(|x| match &x.kind {
+                        ExprKind::Literal(text) => format!("{text}u"),
+                        _ => unreachable!(),
+                    })
+                    .collect();
+                format!(
+                    ". A literal without suffix is an int here, as Clarity accepts \
+                     identifiers of any type: write `[{}]`",
+                    suffixed.join(", ")
+                )
+            }
+            _ => String::new(),
+        };
+        let message = format!(
+            "the identifiers of this allocation are of type {item}, but the token `{token}` \
+             is a Token<{wanted}>: no identifier can match, the allocation \
+             lets no token out{advice}"
+        );
+        self.warn(ALLOCATION_ID_TYPE, ids.at, ids.end, message);
+    }
+    // `xs.fold(f, initial)`: Clarity calls `f(item, accumulator)`, the reverse of a `reduce`.
+    // Reported when the reverse order would compile too, and the names of the parameters, or
+    // the native function, say that it was meant (repro 36).
+    fn fold_order(&mut self, call: &Expr, f: &Expr) {
+        let Some(order) = self.typed.fold_order(f) else {
+            return;
+        };
+        let written = |x: &Expr| {
+            let text = self.source.get(x.at..x.end).unwrap_or("…");
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let message = match order {
+            FoldOrder::Reversible {
+                function,
+                first: (n0, t0),
+                second: (n1, t1),
+            } => {
+                let why = if among(n0, ACCUMULATORS) {
+                    format!("its first parameter is named `{n0}`")
+                } else if among(n1, ITEMS) {
+                    format!("its second parameter is named `{n1}`")
+                } else {
+                    return;
+                };
+                let types = if t0 == t1 {
+                    format!("Both have the type {t0}")
+                } else {
+                    "The reverse order type-checks too".to_owned()
+                };
+                format!(
+                    "`{function}` is called as {function}(element, accumulator), but {why}: \
+                     Clarity passes the element first, the reverse of reduce. {types}: \
+                     the swap compiles. Declare `fn {function}({n1}: {t1}, {n0}: {t0})`, or \
+                     @allow({FOLD_ORDER})"
+                )
+            }
+            FoldOrder::Native(name, item) => {
+                let ExprKind::Call(_, args) = &call.kind else {
+                    return;
+                };
+                let initial = written(&args[1]);
+                let (computed, function, body) = match name.as_str() {
+                    "-" => (format!("xₙ - (… - (x₁ - {initial}))"), "minus", "acc - n"),
+                    "/" => (format!("xₙ / (… / (x₁ / {initial}))"), "divided", "acc / n"),
+                    "mod" => (
+                        format!("xₙ % (… % (x₁ % {initial}))"),
+                        "remainder",
+                        "acc % n",
+                    ),
+                    "pow" => (
+                        format!("pow(xₙ, pow(…, pow(x₁, {initial})))"),
+                        "power",
+                        "clarity::pow(acc, n)",
+                    ),
+                    "bit-shift-left" => (
+                        format!("bit_shift_left(xₙ, bit_shift_left(…, bit_shift_left(x₁, {initial})))"),
+                        "shifted",
+                        "clarity::bit_shift_left(acc, n)",
+                    ),
+                    _ => (
+                        format!(
+                            "bit_shift_right(xₙ, bit_shift_right(…, bit_shift_right(x₁, {initial})))"
+                        ),
+                        "shifted",
+                        "clarity::bit_shift_right(acc, n)",
+                    ),
+                };
+                format!(
+                    "`{}` computes {computed}: Clarity passes the element first, the reverse of \
+                     reduce. For the other order, write a function `fn {function}(n: {item}, \
+                     acc: {item}): {item} {{ return {body}; }}`; otherwise @allow({FOLD_ORDER})",
+                    written(call)
+                )
+            }
+        };
+        self.warn(FOLD_ORDER, f.at, f.end, message);
+    }
+    fn assets(&mut self, scope: &'a AssetScope, locals: &Locals) {
+        if let Some(owner) = &scope.owner {
+            self.expr(owner, locals);
+        }
+        for a in &scope.allowances {
+            if a.name.text == "all_assets_unsafe" {
+                self.warn(
+                    ALL_ASSETS_UNSAFE,
+                    a.name.at,
+                    a.name.end(),
+                    format!(
+                        "`all_assets_unsafe` lets the block move out all the assets of the \
+                         contract, without limit: the protection of `as contract` is gone. \
+                         List the allocations (stx(…), ft(…), nft(…)); if this is intended, \
+                         say so with `@allow({ALL_ASSETS_UNSAFE})`"
+                    ),
+                );
+            }
+            for arg in a.args.iter().flatten() {
+                self.expr(arg, locals);
+            }
+            if let Some(ids) = a.args.as_ref().and_then(|args| args.last()) {
+                self.allocation_ids(ids);
+            }
+        }
+        // Only `as contract` changes the sender; `restrict assets` keeps it.
+        let switched = usize::from(scope.owner.is_none());
+        self.as_contract += switched;
+        self.block(&scope.body, locals);
+        self.as_contract -= switched;
+    }
+}
+
+// `unchecked-sender`: `t.transfer(amount, sender, recipient)` and `t.burn(amount, owner)` on a
+// token of the contract take the tokens of whatever principal they are given: `ft-transfer?`,
+// `nft-transfer?`, `ft-burn?` and `nft-burn?` do not require it to be `tx-sender`, unlike
+// `stx-transfer?` (verified in simnet: another account moves and burns the tokens of a holder).
+// A public function whose sender is one of its parameters, or a binding of it, lets anyone move
+// anyone's tokens, unless a guard compares that parameter with the caller first.
+//
+// A guard is a condition evaluated before the operation, on its path: `require(c, e)`, the
+// test of a statement `if` one of whose branches returns, the test of an `if`, `if let` or
+// `match` around the operation, the operand of `?`, `?? return` or `!` in an earlier
+// statement. It checks the parameter when it names it (or a binding of it) and names the
+// caller: `tx.sender`, `contract.caller`, a binding of one of them, or a call of a function of
+// the contract whose body reads one of them. Its form does not matter (`sender == tx.sender`,
+// `tx.sender == sender || contract.caller == sender`, an allowance read at `{ owner: sender,
+// spender: tx.sender }`): the warning looks for the hole, a sender that no check relates to the
+// caller. A transfer, a burn or a mint is not a check, even if it names both.
+//
+// A private function is summarised: the parameters that reach the sender of a token operation
+// without such a guard in its body. A public function that gives it a parameter of its own,
+// unchecked, is reported at the argument; so is a list parameter given to `map`, `filter` or
+// `fold` with such a function. Not followed: a field of a parameter (`args.sender`), a value
+// computed from it, a `clarity` block, a check written after the operation.
+#[derive(Clone, Copy, PartialEq)]
+enum Held {
+    // A parameter of the function walked, by its index.
+    Param(usize),
+    // `tx.sender` or `contract.caller`, outside `as contract`.
+    Caller,
+    Other,
+}
+type Holds = BTreeMap<String, Held>;
+// A parameter of a private function that reaches the sender of a token operation unchecked.
+struct Sink {
+    param: usize,
+    // The operation as written, its line, what it does to its sender.
+    call: String,
+    line: usize,
+    verb: &'static str,
+    // The private functions the parameter goes through first, after the one summarised: their
+    // name and line.
+    through: Vec<(String, usize)>,
+}
+// What one function gives: in a public function, the operations it reaches unchecked; in a
+// private one, its sinks.
+struct Found<'a> {
+    param: usize,
+    // The sender as written, its position.
+    at: At,
+    end: At,
+    written: String,
+    // Through a private function: its name and line, then the sink.
+    via: Option<(String, usize, Rc<Sink>)>,
+    call: String,
+    line: usize,
+    verb: &'static str,
+    // The `@allow` in force at the operation or the call, in the function: innermost last.
+    allows: Vec<&'a Allow>,
+}
+struct Senders<'a, 'l> {
+    lint: &'l Lint<'a>,
+    module: &'a Module,
+    tokens: BTreeSet<String>,
+    functions: BTreeMap<String, &'a Decl>,
+    mentions: BTreeMap<String, bool>,
+    sinks: BTreeMap<String, Rc<Vec<Rc<Sink>>>>,
+    visiting: BTreeSet<String>,
+    // The `@allow(unchecked-sender)` that silenced a sink of a private function.
+    silencers: Vec<&'a Allow>,
+}
+// The walk of one function.
+struct Walk<'a> {
+    allows: Vec<&'a Allow>,
+    as_contract: usize,
+    found: Vec<Found<'a>>,
+}
+impl<'a> Senders<'a, '_> {
+    fn line(&self, at: At) -> usize {
+        self.module.source[..at.min(self.module.source.len())]
+            .matches('\n')
+            .count()
+            + 1
+    }
+    fn written(&self, x: &Expr) -> String {
+        let text = self.module.source.get(x.at..x.end).unwrap_or("…");
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+    fn published(&self, n: &Name) -> String {
+        if n.exact {
+            return n.text.clone();
+        }
+        let key = n.key();
+        self.lint.renamed.get(&key).cloned().unwrap_or(key)
+    }
+    // The function of the contract that a call names, if no binding takes the name.
+    fn function(&self, target: &Expr, scope: &Holds) -> Option<&'a Decl> {
+        let ExprKind::Name(n) = &target.kind else {
+            return None;
+        };
+        if !n.exact && scope.contains_key(&n.key()) {
+            return None;
+        }
+        self.functions.get(&self.published(n)).copied()
+    }
+    // Whether the body of a function of the contract reads the caller, itself or through the
+    // functions it calls.
+    fn mentions(&mut self, name: &str) -> bool {
+        if let Some(&known) = self.mentions.get(name) {
+            return known;
+        }
+        let Some(d) = self.functions.get(name).copied() else {
+            return false;
+        };
+        if !self.visiting.insert(format!("mentions {name}")) {
+            return false;
+        }
+        let DeclKind::Fn(_, _, _, _, body) = &d.kind else {
+            return false;
+        };
+        let mut calls = vec![];
+        let mut caller = false;
+        visit_block(body, &mut |e| match &e.kind {
+            ExprKind::Member(base, n) => {
+                if let ExprKind::Namespace(root) = &base.kind {
+                    caller |= is_caller(root, n);
+                }
+            }
+            ExprKind::Call(target, _) => {
+                if let ExprKind::Name(n) = &target.kind {
+                    calls.push(n.clone());
+                }
+            }
+            _ => {}
+        });
+        let known = caller
+            || calls.iter().any(|n| {
+                let callee = self.published(n);
+                self.functions.contains_key(&callee) && self.mentions(&callee)
+            });
+        self.visiting.remove(&format!("mentions {name}"));
+        self.mentions.insert(name.to_owned(), known);
+        known
+    }
+    // The parameters that a condition relates to the caller: those it names, if it names the
+    // caller too.
+    fn relates(&mut self, e: &Expr, scope: &Holds, walk: &Walk) -> BTreeSet<usize> {
+        let mut params = BTreeSet::new();
+        let mut caller = false;
+        let mut calls = vec![];
+        visit(e, &mut |x| match &x.kind {
+            ExprKind::Name(n) if !n.exact => match scope.get(&n.key()) {
+                Some(Held::Param(i)) => {
+                    params.insert(*i);
+                }
+                Some(Held::Caller) => caller = true,
+                _ => {}
+            },
+            ExprKind::Member(base, n) => {
+                if let ExprKind::Namespace(root) = &base.kind {
+                    caller |= walk.as_contract == 0 && is_caller(root, n);
+                }
+            }
+            ExprKind::Call(target, _) => calls.push(&**target),
+            _ => {}
+        });
+        if !caller {
+            for target in calls {
+                if let Some(d) = self.function(target, scope) {
+                    let DeclKind::Fn(_, n, ..) = &d.kind else {
+                        continue;
+                    };
+                    if self.mentions(&n.clarity()) {
+                        caller = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if caller {
+            params
+        } else {
+            BTreeSet::new()
+        }
+    }
+    // The guards that the exits of an expression make: the operands of `?`, `?? return` and `!`,
+    // which leave the function when they fail. An asset operation is not a check.
+    fn exits(&mut self, e: &Expr, scope: &Holds, walk: &Walk) -> BTreeSet<usize> {
+        let mut operands = vec![];
+        visit(e, &mut |x| match &x.kind {
+            ExprKind::Try(y) | ExprKind::Force(y) | ExprKind::Unwrap(y, _) => operands.push(&**y),
+            _ => {}
+        });
+        let mut out = BTreeSet::new();
+        for y in operands {
+            let operation = matches!(&y.kind, ExprKind::Call(target, _)
+                if matches!(&target.kind, ExprKind::Member(_, m)
+                    if !m.exact && matches!(m.text.as_str(), "transfer" | "transfer_memo" | "burn" | "mint")))
+                || matches!(y.kind, ExprKind::Assets(_));
+            if !operation {
+                out.extend(self.relates(y, scope, walk));
+            }
+        }
+        out
+    }
+    // The sinks of a private function, computed once.
+    fn summary(&mut self, name: &str) -> Rc<Vec<Rc<Sink>>> {
+        if let Some(known) = self.sinks.get(name) {
+            return known.clone();
+        }
+        let Some(d) = self.functions.get(name).copied() else {
+            return Rc::default();
+        };
+        let DeclKind::Fn(visibility, ..) = &d.kind else {
+            return Rc::default();
+        };
+        if visibility != "private" || !self.visiting.insert(name.to_owned()) {
+            return Rc::default();
+        }
+        let walk = self.walk(d);
+        self.visiting.remove(name);
+        let mut sinks = vec![];
+        for f in walk.found {
+            // Silenced in the function, the callers are trusted: no sink.
+            let silencer = self
+                .module
+                .allow
+                .iter()
+                .chain(f.allows.iter().copied())
+                .rev()
+                .find(|a| a.name == UNCHECKED_SENDER);
+            if let Some(allow) = silencer {
+                self.silencers.push(allow);
+                continue;
+            }
+            let mut through = vec![];
+            let (call, line, verb) = match &f.via {
+                Some((callee, at_line, sink)) => {
+                    through.push((callee.clone(), *at_line));
+                    through.extend(sink.through.iter().cloned());
+                    (sink.call.clone(), sink.line, sink.verb)
+                }
+                None => (f.call.clone(), f.line, f.verb),
+            };
+            sinks.push(Rc::new(Sink {
+                param: f.param,
+                call,
+                line,
+                verb,
+                through,
+            }));
+        }
+        let sinks = Rc::new(sinks);
+        self.sinks.insert(name.to_owned(), sinks.clone());
+        sinks
+    }
+    // Walks a public or private function, its parameters held as themselves.
+    fn walk(&mut self, d: &'a Decl) -> Walk<'a> {
+        let DeclKind::Fn(_, _, params, _, body) = &d.kind else {
+            unreachable!()
+        };
+        let mut scope = Holds::new();
+        for (i, (n, _)) in params.iter().enumerate() {
+            if !n.placeholder() {
+                scope.insert(n.key(), Held::Param(i));
+            }
+        }
+        let mut walk = Walk {
+            allows: d.allow.iter().collect(),
+            as_contract: 0,
+            found: vec![],
+        };
+        self.block(body, &scope, &BTreeSet::new(), &mut walk);
+        walk
+    }
+    fn held(&self, e: &Expr, scope: &Holds, walk: &Walk) -> Held {
+        match &e.kind {
+            ExprKind::Name(n) if !n.exact => scope.get(&n.key()).copied().unwrap_or(Held::Other),
+            ExprKind::Member(base, n) => match &base.kind {
+                ExprKind::Namespace(root) if walk.as_contract == 0 && is_caller(root, n) => {
+                    Held::Caller
+                }
+                _ => Held::Other,
+            },
+            _ => Held::Other,
+        }
+    }
+    fn bind(scope: &mut Holds, n: &Name, held: Held) {
+        if !n.placeholder() {
+            scope.insert(n.key(), held);
+        }
+    }
+    fn block(
+        &mut self,
+        b: &'a Block,
+        outer: &Holds,
+        checked: &BTreeSet<usize>,
+        walk: &mut Walk<'a>,
+    ) {
+        let mut scope = outer.clone();
+        let mut checked = checked.clone();
+        for (i, statement) in b.stmts.iter().enumerate() {
+            let mark = walk.allows.len();
+            walk.allows.extend(b.allowed(i));
+            match statement {
+                Stmt::Let(_, n, _, e) => {
+                    self.expr(e, &scope, &checked, walk);
+                    checked.extend(self.exits(e, &scope, walk));
+                    let held = self.held(e, &scope, walk);
+                    Self::bind(&mut scope, n, held);
+                }
+                Stmt::Store(_, place, _, e) => {
+                    self.expr(place, &scope, &checked, walk);
+                    self.expr(e, &scope, &checked, walk);
+                    checked.extend(self.exits(e, &scope, walk));
+                }
+                Stmt::Require(_, test, exit) => {
+                    self.expr(test, &scope, &checked, walk);
+                    self.expr(exit, &scope, &checked, walk);
+                    checked.extend(self.relates(test, &scope, walk));
+                    checked.extend(self.exits(test, &scope, walk));
+                }
+                Stmt::If(cond) => {
+                    let guards = self.conditional(cond, &scope, &checked, walk);
+                    checked.extend(guards);
+                }
+                Stmt::Eval(e) => {
+                    self.expr(e, &scope, &checked, walk);
+                    checked.extend(self.exits(e, &scope, walk));
+                }
+            }
+            walk.allows.truncate(mark);
+        }
+        let mark = walk.allows.len();
+        walk.allows.extend(b.allowed(b.stmts.len()));
+        self.expr(&b.tail, &scope, &checked, walk);
+        walk.allows.truncate(mark);
+    }
+    // An `if` chain used as a statement. The parameters its tests check hold in its blocks, and
+    // after it when one of its blocks returns (a guard).
+    fn conditional(
+        &mut self,
+        cond: &'a Cond,
+        scope: &Holds,
+        checked: &BTreeSet<usize>,
+        walk: &mut Walk<'a>,
+    ) -> BTreeSet<usize> {
+        let mut inside = scope.clone();
+        let mut other = scope.clone();
+        let tested = match &cond.test {
+            Test::Bool(test) => {
+                self.expr(test, scope, checked, walk);
+                test
+            }
+            Test::Let {
+                binding,
+                subject,
+                other: binder,
+                ..
+            } => {
+                self.expr(subject, scope, checked, walk);
+                let held = match self.held(subject, scope, walk) {
+                    Held::Param(i) => Held::Param(i),
+                    _ => Held::Other,
+                };
+                Self::bind(&mut inside, binding, held);
+                if let Some(binder) = binder {
+                    Self::bind(&mut other, binder, held);
+                }
+                subject
+            }
+        };
+        let mut guards = self.relates(tested, scope, walk);
+        guards.extend(self.exits(tested, scope, walk));
+        let within: BTreeSet<usize> = checked.union(&guards).copied().collect();
+        self.block(&cond.then, &inside, &within, walk);
+        let mut returns = cond.then.end == End::Return;
+        match &cond.otherwise {
+            None => {}
+            Some(Else::Block(b)) => {
+                returns |= b.end == End::Return;
+                self.block(b, &other, &within, walk);
+            }
+            Some(Else::If(next)) => {
+                let later = self.conditional(next, &other, &within, walk);
+                if !later.is_empty() {
+                    returns = true;
+                    guards.extend(later);
+                }
+            }
+        }
+        if returns {
+            guards
+        } else {
+            BTreeSet::new()
+        }
+    }
+    fn arm(
+        &mut self,
+        arm: &'a BoundArm,
+        scope: &Holds,
+        held: Held,
+        checked: &BTreeSet<usize>,
+        walk: &mut Walk<'a>,
+    ) {
+        let mut inside = scope.clone();
+        Self::bind(&mut inside, &arm.name, held);
+        self.block(&arm.body, &inside, checked, walk);
+    }
+    fn expr(&mut self, e: &'a Expr, scope: &Holds, checked: &BTreeSet<usize>, walk: &mut Walk<'a>) {
+        use ExprKind::*;
+        match &e.kind {
+            Namespace(_) | Literal(_) | Path(_) | Intrinsic(_) | Name(_) | Native(..) => {}
+            Decode(_, x) | Unary(_, x) | Try(x) | Force(x) | Member(x, _) => {
+                self.expr(x, scope, checked, walk)
+            }
+            Index(x, y) | Binary(_, x, y) | Unwrap(x, y) => {
+                self.expr(x, scope, checked, walk);
+                self.expr(y, scope, checked, walk);
+            }
+            List(items) => items
+                .iter()
+                .for_each(|x| self.expr(x, scope, checked, walk)),
+            Tuple(fields) => fields
+                .iter()
+                .for_each(|(_, x)| self.expr(x, scope, checked, walk)),
+            Spread(base, fields) => {
+                self.expr(base, scope, checked, walk);
+                fields
+                    .iter()
+                    .for_each(|(_, x)| self.expr(x, scope, checked, walk));
+            }
+            Branch(test, then, other) => {
+                self.expr(test, scope, checked, walk);
+                let mut within = checked.clone();
+                within.extend(self.relates(test, scope, walk));
+                self.block(then, scope, &within, walk);
+                self.block(other, scope, &within, walk);
+            }
+            Match(subject, arms, _) => {
+                self.expr(subject, scope, checked, walk);
+                let mut within = checked.clone();
+                within.extend(self.relates(subject, scope, walk));
+                let held = match self.held(subject, scope, walk) {
+                    Held::Param(i) => Held::Param(i),
+                    _ => Held::Other,
+                };
+                match arms.as_ref() {
+                    MatchArms::Optional { some, none } => {
+                        self.arm(some, scope, held, &within, walk);
+                        self.block(none, scope, &within, walk);
+                    }
+                    MatchArms::Response { ok, err } => {
+                        self.arm(ok, scope, held, &within, walk);
+                        self.arm(err, scope, held, &within, walk);
+                    }
+                }
+            }
+            Assets(asset) => {
+                if let Some(owner) = &asset.owner {
+                    self.expr(owner, scope, checked, walk);
+                }
+                for a in &asset.allowances {
+                    for x in a.args.iter().flatten() {
+                        self.expr(x, scope, checked, walk);
+                    }
+                }
+                let switched = usize::from(asset.owner.is_none());
+                walk.as_contract += switched;
+                self.block(&asset.body, scope, checked, walk);
+                walk.as_contract -= switched;
+            }
+            Call(target, args) => {
+                match &target.kind {
+                    Member(x, _) if !matches!(x.kind, Namespace(_)) => {
+                        self.expr(x, scope, checked, walk)
+                    }
+                    _ => {}
+                }
+                for a in args {
+                    self.expr(a, scope, checked, walk);
+                }
+                self.call(e, target, args, scope, checked, walk);
+            }
+        }
+    }
+    // A token operation, a call of a private function, or one given to `map`, `filter` or
+    // `fold`: what reaches a sender unchecked.
+    fn call(
+        &mut self,
+        e: &'a Expr,
+        target: &'a Expr,
+        args: &'a [Expr],
+        scope: &Holds,
+        checked: &BTreeSet<usize>,
+        walk: &mut Walk<'a>,
+    ) {
+        let unchecked = |x: &Expr| match &x.kind {
+            ExprKind::Name(n) if !n.exact => match scope.get(&n.key()) {
+                Some(Held::Param(i)) if !checked.contains(i) => Some(*i),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let ExprKind::Member(token, method) = &target.kind {
+            if let ExprKind::Name(t) = &token.kind {
+                let local = !t.exact && scope.contains_key(&t.key());
+                let operation = match method.text.as_str() {
+                    "transfer" => Some("moves tokens out of it"),
+                    "burn" => Some("burns tokens it holds"),
+                    _ => None,
+                };
+                if let (false, false, Some(verb)) = (local, method.exact, operation) {
+                    if self.tokens.contains(&self.published(t)) {
+                        if let Some(sender) = args.get(1) {
+                            if let Some(param) = unchecked(sender) {
+                                walk.found.push(Found {
+                                    param,
+                                    at: sender.at,
+                                    end: sender.end,
+                                    written: self.written(sender),
+                                    via: None,
+                                    call: self.written(e),
+                                    line: self.line(e.at),
+                                    verb,
+                                    allows: walk.allows.clone(),
+                                });
+                            }
+                        }
+                        return;
+                    }
+                }
+            }
+            // `xs.map(f)`, `xs.filter(f)`, `xs.fold(f, initial)`: the items of `xs` are given to
+            // the first parameters of `f`, the initial value of a fold to its second one.
+            if !method.exact && matches!(method.text.as_str(), "map" | "filter" | "fold") {
+                let (ExprKind::Member(receiver, _), Some(f)) = (&target.kind, args.first()) else {
+                    return;
+                };
+                let given: Vec<&Expr> = std::iter::once(&**receiver)
+                    .chain(args[1..].iter())
+                    .collect();
+                self.through(f, &given, scope, &unchecked, walk);
+            }
+            return;
+        }
+        let given: Vec<&Expr> = args.iter().collect();
+        self.through(target, &given, scope, &unchecked, walk);
+    }
+    // A private function `f` called with `given`: each unchecked parameter given where `f` has
+    // a sink.
+    fn through(
+        &mut self,
+        f: &Expr,
+        given: &[&Expr],
+        scope: &Holds,
+        unchecked: &dyn Fn(&Expr) -> Option<usize>,
+        walk: &mut Walk<'a>,
+    ) {
+        let Some(d) = self.function(f, scope) else {
+            return;
+        };
+        let DeclKind::Fn(_, name, ..) = &d.kind else {
+            return;
+        };
+        let sinks = self.summary(&name.clarity());
+        for sink in sinks.iter() {
+            let Some(x) = given.get(sink.param) else {
+                continue;
+            };
+            if let Some(param) = unchecked(x) {
+                walk.found.push(Found {
+                    param,
+                    at: x.at,
+                    end: x.end,
+                    written: self.written(x),
+                    via: Some((name.to_string(), self.line(d.at), sink.clone())),
+                    call: sink.call.clone(),
+                    line: sink.line,
+                    verb: sink.verb,
+                    allows: walk.allows.clone(),
+                });
+            }
+        }
+    }
+}
+fn is_caller(root: &str, n: &Name) -> bool {
+    !n.exact
+        && matches!(
+            (root, n.text.as_str()),
+            ("tx", "sender") | ("contract", "caller")
+        )
+}
+// Every expression of `e`, `e` included, the blocks it holds too.
+fn visit<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
+    use ExprKind::*;
+    f(e);
+    match &e.kind {
+        Namespace(_) | Literal(_) | Path(_) | Intrinsic(_) | Name(_) | Native(..) => {}
+        Decode(_, x) | Unary(_, x) | Try(x) | Force(x) | Member(x, _) => visit(x, f),
+        Index(x, y) | Binary(_, x, y) | Unwrap(x, y) => {
+            visit(x, f);
+            visit(y, f);
+        }
+        Call(target, args) => {
+            visit(target, f);
+            args.iter().for_each(|x| visit(x, f));
+        }
+        List(items) => items.iter().for_each(|x| visit(x, f)),
+        Tuple(fields) => fields.iter().for_each(|(_, x)| visit(x, f)),
+        Spread(base, fields) => {
+            visit(base, f);
+            fields.iter().for_each(|(_, x)| visit(x, f));
+        }
+        Branch(test, then, other) => {
+            visit(test, f);
+            visit_block(then, f);
+            visit_block(other, f);
+        }
+        Match(subject, arms, _) => {
+            visit(subject, f);
+            match arms.as_ref() {
+                MatchArms::Optional { some, none } => {
+                    visit_block(&some.body, f);
+                    visit_block(none, f);
+                }
+                MatchArms::Response { ok, err } => {
+                    visit_block(&ok.body, f);
+                    visit_block(&err.body, f);
+                }
+            }
+        }
+        Assets(asset) => {
+            if let Some(owner) = &asset.owner {
+                visit(owner, f);
+            }
+            for a in &asset.allowances {
+                a.args.iter().flatten().for_each(|x| visit(x, f));
+            }
+            visit_block(&asset.body, f);
+        }
+    }
+}
+fn visit_block<'e>(b: &'e Block, f: &mut dyn FnMut(&'e Expr)) {
+    fn conditional<'e>(cond: &'e Cond, f: &mut dyn FnMut(&'e Expr)) {
+        match &cond.test {
+            Test::Bool(test) => visit(test, f),
+            Test::Let { subject, .. } => visit(subject, f),
+        }
+        visit_block(&cond.then, f);
+        match &cond.otherwise {
+            None => {}
+            Some(Else::Block(b)) => visit_block(b, f),
+            Some(Else::If(next)) => conditional(next, f),
+        }
+    }
+    for statement in &b.stmts {
+        match statement {
+            Stmt::Let(_, _, _, e) | Stmt::Eval(e) => visit(e, f),
+            Stmt::Store(_, place, _, e) | Stmt::Require(_, place, e) => {
+                visit(place, f);
+                visit(e, f);
+            }
+            Stmt::If(cond) => conditional(cond, f),
+        }
+    }
+    visit(&b.tail, f);
+}
+
+impl<'a> Lint<'a> {
+    fn unchecked_senders(&mut self, module: &'a Module) {
+        let mut tokens = BTreeSet::new();
+        let mut functions = BTreeMap::new();
+        for d in &module.decls {
+            match &d.kind {
+                DeclKind::Ft(n, _) | DeclKind::Nft(n, _) => {
+                    tokens.insert(n.clarity());
+                }
+                DeclKind::Native(forms) => {
+                    for f in forms {
+                        if matches!(
+                            f.head(),
+                            "define-fungible-token" | "define-non-fungible-token"
+                        ) {
+                            if let Some(n) = f.items.get(1) {
+                                tokens.insert(n.text.clone());
+                            }
+                        }
+                    }
+                }
+                DeclKind::Fn(_, n, ..) if d.origin == Origin::Source => {
+                    functions.insert(n.clarity(), d);
+                }
+                _ => {}
+            }
+        }
+        if tokens.is_empty() {
+            return;
+        }
+        let mut senders = Senders {
+            lint: self,
+            module,
+            tokens,
+            functions,
+            mentions: BTreeMap::new(),
+            sinks: BTreeMap::new(),
+            visiting: BTreeSet::new(),
+            silencers: vec![],
+        };
+        let mut found = vec![];
+        let decls: Vec<&'a Decl> = senders.functions.values().copied().collect();
+        for d in decls {
+            let DeclKind::Fn(visibility, name, params, ..) = &d.kind else {
+                continue;
+            };
+            match visibility.as_str() {
+                // Summarised once, even if nothing calls it: its `@allow` is then used.
+                "private" => {
+                    senders.summary(&name.clarity());
+                }
+                "public" => {
+                    let walk = senders.walk(d);
+                    for f in walk.found {
+                        found.push((name.to_string(), params[f.param].0.text.clone(), f));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let silencers = std::mem::take(&mut senders.silencers);
+        for allow in silencers {
+            if let Some(s) = self
+                .silences
+                .iter_mut()
+                .find(|s| std::ptr::eq(s.allow, allow))
+            {
+                s.used = true;
+            }
+        }
+        for (function, param, f) in found {
+            let subject = if f.written == param {
+                format!("`{param}` is a parameter of `{function}`")
+            } else {
+                format!(
+                    "`{}` holds the parameter `{param}` of `{function}`",
+                    f.written
+                )
+            };
+            let what = match &f.via {
+                None => format!(
+                    "`{}` {} without checking that it is the caller",
+                    f.call, f.verb
+                ),
+                Some((callee, line, sink)) => {
+                    let mut chain = format!("given to `{callee}` (line {line})");
+                    for (next, next_line) in &sink.through {
+                        chain.push_str(&format!(", then to `{next}` (line {next_line})"));
+                    }
+                    format!(
+                        "{chain}, which {} with `{}` (line {}) without checking that it is the \
+                         caller",
+                        f.verb, f.call, f.line
+                    )
+                }
+            };
+            let message = format!(
+                "{subject}; {what}. Unlike `stx.transfer`, a token transfer or burn does not \
+                 require its sender to be `tx.sender`: anyone can call `{function}` with the \
+                 principal of another holder. Check it first, `require(tx.sender == {}, \
+                 ERR_NOT_OWNER);`; if another check authorises the call, say so with \
+                 `@allow({UNCHECKED_SENDER})`",
+                f.written
+            );
+            let mut allowed = self.allowed.clone();
+            for allow in &f.allows {
+                if let Some(i) = self
+                    .silences
+                    .iter()
+                    .position(|s| std::ptr::eq(s.allow, *allow))
+                {
+                    allowed.push(i);
+                }
+            }
+            self.warn_under(&allowed, UNCHECKED_SENDER, f.at, f.end, message);
+        }
+    }
+}
+
+// A lint that Clarinet reports on the Clarity produced (validate.rs): its name, its message
+// and its place in the generated contract, lines and columns from 1.
+pub struct Relayed {
+    pub lint: String,
+    pub message: String,
+    pub line: usize,
+    pub column: usize,
+    pub end_line: usize,
+    pub end_column: usize,
+}
+// The lints of Clarinet on the contract `contract`, as warnings of its Lucid source. A lint on a
+// declaration that its message names (`constant `X` never used`) is reported at the name of that
+// declaration; any other one at the declaration that produced the flagged Clarity, with its
+// place in the generated contract: line, column and text. `@allow(clarinet:<lint>)` before
+// `contract` or before a function silences it, and an `@allow(clarinet:…)` that silences
+// nothing is `unused-allow`, as for the warnings of Lucid. Not relayed: `unused_const` for an
+// imported constant, which `unused-import` reports, and the claim of `noop` that `(- x)` has no
+// effect (it is the opposite of `x`, which `-x` writes).
+pub fn relay(
+    module: &Module,
+    program: &crate::clarity::Document,
+    contract: &str,
+    lints: &[Relayed],
+) -> Vec<Diagnostic> {
+    let source: &str = &module.source;
+    let mut used: BTreeSet<*const Allow> = BTreeSet::new();
+    let mut out = vec![];
+    for lint in lints {
+        if lint.lint == "noop" && lint.message.starts_with("`-` with fewer than 2 operands") {
+            continue;
+        }
+        let full = format!("clarinet:{}", lint.lint);
+        let name: &'static str = match RELAYED.iter().find(|r| **r == full) {
+            Some(name) => name,
+            None => Box::leak(full.into_boxed_str()),
+        };
+        let offset = program.offset(lint.line, lint.column);
+        let stop = if lint.end_line == lint.line {
+            program.offset(lint.end_line, lint.end_column + 1)
+        } else {
+            program.text[offset..]
+                .find('\n')
+                .map_or(program.text.len(), |i| offset + i)
+        };
+        let excerpt: String = program
+            .text
+            .get(offset..stop.max(offset))
+            .unwrap_or("")
+            .chars()
+            .take(80)
+            .collect();
+        // The declaration the message names, by its Clarity name.
+        let named = lint.message.split('`').nth(1).filter(|_| {
+            matches!(
+                lint.lint.as_str(),
+                "unused_const"
+                    | "unused_data_var"
+                    | "unused_map"
+                    | "unused_token"
+                    | "unused_trait"
+                    | "error_const"
+            )
+        });
+        let declared = named.and_then(|named| {
+            module.decls.iter().find_map(|d| {
+                let n = match &d.kind {
+                    DeclKind::Const(n, ..)
+                    | DeclKind::State(n, ..)
+                    | DeclKind::Map(n, ..)
+                    | DeclKind::Ft(n, _)
+                    | DeclKind::Nft(n, _)
+                    | DeclKind::Fn(_, n, ..)
+                    | DeclKind::Interface(n, _) => (n.clarity() == named).then(|| (n.at, n.end())),
+                    DeclKind::Use(n, _) => (n.text == named).then(|| (n.at, n.end())),
+                    DeclKind::Native(forms) => forms.iter().find_map(|f| {
+                        let n = f.items.get(1)?;
+                        (f.head().starts_with("define-") || f.head() == "use-trait")
+                            .then_some(())?;
+                        (n.text == named).then(|| (n.at, n.at + n.text.len()))
+                    }),
+                    _ => None,
+                }?;
+                Some((d, n))
+            })
+        });
+        if let Some((d, _)) = declared {
+            // `unused-import` reports an imported constant that the contract never uses.
+            if lint.lint == "unused_const" && matches!(d.origin, Origin::Imported { .. }) {
+                continue;
+            }
+        }
+        let place = match excerpt.trim() {
+            "" => format!("generated contract `{contract}`, line {}", lint.line),
+            text => format!(
+                "generated contract `{contract}`, line {}, column {}: `{text}`",
+                lint.line, lint.column
+            ),
+        };
+        let (decl, at, end, message) = match declared {
+            Some((d, (at, end))) => (Some(d), at, end, lint.message.clone()),
+            _ => {
+                // The top-level form that holds the flagged Clarity, and the declaration it comes
+                // from: a function at its name, a `clarity` block where its text stands.
+                let start = program.text[..offset.min(program.text.len())]
+                    .rfind("\n\n(")
+                    .map_or(0, |i| i + 2);
+                let origin = program.source_at(start);
+                let d = module
+                    .decls
+                    .iter()
+                    .filter(|d| d.at <= origin)
+                    .max_by_key(|d| d.at);
+                let (at, end) = match d.map(|d| &d.kind) {
+                    Some(DeclKind::Native(_)) => {
+                        let at = program.source_at(offset);
+                        let rest = source.get(at..).unwrap_or("");
+                        let word = rest
+                            .find(|c: char| c.is_whitespace() || c == ')')
+                            .unwrap_or(rest.len());
+                        (at, at + word.max(1))
+                    }
+                    Some(DeclKind::Fn(_, n, ..))
+                    | Some(DeclKind::Const(n, ..))
+                    | Some(DeclKind::State(n, ..))
+                    | Some(DeclKind::Map(n, ..))
+                    | Some(DeclKind::Ft(n, _))
+                    | Some(DeclKind::Nft(n, _))
+                    | Some(DeclKind::Interface(n, _)) => (n.at, n.end()),
+                    _ => (origin, origin + 1),
+                };
+                (d, at, end, format!("{} ({place})", lint.message))
+            }
+        };
+        // The closest `@allow` that names the lint: the function's, then the contract's.
+        let function = decl
+            .filter(|d| matches!(d.kind, DeclKind::Fn(..)))
+            .map_or(&[][..], |d| d.allow.as_slice());
+        let silencer = function
+            .iter()
+            .chain(module.allow.iter())
+            .find(|a| a.name == name);
+        if let Some(allow) = silencer {
+            used.insert(allow as *const Allow);
+            continue;
+        }
+        out.push(Diagnostic {
+            at,
+            end: end.max(at + 1),
+            message,
+            severity: Severity::Warning(name),
+        });
+    }
+    // An `@allow(clarinet:…)` that silences nothing, unless `@allow(unused-allow)` keeps it.
+    let mut idle = vec![];
+    let scopes = std::iter::once((&module.allow, &module.allow)).chain(
+        module
+            .decls
+            .iter()
+            .filter(|d| matches!(d.kind, DeclKind::Fn(..)))
+            .map(|d| (&d.allow, &module.allow)),
+    );
+    for (allows, contract) in scopes {
+        for a in allows {
+            let Some((at, end)) = a.at else { continue };
+            if !a.name.starts_with("clarinet:") || used.contains(&(a as *const Allow)) {
+                continue;
+            }
+            let kept = allows
+                .iter()
+                .chain(contract.iter())
+                .any(|o| o.name == UNUSED_ALLOW);
+            if !kept {
+                idle.push(Diagnostic {
+                    at,
+                    end,
+                    message: format!(
+                        "`@allow({})` silences no warning where it is written: remove it. An \
+                         @allow without purpose would later silence, unreviewed, a new warning",
+                        a.name
+                    ),
+                    severity: Severity::Warning(UNUSED_ALLOW),
+                });
+            }
+        }
+    }
+    out.extend(idle);
+    out.sort_by_key(|d| (d.at, d.end));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::Parser;
+    use crate::typer;
+
+    // The warnings of a contract body: name and underlined text, in the order of the source.
+    fn warnings_of(src: &str) -> Vec<(&'static str, String)> {
+        let module = Parser::parse(src).unwrap_or_else(|e| panic!("{src}: {e}"));
+        let typed = typer::check(&module, None);
+        assert!(
+            typed.errors.is_empty(),
+            "{src}: {}",
+            typed.errors[0].message
+        );
+        crate::lower::lower(src, 7, &module, None, &typed).unwrap_or_else(|e| panic!("{src}: {e}"));
+        lint(&module, &typed, &[])
+            .into_iter()
+            .map(|d| match d.severity {
+                Severity::Warning(name) => (name, src[d.at..d.end].to_owned()),
+                Severity::Error => panic!("{src}: {}", d.message),
+            })
+            .collect()
+    }
+    fn warnings(body: &str) -> Vec<(&'static str, String)> {
+        warnings_of(&format!("contract Example {{ {body} }}"))
+    }
+    fn silent(bodies: &[&str]) {
+        for body in bodies {
+            assert_eq!(warnings(body), [], "{body}");
+        }
+    }
+    fn warned(name: &'static str, cases: &[(&str, &[&str])]) {
+        for (body, places) in cases {
+            let expected: Vec<(&str, String)> =
+                places.iter().map(|p| (name, (*p).to_owned())).collect();
+            assert_eq!(warnings(body), expected, "{body}");
+        }
+    }
+
+    #[test]
+    fn forcing_a_value_is_reported() {
+        warned(
+            UNWRAP_PANIC,
+            &[
+                ("readonly fn f(o: uint?): uint { return o!; }", &["o!"]),
+                ("map m: Map<uint, uint>; readonly fn f(): uint { return m[1]! + m[2]!; }", &["m[1]!", "m[2]!"]),
+                ("fungible coin: Token; public fn f(): Result<bool, uint> { return ok(coin.mint(1, tx.sender)!); }", &["coin.mint(1, tx.sender)!"]),
+            ],
+        );
+        silent(&[
+            "readonly fn f(o: uint?): uint { return o ?? 0; }",
+            "readonly fn f(o: uint?): uint? { return some(o? + 1); }",
+            "readonly fn f(o: uint?): Result<uint, uint> { return ok(o ?? return err(1)); }",
+            "readonly fn f(o: uint?): bool { return !o.is_some(); }",
+            "@allow(unwrap-panic) readonly fn f(o: uint?): uint { return o!; }",
+        ]);
+    }
+    #[test]
+    fn the_sender_read_inside_as_contract_is_reported() {
+        warned(
+            SENDER_IN_AS_CONTRACT,
+            &[
+                ("public fn f(a: uint): Result<bool, uint> { return as contract with stx(a) { stx.transfer(a, contract.self, tx.sender)? }; }", &["tx.sender"]),
+                ("public fn f(): Result<bool, uint> { return as contract { contract.caller == tx.sender }; }", &["contract.caller", "tx.sender"]),
+                ("public fn f(): Result<bool, uint> { return as contract { if true { let who = tx.sender; who == contract.self } else { false } }; }", &["tx.sender"]),
+                ("public fn f(a: uint): Result<bool, uint> { return as contract with stx(a) { (restrict assets of contract.self with stx(a) { tx.sender == contract.self })? }; }", &["tx.sender"]),
+            ],
+        );
+        silent(&[
+            "public fn f(a: uint): Result<bool, uint> { let caller = tx.sender; return as contract with stx(a) { stx.transfer(a, contract.self, caller)? }; }",
+            "public fn f(a: uint): Result<bool, uint> { return restrict assets of tx.sender with stx(a) { stx.transfer(a, tx.sender, contract.caller)? }; }",
+            // The allowances are read before the sender changes.
+            "public fn f(): Result<bool, uint> { return as contract with stx(stx.balance_of(tx.sender)) { true }; }",
+            "public fn f(): Result<bool, uint> { return as contract { contract.self == contract.self && tx.sponsor.is_none() }; }",
+            "@allow(sender-in-as-contract) public fn f(): Result<bool, uint> { return as contract { tx.sender == contract.self }; }",
+        ]);
+    }
+    #[test]
+    fn the_unbounded_allowance_is_reported() {
+        let script = "interface script { fn run(): Result<bool, uint>; }";
+        assert_eq!(
+            warnings(&format!("{script} public fn f(s: Trait<script>): Result<bool, uint> {{ return as contract with all_assets_unsafe {{ s.run()? }}; }}")),
+            [(ALL_ASSETS_UNSAFE, "all_assets_unsafe".to_owned())]
+        );
+        silent(&[
+            &format!("{script} public fn f(s: Trait<script>): Result<bool, uint> {{ return as contract with stx(1), pox {{ s.run()? }}; }}"),
+            &format!("{script} public fn f(s: Trait<script>): Result<bool, uint> {{ return as contract {{ s.run()? }}; }}"),
+            &format!("{script} @allow(all-assets-unsafe) public fn f(s: Trait<script>): Result<bool, uint> {{ return as contract with all_assets_unsafe {{ s.run()? }}; }}"),
+        ]);
+    }
+    #[test]
+    fn a_binding_never_read_is_reported() {
+        warned(
+            UNUSED_BINDING,
+            &[
+                ("readonly fn f(a: uint): uint { let fee = a / 100u; return a; }", &["fee"]),
+                ("readonly fn f(r: Result<uint, uint>): bool { return match r { ok(v) => true, err(e) => false }; }", &["v", "e"]),
+                ("readonly fn f(o: uint?): bool { return match o { some(v) => true, none => false }; }", &["v"]),
+                ("public fn f(o: uint?): Result<bool, uint> { if let some(v) = o { print(1u); } return ok(true); }", &["v"]),
+                // A name bound again in another branch is another binding.
+                ("readonly fn f(c: bool): uint { return if c { let x = 1u; x } else { let x = 2u; 3u }; }", &["x"]),
+            ],
+        );
+        silent(&[
+            "readonly fn f(a: uint, unused_parameter: uint): uint { let fee = a / 100u; return fee; }",
+            "readonly fn f(a: uint): uint { let fee = a; return clarity<uint> { (+ fee u1) }; }",
+            "readonly fn f(a: uint): uint { let fee = a; return if a > 0u { let twice = fee * 2u; twice } else { 0u }; }",
+            "readonly fn f(a: uint): uint { let _fee = a / 100u; let _ = a; return a; }",
+            "readonly fn f(r: Result<uint, uint>): bool { return match r { ok(_v) => true, err(_) => false }; }",
+            "public fn f(o: uint?): Result<bool, uint> { if let some(_) = o { print(1u); } return ok(true); }",
+            "private fn f(_memo: Buff<4>, a: uint): uint { return a; } readonly fn g(): uint { return f(0x, 1u); }",
+            "@allow(unused-binding) readonly fn f(a: uint): uint { let fee = a; return a; }",
+        ]);
+    }
+    #[test]
+    fn a_private_function_never_called_is_reported() {
+        warned(
+            UNUSED_PRIVATE,
+            &[
+                ("private fn idle(): uint { return 1u; }", &["idle"]),
+                ("private fn a(): uint { return b(); } private fn b(): uint { return 1u; }", &["a"]),
+                ("@allow(unused-private) private fn kept(): uint { return 1u; } private fn idle(): uint { return 1u; }", &["idle"]),
+            ],
+        );
+        silent(&[
+            "private fn a(): uint { return 1u; } readonly fn f(): uint { return a(); }",
+            "private fn a(): uint { return 1u; } const START = a();",
+            "private fn a(): uint { return 1u; } state s: uint = a();",
+            "private fn double(a: uint): uint { return a * 2u; } readonly fn f(xs: List<uint, 2>): List<uint, 2> { return clarity<List<uint, 2>> { (map double xs) }; }",
+            "private fn double(a: uint): uint { return a * 2u; } clarity { (define-read-only (twice (a uint)) (double a)) }",
+            "public fn f(): Result<bool, uint> { return ok(true); } readonly fn g(): uint { return 1u; }",
+            "@allow(unused-private) private fn kept(): uint { return 1u; }",
+        ]);
+    }
+    #[test]
+    fn allowance_identifiers_of_another_type_than_the_token_are_reported() {
+        let d = "nonfungible art: Token<uint>; nonfungible deed: Token<{ serial: uint }>; \
+                 clarity { (define-non-fungible-token raw (buff 4)) }";
+        for (body, places) in [
+            ("public fn f(): Result<bool, uint> { return as contract with nft(art, [1, 2]) { true }; }", vec!["[1, 2]"]),
+            ("public fn f(id: int): Result<bool, uint> { return as contract with nft(art, [id]) { true }; }", vec!["[id]"]),
+            ("public fn f(ids: List<int, 3>): Result<bool, uint> { return restrict assets of tx.sender with nft(art, ids) { true }; }", vec!["ids"]),
+            ("public fn f(): Result<bool, uint> { return as contract with nft(contract.self, \"art\", [true]) { true }; }", vec!["[true]"]),
+            ("public fn f(): Result<bool, uint> { return as contract with nft(deed, [{ serial: 1 }]), nft(raw, [1u]) { true }; }", vec!["[{ serial: 1 }]", "[1u]"]),
+        ] {
+            let expected: Vec<(&str, String)> = places
+                .iter()
+                .map(|p| (ALLOCATION_ID_TYPE, (*p).to_owned()))
+                .collect();
+            assert_eq!(warnings(&format!("{d} {body}")), expected, "{body}");
+        }
+        for body in [
+            "public fn f(id: uint): Result<bool, uint> { return as contract with nft(art, [1u, id]) { true }; }",
+            "public fn f(ids: List<uint, 3>): Result<bool, uint> { return as contract with nft(art, ids), nft(contract.self, \"art\", [2u]) { true }; }",
+            "public fn f(): Result<bool, uint> { return as contract with nft(deed, [{ serial: 1u }]), nft(raw, [0x01]) { true }; }",
+            // An empty list covers nothing, by its content and not by its type.
+            "public fn f(): Result<bool, uint> { return as contract with nft(art, []) { true }; }",
+            // Every token of the contract, or the token of another contract: no type to compare.
+            "public fn f(): Result<bool, uint> { return as contract with nft(contract.self, \"*\", [1]) { true }; }",
+            "public fn f(): Result<bool, uint> { return as contract with nft(.other, \"art\", [1]) { true }; }",
+            "@allow(allocation-id-type) public fn f(): Result<bool, uint> { return as contract with nft(art, [1]) { true }; }",
+        ] {
+            assert_eq!(warnings(&format!("{d} {body}")), [], "{body}");
+        }
+    }
+    #[test]
+    fn a_list_of_responses_left_in_a_block_is_reported() {
+        // Each case calls some of the private functions: the others are allowed unused, once
+        // for the contract (an `@allow` on each would silence nothing in some cases).
+        let d = "state total: uint = 0u; \
+                 private fn pay(n: uint): Result<bool, uint> { return stx.transfer(n, tx.sender, contract.self); } \
+                 private fn note(n: uint): bool { total = total + n; return true; } \
+                 private fn first(r: Result<bool, uint>, prior: Result<bool, uint>): Result<bool, uint> { return match prior { ok(_v) => r, err(e) => err(e) }; }";
+        let of = |body: &str| {
+            warnings_of(&format!(
+                "@allow(unused-private) contract Example {{ {d} {body} }}"
+            ))
+        };
+        for (body, places) in [
+            ("public fn f(xs: List<uint, 3>): Result<bool, uint> { xs.map(pay); return ok(true); }", vec!["xs.map(pay)"]),
+            ("public fn f(xs: List<uint, 3>, c: bool): Result<bool, uint> { if c { xs.map(pay); } [pay(1u), pay(2u)]; return ok(true); }", vec!["xs.map(pay)", "[pay(1u), pay(2u)]"]),
+        ] {
+            let expected: Vec<(&str, String)> = places
+                .iter()
+                .map(|p| (UNCHECKED_RESPONSES, (*p).to_owned()))
+                .collect();
+            assert_eq!(of(body), expected, "{body}");
+        }
+        for body in [
+            "public fn f(xs: List<uint, 3>): Result<bool, uint> { xs.map(note); return ok(true); }",
+            "public fn f(xs: List<uint, 3>): Result<bool, uint> { xs.map(pay).fold(first, ok(true))?; return ok(true); }",
+            "public fn f(xs: List<uint, 3>): Result<bool, uint> { return xs.map(pay).fold(first, ok(true)); }",
+            "public fn f(xs: List<uint, 3>): Result<bool, uint> { let _ = xs.map(pay); return ok(true); }",
+            "public fn f(xs: List<uint, 3>): Result<uint, uint> { let results = xs.map(pay); return ok(results.len()); }",
+            "@allow(unchecked-responses) public fn f(xs: List<uint, 3>): Result<bool, uint> { xs.map(pay); return ok(true); }",
+        ] {
+            assert_eq!(of(body), [], "{body}");
+        }
+    }
+    #[test]
+    fn an_insert_whose_result_is_ignored_is_reported() {
+        let d = "const ERR = err(1); map m: Map<uint, uint>; clarity { (define-map raw-map uint uint) }";
+        warned(
+            UNCHECKED_INSERT,
+            &[
+                (&format!("{d} public fn f(k: uint): Result<bool, uint> {{ m.insert(k, 1); return ok(true); }}"), &["m.insert(k, 1)"]),
+                (&format!("{d} public fn f(k: uint, c: bool): Result<bool, uint> {{ if c {{ m.insert(k, 1); }} raw_map.insert(k, 2); return ok(true); }}"), &["m.insert(k, 1)", "raw_map.insert(k, 2)"]),
+                (&format!("{d} public fn f(o: uint?): Result<bool, uint> {{ if let some(k) = o {{ m.insert(k, k); }} return ok(true); }}"), &["m.insert(k, k)"]),
+            ],
+        );
+        let message = warnings_of(&format!(
+            "contract Example {{ {d} public fn f(k: uint): Result<bool, uint> {{ m.insert(k + 1, 2); return ok(true); }} }}"
+        ));
+        assert_eq!(message.len(), 1);
+        let module = Parser::parse(&format!(
+            "contract Example {{ {d} public fn f(k: uint): Result<bool, uint> {{ m.insert(k + 1, 2); return ok(true); }} }}"
+        ))
+        .unwrap();
+        let typed = typer::check(&module, None);
+        assert_eq!(
+            lint(&module, &typed, &[])[0].message,
+            "`m.insert(k + 1, 2)` writes nothing if the key already exists, and its result (false \
+             in that case) is ignored. To write in every case: `m[k + 1] = 2;`; to require a \
+             new key: `require(m.insert(k + 1, 2), ERR)`; to ignore it on purpose: \
+             `let _ = m.insert(k + 1, 2);`"
+        );
+        silent(&[
+            &format!("{d} public fn f(k: uint): Result<bool, uint> {{ require(m.insert(k, 1), ERR); return ok(true); }}"),
+            &format!("{d} public fn f(k: uint): Result<bool, uint> {{ let _ = m.insert(k, 1); return ok(m.insert(k, 2)); }}"),
+            &format!("{d} public fn f(k: uint): Result<bool, uint> {{ m[k] = 1; m.set(k, 2); m.delete(k); return ok(true); }}"),
+            &format!("{d} @allow(unchecked-insert) public fn f(k: uint): Result<bool, uint> {{ m.insert(k, 1); return ok(true); }}"),
+        ]);
+    }
+    #[test]
+    fn allow_silences_a_function_or_the_whole_contract() {
+        let body = "private fn idle(): uint { return 1u; } readonly fn f(o: uint?): uint { let x = 1u; return o!; }";
+        let names = |found: Vec<(&'static str, String)>| -> Vec<&'static str> {
+            found.into_iter().map(|w| w.0).collect()
+        };
+        assert_eq!(
+            names(warnings(body)),
+            [UNUSED_PRIVATE, UNUSED_BINDING, UNWRAP_PANIC]
+        );
+        assert_eq!(
+            names(warnings_of(&format!(
+                "@allow(unwrap-panic)\n@allow(unused-private) contract Sample {{ {body} }}"
+            ))),
+            [UNUSED_BINDING]
+        );
+        assert_eq!(
+            names(warnings_of(&format!(
+                "@allow(unwrap-panic, unused-private, unused-binding) contract Sample {{ {body} }}"
+            ))),
+            [] as [&str; 0]
+        );
+        // On a function, the other functions keep their warnings.
+        assert_eq!(
+            names(warnings(&format!("{body} @allow(unwrap-panic) readonly fn g(o: uint?): uint {{ let y = 1u; return o!; }}"))),
+            [UNUSED_PRIVATE, UNUSED_BINDING, UNWRAP_PANIC, UNUSED_BINDING]
+        );
+        for (src, message) in [
+            (
+                "@allow(unwrap_panic) contract Sample { }",
+                "unknown warning `unwrap_panic`",
+            ),
+            (
+                "contract Sample { @allow(unused) private fn f(): uint { return 1u; } }",
+                "unknown warning `unused`",
+            ),
+            (
+                "contract Sample { @allow(unwrap-panic) const X = 1u; }",
+                "`@allow(…)` is written before a function",
+            ),
+            (
+                "contract Sample { @allow(unwrap - panic) private fn f(): uint { return 1u; } }",
+                "unknown warning `unwrap`",
+            ),
+            (
+                "contract Sample { @warn(unwrap-panic) private fn f(): uint { return 1u; } }",
+                "unknown attribute `@warn`",
+            ),
+        ] {
+            let error = Parser::parse(src).err().unwrap_or_else(|| panic!("{src}"));
+            assert!(error.message.contains(message), "{src}: {}", error.message);
+        }
+        // The obsolete `@abi(kebab)` is still read, alone or with `@allow`.
+        assert!(Parser::parse("@abi(kebab) @allow(unwrap-panic) contract Sample { }").is_ok());
+    }
+    #[test]
+    fn a_fold_whose_function_reads_like_a_reduce_is_reported() {
+        warned(
+            FOLD_ORDER,
+            &[
+                ("private fn sub(acc: uint, n: uint): uint { return acc - n; } readonly fn f(xs: List<uint, 3>): uint { return xs.fold(sub, 100); }", &["sub"]),
+                ("private fn keep(best: uint, item: uint): uint { return item; } readonly fn f(xs: List<uint, 3>): uint { return xs.fold(keep, 0); }", &["keep"]),
+                ("private fn last(_total: int, x: int): int { return x; } readonly fn f(xs: List<int, 3>): int { return xs.fold(last, 0); }", &["last"]),
+                ("readonly fn f(xs: List<uint, 3>): uint { return xs.fold(clarity::`-`, 100) + xs.fold(clarity::mod, 7); }", &["clarity::`-`", "clarity::mod"]),
+            ],
+        );
+        silent(&[
+            // The order of Clarity, neutral names, an item named first, types that refuse the
+            // reverse, a commutative native function.
+            "private fn add(n: uint, acc: uint): uint { return n + acc; } readonly fn f(xs: List<uint, 3>): uint { return xs.fold(add, 0); }",
+            "private fn add(a: uint, b: uint): uint { return a + b; } readonly fn f(xs: List<uint, 3>): uint { return xs.fold(add, 0); }",
+            "private fn add(_n: uint, _acc: uint): uint { return 0; } readonly fn f(xs: List<uint, 3>): uint { return xs.fold(add, 0); }",
+            "private fn check(result: Result<bool, uint>, prior: Result<bool, uint>): Result<bool, uint> { return match prior { ok(_d) => result, err(e) => err(e) }; } readonly fn f(xs: List<Result<bool, uint>, 3>): Result<bool, uint> { return xs.fold(check, ok(true)); }",
+            "private fn weigh(acc: Buff<1>, total: uint): uint { return total + clarity::buff_to_uint_be(acc); } readonly fn f(b: Buff<4>): uint { return b.fold(weigh, 0); }",
+            "readonly fn f(xs: List<uint, 3>): uint { return xs.fold(clarity::`+`, 0) * xs.fold(clarity::`*`, 1); }",
+            "private fn sub(acc: uint, n: uint): uint { return acc - n; } readonly fn f(xs: List<uint, 3>): uint { @allow(fold-order) let v = xs.fold(sub, 100); return v; }",
+        ]);
+    }
+    #[test]
+    fn allow_silences_a_statement_and_its_blocks() {
+        let names = |found: Vec<(&'static str, String)>| -> Vec<&'static str> {
+            found.into_iter().map(|w| w.0).collect()
+        };
+        // Before a statement, in its blocks, before `return`; the warnings around it remain.
+        assert_eq!(
+            warnings(
+                "readonly fn f(o: uint?, c: bool): uint { @allow(unwrap-panic) let a = o!; \
+                 @allow(unwrap-panic) if c { let b = o!; print(b); } let d = o!; \
+                 @allow(unwrap-panic) return a + d + o!; }"
+            ),
+            [(UNWRAP_PANIC, "o!".to_owned())]
+        );
+        // `unused-binding` is reported once the function is walked, under the `@allow` in force
+        // where the binding is declared.
+        assert_eq!(
+            names(warnings(
+                "readonly fn f(a: uint): uint { @allow(unused-binding) let x = a; let y = a; return a; }"
+            )),
+            [UNUSED_BINDING]
+        );
+    }
+    #[test]
+    fn an_allow_that_silences_nothing_is_reported() {
+        let at = |found: Vec<(&'static str, String)>| -> Vec<(&'static str, String)> { found };
+        assert_eq!(
+            at(warnings(
+                "@allow(unwrap-panic) readonly fn f(o: uint?): uint { return o ?? 0; }"
+            )),
+            [(UNUSED_ALLOW, "unwrap-panic".to_owned())]
+        );
+        assert_eq!(
+            at(warnings(
+                "readonly fn f(o: uint?): uint { @allow(unwrap-panic, unused-binding) let v = o!; return v; }"
+            )),
+            [(UNUSED_ALLOW, "unused-binding".to_owned())]
+        );
+        // The innermost @allow silences: the outer one is left without object.
+        assert_eq!(
+            at(warnings(
+                "@allow(unwrap-panic) readonly fn f(o: uint?): uint { @allow(unwrap-panic) let v = o!; return v; }"
+            )),
+            [(UNUSED_ALLOW, "unwrap-panic".to_owned())]
+        );
+        assert_eq!(
+            at(warnings_of(
+                "@allow(unused-private) contract Example { readonly fn f(): uint { return 1; } }"
+            )),
+            [(UNUSED_ALLOW, "unused-private".to_owned())]
+        );
+        // An @allow(unused-allow) silences them, and is then used.
+        silent(&[
+            "@allow(unused-allow) readonly fn f(o: uint?): uint { @allow(unwrap-panic) let v = o ?? 0; return v; }",
+            "readonly fn f(o: uint?): uint { @allow(unused-allow, unwrap-panic) let v = o ?? 0; return v; }",
+        ]);
+        // The `allow` of the manifest (no position) is never reported.
+        let src = "contract Example { readonly fn f(): uint { return 1; } }";
+        let mut module = Parser::parse(src).unwrap();
+        module.allow.push(Allow::implied(UNWRAP_PANIC));
+        let typed = typer::check(&module, None);
+        assert!(lint(&module, &typed, &[]).is_empty());
+    }
+    #[test]
+    fn heights_never_readable_are_reported() {
+        warned(
+            UNREADABLE_HEIGHT,
+            &[
+                ("readonly fn f(): uint? { return block.info(block.height).time; }", &["block.height"]),
+                ("readonly fn f(): Buff<32>? { return block.tenure_info(block.height + 2).vrf_seed; }", &["block.height + 2"]),
+                ("readonly fn f(): Buff<32>? { return block.info(1 + block.height).header_hash; }", &["1 + block.height"]),
+                ("readonly fn f(): Buff<32>? { return block.info(block.height - 0).header_hash; }", &["block.height - 0"]),
+                ("readonly fn f(): Buff<32>? { return block.burn_info(block.burn_height + 1u).header_hash; }", &["block.burn_height + 1u"]),
+                ("readonly fn f(): uint? { let now = block.height; return block.info(now).time; }", &["now"]),
+                // Each read is reported, the field of pox_addrs included.
+                ("readonly fn f(): uint? { let _a = block.info(block.height).time; return block.burn_info(block.burn_height + 3).pox_addrs.payout; }",
+                 &["block.height", "block.burn_height + 3"]),
+            ],
+        );
+        silent(&[
+            "readonly fn f(): uint? { return block.info(block.height - 1).time; }",
+            "readonly fn f(): Buff<32>? { return block.burn_info(block.burn_height).header_hash; }",
+            "readonly fn f(): Buff<32>? { return block.burn_info(block.burn_height - 1).header_hash; }",
+            "readonly fn f(h: uint): uint? { return block.info(h).time; }",
+            "readonly fn f(n: uint): uint? { return block.info(block.height - n).time; }",
+            "readonly fn f(): uint? { let h = block.height - 1; return block.info(h).time; }",
+            // A binding that is not a height of the source, a constant fixed at deployment.
+            "const START = block.height; readonly fn f(): uint? { return block.info(START).time; }",
+            "@allow(unreadable-height) readonly fn f(): uint? { return block.info(block.height).time; }",
+        ]);
+    }
+    #[test]
+    fn heights_of_another_kind_are_reported() {
+        warned(
+            HEIGHT_DOMAIN,
+            &[
+                ("readonly fn f(): uint? { return block.tenure_info(block.tenure_height).time; }", &["block.tenure_height"]),
+                ("readonly fn f(): uint? { return block.info(block.burn_height).time; }", &["block.burn_height"]),
+                ("readonly fn f(): Buff<32>? { return block.burn_info(block.height - 1).header_hash; }", &["block.height - 1"]),
+                ("readonly fn f(): Buff<32>? { return block.burn_info(block.tenure_height).header_hash; }", &["block.tenure_height"]),
+                ("readonly fn f(): uint? { let t = block.tenure_height; return block.info(t).time; }", &["t"]),
+            ],
+        );
+        silent(&[
+            "readonly fn f(): uint? { return block.tenure_info(block.height - 1).time; }",
+            "readonly fn f(n: uint): uint? { return block.info(block.burn_height - n).time; }",
+            "readonly fn f(n: uint): uint? { return block.info(block.burn_height - 100 + n).time; }",
+            "@allow(height-domain) readonly fn f(): uint? { return block.info(block.tenure_height).time; }",
+        ]);
+    }
+    #[test]
+    fn a_token_moved_from_an_unchecked_parameter_is_reported() {
+        let d = "const OWNER = tx.sender; const E = err(1); fungible coin: Token; \
+                 nonfungible art: Token<uint>; map allowed: Map<{ owner: principal, spender: principal }, uint>; \
+                 clarity { (define-fungible-token raw) }";
+        let f = |body: &str| format!("{d} {body}");
+        warned(
+            UNCHECKED_SENDER,
+            &[
+                (&f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { return coin.transfer(a, s, r); }"), &["s"]),
+                (&f("public fn t(id: uint, o: principal): Result<bool, uint> { return art.burn(id, o); }"), &["o"]),
+                (&f("public fn t(a: uint, s: principal): Result<bool, uint> { return raw.burn(a, s); }"), &["s"]),
+                (&f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { let x = s; let y = x; return coin.transfer(a, y, r); }"), &["y"]),
+                (&f("public fn t(a: uint, s: principal?, r: principal): Result<bool, uint> { return match s { some(v) => coin.transfer(a, v, r), none => ok(false) }; }"), &["v"]),
+                // Checks of something else: another parameter, the owner, after the transfer.
+                (&f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { require(tx.sender == r, E); return coin.transfer(a, s, r); }"), &["s"]),
+                (&f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { require(tx.sender == OWNER, E); return coin.transfer(a, s, r); }"), &["s"]),
+                (&f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { coin.transfer(a, s, r)?; require(tx.sender == s, E); return ok(true); }"), &["s"]),
+                // A payment that names the caller and the parameter is not a check.
+                (&f("public fn t(id: uint, s: principal): Result<bool, uint> { stx.transfer(1, tx.sender, s)?; return art.transfer(id, s, tx.sender); }"), &["s"]),
+                // Through private functions and callbacks, reported at the argument.
+                (&f("private fn mv(id: uint, s: principal): Result<bool, uint> { return art.transfer(id, s, OWNER); } \
+                     private fn via(s: principal, id: uint): Result<bool, uint> { return mv(id, s); } \
+                     public fn t(id: uint, s: principal): Result<bool, uint> { mv(id, s)?; return via(s, id); }"), &["s", "s"]),
+                (&f("private fn one(o: principal): Result<bool, uint> { return coin.burn(1, o); } \
+                     public fn t(os: List<principal, 4>): Result<bool, uint> { let _ = os.map(one); return ok(true); }"), &["os"]),
+            ],
+        );
+        silent(&[
+            &f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { require(tx.sender == s, E); return coin.transfer(a, s, r); }"),
+            &f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { require(tx.sender == s || contract.caller == s, E); return coin.transfer(a, s, r); }"),
+            &f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { if s != tx.sender { return E; } return coin.transfer(a, s, r); }"),
+            &f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { return if s == contract.caller { coin.transfer(a, s, r) } else { E }; }"),
+            &f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { let c = tx.sender; require(c == s, E); return coin.transfer(a, s, r); }"),
+            &f("private fn mine(w: principal): bool { return w == tx.sender; } public fn t(a: uint, s: principal): Result<bool, uint> { require(mine(s), E); return coin.burn(a, s); }"),
+            &f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { let n = allowed[{ owner: s, spender: tx.sender }] ?? return E; require(n >= a, E); return coin.transfer(a, s, r); }"),
+            &f("private fn mv(id: uint, s: principal): Result<bool, uint> { require(contract.caller == s, E); return art.transfer(id, s, OWNER); } public fn t(id: uint, s: principal): Result<bool, uint> { return mv(id, s); }"),
+            &f("private fn mv(id: uint, s: principal): Result<bool, uint> { return art.transfer(id, s, OWNER); } public fn t(id: uint, s: principal): Result<bool, uint> { require(tx.sender == s, E); return mv(id, s); }"),
+            // Not a parameter: the caller, the contract, a constant, storage; a mint.
+            &f("public fn t(a: uint, r: principal): Result<bool, uint> { coin.transfer(a, tx.sender, r)?; coin.mint(a, r)?; return coin.transfer(a, OWNER, r); }"),
+            &f("public fn t(a: uint, r: principal): Result<bool, uint> { return as contract with ft(coin, a) { coin.transfer(a, contract.self, r)? }; }"),
+            // A private function is reported where a public one gives it a parameter.
+            &f("@allow(unused-private) private fn mv(id: uint, s: principal): Result<bool, uint> { return art.transfer(id, s, OWNER); }"),
+            // Silenced in the public function, or in the private one, which trusts its callers.
+            &f("@allow(unchecked-sender) public fn t(a: uint, s: principal): Result<bool, uint> { return coin.burn(a, s); }"),
+            &f("private fn mv(id: uint, s: principal): Result<bool, uint> { @allow(unchecked-sender) return art.transfer(id, s, OWNER); } public fn t(id: uint, s: principal): Result<bool, uint> { return mv(id, s); }"),
+        ]);
+        let module = Parser::parse(&format!(
+            "contract Example {{ {} }}",
+            f("public fn give(a: uint, sender: principal, r: principal): Result<bool, uint> { return coin.transfer(a, sender, r); }")
+        ))
+        .unwrap();
+        let typed = typer::check(&module, None);
+        assert_eq!(
+            lint(&module, &typed, &[])[0].message,
+            "`sender` is a parameter of `give`; `coin.transfer(a, sender, r)` moves tokens out of \
+             it without checking that it is the caller. Unlike `stx.transfer`, a token transfer \
+             or burn does not require its sender to be `tx.sender`: anyone can call `give` with \
+             the principal of another holder. Check it first, `require(tx.sender == sender, \
+             ERR_NOT_OWNER);`; if another check authorises the call, say so with \
+             `@allow(unchecked-sender)`"
+        );
+    }
+    #[test]
+    fn clarinet_lints_are_relayed_on_the_lucid_declaration() {
+        let src = "@allow(clarinet:unused_map) contract Example {\n    const UNUSED = 1u;\n    map idle: Map<uint, uint>;\n    readonly fn f(x: int): int { return -x + 0; }\n    @allow(clarinet:unused_trait) readonly fn g(): uint { return { a: 1u }.a; }\n}\n";
+        let module = Parser::parse(src).unwrap();
+        let typed = typer::check(&module, None);
+        let built = crate::lower::lower(src, 7, &module, None, &typed).unwrap();
+        let line = |needle: &str| {
+            let at = built.program.text.find(needle).unwrap();
+            let line = built.program.text[..at].matches('\n').count() + 1;
+            let column = at - built.program.text[..at].rfind('\n').map_or(0, |i| i + 1) + 1;
+            (line, column)
+        };
+        let lint =
+            |name: &str, message: &str, (line, column): (usize, usize), width: usize| Relayed {
+                lint: name.into(),
+                message: message.into(),
+                line,
+                column,
+                end_line: line,
+                end_column: column + width - 1,
+            };
+        let found = relay(
+            &module,
+            &built.program,
+            "example",
+            &[
+                lint(
+                    "unused_const",
+                    "constant `UNUSED` never used",
+                    line("(define-constant"),
+                    10,
+                ),
+                lint(
+                    "unused_map",
+                    "map `idle` never used",
+                    line("(define-map"),
+                    10,
+                ),
+                lint(
+                    "noop",
+                    "`-` with fewer than 2 operands has no effect",
+                    line("(- x)"),
+                    5,
+                ),
+                lint("noop", "adding zero has no effect", line("(+ (- x) 0)"), 11),
+                lint(
+                    "unnecessary_tuple",
+                    "single-field tuple is unnecessary",
+                    line("(tuple (a u1))"),
+                    14,
+                ),
+            ],
+        );
+        let shown: Vec<(&str, &str, &str)> = found
+            .iter()
+            .map(|d| match d.severity {
+                Severity::Warning(name) => (name, &src[d.at..d.end], d.message.as_str()),
+                Severity::Error => unreachable!(),
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("clarinet:unused_const", "UNUSED", "constant `UNUSED` never used"),
+                ("clarinet:noop", "f", "adding zero has no effect (generated contract `example`, line 6, column 3: `(+ (- x) 0)`)"),
+                ("unused-allow", "clarinet:unused_trait", "`@allow(clarinet:unused_trait)` silences no warning where it is written: remove it. An @allow without purpose would later silence, unreviewed, a new warning"),
+                ("clarinet:unnecessary_tuple", "g", "single-field tuple is unnecessary (generated contract `example`, line 9, column 10: `(tuple (a u1))`)"),
+            ]
+        );
+        assert_eq!(known("clarinet:unused_map", "`allow`", true), Ok(()));
+        assert_eq!(
+            known("clarinet:unused_binding", "`allow`", true),
+            Err("the Clarinet lint `unused_binding` in `allow` is not relayed by Lucid: Lucid reports it as `unused-binding`".into())
+        );
+        assert!(known("clarinet:unused_maps", "`allow`", true)
+            .unwrap_err()
+            .starts_with(
+                "unknown Clarinet lint `unused_maps` in `allow`; close name: clarinet:unused_map"
+            ));
+    }
+    #[test]
+    fn every_warning_is_documented_once() {
+        let names: BTreeSet<&str> = WARNINGS.iter().map(|w| w.0).collect();
+        assert_eq!(names.len(), WARNINGS.len());
+        assert_eq!(names.len(), 15);
+        // A retired warning is no longer one, and its name is refused with the reason.
+        for (retired, why) in RETIRED {
+            assert!(!names.contains(retired), "{retired}");
+            let message = Parser::parse(&format!(
+                "@allow({retired}) contract Example {{ readonly fn f(): uint {{ return 1; }} }}"
+            ))
+            .err()
+            .unwrap()
+            .message;
+            assert!(
+                message.starts_with(&format!(
+                    "unknown warning `{retired}` in `@allow(…)` ({why}); \
+                     warnings: unwrap-panic, "
+                )),
+                "{message}"
+            );
+        }
+    }
+}

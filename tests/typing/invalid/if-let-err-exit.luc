@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:36: error: exit value: `f` is declared to return Result<uint, uint>, but this value is of type Result<_, bool>; the error must be of type uint, this one is of type bool
+
+contract Invalid {
+    public fn f(r: Result<uint, bool>): Result<uint, uint> {
+        if let err(e) = r { return err(e); }
+        return ok(0);
+    }
+}

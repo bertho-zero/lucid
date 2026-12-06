@@ -1,0 +1,6 @@
+// Supply cap written `= cap` (v0.10): it is not an initial supply.
+// expected 5:26: error: the supply cap is not an initial supply: the supply starts at 0 and a mint beyond it aborts the transaction; write `Token(max_supply: 1_000_000)`
+
+contract Invalid {
+    fungible gold: Token = 1_000_000;
+}

@@ -1,0 +1,12 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 9:40: error: `executd` is not a field of the values of map `proposals` (did you mean `executed`?); a spread keeps the fields of its base and adds the ones it names
+
+contract Invalid {
+    const ERR_UNKNOWN = err(404);
+    map proposals: Map<uint, { executed: bool, votes: uint }>;
+    public fn execute(id: uint): Result<bool, uint> {
+        let proposal = proposals[id] ?? return ERR_UNKNOWN;
+        proposals[id] = { ...proposal, executd: true };
+        return ok(true);
+    }
+}

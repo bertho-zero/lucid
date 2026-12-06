@@ -1,0 +1,49 @@
+// Warning unwrap-panic: `x!` stops the transaction without an error code.
+// The `// warning LINE:COLUMN [name] message` lines give the required warnings,
+// and only them: the rest of the file is a negative case.
+// warning 14:16 [unwrap-panic] `!` aborts the transaction without an error code if the value is none or err(…)
+// warning 17:20 [unwrap-panic] `!` aborts the transaction without an error code if the value is none or err(…)
+// Clarinet lints that are not the subject of this file: the map is only read.
+@allow(clarinet:unused_map)
+contract UnwrapPanic {
+    map balances: Map<principal, uint>;
+    fungible coin: Token;
+
+    // Positives: on an optional value, on a response.
+    readonly fn forced(who: principal): uint {
+        return balances[who]!;
+    }
+    public fn minted(to: principal): Result<bool, uint> {
+        let done = coin.mint(1, to)!;
+        return ok(done);
+    }
+
+    // Negatives: default, chosen exit, propagation, match; boolean `!`.
+    readonly fn defaulted(who: principal): uint {
+        return balances[who] ?? 0;
+    }
+    public fn chosen(who: principal): Result<uint, uint> {
+        let balance = balances[who] ?? return err(404);
+        coin.mint(balance, who)?;
+        return ok(match balances[who] { some(b) => b, none => 0 });
+    }
+    readonly fn negated(who: principal): bool {
+        return !balances[who].is_some();
+    }
+    // Exit with effects: the Clarity produced reads the value with unwrap-panic after asserts!, the
+    // source has no `!`.
+    private fn refuse(code: uint): Result<uint, uint> {
+        print(code);
+        return err(code);
+    }
+    public fn refused(who: principal): Result<uint, uint> {
+        let balance = balances[who] ?? return refuse(404);
+        return ok(balance);
+    }
+
+    // Local suppression: the failure is accepted in this function, and in it alone.
+    @allow(unwrap-panic)
+    readonly fn assumed(who: principal): uint {
+        return balances[who]!;
+    }
+}

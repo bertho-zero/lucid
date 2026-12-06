@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:16: error: `==` compares values of different types: uint? and uint
+
+contract Invalid {
+    map m: Map<uint, uint>;
+    readonly fn f(k: uint): bool {
+        return m[k] == 0u;
+    }
+}

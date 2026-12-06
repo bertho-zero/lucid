@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:26: error: `.append(item)`: the list holds elements of type uint, the appended element is of type int; a negative literal cannot be a uint
+
+contract Invalid {
+    readonly fn f(xs: List<uint, 3>): uint {
+        return xs.append(-1).len();
+    }
+}

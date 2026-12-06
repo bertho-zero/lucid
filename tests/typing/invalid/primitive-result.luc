@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: return type: `f` is declared to return Buff<20>, but this value is of type Buff<32>; the maximum length of the value (32) exceeds the declared bound (20)
+
+contract Invalid {
+    readonly fn f(data: Buff<8>): Buff<20> {
+        return clarity::sha256(data);
+    }
+}

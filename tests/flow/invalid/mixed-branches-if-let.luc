@@ -1,0 +1,9 @@
+// An if let where one branch gives a value and the other a statement.
+// expected 6:9: error: inconsistent branches
+contract Probe {
+    state log: uint = 0;
+    public fn f(o: uint?): Result<uint, uint> {
+        if let some(v) = o { v } else { log = 1; }
+        return ok(log);
+    }
+}

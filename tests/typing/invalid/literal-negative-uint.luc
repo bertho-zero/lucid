@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:17: error: assignment of `total`: the state variable is declared uint, but this value is of type int; a negative literal cannot be a uint
+
+contract Invalid {
+    state total: uint = 0;
+    public fn f(): Result<bool, uint> {
+        total = -1;
+        return ok(true);
+    }
+}

@@ -1,0 +1,17 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// A call of a function that writes, through another one: the message follows the chain.
+// expected 15:16: error: `record(who)` writes: `record` (line 11) calls `save` (line 7), which writes to map `seen` at line 8, but `check` is declared readonly: a readonly function writes nothing. Declare it `public` or `private`
+
+contract Invalid {
+    map seen: Map<principal, uint>;
+    private fn save(who: principal, n: uint): bool {
+        seen[who] = n;
+        return true;
+    }
+    private fn record(who: principal): bool {
+        return save(who, 1);
+    }
+    readonly fn check(who: principal): bool {
+        return record(who);
+    }
+}

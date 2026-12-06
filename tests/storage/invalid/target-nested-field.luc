@@ -1,0 +1,10 @@
+// Non-assignable target: a nested field; the spread nests.
+// expected 7:9: error: `config.limits.high = …`: Clarity always rewrites the whole value of a state variable: write `config = { ...config, limits: { ...config.limits, high: high } };`
+
+contract Invalid {
+    state config: { fee: uint, limits: { low: uint, high: uint } } = { fee: 1, limits: { low: 0, high: 9 } };
+    public fn f(high: uint): Result<bool, uint> {
+        config.limits.high = high;
+        return ok(true);
+    }
+}

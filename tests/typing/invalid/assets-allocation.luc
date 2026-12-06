@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:37: error: argument `amount` of allocation `stx`: expected uint, found bool
+
+contract Invalid {
+    public fn f(a: uint): Result<bool, uint> {
+        return as contract with stx(true) { true };
+    }
+}

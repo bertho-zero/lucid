@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:19: error: index of `xs[i]`: expected uint, found int; convert with `clarity::to_uint(…)`
+
+contract Invalid {
+    readonly fn f(xs: List<uint, 3>, i: int): uint? {
+        return xs[i];
+    }
+}

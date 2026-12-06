@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:21: error: assignment of `approvals`: the state variable is declared List<principal, 20>, but this value is of type List<principal, 21>; the maximum length of the value (21) exceeds the declared bound (20)
+
+contract Invalid {
+    state approvals: List<principal, 20> = [];
+    public fn approve(): Result<bool, uint> {
+        approvals = approvals.append(tx.sender);
+        return ok(true);
+    }
+}

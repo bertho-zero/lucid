@@ -1,0 +1,6 @@
+// Two type aliases with the same name.
+// expected 5:10: error: duplicate type name `Amount`: the type alias `Amount` (line 4) already has it; rename the type alias
+contract Duplicate {
+    type Amount = uint;
+    type Amount = int;
+}

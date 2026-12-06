@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: `>=` compares ints, uints, strings or buffers, found principal
+
+contract Invalid {
+    readonly fn f(a: principal, b: principal): bool {
+        return a >= b;
+    }
+}

@@ -1,0 +1,8 @@
+// A parameter named like an imported contract.
+// --dep traits=../lib/traits.clar
+// expected 7:19: error: the parameter `traits` takes the name of the imported contract `traits` (line 4), which a reference could not tell from it: rename the parameter
+import traits from .traits;
+
+contract Probe {
+    readonly fn f(traits: uint): uint { return traits; }
+}

@@ -1,0 +1,2604 @@
+use crate::ast::*;
+use crate::lexer::{Kind, Lexer, Token};
+use std::collections::BTreeMap;
+
+use crate::names::{self, RESERVED};
+// Where `@name("…")` is accepted.
+const NAME_PLACE: &str = "`@name(\"…\")` is written before a published declaration (fn, state, \
+    map, fungible, nonfungible, const) or before a function parameter";
+// Clarity has neither closures nor loops: both are refused with what to write instead.
+const NO_ANONYMOUS_FUNCTION: &str = "Lucid has no anonymous functions: Clarity has neither \
+    closures nor functions as values, and a function cannot read the bindings of the one that \
+    uses it. Declare a private function and pass its name: `xs.map(double)`, \
+    `xs.filter(is_big)`, `xs.fold(sum, 0)`";
+const NO_LOOP: &str = "Lucid has no loops: Clarity has none. Walk a sequence with \
+    `xs.map(f)`, `xs.filter(f)` or `xs.fold(f, initial)`, where f is the name of a function \
+    of the contract; fold carries a state from one element to the next";
+const NO_NFT_SUPPLY: &str =
+    "a non-fungible token has no supply cap: `max_supply` is written with `fungible`";
+const NFT_ID: &str = "`nonfungible` requires the type of its identifiers: `Token<uint>`";
+const DECODE_ARGUMENT: &str =
+    "`from_consensus_buff<T>(buffer)` takes one argument, the buffer to decode";
+pub const ALLOWANCES: &str = "stx(amount), ft(contract, name, amount), ft(token, amount), \
+    nft(contract, name, ids), nft(token, ids), staking(amount), pox, all_assets_unsafe";
+// What a block has to end with: a value (the body of a function), or anything (a branch, the
+// body of an asset scope).
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Value,
+    Any,
+}
+// How a test of an `if` chain is written: a condition, or `if let p(v) = x`.
+enum Link {
+    Bool(Expr),
+    Let(Pattern, Name, Expr),
+}
+// One `if` or `else if` of a chain, and its block.
+struct Arm {
+    at: At,
+    test: Link,
+    block: Block,
+}
+// The body of a `match` arm: a block, or an expression written without braces, which is a value
+// in a `match` of values and an ignored one (`e;`) in a `match` of instructions.
+enum Body {
+    Block(Block),
+    Bare(Expr),
+}
+// An `if` chain or a `match`, once its branches are read. Its use depends on how they end
+// (R4): a value when each ends with a value or a return, an instruction when each is a block of
+// instructions or ends with a return. A statement whose branches all return ends its block.
+enum Conditional {
+    Value(ExprKind),
+    Statement(Box<Cond>),
+}
+// The two uses a conditional may have, and the reason it has none.
+#[derive(Clone, Copy, PartialEq)]
+enum Shape {
+    Value,
+    Statement,
+    // Every branch returns: the conditional fits both uses.
+    Diverging,
+    // A value-form conditional without its else.
+    NoElse,
+    Mixed,
+}
+fn shape(ends: &[Option<End>], complete: bool) -> Shape {
+    // `None`: an expression written without braces, a value or an ignored one.
+    let open = !complete || ends.contains(&Some(End::Open));
+    let value = ends.iter().any(|e| matches!(e, Some(End::Value)));
+    let bare = ends.contains(&None);
+    match (open, value, bare) {
+        (true, true, _) if complete => Shape::Mixed,
+        (true, true, _) => Shape::NoElse,
+        (true, false, _) => Shape::Statement,
+        (false, false, false) => Shape::Diverging,
+        _ => Shape::Value,
+    }
+}
+const MIXED_BRANCHES: &str = "inconsistent branches: used as a value, each branch ends with a \
+    value; used as a statement, each branch is a block of statements terminated by `;` or ends \
+    with return";
+const UNREACHABLE: &str = "unreachable statement: all the preceding branches end with \
+    return";
+// Where a declared name stands: its class (names.rs), whether `@name` and a leading `_` are
+// allowed there, and how the diagnostics call it.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Label,
+    // The name a contract is imported under: `import coin from .clarity_coin`.
+    Contract,
+    Constant,
+    // A struct, the alias of a `use`, an imported type.
+    Type(&'static str),
+    // A function, a variable, a map, a token.
+    Definition,
+    Trait,
+    Method,
+    Parameter(&'static str),
+    Field,
+    Binding,
+}
+impl Place {
+    fn what(self) -> &'static str {
+        match self {
+            Place::Label => "contract",
+            Place::Contract => "imported contract",
+            Place::Constant => "constant",
+            Place::Type(what) => what,
+            Place::Definition => "declaration",
+            Place::Trait => "trait",
+            Place::Method => "method",
+            Place::Parameter(_) => "parameter",
+            Place::Field => "field",
+            Place::Binding => "binding",
+        }
+    }
+    // A name `@name("…")` may replace in the published contract.
+    fn publishable(self) -> bool {
+        matches!(
+            self,
+            Place::Constant
+                | Place::Definition
+                | Place::Parameter("public" | "readonly" | "private")
+        )
+    }
+}
+// `@allow(…)` and `@name("…")` before a declaration, `@name("…")` before a parameter.
+#[derive(Default)]
+struct Attributes {
+    allow: Vec<Allow>,
+    // Position of `@`, position of the string, published name.
+    name: Option<(At, At, String)>,
+}
+pub struct Parser<'a> {
+    lex: Lexer<'a>,
+    t: Token,
+    depth: usize,
+    // Offset just after the last consumed token.
+    end: At,
+    // The contracts imported by name (`import coin from .clarity_coin`): a use of the name is
+    // the contract literal. Whether the source reads it.
+    contracts: Vec<(String, ContractRef, bool)>,
+}
+impl<'a> Parser<'a> {
+    // A source file (v0.12): its imports, at the top, then a `contract`, or the structs and
+    // constants of a library.
+    pub fn parse(src: &'a str) -> Result<Module> {
+        let mut lex = Lexer::new(src);
+        let t = lex.next()?;
+        let mut p = Self {
+            lex,
+            t,
+            depth: 0,
+            end: 0,
+            contracts: vec![],
+        };
+        let mut imports = vec![];
+        let mut decls = vec![];
+        let (attributes, abi, attributes_at) = loop {
+            let attributes_at = p.t.at;
+            let mut attributes = Attributes::default();
+            let mut abi = None;
+            while p.is("@") {
+                // `@abi(kebab)` is obsolete since v0.8: the conversion applies to every contract.
+                if p.lex.clone().next()?.text == "abi" {
+                    abi = Some(p.t.at);
+                    p.bump()?;
+                    p.expect("abi")?;
+                    p.expect("(")?;
+                    p.expect("kebab")?;
+                    p.expect(")")?;
+                } else {
+                    p.attribute(&mut attributes)?;
+                }
+            }
+            if !p.is("import") {
+                break (attributes, abi, attributes_at);
+            }
+            if let Some(at) = abi {
+                return fail(at, "`@abi(kebab)` is written before `contract`");
+            }
+            if let Some((at, ..)) = attributes.name {
+                return fail(at, NAME_PLACE);
+            }
+            Self::relayed_on_declaration(&attributes.allow, "an import")?;
+            let import = p.import(attributes.allow, &mut decls)?;
+            imports.push(import);
+        };
+        if p.is("module") {
+            return fail(p.t.at, Self::module_form(&p));
+        }
+        let (name, library, allow) = if p.is("contract") {
+            if let Some((at, ..)) = attributes.name {
+                return fail(
+                    at,
+                    "`@name(\"…\")` is not written before `contract`: the deployment name comes \
+                     from lucid.json, or from --contract-name for a contract compiled alone",
+                );
+            }
+            p.bump()?;
+            // A contract label is metadata, and may match a type constructor (e.g. Token).
+            if !matches!(p.t.kind, Kind::Word | Kind::Quoted) {
+                return fail(p.t.at, "expected the contract name");
+            }
+            let name = p.declared(Place::Label)?;
+            if p.take("implements")? {
+                // `impl-trait` comes first in the Clarity, then the `use-trait` of the imports.
+                let mut header = vec![];
+                p.implemented(&decls, &mut header)?;
+                decls.splice(0..0, header);
+            }
+            p.expect("{")?;
+            while !p.take("}")? {
+                let at = p.t.at;
+                let mut attributes = Attributes::default();
+                while p.is("@") {
+                    p.attribute(&mut attributes)?;
+                }
+                p.misplaced(&name)?;
+                decls.push(p.declaration(at, attributes)?);
+            }
+            if p.t.kind != Kind::End {
+                return fail(p.t.at, "text after the end of the contract");
+            }
+            (name, false, attributes.allow)
+        } else {
+            if let Some(at) = abi {
+                return fail(at, "`@abi(kebab)` is written before `contract`");
+            }
+            // A library: structs and constants, which other files import.
+            if let Some(import) = imports
+                .iter()
+                .find(|i| matches!(i.from, Source::Contract(_)))
+            {
+                return fail(
+                    import.at,
+                    "a file without `contract` imports the structs and constants of other \
+                     files; a contract or a trait is imported by the contract that uses it",
+                );
+            }
+            let mut attributes = attributes;
+            let mut at = attributes_at;
+            while p.t.kind != Kind::End {
+                while p.is("@") {
+                    p.attribute(&mut attributes)?;
+                }
+                p.library_misplaced()?;
+                decls.push(p.declaration(at, std::mem::take(&mut attributes))?);
+                at = p.t.at;
+            }
+            (Name::new(0, "", false), true, vec![])
+        };
+        for import in &mut imports {
+            if let Some(binding) = &import.binding {
+                import.used = p
+                    .contracts
+                    .iter()
+                    .any(|(text, _, used)| *used && *text == binding.text);
+            }
+        }
+        Ok(Module {
+            name,
+            library,
+            source: src.into(),
+            decls,
+            imports,
+            resolved: false,
+            allow,
+        })
+    }
+    // A declaration of a contract or of a library, after its attributes.
+    // `at`: where its attributes start.
+    fn declaration(&mut self, at: At, attributes: Attributes) -> Result<Decl> {
+        let mut decl = self.decl()?;
+        if !attributes.allow.is_empty() && !matches!(decl.kind, DeclKind::Fn(..)) {
+            return fail(
+                at,
+                "`@allow(…)` is written before a function, before a statement, before an \
+                 import, or before `contract` for the whole contract",
+            );
+        }
+        if let Some(name) = attributes.name {
+            let declared = match &mut decl.kind {
+                DeclKind::Fn(_, n, ..)
+                | DeclKind::State(n, ..)
+                | DeclKind::Map(n, ..)
+                | DeclKind::Ft(n, _)
+                | DeclKind::Nft(n, _)
+                | DeclKind::Const(n, ..) => n,
+                _ => return fail(name.0, NAME_PLACE),
+            };
+            Self::rename(declared, name)?;
+        }
+        decl.allow = attributes.allow;
+        Ok(decl)
+    }
+    // `import …;` at the top of the file. An import of a contract gives its declarations here
+    // (the contract by name, its traits); that of a file is read by modules.rs.
+    fn import(&mut self, allow: Vec<Allow>, decls: &mut Vec<Decl>) -> Result<Import> {
+        let at = self.t.at;
+        if let Some(message) = self.import_type()? {
+            return fail(at, message);
+        }
+        self.expect("import")?;
+        let binding = if self.t.kind == Kind::Word && !self.is("{") {
+            Some(self.declared(Place::Contract)?)
+        } else {
+            None
+        };
+        let mut items = vec![];
+        let braces = self.t.at;
+        if binding.is_none() || self.take(",")? {
+            self.expect("{")?;
+            loop {
+                if self.is("}") && !items.is_empty() {
+                    break;
+                }
+                if self.is("}") {
+                    return fail(
+                        self.t.at,
+                        "expected a name: an import names what it takes, `import { Quote } from \
+                         \"./types/Sale.luc\";`",
+                    );
+                }
+                let name = self.segment()?;
+                let alias = if self.take("as")? {
+                    Some(self.name()?)
+                } else {
+                    None
+                };
+                items.push(Item { name, alias });
+                if !self.take(",")? {
+                    break;
+                }
+            }
+            self.expect("}")?;
+        }
+        let braces = self.lex.src.get(braces..self.end).unwrap_or("{ … }");
+        if !self.is("from") {
+            return fail(
+                self.t.at,
+                format!(
+                    "expected `from`, found `{}`: `import {{ … }} from \"./file.luc\";`, `import \
+                     name from .contract;` or `import name, {{ … }} from .contract;`",
+                    self.t.text
+                ),
+            );
+        }
+        self.bump()?;
+        let from = if self.t.kind == Kind::String && self.t.text.starts_with('"') {
+            let token = self.bump()?;
+            let file: String = serde_json::from_str(&token.text).map_err(|e| Error {
+                at: token.at,
+                message: format!("invalid path: {e}"),
+            })?;
+            if file.is_empty() {
+                return fail(token.at, "empty path");
+            }
+            Source::File(token.at, file)
+        } else {
+            let start = self.t.at;
+            let Some(contract) = self.contract_path()? else {
+                return fail(
+                    start,
+                    "expected a file between double quotes (`\"./types/Sale.luc\"`) or a \
+                     contract (`.clarity_coin`, `'SP….name`)",
+                );
+            };
+            if self.is("::") {
+                let contract = &self.lex.src[start..self.end];
+                return fail(
+                    self.t.at,
+                    format!(
+                        "a trait is imported from its contract, by name: `import {braces} from \
+                         {contract};`"
+                    ),
+                );
+            }
+            Source::Contract(contract)
+        };
+        self.expect(";")?;
+        match &from {
+            Source::File(_, file) => {
+                if let Some(binding) = &binding {
+                    return fail(
+                        binding.at,
+                        format!(
+                            "a file is imported by the names it declares: `import {{ … }} from \
+                             \"{file}\";`. `import {binding} from …` names a deployed contract, \
+                             `.name` or `'ADDRESS.name`"
+                        ),
+                    );
+                }
+                if let Some(item) = items
+                    .iter()
+                    .find(|i| i.name.exact || i.name.text.contains('-'))
+                {
+                    return fail(
+                        item.name.at,
+                        format!(
+                            "{}: a file shares its structs and its constants, imported under \
+                             the name they are declared with",
+                            names::code(&item.name.to_string())
+                        ),
+                    );
+                }
+            }
+            Source::Contract(contract) => {
+                let shown = format!(
+                    "{}.{}",
+                    contract.address.as_deref().unwrap_or(""),
+                    contract.name
+                );
+                let line = |at: At| self.lex.src[..at].matches('\n').count() + 1;
+                // A contract is imported once, its name and its traits in one import.
+                let key = |c: &ContractRef| (c.address.clone(), crate::lower::unresolved(&c.name));
+                let earlier = decls.iter().find_map(|d| match &d.kind {
+                    DeclKind::Contract(_, c) | DeclKind::Use(_, TraitPath { contract: c, .. })
+                        if key(c) == key(contract) =>
+                    {
+                        Some(d.at)
+                    }
+                    _ => None,
+                });
+                if let Some(first) = earlier {
+                    return fail(
+                        at,
+                        format!(
+                            "duplicate import: `{shown}` is already imported (line {}); import \
+                             its name and its traits in one import, `import name, {{ … }} from \
+                             {shown};`",
+                            line(first)
+                        ),
+                    );
+                }
+                // A local name is bound once.
+                let locals = binding
+                    .iter()
+                    .chain(items.iter().filter_map(|i| i.alias.as_ref()));
+                let mut current: Vec<&Name> = vec![];
+                for local in locals {
+                    let first = decls
+                        .iter()
+                        .find_map(|d| match &d.kind {
+                            DeclKind::Contract(n, _) | DeclKind::Use(n, _)
+                                if n.text == local.text =>
+                            {
+                                Some(n.at)
+                            }
+                            _ => None,
+                        })
+                        .or_else(|| current.iter().find(|n| n.text == local.text).map(|n| n.at));
+                    current.push(local);
+                    if let Some(first) = first {
+                        return fail(
+                            local.at,
+                            format!(
+                                "duplicate import `{local}`: the name is already imported (line \
+                                 {}); import it under another name",
+                                line(first)
+                            ),
+                        );
+                    }
+                }
+                let mut traits: Vec<String> = vec![];
+                for item in &items {
+                    let trait_key = crate::lower::unresolved(&item.name);
+                    if traits.contains(&trait_key) {
+                        return fail(
+                            item.name.at,
+                            format!(
+                                "duplicate import: the trait `{trait_key}` of `{shown}` is \
+                                 already imported"
+                            ),
+                        );
+                    }
+                    traits.push(trait_key);
+                }
+                if let Some(binding) = &binding {
+                    self.contracts
+                        .push((binding.text.clone(), contract.clone(), false));
+                    decls.push(Decl::new(
+                        binding.at,
+                        DeclKind::Contract(binding.clone(), contract.clone()),
+                        Origin::Imported {
+                            at: binding.at,
+                            end: binding.end(),
+                            from: shown.clone(),
+                        },
+                    ));
+                }
+                for item in &items {
+                    let Some(alias) = &item.alias else {
+                        let alias = names::type_spelling(&names::suggest(&item.name.text));
+                        return fail(
+                            item.name.at,
+                            format!(
+                                "a trait is imported under a type name, in PascalCase: \
+                                 `import {{ {} as {alias} }} from {shown};`",
+                                item.name
+                            ),
+                        );
+                    };
+                    if alias.exact {
+                        return fail(
+                            alias.at,
+                            Self::backticked(Place::Type("trait alias"), &alias.text),
+                        );
+                    }
+                    if let Some(problem) = names::type_problem(&alias.text, "trait alias") {
+                        return fail(alias.at, problem);
+                    }
+                    let path = TraitPath {
+                        contract: contract.clone(),
+                        name: item.name.clone(),
+                    };
+                    decls.push(Decl::new(
+                        item.name.at,
+                        DeclKind::Use(alias.clone(), path),
+                        Origin::Imported {
+                            at: alias.at,
+                            end: alias.end(),
+                            from: shown.clone(),
+                        },
+                    ));
+                }
+            }
+        }
+        Ok(Import {
+            at,
+            allow,
+            from,
+            binding,
+            used: false,
+            items,
+        })
+    }
+    // `contract Name implements Sip010, .traits::reader {`: the traits the contract
+    // implements, by the alias of an imported trait or by their path.
+    fn implemented(&mut self, imports: &[Decl], decls: &mut Vec<Decl>) -> Result<()> {
+        let mut seen: Vec<String> = vec![];
+        loop {
+            let at = self.t.at;
+            let (path, alias) = if self.t.kind == Kind::Word {
+                let alias = self.name()?;
+                let path = imports.iter().find_map(|d| match &d.kind {
+                    DeclKind::Use(n, path) if n.text == alias.text => Some(path.clone()),
+                    _ => None,
+                });
+                let Some(path) = path else {
+                    return fail(
+                        at,
+                        format!(
+                            "`{alias}` is not an imported trait: import it at the top of the \
+                             file, `import {{ trait_name as {alias} }} from .contract;`, or \
+                             write its path, `implements .contract::trait_name`"
+                        ),
+                    );
+                };
+                (path, Some(alias.text))
+            } else {
+                (self.trait_path()?, None)
+            };
+            let written = self.lex.src[at..self.end].to_owned();
+            let key = format!(
+                "{}.{}::{}",
+                path.contract.address.as_deref().unwrap_or(""),
+                crate::lower::unresolved(&path.contract.name),
+                crate::lower::unresolved(&path.name)
+            );
+            if seen.contains(&key) {
+                return fail(at, format!("`{written}` is already in `implements`"));
+            }
+            seen.push(key);
+            decls.push(Decl::new(
+                at,
+                DeclKind::Implements(path),
+                Origin::Header(alias),
+            ));
+            if !self.take(",")? {
+                return Ok(());
+            }
+        }
+    }
+    // `import type { … } from "…";`, the form of v0.6 to v0.11: the message that gives the new
+    // one, when the current token starts it.
+    fn import_type(&self) -> Result<Option<String>> {
+        let mut ahead = self.lex.clone();
+        if !self.is("import") || ahead.next()?.text != "type" || ahead.next()?.text != "{" {
+            return Ok(None);
+        }
+        let rest = &self.lex.src[self.t.at..];
+        let statement = &rest[..rest.find(';').map_or(rest.len(), |end| end + 1)];
+        let rewrite = statement.replacen("type", "", 1);
+        Ok(Some(format!(
+            "`import type` is written `import` since v0.12, at the top of the file: `{}`",
+            rewrite.split_whitespace().collect::<Vec<_>>().join(" ")
+        )))
+    }
+    // `module Sale { … }`, the form of the type modules until v0.11.
+    fn module_form(&self) -> String {
+        "`module` no longer exists since v0.12: a file without `contract` is a module. Write \
+         its structs and constants at the top level of the file, without `module … {` and its \
+         closing `}`"
+            .to_owned()
+    }
+    // A form of the body of a contract that belongs elsewhere since v0.12: an import, `use`,
+    // `implements`.
+    fn misplaced(&mut self, label: &Name) -> Result<()> {
+        let at = self.t.at;
+        if self.is("import") {
+            let message = self.import_type()?.unwrap_or_else(|| {
+                "imports are written at the top of the file, before `contract`".to_owned()
+            });
+            return fail(at, message);
+        }
+        if self.is("use") {
+            self.bump()?;
+            let alias = self.name()?;
+            self.expect("from")?;
+            let start = self.t.at;
+            if self.contract_path()?.is_none() {
+                return fail(start, "expected a trait path");
+            }
+            let contract = self.lex.src[start..self.end].to_owned();
+            self.expect("::")?;
+            let name = self.segment()?;
+            return fail(
+                at,
+                format!(
+                    "`use` is replaced by an import at the top of the file since v0.12: \
+                     `import {{ {name} as {alias} }} from {contract};`, before `contract`"
+                ),
+            );
+        }
+        if self.is("implements") {
+            self.bump()?;
+            let start = self.t.at;
+            self.trait_path()?;
+            let path = &self.lex.src[start..self.end];
+            return fail(
+                at,
+                format!(
+                    "`implements` is written in the header of the contract since v0.12: \
+                     `contract {label} implements {path} {{`"
+                ),
+            );
+        }
+        Ok(())
+    }
+    // What a library cannot hold: it declares structs and constants.
+    fn library_misplaced(&mut self) -> Result<()> {
+        let at = self.t.at;
+        if self.is("struct") || self.is("const") || self.is("type") {
+            return Ok(());
+        }
+        if self.is("import") {
+            let message = self.import_type()?.unwrap_or_else(|| {
+                "imports are written at the top of the file, before the declarations".to_owned()
+            });
+            return fail(at, message);
+        }
+        if self.is("contract") {
+            return fail(
+                at,
+                "`contract` after declarations: a file holds one contract, which contains its \
+                 declarations, or structs and constants alone, for other files to import",
+            );
+        }
+        if self.is("module") {
+            return fail(at, self.module_form());
+        }
+        let what = match self.t.text.as_str() {
+            "public" | "private" | "readonly" | "fn" => "a function",
+            "state" => "a state variable",
+            "map" => "a map",
+            "fungible" | "nonfungible" => "a token",
+            "interface" => "a trait",
+            "use" | "implements" => "a trait import",
+            "clarity" => "a `clarity` block",
+            _ => {
+                return fail(
+                    at,
+                    format!(
+                        "expected `contract`, `struct`, `type` or `const`, found `{}`",
+                        self.t.text
+                    ),
+                )
+            }
+        };
+        fail(
+            at,
+            format!(
+                "a file without `contract` declares structs and constants, for other files to \
+                 import; {what} belongs to a contract"
+            ),
+        )
+    }
+    // A typing of the registry: a type, or `(A | B, C) -> T` for a function.
+    pub fn typing(src: &'a str) -> Result<(Option<Vec<Vec<Type>>>, Type)> {
+        let mut lex = Lexer::new(src);
+        let t = lex.next()?;
+        let mut p = Self {
+            lex,
+            t,
+            depth: 0,
+            end: 0,
+            contracts: vec![],
+        };
+        let params = if p.take("(")? {
+            let mut params = vec![];
+            while !p.take(")")? {
+                let mut accepted = vec![p.ty()?];
+                while p.take("|")? {
+                    accepted.push(p.ty()?);
+                }
+                params.push(accepted);
+                if !p.is(")") {
+                    p.expect(",")?;
+                }
+            }
+            p.expect("-")?;
+            p.expect(">")?;
+            Some(params)
+        } else {
+            None
+        };
+        let result = p.ty()?;
+        if p.t.kind != Kind::End {
+            return fail(p.t.at, "text after the type");
+        }
+        Ok((params, result))
+    }
+    // `@allow(unwrap-panic, unused-binding)`: the warnings named are silenced in the
+    // function, the statement or the contract that follows. A name that is not a warning is
+    // refused.
+    // `@name("Megapont-Ape-Club")`: the Clarity name the declaration or the parameter that
+    // follows publishes, instead of the conversion of its Lucid name.
+    fn attribute(&mut self, into: &mut Attributes) -> Result<()> {
+        let start = self.t.at;
+        self.expect("@")?;
+        if self.is("name") {
+            self.bump()?;
+            self.expect("(")?;
+            let at = self.t.at;
+            if self.t.kind != Kind::String || !self.t.text.starts_with('"') {
+                return fail(
+                    at,
+                    "expected a Clarity name between double quotes: @name(\"published-name\")",
+                );
+            }
+            let token = self.bump()?;
+            let text: String = serde_json::from_str(&token.text).map_err(|e| Error {
+                at,
+                message: format!("invalid name: {e}"),
+            })?;
+            let legal = text.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                && text
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-_!?+<>=/*".contains(&c));
+            if !legal {
+                return fail(
+                    at,
+                    format!(
+                        "@name(\"{text}\"): {} is not a Clarity name. A name starts with a \
+                         letter and contains only letters, digits and - _ ! ? + < > = / *",
+                        names::code(&text)
+                    ),
+                );
+            }
+            if text.len() > 128 {
+                return fail(
+                    at,
+                    format!(
+                        "@name(\"…\"): a Clarity name has at most 128 bytes, this one has {}",
+                        text.len()
+                    ),
+                );
+            }
+            self.expect(")")?;
+            if into.name.is_some() {
+                return fail(start, "duplicate `@name(\"…\")`: only one published name");
+            }
+            into.name = Some((start, at, text));
+            return Ok(());
+        }
+        if !self.is("allow") {
+            return fail(
+                self.t.at,
+                format!(
+                    "unknown attribute `@{}`: only `@allow(…)` and `@name(\"…\")` exist",
+                    self.t.text
+                ),
+            );
+        }
+        self.bump()?;
+        self.expect("(")?;
+        loop {
+            let at = self.t.at;
+            if self.t.kind != Kind::Word {
+                return fail(at, "expected a warning name in `@allow(…)`");
+            }
+            let mut name = self.bump()?.text;
+            // A lint of Clarinet relayed by Lucid: `clarinet:unused_const`.
+            if name == "clarinet" && self.is(":") && self.t.at == self.end {
+                self.bump()?;
+                if self.t.kind != Kind::Word || self.t.at != self.end {
+                    return fail(at, "invalid Clarinet lint name in `@allow(…)`");
+                }
+                name.push(':');
+                name.push_str(&self.bump()?.text);
+            }
+            // A warning name is written with hyphens, which the lexer reads as symbols.
+            while self.is("-") && self.t.at == self.end {
+                self.bump()?;
+                if self.t.kind != Kind::Word || self.t.at != self.end {
+                    return fail(at, "invalid warning name in `@allow(…)`");
+                }
+                name.push('-');
+                name.push_str(&self.bump()?.text);
+            }
+            crate::lint::known(&name, "`@allow(…)`", false)
+                .map_err(|message| Error { at, message })?;
+            into.allow.push(Allow {
+                name,
+                at: Some((at, self.end)),
+            });
+            if !self.take(",")? {
+                break;
+            }
+        }
+        self.expect(")")
+    }
+    // A lint of Clarinet is found in the Clarity produced, and reported on a declaration: its
+    // `@allow` stands before a function or before `contract`.
+    fn relayed_on_declaration(allow: &[Allow], place: &str) -> Result<()> {
+        match allow.iter().find(|a| a.name.starts_with("clarinet:")) {
+            Some(a) => fail(
+                a.at.map_or(0, |(at, _)| at),
+                format!(
+                    "`@allow({})` is written before a function or before `contract`, not before \
+                     {place}: Lucid reports a lint of Clarinet on a declaration",
+                    a.name
+                ),
+            ),
+            None => Ok(()),
+        }
+    }
+    // Attaches `@name("…")` to the name it publishes. A published name that the Lucid name
+    // already gives would only repeat it.
+    fn rename(n: &mut Name, (_, at, text): (At, At, String)) -> Result<()> {
+        if names::publish(&n.text) == text {
+            return fail(
+                at,
+                format!(
+                    "@name(\"{text}\") is redundant: `{}` already publishes `{text}`",
+                    n.text
+                ),
+            );
+        }
+        n.published = Some((at, text));
+        Ok(())
+    }
+    // A name being declared: written without backticks (a field excepted), in the form of its
+    // class (names.rs).
+    fn declared(&mut self, place: Place) -> Result<Name> {
+        let at = self.t.at;
+        if self.t.kind == Kind::Quoted && place != Place::Field {
+            return fail(at, Self::backticked(place, &self.t.text));
+        }
+        let word = self.t.kind == Kind::Word && RESERVED.contains(&self.t.text.as_str());
+        if word && place != Place::Label {
+            // `principal`, `map`, `list`… are words of the language, not names.
+            let text = &self.t.text;
+            let lucid = match place {
+                Place::Type(_) => format!("{text}Type"),
+                _ => format!("{text}_value"),
+            };
+            return fail(
+                at,
+                if place.publishable() {
+                    format!(
+                        "`{text}` is a Lucid keyword, not a name. To publish `{text}`, write \
+                         @name(\"{text}\") before {}, which takes a Lucid name: for example \
+                         `@name(\"{text}\") {lucid}`",
+                        if matches!(place, Place::Parameter(_)) {
+                            "the parameter"
+                        } else {
+                            "the declaration"
+                        }
+                    )
+                } else {
+                    format!(
+                        "`{text}` is a Lucid keyword, not a name: rename the {}, for example \
+                         `{lucid}`",
+                        place.what()
+                    )
+                },
+            );
+        }
+        let name = match place {
+            // A label is metadata and may be a word of the language (`contract Token`).
+            Place::Label if self.t.kind == Kind::Word => {
+                let token = self.bump()?;
+                Name::new(token.at, token.text, false)
+            }
+            _ => self.name()?,
+        };
+        if name.exact {
+            return Ok(name);
+        }
+        let text = name.text.as_str();
+        let problem = match place {
+            Place::Constant => names::constant_problem(text),
+            Place::Type(what) => names::type_problem(text, what),
+            Place::Label => names::label_problem(text),
+            _ => Self::other(place, &name),
+        };
+        match problem {
+            Some(message) => fail(at, message),
+            None => Ok(name),
+        }
+    }
+    // Why a name of the other class is not right where it stands.
+    fn other(place: Place, n: &Name) -> Option<String> {
+        let text = n.text.as_str();
+        let bare = text.trim_start_matches('_');
+        if n.placeholder() {
+            return (place != Place::Binding).then(|| {
+                "`_` names nothing. `_` alone ignores a value in a let, a match or an if let; \
+                 elsewhere, a name is expected"
+                    .to_owned()
+            });
+        }
+        if n.ignored() {
+            match place {
+                Place::Binding | Place::Parameter("private") => {}
+                Place::Parameter(visibility @ ("public" | "readonly")) => {
+                    return Some(format!(
+                        "`{text}`: the name of a {visibility} parameter is published; write \
+                         `{bare}` (an unread parameter is never reported)"
+                    ))
+                }
+                Place::Field => {
+                    return Some(format!(
+                        "`{text}`: the prefix `_` marks a binding ignored on purpose, not a \
+                         field; write `{bare}`"
+                    ))
+                }
+                _ => {
+                    return Some(format!(
+                        "`{text}`: the prefix `_` marks a binding ignored on purpose (let, match \
+                         or if let binder, parameter of a private function); rename the {} \
+                         `{bare}`",
+                        place.what()
+                    ))
+                }
+            }
+        }
+        names::other_problem(text, place.publishable())
+    }
+    fn backticked(place: Place, text: &str) -> String {
+        let lucid = match place {
+            Place::Constant => names::constant_spelling(text),
+            Place::Type(_) => text.to_owned(),
+            Place::Label => names::type_spelling(text),
+            _ => names::suggest(text),
+        };
+        let named = place.publishable() || matches!(place, Place::Trait | Place::Method);
+        if named && names::spelled(text).is_some_and(|spelled| spelled == lucid) {
+            return format!(
+                "`` `{text}` ``: a declared name is written without backticks; write `{lucid}`, \
+                 which publishes `{text}`"
+            );
+        }
+        match place {
+            _ if place.publishable() => format!(
+                "`` `{text}` ``: a declared name is written without backticks. To publish \
+                 `{text}`, write @name(\"{text}\") before {}, which takes a Lucid name: for \
+                 example `@name(\"{text}\") {lucid}`",
+                if matches!(place, Place::Parameter(_)) {
+                    "the parameter"
+                } else {
+                    "the declaration"
+                }
+            ),
+            Place::Label => format!(
+                "`` `{text}` ``: the contract is named without backticks, for example \
+                 `{lucid}`. Its deployment name comes from lucid.json, or from --contract-name"
+            ),
+            _ => format!(
+                "`` `{text}` ``: the {} is named without backticks, for example `{lucid}`",
+                place.what()
+            ),
+        }
+    }
+    fn spelled_between_backticks(text: &str, spelled: &str) -> String {
+        format!(
+            "`` `{text}` ``: backticks designate a name without a Lucid spelling; write \
+             `{spelled}`"
+        )
+    }
+    fn bump(&mut self) -> Result<Token> {
+        // The lexer stands just after the current token.
+        self.end = self.lex.pos;
+        let next = self.lex.next()?;
+        Ok(std::mem::replace(&mut self.t, next))
+    }
+    fn is(&self, s: &str) -> bool {
+        matches!(self.t.kind, Kind::Word | Kind::Symbol) && self.t.text == s
+    }
+    fn take(&mut self, s: &str) -> Result<bool> {
+        if self.is(s) {
+            self.bump()?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+    fn expect(&mut self, s: &str) -> Result<()> {
+        if self.take(s)? {
+            Ok(())
+        } else {
+            fail(
+                self.t.at,
+                format!("expected `{s}`, found `{}`", self.t.text),
+            )
+        }
+    }
+    fn name(&mut self) -> Result<Name> {
+        if self.t.kind == Kind::Quoted
+            || (self.t.kind == Kind::Word && !RESERVED.contains(&self.t.text.as_str()))
+        {
+            let token = self.bump()?;
+            let exact = token.kind == Kind::Quoted;
+            if let Some(spelled) = names::spelled(&token.text).filter(|_| exact) {
+                return fail(
+                    token.at,
+                    Self::spelled_between_backticks(&token.text, &spelled),
+                );
+            }
+            Ok(Name::new(token.at, token.text, exact))
+        } else {
+            fail(self.t.at, "expected an identifier")
+        }
+    }
+    // A plain name read in the source: a value, a function, a trait. No name of the third class
+    // has a capital (names.rs); the declaration it designates says the rest.
+    fn reference(&mut self) -> Result<Name> {
+        let n = self.name()?;
+        match names::reference_problem(&n.text).filter(|_| !n.exact) {
+            Some(problem) => fail(n.at, problem),
+            None => Ok(n),
+        }
+    }
+    // Name of a contract or of a trait in a path. Hyphens are read as in Clarity, so
+    // that `.clarity-coin` needs no backticks.
+    fn segment(&mut self) -> Result<Name> {
+        let at = self.t.at;
+        if self.t.kind == Kind::Quoted {
+            return self.name();
+        }
+        if self.t.kind != Kind::Word || !self.t.text.as_bytes()[0].is_ascii_alphabetic() {
+            return fail(at, "expected a contract or trait name");
+        }
+        let text = self.lex.segment(at).to_owned();
+        self.end = self.lex.pos;
+        self.t = self.lex.next()?;
+        if text.ends_with('-') {
+            return fail(at, format!("invalid contract or trait name `{text}`"));
+        }
+        Ok(Name::new(at, text, false))
+    }
+    fn contract_path(&mut self) -> Result<Option<ContractRef>> {
+        let address = if self.t.kind == Kind::Principal {
+            let next = self.lex.clone().next()?;
+            if next.kind != Kind::Symbol || next.text != "." {
+                return Ok(None);
+            }
+            Some(self.bump()?.text)
+        } else if self.is(".") {
+            None
+        } else {
+            return Ok(None);
+        };
+        self.expect(".")?;
+        let name = self.segment()?;
+        Ok(Some(ContractRef { address, name }))
+    }
+    // Two spellings of one scope that yield the same Clarity name.
+    // Two names of one scope (fields of a tuple, parameters of a function) that publish the
+    // same Clarity name, or whose Lucid spellings give the same one: both names of a
+    // parameter renamed by `@name` are checked.
+    fn distinct(seen: &mut BTreeMap<String, Name>, n: &Name) -> Result<()> {
+        let mut keys = vec![n.clarity()];
+        if n.key() != keys[0] {
+            keys.push(n.key());
+        }
+        for key in keys {
+            if let Some(first) = seen.get(&key) {
+                return fail(
+                    n.at,
+                    if first.text == n.text {
+                        format!(
+                            "duplicate field or parameter {}",
+                            names::code(&n.to_string())
+                        )
+                    } else {
+                        format!(
+                            "duplicate field or parameter: {} and {} give the same Clarity name \
+                             `{key}`; rename one of them",
+                            names::code(&first.to_string()),
+                            names::code(&n.to_string())
+                        )
+                    },
+                );
+            }
+            seen.insert(key, n.clone());
+        }
+        Ok(())
+    }
+    fn native(&mut self) -> Result<Vec<Sexp>> {
+        if !self.is("{") {
+            return fail(self.t.at, "expected a native block between braces");
+        }
+        let out = self.lex.native_forms(self.t.at)?;
+        self.end = self.lex.pos;
+        self.t = self.lex.next()?;
+        Ok(out)
+    }
+    fn decl(&mut self) -> Result<Decl> {
+        use DeclKind::*;
+        let at = self.t.at;
+        if self.t.kind != Kind::Word {
+            return fail(at, "expected a declaration");
+        }
+        let tag = self.bump()?.text;
+        let kind = match tag.as_str() {
+            "clarity" => Native(self.native()?),
+            "interface" => {
+                let n = self.declared(Place::Trait)?;
+                self.expect("{")?;
+                let mut fns = vec![];
+                while !self.take("}")? {
+                    self.expect("fn")?;
+                    let f = self.declared(Place::Method)?;
+                    let p = self.params("method")?;
+                    self.expect(":")?;
+                    let ret = self.ty()?;
+                    self.expect(";")?;
+                    fns.push((f, p, ret))
+                }
+                Interface(n, fns)
+            }
+            "public" | "readonly" | "private" => {
+                self.expect("fn")?;
+                let name = self.declared(Place::Definition)?;
+                let p = self.params(match tag.as_str() {
+                    "public" => "public",
+                    "readonly" => "readonly",
+                    _ => "private",
+                })?;
+                self.expect(":")?;
+                let t = self.ty()?;
+                Fn(tag, name, p, t, self.block()?)
+            }
+            "struct" => {
+                let n = self.declared(Place::Type("struct"))?.text;
+                self.expect("{")?;
+                Struct(n, self.fields("}", true, Place::Field)?.into())
+            }
+            // `type Memo = Buff<34>?;`: a synonym, expanded wherever the name stands for a type.
+            "type" => {
+                let n = self.declared(Place::Type("type alias"))?;
+                if self.is("{") {
+                    return fail(
+                        self.t.at,
+                        format!(
+                            "a type alias names an existing type, `type {n} = Buff<34>?;`; for a \
+                             tuple with named fields, write `struct {n} {{ … }}` or \
+                             `type {n} = {{ … }};`"
+                        ),
+                    );
+                }
+                self.expect("=")?;
+                let t = self.ty()?;
+                self.expect(";")?;
+                Alias(n, t)
+            }
+            "const" => {
+                let n = self.declared(Place::Constant)?;
+                let ty = self.annotation()?;
+                self.expect("=")?;
+                let e = self.expr(0)?;
+                self.expect(";")?;
+                Const(n, ty, e)
+            }
+            "state" => {
+                let n = self.declared(Place::Definition)?;
+                self.expect(":")?;
+                let ty = self.ty()?;
+                self.expect("=")?;
+                let e = self.expr(0)?;
+                self.expect(";")?;
+                State(n, ty, e)
+            }
+            "map" => {
+                let n = self.declared(Place::Definition)?;
+                self.expect(":")?;
+                self.expect("Map")?;
+                self.expect("<")?;
+                let k = self.ty()?;
+                self.expect(",")?;
+                let v = self.ty()?;
+                self.close_type()?;
+                self.expect(";")?;
+                Map(n, k, v)
+            }
+            "fungible" => {
+                let n = self.declared(Place::Definition)?;
+                self.expect(":")?;
+                self.expect("Token")?;
+                let cap = self.max_supply()?;
+                self.expect(";")?;
+                Ft(n, cap)
+            }
+            "nonfungible" => {
+                let n = self.declared(Place::Definition)?;
+                self.expect(":")?;
+                self.expect("Token")?;
+                if self.is("(") {
+                    return fail(self.t.at, format!("{NO_NFT_SUPPLY}; {NFT_ID}"));
+                }
+                if !self.is("<") {
+                    return fail(self.t.at, NFT_ID);
+                }
+                self.expect("<")?;
+                let t = self.ty()?;
+                self.close_type()?;
+                if self.is("(") {
+                    return fail(self.t.at, NO_NFT_SUPPLY);
+                }
+                self.expect(";")?;
+                Nft(n, t)
+            }
+            _ => return fail(at, format!("unknown declaration `{tag}`")),
+        };
+        Ok(Decl::new(at, kind, Origin::Source))
+    }
+    // The supply cap of a fungible token, after `Token`: `Token(max_supply: 1_000_000)`, or nothing.
+    // The cap is not an initial supply: the supply starts at 0, and a mint beyond the cap aborts
+    // the transaction (`SupplyOverflow`). The `= cap` of the v0.10 said otherwise: it is refused.
+    fn max_supply(&mut self) -> Result<Option<Expr>> {
+        if self.is("<") {
+            return fail(
+                self.t.at,
+                "a fungible token has no identifier type; `Token<…>` is used with \
+                 `nonfungible`",
+            );
+        }
+        if self.is("=") {
+            let at = self.t.at;
+            self.bump()?;
+            let cap = self.expr(0)?;
+            return fail(
+                at,
+                format!(
+                    "the supply cap is not an initial supply: the supply starts at 0 and a mint \
+                     beyond it aborts the transaction; write `Token(max_supply: {})`",
+                    self.text(&cap)
+                ),
+            );
+        }
+        if !self.take("(")? {
+            return Ok(None);
+        }
+        let at = self.t.at;
+        let named = matches!(self.t.kind, Kind::Word | Kind::Quoted)
+            && self.lex.clone().next()?.text == ":";
+        if !named {
+            if self.is(")") {
+                return fail(
+                    at,
+                    "expected a supply cap: `Token(max_supply: …)`, or `Token` without a cap",
+                );
+            }
+            let cap = self.expr(0)?;
+            return fail(
+                cap.at,
+                format!(
+                    "name the supply cap: `Token(max_supply: {})`",
+                    self.text(&cap)
+                ),
+            );
+        }
+        let parameter = self.bump()?;
+        if parameter.kind == Kind::Quoted || parameter.text != "max_supply" {
+            self.bump()?;
+            let cap = self.expr(0)?;
+            let rewrite = format!("Token(max_supply: {})", self.text(&cap));
+            return fail(
+                at,
+                if parameter.kind == Kind::Word
+                    && names::key(&parameter.text) == names::key("max_supply")
+                {
+                    format!(
+                        "`{}`: write `max_supply` (the parameter has a single spelling, in \
+                         snake_case): `{rewrite}`",
+                        parameter.text
+                    )
+                } else {
+                    format!(
+                        "unknown parameter `{}`: only max_supply exists, the supply cap of the \
+                         token: `{rewrite}`",
+                        parameter.text
+                    )
+                },
+            );
+        }
+        self.expect(":")?;
+        let cap = self.expr(0)?;
+        self.take(",")?;
+        if !self.is(")") {
+            return fail(
+                self.t.at,
+                if self.t.kind == Kind::Word {
+                    format!(
+                        "unknown parameter `{}`: only max_supply exists, the supply cap of the \
+                         token",
+                        self.t.text
+                    )
+                } else {
+                    format!("expected `)`, found `{}`", self.t.text)
+                },
+            );
+        }
+        self.bump()?;
+        Ok(Some(cap))
+    }
+    fn annotation(&mut self) -> Result<Option<Type>> {
+        if self.take(":")? {
+            Ok(Some(self.ty()?))
+        } else {
+            Ok(None)
+        }
+    }
+    // `visibility`: of the function (`public`, `readonly`, `private`), or `method` for the
+    // method of an interface.
+    fn params(&mut self, visibility: &'static str) -> Result<Params> {
+        self.expect("(")?;
+        if self.take(")")? {
+            Ok(vec![])
+        } else {
+            self.fields(")", false, Place::Parameter(visibility))
+        }
+    }
+    fn fields(&mut self, end: &str, trailing: bool, place: Place) -> Result<Params> {
+        let mut out = vec![];
+        let mut seen = BTreeMap::new();
+        loop {
+            let mut attributes = Attributes::default();
+            while self.is("@") {
+                self.attribute(&mut attributes)?;
+            }
+            if let Some((at, ..)) = attributes.name.as_ref().filter(|_| !place.publishable()) {
+                return fail(
+                    *at,
+                    if place == Place::Field {
+                        "`@name(\"…\")` is not yet written on a field: write the Clarity name \
+                         of the field between backticks, for example `` `Raw_Field`: uint ``"
+                    } else {
+                        NAME_PLACE
+                    },
+                );
+            }
+            if !attributes.allow.is_empty() {
+                return fail(
+                    self.t.at,
+                    "`@allow(…)` is written before a function, before a statement, before an \
+                     import, or before `contract` for the whole contract",
+                );
+            }
+            let mut n = self.declared(place)?;
+            if let Some(name) = attributes.name {
+                Self::rename(&mut n, name)?;
+            }
+            Self::distinct(&mut seen, &n)?;
+            self.expect(":")?;
+            out.push((n, self.ty()?));
+            if self.take(end)? {
+                break;
+            }
+            self.expect(",")?;
+            if trailing && self.take(end)? {
+                break;
+            }
+        }
+        Ok(out)
+    }
+    fn close_type(&mut self) -> Result<()> {
+        if self.is(">=") {
+            self.t.text = "=".into();
+            self.t.at += 1;
+            Ok(())
+        } else {
+            self.expect(">")
+        }
+    }
+    fn bound(&mut self) -> Result<Type> {
+        let at = self.t.at;
+        if self.t.kind != Kind::Number {
+            return fail(at, "expected a decimal bound");
+        }
+        let n = decimal(&self.bump()?.text, at)?;
+        n.parse::<u32>().map_err(|_| Error {
+            at,
+            message: "bound out of range".into(),
+        })?;
+        Ok(Type::Bound(n))
+    }
+    fn ty(&mut self) -> Result<Type> {
+        self.depth += 1;
+        if self.depth > 160 {
+            return fail(self.t.at, "types nested too deeply");
+        }
+        let mut t = if self.take("{")? {
+            Type::Tuple(self.fields("}", true, Place::Field)?.into())
+        } else {
+            if !matches!(self.t.kind, Kind::Word | Kind::Quoted) {
+                return fail(self.t.at, "expected a type");
+            }
+            let token = self.bump()?;
+            let n = token.text;
+            if token.kind == Kind::Quoted {
+                Type::Alias(n)
+            } else {
+                match n.as_str() {
+                    "Buff" | "Ascii" | "Utf8" => {
+                        self.expect("<")?;
+                        let b = self.bound()?;
+                        self.close_type()?;
+                        Type::Form(n, vec![b])
+                    }
+                    "Trait" => {
+                        self.expect("<")?;
+                        let a = self.reference()?;
+                        self.close_type()?;
+                        Type::Trait(a)
+                    }
+                    "Result" | "List" => {
+                        self.expect("<")?;
+                        let a = self.ty()?;
+                        self.expect(",")?;
+                        let b = if n == "List" {
+                            self.bound()?
+                        } else {
+                            self.ty()?
+                        };
+                        self.close_type()?;
+                        Type::Form(n, vec![a, b])
+                    }
+                    _ => Type::Named(n),
+                }
+            }
+        };
+        let mut nested = 0;
+        while self.is("?") || self.is("??") {
+            let times = self.bump()?.text.len();
+            nested += times;
+            if nested > 128 {
+                return fail(self.t.at, "too many nested optional types");
+            }
+            for _ in 0..times {
+                t = Type::Form("optional".into(), vec![t])
+            }
+        }
+        self.depth -= 1;
+        Ok(t)
+    }
+    fn trait_path(&mut self) -> Result<TraitPath> {
+        let at = self.t.at;
+        let Some(contract) = self.contract_path()? else {
+            return fail(at, "expected a trait path");
+        };
+        self.expect("::")?;
+        let name = self.segment()?;
+        Ok(TraitPath { contract, name })
+    }
+    fn block(&mut self) -> Result<Block> {
+        self.block_body(Mode::Value)
+    }
+    // A `true` the parser adds where an instruction block ends: its value is never read.
+    fn open_tail(at: At) -> Box<Expr> {
+        Box::new(Expr {
+            at,
+            end: at,
+            kind: ExprKind::Literal("true".into()),
+        })
+    }
+    fn block_body(&mut self, mode: Mode) -> Result<Block> {
+        self.expect("{")?;
+        let mut stmts = vec![];
+        let mut allow = vec![];
+        let mut returns = None;
+        let (tail, end) = loop {
+            // `@allow(…)` before a statement: the warnings named are silenced in it.
+            let mut attributes = Attributes::default();
+            while self.is("@") {
+                self.attribute(&mut attributes)?;
+            }
+            if let Some((at, ..)) = attributes.name {
+                return fail(
+                    at,
+                    "`@name(\"…\")` is written before a published declaration (fn, state, \
+                     map, fungible, nonfungible, const) or before a parameter, not before a \
+                     statement",
+                );
+            }
+            let at = self.t.at;
+            Self::relayed_on_declaration(&attributes.allow, "a statement")?;
+            if !attributes.allow.is_empty() {
+                if self.is("}") {
+                    return fail(
+                        at,
+                        "expected a statement after `@allow(…)`: it is written before a \
+                         statement, a function or `contract`",
+                    );
+                }
+                allow.push((stmts.len(), attributes.allow));
+            }
+            if self.is("}") {
+                if mode == Mode::Value {
+                    return fail(at, Self::no_final_value(stmts.last()));
+                }
+                self.bump()?;
+                break (Self::open_tail(at), End::Open);
+            }
+            if self.take("return")? {
+                if self.is(";") || self.is("}") {
+                    return fail(
+                        self.t.at,
+                        "return expects a value: `return e;`. A function always returns a \
+                         value, for example ok(true) or true",
+                    );
+                }
+                let e = self.expr(0)?;
+                self.expect(";")?;
+                if !self.is("}") {
+                    return fail(
+                        self.t.at,
+                        "unreachable statement: return ends the block, expected `}`",
+                    );
+                }
+                self.bump()?;
+                returns = Some(at);
+                break (Box::new(e), End::Return);
+            }
+            if self.take("let")? {
+                if self.is("{") {
+                    return self.destructuring(at);
+                }
+                if self.is("mut") && matches!(self.lex.clone().next()?.kind, Kind::Word) {
+                    return fail(
+                        self.t.at,
+                        "`let mut`: a binding is immutable, Clarity has no mutable local \
+                         variable. Bind each new value under another name; for a value that \
+                         changes between two calls, a `state` variable",
+                    );
+                }
+                let n = self.declared(Place::Binding)?;
+                let t = self.annotation()?;
+                self.expect("=")?;
+                let e = self.expr(0)?;
+                self.expect(";")?;
+                stmts.push(Stmt::Let(at, n, t, e));
+                continue;
+            }
+            if self.take("require")? {
+                stmts.push(self.require(at)?);
+                self.expect(";")?;
+                continue;
+            }
+            if self.t.kind == Kind::Word && matches!(self.t.text.as_str(), "for" | "while") {
+                let next = self.lex.clone().next()?;
+                if matches!(next.kind, Kind::Word | Kind::Quoted) || next.text == "(" {
+                    return fail(at, NO_LOOP);
+                }
+            }
+            let e = if self.is("if") || self.is("match") {
+                match self.conditional(true)? {
+                    Conditional::Statement(cond) => {
+                        self.take(";")?;
+                        let diverges = Self::diverges(&cond);
+                        stmts.push(Stmt::If(cond));
+                        if !diverges {
+                            continue;
+                        }
+                        // Every branch returns: nothing after the statement can run (R6).
+                        if !self.is("}") {
+                            return fail(self.t.at, UNREACHABLE);
+                        }
+                        let close = self.t.at;
+                        self.bump()?;
+                        break (Self::open_tail(close), End::Return);
+                    }
+                    Conditional::Value(kind) => {
+                        let end = self.end;
+                        let e = self.postfix(Expr { at, end, kind })?;
+                        self.infix(e, 0, at)?
+                    }
+                }
+            } else {
+                self.expr(0)?
+            };
+            if let Some(op) = self.assignment()? {
+                // The lowering tells the places that can be assigned from the others.
+                let v = self.expr(0)?;
+                self.expect(";")?;
+                stmts.push(Stmt::Store(at, e, op, v));
+            } else if self.take(";")? {
+                stmts.push(Stmt::Eval(e))
+            } else if matches!(e.kind, ExprKind::Assets(_)) && !self.is("}") {
+                return fail(
+                    self.t.at,
+                    "the result of this block is a Result<T, uint>: handle it with `?`, \
+                     `?? return e`, `match` or `let _ = …;`",
+                );
+            } else {
+                if !self.is("}") {
+                    let what = match &e.kind {
+                        ExprKind::Match(_, _, None) => Some("this match"),
+                        ExprKind::Match(_, _, Some(_)) => Some("this if let"),
+                        ExprKind::Branch(..) => Some("this if"),
+                        _ => None,
+                    };
+                    if let Some(what) = what {
+                        return fail(
+                            self.t.at,
+                            format!(
+                                "expected `;` after {what} used as a statement: its branches \
+                                 end with values, which the statement ignores. Write `;` after \
+                                 `}}`, or branches of statements `{{ …; }}`"
+                            ),
+                        );
+                    }
+                }
+                self.expect("}")?;
+                break (Box::new(e), End::Value);
+            }
+        };
+        Ok(Block {
+            stmts,
+            tail,
+            returns,
+            end,
+            allow,
+            bare: false,
+        })
+    }
+    // Why a function body has no final value: what to write.
+    fn no_final_value(last: Option<&Stmt>) -> String {
+        let continues = matches!(last, Some(Stmt::If(_)));
+        format!(
+            "expected a final value before `}}`: a function ends with `return e;` or with a \
+             value{}",
+            if continues {
+                ". The preceding statement has a branch that continues (no else, or a block \
+                 that does not end with return): end with `return e;`"
+            } else {
+                ""
+            }
+        )
+    }
+    // `require(c, e)`, `require` consumed.
+    fn require(&mut self, at: At) -> Result<Stmt> {
+        self.expect("(")?;
+        let c = self.expr(0)?;
+        self.expect(",")?;
+        let e = self.expr(0)?;
+        self.expect(")")?;
+        Ok(Stmt::Require(at, c, e))
+    }
+    // `let { a, b } = t;`: not yet in the language. What to write, with the names of the source.
+    fn destructuring<T>(&mut self, at: At) -> Result<T> {
+        self.expect("{")?;
+        let mut names = vec![];
+        while matches!(self.t.kind, Kind::Word) && !self.is("}") {
+            names.push(self.bump()?.text);
+            if !self.take(",")? {
+                break;
+            }
+        }
+        let source = if self.take("}")? && self.take("=")? {
+            let e = self.expr(0)?;
+            Some(self.text(&e))
+        } else {
+            None
+        };
+        let rewrite = match (&source, names.is_empty()) {
+            (Some(t), false) => names
+                .iter()
+                .map(|n| format!("let {n} = {t}.{n};"))
+                .collect::<Vec<_>>()
+                .join(" "),
+            _ => "let a = t.a;".to_owned(),
+        };
+        fail(
+            at,
+            format!(
+                "destructuring `let {{ … }} = …` is not available yet: bind each field, \
+                 `{rewrite}`"
+            ),
+        )
+    }
+    // Whether every branch of a statement ends with `return`: nothing after it runs.
+    fn diverges(cond: &Cond) -> bool {
+        cond.then.end == End::Return
+            && match &cond.otherwise {
+                None => false,
+                Some(Else::Block(b)) => b.end == End::Return,
+                Some(Else::If(next)) => Self::diverges(next),
+            }
+    }
+    // `=` or a compound assignment `+=`, `-=`, `*=`, `/=`, `%=`, consumed: `Some(None)` for `=`,
+    // `Some(Some(op))` for `op=`; `None` when no assignment follows.
+    fn assignment(&mut self) -> Result<Option<Option<String>>> {
+        if self.t.kind != Kind::Symbol {
+            return Ok(None);
+        }
+        let op = match self.t.text.as_str() {
+            "=" => None,
+            "+=" | "-=" | "*=" | "/=" | "%=" => Some(self.t.text[..1].to_owned()),
+            _ => return Ok(None),
+        };
+        self.bump()?;
+        Ok(Some(op))
+    }
+    // An `if` chain or a `match`, from its first word. `statement`: it stands at the start of a
+    // statement, where it may be an instruction; anywhere else it is a value (R4).
+    fn conditional(&mut self, statement: bool) -> Result<Conditional> {
+        let start = self.t.at;
+        self.depth += 1;
+        if self.depth > 160 {
+            return fail(start, "if or match nested too deeply");
+        }
+        let parsed = if self.take("match")? {
+            self.matching(start, statement)
+        } else {
+            self.expect("if")?;
+            self.chain(start, statement)
+        };
+        self.depth -= 1;
+        parsed
+    }
+    // `if c { … } else if let some(v) = x { … } else { … }`, `if` consumed.
+    fn chain(&mut self, start: At, statement: bool) -> Result<Conditional> {
+        let mut arms: Vec<Arm> = vec![];
+        let mut last = None;
+        let mut at = start;
+        loop {
+            if arms.len() == 64 {
+                return fail(at, "else if chain too long");
+            }
+            let test = if self.take("let")? {
+                self.pattern()?
+            } else {
+                Link::Bool(self.expr(0)?)
+            };
+            let block = self.block_body(Mode::Any)?;
+            arms.push(Arm { at, test, block });
+            if !self.is("else") {
+                break;
+            }
+            self.bump()?;
+            at = self.t.at;
+            if !self.take("if")? {
+                last = Some(self.block_body(Mode::Any)?);
+                break;
+            }
+        }
+        let ends: Vec<Option<End>> = arms
+            .iter()
+            .map(|a| Some(a.block.end))
+            .chain(last.iter().map(|b| Some(b.end)))
+            .collect();
+        let letting = matches!(arms[0].test, Link::Let(..));
+        match (shape(&ends, last.is_some()), statement) {
+            (Shape::Statement | Shape::Diverging, true) => Ok(Conditional::Statement(Box::new(
+                Self::statement_chain(arms, last),
+            ))),
+            (Shape::Value | Shape::Diverging, _) => {
+                Ok(Conditional::Value(self.value_chain(arms, last.unwrap())))
+            }
+            (Shape::Statement, false) => fail(
+                start,
+                if letting {
+                    "an if let without a value is only used as a statement: end each branch \
+                     with a value, else included"
+                } else {
+                    "an if without a value is only used as a statement: end each branch with a \
+                     value, else included"
+                },
+            ),
+            (Shape::NoElse, _) => fail(
+                self.t.at,
+                if letting {
+                    "expected `else`: an if let used as a value gives a value in each case, \
+                     else included. To act only when the value is present, end its statements \
+                     with `;`"
+                } else {
+                    "expected `else`: an if without else produces no value (end its statements \
+                     with `;`)"
+                },
+            ),
+            (Shape::Mixed, _) => fail(start, MIXED_BRANCHES),
+        }
+    }
+    // `some(v) = x`, `ok(v) = x` or `err(e) = x`, after `if let`.
+    fn pattern(&mut self) -> Result<Link> {
+        let at = self.t.at;
+        let pattern = match self.t.text.as_str() {
+            "some" if self.t.kind == Kind::Word => Pattern::Some,
+            "ok" if self.t.kind == Kind::Word => Pattern::Ok,
+            "err" if self.t.kind == Kind::Word => Pattern::Err,
+            "none" => {
+                return fail(
+                    at,
+                    "`if let none` does not exist: test the absence with \
+                     `if x.is_none() { … }`, or open the value with \
+                     `if let some(v) = x { … } else { … }`",
+                )
+            }
+            "Some" | "Ok" | "Err" | "None" => {
+                return fail(
+                    at,
+                    format!(
+                        "`{}`: patterns are written in lowercase, `if let {}(v) = x`",
+                        self.t.text,
+                        self.t.text.to_lowercase()
+                    ),
+                )
+            }
+            _ => {
+                return fail(
+                    at,
+                    "expected a pattern after `if let`: some(v), ok(v) or err(e)",
+                )
+            }
+        };
+        self.bump()?;
+        self.expect("(")?;
+        let name = self.declared(Place::Binding)?;
+        self.expect(")")?;
+        self.expect("=")?;
+        let subject = self.expr(0)?;
+        Ok(Link::Let(pattern, name, subject))
+    }
+    // The arms of a response opened by `if let ok(v)` or `if let err(e)`: the other side gets a
+    // binding of its own, which the source does not write.
+    fn response(pattern: Pattern, name: Name, then: Block, other: Block, at: At) -> MatchArms {
+        let written = BoundArm { name, body: then };
+        let implicit = BoundArm {
+            name: Name::implicit(at),
+            body: other,
+        };
+        match pattern {
+            Pattern::Err => MatchArms::Response {
+                ok: implicit,
+                err: written,
+            },
+            _ => MatchArms::Response {
+                ok: written,
+                err: implicit,
+            },
+        }
+    }
+    // A chain used as a value: nested `if` and `match`, each `else` holding the rest.
+    fn value_chain(&self, mut arms: Vec<Arm>, mut other: Block) -> ExprKind {
+        let end = self.end;
+        loop {
+            let Arm { at, test, block } = arms.pop().unwrap();
+            let kind = match test {
+                Link::Bool(test) => ExprKind::Branch(Box::new(test), block, other),
+                Link::Let(Pattern::Some, name, subject) => ExprKind::Match(
+                    Box::new(subject),
+                    Box::new(MatchArms::Optional {
+                        some: BoundArm { name, body: block },
+                        none: other,
+                    }),
+                    Some(Pattern::Some),
+                ),
+                Link::Let(pattern, name, subject) => ExprKind::Match(
+                    Box::new(subject),
+                    Box::new(Self::response(pattern, name, block, other, at)),
+                    Some(pattern),
+                ),
+            };
+            if arms.is_empty() {
+                return kind;
+            }
+            other = Block::value(Expr { at, end, kind });
+        }
+    }
+    // A chain used as a statement: each `else if` is the `else` of the one before.
+    fn statement_chain(mut arms: Vec<Arm>, last: Option<Block>) -> Cond {
+        let mut otherwise = last.map(Else::Block);
+        loop {
+            let Arm { at, test, block } = arms.pop().unwrap();
+            let test = match test {
+                Link::Bool(e) => Test::Bool(e),
+                Link::Let(pattern, binding, subject) => Test::Let {
+                    pattern,
+                    binding,
+                    subject,
+                    other: (pattern != Pattern::Some).then(|| Name::implicit(at)),
+                    matched: false,
+                },
+            };
+            let cond = Cond {
+                at,
+                test,
+                then: block,
+                otherwise,
+            };
+            if arms.is_empty() {
+                return cond;
+            }
+            otherwise = Some(Else::If(Box::new(cond)));
+        }
+    }
+    fn expr(&mut self, min: u8) -> Result<Expr> {
+        let at = self.t.at;
+        let e = self.prefix()?;
+        self.infix(e, min, at)
+    }
+    // The operators that follow a first operand `e`, which starts at `at`.
+    fn infix(&mut self, mut e: Expr, min: u8, at: At) -> Result<Expr> {
+        self.depth += 1;
+        if self.depth > 160 {
+            return fail(self.t.at, "expression nested too deeply");
+        }
+        let mut previous = 0;
+        let mut count = 0;
+        while let Some((prec, right)) = precedence(&self.t.text) {
+            if self.t.kind != Kind::Symbol || prec < min {
+                break;
+            }
+            if previous == prec && matches!(prec, 4 | 5) {
+                return fail(self.t.at, "ambiguous chained comparison");
+            }
+            count += 1;
+            if count > 256 {
+                return fail(at, "infix expression too long");
+            }
+            let op = self.bump()?;
+            if op.text == "!=" && self.is("=") && self.t.at == op.at + 2 {
+                return fail(
+                    op.at,
+                    "`!==` is ambiguous: write `x! == y` or `(x!) == y` to compare the forced \
+                     value, `x != y` for an inequality",
+                );
+            }
+            let op = op.text;
+            // `x ?? return e` leaves the function; without `return`, `??` is a lazy default.
+            let exits = op == "??" && self.t.kind == Kind::Word && self.take("return")?;
+            if exits && (self.is(";") || self.is(")") || self.is(",") || self.is("}")) {
+                return fail(self.t.at, "expected an exit value after `?? return`");
+            }
+            let rhs = self.expr(if right { prec } else { prec + 1 })?;
+            let kind = if exits {
+                ExprKind::Unwrap(Box::new(e), Box::new(rhs))
+            } else {
+                ExprKind::Binary(op, Box::new(e), Box::new(rhs))
+            };
+            let end = self.end;
+            e = Expr { at, end, kind };
+            previous = prec;
+        }
+        self.depth -= 1;
+        Ok(e)
+    }
+    fn prefix(&mut self) -> Result<Expr> {
+        use ExprKind::*;
+        let at = self.t.at;
+        let k = if self.is("!") || self.is("-") {
+            let op = self.bump()?.text;
+            if op == "-"
+                && self.t.kind == Kind::Number
+                && !self.t.text.starts_with("0x")
+                && !self.t.text.ends_with('u')
+            {
+                let raw = self.bump()?.text;
+                let n = decimal(&raw, at)?;
+                let signed = format!("-{n}").parse::<i128>().map_err(|_| Error {
+                    at,
+                    message: "signed integer out of range".into(),
+                })?;
+                Literal(signed.to_string())
+            } else {
+                Unary(op, Box::new(self.expr(8)?))
+            }
+        } else if self.is("match") || self.is("if") {
+            match self.conditional(false)? {
+                Conditional::Value(kind) => kind,
+                Conditional::Statement(_) => unreachable!("a value position gives a value"),
+            }
+        } else if self.is("return") {
+            return fail(
+                at,
+                "return is written at the start of a statement, `return e;`, and leaves the \
+                 function. Inside an expression, `x ?? return e` leaves the function when x is \
+                 none or err(…)",
+            );
+        } else if self.is("else") {
+            return fail(
+                at,
+                "else without if: `else` directly follows the block of an if, without `;` \
+                 between them",
+            );
+        } else if self.take("clarity")? {
+            if self.take("::")? {
+                // A plain name is a Lucid spelling of the primitive (`clarity::is_standard`);
+                // backticks give the exact one, needed for `?`, `!` and `/`.
+                match self.t.kind {
+                    Kind::Quoted => {
+                        let token = self.bump()?;
+                        // After `clarity::` a word of the language is read as a name too.
+                        if let Some(spelled) = names::lucid(&token.text) {
+                            return fail(
+                                token.at,
+                                format!(
+                                    "`` clarity::`{}` ``: backticks designate a name without a \
+                                     Lucid spelling; write `clarity::{spelled}`",
+                                    token.text
+                                ),
+                            );
+                        }
+                        Intrinsic(token.text)
+                    }
+                    Kind::Word => {
+                        let token = self.bump()?;
+                        if names::capital(&token.text) {
+                            // The name of the documentation of Clarity, each `-` written `_`.
+                            return fail(
+                                token.at,
+                                format!(
+                                    "`clarity::{}`: capital letter in a name. A primitive is \
+                                     written as in Clarity, each `-` turned into `_`: write \
+                                     `clarity::{}`",
+                                    token.text,
+                                    names::snake_case(&token.text)
+                                ),
+                            );
+                        }
+                        if let Some(problem) = names::other_problem(&token.text, false) {
+                            return fail(token.at, problem);
+                        }
+                        Intrinsic(names::kebab(&token.text))
+                    }
+                    _ => {
+                        return fail(
+                            self.t.at,
+                            "expected a primitive name after `clarity::`: a plain name \
+                             (clarity::merge) or an exact name between backticks \
+                             (clarity::`sha512/256`)",
+                        )
+                    }
+                }
+            } else {
+                self.expect("<")?;
+                let t = self.ty()?;
+                self.close_type()?;
+                let mut forms = self.native()?;
+                if forms.len() != 1 {
+                    return fail(at, "expected exactly one Clarity expression");
+                }
+                Native(t, forms.remove(0))
+            }
+        } else if self.take("(")? {
+            let e = self.expr(0)?;
+            self.expect(")")?;
+            return self.postfix(e);
+        } else if self.take("[")? {
+            let mut items = vec![];
+            while !self.take("]")? {
+                items.push(self.expr(0)?);
+                if !self.is("]") {
+                    self.expect(",")?;
+                }
+            }
+            List(items)
+        } else if self.take("{")? {
+            // `{ ...base, f: x }`: one spread, first.
+            let base = if self.take("...")? {
+                let base = self.expr(0)?;
+                if !self.is("}") {
+                    self.expect(",")?;
+                }
+                if self.is("}") {
+                    let text = self.text(&base);
+                    return fail(
+                        at,
+                        format!(
+                            "`{{ ...{text} }}` changes nothing: write `{text}`. A spread is \
+                             written with the fields it replaces or adds: `{{ ...{text}, \
+                             field: value }}`"
+                        ),
+                    );
+                }
+                Some(base)
+            } else {
+                None
+            };
+            let mut fields = vec![];
+            let mut seen = BTreeMap::new();
+            loop {
+                if self.is("...") {
+                    return self.misplaced_spread(base.as_ref(), &fields);
+                }
+                let n = self.declared(Place::Field)?;
+                Self::distinct(&mut seen, &n)?;
+                self.expect(":")?;
+                fields.push((n, self.expr(0)?));
+                if self.take("}")? {
+                    break;
+                }
+                self.expect(",")?;
+                if self.take("}")? {
+                    break;
+                }
+            }
+            match base {
+                Some(base) => Spread(Box::new(base), fields),
+                None => Tuple(fields),
+            }
+        } else if let Some(contract) = self.contract_path()? {
+            Path(contract)
+        } else if self.t.kind == Kind::Principal {
+            Literal(self.bump()?.text)
+        } else if self.t.kind == Kind::Number {
+            let s = self.bump()?.text;
+            Literal(number(&s, at)?)
+        } else if self.t.kind == Kind::String
+            || self.is("true")
+            || self.is("false")
+            || self.is("none")
+        {
+            Literal(self.bump()?.text)
+        } else if self.opens("as", "contract")? || self.opens("restrict", "assets")? {
+            Assets(Box::new(self.asset_scope()?))
+        } else if self.t.kind == Kind::Word && ROOTS.contains(&self.t.text.as_str()) {
+            Namespace(self.bump()?.text)
+        } else if self.is("from_consensus_buff") {
+            // `from_consensus_buff<T>(buffer)`: the type to decode, then the buffer.
+            self.bump()?;
+            if !self.is("<") {
+                return fail(
+                    at,
+                    "`from_consensus_buff` takes the type to decode: write \
+                     `from_consensus_buff<T>(buffer)`, for example \
+                     `from_consensus_buff<uint>(b)`; the result is a T?",
+                );
+            }
+            self.expect("<")?;
+            let t = self.ty()?;
+            self.close_type()?;
+            self.expect("(")?;
+            if self.is(")") {
+                return fail(self.t.at, DECODE_ARGUMENT);
+            }
+            let buffer = self.expr(0)?;
+            if !self.is(")") {
+                return fail(self.t.at, DECODE_ARGUMENT);
+            }
+            self.expect(")")?;
+            Decode(t, Box::new(buffer))
+        } else if self.is("ok") || self.is("err") || self.is("some") {
+            let text = self.bump()?.text;
+            let exact = false;
+            Name(crate::ast::Name::new(at, text, exact))
+        } else {
+            let n = self.reference()?;
+            // A contract imported by name: its literal.
+            let imported = self
+                .contracts
+                .iter_mut()
+                .find(|(text, ..)| !n.exact && *text == n.text);
+            match imported {
+                Some((_, contract, used)) => {
+                    *used = true;
+                    Path(contract.clone())
+                }
+                None => Name(n),
+            }
+        };
+        let end = self.end;
+        self.postfix(Expr { at, end, kind: k })
+    }
+    // An expression as the source writes it, on one line, for a diagnostic.
+    fn text(&self, e: &Expr) -> String {
+        self.lex.src[e.at..e.end]
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+    // A second spread, or one after a field: `merge` joins two tuples, the base and the fields
+    // written. What to write instead, with the names of the source.
+    fn misplaced_spread(&mut self, base: Option<&Expr>, fields: &[(Name, Expr)]) -> Result<Expr> {
+        let at = self.t.at;
+        self.expect("...")?;
+        let other = self.expr(0)?;
+        let other = self.text(&other);
+        let written: Vec<String> = fields
+            .iter()
+            .map(|(n, x)| format!("{n}: {}", self.text(x)))
+            .collect();
+        fail(
+            at,
+            match base {
+                None => format!(
+                    "the spread is written first in the tuple: `{{ ...{other}, {} }}`",
+                    written.join(", ")
+                ),
+                Some(base) => {
+                    let base = self.text(base);
+                    format!(
+                        "a single spread per tuple, first: `{{ ...{base}, {} }}` replaces or \
+                         adds the fields written. To join two whole tuples: \
+                         `clarity::merge({base}, {other})`",
+                        if written.is_empty() {
+                            "field: value".to_owned()
+                        } else {
+                            written.join(", ")
+                        }
+                    )
+                }
+            },
+        )
+    }
+    // Two words that open a form only when they follow each other (`as contract`,
+    // `restrict assets`): alone, each stays an ordinary name.
+    fn opens(&self, first: &str, second: &str) -> Result<bool> {
+        if self.t.kind != Kind::Word || self.t.text != first {
+            return Ok(false);
+        }
+        let next = self.lex.clone().next()?;
+        Ok(next.kind == Kind::Word && next.text == second)
+    }
+    // `as contract [with allowances] { … }` or
+    // `restrict assets of owner [with allowances] { … }`, from its first word.
+    fn asset_scope(&mut self) -> Result<AssetScope> {
+        let restrict = self.bump()?.text == "restrict";
+        self.bump()?;
+        let owner = if restrict {
+            if !self.take("of")? {
+                return fail(
+                    self.t.at,
+                    "expected `of`: restrict assets of <owner> with … { … }",
+                );
+            }
+            Some(self.expr(0)?)
+        } else {
+            None
+        };
+        let mut allowances = vec![];
+        if self.take("with")? {
+            loop {
+                if self.t.kind != Kind::Word && self.t.kind != Kind::Quoted {
+                    return fail(self.t.at, format!("expected an allocation: {ALLOWANCES}"));
+                }
+                let token = self.bump()?;
+                let name = Name::new(token.at, token.text, token.kind == Kind::Quoted);
+                let args = if self.take("(")? {
+                    let mut args = vec![];
+                    while !self.take(")")? {
+                        args.push(self.expr(0)?);
+                        if !self.is(")") {
+                            self.expect(",")?;
+                        }
+                    }
+                    Some(args)
+                } else {
+                    None
+                };
+                allowances.push(Allowance { name, args });
+                if !self.take(",")? {
+                    break;
+                }
+            }
+        }
+        if !self.is("{") {
+            return fail(
+                self.t.at,
+                format!(
+                    "expected `{{`, found `{}`: the body of the block follows the allocations \
+                     ({ALLOWANCES})",
+                    self.t.text
+                ),
+            );
+        }
+        let body = self.block_body(Mode::Any)?;
+        Ok(AssetScope {
+            owner,
+            allowances,
+            body,
+        })
+    }
+    // `match x { some(v) => …, none => … }` or `{ ok(v) => …, err(e) => … }`, `match`
+    // consumed. An arm is a block, or one instruction or expression without braces.
+    fn matching(&mut self, start: At, statement: bool) -> Result<Conditional> {
+        let subject = self.expr(0)?;
+        let open = self.t.at;
+        self.expect("{")?;
+        let mut arms: Vec<(At, String, Option<Name>, Body)> = Vec::with_capacity(2);
+        while !self.take("}")? {
+            let at = self.t.at;
+            if arms.len() == 2 {
+                return fail(at, "match accepts exactly two branches");
+            }
+            let expected_pattern = "expected a pattern some(v), none, ok(v) or err(e): match \
+                opens an optional value or a Result. To compare values, write if / else if";
+            if self.t.kind != Kind::Word {
+                return fail(at, expected_pattern);
+            }
+            let tag = self.bump()?.text;
+            let name = match tag.as_str() {
+                "none" => None,
+                "some" | "ok" | "err" => {
+                    self.expect("(")?;
+                    let name = self.declared(Place::Binding)?;
+                    self.expect(")")?;
+                    Some(name)
+                }
+                _ => return fail(at, expected_pattern),
+            };
+            self.expect("=>")?;
+            let body = self.arm_body()?;
+            arms.push((at, tag, name, body));
+            if !self.take(",")? {
+                self.expect("}")?;
+                break;
+            }
+        }
+        let tags: Vec<&str> = arms.iter().map(|a| a.1.as_str()).collect();
+        let optional = match tags.as_slice() {
+            ["some", "none"] | ["none", "some"] => true,
+            ["ok", "err"] | ["err", "ok"] => false,
+            _ => {
+                return fail(
+                    open,
+                    "match must cover some and none, or ok and err, once each",
+                )
+            }
+        };
+        let ends: Vec<Option<End>> = arms
+            .iter()
+            .map(|a| match &a.3 {
+                Body::Block(b) => Some(b.end),
+                Body::Bare(_) => None,
+            })
+            .collect();
+        let kind = shape(&ends, true);
+        // The first arm, in the order of Clarity: `some` or `ok`.
+        if matches!(arms[0].1.as_str(), "none" | "err") {
+            arms.swap(0, 1);
+        }
+        let [(_, _, first, a), (_, _, second, b)]: [_; 2] = arms.try_into().ok().unwrap();
+        let instruction =
+            matches!(kind, Shape::Statement) || (matches!(kind, Shape::Diverging) && statement);
+        let block = |body: Body| match body {
+            Body::Block(b) => b,
+            // In a match of instructions, an expression without braces is an ignored value.
+            Body::Bare(e) if instruction => Block {
+                stmts: vec![Stmt::Eval(e)],
+                tail: Self::open_tail(start),
+                returns: None,
+                end: End::Open,
+                allow: vec![],
+                bare: false,
+            },
+            Body::Bare(e) => Block::value(e),
+        };
+        let (then, other) = (block(a), block(b));
+        match kind {
+            Shape::Mixed => return fail(start, MIXED_BRANCHES),
+            Shape::NoElse => unreachable!("a match has its two arms"),
+            Shape::Statement if !statement => {
+                return fail(
+                    start,
+                    "a match of statements is only used as a statement: used as a value, each \
+                     branch ends with a value",
+                )
+            }
+            _ => {}
+        }
+        let first = first.unwrap();
+        if instruction {
+            return Ok(Conditional::Statement(Box::new(Cond {
+                at: start,
+                test: Test::Let {
+                    pattern: if optional { Pattern::Some } else { Pattern::Ok },
+                    binding: first,
+                    subject,
+                    other: second,
+                    matched: true,
+                },
+                then,
+                otherwise: Some(Else::Block(other)),
+            })));
+        }
+        let arms = if optional {
+            MatchArms::Optional {
+                some: BoundArm {
+                    name: first,
+                    body: then,
+                },
+                none: other,
+            }
+        } else {
+            MatchArms::Response {
+                ok: BoundArm {
+                    name: first,
+                    body: then,
+                },
+                err: BoundArm {
+                    name: second.unwrap(),
+                    body: other,
+                },
+            }
+        };
+        Ok(Conditional::Value(ExprKind::Match(
+            Box::new(subject),
+            Box::new(arms),
+            None,
+        )))
+    }
+    // What follows `=>`: a block, `return e`, `require(c, e)`, an assignment, or an expression.
+    fn arm_body(&mut self) -> Result<Body> {
+        let at = self.t.at;
+        let bare = |stmts: Vec<Stmt>, end: At| Block {
+            stmts,
+            tail: Self::open_tail(end),
+            returns: None,
+            end: End::Open,
+            allow: vec![],
+            bare: true,
+        };
+        if self.is("{") {
+            return Ok(Body::Block(self.block_body(Mode::Any)?));
+        }
+        if self.take("return")? {
+            let e = self.expr(0)?;
+            return Ok(Body::Block(Block {
+                stmts: vec![],
+                tail: Box::new(e),
+                returns: Some(at),
+                end: End::Return,
+                allow: vec![],
+                bare: true,
+            }));
+        }
+        if self.take("require")? {
+            let stmt = self.require(at)?;
+            return Ok(Body::Block(bare(vec![stmt], self.end)));
+        }
+        if self.is("let") {
+            return fail(
+                at,
+                "`let` in a match branch is written in a block: `=> { let x = …; … }`",
+            );
+        }
+        let e = if self.is("if") || self.is("match") {
+            match self.conditional(true)? {
+                // An `if` or a `match` of instructions is one instruction.
+                Conditional::Statement(cond) => {
+                    let end = if Self::diverges(&cond) {
+                        End::Return
+                    } else {
+                        End::Open
+                    };
+                    return Ok(Body::Block(Block {
+                        stmts: vec![Stmt::If(cond)],
+                        tail: Self::open_tail(self.end),
+                        returns: None,
+                        end,
+                        allow: vec![],
+                        bare: false,
+                    }));
+                }
+                Conditional::Value(kind) => {
+                    let end = self.end;
+                    let e = self.postfix(Expr { at, end, kind })?;
+                    self.infix(e, 0, at)?
+                }
+            }
+        } else {
+            self.expr(0)?
+        };
+        if let Some(op) = self.assignment()? {
+            let v = self.expr(0)?;
+            return Ok(Body::Block(bare(vec![Stmt::Store(at, e, op, v)], self.end)));
+        }
+        Ok(Body::Bare(e))
+    }
+    fn postfix(&mut self, mut e: Expr) -> Result<Expr> {
+        let at = e.at;
+        let mut count = 0;
+        loop {
+            let k = if self.take("(")? {
+                let mut a = vec![];
+                if !self.take(")")? {
+                    loop {
+                        a.push(self.expr(0)?);
+                        if self.is("=>") {
+                            return fail(
+                                a.last().map_or(self.t.at, |x| x.at),
+                                NO_ANONYMOUS_FUNCTION,
+                            );
+                        }
+                        if self.take(")")? {
+                            break;
+                        }
+                        self.expect(",")?
+                    }
+                }
+                ExprKind::Call(Box::new(e), a)
+            } else if self.take("[")? {
+                let k = self.expr(0)?;
+                self.expect("]")?;
+                ExprKind::Index(Box::new(e), Box::new(k))
+            } else if self.take(".")? {
+                // `map` declares a storage; after a dot it is the method of a sequence.
+                let n = if self.is("map") {
+                    let token = self.bump()?;
+                    Name::new(token.at, token.text, false)
+                } else {
+                    self.name()?
+                };
+                ExprKind::Member(Box::new(e), n)
+            } else if self.take("?")? {
+                ExprKind::Try(Box::new(e))
+            } else if self.take("!")? {
+                // The lexer reads `!=` first: `x!=y` stays a comparison, and the forced
+                // value of a comparison is written `x! == y` or `(x!) == y`.
+                ExprKind::Force(Box::new(e))
+            } else {
+                break;
+            };
+            count += 1;
+            if count > 256 {
+                return fail(at, "too many postfix operations");
+            }
+            let end = self.end;
+            e = Expr { at, end, kind: k };
+        }
+        Ok(e)
+    }
+}
+fn precedence(s: &str) -> Option<(u8, bool)> {
+    Some(match s {
+        "??" => (1, true),
+        "||" => (2, false),
+        "&&" => (3, false),
+        "==" | "!=" => (4, false),
+        "<" | ">" | ">=" | "<=" => (5, false),
+        "+" | "-" => (6, false),
+        "*" | "/" | "%" => (7, false),
+        _ => return None,
+    })
+}
+fn decimal(s: &str, at: At) -> Result<String> {
+    if s.is_empty()
+        || !s.bytes().all(|c| c.is_ascii_digit() || c == b'_')
+        || s.starts_with('_')
+        || s.ends_with('_')
+        || s.contains("__")
+    {
+        return fail(at, "invalid decimal literal");
+    }
+    Ok(s.replace('_', ""))
+}
+fn number(s: &str, at: At) -> Result<String> {
+    if let Some(hex) = s.strip_prefix("0x") {
+        if hex.len() % 2 != 0 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return fail(at, "invalid hexadecimal buffer");
+        }
+        return Ok(s.into());
+    }
+    if let Some(raw) = s.strip_suffix('u') {
+        let v = decimal(raw, at)?.parse::<u128>().map_err(|_| Error {
+            at,
+            message: "uint out of range".into(),
+        })?;
+        Ok(format!("u{v}"))
+    } else {
+        // Beyond the bound of an int, the literal can only be a uint: the type checker
+        // tells whether its context makes it one.
+        let v = decimal(s, at)?.parse::<u128>().map_err(|_| Error {
+            at,
+            message: "integer out of range".into(),
+        })?;
+        Ok(v.to_string())
+    }
+}

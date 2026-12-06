@@ -1,0 +1,5 @@
+contract Repro {
+    readonly fn f(xs: List<uint, 3>): uint? {
+        return xs[0u];
+    }
+}

@@ -1,0 +1,10 @@
+contract Repro {
+    state total: uint = 0u;
+    public fn f(a: uint): Result<uint, uint> {
+        if a > 1u {
+            if a > 5u { return err(1u); }
+            total = a;
+        }
+        return ok(a);
+    }
+}

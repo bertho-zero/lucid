@@ -1,0 +1,9 @@
+// Rule 1: map read under another spelling.
+// expected 7:16: error: `Owners` is not declared; close name: map `owners` (line 5); write `owners`
+
+contract Invalid {
+    map owners: Map<uint, principal>;
+    readonly fn f(id: uint): principal? {
+        return Owners[id];
+    }
+}

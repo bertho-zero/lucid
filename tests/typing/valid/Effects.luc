@@ -1,0 +1,63 @@
+// --dep ledger=ledger.clar
+// What a readonly function can do: Clarity counts as a write only the primitives that write,
+// a call of a function whose body writes, such a function given to map, filter or fold, a
+// call through a trait or a constant, and a call of a public function of another contract.
+// Reading, printing, a public function of the contract that writes nothing, a read-only
+// function of another contract and an asset block whose body writes nothing are allowed.
+// Constants and initial values need not be read-only.
+contract Effects {
+    map seen: Map<principal, uint>;
+    state total: uint = 0;
+    state ready: bool = prepare();
+    fungible coin: Token;
+    const MARKED = seen.set(contract.self, 1);
+
+    private fn prepare(): bool {
+        seen[contract.self] = 0;
+        return true;
+    }
+    private fn count(who: principal): uint {
+        return seen[who] ?? 0;
+    }
+    private fn tally(who: principal, acc: uint): uint {
+        return acc + count(who);
+    }
+    private fn known(who: principal): bool {
+        return seen[who].is_some();
+    }
+    private fn record(who: principal): bool {
+        seen[who] = count(who) + 1;
+        return true;
+    }
+    public fn status(): Result<uint, uint> {
+        require(ready, err(1));
+        return ok(total);
+    }
+    public fn visit(): Result<bool, uint> {
+        total += 1;
+        return ok(record(tx.sender));
+    }
+    readonly fn one(who: principal): uint {
+        return count(who);
+    }
+    readonly fn summary(who: principal): Result<uint, uint> {
+        print({ who: who, ready: ready, marked: MARKED });
+        let current = status()?;
+        return ok(current + one(who) + coin.balance_of(who) + stx.balance_of(who));
+    }
+    readonly fn all(xs: List<principal, 4>): List<uint, 4> {
+        return xs.map(one);
+    }
+    readonly fn sum(xs: List<principal, 4>): uint {
+        return xs.filter(known).fold(tally, 0);
+    }
+    readonly fn held(who: principal): uint {
+        return .ledger.balance(who) + clarity<uint> { (contract-call? .ledger balance who) };
+    }
+    readonly fn simulated(): Result<uint, uint> {
+        return as contract with stx(10) { total + 1 };
+    }
+    readonly fn limited(who: principal): Result<uint, uint> {
+        return restrict assets of who with stx(10) { count(who) };
+    }
+}

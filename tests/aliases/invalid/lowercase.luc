@@ -1,0 +1,5 @@
+// A type alias is a type name, in PascalCase.
+// expected 4:10: error: type alias `fee_amount` is written in PascalCase, without `_`: `FeeAmount`
+contract Lowercase {
+    type fee_amount = uint;
+}

@@ -1,0 +1,45 @@
+// Warning unreadable-height: a block that Clarity never reads, the result always none.
+// warning 15:30 [unreadable-height] `block.info(block.height).time` is always none: Clarity reads only the blocks before the current one, whose heights are below `block.height`. The time of the current block is `block.time`; the last readable block is `block.height - 1`
+// warning 18:62 [unreadable-height] `block.tenure_info(block.height + 1).vrf_seed` is always none: Clarity reads only the blocks before the current one, whose heights are below `block.height`; the last readable block is `block.height - 1`
+// warning 21:32 [unreadable-height] `block.burn_info(block.burn_height + 1).header_hash` is always none: Clarity reads only the Bitcoin blocks up to the current one, `block.burn_height`
+// warning 25:27 [unreadable-height] `block.info(now).header_hash`, where `now` is bound to `block.height`, is always none: Clarity reads only the blocks before the current one, whose heights are below `block.height`. The time of the current block is `block.time`; the last readable block is `block.height - 1`
+// warning 28:27 [unreadable-height] `block.info(0 + block.height).id_header_hash` is always none: Clarity reads only the blocks before the current one, whose heights are below `block.height`. The time of the current block is `block.time`; the last readable block is `block.height - 1`
+// Clarinet lints that are not the subject of this file: `0 + block.height` is one of the cases.
+@allow(clarinet:noop)
+contract UnreadableHeight {
+    state stamped: uint = 0;
+
+    // Positives: the current block, a later one, a later Bitcoin block, through a binding.
+    public fn stamp(): Result<uint, uint> {
+        // In the transaction that writes it, the time of the current block is always none.
+        stamped = block.info(block.height).time ?? 0;
+        return ok(stamped);
+    }
+    readonly fn seed(): Buff<32>? { return block.tenure_info(block.height + 1).vrf_seed; }
+    readonly fn next_bitcoin(): Buff<32>? {
+        // A later Bitcoin block is not known yet.
+        return block.burn_info(block.burn_height + 1).header_hash;
+    }
+    readonly fn bound(): Buff<32>? {
+        let now = block.height;
+        return block.info(now).header_hash;
+    }
+    readonly fn sum(): Buff<32>? {
+        return block.info(0 + block.height).id_header_hash;
+    }
+
+    // Negatives: the previous block, a past height, a parameter, the current Bitcoin block.
+    readonly fn previous(): uint? { return block.info(block.height - 1).time; }
+    readonly fn tenure(h: uint): Buff<32>? { return block.tenure_info(h).vrf_seed; }
+    readonly fn current_bitcoin(): Buff<32>? { return block.burn_info(block.burn_height).header_hash; }
+    readonly fn earlier_bitcoin(): Buff<32>? { return block.burn_info(block.burn_height - 6).header_hash; }
+    readonly fn current_time(): uint { return block.time; }
+    readonly fn rebound(): uint? {
+        let back = block.height - 2;
+        return block.info(back).time;
+    }
+
+    // Local suppression.
+    @allow(unreadable-height)
+    readonly fn always_none(): uint? { return block.info(block.height).time; }
+}

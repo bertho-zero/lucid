@@ -1,0 +1,7 @@
+// Rule 7: collisions checked on both names.
+// expected 6:11: error: @name("total"): `total` is already the name of the state variable `total` (line 5)
+
+contract Invalid {
+    state total: uint = 0;
+    @name("total") state amount: uint = 0;
+}

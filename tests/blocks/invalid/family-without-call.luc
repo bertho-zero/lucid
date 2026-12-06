@@ -1,0 +1,8 @@
+// A family is called with a height.
+// expected 6:22: error: `block.burn_info` reads a block at a height, one property at a time: write `block.burn_info(burn_height).header_hash`; properties: header_hash, pox_addrs
+
+contract Invalid {
+    readonly fn f(): uint? {
+        return block.burn_info;
+    }
+}

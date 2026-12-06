@@ -1,0 +1,53 @@
+// Aliases.luc written without type aliases, each type in full: the Clarity produced is the same.
+// --dep traits=../shared/traits.clar
+import { Payment } from "../shared/Payments.luc";
+import { reader as Reader } from .traits;
+
+contract Aliases {
+    struct Receipt { payment: Payment, uri: Ascii<256>? }
+
+    const EMPTY: Buff<34>? = none;
+    const LIMIT: uint = 4u;
+    state last: uint = 0;
+    state base_uri: Ascii<256> = "ipfs://";
+    map receipts: Map<principal, Receipt>;
+    nonfungible badge: Token<{ owner: principal, memo: Buff<34>? }>;
+
+    interface notary {
+        fn stamp(entry: { owner: principal, memo: Buff<34>? }): Result<uint, uint>;
+    }
+
+    public fn pay(amount: uint, memo: Buff<34>?): Result<uint, uint> {
+        let payment: Payment = { amount: amount, memo: memo };
+        receipts[tx.sender] = { payment: payment, uri: none };
+        last += amount;
+        return ok(last);
+    }
+    public fn read(feed: Trait<Reader>, id: uint): Result<uint, uint> {
+        return feed.read(id);
+    }
+    readonly fn first(entries: List<{ owner: principal, memo: Buff<34>? }, 3>): { owner: principal, memo: Buff<34>? }? {
+        return entries[0];
+    }
+    readonly fn total(ledger: List<Payment, 4>): uint {
+        return ledger.fold(add, 0);
+    }
+    private fn add(p: Payment, sum: uint): uint {
+        return p.amount + sum;
+    }
+    readonly fn decode(bytes: Buff<200>): { owner: principal, memo: Buff<34>? }? {
+        return from_consensus_buff<{ owner: principal, memo: Buff<34>? }>(bytes);
+    }
+    readonly fn native(): Buff<34>? {
+        return clarity<Buff<34>?> { none };
+    }
+    readonly fn uri(): Ascii<256> { return base_uri; }
+    public fn set_uri(next: Ascii<256>): Result<bool, uint> {
+        base_uri = next;
+        return ok(true);
+    }
+    public fn award(entry: { owner: principal, memo: Buff<34>? }): Result<bool, uint> { return badge.mint(entry, tx.sender); }
+    readonly fn limit(): uint { return LIMIT; }
+    readonly fn empty(): Buff<34>? { return EMPTY; }
+    readonly fn receipt(who: principal): Receipt? { return receipts[who]; }
+}

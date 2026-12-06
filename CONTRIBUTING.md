@@ -1,0 +1,66 @@
+# Contributing to Lucid
+
+Lucid is small and verified end to end: every change is checked against Clarinet, the simnet and a corpus of real contracts. This page lists what you need, the commands that must pass, and the rules that keep the produced Clarity trustworthy.
+
+## Requirements
+
+- Rust 1.100.1 with rustfmt and clippy, on Linux x86-64. [rust-toolchain.toml](rust-toolchain.toml) pins it: rustup installs it on the first `cargo` command in the repository (or with `rustup toolchain install`).
+- [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) in the `PATH` (the suites check the version; `CLARINET=/path/to/clarinet` or `--clarinet PATH` selects another binary).
+- Node.js 24 or later, for the test suites (`tests/`).
+- Python 3.12 or later, for `verify.py`, the mutation trials and the corpus measurements.
+
+## Build
+
+```bash
+cargo build --release --locked      # produces target/release/lucidc
+npm ci --prefix tests               # once: Clarinet SDK 4.2.0 and @stacks/transactions
+```
+
+The suites use `target/release/lucidc`: rebuild it before running them.
+
+## Verification
+
+All of these must pass before a change is committed:
+
+```bash
+cargo build --release --locked
+cargo fmt --check
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+npm test --prefix tests
+python3 verify.py
+```
+
+`npm test --prefix tests` runs, in order: the link checker of the documentation, the documentation snippets (`docs`), every simnet suite (conformance, marketplace, project, modules, aliases, control, flow, depth, naming, stdlib, lists, storage, blocks, assets), the coverage matrix check, the type checker suites (`typing`, `warnings`), the mutation trials and the corpus. The whole run is wrapped by the concordance oracle, which compares the types inferred by the compiler with the interface Clarinet returns for every contract compiled along the way. A single suite runs with `npm run test:<name> --prefix tests` (for example `test:flow`, `test:blocks`, `test:corpus`, `test:links`, `test:docs`). [docs/testing.md](docs/testing.md) describes what each suite verifies.
+
+After the run, the tree must be unchanged: the marketplace suite compares the six contracts it compiles with `examples/clarity/`, and the corpus suite recompiles the eight ports in place, so `git status --short` must show nothing new under `examples/clarity/` and `corpus/`.
+
+## Continuous integration
+
+[.github/workflows/ci.yml](.github/workflows/ci.yml) runs the commands above on each push to `main` and each pull request, on Ubuntu 24.04, with the Rust of `rust-toolchain.toml`, Node.js 24, the Python 3.12 of the runner and Clarinet 4.2.0 downloaded from its release and checked against its SHA-256. It then fails if the tree changed: `git status --porcelain` must print nothing. The 2,000 mutation trials are not part of it.
+
+## Invariants
+
+- **Byte-identical Clarity.** A change that does not mean to change the language keeps the Clarity of every accepted program identical, byte for byte: the six contracts of `examples/clarity/` and the eight compiled ports of the corpus (`corpus/*/*.clar`). A change that does alter the produced Clarity says so, explains why, and shows the simnet equivalence of the corpus still holds (six comparisons, ABI included).
+- **Concordance oracle: 0 mismatches.** The types inferred by the type checker agree with Clarinet's interface for every compiled contract.
+- **Mutations: 0 false positives.** The type checker never refuses a program that Clarinet accepts. `npm test` runs 300 trials (seed 1); a change to the type checker or to the language is also checked with the 2,000 trials recorded in the changelog, `python3 -I tests/typing/mutations.py 2000 2026`, which must report no false positive.
+- **Fail closed.** When the compiler cannot establish that a form is correct (an undetermined type, an ambiguous name, a construct whose Clarity would differ from what it seems to say), it refuses it with a message that says what to write, rather than guessing. A check that cannot run fails; it is not skipped.
+- **Real output in the documentation.** Every diagnostic or Clarity excerpt shown in the documentation is the actual output of the current compiler. Regenerate it when a message changes. Since v0.12, `tests/docs.mjs` checks it for the Lucid programs of README.md, SPEC.md and docs/ and the output shown next to them: write a program as ```` ```lucid ```` (or `lucid error`, `lucid fragment`, `lucid file=PATH`), see [Documentation snippets](docs/testing.md#documentation-snippets). A diagnostic whose program the page does not show gets it in an HTML comment, `<!-- lucid program F.luc` … `-->`, invisible on GitHub and compiled by the suite.
+
+## Generated files
+
+- The coverage matrix, [docs/coverage-matrix.html](docs/coverage-matrix.html), is checked by `npm test`. When the registry or the coverage cases change, regenerate it with `node tests/coverage.mjs --write` and commit it.
+- The outputs of the reproductions, `corpus/repro/outputs-v0.8.txt`, are checked by `corpus/repro/replay.sh --check`; `corpus/repro/replay.sh` rewrites them when a change is intended.
+- The corpus measurements are printed by `corpus/check.sh`; the `corpus/metrics-before-*.txt` files are dated snapshots and are not rewritten.
+
+## Issues and pull requests
+
+Issues are opened with a form: compilation bug, diagnostic, language or feature proposal, documentation ([.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE/)). A bug that can make a deployed contract lose funds (a miscompilation, a documented diagnostic that is not raised, a non-deterministic output) is reported privately, as [SECURITY.md](SECURITY.md) describes. A pull request lists the checks of this page; its description says whether the produced Clarity changes.
+
+## Commits
+
+One commit per step: each commit leaves the tree building and passing every check above, and its message says what the step changes. Record decisions, measurements and frictions where they belong: the [changelog](CHANGELOG.md) for what a version did, the [roadmap](PLAN.md) for what comes next, and the [friction log](corpus/BACKLOG.md) for what the corpus revealed.
+
+## Licence
+
+By contributing, you agree that your contributions are licensed under the terms of both the [MIT licence](LICENSE-MIT) and the [Apache License, Version 2.0](LICENSE-APACHE), as the rest of Lucid.

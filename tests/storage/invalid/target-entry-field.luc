@@ -1,0 +1,10 @@
+// Non-assignable target: the field of a map entry, which may be absent.
+// expected 7:9: error: `proposals[id].executed = …`: the entry may be absent and Clarity rewrites it whole: write `let entry = proposals[id] ?? return ERR; proposals[id] = { ...entry, executed: true };`
+
+contract Invalid {
+    map proposals: Map<uint, { executed: bool, votes: uint }>;
+    public fn f(id: uint): Result<bool, uint> {
+        proposals[id].executed = true;
+        return ok(true);
+    }
+}

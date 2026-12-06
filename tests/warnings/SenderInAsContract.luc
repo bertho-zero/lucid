@@ -1,0 +1,42 @@
+// Warning sender-in-as-contract: in `as contract`, tx.sender and contract.caller
+// are the contract itself.
+// warning 10:49 [sender-in-as-contract] in the body of `as contract`, tx.sender is the contract itself, not the caller
+// warning 17:34 [sender-in-as-contract] in the body of `as contract`, contract.caller is the contract itself, not the caller
+// warning 18:59 [sender-in-as-contract] in the body of `as contract`, tx.sender is the contract itself, not the caller
+contract SenderInAsContract {
+    // Positive: the withdrawal goes back to the contract (corpus/repro/33).
+    public fn withdraw(amount: uint): Result<bool, uint> {
+        return as contract with stx(amount) {
+            stx.transfer(amount, contract.self, tx.sender)?
+        };
+    }
+    // Positives: contract.caller, and tx.sender in a nested block.
+    public fn nested(amount: uint): Result<bool, uint> {
+        let caller = tx.sender;
+        return as contract with stx(amount) {
+            let same = caller == contract.caller;
+            if same { stx.transfer(amount, contract.self, tx.sender)? } else { false }
+        };
+    }
+
+    // Negatives: caller bound before the block, contract.self, allocation, `restrict assets`
+    // (which does not change the sender), and a read outside any block.
+    public fn correct(amount: uint): Result<bool, uint> {
+        let caller = tx.sender;
+        require(contract.caller == tx.sender, err(1));
+        return as contract with stx(stx.balance_of(tx.sender)) {
+            stx.transfer(amount, contract.self, caller)?
+        };
+    }
+    public fn restricted(amount: uint): Result<bool, uint> {
+        return restrict assets of tx.sender with stx(amount) {
+            stx.transfer(amount, tx.sender, contract.caller)?
+        };
+    }
+
+    // Local suppression: here tx.sender designates the contract, deliberately.
+    @allow(sender-in-as-contract)
+    public fn burn(amount: uint): Result<bool, uint> {
+        return as contract with stx(amount) { stx.burn(amount, tx.sender)? };
+    }
+}

@@ -1,0 +1,8 @@
+// A property read by the two other families.
+// expected 6:37: error: `header_hash` is not a property of `block.tenure_info(height)`; properties: block_reward, burnchain_header_hash, miner_address, miner_spend_total, miner_spend_winner, time, vrf_seed; it is read on `block.info(height).header_hash` or `block.burn_info(burn_height).header_hash`
+
+contract Invalid {
+    readonly fn f(h: uint): Buff<32>? {
+        return block.tenure_info(h).header_hash;
+    }
+}

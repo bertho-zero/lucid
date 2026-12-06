@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:28: error: `.index_of(item)` searches for an element of type uint, found bool
+
+contract Invalid {
+    readonly fn f(xs: List<uint, 3>): uint? {
+        return xs.index_of(true);
+    }
+}

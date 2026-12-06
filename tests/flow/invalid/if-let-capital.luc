@@ -1,0 +1,8 @@
+// A pattern in capitals.
+// expected 5:16: error: `Some`: patterns are written in lowercase, `if let some(v) = x`
+contract Probe {
+    readonly fn f(o: uint?): uint {
+        if let Some(v) = o { return v; }
+        return 0;
+    }
+}

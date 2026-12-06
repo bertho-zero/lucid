@@ -1,0 +1,52 @@
+// Lucid names in snake_case, Clarity names in kebab-case: run by tests/naming.mjs.
+// No backticks: functions, parameters, state variable, map, token, fields, bindings and declared
+// trait are converted (`_` becomes `-`); the constant keeps its name; @name publishes a
+// chosen name.
+contract NamingVault {
+    const ERR_UNKNOWN_ACCOUNT = err(404u);
+
+    state last_deposit_id: uint = 0u;
+    map account_records: Map<principal, { total_deposited: uint, last_deposit_id: uint }>;
+    fungible vault_share: Token;
+
+    interface price_source {
+        fn get_price(asset_id: uint): Result<uint, uint>;
+    }
+
+    readonly fn get_last_deposit_id(): uint { return last_deposit_id; }
+
+    readonly fn get_account_record(account_owner: principal): { total_deposited: uint, last_deposit_id: uint }? {
+        return account_records[account_owner];
+    }
+
+    readonly fn get_share_balance(account_owner: principal): uint {
+        return vault_share.balance_of(account_owner);
+    }
+
+    public fn deposit_for(account_owner: principal, deposit_amount: uint): Result<{ new_total: uint, deposit_id: uint }, uint> {
+        let next_id = last_deposit_id + 1u;
+        let new_total = (account_records[account_owner].total_deposited ?? 0u) + deposit_amount;
+        vault_share.mint(deposit_amount, account_owner)?;
+        account_records.set(account_owner, { total_deposited: new_total, last_deposit_id: next_id });
+        last_deposit_id = next_id;
+        match some(next_id) {
+            some(to_print) => print(to_print),
+            none => 0u,
+        };
+        return ok({ new_total: new_total, deposit_id: next_id });
+    }
+
+    public fn require_record(account_owner: principal): Result<uint, uint> {
+        let known_record = account_records[account_owner] ?? return ERR_UNKNOWN_ACCOUNT;
+        return ok(known_record.last_deposit_id);
+    }
+
+    // @name sets the published name: a legacy ABI in camelCase, a parameter that bears a Lucid
+    // keyword. The source uses the Lucid names.
+    @name("getDepositCount") readonly fn deposit_count(@name("principal") owner: principal): uint {
+        return account_records[owner].last_deposit_id ?? 0u;
+    }
+
+    // The principal of the contract itself, under its deployment name.
+    readonly fn is_self(who: principal): bool { return who == .naming_vault; }
+}

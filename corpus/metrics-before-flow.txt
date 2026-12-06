@@ -1,0 +1,11 @@
+| contract | clar | clar code | luc | luc code | backticks | distinct names | blocks | clarity:: | fn orig | fn luc | fn with block |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| stx-defi | 196 | 130 | 99 | 75 | 0 | 0 | 0 | 0 | 8 | 11 | 0 |
+| megapont-nft | 171 | 125 | 163 | 133 | 0 | 0 | 0 | 0 | 17 | 18 | 0 |
+| send-many | 10 | 10 | 20 | 15 | 0 | 0 | 0 | 0 | 3 | 3 | 0 |
+| bns-zonefile-resolver | 165 | 113 | 68 | 52 | 0 | 0 | 0 | 0 | 3 | 3 | 0 |
+| executor-dao | 82 | 58 | 84 | 57 | 0 | 0 | 0 | 0 | 9 | 9 | 0 |
+| zest-dao-multisig | 343 | 233 | 273 | 213 | 0 | 0 | 0 | 0 | 22 | 22 | 0 |
+| zest-dao-executor | 77 | 29 | 46 | 34 | 0 | 0 | 0 | 0 | 5 | 5 | 0 |
+| zest-dao-treasury | 54 | 24 | 36 | 25 | 0 | 0 | 0 | 0 | 2 | 2 | 0 |
+| **total** | 1098 | 722 | 789 | 604 | 0 | 0 | 0 | 0 | 69 | 73 | 0 |

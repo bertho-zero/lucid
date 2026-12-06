@@ -1,0 +1,166 @@
+// Lucid port of megapont-ape-club-nft (SIP-009, paid mint, built-in marketplace).
+
+import { commission as CommissionTrait } from .commission-trait;
+
+// As in the original: `proof-hash` and `mintpass-sale-active` are declared and never used
+// (Clarinet: unused_const, unused_data_var).
+@allow(clarinet:unused_const, clarinet:unused_data_var)
+contract MegapontApeClub implements .nft-trait::nft-trait {
+    // Published name with capitals: @name sets it once, the source uses the Lucid name.
+    @name("Megapont-Ape-Club") nonfungible megapont_ape_club: Token<uint>;
+
+    struct Listing { price: uint, commission: principal }
+
+    map token_count: Map<principal, uint>;
+    map market: Map<uint, Listing>;
+
+    const CONTRACT_OWNER = tx.sender;
+    const ERR_SOLD_OUT = err(300);
+    const ERR_WRONG_COMMISSION = err(301);
+    const ERR_NOT_AUTHORIZED = err(401);
+    const ERR_NOT_FOUND = err(404);
+    const ERR_METADATA_FROZEN = err(505);
+    const ERR_MINT_ALREADY_SET = err(506);
+    const ERR_LISTING = err(507);
+    const APE_LIMIT = 2500;
+
+    // Withdrawal wallets: 47.5 %, 45 %, 5 %, 2.5 % (audit).
+    const WALLET_1 = 'SP39E0V32MC31C5XMZEN1TQ3B0PW2RQSJB8TKQEV9;
+    const WALLET_2 = 'SP1C39PEYB976REP9B19QMFDJHHF27A63WANDGTX4;
+    const WALLET_3 = 'SP11QRBEVACSP2MAYB1FE64PZGXXRWE4R3HY5E68H;
+    const WALLET_4 = 'SP2J56JG0SMAVW0DXXJ7W18W2CQHD1FE83FZCFV26;
+
+    state last_id: uint = 0;
+    state mintpass_sale_active: bool = false;
+    state metadata_frozen: bool = false;
+    state base_uri: Ascii<80> = "ipfs://Qmad43sssgNbG9TpC6NfeiTi9X6f9vPYuzgW2S19BEi49m/{id}";
+    const CONTRACT_URI = "ipfs://QmSeXmYpkaxvH3xv8ikwDodJZjp9pqxooVvqLHq3Gvg6So";
+    const PROOF_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    map mint_address: Map<bool, principal>;
+
+    readonly fn get_balance(account: principal): uint {
+        return token_count[account] ?? 0;
+    }
+
+    private fn trnsfr(id: uint, sender: principal, recipient: principal): Result<bool, uint> {
+        return match megapont_ape_club.transfer(id, sender, recipient) {
+            ok(success) => {
+                let sender_balance = get_balance(sender);
+                let recipient_balance = get_balance(recipient);
+                token_count[sender] = sender_balance - 1;
+                token_count[recipient] = recipient_balance + 1;
+                ok(success)
+            },
+            err(error) => err(error),
+        };
+    }
+
+    // SIP-009
+    public fn transfer(id: uint, sender: principal, recipient: principal): Result<bool, uint> {
+        require(tx.sender == sender, ERR_NOT_AUTHORIZED);
+        require(market[id].is_none(), ERR_LISTING);
+        return trnsfr(id, sender, recipient);
+    }
+
+    readonly fn get_owner(id: uint): Result<principal?, uint> {
+        return ok(megapont_ape_club.owner_of(id));
+    }
+
+    readonly fn get_last_token_id(): Result<uint, uint> {
+        return ok(last_id);
+    }
+
+    readonly fn get_token_uri(id: uint): Result<Ascii<80>?, uint> {
+        return ok(some(base_uri));
+    }
+
+    readonly fn get_contract_uri(): Result<Ascii<53>, uint> {
+        return ok(CONTRACT_URI);
+    }
+
+    private fn pay(amount: uint, wallet: principal): Result<bool, uint> {
+        return stx.transfer(amount, tx.sender, wallet);
+    }
+
+    // Reserved for the registered mint contract.
+    public fn mint(new_owner: principal): Result<bool, uint> {
+        let next_id = 1 + last_id;
+        require(called_from_mint(), ERR_NOT_AUTHORIZED);
+        require(last_id < APE_LIMIT, ERR_SOLD_OUT);
+        return match megapont_ape_club.mint(next_id, new_owner) {
+            ok(_success) => {
+                let current_balance = get_balance(new_owner);
+                pay(23750000, WALLET_1)?;
+                pay(22500000, WALLET_2)?;
+                pay(2500000, WALLET_3)?;
+                pay(1250000, WALLET_4)?;
+                last_id = next_id;
+                token_count[new_owner] = current_balance + 1;
+                ok(true)
+            },
+            err(error) => err(error * 10000),
+        };
+    }
+
+    private fn is_sender_owner(id: uint): bool {
+        let owner = megapont_ape_club.owner_of(id) ?? return false;
+        return tx.sender == owner || contract.caller == owner;
+    }
+
+    readonly fn get_listing_in_ustx(id: uint): Listing? {
+        return market[id];
+    }
+
+    public fn list_in_ustx(id: uint, price: uint, comm: Trait<CommissionTrait>): Result<bool, uint> {
+        let listing = { price: price, commission: contract.of(comm) };
+        require(is_sender_owner(id), ERR_NOT_AUTHORIZED);
+        market[id] = listing;
+        print({ ...listing, a: "list-in-ustx", id: id });
+        return ok(true);
+    }
+
+    public fn unlist_in_ustx(id: uint): Result<bool, uint> {
+        require(is_sender_owner(id), ERR_NOT_AUTHORIZED);
+        market.delete(id);
+        print({ a: "unlist-in-ustx", id: id });
+        return ok(true);
+    }
+
+    public fn buy_in_ustx(id: uint, comm: Trait<CommissionTrait>): Result<bool, uint> {
+        let owner = megapont_ape_club.owner_of(id) ?? return ERR_NOT_FOUND;
+        let listing = market[id] ?? return ERR_LISTING;
+        let price = listing.price;
+        require(contract.of(comm) == listing.commission, ERR_WRONG_COMMISSION);
+        pay(price, owner)?;
+        comm.pay(id, price)?;
+        trnsfr(id, owner, tx.sender)?;
+        market.delete(id);
+        print({ a: "buy-in-ustx", id: id });
+        return ok(true);
+    }
+
+    public fn set_base_uri(new_base_uri: Ascii<80>): Result<bool, uint> {
+        require(tx.sender == CONTRACT_OWNER, ERR_NOT_AUTHORIZED);
+        require(!metadata_frozen, ERR_METADATA_FROZEN);
+        base_uri = new_base_uri;
+        return ok(true);
+    }
+
+    public fn freeze_metadata(): Result<bool, uint> {
+        require(tx.sender == CONTRACT_OWNER, ERR_NOT_AUTHORIZED);
+        metadata_frozen = true;
+        return ok(true);
+    }
+
+    private fn called_from_mint(): bool {
+        let the_mint = mint_address[true] ?? return false;
+        return contract.caller == the_mint;
+    }
+
+    // Callable only once.
+    public fn set_mint_address(): Result<principal, uint> {
+        let the_mint = mint_address[true];
+        require(the_mint.is_none() && mint_address.insert(true, tx.sender), ERR_MINT_ALREADY_SET);
+        return ok(tx.sender);
+    }
+}

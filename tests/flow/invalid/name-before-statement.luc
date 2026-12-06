@@ -1,0 +1,8 @@
+// @name before a statement.
+// expected 5:9: error: `@name("…")` is written before a published declaration (fn, state, map, fungible, nonfungible, const) or before a parameter, not before a statement
+contract Probe {
+    readonly fn f(n: uint): uint {
+        @name("x") let y = n;
+        return y;
+    }
+}

@@ -1,0 +1,128 @@
+import { reader as Reader } from .reader-trait;
+
+contract Stdlib {
+    const ECHO = .echo;
+    const ERR_UNKNOWN = err(404u);
+
+    map deposits: Map<principal, uint>;
+    state queue: List<uint, 5> = [];
+    state calls: uint = 0u;
+
+    // STX: transfer, memo, burn, balance, account, liquid supply.
+    public fn pay(amount: uint, recipient: principal): Result<bool, uint> {
+        return stx.transfer(amount, tx.sender, recipient);
+    }
+    public fn pay_memo(amount: uint, recipient: principal, memo: Buff<34>): Result<bool, uint> {
+        return stx.transfer_memo(amount, tx.sender, recipient, memo);
+    }
+    public fn burn(amount: uint): Result<bool, uint> {
+        return stx.burn(amount, tx.sender);
+    }
+    public fn deposit(amount: uint): Result<uint, uint> {
+        stx.transfer(amount, tx.sender, contract.self)?;
+        deposits.set(tx.sender, (deposits[tx.sender] ?? 0u) + amount);
+        return ok(stx.balance_of(contract.self));
+    }
+    readonly fn balance_of(who: principal): uint {
+        return stx.balance_of(who);
+    }
+    readonly fn unlocked(who: principal): uint {
+        return stx.account(who).unlocked;
+    }
+    readonly fn liquid(): uint {
+        return stx.liquid_supply;
+    }
+
+    // Context of the transaction, the contract, the block and the chain.
+    readonly fn context(): {
+        sender: principal, caller: principal, sponsor: principal?, self: principal,
+        height: uint, time: uint, burn_height: uint, tenure_height: uint,
+        chain_id: uint, mainnet: bool, regtest: bool
+    } {
+        return {
+            sender: tx.sender, caller: contract.caller, sponsor: tx.sponsor, self: contract.self,
+            height: block.height, time: block.time, burn_height: block.burn_height,
+            tenure_height: block.tenure_height,
+            chain_id: chain.id, mainnet: chain.is_mainnet, regtest: chain.is_regtest
+        };
+    }
+    public fn target(reader: Trait<Reader>): Result<principal, uint> {
+        return ok(contract.of(reader));
+    }
+    // Contract calls: Trait<I> parameter, local alias of that parameter, contract constant.
+    public fn relay(reader: Trait<Reader>, n: uint): Result<uint, uint> {
+        let same = reader;
+        let direct = ECHO.read(n)?;
+        return ok(direct + same.read(n)? + reader.read(1u)?);
+    }
+
+    // x!: content of an optional or of a response, the transaction stops otherwise.
+    readonly fn deposited(who: principal): uint {
+        return deposits[who]!;
+    }
+    readonly fn same_deposit(a: principal, b: principal): bool {
+        return deposits[a]! == deposits[b]!;
+    }
+    readonly fn differs(a: uint?, b: uint?): bool {
+        return a!=b;
+    }
+    readonly fn forced(r: Result<uint, uint>): uint {
+        return r! + 1u;
+    }
+    public fn strict(who: principal): Result<uint, uint> {
+        calls = calls + 1u;
+        return ok(deposits[who]!);
+    }
+
+    // Value methods.
+    readonly fn inspect(o: uint?, r: Result<uint, uint>): { is_some: bool, is_none: bool, is_ok: bool, is_err: bool } {
+        return { is_some: o.is_some(), is_none: o.is_none(), is_ok: r.is_ok(), is_err: r.is_err() };
+    }
+    readonly fn known(who: principal): bool {
+        return deposits[who].is_some() && !deposits[who].is_none();
+    }
+    readonly fn stats(xs: List<uint, 5>, x: uint): { len: uint, at: uint?, first: uint?, far: uint? } {
+        return { len: xs.len(), at: xs.index_of(x), first: xs.element_at(0u), far: xs.element_at(9u) };
+    }
+    readonly fn joined(a: List<uint, 2>, b: List<uint, 2>, x: uint): List<uint, 5> {
+        return a.concat(b).append(x);
+    }
+    readonly fn label(name: Ascii<10>): { text: Ascii<16>, len: uint, dash: uint? } {
+        let text = "stx-".concat(name).concat("!");
+        return { text: text, len: text.len(), dash: text.index_of("-") };
+    }
+
+    // List literals.
+    readonly fn triple(a: uint): List<uint, 3> {
+        return [a, a + 1u, a * 2u];
+    }
+    readonly fn pairs(a: principal): List<List<principal, 2>, 2> {
+        return [[a, tx.sender], []];
+    }
+    readonly fn pending(): List<uint, 5> {
+        return queue;
+    }
+    public fn reset(a: uint): Result<uint, uint> {
+        queue = [a, 7u];
+        return ok(queue.len());
+    }
+
+    // clarity::: any function whose arguments are evaluated expressions.
+    readonly fn qualified(a: { x: uint }, b: { y: uint }, s: Ascii<8>, who: principal): {
+        merged: { x: uint, y: uint }, part: Ascii<8>?, standard: bool, balance: uint, size: uint
+    } {
+        return {
+            merged: clarity::merge(a, b),
+            part: clarity::`slice?`(s, 1u, 3u),
+            standard: clarity::is_standard(who),
+            balance: clarity::stx_get_balance(who),
+            size: clarity::len(clarity::list(1u, 2u, 3u))
+        };
+    }
+    public fn qualified_pay(amount: uint, recipient: principal): Result<bool, uint> {
+        return clarity::`stx-transfer?`(amount, tx.sender, recipient);
+    }
+    readonly fn lookup(who: principal): Result<uint, uint> {
+        return ok(deposits[who] ?? return ERR_UNKNOWN);
+    }
+}

@@ -1,0 +1,10 @@
+// A statement after an if all of whose branches return.
+// expected 7:9: error: unreachable statement: all the preceding branches end with return
+contract Probe {
+    state log: uint = 0;
+    public fn f(c: bool): Result<uint, uint> {
+        if c { return ok(1); } else { return err(2); }
+        log = 3;
+        return ok(log);
+    }
+}

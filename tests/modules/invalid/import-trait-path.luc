@@ -1,0 +1,6 @@
+// A trait is imported from its contract, by name.
+// --dep traits=../lib/traits.clar
+// expected 4:41: error: a trait is imported from its contract, by name: `import { reader as Reader } from .traits;`
+import { reader as Reader } from .traits::reader;
+
+contract Probe {}

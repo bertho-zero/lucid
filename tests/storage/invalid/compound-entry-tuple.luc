@@ -1,0 +1,10 @@
+// Compound assignment on a map entry whose value is not a number.
+// expected 7:9: error: `proposals[id]` is of type { executed: bool }? (the key may be absent), and `*=` applies to a numeric state variable (int or uint)
+
+contract Invalid {
+    map proposals: Map<uint, { executed: bool }>;
+    public fn f(id: uint): Result<bool, uint> {
+        proposals[id] *= 2;
+        return ok(true);
+    }
+}

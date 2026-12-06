@@ -1,0 +1,5 @@
+// A type alias names an existing type: a tuple with named fields is a struct, or a tuple type.
+// expected 4:16: error: a type alias names an existing type, `type Entry = Buff<34>?;`; for a tuple with named fields, write `struct Entry { … }` or `type Entry = { … };`
+contract Braces {
+    type Entry { amount: uint }
+}

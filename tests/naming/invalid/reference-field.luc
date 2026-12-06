@@ -1,0 +1,9 @@
+// Rule 1: field declared in Lucid read under another spelling.
+// expected 7:22: error: `ownerId`: capital letter in a name, which is written in snake_case; close actual name: owner-id; write `owner_id`
+
+contract Invalid {
+    struct Entry { owner_id: uint }
+    readonly fn f(entry: Entry): uint {
+        return entry.ownerId;
+    }
+}

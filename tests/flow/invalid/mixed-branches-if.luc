@@ -1,0 +1,8 @@
+// One branch ends with a statement, the other with a value.
+// expected 5:17: error: inconsistent branches
+contract Probe {
+    readonly fn f(c: bool): uint {
+        let y = if c { print(1); } else { 2 };
+        return y;
+    }
+}

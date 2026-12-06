@@ -1,0 +1,12 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// A call through a trait counts as a write, whatever the contract called does.
+// expected 10:16: error: `f.price(asset)` calls a contract through a trait, but `quote` is declared readonly: a readonly function writes nothing, and Clarity counts a call through a trait as a write: the contract called is only known when the function runs. Declare it `public` or `private`
+
+contract Invalid {
+    interface feed {
+        fn price(asset: uint): Result<uint, uint>;
+    }
+    readonly fn quote(f: Trait<feed>, asset: uint): Result<uint, uint> {
+        return f.price(asset);
+    }
+}

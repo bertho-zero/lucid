@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: `??` expects an optional value (T?) on the left, found Result<uint, uint>; for a Result: `?? return e`, `?` or `match`
+
+contract Invalid {
+    readonly fn f(r: Result<uint, uint>): uint {
+        return r ?? 0u;
+    }
+}

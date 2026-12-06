@@ -1,0 +1,6 @@
+// An imported type alias keeps the form of a type name under `as`.
+// expected 3:18: error: imported type alias `note` is written in PascalCase, without `_`: `Note`
+import { Memo as note } from "../shared/Payments.luc";
+contract ImportLowercase {
+    readonly fn f(m: note): bool { return true; }
+}

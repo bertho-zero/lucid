@@ -1,0 +1,6 @@
+contract Repro {
+    private fn double(n: uint): uint { return n * 2; }
+    readonly fn f(): List<uint, 3> {
+        return [].map(double);
+    }
+}

@@ -1,0 +1,11 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:51: error: the function returns a Result: the exit value must be a response, but this value is a plain value, of type uint. Write `err(…)` or declare the constant as an error value, for example `const E = err(100u);`
+
+contract Invalid {
+    public fn f(o: uint?, c: bool): Result<uint, uint> {
+        if c {
+            if let some(v) = o { print(v); return v; }
+        }
+        return ok(0);
+    }
+}

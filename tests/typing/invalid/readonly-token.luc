@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// Minting a token writes.
+// expected 8:16: error: `coin.mint(10, to)` mints token `coin`, but `grant` is declared readonly: a readonly function writes nothing. Declare it `public` or `private`
+
+contract Invalid {
+    fungible coin: Token;
+    readonly fn grant(to: principal): Result<bool, uint> {
+        return coin.mint(10, to);
+    }
+}

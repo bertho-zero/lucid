@@ -1,0 +1,7 @@
+// A function that ends with a guard: without else, one branch continues.
+// expected 6:5: error: expected a final value before `}`
+contract Probe {
+    readonly fn f(c: bool): uint {
+        if c { return 1; }
+    }
+}

@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:24: error: `.fold(f, initial)`: the result of each call is the accumulator of the next one, but `above` returns bool, which its parameter `acc`, of type uint, does not accept
+
+contract Invalid {
+    private fn above(n: uint, acc: uint): bool { return n > acc; }
+    readonly fn f(xs: List<uint, 3>): bool {
+        return xs.fold(above, 0u);
+    }
+}

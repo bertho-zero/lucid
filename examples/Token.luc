@@ -1,0 +1,25 @@
+contract Token {
+    const OWNER = tx.sender;
+    const OWNER_ONLY = err(100);
+    const ZERO_AMOUNT = err(101);
+
+    fungible token: Token(max_supply: 1_000_000);
+    map mints: Map<principal, uint>;
+
+    public fn mint(to: principal, amount: uint): Result<bool, uint> {
+        require(contract.caller == OWNER, OWNER_ONLY);
+        require(amount > 0, ZERO_AMOUNT);
+        token.mint(amount, to)?;
+        let previous = mints[to] ?? 0;
+        mints[to] = previous + 1;
+        return ok(true);
+    }
+
+    readonly fn count(who: principal): uint {
+        return mints[who] ?? 0;
+    }
+
+    readonly fn balance(who: principal): uint {
+        return token.balance_of(who);
+    }
+}

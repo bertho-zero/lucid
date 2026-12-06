@@ -1,0 +1,6 @@
+contract Repro {
+    readonly fn f(xs: List<uint, 4>): uint {
+        let len = xs.len();
+        return len;
+    }
+}

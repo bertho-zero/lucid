@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:18: error: `.amount` reads the field of a tuple, but the value is of type uint
+
+contract Invalid {
+    readonly fn f(e: uint): uint {
+        return e.amount;
+    }
+}

@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: ignored response: this statement returns a Result<_, uint> that nothing handles
+
+contract Invalid {
+    public fn f(c: bool): Result<bool, uint> {
+        if c { err(1u); }
+        return ok(true);
+    }
+}

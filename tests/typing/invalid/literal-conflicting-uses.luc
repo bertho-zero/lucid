@@ -1,0 +1,12 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 9:24: error: argument `a` of `signed`: expected int, found uint; this value comes from a literal without suffix, read as a uint because another of its uses requires it: the same literal cannot be an int here and a uint elsewhere. Annotate the declaration (`: int`) or separate the two uses
+
+contract Invalid {
+    private fn signed(a: int): int { return a; }
+    private fn unsigned(a: uint): uint { return a; }
+    readonly fn f(): uint {
+        let x = 1;
+        let y = signed(x);
+        return unsigned(x);
+    }
+}

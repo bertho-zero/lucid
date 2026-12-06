@@ -1,0 +1,62 @@
+name: Diagnostic
+description: An error or a warning of lucidc that is wrong, missing, misplaced or unclear.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For the errors and warnings of `lucidc`: a valid program refused, a diagnostic at the wrong position, a message that is wrong or hard to act on, a refusal left to Clarinet that Lucid could explain.
+
+        **A warning or an error that the documentation announces for a pattern and that is not raised on it is reported privately**: see the [security policy](https://github.com/bertho-zero/lucid/security/policy).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - A valid program is refused (Clarinet accepts its Clarity)
+        - A diagnostic at the wrong position
+        - A wrong or misleading message
+        - An unclear message, or a suggestion that does not work
+        - A refusal left to Clarinet, without a Lucid diagnostic
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Lucid source
+      description: The `.luc` file, reduced as far as possible.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output of lucidc
+      description: The command line and everything `lucidc` printed.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected diagnostic
+      description: What `lucidc` should have said, and where; or why the program should compile.
+    validations:
+      required: true
+  - type: input
+    id: lucidc-version
+    attributes:
+      label: lucidc version
+      description: The output of `lucidc --version`.
+      placeholder: lucidc 0.12.0
+    validations:
+      required: true
+  - type: input
+    id: clarinet-version
+    attributes:
+      label: Clarinet version
+      description: The output of `clarinet --version`.
+      placeholder: clarinet 4.2.0
+    validations:
+      required: true

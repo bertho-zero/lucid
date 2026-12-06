@@ -1,0 +1,6 @@
+// Rule 7: @name publishes a Clarity identifier.
+// expected 5:11: error: @name("total amount"): `total amount` is not a Clarity name. A name starts with a letter and contains only letters, digits and - _ ! ? + < > = / *
+
+contract Invalid {
+    @name("total amount") state total: uint = 0;
+}

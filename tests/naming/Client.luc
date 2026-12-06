@@ -1,0 +1,32 @@
+// External references: each Lucid name designates the actual name its conversion gives, in the
+// called contract or the trait (Lucid contract of the project, Clarity dependency). Run by
+// tests/naming.mjs.
+
+import { price_source as PriceSource } from .naming_vault;
+
+contract NamingClient {
+    // Clarity dependency: `get-asset-price`, fields `unit-price` and `last-update`.
+    readonly fn quote_asset(asset_id: uint): Result<uint, uint> {
+        let asset_quote = .legacy_oracle.get_asset_price(asset_id)?;
+        return ok(asset_quote.unit_price + asset_quote.last_update);
+    }
+
+    // The actual name is `getRawValue`, which no Lucid spelling gives (a Lucid name has no
+    // capital): backticks, as for the field `Raw_Field`.
+    readonly fn raw_value(): uint {
+        return .legacy_oracle.`getRawValue`().`Raw_Field`;
+    }
+
+    // Method called through a trait: `get-price`.
+    public fn quote_through(price_feed: Trait<PriceSource>, asset_id: uint): Result<uint, uint> {
+        return price_feed.get_price(asset_id);
+    }
+
+    // Lucid contract of the project, written in two equivalent ways: its Lucid spelling, or its name
+    // with its hyphens.
+    public fn deposit_twice(deposit_amount: uint): Result<uint, uint> {
+        .naming_vault.deposit_for(tx.sender, deposit_amount)?;
+        let second_receipt = .naming-vault.deposit_for(tx.sender, deposit_amount)?;
+        return ok(second_receipt.new_total + .naming-vault.get_last_deposit_id());
+    }
+}

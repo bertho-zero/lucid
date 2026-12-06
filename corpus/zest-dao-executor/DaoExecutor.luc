@@ -1,0 +1,46 @@
+// Lucid port of dao-executor (Zest Protocol v2).
+
+import { proposal-script as ProposalScript } from .dao-traits;
+
+contract DaoExecutor implements .dao-traits::upgradable {
+    const DEPLOYER = tx.sender;
+
+    // Errors (prefix 200xxx)
+    const ERR_AUTH = err(200001);
+    const ERR_INIT = err(200002);
+
+    state impl: principal? = none;
+
+    private fn check_impl_auth(): Result<bool, uint> {
+        require(some(contract.caller) == impl, ERR_AUTH);
+        return ok(true);
+    }
+
+    readonly fn get_impl(): Result<principal?, uint> {
+        return ok(impl);
+    }
+
+    public fn set_impl(new_impl: principal): Result<bool, uint> {
+        check_impl_auth()?;
+        impl = some(new_impl);
+        return ok(true);
+    }
+
+    public fn init(new_impl: principal): Result<bool, uint> {
+        require(contract.caller == DEPLOYER, ERR_INIT);
+        require(impl.is_none(), ERR_INIT);
+        impl = some(new_impl);
+        return ok(true);
+    }
+
+    // all_assets_unsafe: the script of an approved proposal acts on behalf of the DAO without asset
+    // limit, as in the original (as-contract).
+    @allow(all-assets-unsafe)
+    public fn execute_proposal(script: Trait<ProposalScript>): Result<bool, uint> {
+        check_impl_auth()?;
+        as contract with all_assets_unsafe {
+            script.execute()?;
+        }?;
+        return ok(true);
+    }
+}

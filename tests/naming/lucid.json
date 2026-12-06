@@ -1,0 +1,9 @@
+{
+  "contracts": [
+    { "name": "naming-client", "source": "Client.luc" },
+    { "name": "naming-vault", "source": "Vault.luc" }
+  ],
+  "dependencies": [
+    { "name": "legacy-oracle", "source": "legacy-oracle.clar" }
+  ]
+}

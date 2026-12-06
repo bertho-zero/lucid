@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:17: error: the branches of `match` return different types: uint and bool; Clarity requires the same type for both
+
+contract Invalid {
+    readonly fn f(x: uint?): uint {
+        let y = match x { some(a) => a, none => true };
+        return 0u;
+    }
+}

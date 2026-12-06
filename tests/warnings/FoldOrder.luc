@@ -1,0 +1,46 @@
+// Warning fold-order: Clarity calls the function given to fold with the element then
+// the accumulator, the reverse of a reduce. Reported when the reverse order also type-checks and the
+// parameter names, or the native function, show that it was intended.
+// The `// warning LINE:COLUMN [name] message` lines give the required warnings,
+// and only them: the rest of the file is a negative case.
+// warning 19:68 [fold-order] `sub` is called as sub(element, accumulator), but its first parameter is named `acc`: Clarity passes the element first, the reverse of reduce. Both have the type uint: the swap compiles. Declare `fn sub(n: uint, acc: uint)`, or @allow(fold-order)
+// warning 20:67 [fold-order] `pick` is called as pick(element, accumulator), but its second parameter is named `item`: Clarity passes the element first, the reverse of reduce. Both have the type uint: the swap compiles. Declare `fn pick(item: uint, best: uint)`, or @allow(fold-order)
+// warning 21:64 [fold-order] `keep_last` is called as keep_last(element, accumulator), but its first parameter is named `_prior`
+// warning 22:70 [fold-order] `xs.fold(clarity::`-`, 100)` computes xₙ - (… - (x₁ - 100)): Clarity passes the element first, the reverse of reduce. For the other order, write a function `fn minus(n: uint, acc: uint): uint { return acc - n; }`; otherwise @allow(fold-order)
+// warning 23:67 [fold-order] `xs.fold(clarity::pow, 1)` computes pow(xₙ, pow(…, pow(x₁, 1))): Clarity passes the element first, the reverse of reduce. For the other order, write a function `fn power(n: uint, acc: uint): uint { return clarity::pow(acc, n); }`
+contract FoldOrder {
+    // Positives: first parameter named like an accumulator (acc, total, prior… regardless of case
+    // or of a leading `_`), second named like an element (x, item, entry…), native function that
+    // is not commutative (-, /, mod, pow, shifts).
+    private fn sub(acc: uint, n: uint): uint { return acc - n; }
+    private fn pick(best: uint, item: uint): uint { return if item > best { item } else { best }; }
+    private fn keep_last(_prior: uint, value: uint): uint { return value; }
+
+    readonly fn reversed(xs: List<uint, 5>): uint { return xs.fold(sub, 100); }
+    readonly fn largest(xs: List<uint, 5>): uint { return xs.fold(pick, 0); }
+    readonly fn last(xs: List<uint, 5>): uint { return xs.fold(keep_last, 0); }
+    readonly fn difference(xs: List<uint, 5>): uint { return xs.fold(clarity::`-`, 100); }
+    readonly fn powered(xs: List<uint, 5>): uint { return xs.fold(clarity::pow, 1); }
+
+    // Negatives: the order of Clarity (n, acc), neutral names (a, b), the name of an element
+    // first (result, prior), an accumulator named acc whose type forbids the reversal, a
+    // commutative native function.
+    private fn add(n: uint, acc: uint): uint { return n + acc; }
+    private fn plus(a: uint, b: uint): uint { return a + b; }
+    private fn first_error(result: Result<bool, uint>, prior: Result<bool, uint>): Result<bool, uint> {
+        return match prior { ok(_done) => result, err(code) => err(code) };
+    }
+    private fn weigh(acc: Buff<1>, total: uint): uint { return total + clarity::buff_to_uint_be(acc); }
+    private fn zero(_n: uint, _acc: uint): uint { return 0; }
+    readonly fn totals(xs: List<uint, 5>): uint { return xs.fold(add, 0) + xs.fold(plus, 0) + xs.fold(zero, 0); }
+    readonly fn natural(xs: List<uint, 5>): uint { return xs.fold(clarity::`+`, 0); }
+    readonly fn first_of(rs: List<Result<bool, uint>, 5>): Result<bool, uint> { return rs.fold(first_error, ok(true)); }
+    readonly fn weight(bytes: Buff<4>): uint { return bytes.fold(weigh, 0); }
+
+    // Local suppression: the order of Clarity is intended, on this statement only.
+    readonly fn assumed(xs: List<uint, 5>): uint {
+        @allow(fold-order)
+        let left = xs.fold(clarity::`-`, 100);
+        return left;
+    }
+}

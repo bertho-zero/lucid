@@ -1,0 +1,5 @@
+// The same name twice in an import.
+// expected 3:16: error: duplicate import: `BASE` is already imported from "../lib/Shared.luc"
+import { BASE, BASE as BASE_2 } from "../lib/Shared.luc";
+
+contract Probe {}

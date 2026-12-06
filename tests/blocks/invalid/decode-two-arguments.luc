@@ -1,0 +1,8 @@
+// The buffer is the only argument.
+// expected 6:43: error: `from_consensus_buff<T>(buffer)` takes one argument, the buffer to decode
+
+contract Invalid {
+    readonly fn f(b: Buff<20>): uint? {
+        return from_consensus_buff<uint>(b, b);
+    }
+}

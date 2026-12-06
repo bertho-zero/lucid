@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: `!=` compares values of different types: Ascii<3> and Utf8<3>
+
+contract Invalid {
+    readonly fn f(): bool {
+        return "abc" != u"abc";
+    }
+}

@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:16: error: return type: `f` is declared to return List<uint, 2>, but this value is of type List<uint, 5>; the maximum length of the value (5) exceeds the declared bound (2). To return to the declared bound: `.as_max_len(2)`, which returns an optional value (none if the actual length exceeds 2)
+
+contract Invalid {
+    private fn inc(n: uint): uint { return n + 1; }
+    readonly fn f(xs: List<uint, 3>, ys: List<uint, 2>): List<uint, 2> {
+        return ys.map(inc).concat(xs.map(inc));
+    }
+}

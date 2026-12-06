@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: `?` on a Result makes the function return its error, but `f` is declared to return uint. Handle the error with `match` or force the value with `!`
+
+contract Invalid {
+    readonly fn f(x: Result<uint, uint>): uint {
+        return x?;
+    }
+}

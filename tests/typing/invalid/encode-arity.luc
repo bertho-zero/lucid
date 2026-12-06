@@ -1,0 +1,8 @@
+// `to_consensus_buff` encodes one value.
+// expected 6:16: error: `to_consensus_buff` expects 1 argument, found 2
+
+contract Invalid {
+    readonly fn f(): Buff<17>? {
+        return to_consensus_buff(1u, 2u);
+    }
+}

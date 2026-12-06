@@ -1,0 +1,3 @@
+// The terms of a sale, shared by the collection and the marketplace: a file without `contract`
+// is a module, whose structs and constants other files import.
+struct Quote { seller: principal, price: uint, revision: uint }

@@ -1,0 +1,52 @@
+// Warning unchecked-responses: a list of responses left in the middle of a block.
+// warning 21:9 [unchecked-responses] this statement returns a list of responses, of type List<Result<bool, uint>, 5>, that nothing handles: an err(…) returned for an element would go unnoticed, without aborting the transaction. Reduce the list with `.fold(f, ok(true))`, where f keeps the first error, then handle the result with `?`; to ignore it on purpose, `let _ = … ;`
+// warning 26:13 [unchecked-responses] this statement returns a list of responses, of type List<Result<bool, uint>, 5>, that nothing handles
+// warning 28:9 [unchecked-responses] this statement returns a list of responses, of type List<Result<bool, uint>, 2>, that nothing handles
+contract UncheckedResponses {
+    state total: uint = 0;
+
+    private fn pay(amount: uint): Result<bool, uint> {
+        return stx.transfer(amount, tx.sender, contract.self);
+    }
+    private fn note(amount: uint): bool {
+        total = total + amount;
+        return true;
+    }
+    private fn first_error(result: Result<bool, uint>, prior: Result<bool, uint>): Result<bool, uint> {
+        return match prior { ok(_value) => result, err(code) => err(code) };
+    }
+
+    // Positives: map as a statement, in a branch, list literal.
+    public fn pay_all(amounts: List<uint, 5>): Result<bool, uint> {
+        amounts.map(pay);
+        return ok(true);
+    }
+    public fn pay_maybe(amounts: List<uint, 5>, really: bool): Result<bool, uint> {
+        if really {
+            amounts.map(pay);
+        }
+        [pay(1), pay(2)];
+        return ok(true);
+    }
+
+    // Negatives: the list is reduced then handled, returned, bound, or contains no responses.
+    public fn pay_or_fail(amounts: List<uint, 5>): Result<bool, uint> {
+        amounts.map(pay).fold(first_error, ok(true))?;
+        return ok(true);
+    }
+    public fn results(amounts: List<uint, 5>): Result<List<Result<bool, uint>, 5>, uint> {
+        return ok(amounts.map(pay));
+    }
+    public fn counted(amounts: List<uint, 5>): Result<uint, uint> {
+        let _ = amounts.map(pay);
+        amounts.map(note);
+        return ok(total);
+    }
+
+    // Local suppression.
+    @allow(unchecked-responses)
+    public fn best_effort(amounts: List<uint, 5>): Result<bool, uint> {
+        amounts.map(pay);
+        return ok(true);
+    }
+}

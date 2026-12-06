@@ -1,0 +1,9 @@
+// Rule 1: call of a function under another spelling.
+// expected 7:16: error: `getTotal`: capital letter in a name. Names are written in snake_case: write `get_total` (→ get-total)
+
+contract Invalid {
+    private fn get_total(): uint { return 1; }
+    readonly fn f(): uint {
+        return getTotal();
+    }
+}

@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:26: error: `.filter(f)` keeps the elements for which the function returns true: `inc` must return a bool, but it returns uint
+
+contract Invalid {
+    private fn inc(n: uint): uint { return n + 1; }
+    readonly fn f(xs: List<uint, 3>): uint {
+        return xs.filter(inc).len();
+    }
+}

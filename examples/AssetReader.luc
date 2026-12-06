@@ -1,0 +1,16 @@
+import { sip_010_trait as Fungible } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;
+import { nft_trait as Collectible } from 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait;
+
+contract AssetReader {
+    struct Position { balance: uint, owner: principal? }
+
+    public fn inspect(ft: Trait<Fungible>, nft: Trait<Collectible>, who: principal, id: uint): Result<Position, uint> {
+        return match ft.get_balance(who) {
+            err(reason) => err(reason),
+            ok(amount) => {
+                let owner = nft.get_owner(id)?;
+                ok({ balance: amount, owner: owner })
+            },
+        };
+    }
+}

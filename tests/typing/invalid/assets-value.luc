@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: return type: `f` is declared to return Result<bool, uint>, but this value is of type Result<uint, uint>; the ok value must be of type bool, this one is of type uint
+
+contract Invalid {
+    public fn f(a: uint): Result<bool, uint> {
+        return as contract with stx(a) { a };
+    }
+}

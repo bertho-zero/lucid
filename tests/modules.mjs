@@ -1,0 +1,278 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { initSimnet } from '@stacks/clarinet-sdk';
+import { Cl } from '@stacks/transactions';
+
+// Imports (v0.12). A file is a module: it shares its structs and its pure constants
+// (`import { Quote, ERR_X } from "./types/Sale.luc";`); a deployed contract is imported by
+// name (`import coin, { reader as Reader } from .coin;`); `implements` stands in the header
+// of the contract.
+//   1. A project of three contracts, two libraries and a Clarity dependency is built by
+//      `lucidc build`, then run in simnet: structs and constants shared, copied in the order of
+//      their dependencies; a contract imported by name, called (a read-only function from a
+//      readonly function, which a call through a constant cannot do), compared with `==` and
+//      given to a Trait<I> parameter; a trait imported and implemented, its `use-trait`
+//      emitted only where a type names it. A contract compiled alone gives the same Clarity,
+//      its Lucid dependency given with --dep NAME=File.luc.
+//   2. What involves several files: the recompilation after a library changed, the outputs
+//      that would overwrite an input, errors in a library, cycles, `unused-import` in a library
+//      (`@allow`, `allow` of the manifest, --deny-warnings), the refusals of --dep and of the
+//      manifest for a Lucid dependency.
+//   3. modules/invalid/*.luc: one refused form per file, the old forms included. The line
+//      `// expected LINE:COLUMN: error: message` gives the required diagnostic: the compiler
+//      answers before Clarinet (the given binary does not exist), with this diagnostic only.
+//      `// --dep NAME=file` declares a dependency, relative to the folder; the files they
+//      import are in modules/lib.
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const compiler = resolve(process.env.LUCIDC || join(root, 'target/release/lucidc'));
+const clarinet = process.env.CLARINET?.includes('/') ? resolve(process.env.CLARINET) : (process.env.CLARINET || 'clarinet');
+const tmp = mkdtempSync(join(tmpdir(), 'lucid modules '));
+const app = join(tmp, 'project'), types = join(app, 'types');
+const options = { cwd: tmp, encoding: 'utf8' };
+const write = (file, source) => writeFileSync(join(app, file), source);
+const text = file => readFileSync(file, 'utf8');
+const compact = code => code.split(/\s+/).join(' ');
+const run = args => execFileSync(compiler, [...args, '--clarinet', clarinet], options).trim();
+const buildArgs = ['build', '--manifest', join(app, 'lucid.json')];
+const check = (args, expected) => {
+  const result = spawnSync(compiler, [...args, '--clarinet', clarinet], options);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stderr, expected);
+  return result.stderr;
+};
+
+const money = `// Amounts: a struct and the constants that go with it.
+struct Price { units: uint }
+const UNIT = 100u;
+const ZERO: Price = { units: 0 };
+`;
+const sale = `import { Price as Money, UNIT } from "./money types.luc";
+
+struct Offer { amount: Money, history: List<Money?, 2>, status: Result<uint, bool> }
+struct Tag { active: bool }
+const ERR_SALE = err(UNIT + 1u);
+const LIMITS = { low: UNIT, high: UNIT * 10u };
+`;
+const coin = `import { reader as Reader } from .traits;
+
+// The map is only read here (Clarinet: unused_map), which is not what the suite checks.
+@allow(clarinet:unused_map)
+contract Coin implements Reader {
+    map balances: Map<principal, uint>;
+
+    public fn read(q: uint): Result<uint, uint> { return ok(q * 2u); }
+    readonly fn balance(who: principal): uint { return balances[who] ?? 7u; }
+}
+`;
+const shop = `import { Offer as Quote, Tag, ERR_SALE, LIMITS } from "./types/Sale.luc";
+import { ZERO } from "./types/money types.luc";
+import coin from .coin;
+import { reader as Reader } from .traits;
+
+// Single-field tuples (Clarinet: unnecessary_tuple) keep the imported types small.
+@allow(clarinet:unnecessary_tuple)
+contract Shop {
+    // The importing file names the struct as it wants: \`Money\` is free here.
+    struct Money { units: bool }
+
+    readonly fn units(q: Quote): uint { return q.amount.units + 1u; }
+    readonly fn active(t: Tag): bool { return t.active; }
+    readonly fn high(): uint { return LIMITS.high; }
+    readonly fn zero(): uint { return ZERO.units; }
+    public fn check(n: uint): Result<bool, uint> {
+        require(n <= LIMITS.high, ERR_SALE);
+        return ok(true);
+    }
+    // A read-only function of an imported contract, from a readonly function.
+    readonly fn balance(who: principal): uint { return coin.balance(who); }
+    readonly fn is_coin(who: principal): bool { return who == coin; }
+    public fn through(source: Trait<Reader>, q: uint): Result<uint, uint> { return source.read(q); }
+    public fn direct(q: uint): Result<uint, uint> { return through(coin, q); }
+}
+`;
+const echo = `import { Offer } from "./types/Sale.luc";
+
+contract Echo {
+    readonly fn echo(q: Offer): Offer { return q; }
+}
+`;
+
+function checkRefusals() {
+  const folder = join(root, 'tests', 'modules', 'invalid');
+  const files = readdirSync(folder).filter(n => n.endsWith('.luc')).sort().map(n => join(folder, n));
+  assert.ok(files.length >= 30, 'refusals expected in modules/invalid');
+  for (const file of files) {
+    const name = file.slice(file.lastIndexOf('/') + 1);
+    const source = readFileSync(file, 'utf8');
+    const expected = source.split('\n').filter(l => l.startsWith('// expected ')).map(l => l.slice('// expected '.length));
+    assert.equal(expected.length, 1, name + ': one line `// expected LINE:COLUMN: error: message`');
+    const deps = source.split('\n').filter(l => l.startsWith('// --dep ')).flatMap(l => {
+      const [dep, path] = l.slice(9).trim().split('=');
+      return ['--dep', dep + '=' + join(folder, path)];
+    });
+    const result = spawnSync(compiler, [file, '--clarinet', join(tmp, 'clarinet-absent'), ...deps], { encoding: 'utf8' });
+    assert.equal(result.status, 1, name + ': ' + result.stderr);
+    assert.equal(result.stdout, '', name);
+    const diagnostics = result.stderr.split('\n').filter(l => l.startsWith(file + ':')).map(l => l.slice(file.length + 1));
+    assert.equal(diagnostics.length, 1, name + ': exactly one diagnostic expected\n' + result.stderr);
+    assert.equal(diagnostics[0], expected[0], name);
+    assert.doesNotMatch(result.stderr, /clarinet-absent|generated contract|Lucid annotation/, name);
+  }
+  return files.length;
+}
+
+try {
+  mkdirSync(types, { recursive: true });
+  write('types/money types.luc', money);
+  write('types/Sale.luc', sale);
+  write('coin.luc', coin);
+  write('shop.luc', shop);
+  write('echo.luc', echo);
+  write('traits.clar', '(define-trait reader ((read (uint) (response uint uint))))\n');
+  write('lucid.json', JSON.stringify({
+    contracts: [{ name: 'shop', source: 'shop.luc' }, { name: 'echo', source: 'echo.luc' }, { name: 'coin', source: 'coin.luc' }],
+    dependencies: [{ name: 'traits', source: 'traits.clar' }],
+  }));
+  const singleArgs = [join(app, 'shop.luc'), '--contract-name', 'shop', '--dep', 'traits=' + join(app, 'traits.clar'),
+    '--dep', 'coin=' + join(app, 'coin.luc')];
+
+  // 1. The project, its Clarity and its behaviour.
+  {
+    const manifest = run([...buildArgs, '--epoch', '4.1']);
+    const contracts = join(dirname(manifest), 'contracts');
+    assert.deepEqual(readdirSync(contracts).sort(), ['coin.clar', 'echo.clar', 'shop.clar', 'traits.clar']);
+    const shopCode = text(join(contracts, 'shop.clar')), coinCode = text(join(contracts, 'coin.clar'));
+    // The constants, copied in the order of their dependencies, before the declarations; UNIT is
+    // copied because ERR_SALE and LIMITS use it.
+    assert.ok(compact(shopCode).startsWith('(use-trait Reader .traits.reader) (define-constant UNIT u100) ' +
+      '(define-constant ERR_SALE (err (+ UNIT u1))) (define-constant LIMITS (tuple (low UNIT) (high (* UNIT u10)))) ' +
+      '(define-constant ZERO (tuple (units u0))) (define-read-only (units '), shopCode);
+    for (const expected of [
+      '(define-read-only (balance (who principal)) (contract-call? .coin balance who))',
+      '(define-read-only (is-coin (who principal)) (is-eq who .coin))',
+      '(define-public (through (source <Reader>) (q uint)) (contract-call? source read q))',
+      '(define-public (direct (q uint)) (through .coin q))',
+    ]) assert.ok(compact(shopCode).includes(expected), expected + '\n' + shopCode);
+    // `implements` takes the path: the alias, which no type names, has no `use-trait`.
+    assert.ok(compact(coinCode).startsWith('(impl-trait .traits.reader) (define-map balances principal uint)'), coinCode);
+    assert.doesNotMatch(coinCode, /use-trait/);
+    // A contract compiled alone, its Lucid dependency given by --dep NAME=File.luc.
+    assert.equal(run([...singleArgs, '--epoch', '4.1']), shopCode.trim());
+    const vm = await initSimnet(manifest, true);
+    assert.equal(vm.currentEpoch, '4.1');
+    const value = Cl.tuple({ amount: Cl.tuple({ units: Cl.uint(25) }), history: Cl.list([Cl.none()]), status: Cl.ok(Cl.uint(3)) });
+    const read = (contract, method, args) => vm.callReadOnlyFn(contract, method, args, vm.deployer).result;
+    const call = (contract, method, args) => vm.callPublicFn(contract, method, args, vm.deployer).result;
+    assert.deepEqual(read('shop', 'units', [value]), Cl.uint(26));
+    assert.deepEqual(read('echo', 'echo', [value]), value);
+    assert.deepEqual(read('shop', 'active', [Cl.tuple({ active: Cl.bool(true) })]), Cl.bool(true));
+    assert.deepEqual(read('shop', 'high', []), Cl.uint(1000));
+    assert.deepEqual(read('shop', 'zero', []), Cl.uint(0));
+    assert.deepEqual(call('shop', 'check', [Cl.uint(1000)]), Cl.ok(Cl.bool(true)));
+    assert.deepEqual(call('shop', 'check', [Cl.uint(1001)]), Cl.error(Cl.uint(101)));
+    assert.deepEqual(read('shop', 'balance', [Cl.principal(vm.deployer)]), Cl.uint(7));
+    assert.deepEqual(read('shop', 'is-coin', [Cl.contractPrincipal(vm.deployer, 'coin')]), Cl.bool(true));
+    assert.deepEqual(read('shop', 'is-coin', [Cl.contractPrincipal(vm.deployer, 'echo')]), Cl.bool(false));
+    assert.deepEqual(call('shop', 'direct', [Cl.uint(21)]), Cl.ok(Cl.uint(42)));
+    assert.deepEqual(call('shop', 'through', [Cl.contractPrincipal(vm.deployer, 'coin'), Cl.uint(5)]), Cl.ok(Cl.uint(10)));
+    // The same call through a constant is refused in a readonly function, with the import to
+    // write: Clarity counts it as a write (ST5).
+    write('shop.luc', shop.replace('import coin from .coin;', 'import coin from .coin;\n// COIN').replace('struct Money', 'const COIN = .coin;\n    struct Money')
+      .replace('return coin.balance(who);', 'return COIN.balance(who);'));
+    check(singleArgs, /shop\.luc:\d+:\d+: error: `COIN\.balance\(who\)` calls `\.coin` through constant `COIN`, but `balance` is declared readonly: .* import the contract, `import coin from \.coin;`, and call `coin\.balance\(…\)`/);
+    write('shop.luc', shop);
+  }
+
+  // 2. What involves several files.
+  const pointer = join(app, 'build/4.1/CURRENT'), first = text(pointer);
+  write('types/money types.luc', money.replace('units: uint', 'units: bool'));
+  check(buildArgs, /shop\.luc:\d+:\d+: error: /);
+  assert.equal(text(pointer), first);
+  write('types/money types.luc', money.replace('units: uint', 'units: uint, scale: uint').replace('{ units: 0 }', '{ units: 0, scale: 1 }'));
+  const rebuilt = dirname(run(buildArgs));
+  for (const name of ['echo', 'shop']) assert.match(text(join(rebuilt, 'contracts', name + '.clar')), /\(scale uint\)/);
+  assert.match(text(join(rebuilt, 'contracts', 'shop.clar')), /\(define-constant ZERO \(tuple \(units u0\) \(scale u1\)\)\)/);
+  assert.equal(existsSync(join(rebuilt, 'contracts', 'Sale.clar')), false);
+  write('types/money types.luc', money);
+
+  const transitive = join(types, 'money types.luc');
+  check([...singleArgs, '-o', transitive], /lucidc: error: the output would overwrite an input/);
+  const link = join(app, 'same-file');
+  symlinkSync(transitive, link);
+  check([...singleArgs, '-o', link], /lucidc: error: the output would overwrite an input/);
+  check([...singleArgs, '-o', join(app, 'coin.luc')], /lucidc: error: the output would overwrite an input/);
+  assert.equal(text(transitive), money);
+
+  // Errors in a library, at their position in the library.
+  const current = text(pointer);
+  for (const [source, expected] of [
+    ['struct Offer { p: Missing }', /\/types\/Sale\.luc:1:1: error: unknown type `Missing`$/m],
+    ['struct Offer { p: Offer }', /\/types\/Sale\.luc:1:\d+: error: recursive struct `Offer`/],
+    ['struct Offer { p: uint }\nstruct Offer { q: uint }', /\/types\/Sale\.luc:2:1: error: duplicate type `Offer`/],
+    ['state count: uint = 0u;', /\/types\/Sale\.luc:1:1: error: a file without `contract` declares structs and constants, for other files to import; a state variable belongs to a contract$/m],
+    ['import { Price } from "./missing.luc";', /\/types\/Sale\.luc:1:23: error: import "\.\/missing\.luc": No such file or directory/],
+    ['import { Price } from "./money types.luc";\nstruct Offer { a: Price }', /\/shop\.luc:1:26: error: `Tag` is not declared in "\.\/types\/Sale\.luc"; available names: Offer$/m],
+    ['module Sale { struct Offer { a: uint } }', /\/types\/Sale\.luc:1:1: error: `module` no longer exists since v0\.12/],
+    ['contract Sale { struct Offer { a: uint } }', /\/shop\.luc:1:26: error: `Tag` is not declared in "\.\/types\/Sale\.luc"/],
+  ]) {
+    write('types/Sale.luc', source);
+    check(singleArgs, expected);
+  }
+  assert.equal(text(pointer), current);
+  // Cycles, through libraries and through the compiled contract itself.
+  write('types/Sale.luc', sale);
+  write('types/money types.luc', 'import { Offer } from "./Sale.luc";\nstruct Price { x: uint }\nconst UNIT = 1u;\n');
+  check(buildArgs, /error: import cycle: .*types\/Sale\.luc → .*types\/money types\.luc → .*types\/Sale\.luc/);
+  write('types/money types.luc', 'import { ZERO } from "../echo.luc";\nstruct Price { units: uint }\nconst UNIT = 1u;\n');
+  write('echo.luc', 'import { Offer } from "./types/Sale.luc";\ncontract Echo {\n    const ZERO = 0u;\n    readonly fn echo(q: Offer): Offer { return q; }\n}\n');
+  check([join(app, 'echo.luc')], /error: import cycle: .*echo\.luc → .*types\/Sale\.luc → .*types\/money types\.luc → .*echo\.luc/);
+  assert.equal(text(pointer), current);
+  write('types/money types.luc', money);
+  write('echo.luc', echo);
+
+  // `unused-import` in a library: reported at its import, silenced by `@allow` before the
+  // import or by the `allow` of the manifest, blocking with --deny-warnings.
+  write('types/Sale.luc', 'import { UNIT } from "./money types.luc";\n' + sale);
+  const duplicate = check(buildArgs, /duplicate import/);
+  assert.match(duplicate, /types\/Sale\.luc:2:1: error: duplicate import: "\.\/money types\.luc" is already imported \(line 1\)/);
+  write('types/Sale.luc', sale.replace('import { Price as Money, UNIT }', 'import { Price as Money, UNIT, ZERO }'));
+  const warned = spawnSync(compiler, [...buildArgs, '--clarinet', clarinet], options);
+  assert.equal(warned.status, 0, warned.stderr);
+  assert.equal(warned.stderr.split('\n').filter(l => /warning\[/.test(l)).length, 1, warned.stderr);
+  assert.match(warned.stderr, /types\/Sale\.luc:1:32: warning\[unused-import\]: `ZERO` is imported and never used; remove it from the import\n 1 \| import \{ Price as Money, UNIT, ZERO \}/);
+  check([...buildArgs, '--deny-warnings'], /warning\[unused-import\][^]*\nlucidc: error: compilation refused: 1 warning with --deny-warnings/);
+  write('types/Sale.luc', '@allow(unused-import)\n' + sale.replace('import { Price as Money, UNIT }', 'import { Price as Money, UNIT, ZERO }'));
+  assert.equal(spawnSync(compiler, [...buildArgs, '--deny-warnings', '--clarinet', clarinet], options).stderr, '');
+  write('types/Sale.luc', '@allow(unused-import)\n' + sale);
+  check([...buildArgs, '--deny-warnings'], /types\/Sale\.luc:1:8: warning\[unused-allow\]: `@allow\(unused-import\)` silences no warning/);
+  write('types/Sale.luc', sale.replace('import { Price as Money, UNIT }', 'import { Price as Money, UNIT, ZERO }'));
+  write('lucid.json', JSON.stringify({
+    contracts: [{ name: 'shop', source: 'shop.luc' }, { name: 'echo', source: 'echo.luc' }, { name: 'coin', source: 'coin.luc' }],
+    dependencies: [{ name: 'traits', source: 'traits.clar' }], allow: ['unused-import'],
+  }));
+  assert.equal(spawnSync(compiler, [...buildArgs, '--deny-warnings', '--clarinet', clarinet], options).stderr, '');
+  write('types/Sale.luc', sale);
+
+  // A Lucid dependency: compiled with the contract by --dep, under a local name only; in a
+  // project, it is a contract of `contracts`.
+  check([join(app, 'shop.luc'), '--dep', 'SP000000000000000000002Q6VF78.coin=' + join(app, 'coin.luc')],
+    /^lucidc: error: --dep SP000000000000000000002Q6VF78\.coin=.*coin\.luc: a contract written in Lucid is deployed by this project, under a local name/m);
+  write('lucid.json', JSON.stringify({
+    contracts: [{ name: 'shop', source: 'shop.luc' }],
+    dependencies: [{ name: 'traits', source: 'traits.clar' }, { name: 'coin', source: 'coin.luc' }],
+  }));
+  check(buildArgs, /^lucidc: error: .*lucid\.json: the dependency `coin` is a Lucid source, coin\.luc: a contract written in Lucid is declared in `contracts`/m);
+
+  // 3. One refused form per file. The contract they import from compiles.
+  run([join(root, 'tests', 'modules', 'lib', 'Seller.luc'), '-o', join(tmp, 'seller.clar')]);
+  const refused = checkRefusals();
+  console.log(`Modules · structs and constants shared and copied in order, contracts imported by name (read-only call ` +
+    `from a readonly function, ==, trait argument), traits implemented, --dep File.luc, recompilation, cycles, ` +
+    `unused imports of a library · ${refused} forms refused at the exact position (modules/invalid)`);
+} finally {
+  rmSync(tmp, { recursive: true, force: true });
+}

@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: brackets read a map (`m[key]`) or an element of a list, a buffer or a string (`xs[i]`), but this value is of type uint
+
+contract Invalid {
+    readonly fn f(n: uint): uint? {
+        return n[0];
+    }
+}

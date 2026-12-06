@@ -1,0 +1,66 @@
+import { Quote } from "./types/Sale.luc";
+import { nft_trait as NftTrait } from 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait;
+
+contract Collectible implements NftTrait {
+    const SENDER_ONLY = err(101);
+    const OWNER_ONLY = err(400);
+    const ZERO_PRICE = err(401);
+    const NO_LISTING = err(402);
+    const QUOTE_MISMATCH = err(403);
+    const MARKET_ONLY = err(404);
+    const BUYER_MISMATCH = err(405);
+
+    nonfungible artwork: Token<uint>;
+    state last_id: uint = 0;
+
+    map listings: Map<uint, Quote>;
+    state last_revision: uint = 0;
+
+    readonly fn get_last_token_id(): Result<uint, uint> { return ok(last_id); }
+    readonly fn get_owner(id: uint): Result<principal?, uint> { return ok(artwork.owner_of(id)); }
+    readonly fn get_token_uri(id: uint): Result<Ascii<256>?, uint> { return ok(none); }
+    readonly fn get_listing(id: uint): Quote? { return listings[id]; }
+
+    public fn mint(): Result<uint, uint> {
+        let next = last_id + 1;
+        artwork.mint(next, contract.caller)?;
+        last_id = next;
+        return ok(next);
+    }
+
+    private fn move(id: uint, sender: principal, recipient: principal): Result<bool, uint> {
+        artwork.transfer(id, sender, recipient)?;
+        listings.delete(id);
+        return ok(true);
+    }
+
+    public fn transfer(id: uint, sender: principal, recipient: principal): Result<bool, uint> {
+        require(contract.caller == sender, SENDER_ONLY);
+        return move(id, sender, recipient);
+    }
+
+    public fn list_for_sale(id: uint, price: uint): Result<Quote, uint> {
+        let seller = contract.caller;
+        require(artwork.owner_of(id) == some(seller), OWNER_ONLY);
+        require(price > 0, ZERO_PRICE);
+        let revision = last_revision + 1;
+        let quote = { seller: seller, price: price, revision: revision };
+        listings[id] = quote;
+        last_revision = revision;
+        return ok(quote);
+    }
+
+    public fn cancel_sale(id: uint, revision: uint): Result<bool, uint> {
+        let quote = listings[id] ?? return NO_LISTING;
+        require(contract.caller == quote.seller, OWNER_ONLY);
+        require(quote.revision == revision, QUOTE_MISMATCH);
+        return ok(listings.delete(id));
+    }
+
+    public fn settle_sale(id: uint, quote: Quote, buyer: principal): Result<bool, uint> {
+        require(contract.caller == .marketplace, MARKET_ONLY);
+        require(buyer == tx.sender, BUYER_MISMATCH);
+        require(listings[id] == some(quote), QUOTE_MISMATCH);
+        return move(id, quote.seller, buyer);
+    }
+}

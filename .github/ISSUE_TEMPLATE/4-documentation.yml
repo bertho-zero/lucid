@@ -1,0 +1,40 @@
+name: Documentation
+description: A page that is wrong, outdated, unclear or missing.
+labels: ["documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The Clarity and the diagnostics shown in the documentation are meant to be the actual output of the current compiler. If one differs, give the output you get.
+  - type: input
+    id: location
+    attributes:
+      label: Page
+      description: The file and the section, or a link to it.
+      placeholder: docs/control-flow.md, "Depth of the produced Clarity"
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - Wrong
+        - Outdated (the compiler gives another output)
+        - Unclear
+        - Missing
+        - Broken link
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What the page says, and what is wrong or missing.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggestion
+      description: The text you would expect.

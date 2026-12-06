@@ -1,0 +1,174 @@
+// Early exits (return, require, ?? return), if without else and else if chains,
+// run by tests/control.mjs.
+contract Control {
+    state count: uint = 0u;
+    state log: uint = 0u;
+    state notes: uint = 0u;
+    map ledger: Map<uint, uint>;
+    const ERR_UNKNOWN = err(404u);
+    const ERR_EMPTY = err(405u);
+
+    readonly fn get_count(): uint { return count; }
+    readonly fn get_log(): uint { return log; }
+
+    // Guard in a readonly function whose return type is not a response.
+    readonly fn pick(c: bool): uint {
+        if c { return 1u; }
+        return 2u;
+    }
+
+    readonly fn grade(n: uint): uint {
+        return if n < 10u { 1u } else if n < 20u { 2u } else { 3u };
+    }
+
+    // The three guard conditions: equality, inequality and negation.
+    readonly fn early(n: uint): Result<uint, uint> {
+        if n == 0u { return err(1u); }
+        if n != 7u { return ok(n); }
+        if !(n > 5u) { return err(3u); }
+        return ok(77u);
+    }
+
+    public fn deposit(amount: uint): Result<uint, uint> {
+        if amount == 0u { return err(1u); }
+        count = count + amount;
+        if amount > 100u {
+            log = amount;
+            print(amount);
+            return ok(0u);
+        }
+        if amount == 13u { return err(13u); }
+        if amount == 50u { return ok(50u); }
+        count = count + 1000u;
+        return ok(count);
+    }
+
+    public fn note(amount: uint, flag: bool): Result<bool, uint> {
+        if flag {
+            log = amount;
+            print(amount);
+        }
+        if amount > 5u { count = 1u; } else if amount > 2u { count = 2u; } else { count = 3u; }
+        return ok(true);
+    }
+
+    public fn nested(a: bool, b: bool): Result<uint, uint> {
+        let base = 10u;
+        if a {
+            if b { return err(base); }
+            log = 9u;
+            return ok(1u);
+        }
+        return match some(base) {
+            some(v) => {
+                if b { return ok(v); }
+                log = 8u;
+                ok(2u)
+            },
+            none => err(0u),
+        };
+    }
+
+    // A guard only leaves the function that contains it.
+    private fn clamp(n: uint): uint {
+        if n > 9u { return 9u; }
+        return n;
+    }
+    public fn store(n: uint): Result<uint, uint> {
+        let kept = clamp(n);
+        count = kept;
+        return ok(kept + 100u);
+    }
+
+    public fn put(k: uint, v: uint): Result<bool, uint> { return ok(ledger.set(k, v)); }
+
+    // Map read followed by an error: the err exit cancels the write before it.
+    public fn withdraw(k: uint): Result<uint, uint> {
+        count = count + 1u;
+        let balance = ledger[k] ?? return ERR_UNKNOWN;
+        require(balance > 0u, ERR_EMPTY);
+        log = balance;
+        return ok(balance);
+    }
+
+    // Exit that is not an error: the write before it is kept.
+    public fn peek(k: uint): Result<uint, uint> {
+        count = count + 10u;
+        let v = ledger[k] ?? return ok(0u);
+        log = v;
+        return ok(v);
+    }
+
+    // On a Result: the payload of the received error is replaced by the exit value.
+    public fn relay(r: Result<uint, bool>): Result<uint, uint> {
+        log = 77u;
+        return ok((r ?? return err(9u)) + 1u);
+    }
+
+    // In an argument, next to a fallback ??, and in a readonly function.
+    private fn add(a: uint, b: uint): uint { return a + b; }
+    readonly fn sum(a: uint, b: uint): Result<uint, uint> {
+        return ok(add(ledger[a] ?? return ERR_UNKNOWN, ledger[b] ?? 1000u));
+    }
+
+    // In the block of an if let, where a bare return is refused.
+    public fn follow(k: uint): Result<uint, uint> {
+        if let some(next) = ledger[k] {
+            count = 500u;
+            log = ledger[next] ?? return ERR_UNKNOWN;
+        }
+        return ok(log);
+    }
+
+    // In a private function, only that function is left.
+    private fn lookup(k: uint): uint {
+        let v = ledger[k] ?? return 0u;
+        return v + 1u;
+    }
+    public fn probe(k: uint): Result<uint, uint> {
+        let found = lookup(k);
+        count = found;
+        return ok(found + 100u);
+    }
+
+    // The exit value of `?? return` is evaluated only for none or err(…): a call,
+    // a write, a computation that can fail or a `?` do not happen for some or ok.
+    private fn refuse(code: uint): Result<uint, uint> {
+        notes = notes + 1u;
+        print(code);
+        return err(code);
+    }
+    private fn accept(code: uint): Result<uint, uint> {
+        notes = notes + 10u;
+        print(code);
+        return ok(code);
+    }
+    private fn fallback(code: uint): uint {
+        notes = notes + 100u;
+        return code;
+    }
+    public fn take(o: uint?): Result<uint, uint> {
+        let v = o ?? return refuse(7u);
+        return ok(v);
+    }
+    public fn take_or(o: uint?): Result<uint, uint> {
+        let v = o ?? return accept(8u);
+        return ok(v);
+    }
+    public fn settle(r: Result<uint, bool>): Result<uint, uint> {
+        return ok((r ?? return refuse(9u)) + 1u);
+    }
+    public fn settle_or(r: Result<uint, bool>): Result<uint, uint> {
+        return ok((r ?? return accept(10u)) + 1u);
+    }
+    private fn pick_or(o: uint?): uint {
+        let v = o ?? return fallback(3u);
+        return v + 1u;
+    }
+    public fn choose(o: uint?): Result<uint, uint> { return ok(pick_or(o)); }
+    readonly fn bump(o: uint?, b: uint): uint { return o ?? return b + 1u; }
+    public fn forward(o: uint?, s: Result<uint, uint>): Result<uint, uint> {
+        let v = o ?? return err(s?);
+        return ok(v);
+    }
+}

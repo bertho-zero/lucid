@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:12: error: the condition of `if` expects a bool, found uint?; to test for presence: `x.is_some()`
+
+contract Invalid {
+    readonly fn f(n: uint?): uint {
+        if n { print(1u); }
+        return 2u;
+    }
+}

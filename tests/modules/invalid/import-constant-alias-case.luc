@@ -1,0 +1,5 @@
+// The local name of a constant is written in capitals.
+// expected 3:18: error: constant `Base` is written BASE: it is published as written (Clarity/Clarinet convention)
+import { BASE as Base } from "../lib/Shared.luc";
+
+contract Probe {}

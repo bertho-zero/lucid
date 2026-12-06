@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: return type: `f` is declared to return List<uint, 3>?, but this value is of type List<uint, 5>?
+
+contract Invalid {
+    readonly fn f(xs: List<uint, 9>): List<uint, 3>? {
+        return xs.as_max_len(5);
+    }
+}

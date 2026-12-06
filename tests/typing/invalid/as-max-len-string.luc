@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: return type: `f` is declared to return Buff<3>?, but this value is of type Ascii<3>?
+
+contract Invalid {
+    readonly fn f(text: Ascii<9>): Buff<3>? {
+        return text.as_max_len(3);
+    }
+}

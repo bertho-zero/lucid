@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:22: error: `match` some / none expects an optional value (T?), found Result<uint, uint>; a Result is handled by the branches `ok(v)` and `err(e)`
+
+contract Invalid {
+    readonly fn f(x: Result<uint, uint>): uint {
+        return match x { some(a) => a, none => 0u };
+    }
+}

@@ -1,0 +1,13 @@
+// A contract file: it shares its structs and its pure constants, nothing else.
+contract Seller {
+    const FEE = 5u;
+    state total: uint = 0u;
+    map sales: Map<uint, uint>;
+    interface reader { fn read(q: uint): Result<uint, uint>; }
+
+    public fn sell(price: uint): Result<bool, uint> {
+        sales[total] = price + FEE;
+        total += 1u;
+        return ok(true);
+    }
+}

@@ -1,0 +1,37 @@
+// Lucid port of dao-treasury (Zest Protocol v2).
+
+import { ft-trait as FtTrait } from .ft-trait;
+
+contract DaoTreasury {
+    // Errors (prefix 300xxx)
+    const ERR_AUTH = err(300001);
+
+    const ZEST_STX_WRAPPER_CONTRACT = .wstx;
+
+    private fn check_dao_auth(): Result<bool, uint> {
+        require(tx.sender == .dao-executor, ERR_AUTH);
+        return ok(true);
+    }
+
+    // tx.sender designates the contract here, deliberately: it is the one issuing the transfer, as in
+    // the original (as-contract … tx-sender). contract.self would produce different Clarity.
+    @allow(sender-in-as-contract)
+    public fn withdraw(token: Trait<FtTrait>, amount: uint, recipient: principal): Result<bool, uint> {
+        let asset_contract = contract.of(token);
+        check_dao_auth()?;
+
+        // The contract only allows itself the requested amount, in STX or in the targeted token.
+        if asset_contract == ZEST_STX_WRAPPER_CONTRACT {
+            as contract with stx(amount) { token.transfer(amount, tx.sender, recipient, none)? }
+        } else {
+            as contract with ft(asset_contract, "*", amount) { token.transfer(amount, tx.sender, recipient, none)? }
+        }?;
+
+        print({
+            action: "dao-treasury-withdraw",
+            caller: tx.sender,
+            data: { token: contract.of(token), amount: amount, recipient: recipient },
+        });
+        return ok(true);
+    }
+}

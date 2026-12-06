@@ -1,0 +1,6 @@
+// A non-fungible token has no supply cap.
+// expected 5:33: error: a non-fungible token has no supply cap: `max_supply` is written with `fungible`
+
+contract Invalid {
+    nonfungible art: Token<uint>(max_supply: 100);
+}

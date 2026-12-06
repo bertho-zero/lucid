@@ -1,0 +1,6 @@
+contract Repro {
+    readonly fn f(start: uint): uint {
+        let block = block.height - start;
+        return block;
+    }
+}

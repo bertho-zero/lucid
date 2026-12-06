@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:17: error: the condition of `require` expects a bool, found uint?; to test for presence: `x.is_some()`
+
+contract Invalid {
+    public fn f(n: uint?): Result<bool, uint> {
+        require(n, err(1u));
+        return ok(true);
+    }
+}

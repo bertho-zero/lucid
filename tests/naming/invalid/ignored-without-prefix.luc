@@ -1,0 +1,9 @@
+// Rule 6: `_total` and `total` are two names.
+// expected 7:16: error: `total` is not declared; the binding `_total` (line 6) is marked ignored: to read it, remove the `_` from its declaration
+
+contract Invalid {
+    readonly fn f(): uint {
+        let _total = 1;
+        return total;
+    }
+}

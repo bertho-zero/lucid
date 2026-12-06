@@ -1,0 +1,10 @@
+// The decoded type is the type written between angle brackets.
+// expected 8:16: error: return type: `f` is declared to return { price: uint, seller: principal }?, but this value is of type { amount: uint, user: principal }?
+
+contract Invalid {
+    struct Order { user: principal, amount: uint }
+    struct Quote { price: uint, seller: principal }
+    readonly fn f(b: Buff<100>): Quote? {
+        return from_consensus_buff<Order>(b);
+    }
+}

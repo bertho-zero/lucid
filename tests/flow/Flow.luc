@@ -1,0 +1,228 @@
+// Control flow (v0.11, step 11c): the rule of the three positions (terminal, statement,
+// value), guards in any block, if let … else, if let ok / err, the match of statements and
+// guards in the body of as contract. Each function has its twin written by hand in
+// reference.clar: tests/flow.mjs runs them side by side in simnet.
+contract Flow {
+    const ERR_DENIED = err(401);
+    const ERR_LOW = err(402);
+    const ERR_HIGH = err(403);
+
+    state log: uint = 0;
+    state count: uint = 0;
+    map ledger: Map<uint, uint>;
+
+    readonly fn snapshot(): { log: uint, count: uint } { return { log: log, count: count }; }
+    public fn put(k: uint, v: uint): Result<bool, uint> { ledger[k] = v; return ok(true); }
+    public fn fund(amount: uint): Result<bool, uint> { return stx.transfer(amount, tx.sender, contract.self); }
+    public fn reset(): Result<bool, uint> {
+        log = 0;
+        count = 0;
+        return ok(true);
+    }
+
+    // Guard in a block of statements (N5, repro 17): asserts! in place. An err exit
+    // cancels the writes before it, an ok exit keeps them.
+    public fn nested(a: uint): Result<uint, uint> {
+        log = 1;
+        if a > 1 {
+            if a > 5 { return err(a); }
+            if a == 4 { return ok(40); }
+            count += a;
+        }
+        log = 2;
+        return ok(a);
+    }
+
+    // Guard with statements outside a terminal block: (asserts! (not c) (begin A e)).
+    public fn guarded(a: uint, c: bool): Result<uint, uint> {
+        if c {
+            if a > 10 {
+                log = a;
+                print(a);
+                return ok(a);
+            }
+            count += 1;
+        }
+        return ok(0);
+    }
+
+    // if let in a terminal block (S1, repro 14): the rest becomes the none branch.
+    public fn lookup(k: uint): Result<uint, uint> {
+        log = k;
+        if let some(v) = ledger[k] {
+            count += v;
+            return ok(v);
+        }
+        log = 0;
+        return ok(0);
+    }
+
+    // if let outside a terminal block (S2): the branch ends with (asserts! false e).
+    public fn lookup_in(k: uint, c: bool): Result<uint, uint> {
+        log = 9;
+        if c {
+            if let some(v) = ledger[k] {
+                print(v);
+                return err(v);
+            }
+            log = k;
+        }
+        return ok(log);
+    }
+
+    // if let … else if let … else if … else, as a statement (repro 09).
+    public fn describe(o: uint?, p: uint?, c: bool): Result<uint, uint> {
+        if let some(v) = o {
+            print(v);
+        } else if let some(w) = p {
+            print(w + 100);
+        } else if c {
+            print(1000);
+        } else {
+            print(0);
+        }
+        return ok(1);
+    }
+
+    // if let ok(v) and if let err(e): the other side of the response gets a fresh binder.
+    public fn settle(r: Result<uint, uint>): Result<uint, uint> {
+        if let ok(v) = r { log = v; } else { log = 0; }
+        if let err(e) = r { return err(e + 1000); }
+        return ok(log);
+    }
+
+    // if let used as a value: each branch gives a value, else included.
+    readonly fn value_of(o: uint?, r: Result<uint, uint>): uint {
+        let a = if let some(v) = o { v } else { 7 };
+        let b = if let ok(w) = r { w } else if let some(v) = o { v + 1 } else { 0 };
+        return a + b;
+    }
+
+    // match of statements: require in each branch (C7, repro 15).
+    public fn authorize(manager: principal?, owner: principal): Result<bool, uint> {
+        match manager {
+            some(m) => require(tx.sender == m, ERR_DENIED),
+            none => require(tx.sender == owner, ERR_DENIED),
+        }
+        count += 1;
+        return ok(true);
+    }
+
+    // match of statements: assignments, ignored value, block of statements.
+    public fn record(o: uint?): Result<uint, uint> {
+        match o {
+            some(v) => log = v,
+            none => count += 1,
+        }
+        match o {
+            some(v) => print(v),
+            none => { log = 5; },
+        }
+        return ok(log);
+    }
+
+    // All branches return (R6): the function ends with the match, without a final value.
+    public fn classify(o: uint?): Result<uint, uint> {
+        log = 3;
+        match o {
+            some(v) => {
+                if v > 10 { return err(v); }
+                return ok(v);
+            },
+            none => { return ok(0); },
+        }
+    }
+
+    // One branch that returns, one that continues (S1, binder `_`): the rest goes into the second.
+    public fn relay(r: Result<uint, uint>): Result<uint, uint> {
+        match r {
+            ok(v) => {
+                log = v;
+                return ok(v);
+            },
+            err(_) => { count += 1; },
+        }
+        return ok(count);
+    }
+
+    // Guard followed by an else if of statements, then S1 with else.
+    public fn branch(c: bool, d: bool): Result<uint, uint> {
+        log = 5;
+        if c { return err(1); } else if d { count += 10; }
+        if !d {
+            log = 6;
+            return ok(6);
+        } else {
+            log = 7;
+        }
+        return ok(log);
+    }
+
+    // General form outside a terminal block: (if c (begin A true) (begin B (asserts! false e))).
+    public fn otherwise(a: uint, c: bool): Result<uint, uint> {
+        if c {
+            if a > 3 { count += a; } else {
+                log = a;
+                return err(a);
+            }
+            count += 1;
+        }
+        return ok(count);
+    }
+
+    // A chain all of whose branches return, last statement of a terminal block.
+    public fn pick(a: uint, c: bool): Result<uint, uint> {
+        if c {
+            count += 1;
+            if a == 0 { return ok(100); } else if a == 1 { return err(101); } else { return ok(102); }
+        }
+        log = a;
+        return ok(a);
+    }
+
+    // Guards in the body of as contract (A2, repro 30): err exit, exit after a write.
+    public fn pay_out(amount: uint, to: principal): Result<bool, uint> {
+        return as contract with stx(amount) {
+            if amount == 0 { return ERR_LOW; }
+            if amount > 1000 {
+                log = amount;
+                return ERR_HIGH;
+            }
+            stx.transfer(amount, contract.self, to)?
+        };
+    }
+
+    // ok exit from the body; under an exceeded allocation, the exit is abandoned and the block
+    // returns err(0): the function continues.
+    public fn pay_capped(amount: uint, cap: uint, to: principal): Result<uint, uint> {
+        let paid = as contract with stx(cap) {
+            stx.transfer(amount, contract.self, to)?;
+            if amount > 5 {
+                log = amount;
+                return ok(99);
+            }
+            amount
+        };
+        log = 1;
+        return match paid { ok(v) => ok(v), err(i) => ok(1000 + i) };
+    }
+
+    // Depth: forty chained guards, flattened into asserts!; fifteen nested ifs (the
+    // simnet no longer deploys a contract beyond eighteen, "Failed to deserialize vm.Value").
+    public fn ladder(a: uint): Result<uint, uint> {
+        if a == 1 { return ok(1); } else if a == 2 { return ok(2); } else if a == 3 { return ok(3); } else if a == 4 { return ok(4); } else if a == 5 { return ok(5); } else if a == 6 { return ok(6); } else if a == 7 { return ok(7); } else if a == 8 { return ok(8); } else if a == 9 { return ok(9); } else if a == 10 { return ok(10); } else if a == 11 { return ok(11); } else if a == 12 { return ok(12); } else if a == 13 { return ok(13); } else if a == 14 { return ok(14); } else if a == 15 { return ok(15); } else if a == 16 { return ok(16); } else if a == 17 { return ok(17); } else if a == 18 { return ok(18); } else if a == 19 { return ok(19); } else if a == 20 { return ok(20); } else if a == 21 { return ok(21); } else if a == 22 { return ok(22); } else if a == 23 { return ok(23); } else if a == 24 { return ok(24); } else if a == 25 { return ok(25); } else if a == 26 { return ok(26); } else if a == 27 { return ok(27); } else if a == 28 { return ok(28); } else if a == 29 { return ok(29); } else if a == 30 { return ok(30); } else if a == 31 { return ok(31); } else if a == 32 { return ok(32); } else if a == 33 { return ok(33); } else if a == 34 { return ok(34); } else if a == 35 { return ok(35); } else if a == 36 { return ok(36); } else if a == 37 { return ok(37); } else if a == 38 { return ok(38); } else if a == 39 { return ok(39); } else if a == 40 { return ok(40); }
+        return ok(0);
+    }
+    public fn nest(a: uint): Result<uint, uint> {
+        if a > 0 { if a > 1 { if a > 2 { if a > 3 { if a > 4 { if a > 5 { if a > 6 { if a > 7 { if a > 8 { if a > 9 { if a > 10 { if a > 11 { if a > 12 { if a > 13 { if a > 14 { if a > 15 { return err(a); } count += 1; } } } } } } } } } } } } } } } 
+        return ok(a);
+    }
+
+    // @allow before a statement: that statement only (the contract compiles with
+    // --deny-warnings).
+    public fn forced(o: uint?): Result<uint, uint> {
+        @allow(unwrap-panic)
+        let v = o!;
+        return ok(v);
+    }
+}

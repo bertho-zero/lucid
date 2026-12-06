@@ -1,0 +1,7 @@
+// A contract is imported once, its name and its traits together.
+// --dep traits=../lib/traits.clar
+// expected 5:1: error: duplicate import: `.traits` is already imported (line 4); import its name and its traits in one import, `import name, { … } from .traits;`
+import traits from .traits;
+import { reader as Reader } from .traits;
+
+contract Probe {}

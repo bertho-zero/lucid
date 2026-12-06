@@ -1,0 +1,7 @@
+contract Repro {
+    nonfungible ape_club2: Token<uint>;
+    state v2_pool: uint = 0u;
+    readonly fn sip010_balance(amount1: uint, amount_2: uint, getNFTs: uint): uint {
+        return v2_pool + amount1 + amount_2 + getNFTs;
+    }
+}

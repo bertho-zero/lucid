@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:31: error: argument `amount` of `token.transfer`: expected uint, found bool
+
+contract Invalid {
+    interface sip010 { fn transfer(amount: uint, sender: principal, recipient: principal): Result<bool, uint>; }
+    public fn f(token: Trait<sip010>, to: principal): Result<bool, uint> {
+        return token.transfer(true, tx.sender, to);
+    }
+}

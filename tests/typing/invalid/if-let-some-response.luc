@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:26: error: `if let some(…)` expects an optional value (T?), found Result<uint, uint>; for a Result: `if let ok(v) = r`
+
+contract Invalid {
+    public fn f(r: Result<uint, uint>): Result<uint, uint> {
+        if let some(v) = r { return ok(v); }
+        return ok(0);
+    }
+}

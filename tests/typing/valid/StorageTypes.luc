@@ -1,0 +1,41 @@
+// Storage (v0.11, 11b): the type of a spread is the one Clarity gives to merge, fields of the
+// base replaced or added; a literal there takes the type of the field it replaces. m[k] = v stores
+// a value that V admits, none included for a Map<K, V?>. The concordance oracle compares the
+// type of each function with the interface from Clarinet.
+contract StorageTypes {
+    const ERR_UNKNOWN = err(404);
+    struct Entry { amount: uint, owner: principal, memo: Ascii<4> }
+
+    map entries: Map<uint, Entry>;
+    map flags: Map<uint, bool?>;
+    state last: Entry? = none;
+    state offset: int = 0;
+    state count: uint = 0;
+
+    // Replaced fields: the type stays that of the base, literals included.
+    readonly fn emptied(e: Entry): Entry { return { ...e, amount: 0 }; }
+    // A field of another type: merge replaces it, the type of the result follows.
+    readonly fn relabelled(e: Entry): { amount: uint, owner: principal, memo: Ascii<10> } {
+        return { ...e, memo: "relabelled" };
+    }
+    // An added field, and a spread of a spread.
+    readonly fn tagged(e: Entry, n: int): { amount: uint, owner: principal, memo: Ascii<4>, tag: int, extra: List<int, 2> } {
+        return { ...{ ...e, tag: n }, amount: e.amount + 1, extra: [1, 2] };
+    }
+    readonly fn signed_offset(e: Entry): { amount: int, owner: principal, memo: Ascii<4> } {
+        return { ...e, amount: -1 };
+    }
+    // m[k] = v, m[k] = none on a Map<K, V?>, x op= e.
+    public fn store(id: uint, amount: uint): Result<Entry, uint> {
+        let entry = entries[id] ?? return ERR_UNKNOWN;
+        entries[id] = { ...entry, amount: amount };
+        entries[id + 1] = { amount: 1, owner: tx.sender, memo: "new" };
+        flags[id] = none;
+        flags[id + 1] = some(true);
+        last = some({ ...entry, memo: "last" });
+        count += 1;
+        offset -= 3;
+        return ok({ ...entry, amount: amount });
+    }
+    readonly fn flag_of(id: uint): bool?? { return flags[id]; }
+}

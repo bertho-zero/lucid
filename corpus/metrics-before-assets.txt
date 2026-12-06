@@ -1,0 +1,54 @@
+| contract | clar | clar code | luc | luc code | backticks | distinct names | blocks | clarity:: | fn orig | fn luc | fn with block |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| stx-defi | 196 | 130 | 95 | 74 | 2 | 1 | 1 | 0 | 8 | 11 | 1 |
+| megapont-nft | 171 | 125 | 163 | 133 | 6 | 1 | 0 | 1 | 17 | 18 | 0 |
+| send-many | 10 | 10 | 20 | 15 | 0 | 0 | 1 | 0 | 3 | 3 | 1 |
+| bns-zonefile-resolver | 165 | 113 | 68 | 52 | 0 | 0 | 0 | 0 | 3 | 3 | 0 |
+| executor-dao | 82 | 58 | 85 | 60 | 0 | 0 | 4 | 0 | 9 | 9 | 4 |
+| zest-dao-multisig | 343 | 233 | 267 | 211 | 0 | 0 | 2 | 2 | 22 | 22 | 2 |
+| zest-dao-executor | 77 | 29 | 45 | 35 | 0 | 0 | 1 | 0 | 5 | 5 | 1 |
+| zest-dao-treasury | 54 | 24 | 39 | 30 | 0 | 0 | 2 | 0 | 2 | 2 | 1 |
+| **total** | 1098 | 722 | 782 | 610 | 8 | 2 | 11 | 3 | 69 | 73 | 10 |
+
+## stx-defi
+ clarity:: {}
+ forms in blocks {'as-contract?': 1, 'with-stx': 1, 'try!': 1, 'stx-transfer?': 1}
+ backticks {'principal': 2}
+
+## megapont-nft
+ clarity:: {'merge': 1}
+ forms in blocks {}
+ backticks {'Megapont-Ape-Club': 6}
+
+## send-many
+ clarity:: {}
+ forms in blocks {'fold': 1, 'map': 1, 'ok': 1}
+ backticks {}
+
+## bns-zonefile-resolver
+ clarity:: {}
+ forms in blocks {}
+ backticks {}
+
+## executor-dao
+ clarity:: {}
+ forms in blocks {'as-contract?': 3, 'with-all-assets-unsafe': 3, 'try!': 3, 'contract-call?': 2, 'map': 1, 'execute': 1}
+ backticks {}
+
+## zest-dao-multisig
+ clarity:: {'merge': 2}
+ forms in blocks {'map': 1, 'unwrap-panic': 1, 'as-max-len?': 1, 'append': 1}
+ backticks {}
+
+## zest-dao-executor
+ clarity:: {}
+ forms in blocks {'as-contract?': 1, 'with-all-assets-unsafe': 1, 'try!': 1, 'contract-call?': 1}
+ backticks {}
+
+## zest-dao-treasury
+ clarity:: {}
+ forms in blocks {'as-contract?': 2, 'try!': 2, 'contract-call?': 2, 'with-stx': 1, 'with-ft': 1}
+ backticks {}
+
+TOTAL clarity:: {'merge': 3}
+TOTAL forms in blocks {'as-contract?': 7, 'try!': 7, 'contract-call?': 5, 'with-all-assets-unsafe': 4, 'map': 3, 'with-stx': 2, 'stx-transfer?': 1, 'fold': 1, 'ok': 1, 'execute': 1, 'unwrap-panic': 1, 'as-max-len?': 1, 'append': 1, 'with-ft': 1}

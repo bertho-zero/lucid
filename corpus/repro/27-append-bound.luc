@@ -1,0 +1,7 @@
+contract Repro {
+    state approvals: List<principal, 20> = [];
+    public fn approve(): Result<bool, uint> {
+        approvals = approvals.append(tx.sender);
+        return ok(true);
+    }
+}

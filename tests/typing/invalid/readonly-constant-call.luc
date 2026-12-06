@@ -1,0 +1,11 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// A call through a constant is dynamic for Clarity, even to a read-only function.
+// --dep ledger=../valid/ledger.clar
+// expected 9:16: error: `LEDGER.balance(who)` calls `.ledger` through constant `LEDGER`, but `held` is declared readonly: a readonly function writes nothing, and Clarity counts a call through a constant as a write, like a call through a trait: import the contract, `import ledger from .ledger;`, and call `ledger.balance(…)`, or declare `held` `public` or `private`
+
+contract Invalid {
+    const LEDGER = .ledger;
+    readonly fn held(who: principal): uint {
+        return LEDGER.balance(who);
+    }
+}

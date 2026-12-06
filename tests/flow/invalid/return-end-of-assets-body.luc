@@ -1,0 +1,9 @@
+// The body of as contract ends with a statement all of whose branches return.
+// expected 6:24: error: return is not accepted at the end of the body of `as contract` or `restrict assets`
+contract Probe {
+    public fn f(a: uint): Result<bool, uint> {
+        return as contract with stx(a) {
+            if a > 1 { return err(1); } else { return ok(true); }
+        };
+    }
+}

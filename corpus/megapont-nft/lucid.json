@@ -1,0 +1,5 @@
+{ "epoch": "4.1",
+  "contracts": [ { "name": "megapont-ape-club-nft", "source": "MegapontApeClub.luc" } ],
+  "dependencies": [
+    { "name": "nft-trait", "source": "../deps/nft-trait.clar" },
+    { "name": "commission-trait", "source": "../deps/commission-trait.clar" } ] }

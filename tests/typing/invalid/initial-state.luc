@@ -1,0 +1,7 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 5:25: error: initial value of `last`: the state variable is declared uint?, but this value is of type uint; a present value is written `some(…)`
+
+contract Invalid {
+    state last: uint? = 0u;
+    readonly fn f(): uint? { return last; }
+}

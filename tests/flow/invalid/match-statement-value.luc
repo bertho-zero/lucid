@@ -1,0 +1,9 @@
+// A match of statements used as a value.
+// expected 6:17: error: a match of statements is only used as a statement: used as a value, each branch ends with a value
+contract Probe {
+    const ERR = err(1);
+    public fn f(o: uint?): Result<bool, uint> {
+        let y = match o { some(v) => require(v > 1, ERR), none => require(false, ERR) };
+        return ok(y);
+    }
+}

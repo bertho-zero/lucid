@@ -1,0 +1,68 @@
+// Types that Clarity leaves undetermined: the content of none, the never-built side
+// of a response, the elements of []. The type of a function is that of its body, not
+// the one it declares: the concordance oracle compares each with the interface from Clarinet.
+contract Undetermined {
+    const NOTHING = none;
+    const EMPTY = [];
+    const FINE = ok(true);
+    const REFUSED = err(404u);
+    const NESTED = some(none);
+    const PAIR = { left: none, right: [] };
+
+    state last: uint? = none;
+    state queue: List<uint, 4> = [];
+    state memo: Buff<8>? = none;
+
+    private fn absent(): uint? { return none; }
+    private fn accepted(): Result<uint, uint> { return ok(1u); }
+    private fn refused(): Result<uint, uint> { return err(2u); }
+    private fn empty(): List<uint, 4> { return []; }
+    private fn either(flag: bool): Result<uint, uint> {
+        return if flag { ok(1u) } else { err(2u) };
+    }
+    private fn maybe(flag: bool): uint? {
+        return if flag { none } else { some(1u) };
+    }
+    private fn keep(value: uint?): uint? { return value; }
+    private fn total(values: List<uint, 4>): uint { return values.len(); }
+
+    readonly fn absent_is_none(): bool { return absent().is_none() && NOTHING.is_none(); }
+    readonly fn absent_equals(): bool { return absent() == some(1u); }
+    readonly fn absent_kept(): uint? { return keep(absent()); }
+    readonly fn accepted_value(): uint { return accepted()!; }
+    readonly fn accepted_is_ok(): bool { return accepted().is_ok() || refused().is_err(); }
+    readonly fn empty_length(): uint { return total(empty()) + total([]) + EMPTY.len(); }
+    readonly fn either_value(flag: bool): uint {
+        return match either(flag) { ok(value) => value, err(code) => code };
+    }
+    readonly fn maybe_value(flag: bool): uint { return maybe(flag) ?? 0u; }
+    readonly fn nested(): uint?? { return NESTED; }
+    readonly fn pair_left(): bool { return PAIR.left.is_none(); }
+    readonly fn joined(flag: bool): { left: uint?, right: List<uint, 2> } {
+        return if flag { PAIR } else { { left: some(1u), right: [1u, 2u] } };
+    }
+    readonly fn lists(flag: bool): List<uint?, 3> {
+        return if flag { [none] } else { [some(1u), none, some(3u)] };
+    }
+    readonly fn responses(): List<Result<uint, bool>, 2> { return [ok(1u), err(false)]; }
+    readonly fn compared(): bool { return ok(1u) == err(2u) && [] == [1u] && none == some(true); }
+
+    public fn store(value: uint): Result<bool, uint> {
+        last = some(value);
+        last = none;
+        queue = [];
+        queue = [value];
+        memo = some(0x0102);
+        return FINE;
+    }
+    public fn refuse(): Result<bool, uint> { return REFUSED; }
+    public fn chained(flag: bool): Result<uint, uint> {
+        let value = either(flag)?;
+        require(value > 0u, REFUSED);
+        return ok(value + accepted()!);
+    }
+    public fn early(flag: bool): Result<uint?, uint> {
+        if flag { return ok(none); }
+        return ok(some(1u));
+    }
+}

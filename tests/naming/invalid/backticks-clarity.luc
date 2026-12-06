@@ -1,0 +1,8 @@
+// Rule 3: after clarity::, a name that has a Lucid spelling is written without backticks.
+// expected 6:25: error: `` clarity::`bit-shift-left` ``: backticks designate a name without a Lucid spelling; write `clarity::bit_shift_left`
+
+contract Invalid {
+    readonly fn f(n: uint): uint {
+        return clarity::`bit-shift-left`(n, 2);
+    }
+}

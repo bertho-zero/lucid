@@ -1,0 +1,7 @@
+// A contract of the same deployer must be known, as for a call.
+// expected 3:21: error: unknown contract `oracle`: neither a contract of the project nor a dependency of this name; available names: probe. A dependency is declared with --dep NAME=file.clar or in `dependencies` of the manifest
+import oracle from .oracle;
+
+contract Probe {
+    readonly fn f(): Result<uint, uint> { return oracle.price(1u); }
+}

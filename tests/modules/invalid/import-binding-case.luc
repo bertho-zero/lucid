@@ -1,0 +1,6 @@
+// The name of an imported contract is written in snake_case.
+// --dep traits=../lib/traits.clar
+// expected 4:8: error: `Traits`: capital letter in a name. Names are written in snake_case: write `traits` (→ traits)
+import Traits from .traits;
+
+contract Probe {}

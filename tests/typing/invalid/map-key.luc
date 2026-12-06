@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:18: error: key of map `m`: expected uint, found int; a negative literal cannot be a uint
+
+contract Invalid {
+    map m: Map<uint, uint>;
+    readonly fn f(): uint? {
+        return m[-1];
+    }
+}

@@ -1,0 +1,36 @@
+// --dep ledger=ledger.clar
+// The bound N of `to_consensus_buff(x)`, a Buff<N>?: the largest consensus encoding of a value
+// of the type of x, as Clarity computes it. Where a part of the type is only a bound (a clarity
+// block, the result of a dependency), N bounds the real one; where the type checker does not
+// know it, Clarinet decides. The decoded types and the properties of blocks, exact. The
+// concordance oracle compares each result with the interface from Clarinet.
+contract Encoding {
+    interface feed { fn price(): Result<uint, uint>; }
+    struct Point { x: int, y: int }
+    const ORIGIN = { x: 0, y: 0 };
+
+    readonly fn point(p: Point): Buff<43>? { return to_consensus_buff(p); }
+    readonly fn origin(): Buff<43>? { return to_consensus_buff(ORIGIN); }
+    readonly fn contract_literal(): Buff<151>? { return to_consensus_buff(.ledger); }
+    readonly fn same_contracts(): Buff<1000>? { return to_consensus_buff([.ledger, .ledger]); }
+    readonly fn either_contract(flag: bool): Buff<151>? { return to_consensus_buff(if flag { .ledger } else { .encoding }); }
+    readonly fn reference(f: Trait<feed>): Buff<151>? { return to_consensus_buff(f); }
+    readonly fn sender(): Buff<151>? { return to_consensus_buff(tx.sender); }
+    readonly fn sponsor(): Buff<152>? { return to_consensus_buff(tx.sponsor); }
+    readonly fn absent_list(): Buff<6>? { return to_consensus_buff([none]); }
+    readonly fn either_side(flag: bool): Buff<18>? { return to_consensus_buff(if flag { ok(1u) } else { err(false) }); }
+    readonly fn nested_absent(): Buff<3>? { return to_consensus_buff(some(some(none))); }
+    readonly fn empty_text(): Buff<5>? { return to_consensus_buff(""); }
+    readonly fn wide_text(): Buff<21>? { return to_consensus_buff(u"caf\u{E9}"); }
+    readonly fn bounded(): Buff<15>? { return to_consensus_buff(clarity<Buff<10>> { 0x0102 }); }
+    readonly fn bounded_tuple(): Buff<50>? { return to_consensus_buff({ a: clarity<Ascii<8>> { "ab" }, b: 1u }); }
+    readonly fn dependency(who: principal): Buff<1048571>? { return to_consensus_buff(.ledger.balance(who)); }
+    readonly fn entry(who: principal): Buff<1048571>? { return to_consensus_buff(.ledger.entry(who)); }
+    readonly fn block_time(h: uint): Buff<18>? { return to_consensus_buff(block.info(h).time); }
+    readonly fn pox(bh: uint): Buff<200>? { return to_consensus_buff(block.burn_info(bh).pox_addrs); }
+    readonly fn decoded(b: Buff<64>): Point? { return from_consensus_buff<Point>(b); }
+    readonly fn decoded_twice(b: Buff<64>): Point?? { return from_consensus_buff<Point?>(b); }
+    readonly fn decoded_list(b: Buff<200>): List<Utf8<2>, 0>? { return from_consensus_buff<List<Utf8<2>, 0>>(b); }
+    readonly fn decoded_bounded(b: Buff<64>): uint? { return from_consensus_buff<uint>(clarity<Buff<64>> { b }); }
+    readonly fn reencoded(b: Buff<64>): Buff<44>? { return to_consensus_buff(from_consensus_buff<Point>(b)); }
+}

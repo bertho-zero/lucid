@@ -1,0 +1,5 @@
+{ "epoch": "4.1",
+  "contracts": [ { "name": "executor-dao", "source": "ExecutorDao.luc" } ],
+  "dependencies": [
+    { "name": "proposal-trait", "source": "../deps/proposal-trait.clar" },
+    { "name": "extension-trait", "source": "../deps/extension-trait.clar" } ] }

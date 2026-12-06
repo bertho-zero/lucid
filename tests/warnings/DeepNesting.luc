@@ -1,0 +1,73 @@
+// Warning deep-nesting: a function body that the simnet of Clarinet cannot deploy.
+// warning 9:228 [deep-nesting] the Clarity of `numbers` nests 42 lists deep here, beyond the 41 that the simnet of Clarinet 4.2.0 deploys
+// warning 13:228 [deep-nesting] the Clarity of `strings` nests 41 lists deep here around a string or a contract principal, beyond the 39 that the simnet of Clarinet 4.2.0 deploys
+contract DeepNesting {
+    state count: uint = 0;
+
+    // Positives: nineteen nested ifs around a number, nineteen around a string.
+    public fn numbers(a: uint): Result<uint, uint> {
+        if a > 1 { if a > 2 { if a > 3 { if a > 4 { if a > 5 { if a > 6 { if a > 7 { if a > 8 { if a > 9 { if a > 10 { if a > 11 { if a > 12 { if a > 13 { if a > 14 { if a > 15 { if a > 16 { if a > 17 { if a > 18 { if a > 19 { count += 1; } } } } } } } } } } } } } } } } } } }
+        return ok(count);
+    }
+    public fn strings(a: uint): Result<uint, uint> {
+        if a > 1 { if a > 2 { if a > 3 { if a > 4 { if a > 5 { if a > 6 { if a > 7 { if a > 8 { if a > 9 { if a > 10 { if a > 11 { if a > 12 { if a > 13 { if a > 14 { if a > 15 { if a > 16 { if a > 17 { if a > 18 { if a > 19 { print("deep"); } } } } } } } } } } } } } } } } } } }
+        return ok(count);
+    }
+
+    // Negatives: eighteen nested ifs around a number, at the limit; twenty terminal guards
+    // with statements, which the compiler lowers flat beyond the limit.
+    public fn limit(a: uint): Result<uint, uint> {
+        if a > 1 { if a > 2 { if a > 3 { if a > 4 { if a > 5 { if a > 6 { if a > 7 { if a > 8 { if a > 9 { if a > 10 { if a > 11 { if a > 12 { if a > 13 { if a > 14 { if a > 15 { if a > 16 { if a > 17 { if a > 18 { count += 1; } } } } } } } } } } } } } } } } } }
+        return ok(count);
+    }
+    public fn guards(a: uint): Result<uint, uint> {
+        if a == 1 { count = 1; return ok(1); }
+        count += 1;
+        if a == 2 { count = 2; return ok(2); }
+        count += 1;
+        if a == 3 { count = 3; return ok(3); }
+        count += 1;
+        if a == 4 { count = 4; return ok(4); }
+        count += 1;
+        if a == 5 { count = 5; return ok(5); }
+        count += 1;
+        if a == 6 { count = 6; return ok(6); }
+        count += 1;
+        if a == 7 { count = 7; return ok(7); }
+        count += 1;
+        if a == 8 { count = 8; return ok(8); }
+        count += 1;
+        if a == 9 { count = 9; return ok(9); }
+        count += 1;
+        if a == 10 { count = 10; return ok(10); }
+        count += 1;
+        if a == 11 { count = 11; return ok(11); }
+        count += 1;
+        if a == 12 { count = 12; return ok(12); }
+        count += 1;
+        if a == 13 { count = 13; return ok(13); }
+        count += 1;
+        if a == 14 { count = 14; return ok(14); }
+        count += 1;
+        if a == 15 { count = 15; return ok(15); }
+        count += 1;
+        if a == 16 { count = 16; return ok(16); }
+        count += 1;
+        if a == 17 { count = 17; return ok(17); }
+        count += 1;
+        if a == 18 { count = 18; return ok(18); }
+        count += 1;
+        if a == 19 { count = 19; return ok(19); }
+        count += 1;
+        if a == 20 { count = 20; return ok(20); }
+        count += 1;
+        return ok(count);
+    }
+
+    // Local suppression: the contract is not tested in the simnet.
+    @allow(deep-nesting)
+    public fn kept(a: uint): Result<uint, uint> {
+        if a > 1 { if a > 2 { if a > 3 { if a > 4 { if a > 5 { if a > 6 { if a > 7 { if a > 8 { if a > 9 { if a > 10 { if a > 11 { if a > 12 { if a > 13 { if a > 14 { if a > 15 { if a > 16 { if a > 17 { if a > 18 { if a > 19 { if a > 20 { count += 1; } } } } } } } } } } } } } } } } } } } }
+        return ok(count);
+    }
+}

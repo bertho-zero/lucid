@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:35: error: owner of `restrict assets of`: expected principal, found uint
+
+contract Invalid {
+    public fn f(a: uint): Result<bool, uint> {
+        return restrict assets of a { true };
+    }
+}

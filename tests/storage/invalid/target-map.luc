@@ -1,0 +1,10 @@
+// Non-assignable target: a map is not assigned, an entry is.
+// expected 7:9: error: `balances = …`: `balances` is a map; an entry is written `balances[key] = value;`
+
+contract Invalid {
+    map balances: Map<principal, uint>;
+    public fn f(): Result<bool, uint> {
+        balances = 0;
+        return ok(true);
+    }
+}

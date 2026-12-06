@@ -1,0 +1,5 @@
+// A type constructor of Lucid is not a name.
+// expected 4:10: error: `List` is a Lucid keyword, not a name: rename the type alias, for example `ListType`
+contract Keyword {
+    type List = uint;
+}

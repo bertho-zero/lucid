@@ -1,0 +1,11 @@
+// A match of values used as a statement, without `;`, followed by a statement.
+// expected 9:9: error: expected `;` after this match used as a statement: its branches end with values, which the statement ignores
+contract Probe {
+    public fn f(memo: Buff<34>?): Result<bool, uint> {
+        match memo {
+            some(text) => print(text),
+            none => 0x,
+        }
+        return ok(true);
+    }
+}

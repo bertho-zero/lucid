@@ -1,0 +1,5 @@
+// The local name of a struct is a type name, in PascalCase.
+// expected 3:19: error: imported struct `quote` is written in PascalCase, without `_`: `Quote`
+import { Quote as quote } from "../lib/Shared.luc";
+
+contract Probe {}

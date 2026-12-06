@@ -1,0 +1,10 @@
+// Compound assignment on a map entry: the key may be absent.
+// expected 7:9: error: `balances[who]` is of type uint? (the key may be absent): write `balances[who] = (balances[who] ?? 0) + amount;`
+
+contract Invalid {
+    map balances: Map<principal, uint>;
+    public fn f(who: principal, amount: uint): Result<bool, uint> {
+        balances[who] += amount;
+        return ok(true);
+    }
+}

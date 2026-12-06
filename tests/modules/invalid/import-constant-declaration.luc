@@ -1,0 +1,7 @@
+// A constant declared under the name of an imported one.
+// expected 6:11: error: `BASE` takes the Clarity name `BASE`, already held by the imported constant `BASE` (line 3); rename the declaration, or import `BASE` under another name with `as`
+import { BASE } from "../lib/Shared.luc";
+
+contract Probe {
+    const BASE = 1u;
+}

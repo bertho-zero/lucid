@@ -1,0 +1,10 @@
+// A library, imported by the refused programs of modules/invalid: structs and constants only.
+struct Quote { seller: principal, price: uint }
+
+const BASE = 100u;
+const LIMIT = BASE * 2u;
+const PAIR: { a: uint, b: int } = { a: 1u, b: -2 };
+// An integer literal without a suffix, in a constant without annotation.
+const ERR_LATE = err(7);
+// Not fixed: the sender of the transaction that deploys the importing contract.
+const OWNER = tx.sender;

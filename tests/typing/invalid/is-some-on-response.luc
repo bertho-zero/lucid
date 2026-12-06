@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: `.is_some()` applies to an optional value (T?), found Result<uint, uint>; for a Result: `.is_ok()` or `.is_err()`
+
+contract Invalid {
+    readonly fn f(x: Result<uint, uint>): bool {
+        return x.is_some();
+    }
+}

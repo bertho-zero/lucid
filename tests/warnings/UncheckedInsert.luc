@@ -1,0 +1,47 @@
+// Warning unchecked-insert: m.insert(k, v) as a statement, its result ignored.
+// warning 16:9 [unchecked-insert] `owners.insert(id, tx.sender)` writes nothing if the key already exists, and its result (false in that case) is ignored. To write in every case: `owners[id] = tx.sender;`; to require a new key: `require(owners.insert(id, tx.sender), ERR)`; to ignore it on purpose: `let _ = owners.insert(id, tx.sender);`
+// warning 17:9 [unchecked-insert] `raw_scores.insert(tx.sender, 1)` writes nothing if the key already exists, and its result (false in that case) is ignored. To write in every case: `raw_scores[tx.sender] = 1;`
+// warning 22:13 [unchecked-insert] `scores.insert(tx.sender, points + 1)` writes nothing if the key already exists, and its result (false in that case) is ignored
+// warning 25:13 [unchecked-insert] `scores.insert(who, points)` writes nothing if the key already exists, and its result (false in that case) is ignored
+contract UncheckedInsert {
+    const ERR_TAKEN = err(409);
+
+    map owners: Map<uint, principal>;
+    map scores: Map<principal, uint>;
+    clarity { (define-map raw-scores principal uint) }
+
+    // Positives: as a statement (map of the contract or of a clarity block), in a branch, in the
+    // block of an if let.
+    public fn claim(id: uint): Result<bool, uint> {
+        owners.insert(id, tx.sender);
+        raw_scores.insert(tx.sender, 1);
+        return ok(true);
+    }
+    public fn score(points: uint, first: bool, other: principal?): Result<bool, uint> {
+        if first {
+            scores.insert(tx.sender, points + 1);
+        }
+        if let some(who) = other {
+            scores.insert(who, points);
+        }
+        return ok(true);
+    }
+
+    // Negatives: the result is required, bound, returned; m[k] = v always writes; set and delete.
+    public fn claim_once(id: uint): Result<bool, uint> {
+        require(owners.insert(id, tx.sender), ERR_TAKEN);
+        let _ = scores.insert(tx.sender, 0);
+        scores[tx.sender] = 1;
+        scores.set(tx.sender, 2);
+        scores.delete(tx.sender);
+        return ok(owners.insert(id + 1, tx.sender));
+    }
+
+    // Local suppression.
+    @allow(unchecked-insert)
+    public fn seed(id: uint): Result<bool, uint> {
+        owners.insert(id, tx.sender);
+        raw_scores.insert(tx.sender, 3);
+        return ok(true);
+    }
+}

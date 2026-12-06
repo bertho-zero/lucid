@@ -1,0 +1,5 @@
+// A trait is never imported from a file.
+// expected 3:10: error: `reader` is a trait of "../lib/Seller.luc": a file shares its structs and its constants; a trait is imported from the deployed contract that defines it, `import { reader as Reader } from .contract;`
+import { reader } from "../lib/Seller.luc";
+
+contract Probe {}

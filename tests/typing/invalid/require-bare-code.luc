@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:25: error: the function returns a Result: the exit value must be a response, but constant `OWNER_ONLY` is a plain value, of type uint. Write `err(…)` or declare the constant as an error value, for example `const E = err(100u);`
+
+contract Invalid {
+    const OWNER_ONLY = 100u;
+    public fn f(n: uint): Result<uint, uint> {
+        require(n > 0u, OWNER_ONLY);
+        return ok(n);
+    }
+}

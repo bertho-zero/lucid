@@ -1,0 +1,62 @@
+// Type aliases (v0.12): each name stands for its type, which the Clarity produced writes in
+// full. Expanded.luc is the same contract written without aliases: both give the same Clarity.
+// --dep traits=../shared/traits.clar
+import { Memo, Amount as Units, Payment, Payments } from "../shared/Payments.luc";
+import { reader as Reader } from .traits;
+
+contract Aliases {
+    // Scalars, optionals, strings, lists, tuples, a struct named by an alias, an alias named by
+    // a struct, an alias of an alias, a trait reference.
+    type Uri = Ascii<256>;
+    type Owner = principal;
+    type Entry = { owner: Owner, memo: Memo };
+    type Entries = List<Entry, 3>;
+    type Feed = Trait<Reader>;
+    type Ledger = Payments;
+    struct Receipt { payment: Payment, uri: Uri? }
+
+    const EMPTY: Memo = none;
+    const LIMIT: Units = 4u;
+    state last: Units = 0;
+    state base_uri: Uri = "ipfs://";
+    map receipts: Map<Owner, Receipt>;
+    nonfungible badge: Token<Entry>;
+
+    interface notary {
+        fn stamp(entry: Entry): Result<Units, uint>;
+    }
+
+    public fn pay(amount: Units, memo: Memo): Result<Units, uint> {
+        let payment: Payment = { amount: amount, memo: memo };
+        receipts[tx.sender] = { payment: payment, uri: none };
+        last += amount;
+        return ok(last);
+    }
+    public fn read(feed: Feed, id: Units): Result<Units, uint> {
+        return feed.read(id);
+    }
+    readonly fn first(entries: Entries): Entry? {
+        return entries[0];
+    }
+    readonly fn total(ledger: Ledger): Units {
+        return ledger.fold(add, 0);
+    }
+    private fn add(p: Payment, sum: Units): Units {
+        return p.amount + sum;
+    }
+    readonly fn decode(bytes: Buff<200>): Entry? {
+        return from_consensus_buff<Entry>(bytes);
+    }
+    readonly fn native(): Memo {
+        return clarity<Memo> { none };
+    }
+    readonly fn uri(): Uri { return base_uri; }
+    public fn set_uri(next: Uri): Result<bool, uint> {
+        base_uri = next;
+        return ok(true);
+    }
+    public fn award(entry: Entry): Result<bool, uint> { return badge.mint(entry, tx.sender); }
+    readonly fn limit(): Units { return LIMIT; }
+    readonly fn empty(): Memo { return EMPTY; }
+    readonly fn receipt(who: Owner): Receipt? { return receipts[who]; }
+}

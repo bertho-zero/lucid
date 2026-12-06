@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:16: error: `??` on a value that is always none: the type of its content is undetermined
+
+contract Invalid {
+    private fn absent(): uint? { return none; }
+    readonly fn f(): uint {
+        return absent() ?? 0u;
+    }
+}

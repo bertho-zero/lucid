@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:33: error: argument of `clarity::hash160`: expected Buff<1048576> or uint or int, found Ascii<3>
+
+contract Invalid {
+    readonly fn f(): Buff<20> {
+        return clarity::hash160("abc");
+    }
+}

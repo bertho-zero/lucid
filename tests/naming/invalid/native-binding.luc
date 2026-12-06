@@ -1,0 +1,9 @@
+// Rule 8: a native name is not declared; the message suggests a name (corpus/repro/22, N6).
+// expected 6:13: error: `len` is a name reserved by Clarity (native function): the deployment would fail; rename the binding, for example `length`
+
+contract Invalid {
+    readonly fn f(xs: List<uint, 4>): uint {
+        let len = xs.len();
+        return len;
+    }
+}

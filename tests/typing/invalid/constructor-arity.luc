@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: `ok` expects 1 argument, found 2
+
+contract Invalid {
+    public fn f(): Result<uint, uint> {
+        return ok(1u, 2u);
+    }
+}

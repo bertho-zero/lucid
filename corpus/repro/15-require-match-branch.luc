@@ -1,0 +1,10 @@
+contract Repro {
+    const ERR_A = err(1u);
+    public fn f(manager: principal?, owner: principal): Result<bool, uint> {
+        match manager {
+            some(m) => require(contract.caller == m, ERR_A),
+            none => require(contract.caller == owner, ERR_A),
+        };
+        return ok(true);
+    }
+}

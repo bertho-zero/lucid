@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:16: error: `.filter(f)`: `is_zero` expects a parameter `byte` of type Buff<1>, but the elements of this sequence are of type Buff<2>
+
+contract Invalid {
+    private fn is_zero(byte: Buff<1>): bool { return byte == 0x00; }
+    readonly fn f(xs: List<Buff<2>, 3>): uint {
+        return xs.filter(is_zero).len();
+    }
+}

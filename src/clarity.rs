@@ -1,0 +1,274 @@
+use crate::ast::At;
+#[derive(Clone)]
+pub struct Form {
+    pub at: At,
+    pub body: Body,
+}
+#[derive(Clone)]
+pub enum Body {
+    Atom(String),
+    Raw(String),
+    List(Vec<Form>),
+}
+pub fn atom(at: At, s: impl Into<String>) -> Form {
+    Form {
+        at,
+        body: Body::Atom(s.into()),
+    }
+}
+pub fn raw(at: At, text: &str) -> Form {
+    Form {
+        at,
+        body: Body::Raw(text.to_owned()),
+    }
+}
+pub fn list(at: At, v: Vec<Form>) -> Form {
+    Form {
+        at,
+        body: Body::List(v),
+    }
+}
+pub fn app(at: At, h: &str, args: Vec<Form>) -> Form {
+    let mut v = Vec::with_capacity(args.len() + 1);
+    v.push(atom(at, h));
+    v.extend(args);
+    list(at, v)
+}
+pub struct Document {
+    pub text: String,
+    marks: Vec<(usize, At)>,
+    raw_ranges: Vec<(usize, usize, At)>,
+}
+impl Document {
+    pub fn render(forms: &[Form]) -> Self {
+        let mut d = Self {
+            text: String::new(),
+            marks: vec![],
+            raw_ranges: vec![],
+        };
+        for f in forms {
+            d.emit(f, 0);
+            d.text.push_str("\n\n")
+        }
+        d
+    }
+    fn emit(&mut self, f: &Form, indent: usize) {
+        self.marks.push((self.text.len(), f.at));
+        match &f.body {
+            Body::Atom(s) => self.text.push_str(s),
+            Body::Raw(s) => {
+                let start = self.text.len();
+                self.text.push_str(s);
+                self.raw_ranges.push((start, self.text.len(), f.at));
+            }
+            Body::List(v) => {
+                self.text.push('(');
+                let h = match v.first().map(|n| &n.body) {
+                    Some(Body::Atom(s)) => s.as_str(),
+                    _ => "",
+                };
+                for (i, n) in v.iter().enumerate() {
+                    if i > 0 {
+                        let multiline = matches!(h, "begin")
+                            || (i >= 2
+                                && matches!(
+                                    h,
+                                    "let"
+                                        | "define-public"
+                                        | "define-private"
+                                        | "define-read-only"
+                                        | "if"
+                                ))
+                            // A body of several expressions gets one line each.
+                            || (i >= 2 && h == "as-contract?" && v.len() > 3)
+                            || (i >= 3 && h == "restrict-assets?" && v.len() > 4);
+                        if multiline {
+                            self.text.push('\n');
+                            self.text.push_str(&" ".repeat(indent + 2))
+                        } else {
+                            self.text.push(' ')
+                        }
+                    }
+                    self.emit(n, indent + 2);
+                }
+                self.text.push(')');
+            }
+        }
+    }
+    // The position in the source of the text at `pos`.
+    pub fn source_at(&self, pos: usize) -> At {
+        if let Some((start, _, origin)) = self
+            .raw_ranges
+            .iter()
+            .find(|(start, end, _)| *start <= pos && pos < *end)
+        {
+            return origin + (pos - start);
+        }
+        self.marks
+            .iter()
+            .rev()
+            .find(|(i, _)| *i <= pos)
+            .map_or(0, |(_, at)| *at)
+    }
+    pub fn origin(&self, line: usize, col: usize) -> At {
+        self.source_at(self.offset(line, col))
+    }
+    // The byte of the text at a line and a column, both from 1, as Clarinet gives them.
+    pub fn offset(&self, line: usize, col: usize) -> usize {
+        let offset = self
+            .text
+            .split_inclusive('\n')
+            .take(line.saturating_sub(1))
+            .map(str::len)
+            .sum::<usize>();
+        let column = self
+            .text
+            .get(offset..)
+            .unwrap_or("")
+            .split('\n')
+            .next()
+            .unwrap_or("")
+            .char_indices()
+            .nth(col.saturating_sub(1))
+            .map_or(0, |(i, _)| i);
+        offset + column
+    }
+}
+
+// ---- Nesting of the published Clarity (F1 of v0.12) ----
+//
+// Clarity refuses at publication an expression nested deeper than 132 lists: the
+// `StackDepthChecker` of stacks-core 4.1.0 (`clarity/src/vm/ast/stack_depth_checker.rs`) refuses
+// from MAX_CALL_STACK_DEPTH (128) + AST_CALL_STACK_DEPTH_BUFFER (5), a tuple `{ … }` counting
+// as a list, the outermost form at 1. A Stacks node and `clarinet check` apply this limit.
+pub const PUBLISHED_DEPTH: usize = 132;
+// The simnet of Clarinet 4.2.0 (clarinet-sdk), a WebAssembly build, reads a contract back as
+// JSON with the recursion limit of serde_json (128 levels; the native build lifts it, a node
+// never meets it: `clarity/src/vm/database/structures.rs`). A list of a function body takes three
+// levels, and a value one to five more: the body deploys while each list stays at most 41 deep
+// around a name, a number, a bool or `none`, 40 around a buffer or a standard principal, 39
+// around a string or a contract principal, a tuple `{ … }` counting two lists. Measured on
+// Clarinet 4.2.0; constants and initial values are not stored that way.
+pub const SIMNET_DEPTH: usize = 41;
+// One top-level form of a published contract.
+pub struct Nesting {
+    // The Clarity name of a function definition (`define-public`, `define-private`,
+    // `define-read-only`).
+    pub function: Option<String>,
+    // Its deepest list, and the offset of the first list deeper than PUBLISHED_DEPTH.
+    pub depth: usize,
+    pub refused: Option<usize>,
+    // For a function: the largest depth plus weight of a value (0 for a name, a number, a bool,
+    // 1 for a buffer or a standard principal, 2 for a string or a contract principal), and the
+    // first value beyond SIMNET_DEPTH: the offset of its list, the depth of that list and the
+    // weight of the value.
+    pub simnet: usize,
+    pub beyond: Option<(usize, usize, usize)>,
+}
+// What a leaf weighs for the simnet beyond the list that holds it.
+fn weight(atom: &str) -> usize {
+    if atom.starts_with('"') || atom.starts_with("u\"") || atom.starts_with('.') {
+        2
+    } else if let Some(principal) = atom.strip_prefix('\'') {
+        if principal.contains('.') {
+            2
+        } else {
+            1
+        }
+    } else if atom.starts_with("0x") {
+        1
+    } else {
+        0
+    }
+}
+// Measures each top-level form of a Clarity text.
+pub fn nesting(text: &str) -> Vec<Nesting> {
+    let bytes = text.as_bytes();
+    let mut out = vec![];
+    // The lists open: their offset and what they count for the simnet.
+    let mut open: Vec<(usize, usize)> = vec![];
+    let mut simnet = 0;
+    // The leaves read since the top-level form opened, to find the name of a function.
+    let mut words: Vec<&str> = vec![];
+    let mut form: Option<Nesting> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if bytes[i..].starts_with(b";;") {
+            i = bytes[i..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(bytes.len(), |n| i + n);
+            continue;
+        }
+        if c == b'(' || c == b'{' {
+            let counted = if c == b'{' { 2 } else { 1 };
+            open.push((i, counted));
+            simnet += counted;
+            let f = form.get_or_insert(Nesting {
+                function: None,
+                depth: 0,
+                refused: None,
+                simnet: 0,
+                beyond: None,
+            });
+            f.depth = f.depth.max(open.len());
+            if open.len() > PUBLISHED_DEPTH && f.refused.is_none() {
+                f.refused = Some(i);
+            }
+            i += 1;
+            continue;
+        }
+        if c == b')' || c == b'}' {
+            if let Some((_, counted)) = open.pop() {
+                simnet -= counted;
+            }
+            if open.is_empty() {
+                out.extend(form.take());
+                words.clear();
+            }
+            i += 1;
+            continue;
+        }
+        // A leaf: a string, or an atom up to a space, a delimiter or a comment.
+        let start = i;
+        if c == b'"' || bytes[i..].starts_with(b"u\"") {
+            i += if c == b'"' { 1 } else { 2 };
+            while i < bytes.len() && bytes[i] != b'"' {
+                i += if bytes[i] == b'\\' { 2 } else { 1 };
+            }
+            i += 1;
+        } else {
+            while i < bytes.len()
+                && !bytes[i].is_ascii_whitespace()
+                && !b"(){}\"".contains(&bytes[i])
+                && !bytes[i..].starts_with(b";;")
+            {
+                i += 1;
+            }
+        }
+        let leaf = text.get(start..i.min(bytes.len())).unwrap_or("");
+        let Some(f) = form.as_mut() else { continue };
+        if words.len() < 2 {
+            words.push(leaf);
+            if let ["define-public" | "define-private" | "define-read-only", name] =
+                words.as_slice()
+            {
+                f.function = Some((*name).to_owned());
+            }
+        }
+        if f.function.is_some() {
+            let need = simnet + weight(leaf);
+            f.simnet = f.simnet.max(need);
+            if need > SIMNET_DEPTH && f.beyond.is_none() {
+                let list = open.last().map_or(start, |(at, _)| *at);
+                f.beyond = Some((list, open.len(), weight(leaf)));
+            }
+        }
+    }
+    out
+}

@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:26: error: `if let some(…)` expects an optional value (T?), found uint
+
+contract Invalid {
+    readonly fn f(n: uint): uint {
+        if let some(v) = n { print(v); }
+        return n;
+    }
+}

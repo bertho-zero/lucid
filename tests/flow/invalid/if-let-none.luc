@@ -1,0 +1,8 @@
+// `if let none` does not exist.
+// expected 5:16: error: `if let none` does not exist
+contract Probe {
+    readonly fn f(o: uint?): uint {
+        if let none = o { return 0; }
+        return 1;
+    }
+}

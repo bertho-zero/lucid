@@ -1,0 +1,7 @@
+// A constant copied for an imported one is not in scope.
+// expected 6:44: error: `BASE` is not imported: the imported constant `LIMIT` uses the constant `BASE` of `Shared.luc` (line 4), copied under this name. To read it, add it to the import of `LIMIT`
+import { LIMIT } from "../lib/Shared.luc";
+
+contract Probe {
+    readonly fn f(): uint { return LIMIT + BASE; }
+}

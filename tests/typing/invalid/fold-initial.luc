@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:29: error: `.fold(f, initial)`: `add` receives the accumulator in its parameter `acc`, of type uint, but the initial value is of type bool
+
+contract Invalid {
+    private fn add(n: uint, acc: uint): uint { return n + acc; }
+    readonly fn f(xs: List<uint, 3>): uint {
+        return xs.fold(add, true);
+    }
+}

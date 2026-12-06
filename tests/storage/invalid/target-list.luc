@@ -1,0 +1,11 @@
+// Non-assignable target: a list element is not modified in place (replace_at).
+// expected 8:9: error: `journal[i] = …`: a list is a value and is not modified in place: write `journal = journal.replace_at(i, value) ?? return ERR;`, which returns none if the index is out of bounds
+
+contract Invalid {
+    const ERR_RANGE = err(416);
+    state journal: List<uint, 4> = [];
+    public fn f(i: uint, value: uint): Result<bool, uint> {
+        journal[i] = value;
+        return ok(true);
+    }
+}

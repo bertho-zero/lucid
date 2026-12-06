@@ -1,0 +1,142 @@
+# Building a project: `lucid.json`, outputs and dependencies
+
+## Building the six example contracts
+
+From the repository root, on Linux x86-64, install Clarinet 4.2.0 and put it on the `PATH`. Build the compiler with `cargo build --release --locked` (Rust 1.100 or later). [Download Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0)
+
+```bash
+./target/release/lucidc build
+```
+
+The command reads [lucid.json](../lucid.json) and writes the absolute path of the generated `Clarinet.toml` to standard output. To compile, then query the token, in one terminal session:
+
+```bash
+manifest=$(./target/release/lucidc build) &&
+  clarinet console -m "$manifest" -e '(contract-call? .clarity-coin get-symbol)'
+# (ok "CC")
+```
+
+The project targets Clarity 7 at epoch 4.1, the only target of the compiler; `--epoch 4.1` is accepted and changes nothing. `--manifest /path/to/lucid.json` runs the compiler from another directory. `--clarinet PATH` and the `CLARINET` environment variable choose the Clarinet binary. `--deny-warnings` turns warnings into errors (see [Warnings](warnings.md)).
+
+## The manifest: `lucid.json`
+
+The manifest of the examples:
+
+```json
+{
+  "epoch": "4.1",
+  "contracts": [
+    { "name": "marketplace", "source": "examples/Marketplace.luc" },
+    { "name": "asset-reader", "source": "examples/AssetReader.luc" },
+    { "name": "clarity-coin", "source": "examples/ClarityCoin.luc" },
+    { "name": "collectible", "source": "examples/Collectible.luc" },
+    { "name": "token", "source": "examples/Token.luc" },
+    { "name": "fallback", "source": "examples/Fallback.luc" }
+  ],
+  "dependencies": [
+    { "name": "SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard", "source": "examples/standards/sip-010-trait-ft-standard.clar" },
+    { "name": "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait", "source": "examples/standards/nft-trait.clar" }
+  ]
+}
+```
+
+| Field | Content |
+|---|---|
+| `contracts` | Non-empty list of `name`, `source` pairs. The name is used for inter-contract calls; the source is the path of the Lucid file. |
+| `dependencies` | Optional list of `name`, `source` pairs for Clarity contracts already written; a Lucid source is refused there, it belongs to `contracts`. A local name designates a contract of the same deployer. A qualified identifier keeps the address of the published contract and requires a `.json` metadata file beside the `.clar`. For a local name this file is optional: when present, it gives the epoch and Clarity version of an already deployed contract; when absent, the dependency is analysed as Clarity 7. |
+| `epoch` | The string `"4.1"`, the only accepted value and the default. `"4.0"` is refused since v0.8. The command-line option `--epoch` takes precedence for the current compilation. |
+| `deny_warnings` | Optional boolean, `false` by default. When `true`, a warning fails the build, like the `--deny-warnings` option (see [Warnings](warnings.md)). Until v0.10 the key was written `denyWarnings`; since 0.11 that key is refused: `` lucidc: error: <path>/lucid.json: `denyWarnings` is written `deny_warnings` since 0.11 ``. |
+| `allow` | Optional list of warning names (`["unused-private"]`), empty by default. Each one is silenced in every contract of the project, as by an `@allow(name)` before each `contract`, and `deny_warnings` does not block on it. A relayed lint of Clarinet is named `clarinet:<lint>` (`"clarinet:unused_const"`, v0.12, see [Lints of Clarinet](warnings.md#lints-of-clarinet)). An unknown name is a manifest error that gives the close name and the list of warnings; `non-camel-case`, removed in 0.11, gives the reason, as does a lint of Clarinet that Lucid does not relay. |
+
+Keys are written in snake_case, like those of the generated `Clarinet.toml` and of the adjacent `.json` of a dependency; an unknown key is an error. Relative paths are resolved from the manifest's folder. Each contract and each dependency is declared once. Clarinet checks the references between contracts on the complete project; the supplied manifest declares Marketplace before Clarity Coin and Collectible. Lucid diagnostics give the file, the line and the column, including when an error in a dependency prevents the analysis of another contract.
+
+## Build outputs
+
+Each successful compilation creates a folder `build/<epoch>/gen-…/` next to the manifest. It contains the Clarity files, the Clarinet manifest, the simnet settings and the local sources of the traits used. The temporary annotation checks stay in the compiler's validation directory. Since v0.12, the Clarinet manifest has a `[linter]` section: `clarinet check` on it lints the contracts written in Lucid, without the lints that Lucid does not relay ([Lints of Clarinet](warnings.md#lints-of-clarinet)).
+
+The text file `build/<epoch>/CURRENT` holds the name of the active folder. The compiler replaces it atomically once the generation is complete. A refused compilation keeps the active version. Two simultaneous compilations each get their own folder, and each returns the path of its own result. Older generations are kept.
+
+## Compiling a single contract
+
+On Linux x86-64, install Clarinet 4.2.0 and put it on the `PATH`. First build the compiler with `cargo build --release --locked`; it is produced in `target/release/lucidc`. Then run the following commands from the repository root. [Download Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0)
+
+```bash
+ft=SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard
+nft=SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait
+ft_dep="$ft=examples/standards/sip-010-trait-ft-standard.clar"
+nft_dep="$nft=examples/standards/nft-trait.clar"
+
+./target/release/lucidc examples/ClarityCoin.luc --contract-name clarity-coin --dep "$ft_dep" -o clarity-coin.clar
+./target/release/lucidc examples/Collectible.luc --contract-name collectible --dep "$nft_dep" -o collectible.clar
+./target/release/lucidc examples/Marketplace.luc --contract-name marketplace --dep "$ft_dep" --dep "$nft_dep" --dep clarity-coin=examples/ClarityCoin.luc --dep collectible=examples/Collectible.luc -o marketplace.clar
+./target/release/lucidc examples/AssetReader.luc --contract-name asset-reader --dep "$ft_dep" --dep "$nft_dep" -o asset-reader.clar
+```
+
+The target is Clarity 7 at epoch 4.1, the only one (`--epoch 4.0` is refused since v0.8). To use a Clarinet binary from another location, set `CLARINET` or pass `--clarinet PATH`. Without `-o` (`--output`), the compiler writes the checked Clarity to standard output. Without `--contract-name`, the deployment name is the name of the `contract` block converted to kebab-case: `contract ClarityCoin` deploys as `clarity-coin` (see [Naming](naming.md)). `--dep` can be repeated. `lucidc --help` and `lucidc build --help` list the options; `lucidc --version` prints the version.
+
+## Dependencies
+
+The imports of a contract name the contracts it calls and the traits it uses (`import coin from .clarity_coin;`, `import oracle, { price_source as PriceSource } from .oracle;`), and `implements` the traits it implements ([Imports](contracts.md#imports)). The names of contracts, traits and methods are resolved against the actual names of the dependencies (see [Contracts, traits and external methods](naming.md#contracts-traits-and-external-methods)). For a local contract, pass for example `--dep service=contracts/service.clar`. For a published contract, pass `--dep ADDRESS.name=path/name.clar`. In a project, the same pairs go in the `dependencies` field of `lucid.json`.
+
+**A dependency written in Lucid** (v0.12). `--dep NAME=File.luc` compiles `File.luc` with the input, as a contract of the same project deployed under `NAME`: the input is checked against its actual interface, with the types inferred from its bodies, and Clarinet validates both contracts together; only the input is written, and only its warnings are reported. The Marketplace line above uses it. A Lucid contract is deployed by its project, so NAME is a local name; in `lucid.json`, it is a contract of `contracts`:
+
+```text
+lucidc: error: --dep SP000000000000000000002Q6VF78.service=Service.luc: a contract written in Lucid is deployed by this project, under a local name (`--dep name=File.luc`); a published contract `ADDRESS.name` is given by its Clarity source (`--dep ADDRESS.name=file.clar`)
+lucidc: error: <path>/lucid.json: the dependency `b` is a Lucid source, A.luc: a contract written in Lucid is declared in `contracts`, which compiles it with the project; `dependencies` gives Clarity sources
+```
+
+Until v0.11, a `.luc` given to `--dep` was read as Clarity, with an empty interface: no call to it was resolved (`` `get_balance` becomes `get-balance`, absent from the public and readonly functions of `.coin`; no such name is known here ``).
+
+The file `name.json` placed beside the `.clar` gives the epoch and the Clarity version of that contract, in the form `{"epoch":"Epoch24","clarity_version":"Clarity2"}`. It is required for a published contract. For a local contract it is optional: without it, the dependency is analysed as Clarity 7, like the compiled contract; with it, the dependency is analysed in its original version, which allows calling a contract of the same deployer written in Clarity 1 to 6 (a Clarity 2 `as-contract` no longer exists in Clarity 7). A file that is present but malformed is an error.
+
+A Lucid contract can therefore call a contract already deployed in an earlier version of Clarity (BNS-V2 in Clarity 2, tokens, DAOs…): a published contract keeps its version forever. The adjacent `.json` was already required for a qualified dependency `ADDRESS.name`; since v0.8 it is also read, when it exists, for a local dependency (`.BNS-V2`, a contract of the same deployer). The corpus port of `zonefile-resolver` compiles this way against the real BNS-V2, a Clarity 2 contract declared `.BNS-V2` ([corpus/deps/bns-v2-real](../corpus/deps/bns-v2-real)).
+
+Copies of the two standard traits (SIP-009 and SIP-010) and their metadata are included in [examples/standards](../examples/standards), so that Clarinet can resolve the original identifiers locally. The compiled contracts keep these identifiers.
+
+## How a build is validated
+
+The parser builds the Lucid AST and the generator produces the Clarity with a map of source positions. The type checker checks types on the AST (see [Type checking](types.md#type-checking)), then the warnings are computed. Clarinet then analyses the contract and checks, on an instrumented copy, the annotations that the Clarity syntax does not keep; its lints of the contract, configured in the `[linter]` section of the project it checks, are relayed as warnings `clarinet:<lint>` (v0.12, [Lints of Clarinet](warnings.md#lints-of-clarinet)). The compiler replaces the output file only after validation. Forms without a dedicated Lucid syntax remain reachable through native `clarity` blocks or qualified intrinsics (`clarity::`), as the registry allows. The [specification](../SPEC.md) describes the core of the language; the pages of this guide describe each area in detail ([documentation index](README.md)).
+
+## Error messages
+
+The compiler writes its diagnostics to standard error, in the format of gcc and clang. An error found in a source gives the file, the line and the column, then `error:` and the message. A type error adds the source line, with the faulty expression underlined; a warning has the same form, introduced by `warning[name]:` instead of `error:` (see [Warnings](warnings.md)):
+
+<!-- lucid program Vault.luc
+contract Vault {
+    map balances: Map<principal, uint>;
+
+    readonly fn balance(who: principal): uint {
+        return balances[who];
+    }
+}
+-->
+```text
+Vault.luc:5:16: error: return type: `balance` is declared to return uint, but this value is of type uint?; the value is optional: handle it with `?? default`, `?? return e`, `!` or `match`
+ 5 |         return balances[who];
+   |                ^^^^^^^^^^^^^
+```
+
+When Clarinet refuses the generated contract, the error is reported at the position of the Lucid source that produced the faulty Clarity, and the message, which is Clarinet's, starts with `generated contract:`; an error in a Clarity dependency is reported at its position in the `.clar` file. The reproduction `05` of the corpus gives:
+
+<!-- lucid program 05-exported-name-in-block.luc
+@abi(kebab)
+contract Repro {
+    readonly fn is_good(a: uint): bool { return a > 0u; }
+    readonly fn f(a: List<uint, 4>): List<bool, 4> {
+        return clarity<List<bool, 4>> { (map is_good a) };
+    }
+}
+-->
+```text
+05-exported-name-in-block.luc:5:41: error: generated contract: use of illegal / unresolved function 'is_good
+```
+
+An error that has no position in a source (the command line, the manifest, a file that cannot be read, the Clarinet binary, the refusal of `--deny-warnings`) starts with the name of the compiler; its message starts with the path of the file concerned, if there is one, and `lucidc build` names the manifest by its absolute path:
+
+```text
+lucidc: error: unknown option `--output-dir`
+lucidc: error: Missing.luc: No such file or directory (os error 2)
+lucidc: error: <path>/lucid.json: `denyWarnings` is written `deny_warnings` since 0.11
+```
+
+Until v0.12, an error was written without `error:` (`Vault.luc:5:16: return type: …`), and an error without a position without `lucidc: error:`.

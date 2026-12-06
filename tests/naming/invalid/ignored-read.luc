@@ -1,0 +1,9 @@
+// Rule 6: a binding marked as ignored is not read.
+// expected 7:16: error: `_total` is marked ignored: remove the `_` from its declaration (line 6) to read it
+
+contract Invalid {
+    readonly fn f(): uint {
+        let _total = 1;
+        return _total;
+    }
+}

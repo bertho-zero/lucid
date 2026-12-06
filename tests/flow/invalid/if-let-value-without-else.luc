@@ -1,0 +1,8 @@
+// An if let used as a value, without else.
+// expected 5:41: error: expected `else`: an if let used as a value gives a value in each case, else included. To act only when the value is present, end its statements with `;`
+contract Probe {
+    readonly fn f(o: uint?): uint {
+        let y = if let some(v) = o { v };
+        return y;
+    }
+}

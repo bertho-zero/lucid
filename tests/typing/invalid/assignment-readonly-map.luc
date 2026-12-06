@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:9: error: `seen[who] = …` writes to a map, but `mark` is declared readonly: a readonly function writes nothing. Declare it `public` or `private`
+
+contract Invalid {
+    map seen: Map<principal, bool>;
+    readonly fn mark(who: principal): bool {
+        seen[who] = true;
+        return true;
+    }
+}

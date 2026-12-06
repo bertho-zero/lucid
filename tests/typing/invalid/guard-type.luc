@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:29: error: exit value: `f` is declared to return uint, but this value is of type int; a negative literal cannot be a uint
+
+contract Invalid {
+    readonly fn f(n: uint): uint {
+        if n > 10u { return -1; }
+        return n;
+    }
+}

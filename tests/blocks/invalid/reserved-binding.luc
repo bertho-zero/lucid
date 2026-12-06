@@ -1,0 +1,9 @@
+// `to_consensus_buff` is a function of the standard library, reserved like the roots.
+// expected 6:13: error: `to_consensus_buff` is a reserved function of Lucid (`to_consensus_buff(value)`); rename the binding
+
+contract Invalid {
+    readonly fn f(): uint {
+        let to_consensus_buff = 1;
+        return to_consensus_buff;
+    }
+}

@@ -1,0 +1,8 @@
+// The height of a block is a uint.
+// expected 6:27: error: argument `height` of `block.info(height)`: expected uint, found Buff<32>
+
+contract Invalid {
+    readonly fn f(h: Buff<32>): uint? {
+        return block.info(h).time;
+    }
+}

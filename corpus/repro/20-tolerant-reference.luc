@@ -1,0 +1,6 @@
+contract Repro {
+    state signers_count: uint = 0u;
+    readonly fn f(a: { signers_count: uint, Raw_Field: uint }): uint {
+        return a.signersCount + signersCount + SIGNERS_COUNT + a.rawField;
+    }
+}

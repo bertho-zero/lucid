@@ -1,0 +1,7 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 5:25: error: constant `LIMIT` is annotated uint, but its value is of type Ascii<3>
+
+contract Invalid {
+    const LIMIT: uint = "dix";
+    readonly fn f(): uint { return LIMIT; }
+}

@@ -1,0 +1,5 @@
+// A file is imported by the names it declares.
+// expected 3:8: error: a file is imported by the names it declares: `import { … } from "../lib/Shared.luc";`. `import shared from …` names a deployed contract, `.name` or `'ADDRESS.name`
+import shared from "../lib/Shared.luc";
+
+contract Probe {}

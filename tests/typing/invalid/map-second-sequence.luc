@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:29: error: `.map(f, …sequences)`: `pair` expects a parameter `byte` of type Buff<1>, but the elements of this sequence are of type uint
+
+contract Invalid {
+    private fn pair(n: uint, byte: Buff<1>): bool { return n > byte.len(); }
+    readonly fn f(xs: List<uint, 3>, ys: List<uint, 3>): uint {
+        return xs.map(pair, ys).len();
+    }
+}

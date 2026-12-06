@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:53: error: argument of `stx.transfer_memo`: expected Buff<34>, found Buff<35>; the maximum length of the value (35) exceeds the declared bound (34)
+
+contract Invalid {
+    public fn f(to: principal, memo: Buff<35>): Result<bool, uint> {
+        return stx.transfer_memo(1u, tx.sender, to, memo);
+    }
+}

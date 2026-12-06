@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// A writing method of a map, and not only an assignment, is a write.
+// expected 8:16: error: `seen.insert(who, true)` inserts into map `seen`, but `mark` is declared readonly: a readonly function writes nothing. Declare it `public` or `private`
+
+contract Invalid {
+    map seen: Map<principal, bool>;
+    readonly fn mark(who: principal): bool {
+        return seen.insert(who, true);
+    }
+}

@@ -1,0 +1,9 @@
+// An if of statements used as a value.
+// expected 6:17: error: an if without a value is only used as a statement: end each branch with a value, else included
+contract Probe {
+    state log: uint = 0;
+    public fn f(c: bool): Result<bool, uint> {
+        let y = if c { log = 1; } else { log = 2; };
+        return ok(y);
+    }
+}

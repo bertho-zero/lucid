@@ -1,0 +1,843 @@
+{
+  "profiles": {
+    "4.1": {
+      "epoch": "Epoch41",
+      "clarity_version": "Clarity7"
+    }
+  },
+  "contracts": {
+    "token": {
+      "functions": [
+        {
+          "name": "mint",
+          "access": "public",
+          "args": [
+            {
+              "name": "to",
+              "type": "principal"
+            },
+            {
+              "name": "amount",
+              "type": "uint128"
+            }
+          ],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": "bool",
+                "error": "uint128"
+              }
+            }
+          }
+        },
+        {
+          "name": "balance",
+          "access": "read_only",
+          "args": [
+            {
+              "name": "who",
+              "type": "principal"
+            }
+          ],
+          "outputs": {
+            "type": "uint128"
+          }
+        },
+        {
+          "name": "count",
+          "access": "read_only",
+          "args": [
+            {
+              "name": "who",
+              "type": "principal"
+            }
+          ],
+          "outputs": {
+            "type": "uint128"
+          }
+        }
+      ],
+      "variables": [
+        {
+          "name": "OWNER",
+          "type": "principal",
+          "access": "constant"
+        },
+        {
+          "name": "OWNER_ONLY",
+          "type": "uint128",
+          "access": "constant"
+        },
+        {
+          "name": "ZERO_AMOUNT",
+          "type": "uint128",
+          "access": "constant"
+        }
+      ],
+      "maps": [
+        {
+          "name": "mints",
+          "key": "principal",
+          "value": "uint128"
+        }
+      ],
+      "fungible_tokens": [
+        {
+          "name": "token"
+        }
+      ],
+      "non_fungible_tokens": []
+    },
+    "fallback": {
+      "functions": [
+        {
+          "name": "fallback",
+          "access": "private",
+          "args": [],
+          "outputs": {
+            "type": "uint128"
+          }
+        },
+        {
+          "name": "cancel",
+          "access": "public",
+          "args": [],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": "none",
+                "error": "uint128"
+              }
+            }
+          }
+        },
+        {
+          "name": "pick",
+          "access": "public",
+          "args": [
+            {
+              "name": "value",
+              "type": {
+                "optional": "uint128"
+              }
+            }
+          ],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": "uint128",
+                "error": "none"
+              }
+            }
+          }
+        },
+        {
+          "name": "remember",
+          "access": "public",
+          "args": [
+            {
+              "name": "value",
+              "type": {
+                "response": {
+                  "ok": "uint128",
+                  "error": "uint128"
+                }
+              }
+            }
+          ],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": "uint128",
+                "error": "uint128"
+              }
+            }
+          }
+        },
+        {
+          "name": "seen",
+          "access": "read_only",
+          "args": [],
+          "outputs": {
+            "type": "uint128"
+          }
+        }
+      ],
+      "variables": [
+        {
+          "name": "hits",
+          "type": "uint128",
+          "access": "variable"
+        }
+      ],
+      "maps": [],
+      "fungible_tokens": [],
+      "non_fungible_tokens": []
+    },
+    "clarity-coin": {
+      "functions": [
+        {
+          "name": "mint",
+          "access": "public",
+          "args": [
+            {
+              "name": "amount",
+              "type": "uint128"
+            },
+            {
+              "name": "recipient",
+              "type": "principal"
+            }
+          ],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": "bool",
+                "error": "uint128"
+              }
+            }
+          }
+        },
+        {
+          "name": "transfer",
+          "access": "public",
+          "args": [
+            {
+              "name": "amount",
+              "type": "uint128"
+            },
+            {
+              "name": "sender",
+              "type": "principal"
+            },
+            {
+              "name": "recipient",
+              "type": "principal"
+            },
+            {
+              "name": "memo",
+              "type": {
+                "optional": {
+                  "buffer": {
+                    "length": 34
+                  }
+                }
+              }
+            }
+          ],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": "bool",
+                "error": "uint128"
+              }
+            }
+          }
+        },
+        {
+          "name": "get-balance",
+          "access": "read_only",
+          "args": [
+            {
+              "name": "who",
+              "type": "principal"
+            }
+          ],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": "uint128",
+                "error": "none"
+              }
+            }
+          }
+        },
+        {
+          "name": "get-decimals",
+          "access": "read_only",
+          "args": [],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": "uint128",
+                "error": "none"
+              }
+            }
+          }
+        },
+        {
+          "name": "get-name",
+          "access": "read_only",
+          "args": [],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": {
+                  "string-ascii": {
+                    "length": 12
+                  }
+                },
+                "error": "none"
+              }
+            }
+          }
+        },
+        {
+          "name": "get-symbol",
+          "access": "read_only",
+          "args": [],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": {
+                  "string-ascii": {
+                    "length": 2
+                  }
+                },
+                "error": "none"
+              }
+            }
+          }
+        },
+        {
+          "name": "get-token-uri",
+          "access": "read_only",
+          "args": [],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": {
+                  "optional": {
+                    "string-utf8": {
+                      "length": 15
+                    }
+                  }
+                },
+                "error": "none"
+              }
+            }
+          }
+        },
+        {
+          "name": "get-total-supply",
+          "access": "read_only",
+          "args": [],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": "uint128",
+                "error": "none"
+              }
+            }
+          }
+        }
+      ],
+      "variables": [
+        {
+          "name": "CONTRACT_OWNER",
+          "type": "principal",
+          "access": "constant"
+        },
+        {
+          "name": "ERR_NOT_TOKEN_OWNER",
+          "type": {
+            "response": {
+              "ok": "none",
+              "error": "uint128"
+            }
+          },
+          "access": "constant"
+        },
+        {
+          "name": "ERR_OWNER_ONLY",
+          "type": {
+            "response": {
+              "ok": "none",
+              "error": "uint128"
+            }
+          },
+          "access": "constant"
+        },
+        {
+          "name": "TOKEN_DECIMALS",
+          "type": "uint128",
+          "access": "constant"
+        },
+        {
+          "name": "TOKEN_NAME",
+          "type": {
+            "string-ascii": {
+              "length": 12
+            }
+          },
+          "access": "constant"
+        },
+        {
+          "name": "TOKEN_SYMBOL",
+          "type": {
+            "string-ascii": {
+              "length": 2
+            }
+          },
+          "access": "constant"
+        },
+        {
+          "name": "TOKEN_URI",
+          "type": {
+            "string-utf8": {
+              "length": 15
+            }
+          },
+          "access": "constant"
+        }
+      ],
+      "maps": [],
+      "fungible_tokens": [
+        {
+          "name": "clarity-coin"
+        }
+      ],
+      "non_fungible_tokens": []
+    },
+    "collectible": {
+      "functions": [
+        {
+          "name": "move",
+          "access": "private",
+          "args": [
+            {
+              "name": "id",
+              "type": "uint128"
+            },
+            {
+              "name": "sender",
+              "type": "principal"
+            },
+            {
+              "name": "recipient",
+              "type": "principal"
+            }
+          ],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": "bool",
+                "error": "uint128"
+              }
+            }
+          }
+        },
+        {
+          "name": "cancel-sale",
+          "access": "public",
+          "args": [
+            {
+              "name": "id",
+              "type": "uint128"
+            },
+            {
+              "name": "revision",
+              "type": "uint128"
+            }
+          ],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": "bool",
+                "error": "uint128"
+              }
+            }
+          }
+        },
+        {
+          "name": "list-for-sale",
+          "access": "public",
+          "args": [
+            {
+              "name": "id",
+              "type": "uint128"
+            },
+            {
+              "name": "price",
+              "type": "uint128"
+            }
+          ],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": {
+                  "tuple": [
+                    {
+                      "name": "price",
+                      "type": "uint128"
+                    },
+                    {
+                      "name": "revision",
+                      "type": "uint128"
+                    },
+                    {
+                      "name": "seller",
+                      "type": "principal"
+                    }
+                  ]
+                },
+                "error": "uint128"
+              }
+            }
+          }
+        },
+        {
+          "name": "mint",
+          "access": "public",
+          "args": [],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": "uint128",
+                "error": "uint128"
+              }
+            }
+          }
+        },
+        {
+          "name": "settle-sale",
+          "access": "public",
+          "args": [
+            {
+              "name": "id",
+              "type": "uint128"
+            },
+            {
+              "name": "quote",
+              "type": {
+                "tuple": [
+                  {
+                    "name": "price",
+                    "type": "uint128"
+                  },
+                  {
+                    "name": "revision",
+                    "type": "uint128"
+                  },
+                  {
+                    "name": "seller",
+                    "type": "principal"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "buyer",
+              "type": "principal"
+            }
+          ],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": "bool",
+                "error": "uint128"
+              }
+            }
+          }
+        },
+        {
+          "name": "transfer",
+          "access": "public",
+          "args": [
+            {
+              "name": "id",
+              "type": "uint128"
+            },
+            {
+              "name": "sender",
+              "type": "principal"
+            },
+            {
+              "name": "recipient",
+              "type": "principal"
+            }
+          ],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": "bool",
+                "error": "uint128"
+              }
+            }
+          }
+        },
+        {
+          "name": "get-last-token-id",
+          "access": "read_only",
+          "args": [],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": "uint128",
+                "error": "none"
+              }
+            }
+          }
+        },
+        {
+          "name": "get-listing",
+          "access": "read_only",
+          "args": [
+            {
+              "name": "id",
+              "type": "uint128"
+            }
+          ],
+          "outputs": {
+            "type": {
+              "optional": {
+                "tuple": [
+                  {
+                    "name": "price",
+                    "type": "uint128"
+                  },
+                  {
+                    "name": "revision",
+                    "type": "uint128"
+                  },
+                  {
+                    "name": "seller",
+                    "type": "principal"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "get-owner",
+          "access": "read_only",
+          "args": [
+            {
+              "name": "id",
+              "type": "uint128"
+            }
+          ],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": {
+                  "optional": "principal"
+                },
+                "error": "none"
+              }
+            }
+          }
+        },
+        {
+          "name": "get-token-uri",
+          "access": "read_only",
+          "args": [
+            {
+              "name": "id",
+              "type": "uint128"
+            }
+          ],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": {
+                  "optional": "none"
+                },
+                "error": "none"
+              }
+            }
+          }
+        }
+      ],
+      "variables": [
+        {
+          "name": "BUYER_MISMATCH",
+          "type": "uint128",
+          "access": "constant"
+        },
+        {
+          "name": "MARKET_ONLY",
+          "type": "uint128",
+          "access": "constant"
+        },
+        {
+          "name": "NO_LISTING",
+          "type": "uint128",
+          "access": "constant"
+        },
+        {
+          "name": "OWNER_ONLY",
+          "type": "uint128",
+          "access": "constant"
+        },
+        {
+          "name": "QUOTE_MISMATCH",
+          "type": "uint128",
+          "access": "constant"
+        },
+        {
+          "name": "SENDER_ONLY",
+          "type": "uint128",
+          "access": "constant"
+        },
+        {
+          "name": "ZERO_PRICE",
+          "type": "uint128",
+          "access": "constant"
+        },
+        {
+          "name": "lastId",
+          "type": "uint128",
+          "access": "variable"
+        },
+        {
+          "name": "lastRevision",
+          "type": "uint128",
+          "access": "variable"
+        }
+      ],
+      "maps": [
+        {
+          "name": "listings",
+          "key": "uint128",
+          "value": {
+            "tuple": [
+              {
+                "name": "price",
+                "type": "uint128"
+              },
+              {
+                "name": "revision",
+                "type": "uint128"
+              },
+              {
+                "name": "seller",
+                "type": "principal"
+              }
+            ]
+          }
+        }
+      ],
+      "fungible_tokens": [],
+      "non_fungible_tokens": [
+        {
+          "name": "artwork",
+          "type": "uint128"
+        }
+      ]
+    },
+    "asset-reader": {
+      "functions": [
+        {
+          "name": "inspect",
+          "access": "public",
+          "args": [
+            {
+              "name": "ft",
+              "type": "trait_reference"
+            },
+            {
+              "name": "nft",
+              "type": "trait_reference"
+            },
+            {
+              "name": "who",
+              "type": "principal"
+            },
+            {
+              "name": "id",
+              "type": "uint128"
+            }
+          ],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": {
+                  "tuple": [
+                    {
+                      "name": "balance",
+                      "type": "uint128"
+                    },
+                    {
+                      "name": "owner",
+                      "type": {
+                        "optional": "principal"
+                      }
+                    }
+                  ]
+                },
+                "error": "uint128"
+              }
+            }
+          }
+        }
+      ],
+      "variables": [],
+      "maps": [],
+      "fungible_tokens": [],
+      "non_fungible_tokens": []
+    },
+    "marketplace": {
+      "functions": [
+        {
+          "name": "buy",
+          "access": "public",
+          "args": [
+            {
+              "name": "id",
+              "type": "uint128"
+            },
+            {
+              "name": "quote",
+              "type": {
+                "tuple": [
+                  {
+                    "name": "price",
+                    "type": "uint128"
+                  },
+                  {
+                    "name": "revision",
+                    "type": "uint128"
+                  },
+                  {
+                    "name": "seller",
+                    "type": "principal"
+                  }
+                ]
+              }
+            }
+          ],
+          "outputs": {
+            "type": {
+              "response": {
+                "ok": "bool",
+                "error": "uint128"
+              }
+            }
+          }
+        }
+      ],
+      "variables": [
+        {
+          "name": "DIRECT_BUYER_ONLY",
+          "type": "uint128",
+          "access": "constant"
+        },
+        {
+          "name": "SELF_PURCHASE",
+          "type": "uint128",
+          "access": "constant"
+        },
+        {
+          "name": "ZERO_PRICE",
+          "type": "uint128",
+          "access": "constant"
+        }
+      ],
+      "maps": [],
+      "fungible_tokens": [],
+      "non_fungible_tokens": []
+    }
+  }
+}

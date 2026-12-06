@@ -1,0 +1,8 @@
+contract Repro {
+    interface sip010 { fn transfer(amount: uint, sender: principal, recipient: principal): Result<bool, uint>; }
+    public fn pay(token: Trait<sip010>, amount: uint, to: principal): Result<bool, uint> {
+        return as contract with ft(contract.of(token), "wrappedToken", amount) {
+            token.transfer(amount, tx.sender, to)?
+        };
+    }
+}

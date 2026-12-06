@@ -1,0 +1,7 @@
+contract Repro {
+    public fn pay(amount: uint, to: principal, burn: bool): Result<bool, uint> {
+        return as contract with stx(amount) {
+            if burn { stx.burn(amount, tx.sender) } else { stx.transfer(amount, tx.sender, to) }
+        };
+    }
+}

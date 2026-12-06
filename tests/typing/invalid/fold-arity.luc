@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:24: error: `.fold(f, initial)` calls `inc` with the element then the accumulator: it must have 2 parameters (element, accumulator), but it declares 1 (n: uint)
+
+contract Invalid {
+    private fn inc(n: uint): uint { return n + 1; }
+    readonly fn f(xs: List<uint, 3>): uint {
+        return xs.fold(inc, 0u);
+    }
+}

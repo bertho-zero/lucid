@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:27: error: `.concat(other)` joins two sequences of the same type: Ascii<1> on one side, Buff<1> here
+
+contract Invalid {
+    readonly fn f(): uint {
+        return "a".concat(0x00).len();
+    }
+}

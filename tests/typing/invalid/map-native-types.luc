@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:23: error: `.map(f, …sequences)`: the native function `+` does not accept elements of types (uint, int)
+
+contract Invalid {
+    readonly fn f(xs: List<uint, 3>, ys: List<int, 3>): uint {
+        return xs.map(clarity::`+`, ys).len();
+    }
+}

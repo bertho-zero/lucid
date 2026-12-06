@@ -1,0 +1,76 @@
+name: Compilation bug
+description: lucidc accepts a program, and the Clarity it produces does not do what the Lucid says.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A compilation bug is reproduced with a program, the Clarity produced and a simnet scenario. A minimal program helps most.
+
+        **A bug that can make a deployed contract lose funds is reported privately**, not here: a miscompilation, a documented warning or error that is not raised, an output that is not deterministic. See the [security policy](https://github.com/bertho-zero/lucid/security/policy).
+  - type: checkboxes
+    id: security
+    attributes:
+      label: Security
+      options:
+        - label: This bug cannot make a deployed contract lose funds, or I reported it privately as the security policy asks.
+          required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Lucid source
+      description: The `.luc` file, reduced as far as possible. Add the files it imports.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: clarity
+    attributes:
+      label: Clarity produced
+      description: The `.clar` written by `lucidc`.
+      render: clarity
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The command line, and the `lucid.json` for `lucidc build`.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: lucidc-version
+    attributes:
+      label: lucidc version
+      description: The output of `lucidc --version`.
+      placeholder: lucidc 0.12.0
+    validations:
+      required: true
+  - type: input
+    id: clarinet-version
+    attributes:
+      label: Clarinet version
+      description: The output of `clarinet --version`.
+      placeholder: clarinet 4.2.0
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What the Lucid source says should happen, for example the result, events and state after a call.
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behaviour in simnet
+      description: What the Clarity produced does, with the scenario that shows it (`clarinet console` commands or a Clarinet SDK test).
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Operating system, a workaround, the last version without the bug.

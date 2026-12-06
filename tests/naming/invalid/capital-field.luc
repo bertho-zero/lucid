@@ -1,0 +1,8 @@
+// Rule 5: no capital in a name, fields included (corpus/repro/20, N8).
+// expected 5:24: error: `Raw_Field`: capital letter in a name. Names are written in snake_case: write `raw_field` (→ raw-field)
+
+contract Invalid {
+    readonly fn f(a: { Raw_Field: uint }): uint {
+        return 1;
+    }
+}

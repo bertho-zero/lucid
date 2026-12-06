@@ -1,0 +1,8 @@
+// The time of a tenure is a uint.
+// expected 6:16: error: return type: `f` is declared to return Buff<32>?, but this value is of type uint?
+
+contract Invalid {
+    readonly fn f(h: uint): Buff<32>? {
+        return block.tenure_info(h).time;
+    }
+}

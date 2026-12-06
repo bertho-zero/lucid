@@ -1,0 +1,7 @@
+contract Repro {
+    state total: uint = 0;
+    public fn add_all(xs: List<uint, 5>): Result<uint, uint> {
+        for x in xs { total = total + x; }
+        return ok(total);
+    }
+}

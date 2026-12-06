@@ -1,0 +1,8 @@
+// An encoding is optional.
+// expected 6:16: error: return type: `f` is declared to return Buff<17>, but this value is of type Buff<17>?; the value is optional: handle it with `?? default`, `?? return e`, `!` or `match`
+
+contract Invalid {
+    readonly fn f(n: uint): Buff<17> {
+        return to_consensus_buff(n);
+    }
+}

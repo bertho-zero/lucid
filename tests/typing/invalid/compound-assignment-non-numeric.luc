@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:9: error: `paused += …`: `+=` applies to a numeric state variable (int or uint), but `paused` is declared bool
+
+contract Invalid {
+    state paused: bool = false;
+    public fn f(): Result<bool, uint> {
+        paused += true;
+        return ok(true);
+    }
+}

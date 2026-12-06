@@ -1,0 +1,8 @@
+// Rule 6: the name of a public parameter is published.
+// expected 5:38: error: `_memo`: the name of a public parameter is published; write `memo` (an unread parameter is never reported)
+
+contract Invalid {
+    public fn transfer(amount: uint, _memo: Buff<34>?): Result<bool, uint> {
+        return ok(amount > 0);
+    }
+}

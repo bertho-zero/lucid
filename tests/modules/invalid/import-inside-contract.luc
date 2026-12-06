@@ -1,0 +1,5 @@
+// An import among the declarations of the contract.
+// expected 4:5: error: imports are written at the top of the file, before `contract`
+contract Probe {
+    import { Quote } from "../lib/Shared.luc";
+}

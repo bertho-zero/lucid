@@ -1,0 +1,6 @@
+// A file is imported once, with all its names.
+// expected 4:1: error: duplicate import: "../lib/Shared.luc" is already imported (line 3); add the names to that import
+import { Quote } from "../lib/Shared.luc";
+import { BASE } from "../lib/Shared.luc";
+
+contract Probe {}

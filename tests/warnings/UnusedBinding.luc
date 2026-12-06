@@ -1,0 +1,65 @@
+// Warning unused-binding: a let or a match / if let binder never read.
+// warning 15:13 [unused-binding] `fee` is never read
+// warning 20:16 [unused-binding] `value` is never read
+// warning 21:17 [unused-binding] `code` is never read
+// warning 25:21 [unused-binding] `found` is never read
+// warning 30:18 [unused-binding] `inner` is never read
+// Clarinet lints that are not the subject of this file: the map is only read.
+@allow(clarinet:unused_map)
+contract UnusedBinding {
+    map balances: Map<principal, uint>;
+    fungible coin: Token;
+
+    // Positives: let, ok / err binders, if let, some.
+    readonly fn computed(amount: uint): uint {
+        let fee = amount / 100;
+        return amount;
+    }
+    readonly fn matched(r: Result<uint, uint>): bool {
+        return match r {
+            ok(value) => true,
+            err(code) => false,
+        };
+    }
+    public fn noted(who: principal): Result<bool, uint> {
+        if let some(found) = balances[who] { print("connu"); }
+        return ok(true);
+    }
+    readonly fn present(o: uint?): bool {
+        return match o {
+            some(inner) => true,
+            none => false,
+        };
+    }
+
+    // Negatives: bindings read (including in a clarity block and in a branch), `_`
+    // prefix, `_` alone, parameter never read (a parameter is part of the signature).
+    readonly fn used(amount: uint, unused_parameter: uint): uint {
+        let fee = amount / 100;
+        let doubled = fee * 2;
+        let native = clarity<uint> { (+ doubled u1) };
+        return if amount > 0 { native } else { 0 };
+    }
+    public fn ignored(r: Result<uint, uint>, who: principal): Result<bool, uint> {
+        let _minted = coin.mint(1, who);
+        let _ = coin.mint(2, who);
+        if let some(_) = balances[who] { print("connu"); }
+        return ok(match r {
+            ok(_value) => true,
+            err(_) => false,
+        });
+    }
+    readonly fn read(r: Result<uint, uint>): uint {
+        return match r {
+            ok(value) => value,
+            err(code) => code,
+        };
+    }
+
+    // Local suppression.
+    @allow(unused-binding)
+    readonly fn kept(amount: uint): uint {
+        let fee = amount / 100;
+        return amount;
+    }
+}

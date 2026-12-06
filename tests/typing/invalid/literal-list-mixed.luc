@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:23: error: list elements of different types: uint before, int here; a negative literal cannot be a uint
+
+contract Invalid {
+    readonly fn f(a: uint): List<uint, 3> {
+        return [a, 1, -2];
+    }
+}

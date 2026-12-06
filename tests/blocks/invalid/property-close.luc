@@ -1,0 +1,8 @@
+// A misspelled property: the close name.
+// expected 6:30: error: `tim` is not a property of `block.info(height)`; properties: header_hash, id_header_hash, time; close name: time; write `block.info(height).time`
+
+contract Invalid {
+    readonly fn f(h: uint): uint? {
+        return block.info(h).tim;
+    }
+}

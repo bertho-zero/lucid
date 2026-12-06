@@ -1,0 +1,9 @@
+// Rule 1: `TOTAL` is not `total`; normalization now only serves the suggestion.
+// expected 7:16: error: `TOTAL` is not declared; close name: state variable `total` (line 5); write `total`
+
+contract Invalid {
+    state total: uint = 0;
+    readonly fn f(): uint {
+        return TOTAL;
+    }
+}

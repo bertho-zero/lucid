@@ -1,0 +1,6 @@
+// Rule 5: a constant is written in capitals (N1).
+// expected 5:11: error: constant `max_supply` is written MAX_SUPPLY: it is published as written (Clarity/Clarinet convention)
+
+contract Invalid {
+    const max_supply = 100;
+}

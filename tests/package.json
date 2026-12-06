@@ -1,0 +1,35 @@
+{
+  "name": "lucid-compiler-conformance",
+  "version": "0.12.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "test": "node oracle.mjs --run -- npm run --silent test:suites",
+    "test:suites": "node links.mjs && node docs.mjs && node conformance.mjs && node marketplace.mjs && node project.mjs && node modules.mjs && node aliases.mjs && node control.mjs && node flow.mjs && node depth.mjs && node naming.mjs && node stdlib.mjs && node lists.mjs && node storage.mjs && node blocks.mjs && node assets.mjs && node coverage.mjs && node typing.mjs && node warnings.mjs && python3 -I typing/mutations.py && bash ../corpus/check.sh",
+    "test:typing": "node typing.mjs",
+    "test:warnings": "node warnings.mjs",
+    "test:mutations": "python3 -I typing/mutations.py",
+    "test:corpus": "bash ../corpus/check.sh",
+    "test:control": "node control.mjs",
+    "test:flow": "node flow.mjs",
+    "test:depth": "node depth.mjs",
+    "test:naming": "node naming.mjs",
+    "test:stdlib": "node stdlib.mjs",
+    "test:lists": "node lists.mjs",
+    "test:storage": "node storage.mjs",
+    "test:blocks": "node blocks.mjs",
+    "test:assets": "node assets.mjs",
+    "test:coverage": "node coverage.mjs",
+    "test:modules": "node modules.mjs",
+    "test:aliases": "node aliases.mjs",
+    "test:project": "node project.mjs",
+    "test:marketplace": "node marketplace.mjs",
+    "test:links": "node links.mjs",
+    "test:docs": "node docs.mjs"
+  },
+  "dependencies": {
+    "@stacks/clarinet-sdk": "4.2.0",
+    "@stacks/transactions": "7.8.0"
+  }
+}

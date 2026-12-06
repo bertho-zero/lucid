@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:24: error: default value of `??`: expected uint, the type of the optional value, found int; a negative literal cannot be a uint
+
+contract Invalid {
+    map m: Map<uint, uint>;
+    readonly fn f(k: uint): uint {
+        return m[k] ?? -1;
+    }
+}

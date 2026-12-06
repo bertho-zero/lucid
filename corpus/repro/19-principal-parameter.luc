@@ -1,0 +1,5 @@
+contract Repro {
+    private fn interest(principal: uint, rate: uint): uint {
+        return principal * rate / 100u;
+    }
+}

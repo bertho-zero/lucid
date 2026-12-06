@@ -1,0 +1,9 @@
+// Rule 5: all capitals are reserved for constants.
+// expected 6:13: error: `TOTAL`: all capitals are reserved for constants; write `total`
+
+contract Invalid {
+    readonly fn f(): uint {
+        let TOTAL = 1;
+        return TOTAL;
+    }
+}

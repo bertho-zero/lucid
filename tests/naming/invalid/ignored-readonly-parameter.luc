@@ -1,0 +1,8 @@
+// Rule 6: likewise for a readonly function.
+// expected 5:19: error: `_memo`: the name of a readonly parameter is published; write `memo` (an unread parameter is never reported)
+
+contract Invalid {
+    readonly fn f(_memo: uint): uint {
+        return 1;
+    }
+}

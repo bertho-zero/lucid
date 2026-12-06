@@ -1,0 +1,10 @@
+// Compound assignment on a constant.
+// expected 7:9: error: `LIMIT -= …`: `LIMIT` is a constant, fixed at deployment. For a value that changes, declare a state variable: `state name: T = …;`
+
+contract Invalid {
+    const LIMIT = 10;
+    public fn f(): Result<uint, uint> {
+        LIMIT -= 1;
+        return ok(LIMIT);
+    }
+}

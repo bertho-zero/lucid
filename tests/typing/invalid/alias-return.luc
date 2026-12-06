@@ -1,0 +1,9 @@
+// Invalid program: the declared type names a type alias, shown with the type it stands for.
+// expected 7:16: error: return type: `memo` is declared to return Memo (Buff<34>?), but this value is of type Buff<40>?
+
+contract Invalid {
+    type Memo = Buff<34>?;
+    readonly fn memo(): Memo {
+        return some(0x00000000000000000000000000000000000000000000000000000000000000000000000000000000);
+    }
+}

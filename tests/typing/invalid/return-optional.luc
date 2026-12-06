@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 8:16: error: return type: `f` is declared to return Result<uint, uint>, but this value is of type uint?; a response is written `ok(…)` or `err(…)`
+
+contract Invalid {
+    const A = 1u;
+    readonly fn f(a: uint): Result<uint, uint> {
+        let b = a + A;
+        return some(b);
+    }
+}

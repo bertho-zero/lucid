@@ -1,0 +1,6 @@
+// `implements` names an imported trait, or a trait path.
+// --dep traits=../lib/traits.clar
+// expected 4:27: error: `Reader` is not an imported trait: import it at the top of the file, `import { trait_name as Reader } from .contract;`, or write its path, `implements .contract::trait_name`
+contract Probe implements Reader {
+    public fn read(q: uint): Result<uint, uint> { return ok(q); }
+}

@@ -1,0 +1,6 @@
+// A type alias imported under a name that the file does not declare.
+// expected 3:10: error: `Memos` is not declared in "../shared/Payments.luc"; close names: Memo
+import { Memos } from "../shared/Payments.luc";
+contract UnknownImport {
+    readonly fn f(): bool { return true; }
+}

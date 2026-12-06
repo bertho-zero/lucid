@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:25: error: assignment of `balances[who]`: map `balances` stores values of type uint, but this value is of type bool
+
+contract Invalid {
+    map balances: Map<principal, uint>;
+    public fn f(who: principal): Result<bool, uint> {
+        balances[who] = true;
+        return ok(true);
+    }
+}

@@ -1,0 +1,14 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// A public function of the contract that writes is no different from a private one.
+// expected 12:16: error: `bump()` writes: `bump` (line 7) writes state variable `total` at line 8, but `peek` is declared readonly: a readonly function writes nothing. Declare it `public` or `private`
+
+contract Invalid {
+    state total: uint = 0;
+    public fn bump(): Result<uint, uint> {
+        total += 1;
+        return ok(total);
+    }
+    readonly fn peek(): Result<uint, uint> {
+        return bump();
+    }
+}

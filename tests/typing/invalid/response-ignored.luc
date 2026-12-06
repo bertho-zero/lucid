@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:9: error: ignored response: this statement returns a Result<bool, uint> that nothing handles. Clarity refuses a response left in the middle of a block: handle it with `?`, `?? return e`, `!`, `match` or `let _ = …;`
+
+contract Invalid {
+    fungible coin: Token;
+    public fn f(to: principal): Result<bool, uint> {
+        coin.mint(1u, to);
+        return ok(true);
+    }
+}

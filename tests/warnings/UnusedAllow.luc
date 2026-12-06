@@ -1,0 +1,58 @@
+// Warning unused-allow: an `@allow(name)` that silences no warning where it
+// is written, before a statement, a function or `contract`. The `allow` field of the
+// manifest is not concerned.
+// The `// warning LINE:COLUMN [name] message` lines give the required warnings,
+// and only them: the rest of the file is a negative case.
+// warning 17:12 [unused-allow] `@allow(unwrap-panic)` silences no warning where it is written: remove it
+// warning 21:16 [unused-allow] `@allow(unwrap-panic)` silences no warning where it is written
+// warning 25:26 [unused-allow] `@allow(unused-binding)` silences no warning where it is written
+// warning 29:12 [unused-allow] `@allow(unwrap-panic)` silences no warning where it is written
+// Clarinet lints that are not the subject of this file: the map is only read.
+@allow(clarinet:unused_map)
+contract UnusedAllow {
+    map balances: Map<principal, uint>;
+
+    // Positives: nothing to silence in the function, in the statement, for one of the two names, and
+    // a function @allow that a statement one replaces (the closest one silences).
+    @allow(unwrap-panic)
+    readonly fn safe(who: principal): uint { return balances[who] ?? 0; }
+
+    readonly fn read(who: principal): uint {
+        @allow(unwrap-panic)
+        let v = balances[who] ?? 0;
+        return v;
+    }
+    @allow(unwrap-panic, unused-binding)
+    readonly fn forced(who: principal): uint {
+        return balances[who]!;
+    }
+    @allow(unwrap-panic)
+    readonly fn inner(who: principal): uint {
+        @allow(unwrap-panic)
+        let v = balances[who]!;
+        return v;
+    }
+
+    // Negatives: each @allow silences a warning of the function, of the statement or
+    // of a block of the statement.
+    @allow(unwrap-panic)
+    readonly fn assumed(who: principal): uint { return balances[who]!; }
+    readonly fn local(who: principal, c: bool): uint {
+        @allow(unwrap-panic)
+        if c {
+            let v = balances[who]!;
+            return v;
+        }
+        @allow(unused-binding)
+        let unread = 1;
+        return 0;
+    }
+
+    // Local suppression: an @allow kept deliberately, for a warning to come.
+    @allow(unused-allow)
+    readonly fn kept(): uint {
+        @allow(unwrap-panic)
+        let v = 1;
+        return v;
+    }
+}

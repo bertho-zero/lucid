@@ -1,0 +1,10 @@
+// Non-assignable target: a binding is immutable, += included.
+// expected 7:9: error: `fee += …`: `fee` is a binding, immutable: Clarity has no mutable local variable. Bind the new value under another name, `let other_name = …;`. Only a state variable (`x = v;`, `x += v;`) or a map entry (`m[k] = v;`) receives an assignment
+
+contract Invalid {
+    public fn f(amount: uint): Result<uint, uint> {
+        let fee = amount / 100;
+        fee += 1;
+        return ok(fee);
+    }
+}

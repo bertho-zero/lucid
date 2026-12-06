@@ -1,0 +1,10 @@
+// Non-assignable target: `_` ignores a value with let.
+// expected 7:9: error: `_` receives no assignment: to ignore a value, write `let _ = …;`
+
+contract Invalid {
+    private fn g(): uint { return 1; }
+    public fn f(): Result<bool, uint> {
+        _ = g();
+        return ok(true);
+    }
+}

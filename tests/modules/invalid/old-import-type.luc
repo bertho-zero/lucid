@@ -1,0 +1,7 @@
+// `import type`, the form of v0.6 to v0.11.
+// expected 3:1: error: `import type` is written `import` since v0.12, at the top of the file: `import { Quote } from "../lib/Shared.luc";`
+import type { Quote } from "../lib/Shared.luc";
+
+contract Probe {
+    readonly fn price(q: Quote): uint { return q.price; }
+}

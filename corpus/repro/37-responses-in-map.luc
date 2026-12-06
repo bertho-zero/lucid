@@ -1,0 +1,9 @@
+contract Repro {
+    private fn pay(amount: uint): Result<bool, uint> {
+        return stx.transfer(amount, tx.sender, contract.self);
+    }
+    public fn pay_all(amounts: List<uint, 5>): Result<bool, uint> {
+        amounts.map(pay);
+        return ok(true);
+    }
+}

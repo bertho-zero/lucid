@@ -1,0 +1,6 @@
+// Rule 7: @name is not yet written on a field.
+// expected 5:20: error: `@name("…")` is not yet written on a field: write the Clarity name of the field between backticks, for example `` `Raw_Field`: uint ``
+
+contract Invalid {
+    struct Entry { @name("Raw_Field") raw_field: uint }
+}

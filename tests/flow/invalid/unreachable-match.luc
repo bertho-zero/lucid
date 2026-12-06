@@ -1,0 +1,13 @@
+// A statement after a match all of whose branches return.
+// expected 10:9: error: unreachable statement: all the preceding branches end with return
+contract Probe {
+    state count: uint = 0;
+    public fn f(o: uint?): Result<uint, uint> {
+        match o {
+            some(v) => return ok(v),
+            none => return err(1),
+        }
+        count += 1;
+        return ok(count);
+    }
+}

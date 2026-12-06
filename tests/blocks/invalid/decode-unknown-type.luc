@@ -1,0 +1,8 @@
+// The type to decode is a Lucid type.
+// expected 6:16: error: unknown type `Missing`
+
+contract Invalid {
+    readonly fn f(b: Buff<20>): bool {
+        return from_consensus_buff<Missing>(b).is_some();
+    }
+}

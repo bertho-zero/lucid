@@ -1,0 +1,3 @@
+// A type alias of a trait reference cannot be shared; the other aliases of the file can.
+type Handler = Trait<Reader>;
+type Label = Ascii<32>;

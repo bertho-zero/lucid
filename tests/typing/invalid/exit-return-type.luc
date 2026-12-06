@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:29: error: the function returns a Result: the exit value must be a response, but this literal is a plain value, of type uint
+
+contract Invalid {
+    public fn f(n: uint?): Result<uint, uint> {
+        let v = n ?? return 5u;
+        return ok(v);
+    }
+}

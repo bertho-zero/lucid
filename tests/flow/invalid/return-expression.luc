@@ -1,0 +1,8 @@
+// return in the middle of an expression.
+// expected 5:17: error: return is written at the start of a statement, `return e;`, and leaves the function. Inside an expression, `x ?? return e` leaves the function when x is none or err(…)
+contract Probe {
+    readonly fn f(n: uint): uint {
+        let v = return n;
+        return v;
+    }
+}

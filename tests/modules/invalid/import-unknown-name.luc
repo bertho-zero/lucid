@@ -1,0 +1,5 @@
+// A name the file does not declare.
+// expected 3:10: error: `Qoute` is not declared in "../lib/Shared.luc"; close names: Quote
+import { Qoute } from "../lib/Shared.luc";
+
+contract Probe {}

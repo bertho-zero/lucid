@@ -1,0 +1,8 @@
+// `;` between the block of an if and its else.
+// expected 5:29: error: else without if: `else` directly follows the block of an if, without `;` between them
+contract Probe {
+    public fn f(c: bool): Result<bool, uint> {
+        if c { print(1); }; else { print(2); }
+        return ok(true);
+    }
+}

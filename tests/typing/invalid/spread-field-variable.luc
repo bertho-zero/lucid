@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:31: error: `pause` is not a field of state variable `config` (did you mean `paused`?); a spread keeps the fields of its base and adds the ones it names
+
+contract Invalid {
+    state config: { fee: uint, paused: bool } = { fee: 1, paused: false };
+    public fn stop(): Result<bool, uint> {
+        config = { ...config, pause: true };
+        return ok(true);
+    }
+}

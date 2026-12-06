@@ -1,0 +1,8 @@
+// A family is written in snake_case.
+// expected 6:22: error: `block.tenureInfo`: write `block.tenure_info` (the standard library is written one way only, in snake_case)
+
+contract Invalid {
+    readonly fn f(h: uint): uint? {
+        return block.tenureInfo(h).time;
+    }
+}

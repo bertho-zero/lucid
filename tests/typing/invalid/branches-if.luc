@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:17: error: the branches of `if` return different types: uint and int; Clarity requires the same type for both
+
+contract Invalid {
+    readonly fn f(c: bool): uint {
+        let x = if c { 1u } else { -2 };
+        return 3u;
+    }
+}

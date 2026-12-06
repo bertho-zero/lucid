@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 8:19: error: `+` expects integers (int or uint), found bool
+
+contract Invalid {
+    interface sip010 { fn transfer(amount: uint, sender: principal, recipient: principal): Result<bool, uint>; }
+    public fn f(token: Trait<sip010>, to: principal): Result<uint, uint> {
+        let done = token.transfer(1u, tx.sender, to)?;
+        return ok(done + 1u);
+    }
+}

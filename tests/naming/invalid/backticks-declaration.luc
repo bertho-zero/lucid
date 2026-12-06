@@ -1,0 +1,6 @@
+// Rule 7: backticks no longer declare a name; @name publishes a chosen name.
+// expected 5:11: error: `` `lastId` ``: a declared name is written without backticks. To publish `lastId`, write @name("lastId") before the declaration, which takes a Lucid name: for example `@name("lastId") last_id`
+
+contract Invalid {
+    state `lastId`: uint = 0;
+}

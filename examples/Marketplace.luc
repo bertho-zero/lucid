@@ -1,0 +1,19 @@
+import { Quote } from "./types/Sale.luc";
+import coin from .clarity_coin;
+import collectible from .collectible;
+
+contract Marketplace {
+    const DIRECT_BUYER_ONLY = err(410);
+    const SELF_PURCHASE = err(411);
+    const ZERO_PRICE = err(412);
+
+    public fn buy(id: uint, quote: Quote): Result<bool, uint> {
+        let buyer = contract.caller;
+        require(buyer == tx.sender, DIRECT_BUYER_ONLY);
+        require(buyer != quote.seller, SELF_PURCHASE);
+        require(quote.price > 0, ZERO_PRICE);
+
+        coin.transfer(quote.price, buyer, quote.seller, none)?;
+        return collectible.settle_sale(id, quote, buyer);
+    }
+}

@@ -1,0 +1,8 @@
+// Destructuring a tuple.
+// expected 5:9: error: destructuring `let { … } = …` is not available yet: bind each field, `let seller = t.seller; let price = t.price;`
+contract Probe {
+    readonly fn f(t: { seller: principal, price: uint }): uint {
+        let { seller, price } = t;
+        return price;
+    }
+}

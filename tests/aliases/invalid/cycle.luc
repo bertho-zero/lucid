@@ -1,0 +1,7 @@
+// A type alias cannot contain itself, through another alias.
+// expected 4:10: error: recursive type alias `Pair`: a type alias is replaced by its type, which cannot contain the alias, directly or through another type
+contract Cycle {
+    type Pair = List<Nested, 2>;
+    type Nested = Pair?;
+    readonly fn f(p: Pair): bool { return true; }
+}

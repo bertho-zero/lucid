@@ -1,0 +1,165 @@
+# Migration notes
+
+How to move a project to a newer version of Lucid. Since v0.11, an abandoned form is refused with a message that gives the new one, so the compiler points at each place to change; these notes collect the rules. What each version changed, and why, is in [CHANGELOG.md](../CHANGELOG.md).
+
+## From v0.11 to v0.12
+
+Step 12a changes no form and no produced Clarity. Two changes can matter to a project:
+
+| v0.11 | v0.12 | Section |
+|---|---|---|
+| A block comment ends at the first `*/`: in `/* see src/*.luc */`, the `/*` of `src/*.luc` is text | Block comments nest: that `/*` opens a comment, and the first comment is left unterminated, an error that names the inner `/*`. Close it, or write it differently (`src/ *.luc`) | [Comments](contracts.md#comments) |
+| Errors written `path:line:col: message`, and without a position as the message alone | `path:line:col: error: message`, and `lucidc: error: message`; a script that reads the output of the compiler expects `error: ` after the position | [Error messages](project.md#error-messages) |
+
+Step 12b gives a Lucid form to the last four primitives that needed a `clarity` block, and to `to-consensus-buff?`. The blocks of v0.11 still compile, with the same Clarity; the Lucid form gives the same Clarity, without writing the type twice nor translating the names of the source. Two new names are reserved, and two warnings added:
+
+| v0.11 | v0.12 | Section |
+|---|---|---|
+| `clarity<uint?> { (get-stacks-block-info? time (var-get written-at)) }` | `block.info(written_at).time` | [Blocks read at a height](stdlib.md#blocks-read-at-a-height) |
+| `clarity<Buff<32>?> { (get-tenure-info? vrf-seed h) }` | `block.tenure_info(h).vrf_seed`; every property: `time`, `vrf_seed`, `burnchain_header_hash`, `miner_address`, `miner_spend_winner`, `miner_spend_total`, `block_reward` | [Blocks read at a height](stdlib.md#blocks-read-at-a-height) |
+| `clarity<Buff<32>?> { (get-burn-block-info? header-hash h) }`; `pox-addrs` with its 76-character type copied | `block.burn_info(h).header_hash`, `block.burn_info(h).pox_addrs`, `block.burn_info(h).pox_addrs.payout` | [Blocks read at a height](stdlib.md#blocks-read-at-a-height) |
+| `clarity<Order?> { (from-consensus-buff? (tuple (user principal) (amount uint)) payload) }` | `from_consensus_buff<Order>(payload)`: the struct is not copied in Clarity | [Consensus encoding](stdlib.md#consensus-encoding) |
+| ``clarity::`to-consensus-buff?`(x)``, a `Buff<N>?` whose `N` only Clarinet knew | `to_consensus_buff(x)`, with `N` computed by the type checker; the qualified form remains | [Consensus encoding](stdlib.md#consensus-encoding) |
+| `get-block-info?` (Clarity 1 and 2; unavailable since Clarity 3) | `time`: `block.tenure_info(h).time`, the Bitcoin time that `get-block-info? time` read, or `block.info(h).time`, the time of the Stacks block; `id-header-hash`, `header-hash`: `block.info(h)`; `vrf-seed`, `burnchain-header-hash`, `miner-address`, `miner-spend-winner`, `miner-spend-total`, `block-reward`: `block.tenure_info(h)` | [Blocks read at a height](stdlib.md#what-can-be-read) |
+| A declaration, a parameter or a binding named `from_consensus_buff` or `to_consensus_buff` | Refused: rename it (`` `to_consensus_buff` is a reserved function of Lucid (`to_consensus_buff(value)`); rename the binding ``) | [Naming](naming.md) |
+| — | Warnings `unreadable-height` (`block.info(block.height)`, always `none`) and `height-domain` (`block.tenure_height` given to `block.tenure_info`, which takes a Stacks height…) | [Warnings](warnings.md) |
+
+Step 12c refuses before Clarinet what Clarinet refused, and changes the Clarity only of functions that the simnet could not deploy:
+
+| v0.12 before 12c | v0.12 since 12c | Section |
+|---|---|---|
+| `m.set`, `m.insert`, `m.delete`, a mint, a burn, a transfer, a call of a function that writes (also given to `map`, `filter` or `fold`), a call through a trait or a constant, a public function of another contract, in a `readonly` function: refused by Clarinet (`expecting read-only statements, detected a writing operation`, at the start of the function) | Refused by the compiler, at each operation, with the chain of calls. Nothing that Clarinet accepted is refused. A call through a constant, `ORACLE.price(1)`, is written with the literal, `.oracle.price(1)`, to stay in a `readonly` function | [Read-only functions](types.md#read-only-functions-what-clarity-counts-as-a-write) |
+| A function whose terminal guards with statements (S1) nest its Clarity deeper than 41 lists: accepted by `clarinet check`, refused by the simnet (`Failed to deserialize vm.Value`) | Lowered flat, `(asserts! (not c) (begin A e))`, with the same behaviour: its Clarity changes, and it deploys in the simnet | [Depth](control-flow.md#depth-of-the-produced-clarity) |
+| A function nested deeper than the simnet deploys, by the source itself | Warning `deep-nesting`: with `--deny-warnings` or `"deny_warnings": true`, the compilation now fails. Move part of the body into a private function, or write `@allow(deep-nesting)` before the function | [Warnings](warnings.md) |
+| More than 132 nested lists: refused by Clarinet (`AST has too deep of an expression nesting`) | Refused by the compiler, at the position of the list too deep | [Depth](control-flow.md#depth-of-the-produced-clarity) |
+
+Step 12d unifies imports, at the top of the file. It is a breaking change: each form of v0.11 below is refused, with a message that gives the new one at its position, and the repository (examples, corpus, tests) was migrated in the same step. The Clarity of a migrated program does not change: the six contracts of `examples/clarity/` and the eight compiled ports of the corpus are byte-identical.
+
+| v0.11 | v0.12 since 12d | Section |
+|---|---|---|
+| `contract Market { use Sip010 from 'SP3FB….sip-010-trait-ft-standard::sip-010-trait; … }` | `import { sip-010-trait as Sip010 } from 'SP3FB….sip-010-trait-ft-standard;` before `contract`; the trait is written with its hyphens or in snake_case, `sip_010_trait`. `use-trait` is emitted when a type of the contract names `Sip010`: an alias that no type names, which v0.11 declared anyway, gives none, and the warning `unused-import` unless `implements` names it | [Traits](contracts.md#traits) |
+| `contract Coin { implements 'SP3FB….sip-010-trait-ft-standard::sip-010-trait; … }` | In the header: `contract Coin implements 'SP3FB….sip-010-trait-ft-standard::sip-010-trait {`, or `contract Coin implements Sip010 {` with the import above; several traits are separated by commas. `impl-trait` comes first in the Clarity, as when `implements` was the first declaration | [Traits](contracts.md#traits) |
+| `module Sale { struct Quote { … } }` | `struct Quote { … }` at the top level of the file: a file without `contract` is a module | [Modules](contracts.md#modules-sharing-structs-and-constants) |
+| `import type { Quote } from "./types/Sale.luc";` anywhere among the declarations | `import { Quote } from "./types/Sale.luc";` before `contract` (or before the structs of a file without `contract`) | [Imports](contracts.md#imports) |
+| A constant copied into each contract that needs it | `import { ERR_SALE } from "./types/Sale.luc";`: a constant whose value is fixed is shared like a struct; its integer literals carry their type (`err(401u)`, or an annotation) | [Modules](contracts.md#modules-sharing-structs-and-constants) |
+| `.clarity_coin.transfer(…)` at each call, or `const COIN = .clarity_coin;` | Optional: `import coin from .clarity_coin;` then `coin.transfer(…)`, with the same Clarity (the literal). The contract must be known, as for a call. A call to a read-only function through a constant, refused in a `readonly` function since 12c, is accepted through the import | [Calling another contract](contracts.md#calling-another-contract) |
+| `--dep coin=Coin.luc`, read as Clarity, with an empty interface | The Lucid contract is compiled with the input, under the local name `coin`, and the input is checked against its interface; a `.luc` in `dependencies` of the manifest is refused: it belongs to `contracts` | [Building a project](project.md#dependencies) |
+| — | Warning `unused-import`: a name imported that the file never uses. `@allow(…)` can also be written before an import | [Warnings](warnings.md) |
+
+Step 12e changes no form and no produced Clarity; it adds a declaration, a warning and the lints of Clarinet, which can stop a build under `--deny-warnings`:
+
+| v0.12 before 12e | v0.12 since 12e | Section |
+|---|---|---|
+| A bound repeated at each use: `memo: Buff<34>?` in each function, map and trait | Optional: `type Memo = Buff<34>?;` once, in the contract or in a shared file, then `memo: Memo`; the Clarity is the same. `type` is a word of the language at the start of a declaration only | [Type aliases](types.md#type-aliases) |
+| `coin.transfer(amount, sender, recipient)` or `coin.burn(amount, owner)` on a token of the contract, with `sender` a parameter of a public function that nothing compares with the caller: silent | Warning `unchecked-sender`. Check the sender first, `require(tx.sender == sender, ERR_NOT_OWNER);` (with `\|\| contract.caller == sender` for a contract that acts for its caller), or write `@allow(unchecked-sender)` before a transfer that another check authorises (an owner, an operator) | [Warnings](warnings.md) |
+| The lints of Clarinet on the produced Clarity (an unused constant, a variable never written, a single-field tuple…): lost | Relayed as warnings `clarinet:<lint>`, at the Lucid declaration. Remove what is unused, or write `@allow(clarinet:unused_const)` before `contract` or a function, or `"allow": ["clarinet:unused_const"]` in `lucid.json`; `--deny-warnings` counts them. The `Clarinet.toml` that `lucidc build` writes holds the `[linter]` section | [Lints of Clarinet](warnings.md#lints-of-clarinet) |
+
+At the closing, 0.12.0 refuses a struct that has the name of a trait imported under an alias, as 12e already refused a type alias: `Trait<Reader>` would name the trait and `x: Reader` the struct (`` `Reader` is already the name of the imported trait `Reader` (line 4), which `Trait<Reader>` names; rename the struct ``). Rename one of them, the struct or the alias of the import ([Traits](contracts.md#traits)).
+
+## From v0.10 to v0.11
+
+The v0.10 spellings to change; the linked sections give the rules and the messages. The Clarity of a migrated program does not change, except the name of its ignored bindings (`_x` publishes `x_`).
+
+| v0.10 spelling | v0.11 spelling | Section |
+|---|---|---|
+| Names in camelCase: `lastId`, `getNFTById`, `apeClub2`; `sip010Trait` to designate `sip-010-trait` | snake_case, with the same Clarity name: `last_id`, `get_nft_by_id`, `ape_club2`; `sip_010_trait`. A capital letter is refused with the exact spelling | [A capital letter is an error](naming.md#a-capital-letter-is-an-error) |
+| Standard library in camelCase: `stx.balanceOf`, `block.burnHeight`, `o.isSome()`, `xs.asMaxLen(20)`, `xs.replaceAt(i, x)`, `allAssetsUnsafe`, `` clarity::`bit-and` `` | `stx.balance_of`, `block.burn_height`, `o.is_some()`, `xs.as_max_len(20)`, `xs.replace_at(i, x)`, `all_assets_unsafe`, `clarity::bit_and` | [Naming](naming.md) |
+| A reference that does not keep the declared spelling (`TOTAL` or `Total` for `total`, `last_id` for `lastId`), accepted with the `inexact-reference` warning | The declared spelling: anything else is an error | [A reference repeats the declared spelling](naming.md#a-reference-repeats-the-declared-spelling) |
+| `const maxSupply` | `const MAX_SUPPLY`, published as written | [Three classes of names](naming.md#three-classes-of-names) |
+| `contract myToken`, `contract NFTMarket`, `use sip010 from …` | PascalCase, one capital per word for the `contract` label: `contract MyToken`, `contract NftMarket`, `use Sip010 from …` | [Three classes of names](naming.md#three-classes-of-names) |
+| Published name declared between backticks: ``state `lastId`: uint``, ``nonfungible `Megapont-Ape-Club`: Token<uint>``, parameter `` `principal` `` | `@name("lastId") state last_id: uint`, `@name("Megapont-Ape-Club") nonfungible megapont_ape_club: Token<uint>`, `@name("principal") loan_principal`; references use the Lucid name | [`@name("…")`: publishing another name](naming.md#name-publishing-another-name) |
+| Backticks around a name that has a Lucid spelling (`` `last-id` ``), `.bnsV2` for `.BNS-V2` | `last_id`, `.BNS-V2`; backticks only designate a name that has no Lucid spelling (`` `getRawValue` ``) | [Contracts, traits and external methods](naming.md#contracts-traits-and-external-methods) |
+| Ignored binding `_x`, published `x`; `_memo` on a `public` or `readonly` parameter | Published `x_`; on a published parameter, refused: write `memo` | [The `_` prefix](naming.md#the-_-prefix-a-binding-ignored-on-purpose) |
+| `fungible gold: Token = 1_000_000;` | `fungible gold: Token(max_supply: 1_000_000);`; the old spelling is refused, the cap not being an initial supply | [Supply cap of a token](storage.md#supply-cap-of-a-token) |
+| `m.set(k, v);`, `x = x + e;`, `clarity::merge(p, { f: x })` | Optional: `m[k] = v;`, `x += e;`, `{ ...p, f: x }`, with the same Clarity | [Storage](storage.md) |
+| `m.insert(k, v);` whose result is ignored | Warning `unchecked-insert`: `m[k] = v;`, `require(m.insert(k, v), ERR);` or `let _ = m.insert(k, v);`, depending on the intent | [`unchecked-insert`](storage.md#insert-warning-unchecked-insert) |
+| Assignment in a `readonly` function, refused by Clarinet | Refused by the compiler, on the statement | [Assigning a map entry](storage.md#assigning-a-map-entry) |
+| Control flow | Nothing to change: each new form (guard in any block, `if let … else`, statement `match`) was refused; a few messages change | [Control flow](control-flow.md) |
+| `xs.fold(f, …)` with a function `f(acc, x)` written for a `reduce`, whose reverse order also type-checks | Warning `fold-order`: declare `f(x, acc)`, the element first | [Lists, pitfalls](lists.md#pitfalls) |
+| `@allow(inexact-reference)` | Remove it: the warning no longer exists | [Warnings](warnings.md) |
+| An `@allow(name)` that silences nothing | Reported by `unused-allow`: remove it. `@allow` can also be written before a statement | [Warnings](warnings.md) |
+| `"denyWarnings": true` in `lucid.json` | `"deny_warnings": true`; the old key is refused (`` lucidc: error: <path>/lucid.json: `denyWarnings` is written `deny_warnings` since 0.11 ``) | [Building a project](project.md) |
+| — | Field `"allow": ["name", …]` of `lucid.json`: an `@allow(name)` before each `contract` of the project | [Warnings](warnings.md) |
+
+v0.11 has ten warnings (eight in v0.10; fifteen in v0.12, see [Warnings](warnings.md)): `inexact-reference` became an error; `unchecked-insert`, `fold-order` and `unused-allow` were added; `non-camel-case`, introduced in step 11a to report snake_case while Lucid was written in camelCase, was removed in step 11d along with the tolerance it reported. Its name is refused with the reason, in `@allow(…)` as in `"allow"`: a project written during steps 11a to 11c moves to snake_case by the same conversion (see [Naming](#naming) below).
+
+### Naming
+
+v0.11 is a breaking change: the old spellings are refused, with a message that gives the new one. The produced Clarity does not change, except the name of ignored bindings (`_x` publishes `x_` instead of `x`). Names move from the camelCase of v0.10 to snake_case (11d): each compound name changes its spelling, not its published name. Rules and messages: [Naming](naming.md).
+
+| v0.10 spelling | v0.11 spelling |
+|---|---|
+| `lastId`, `getBalance`, `tokenId` (camelCase) | `last_id`, `get_balance`, `token_id`: the same Clarity name |
+| `getNFTById`, `getURI` | `get_nft_by_id`, `get_uri` |
+| `sip010Trait` for `sip-010-trait`, `apeClub2` | `sip_010_trait`, `ape_club2` (or `ape_club_2` for `ape-club-2`) |
+| `last_id` for a variable `lastId`, `TOTAL` for `total` | The declared spelling: `last_id`, `total` |
+| `` `last-id` `` for `lastId` | `last_id` |
+| ``state `lastId`: uint`` (ABI in camelCase) | `@name("lastId") state last_id: uint` |
+| ``nonfungible `Megapont-Ape-Club`: Token<uint>`` then `` `Megapont-Ape-Club`.ownerOf(id) `` | `@name("Megapont-Ape-Club") nonfungible megapont_ape_club: Token<uint>` then `megapont_ape_club.owner_of(id)` |
+| Parameter `` `principal` `` | `@name("principal") loan_principal` |
+| `const maxSupply` | `const MAX_SUPPLY` |
+| `stx.balanceOf`, `block.burnHeight`, `chain.isMainnet`, `coin.ownerOf`, `coin.totalSupply()` | `stx.balance_of`, `block.burn_height`, `chain.is_mainnet`, `coin.owner_of`, `coin.total_supply()` |
+| `o.isSome()`, `r.isOk()`, `xs.indexOf(x)`, `xs.elementAt(i)`, `xs.replaceAt(i, x)`, `xs.asMaxLen(20)` | `o.is_some()`, `r.is_ok()`, `xs.index_of(x)`, `xs.element_at(i)`, `xs.replace_at(i, x)`, `xs.as_max_len(20)` |
+| `allAssetsUnsafe` | `all_assets_unsafe` |
+| `` clarity::`bit-and` ``, `` clarity::`stx-get-balance` `` | `clarity::bit_and`, `clarity::stx_get_balance` |
+| `.bnsV2` | `.BNS-V2` |
+| Actual method `getRawValue` called as `getRawValue` | `` `getRawValue` `` |
+| `_memo` on a `public` or `readonly` parameter | `memo` |
+| `use sip010 from …` | `use Sip010 from …` |
+| `contract myToken`, `contract NFTMarket` | `contract MyToken`, `contract NftMarket` (PascalCase, one capital per word) |
+| `@allow(inexact-reference)` | Remove it: the warning no longer exists |
+
+Storage (11b) and control flow (11c) have their own tables: `Token = 1_000_000` becomes `Token(max_supply: 1_000_000)`, for example.
+
+**From steps 11a to 11c.** Sources written in the meantime, in strict camelCase, move to snake_case by the same conversion: each camelCase name `lastId` becomes `last_id`, `sip_010Trait` becomes `sip_010_trait`, `getX_coordinate` becomes `get_x_coordinate`, the standard library included. The `non-camel-case` warning no longer exists: `@allow(non-camel-case)` and `"allow": ["non-camel-case"]` are refused like an unknown name, with the reason: `` unknown warning `non-camel-case` in `allow` (removed in 0.11: names are written in snake_case) ``. The produced Clarity does not change: the repository (examples, corpus, tests) was migrated this way, with byte-identical Clarity.
+
+#### `@abi(kebab)` is obsolete
+
+The v0.4 directive limited the conversion to exported functions. It is still accepted before `contract` and no longer has any effect. **Migrating from v0.7**: remove the directive and the backticks that became useless. Private functions, parameters, variables, maps, tokens, fields and bindings change their Clarity name (`lastId` published `lastId`, `last_id` publishes `last-id`). To keep a name already published, use `@name("lastId")` (since v0.11). A binding can no longer bear the name of a declaration of the contract.
+
+### Storage
+
+The breaking change comes down to one spelling: the supply cap of a token. The other forms are added next to the old ones, and both the examples and the corpus have migrated, with the same Clarity. Rules and messages: [Storage](storage.md).
+
+| v0.10 spelling | v0.11 spelling |
+|---|---|
+| `fungible gold: Token = 1_000_000;` | `fungible gold: Token(max_supply: 1_000_000);` (the old one is refused) |
+| `m.set(k, v);` whose result is not read | `m[k] = v;` (`.set` is still accepted) |
+| `x = x + e;` | `x += e;` (the old one remains valid) |
+| `clarity::merge(p, { f: x })` | `{ ...p, f: x }` |
+| `m.insert(k, v);` | Depending on the intent, `m[k] = v;`, `require(m.insert(k, v), ERR);` or `let _ = m.insert(k, v);` (otherwise warning `unchecked-insert`) |
+| An assignment in a `readonly` function, refused by Clarinet | Refused by the compiler, on the statement |
+
+### Control flow
+
+For control flow, everything is additive: a v0.10 spelling, its names moved to snake_case (see [Naming](naming.md)), stays valid and keeps its Clarity. These forms, refused until then, are accepted (rules: [Control flow](control-flow.md)). The v0.10 compiler wrote its messages in French; they are quoted here in translation.
+
+| Refused in v0.10 | Accepted in v0.11 |
+|---|---|
+| `return` in the block of an `if let` or of a statement `if` ("return forbidden in the statement block of if let", "return leaves the function…") | A guard in any statement block: `asserts!` in place |
+| `if let … { } else { }` ("identifier expected") | `else`, `else if`, `else if let` |
+| `if let ok(v) = r`, `if let err(e) = r` ("`some` expected") | Accepted |
+| `let y = if let some(v) = o { v } else { 0 };` ("if let is only accepted as a statement") | Accepted |
+| `some(m) => require(…)` in a `match` ("identifier expected") | A single statement in a branch |
+| `if c { return 1; } else if d { return 2; }` without a final `else` | Successive guards |
+| `if c { s = 1; } else { return ok(1); }` ("inconsistent if branches") | A statement one of whose branches returns |
+| A guard in the body of `as contract` | Accepted |
+| A function body ended by a `match` whose branches all return | Accepted |
+
+Messages that change: "return leaves the function: it is only accepted at the end of the function…" becomes `return ends a block whose value is read (here: …)`, "statement after return" becomes `` unreachable statement: return ends the block, expected `}` ``, "inconsistent if branches" becomes `inconsistent branches: …`, and the refusal of `return` in the body of `as contract` now applies only to its end and cites the guard. Dedicated messages replace "identifier expected": `let { a, b } = t` (`` destructuring `let { … } = …` is not available yet: bind each field, `let a = t.a; let b = t.b;` ``), `let mut`, `let v = return n;` (`` return is written at the start of a statement, `return e;`, and leaves the function… ``), `return;`, an `else` separated from its `if` by `;`, a misplaced `@allow` or `@name` (`@name` before a statement, `@allow` followed by no statement).
+
+## From v0.7 to v0.8: Clarity 7 only
+
+Since v0.8, Lucid generates only Clarity 7, at epoch 4.1; the Clarity 6 target (epoch 4.0) of earlier editions is removed. To migrate from an edition that accepted both targets:
+
+- Remove `--epoch 4.0` from commands and scripts. The `--epoch` option remains, for the next version of Clarity, with `4.1` as the only accepted value. `--epoch 4.0` is refused:
+
+  ```text
+  epoch 4.0 (Clarity 6) is retired: since v0.8, Lucid generates only Clarity 7 (epoch 4.1); remove `--epoch 4.0` or the `epoch` field of the manifest, or give 4.1
+  ```
+
+- In `lucid.json`, remove `"epoch": "4.0"` or write `"4.1"`. The field remains optional; `"4.0"` is refused with the same message.
+- A `build/4.0/` folder produced by an earlier edition is no longer updated; it can be deleted. The active output is in `build/4.1/`.
+- The produced Clarity does not change: the six contracts of `examples/clarity/` are those the 4.1 target already produced, and the suites that compared both targets got the same text there.
+
+A dependency deployed in an earlier version of Clarity keeps it: see [Building a project](project.md) for the `.json` file next to its `.clar`.

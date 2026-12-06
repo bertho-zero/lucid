@@ -1,0 +1,8 @@
+// A Bitcoin block is read at a uint height.
+// expected 6:32: error: argument `burn_height` of `block.burn_info(burn_height)`: expected uint, found bool
+
+contract Invalid {
+    readonly fn f(): Buff<32>? {
+        return block.burn_info(true).header_hash;
+    }
+}

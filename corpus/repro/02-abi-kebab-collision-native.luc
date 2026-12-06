@@ -1,0 +1,4 @@
+@abi(kebab)
+contract Repro {
+    readonly fn is_ok(a: uint): bool { return a > 0u; }
+}

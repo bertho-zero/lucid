@@ -1,0 +1,5 @@
+contract Repro {
+    readonly fn f(a: { x: uint }, b: { y: uint }): { x: uint, y: uint } {
+        return clarity::merge(a, b);
+    }
+}

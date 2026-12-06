@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:16: error: return type: `f` is declared to return uint, but this value is of type uint?; the value is optional: handle it with `?? default`, `?? return e`, `!` or `match`
+
+contract Invalid {
+    map m: Map<uint, uint>;
+    readonly fn f(k: uint): uint {
+        return m[k];
+    }
+}

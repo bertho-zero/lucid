@@ -1,0 +1,12 @@
+// A match where one branch is a block of statements and the other a value block.
+// expected 6:9: error: inconsistent branches
+contract Probe {
+    state log: uint = 0;
+    public fn f(o: uint?): Result<uint, uint> {
+        match o {
+            some(v) => { log = v; },
+            none => { log = 0; 5 },
+        }
+        return ok(log);
+    }
+}

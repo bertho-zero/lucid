@@ -1,0 +1,8 @@
+// A statement after return.
+// expected 6:9: error: unreachable statement: return ends the block, expected `}`
+contract Probe {
+    readonly fn f(c: bool): uint {
+        return 1;
+        let x = 2;
+    }
+}

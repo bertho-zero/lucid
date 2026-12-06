@@ -1,0 +1,9 @@
+// A family without property, given as an argument.
+// expected 7:18: error: `block.tenure_info(height)` is not a value: Clarity reads one property at a time, and charges each read. Write `block.tenure_info(height).time`; properties: block_reward, burnchain_header_hash, miner_address, miner_spend_total, miner_spend_winner, time, vrf_seed
+
+contract Invalid {
+    private fn g(x: uint): uint { return x; }
+    readonly fn f(h: uint): uint {
+        return g(block.tenure_info(h));
+    }
+}

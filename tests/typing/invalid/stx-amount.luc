@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:29: error: argument of `stx.transfer`: expected uint, found int; a negative literal cannot be a uint
+
+contract Invalid {
+    public fn f(to: principal): Result<bool, uint> {
+        return stx.transfer(-1, tx.sender, to);
+    }
+}

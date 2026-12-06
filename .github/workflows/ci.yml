@@ -1,0 +1,86 @@
+# Replays the verification of CONTRIBUTING.md on a fresh runner.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CLARINET_VERSION: 4.2.0
+  # SHA-256 of clarinet-linux-x64-glibc.tar.gz, as listed in the checksums.txt of the release.
+  CLARINET_SHA256: 464225ed27a3d60dc7d6d6cb0147d4e69e8ff84bac54ec4ae9261dd28a7fd4dd
+
+jobs:
+  verify:
+    name: Verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (rust-toolchain.toml)
+        run: |
+          rustup toolchain install
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+
+      - name: Install Clarinet
+        run: |
+          archive="$RUNNER_TEMP/clarinet-linux-x64-glibc.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/stx-labs/clarinet/releases/download/v$CLARINET_VERSION/clarinet-linux-x64-glibc.tar.gz"
+          echo "$CLARINET_SHA256  $archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/clarinet"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/clarinet" clarinet
+          echo "$RUNNER_TEMP/clarinet" >> "$GITHUB_PATH"
+
+      - name: Versions
+        run: |
+          clarinet --version
+          node --version
+          python3 --version
+
+      - run: cargo build --release --locked
+      - run: cargo fmt --check
+      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: npm ci --prefix tests
+      - run: npm test --prefix tests
+      - run: python3 verify.py
+
+      - name: Tree unchanged
+        run: |
+          status=$(git status --porcelain --untracked-files=all)
+          if [ -n "$status" ]; then
+            echo "$status"
+            git diff --stat
+            echo "::error::the tests changed the tree: examples/clarity/ and the corpus must stay byte-identical"
+            exit 1
+          fi

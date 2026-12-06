@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:25: error: exit value: `f` is declared to return Result<uint, uint>, but this value is of type Result<_, bool>; the error must be of type uint, this one is of type bool
+
+contract Invalid {
+    const E = err(true);
+    public fn f(n: uint): Result<uint, uint> {
+        require(n > 0u, E);
+        return ok(n);
+    }
+}

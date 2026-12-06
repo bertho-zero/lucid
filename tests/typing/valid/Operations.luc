@@ -1,0 +1,72 @@
+// Operators, storage, tokens, tuples and context.
+contract Operations {
+    struct Entry { owner: principal, amount: uint, note: Ascii<8>? }
+
+    const LIMIT = 10u;
+    const OFFSET = -3;
+    const START = block.height;
+    const OWNER = tx.sender;
+
+    fungible coin: Token(max_supply: 1_000u);
+    nonfungible badge: Token<{ series: uint, rank: Buff<2> }>;
+    map entries: Map<uint, Entry>;
+    map flags: Map<{ who: principal, id: uint }, bool>;
+    state counter: uint = 0u;
+    state balance: int = 0;
+
+    readonly fn arithmetic(a: uint, b: uint): uint { return (a + b * 2u - 1u) / 3u % 7u; }
+    readonly fn signed(a: int): int { return -a + OFFSET - -2; }
+    readonly fn logic(a: uint, b: bool): bool { return (a > LIMIT || a <= 1u) && !b && a != 4u; }
+    readonly fn context(): { height: uint, time: uint, burn: uint, tenure: uint, chain: uint, main: bool, supply: uint } {
+        return { height: block.height, time: block.time, burn: block.burn_height, tenure: block.tenure_height,
+                 chain: chain.id, main: chain.is_mainnet, supply: stx.liquid_supply };
+    }
+    readonly fn sponsor(): principal { return tx.sponsor ?? contract.caller; }
+    readonly fn itself(): principal { return contract.self; }
+    readonly fn account(who: principal): uint { return stx.account(who).unlocked + stx.balance_of(who); }
+    readonly fn entry_of(id: uint): Entry? { return entries[id]; }
+    readonly fn amount_of(id: uint): uint { return entries[id].amount ?? 0u; }
+    readonly fn note_of(id: uint): Ascii<8> { return (entries[id]!).note ?? "none"; }
+    readonly fn owner_of(id: uint): principal { return (entries[id] ?? { owner: OWNER, amount: 0u, note: none }).owner; }
+    readonly fn flagged(who: principal, id: uint): bool { return flags[{ who: who, id: id }] ?? false; }
+    readonly fn holder(series: uint): principal? { return badge.owner_of({ series: series, rank: 0x01 }); }
+    readonly fn supply_of(who: principal): uint { return coin.total_supply() + coin.balance_of(who) + START; }
+    readonly fn merged(e: Entry): { owner: principal, amount: bool, note: Ascii<8>?, extra: uint } {
+        return clarity::merge(e, { amount: true, extra: 1u });
+    }
+    readonly fn converted(n: uint): int { return clarity::to_int(n) + balance; }
+    readonly fn shifted(n: uint): uint { return clarity::bit_shift_left(n, 2u) + clarity::pow(n, 2u) + clarity::sqrti(n); }
+
+    public fn record(id: uint, amount: uint): Result<bool, uint> {
+        require(entries[id].is_none(), err(1u));
+        entries.set(id, { owner: tx.sender, amount: amount, note: some("new") });
+        entries.insert(id + 1u, { owner: tx.sender, amount: amount, note: none });
+        flags.set({ who: tx.sender, id: id }, true);
+        flags.delete({ who: tx.sender, id: id + 1u });
+        counter = counter + 1u;
+        balance = balance - 1;
+        print({ event: "record", id: id });
+        return ok(entries.delete(id + 1u));
+    }
+    public fn reward(to: principal, series: uint): Result<bool, uint> {
+        coin.mint(LIMIT, to)?;
+        coin.transfer(1u, to, OWNER)?;
+        badge.mint({ series: series, rank: 0x01 }, to)?;
+        badge.transfer({ series: series, rank: 0x01 }, to, OWNER)?;
+        if let some(previous) = badge.owner_of({ series: series, rank: 0x02 }) {
+            print(previous);
+        }
+        coin.burn(1u, OWNER)?;
+        return badge.burn({ series: series, rank: 0x01 }, OWNER);
+    }
+    public fn pay(amount: uint, to: principal): Result<uint, uint> {
+        stx.transfer(amount, tx.sender, to)?;
+        stx.transfer_memo(amount, tx.sender, to, 0x6d656d6f)?;
+        let sent = as contract with stx(amount) {
+            stx.transfer(amount, contract.self, to)?;
+            amount * 2u
+        }?;
+        let kept = restrict assets of tx.sender with ft(coin, amount), stx(1u) { counter };
+        return match kept { ok(value) => ok(value + sent), err(index) => err(index + 100u) };
+    }
+}

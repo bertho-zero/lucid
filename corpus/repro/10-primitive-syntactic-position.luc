@@ -1,0 +1,5 @@
+contract Repro {
+    public fn f(a: uint, to: principal): Result<bool, uint> {
+        return clarity::`stx-transfer?`(a, tx.sender, to);
+    }
+}

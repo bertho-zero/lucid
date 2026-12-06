@@ -1,0 +1,8 @@
+// A family takes one height.
+// expected 6:22: error: `block.info(height)` expects 1 argument (height), found 2
+
+contract Invalid {
+    readonly fn f(h: uint): uint? {
+        return block.info(h, 1).time;
+    }
+}

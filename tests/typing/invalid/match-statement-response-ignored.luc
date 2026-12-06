@@ -1,0 +1,12 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:24: error: ignored response: this statement returns a Result<bool, uint> that nothing handles. Clarity refuses a response left in the middle of a block: handle it with `?`, `?? return e`, `!`, `match` or `let _ = …;`
+
+contract Invalid {
+    public fn f(o: uint?, to: principal): Result<bool, uint> {
+        match o {
+            some(v) => stx.transfer(v, tx.sender, to),
+            none => { print(0); },
+        }
+        return ok(true);
+    }
+}

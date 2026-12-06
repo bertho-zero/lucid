@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:16: error: `.map(f, …sequences)` on a list that is always empty: the type of its elements is undetermined
+
+contract Invalid {
+    private fn inc(n: uint): uint { return n + 1; }
+    readonly fn f(): uint {
+        return [].map(inc).len();
+    }
+}

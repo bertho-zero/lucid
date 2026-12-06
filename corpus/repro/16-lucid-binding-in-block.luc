@@ -1,0 +1,6 @@
+contract Repro {
+    public fn f(token: principal, amount: uint): Result<bool, uint> {
+        let asset_contract = token;
+        return clarity<Result<bool, uint>> { (ok (is-eq asset_contract tx-sender)) };
+    }
+}

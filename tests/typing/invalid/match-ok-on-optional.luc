@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:22: error: `match` ok / err expects a Result, found uint?; an optional value is handled by the branches `some(v)` and `none`
+
+contract Invalid {
+    readonly fn f(x: uint?): uint {
+        return match x { ok(a) => a, err(e) => e };
+    }
+}

@@ -1,0 +1,6 @@
+contract Repro {
+    nonfungible art: Token<uint>;
+    public fn release(to: principal): Result<bool, uint> {
+        return as contract with nft(art, [1, 2]) { art.transfer(1, contract.self, to)? };
+    }
+}

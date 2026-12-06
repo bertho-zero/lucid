@@ -1,0 +1,8 @@
+// A return ends the branch of an if used as the condition of require.
+// expected 5:24: error: return ends a block whose value is read (here: the condition of require): Clarity has no value `never`: exit before with a guard `if c { return e; }` or write `x ?? return e`
+contract Probe {
+    public fn f(c: bool): Result<uint, uint> {
+        require(if c { return ok(1); } else { true }, err(2));
+        return ok(3);
+    }
+}

@@ -1,0 +1,5 @@
+// A library for UnusedImport.luc: structs and constants.
+struct Quote { seller: principal, price: uint }
+struct Pair { a: uint, b: uint }
+const PRICE = 10u;
+const ERR_LATE = err(7u);

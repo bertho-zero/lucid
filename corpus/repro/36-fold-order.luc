@@ -1,0 +1,8 @@
+contract Repro {
+    // The accumulator is written first, as for a reduce: Clarity passes the element
+    // first. Both parameters have the same type, nothing reports the reversal.
+    private fn sub(acc: uint, n: uint): uint { return acc - n; }
+    readonly fn f(xs: List<uint, 3>): uint {
+        return xs.fold(sub, 100);
+    }
+}

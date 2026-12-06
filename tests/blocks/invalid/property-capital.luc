@@ -1,0 +1,8 @@
+// A property is written in snake_case.
+// expected 6:30: error: `block.info(height).headerHash`: write `block.info(height).header_hash` (the standard library is written one way only, in snake_case)
+
+contract Invalid {
+    readonly fn f(h: uint): Buff<32>? {
+        return block.info(h).headerHash;
+    }
+}

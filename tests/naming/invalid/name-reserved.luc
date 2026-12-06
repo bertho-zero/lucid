@@ -1,0 +1,6 @@
+// Rule 7: @name cannot publish a native name.
+// expected 5:11: error: @name("len"): `len` is a name reserved by Clarity (native function), which no definition can take: the deployment would fail, and @name cannot help. Choose another published name
+
+contract Invalid {
+    @name("len") state size: uint = 0;
+}

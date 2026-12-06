@@ -1,0 +1,8 @@
+// A property is a value, not a method.
+// expected 6:30: error: `block.info(height).time` is a value: write it without parentheses
+
+contract Invalid {
+    readonly fn f(h: uint): uint? {
+        return block.info(h).time();
+    }
+}

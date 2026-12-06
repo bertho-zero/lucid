@@ -1,0 +1,34 @@
+name: Language or feature proposal
+description: A new form, a change to the language, or a feature of lucidc.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Lucid adds no runtime and no function the source does not show, keeps the published Clarity readable, and refuses what it cannot establish rather than guessing. The [roadmap](https://github.com/bertho-zero/lucid/blob/main/PLAN.md) lists what is planned and the proposals [rejected after review](https://github.com/bertho-zero/lucid/blob/main/PLAN.md#rejected-after-review), with the reason.
+  - type: checkboxes
+    id: roadmap
+    attributes:
+      label: Roadmap
+      options:
+        - label: I checked that the roadmap does not already plan or reject this proposal.
+          required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is hard, verbose or impossible to write today, with the Lucid or Clarity you write instead.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The Lucid you would write, and the Clarity it would produce.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other forms considered, and how other languages for Clarity handle it.

@@ -1,0 +1,9 @@
+// `to_consensus_buff` is called.
+// expected 6:22: error: `to_consensus_buff` is a function of the standard library: call it, `to_consensus_buff(value)`
+
+contract Invalid {
+    readonly fn f(): bool {
+        let encode = to_consensus_buff;
+        return true;
+    }
+}

@@ -1,0 +1,6 @@
+// Rule 5: no trailing `_`.
+// expected 5:11: error: `total_`: trailing `_`. A leading `_` marks a binding ignored on purpose (`_total`); otherwise, write `total`
+
+contract Invalid {
+    state total_: uint = 0;
+}

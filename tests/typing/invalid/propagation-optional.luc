@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:17: error: `?` on an optional value makes the function return none, but `f` is declared to return Result<uint, uint>. Choose the exit value with `?? return err(…)`, give a default with `?? default`, or force with `!`
+
+contract Invalid {
+    map m: Map<uint, uint>;
+    public fn f(k: uint): Result<uint, uint> {
+        let v = m[k]?;
+        return ok(v);
+    }
+}

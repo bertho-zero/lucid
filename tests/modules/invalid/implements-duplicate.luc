@@ -1,0 +1,8 @@
+// The same trait twice in `implements`.
+// --dep traits=../lib/traits.clar
+// expected 6:35: error: `.traits::reader` is already in `implements`
+import { reader as Reader } from .traits;
+
+contract Probe implements Reader, .traits::reader {
+    public fn read(q: uint): Result<uint, uint> { return ok(q); }
+}

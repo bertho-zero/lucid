@@ -1,0 +1,247 @@
+// Documentation snippets (v0.12, step 12e): the Lucid shown in README.md, SPEC.md and docs/*.md
+// is compiled, and the Clarity or the diagnostic shown next to it is the actual output.
+//
+// The info string of a fenced block says what it is:
+//   ```lucid                 a program, compiled by lucidc and validated by Clarinet; a snippet
+//                            without `contract` (functions, declarations) is compiled inside
+//                            `contract Snippet { … }`. Without a diagnostic after it, it compiles
+//                            without any warning.
+//   ```lucid error           a program that the compiler refuses.
+//   ```lucid fragment        a part of a program (statements, `…`), not compiled.
+//   <!-- lucid context: D -->  on the line before a snippet without `contract`: declarations
+//                            that it names and that the page shows elsewhere, written in
+//                            `contract Snippet { D` on the line before the snippet.
+//   ```lucid file=PATH       a file of the page, written at PATH for every snippet of the page: a
+//                            file without `contract` is imported, not compiled alone; a contract
+//                            is compiled, and the snippets that name it (`.service`) are compiled
+//                            with it (`--dep service=Service.luc`), and with what it names.
+//   <!-- lucid program F.luc   a program that the page does not show, whose diagnostic follows:
+//   …                        an HTML comment before a ```text block of diagnostics; GitHub does
+//   -->                      not display it. Compiled as F.luc, compared like a ```lucid block;
+//                            `without=NAME` after F.luc: compiled without that contract of the page;
+//                            several in a row give the diagnostics of the block in order.
+//   <!-- lucid file PATH     a file that the page describes without showing it whole, written
+//   …                        at PATH, in place of the one the page shows, for the snippets
+//   -->                      after it.
+// The next fenced block, if at most two lines of text separate them, is compared:
+//   ```clarity               each top-level form shown appears, byte for byte, in the Clarity
+//                            produced;
+//   ```text                  when its first line is a diagnostic (`File.luc:LINE:COLUMN: …` or
+//                            `lucidc: error: …`), the error output is exactly that text; the
+//                            program is compiled as File.luc.
+// Any other block (Clarity, diagnostics or text with no program before it or after a fragment,
+// shell commands, JSON) is not checked, and counted with its reason. The contracts a snippet calls or whose
+// traits it imports are given by docs/deps/*.clar (`--dep`), chosen by the names the snippet
+// writes.
+//
+// Usage: node tests/docs.mjs [--list]   (--list prints each block and what was done with it)
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname, join, relative, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '..');
+const bin = v => (v.includes('/') ? resolve(v) : v);
+const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
+const clarinet = bin(process.env.CLARINET || 'clarinet');
+const list = process.argv.includes('--list');
+const temporary = mkdtempSync(join(tmpdir(), 'lucid-docs-'));
+const pages = ['README.md', 'SPEC.md', ...readdirSync(join(root, 'docs')).filter(n => n.endsWith('.md')).sort().map(n => 'docs/' + n)];
+
+// The dependencies a snippet may name: a local contract `.name`, or a published one
+// `'ADDRESS.name` (its .json beside it).
+const depsFolder = join(here, 'docs', 'deps');
+const standards = join(root, 'examples', 'standards');
+const known = [
+  ...readdirSync(depsFolder).filter(n => n.endsWith('.clar')).map(n => ({name: n.slice(0, -5), path: join(depsFolder, n)})),
+  // The two SIP traits, by their published identifiers.
+  {name: 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard', path: join(standards, 'sip-010-trait-ft-standard.clar')},
+  {name: 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait', path: join(standards, 'nft-trait.clar')},
+];
+// A contract of the page brings the dependencies that its own text names.
+function dependencies(text, page, seen = new Set()) {
+  const out = [];
+  for (const dep of [...known, ...page]) {
+    const local = dep.name.includes('.') ? null : dep.name;
+    const written = local
+      ? new RegExp(`(^|[^\\w'])\\.(${local}|${local.replace(/-/g, '_')})\\b`, 'm')
+      : new RegExp(`'${dep.name.replace(/\./g, '\\.')}\\b`);
+    if (!written.test(text) || seen.has(dep.name)) continue;
+    seen.add(dep.name);
+    out.push('--dep', `${dep.name}=${dep.path}`);
+    if (dep.text) out.push(...dependencies(dep.text, page, seen));
+  }
+  return out;
+}
+
+// The fenced blocks of a page: info string, words after it, text, line.
+function blocks(text) {
+  const out = [];
+  const lines = text.split('\n');
+  let previous = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const hidden = lines[i].match(/^<!-- lucid (program|file) (\S+\.luc)(?: without=(\S+))?$/);
+    if (hidden) {
+      let j = i + 1;
+      while (lines[j] !== '-->') j++;
+      const text = lines.slice(i + 1, j).join('\n') + '\n';
+      out.push(hidden[1] === 'program'
+        ? {info: 'lucid', kind: '', attributes: {}, context: '', hidden: hidden[2], without: hidden[3], gap: 0, text, line: i + 1}
+        : {info: 'lucid', kind: 'file', attributes: {}, context: '', replaces: hidden[2], gap: 0, text, line: i + 1});
+      previous = j + 1;
+      i = j;
+      continue;
+    }
+    const open = lines[i].match(/^```(\S*)\s*(.*)$/);
+    if (!open) continue;
+    let j = i + 1;
+    while (!lines[j].startsWith('```')) j++;
+    const words = open[2].split(/\s+/).filter(Boolean);
+    const attributes = Object.fromEntries(words.filter(w => w.includes('=')).map(w => w.split('=')));
+    const context = (lines[i - 1] ?? '').match(/^<!-- lucid context: (.*) -->$/)?.[1] ?? '';
+    // The lines of text between the previous block and this one.
+    const gap = lines.slice(previous, i).filter(l => l.trim() !== '' && !l.startsWith('<!--')).length;
+    out.push({info: open[1], kind: words.find(w => !w.includes('=')) ?? '', attributes, context, gap, text: lines.slice(i + 1, j).join('\n') + '\n', line: i + 1});
+    previous = j + 1;
+    i = j;
+  }
+  return out;
+}
+// The block that shows the output of `b`: the next one, at most two lines of text between them.
+const output = (b, next) => next && next.gap <= 2 && (next.info === 'clarity' || (next.info === 'text' && diagnostic(next.text))) ? next : null;
+const diagnostic = text => /^(\S+\.luc:\d+:\d+: |lucidc: error: )/.test(text);
+// The top-level forms of a Clarity text, as written.
+function forms(text) {
+  const out = [];
+  let depth = 0, start = -1, string = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (string) { if (c === '\\') i++; else if (c === '"') string = false; continue; }
+    if (c === '"') string = true;
+    else if (c === ';' && text[i + 1] === ';') { while (i < text.length && text[i] !== '\n') i++; }
+    else if (c === '(') { if (depth++ === 0) start = i; }
+    else if (c === ')' && --depth === 0) out.push(text.slice(start, i + 1));
+  }
+  return out;
+}
+
+const counts = {programs: 0, refused: 0, hidden: 0, files: 0, forms: 0, diagnostics: 0, fragments: 0, skipped: {}};
+const skip = (why, page, b) => {
+  counts.skipped[why] = (counts.skipped[why] ?? 0) + 1;
+  if (list) console.log(`${page}:${b.line} skipped: ${why}`);
+};
+const failures = [];
+try {
+  for (const page of pages) {
+    const workspace = join(temporary, page.replace(/\W/g, '_'));
+    mkdirSync(workspace, {recursive: true});
+    const all = blocks(readFileSync(join(root, page), 'utf8'));
+    const used = new Set();
+    // The diagnostics of the hidden programs before the next one, which shows them all.
+    let pending = '';
+    // The contracts of the page given with `file=`, by deployment name.
+    const contracts = [];
+    // The files of the page are written first: any snippet of the page may import them, and
+    // name its contracts.
+    for (const b of all.filter(b => b.info === 'lucid' && b.attributes.file)) {
+      const path = join(workspace, b.attributes.file);
+      mkdirSync(dirname(path), {recursive: true});
+      writeFileSync(path, b.text);
+      const label = b.text.match(/^(?:@\S+\s+)*contract\s+(\w+)/m)?.[1];
+      if (label) contracts.push({name: label.replace(/(?<!^)([A-Z])/g, '-$1').toLowerCase(), path: b.attributes.file, text: b.text});
+    }
+    for (const [index, b] of all.entries()) {
+      if (used.has(index)) continue;
+      const where = `${page}:${b.line}`;
+      if (b.info !== 'lucid') {
+        if (b.info === 'clarity') skip('Clarity with no Lucid program before it', page, b);
+        else if (b.info === 'text' && b.text.trim().split('\n').every(l => l.startsWith('lucidc: error: '))) skip('error of the command line or the manifest', page, b);
+        else if (b.info === 'text' && diagnostic(b.text)) skip('diagnostic with no Lucid program before it', page, b);
+        else if (b.info === 'text') skip('text: grammar, transcript or plain text', page, b);
+        else skip(`${b.info || 'unlabelled'} block: commands or data`, page, b);
+        continue;
+      }
+      if (b.kind === 'file') {
+        writeFileSync(join(workspace, b.replaces), b.text);
+        counts.files++;
+        if (list) console.log(`${where} file ${b.replaces}, not shown whole`);
+        continue;
+      }
+      if (b.kind === 'fragment') {
+        counts.fragments++;
+        if (list) console.log(`${where} fragment`);
+        const next = output(b, all[index + 1]);
+        if (next) {
+          used.add(index + 1);
+          skip(`${next.info === 'clarity' ? 'Clarity' : 'diagnostic'} of a fragment`, page, next);
+        }
+        continue;
+      }
+      assert.ok(['', 'error'].includes(b.kind), `${where}: unknown kind \`${b.kind}\` (lucid, lucid error, lucid fragment, lucid file=PATH)`);
+      const chained = b.hidden && all[index + 1]?.hidden;
+      const shown = chained ? null : output(b, all[index + 1]);
+      if (shown) used.add(index + 1);
+      const file = b.attributes.file;
+      const library = file && !/^(@\S+\s+)*contract\s/m.test(b.text);
+      if (file) {
+        if (library) {
+          counts.files++;
+          if (list) console.log(`${where} file ${file}`);
+          assert.ok(!shown, `${where}: a file without \`contract\` is not compiled alone`);
+          continue;
+        }
+      }
+      const named = shown && shown.info === 'text' ? shown.text.match(/^(\S+\.luc):\d+:\d+: /)?.[1] : null;
+      const name = file ?? b.hidden ?? named ?? 'Snippet.luc';
+      const whole = Boolean(b.hidden) || /^(@\S+\s+)*contract\s/m.test(b.text) || /^import\s/m.test(b.text);
+      if (!whole) assert.ok(!named, `${where}: a diagnostic is compared for a whole program only`);
+      assert.ok(!b.context || !whole, `${where}: a context is given to a snippet without \`contract\``);
+      if (!file) writeFileSync(join(workspace, name), whole ? b.text : `contract Snippet { ${b.context}\n${b.text}}\n`);
+      const others = contracts.filter(c => c.path !== name && c.name !== b.without);
+      const run = spawnSync(compiler, [name, '--clarinet', clarinet, ...dependencies(b.text, others)], {cwd: workspace, encoding: 'utf8'});
+      const problem = message => failures.push(`${where}: ${message}`);
+      if (b.hidden) counts.hidden++;
+      if (b.kind === 'error') {
+        counts.refused++;
+        if (run.status !== 1) problem(`expected a refusal, the program compiles\n${run.stderr}`);
+      } else if (b.hidden) {
+        // Errors or warnings: the comparison of the diagnostics decides.
+      } else {
+        counts.programs++;
+        if (run.status !== 0) { problem(`does not compile:\n${run.stderr}`); continue; }
+      }
+      if (list) console.log(`${where} ${b.kind || 'program'} ${name}${shown ? ' + ' + shown.info : ''}`);
+      if (shown && shown.info === 'clarity') {
+        for (const form of forms(shown.text)) {
+          counts.forms++;
+          if (!run.stdout.includes(form)) problem(`this form of the Clarity block (line ${shown.line}) is not in the Clarity produced:\n${form}\n--- produced:\n${run.stdout}`);
+        }
+      } else if (shown) {
+        counts.diagnostics++;
+        const produced = pending + run.stderr;
+        pending = '';
+        if (produced.trimEnd() !== shown.text.trimEnd()) problem(`the diagnostics (line ${shown.line}) differ:\n--- shown:\n${shown.text}--- produced:\n${produced}`);
+      } else if (chained) {
+        pending += run.stderr.endsWith('\n') ? run.stderr : run.stderr + '\n';
+      } else if (b.hidden) {
+        problem('a hidden program is followed by the diagnostics it gives');
+      } else if (b.kind !== 'error' && run.stderr !== '') {
+        problem(`warnings that the page does not show:\n${run.stderr}`);
+      }
+    }
+  }
+  if (failures.length) {
+    console.error(failures.join('\n\n'));
+    process.exit(1);
+  }
+  const skipped = Object.entries(counts.skipped).map(([why, n]) => `${n} ${why}`).join(', ');
+  console.log(`docs: ${pages.length} pages · ${counts.programs} programs compiled, ${counts.refused} refused as shown, ` +
+    `${counts.hidden} not shown (their diagnostics are), ${counts.files} files imported · ` +
+    `${counts.forms} Clarity forms and ${counts.diagnostics} diagnostics compared exactly · ` +
+    `${counts.fragments} fragments · not checked: ${skipped}`);
+} finally {
+  rmSync(temporary, {recursive: true, force: true});
+}

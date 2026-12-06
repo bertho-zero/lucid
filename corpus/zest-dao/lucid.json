@@ -1,0 +1,9 @@
+{ "epoch": "4.1",
+  "contracts": [
+    { "name": "dao-executor", "source": "../zest-dao-executor/DaoExecutor.luc" },
+    { "name": "dao-multisig", "source": "../zest-dao-multisig/DaoMultisig.luc" },
+    { "name": "dao-treasury", "source": "../zest-dao-treasury/DaoTreasury.luc" } ],
+  "dependencies": [
+    { "name": "dao-traits", "source": "../deps/dao-traits.clar" },
+    { "name": "ft-trait", "source": "../deps/ft-trait.clar" },
+    { "name": "wstx", "source": "../deps/wstx.clar" } ] }

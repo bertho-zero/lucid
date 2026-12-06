@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: `!` on a value that is always none: the type of its content is undetermined
+
+contract Invalid {
+    readonly fn f(): uint {
+        return none!;
+    }
+}

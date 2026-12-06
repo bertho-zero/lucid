@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:18: error: argument `name` of `g`: expected Ascii<4>, found Ascii<5>; the maximum length of the value (5) exceeds the declared bound (4)
+
+contract Invalid {
+    private fn g(name: Ascii<4>): uint { return name.len(); }
+    readonly fn f(): uint {
+        return g("lucid");
+    }
+}

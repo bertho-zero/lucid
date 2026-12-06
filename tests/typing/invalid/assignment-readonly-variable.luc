@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:9: error: `calls += …` writes a state variable, but `count` is declared readonly: a readonly function writes nothing. Declare it `public` or `private`
+
+contract Invalid {
+    state calls: uint = 0;
+    readonly fn count(): uint {
+        calls += 1;
+        return calls;
+    }
+}

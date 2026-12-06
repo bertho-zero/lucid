@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:32: error: argument of `clarity::to-int`: expected uint, found int; a negative literal cannot be a uint
+
+contract Invalid {
+    readonly fn f(): int {
+        return clarity::to_int(-1);
+    }
+}

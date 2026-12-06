@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:23: error: `.map(f, …sequences)` calls `add` with an element of the sequence: it must have 1 parameter, but it declares 2 (n: uint, acc: uint)
+
+contract Invalid {
+    private fn add(n: uint, acc: uint): uint { return n + acc; }
+    readonly fn f(xs: List<uint, 3>): uint {
+        return xs.map(add).len();
+    }
+}

@@ -1,0 +1,9 @@
+// The bound of an encoding: the largest encoding of a value of the type.
+// expected 7:16: error: return type: `f` is declared to return Buff<200>?, but this value is of type Buff<209>?
+
+contract Invalid {
+    struct Order { user: principal, amount: uint, expiry: uint }
+    readonly fn f(order: Order): Buff<200>? {
+        return to_consensus_buff(order);
+    }
+}

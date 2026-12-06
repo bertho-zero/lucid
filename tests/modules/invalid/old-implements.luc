@@ -1,0 +1,8 @@
+// `implements` among the declarations: it is written in the header.
+// --dep traits=../lib/traits.clar
+// expected 5:5: error: `implements` is written in the header of the contract since v0.12: `contract Probe implements .traits::reader {`
+contract Probe {
+    implements .traits::reader;
+
+    public fn read(q: uint): Result<uint, uint> { return ok(q); }
+}

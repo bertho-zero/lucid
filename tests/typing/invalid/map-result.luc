@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:16: error: return type: `f` is declared to return List<uint, 3>, but this value is of type List<bool, 3>
+
+contract Invalid {
+    private fn is_big(n: uint): bool { return n > 10; }
+    readonly fn f(xs: List<uint, 3>): List<uint, 3> {
+        return xs.map(is_big);
+    }
+}

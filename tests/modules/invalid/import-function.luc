@@ -1,0 +1,5 @@
+// A function is never imported from a file.
+// expected 3:10: error: `sell` is a function of "../lib/Seller.luc": a file shares its structs and its constants; a function, a variable, a map or a token belongs to a deployed contract: import the contract, `import name from .contract;`, and call it
+import { sell } from "../lib/Seller.luc";
+
+contract Probe {}

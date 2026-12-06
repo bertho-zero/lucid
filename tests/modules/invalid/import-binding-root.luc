@@ -1,0 +1,6 @@
+// A contract imported under the name of a context root.
+// --dep traits=../lib/traits.clar
+// expected 4:8: error: `block` is a reserved root of Lucid (block.height, block.time, block.burn_height, block.tenure_height, block.info(height).property, block.tenure_info(height).property, block.burn_info(burn_height).property); rename the imported contract
+import block from .traits;
+
+contract Probe {}

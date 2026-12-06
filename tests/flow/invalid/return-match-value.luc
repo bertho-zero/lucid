@@ -1,0 +1,8 @@
+// A `return e` branch without braces, in a match whose value `let` reads.
+// expected 5:38: error: return ends a block whose value is read (here: the value of `y`): Clarity has no value `never`: exit before with a guard `if c { return e; }` or write `x ?? return e`
+contract Probe {
+    readonly fn f(o: uint?): uint {
+        let y = match o { some(v) => return v, none => 0 };
+        return y;
+    }
+}

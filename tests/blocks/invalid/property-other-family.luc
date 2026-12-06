@@ -1,0 +1,8 @@
+// A property of another family: the message says where it is read.
+// expected 6:30: error: `miner_address` is not a property of `block.info(height)`; properties: header_hash, id_header_hash, time; it is read on `block.tenure_info(height).miner_address`
+
+contract Invalid {
+    readonly fn f(h: uint): principal? {
+        return block.info(h).miner_address;
+    }
+}

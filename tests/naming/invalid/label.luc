@@ -1,0 +1,7 @@
+// Rule 5: the contract label is written in PascalCase, like a type; it gives the deployment
+// name of a contract compiled alone.
+// expected 5:10: error: contract `clarity_coin` is written in PascalCase, without `_`: `ClarityCoin` (deployed as `clarity-coin` without --contract-name)
+
+contract clarity_coin {
+    readonly fn f(): uint { return 1; }
+}

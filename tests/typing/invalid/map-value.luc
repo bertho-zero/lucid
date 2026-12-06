@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:29: error: argument `value` of `m.set`: expected uint, found bool
+
+contract Invalid {
+    map m: Map<uint, uint>;
+    public fn f(): Result<bool, uint> {
+        return ok(m.set(1u, true));
+    }
+}

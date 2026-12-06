@@ -1,0 +1,7 @@
+@abi(kebab)
+contract Repro {
+    readonly fn is_good(a: uint): bool { return a > 0u; }
+    readonly fn f(a: List<uint, 4>): List<bool, 4> {
+        return clarity<List<bool, 4>> { (map is_good a) };
+    }
+}

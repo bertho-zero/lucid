@@ -1,0 +1,51 @@
+// Lints of Clarinet relayed by Lucid (step 12e), `warning[clarinet:<lint>]`, at the Lucid
+// declaration; a lint found inside a function gives its place in the generated contract.
+// The last function triggers lints of Clarinet that Lucid does not relay, as it reports them
+// itself (`panic`, `unused_binding`, `unused_private_fn`, `unused_const` for an imported
+// constant) or as they flag its own Clarity (`flatten_variadic` for `a + b + c`, `noop` for
+// `-x`, `unnecessary_public`): each warning appears once.
+// warning 23:17 [unused-import] `SPARE` is imported and never used; remove it from the import
+// warning 24:20 [clarinet:unused_trait] imported trait `Reader` only appears in private functions, so cannot be used
+// warning 27:11 [clarinet:unused_const] constant `UNUSED` never used
+// warning 29:11 [clarinet:error_const] constant `ERR_AGAIN` has the same error value as `ERR_FIRST`
+// warning 30:11 [clarinet:error_const] constant `ERR_PLAIN` has the `ERR_` prefix but its value is not an error type
+// warning 31:11 [clarinet:unused_data_var] data variable `never` never used
+// warning 32:11 [clarinet:unused_data_var] data variable `fixed` never modified
+// warning 33:9 [clarinet:unused_map] map `unread` never used
+// warning 34:14 [clarinet:unused_token] fungible token `idle` never used
+// warning 37:17 [clarinet:noop] adding zero has no effect (generated contract `relayed`, line 27, column 3: `(+ x u0)`)
+// warning 38:17 [clarinet:unnecessary_as_max_len] unnecessary `as-max-len?`: sequence already has a maximum length of 3, which is within the specified limit of 5 (generated contract `relayed`, line 30, column 3: `(as-max-len? xs u5)`)
+// warning 39:17 [clarinet:unnecessary_tuple] single-field tuple is unnecessary (generated contract `relayed`, line 33, column 10: `(tuple (a u1))`)
+// warning 42:16 [unused-private] private function `hidden` is called nowhere in the contract; remove it, or keep it with `@allow(unused-private)`
+// warning 46:13 [unused-binding] `spare` is never read; to ignore the value on purpose, write `_spare` or `_`
+// warning 47:22 [unwrap-panic] `!` aborts the transaction without an error code if the value is none or err(…): the caller will not know why. Prefer `?? return err(…)`, `?` or `match`; if the failure is impossible, say so with `@allow(unwrap-panic)`
+// --dep traits=traits.clar
+import { LIMIT, SPARE } from "./Shared.luc";
+import { reader as Reader } from .traits;
+
+contract Relayed {
+    const UNUSED = 5u;
+    const ERR_FIRST = err(1u);
+    const ERR_AGAIN = err(1u);
+    const ERR_PLAIN = 7u;
+    state never: uint = 0;
+    state fixed: uint = 3;
+    map unread: Map<uint, uint>;
+    fungible idle: Token;
+
+    readonly fn limit(): uint { return LIMIT + fixed; }
+    readonly fn plus_zero(x: uint): uint { return x + 0; }
+    readonly fn widen(xs: List<uint, 3>): List<uint, 5>? { return xs.as_max_len(5); }
+    readonly fn single(): uint { return { a: 1u }.a; }
+    readonly fn errors(c: bool): Result<bool, uint> { return if c { ERR_FIRST } else { ERR_AGAIN }; }
+    readonly fn plain(): uint { return ERR_PLAIN; }
+    private fn hidden(r: Trait<Reader>): bool { return true; }
+
+    // Reported by Lucid only.
+    readonly fn duplicates(o: uint?, x: int, a: uint, b: uint, c: uint): int {
+        let spare = 1;
+        let forced = o!;
+        return -x + clarity::to_int(a + b + c + forced);
+    }
+    public fn quiet(): Result<bool, uint> { return ok(true); }
+}

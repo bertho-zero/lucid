@@ -1,0 +1,6 @@
+// A trait takes a local name, a type name.
+// --dep traits=../lib/traits.clar
+// expected 4:10: error: a trait is imported under a type name, in PascalCase: `import { reader as Reader } from .traits;`
+import { reader } from .traits;
+
+contract Probe {}

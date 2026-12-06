@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:21: error: list elements of different types: uint before, bool here
+
+contract Invalid {
+    readonly fn f(): uint {
+        return [1u, true].len();
+    }
+}

@@ -1,0 +1,10 @@
+// Rule 1: case mistake next to a constant (corpus/repro/23), formerly inexact-reference.
+// expected 8:38: error: `Timelock` is not declared; close name: state variable `timelock` (line 6); write `timelock`
+
+contract Invalid {
+    const TIMELOCK = 10;
+    state timelock: uint = 1;
+    readonly fn f(): uint {
+        return TIMELOCK + timelock + Timelock;
+    }
+}

@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:17: error: `?` propagates an error of type bool, but `f` is declared to return Result<uint, uint>, whose error is of type uint
+
+contract Invalid {
+    public fn f(x: Result<uint, bool>): Result<uint, uint> {
+        let y = x?;
+        return ok(y);
+    }
+}

@@ -1,0 +1,444 @@
+use std::fmt;
+use std::rc::Rc;
+pub type At = usize;
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug)]
+pub struct Error {
+    pub at: At,
+    pub message: String,
+}
+// Context roots: `tx.sender`, `contract.self`, `stx.transfer(…)`, `block.height`, `chain.id`.
+// Written without backticks, these words are never an ordinary name.
+pub const ROOTS: &[&str] = &["tx", "contract", "stx", "block", "chain"];
+// Free functions of the standard library (v0.12): `from_consensus_buff<T>(buffer)` and
+// `to_consensus_buff(value)`. Reserved like the roots: never the name of a declaration, a
+// parameter or a binding.
+pub const FUNCTIONS: &[(&str, &str)] = &[
+    ("from_consensus_buff", "from_consensus_buff<T>(buffer)"),
+    ("to_consensus_buff", "to_consensus_buff(value)"),
+];
+// A contract around `body`, for the tests; the imports it holds are written first, before
+// `contract`.
+#[cfg(test)]
+pub fn example(body: &str) -> String {
+    let mut imports = String::new();
+    let mut rest = String::new();
+    let mut text = body;
+    while let Some(start) = text.find("import ") {
+        let end = start + text[start..].find(';').expect("an import ends with `;`") + 1;
+        rest.push_str(&text[..start]);
+        imports.push_str(&text[start..end]);
+        imports.push('\n');
+        text = &text[end..];
+    }
+    rest.push_str(text);
+    format!("{imports}contract Example {{ {rest} }}")
+}
+pub fn fail<T>(at: At, msg: impl Into<String>) -> Result<T> {
+    Err(Error {
+        at,
+        message: msg.into(),
+    })
+}
+impl fmt::Display for Error {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(&self.message)
+    }
+}
+
+// A name as written in the source. Between backticks it is `exact`: an exact Clarity name,
+// emitted as is. Otherwise it is a Lucid spelling, published under its conversion
+// (names.rs, `publish`) unless an annotation `@name("…")` fixes the published name.
+#[derive(Clone, Debug)]
+pub struct Name {
+    pub at: At,
+    pub text: String,
+    pub exact: bool,
+    // `@name("…")` before a declaration or a parameter: the position of the string and the
+    // Clarity name it publishes.
+    pub published: Option<(At, String)>,
+}
+impl Name {
+    pub fn new(at: At, text: impl Into<String>, exact: bool) -> Self {
+        Self {
+            at,
+            text: text.into(),
+            exact,
+            published: None,
+        }
+    }
+    // The binding the source does not write: the other side of a response in `if let ok(v) =
+    // r { … } else { … }`. It gets a fresh Clarity name, and nothing reads it.
+    pub fn implicit(at: At) -> Self {
+        Self::new(at, "", false)
+    }
+    // `_`: a binding that names nothing, for a value ignored on purpose; or one the source
+    // does not write.
+    pub fn placeholder(&self) -> bool {
+        !self.exact && (self.text == "_" || self.text.is_empty())
+    }
+    // `_x`: a binding ignored on purpose, which is never read.
+    pub fn ignored(&self) -> bool {
+        !self.exact && self.text.len() > 1 && self.text.starts_with('_')
+    }
+    // Offset just after the name in the source.
+    pub fn end(&self) -> At {
+        self.at + self.text.len() + if self.exact { 2 } else { 0 }
+    }
+    // The Clarity name this name publishes, `@name("…")` included.
+    pub fn clarity(&self) -> String {
+        match &self.published {
+            Some((_, published)) => published.clone(),
+            None => self.key(),
+        }
+    }
+    // The Clarity name the spelling gives by itself, without `@name`: the key under which a
+    // reference written so is looked up.
+    pub fn key(&self) -> String {
+        if self.exact {
+            self.text.clone()
+        } else {
+            crate::names::publish(&self.text)
+        }
+    }
+}
+impl fmt::Display for Name {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.exact {
+            write!(out, "`{}`", self.text)
+        } else {
+            out.write_str(&self.text)
+        }
+    }
+}
+// `.name` or `'ADDRESS.name`. Without backticks the name may hold hyphens, as in Clarity.
+#[derive(Clone, Debug)]
+pub struct ContractRef {
+    pub address: Option<String>,
+    pub name: Name,
+}
+#[derive(Clone)]
+pub struct TraitPath {
+    pub contract: ContractRef,
+    pub name: Name,
+}
+
+// A source file (v0.12): its imports, then a `contract`, or the structs and constants of a
+// library that other files import.
+pub struct Module {
+    pub name: Name,
+    // A file without `contract`: it only holds structs and constants, for other files.
+    pub library: bool,
+    // The text of the file: diagnostics quote the expressions of the source as written
+    // (`balances[who] = (balances[who] ?? 0) + amount;`).
+    pub source: Rc<str>,
+    // The declarations of the file. Those that come from the header and from the imports
+    // stand first (`origin`): `implements` of the header, a contract imported by name, a
+    // trait (`Use`), then, once the files are read (modules.rs), the structs and the
+    // constants imported from them.
+    pub decls: Vec<Decl>,
+    pub imports: Vec<Import>,
+    // Whether the imports of files were read (modules.rs): their structs and constants are in
+    // `decls`.
+    pub resolved: bool,
+    // `@allow(name, …)` before `contract`, and the `allow` of the manifest: warnings silenced in
+    // the whole contract, its imports included.
+    pub allow: Vec<Allow>,
+}
+impl Module {
+    // Where the declarations imported from files are inserted: after those of the header and
+    // of the imports of contracts.
+    pub fn preamble(&self) -> usize {
+        self.decls
+            .iter()
+            .take_while(|d| d.origin != Origin::Source)
+            .count()
+    }
+}
+// `import { Quote, ERR_X as ERR_SALE } from "./types/Sale.luc";`,
+// `import coin, { sip_010_trait as Sip010 } from .clarity_coin;`.
+pub struct Import {
+    // The keyword `import`.
+    pub at: At,
+    // `@allow(…)` before the import.
+    pub allow: Vec<Allow>,
+    pub from: Source,
+    // `import coin from .clarity_coin`: the name the contract is called by.
+    pub binding: Option<Name>,
+    // Whether the source reads the binding: the parser replaces each use with the contract.
+    pub used: bool,
+    pub items: Vec<Item>,
+}
+pub enum Source {
+    // A file, by its path as written between double quotes, at its position.
+    File(At, String),
+    // A deployed contract, `.name` or `'ADDRESS.name`.
+    Contract(ContractRef),
+}
+// A name imported, as written (a trait may be written with its hyphens), and its local name.
+pub struct Item {
+    pub name: Name,
+    pub alias: Option<Name>,
+}
+impl Item {
+    pub fn local(&self) -> &Name {
+        self.alias.as_ref().unwrap_or(&self.name)
+    }
+}
+// Where a declaration comes from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Origin {
+    // The body of the contract or of the file.
+    Source,
+    // `implements` in the header of the contract; the alias of the imported trait when it is
+    // named by one.
+    Header(Option<String>),
+    // An import, by the position of the local name in it; `from` is the path or the contract
+    // as written.
+    Imported { at: At, end: At, from: String },
+    // A constant that an imported constant uses (`by`), copied without being imported: its
+    // name is in the Clarity of the contract, not in the scope of the source.
+    Hidden { from: String, by: String },
+}
+// A warning silenced by `@allow(name)`. `at` is where the name is written, for the warning
+// `unused-allow` when it silences nothing; `None` for a warning silenced by the manifest
+// (`allow` of lucid.json) or by the compiler itself, which is never reported.
+#[derive(Clone, Debug)]
+pub struct Allow {
+    pub name: String,
+    pub at: Option<(At, At)>,
+}
+impl Allow {
+    pub fn implied(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            at: None,
+        }
+    }
+}
+pub struct Decl {
+    pub at: At,
+    pub kind: DeclKind,
+    // `@allow(name, …)` before a function: warnings silenced in this function.
+    pub allow: Vec<Allow>,
+    pub origin: Origin,
+}
+impl Decl {
+    pub fn new(at: At, kind: DeclKind, origin: Origin) -> Self {
+        Self {
+            at,
+            kind,
+            allow: vec![],
+            origin,
+        }
+    }
+}
+pub type Params = Vec<(Name, Type)>;
+pub type Fields = Rc<Params>;
+pub enum DeclKind {
+    Const(Name, Option<Type>, Expr),
+    State(Name, Type, Expr),
+    Map(Name, Type, Type),
+    Struct(String, Fields),
+    // `type Memo = Buff<34>?;` (v0.12): a synonym for a type, expanded at each use; nothing is
+    // emitted. The name is a type name, like that of a struct.
+    Alias(Name, Type),
+    Ft(Name, Option<Expr>),
+    Nft(Name, Type),
+    Fn(String, Name, Params, Type, Block),
+    Interface(Name, Vec<(Name, Params, Type)>),
+    // A trait imported under an alias: `(use-trait Alias path)`, emitted when a type names it.
+    Use(Name, TraitPath),
+    Implements(TraitPath),
+    // `import coin from .clarity_coin`: a name for a deployed contract. The parser replaces
+    // each use with the contract literal; nothing is emitted.
+    Contract(Name, ContractRef),
+    Native(Vec<Sexp>),
+}
+#[derive(Clone)]
+pub enum Type {
+    Alias(String),
+    Named(String),
+    Form(String, Vec<Type>),
+    Tuple(Fields),
+    Trait(Name),
+    Bound(String),
+}
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    pub tail: Box<Expr>,
+    // Position of the `return` keyword when the tail was written `return e;`.
+    // A return always leaves the enclosing function; lowering refuses it
+    // where the value of the block is read (a `let`, an argument, an operand…).
+    pub returns: Option<At>,
+    pub end: End,
+    // `@allow(name, …)` before a statement of the block, by the index of the statement in
+    // `stmts`; `stmts.len()` for the tail.
+    pub allow: Vec<(usize, Vec<Allow>)>,
+    // The arm of a `match` written as a single instruction, without braces:
+    // `some(m) => require(c, e)`. Lowered as that instruction alone when it is a boolean
+    // (`asserts!`, `var-set`, `map-set`), without the `true` an instruction block ends with.
+    pub bare: bool,
+}
+// How a block ends, which decides how it can be used (R1 of the v0.11, three positions).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum End {
+    // A final expression: the value of the block.
+    Value,
+    // `return e;`, or a statement whose branches all end with `return`: the block never
+    // reaches its end.
+    Return,
+    // Instructions only: the tail is a `true` the parser adds.
+    Open,
+}
+impl Block {
+    // A block made of its final value alone: a branch written as an expression.
+    pub fn value(tail: Expr) -> Self {
+        Self {
+            stmts: vec![],
+            tail: Box::new(tail),
+            returns: None,
+            end: End::Value,
+            allow: vec![],
+            bare: false,
+        }
+    }
+    // The `@allow(…)` before the statement at `index` (`stmts.len()` for the tail).
+    pub fn allowed(&self, index: usize) -> &[Allow] {
+        self.allow
+            .iter()
+            .find(|(i, _)| *i == index)
+            .map_or(&[], |(_, allow)| allow.as_slice())
+    }
+}
+// `if let some(v) = x`, `if let ok(v) = x`, `if let err(e) = x`: the side of the value the first
+// block receives.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pattern {
+    Some,
+    Ok,
+    Err,
+}
+impl Pattern {
+    pub fn word(self) -> &'static str {
+        match self {
+            Pattern::Some => "some",
+            Pattern::Ok => "ok",
+            Pattern::Err => "err",
+        }
+    }
+}
+// What an `if` statement tests: a condition, or a value it opens (`if let`, or a `match` used
+// as a statement, whose arms become the two blocks).
+pub enum Test {
+    Bool(Expr),
+    Let {
+        pattern: Pattern,
+        // Bound in the first block.
+        binding: Name,
+        subject: Expr,
+        // Bound in the other block, for a response: the binder of the other arm of a `match`,
+        // or `Name::implicit` for an `if let`.
+        other: Option<Name>,
+        // Written as a `match`, for the diagnostics.
+        matched: bool,
+    },
+}
+// An `if`, `if let`, `else if` chain or `match` used as a statement: its blocks are
+// instructions, each one open or ending with `return` (R4 of the v0.11). Without `otherwise`,
+// the missing branch does nothing.
+pub struct Cond {
+    pub at: At,
+    pub test: Test,
+    pub then: Block,
+    pub otherwise: Option<Else>,
+}
+pub enum Else {
+    If(Box<Cond>),
+    Block(Block),
+}
+pub enum Stmt {
+    Let(At, Name, Option<Type>, Expr),
+    // `place = e;`, or `place op= e;` where `op` is `+`, `-`, `*`, `/` or `%`. The place is read
+    // as an expression: the lowering tells the ones that can be assigned (a `state` variable, an
+    // entry `m[k]` of a map) from the others, which get a dedicated diagnostic.
+    Store(At, Expr, Option<String>, Expr),
+    Require(At, Expr, Expr),
+    // `if`, `if let` or `match` used as a statement.
+    If(Box<Cond>),
+    Eval(Expr),
+}
+pub struct Expr {
+    pub at: At,
+    // Offset just after the last token of the expression: diagnostics underline `at..end`.
+    pub end: At,
+    pub kind: ExprKind,
+}
+pub struct BoundArm {
+    pub name: Name,
+    pub body: Block,
+}
+// `as contract with … { … }` (`owner` is `None`: the contract itself) and
+// `restrict assets of owner with … { … }`. The body is an ordinary block whose value is
+// wrapped in `ok(…)` by the target; it is never the result of the function.
+pub struct AssetScope {
+    pub owner: Option<Expr>,
+    pub allowances: Vec<Allowance>,
+    pub body: Block,
+}
+// `stx(amount)`, `ft(contract, name, amount)`, `all_assets_unsafe`… `args` is `None` when
+// the allowance is written without parentheses.
+pub struct Allowance {
+    pub name: Name,
+    pub args: Option<Vec<Expr>>,
+}
+pub enum MatchArms {
+    Optional { some: BoundArm, none: Block },
+    Response { ok: BoundArm, err: BoundArm },
+}
+pub enum ExprKind {
+    Namespace(String),
+    Literal(String),
+    Name(Name),
+    Path(ContractRef),
+    Intrinsic(String),
+    Member(Box<Expr>, Name),
+    Index(Box<Expr>, Box<Expr>),
+    Call(Box<Expr>, Vec<Expr>),
+    Unary(String, Box<Expr>),
+    Binary(String, Box<Expr>, Box<Expr>),
+    Try(Box<Expr>),
+    // `x!`: the content of `some(…)` or `ok(…)`, aborts the transaction otherwise.
+    Force(Box<Expr>),
+    // `[a, b, c]`
+    List(Vec<Expr>),
+    // `x ?? return e`: leaves the function with `e` when `x` is `none` or an `err`.
+    Unwrap(Box<Expr>, Box<Expr>),
+    Branch(Box<Expr>, Block, Block),
+    // `match x { … }`, or `if let p(v) = x { … } else { … }` used as a value (`Some(p)`).
+    Match(Box<Expr>, Box<MatchArms>, Option<Pattern>),
+    Tuple(Vec<(Name, Expr)>),
+    // `{ ...base, f: x }`: the tuple `base` with the fields written replaced or added, `(merge
+    // base (tuple (f x)))`. The base is evaluated first.
+    Spread(Box<Expr>, Vec<(Name, Expr)>),
+    // `as-contract?` or `restrict-assets?`: a `Result<T, uint>` where `T` is the body value.
+    Assets(Box<AssetScope>),
+    Native(Type, Sexp),
+    // `from_consensus_buff<T>(buffer)`: `(from-consensus-buff? T buffer)`, a `T?`.
+    Decode(Type, Box<Expr>),
+}
+
+// Native fragments retain their exact spelling. A tree is also available for resolution,
+// single-expression checks and hygiene. Braces and punctuation in quoted strings stay opaque.
+#[derive(Clone, Debug)]
+pub struct Sexp {
+    pub text: String,
+    pub items: Vec<Sexp>,
+    pub at: At,
+}
+impl Sexp {
+    pub fn head(&self) -> &str {
+        self.items.first().map_or("", |v| v.text.as_str())
+    }
+}

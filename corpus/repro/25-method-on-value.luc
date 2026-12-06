@@ -1,0 +1,5 @@
+contract Repro {
+    public fn f(token: principal, to: principal): Result<bool, uint> {
+        return token.transfer(1u, tx.sender, to);
+    }
+}

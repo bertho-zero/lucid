@@ -1,0 +1,6 @@
+// A public function returns a Result, which an alias may name, but not an alias of a uint.
+// expected 5:5: error: a public function must declare Result<T,E>
+contract PublicResult {
+    type Count = uint;
+    public fn count(): Count { return 1; }
+}

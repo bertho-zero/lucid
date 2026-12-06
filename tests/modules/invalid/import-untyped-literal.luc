@@ -1,0 +1,7 @@
+// An integer literal without a type in a shared constant.
+// expected 3:10: error: constant `ERR_LATE` of "../lib/Shared.luc" (line 8) has an integer literal without a suffix, `7`: a shared constant gives the type of its literals, which would otherwise come from the uses in each file that imports it. Write `7u` for a uint, or annotate the constant with its type (`const ERR_LATE: … = …`)
+import { ERR_LATE } from "../lib/Shared.luc";
+
+contract Probe {
+    public fn f(): Result<bool, uint> { return ERR_LATE; }
+}

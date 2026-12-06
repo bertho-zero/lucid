@@ -1,0 +1,5 @@
+// A file that does not exist.
+// expected 3:23: error: import "../lib/Missing.luc": No such file or directory (os error 2)
+import { Quote } from "../lib/Missing.luc";
+
+contract Probe {}

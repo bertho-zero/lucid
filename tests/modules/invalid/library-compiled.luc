@@ -1,0 +1,5 @@
+// A file without `contract` is not compiled: it is imported.
+// expected 1:1: error: this file has no `contract`: it is a module, whose structs and constants other files import (`import { … } from "./file.luc";`). Compile a file that holds a `contract`
+// A module: imported, never compiled.
+struct Order { id: uint }
+const FIRST = 1u;

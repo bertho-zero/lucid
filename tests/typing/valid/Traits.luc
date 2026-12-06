@@ -1,0 +1,46 @@
+// Calls through a trait, binding of a trait, contract.of, early exits.
+contract Traits {
+    interface price_feed {
+        fn get_price(asset: uint): Result<uint, uint>;
+        fn describe(asset: uint): Result<{ name: Ascii<12>, decimals: uint }, uint>;
+    }
+    interface vault {
+        fn deposit(amount: uint, sender: principal): Result<bool, uint>;
+    }
+    const NOT_FOUND = err(404u);
+    const TOO_LOW = err(1u);
+    map feeds: Map<principal, bool>;
+
+    private fn allowed(feed: Trait<price_feed>): bool {
+        return feeds[contract.of(feed)] ?? false;
+    }
+    private fn quote(feed: Trait<price_feed>, asset: uint): Result<uint, uint> {
+        require(allowed(feed), NOT_FOUND);
+        let price = feed.get_price(asset)?;
+        if price == 0u { return TOO_LOW; }
+        return ok(price);
+    }
+    public fn priced(feed: Trait<price_feed>, asset: uint): Result<uint, uint> {
+        let same = feed;
+        let price = quote(same, asset)?;
+        let details = same.describe(asset)?;
+        return ok(price * details.decimals);
+    }
+    public fn named(feed: Trait<price_feed>, asset: uint): Result<Ascii<12>, uint> {
+        return match feed.describe(asset) {
+            ok(details) => ok(details.name),
+            err(code) => err(code + 1u),
+        };
+    }
+    public fn fund(target: Trait<vault>, amount: uint): Result<bool, uint> {
+        let done = target.deposit(amount, tx.sender) ?? return TOO_LOW;
+        feeds.set(contract.of(target), done);
+        return ok(done);
+    }
+    public fn optional_feed(feed: Trait<price_feed>?, asset: uint): Result<uint, uint> {
+        return match feed {
+            some(known) => known.get_price(asset),
+            none => NOT_FOUND,
+        };
+    }
+}

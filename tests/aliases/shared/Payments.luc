@@ -1,0 +1,6 @@
+// A file without `contract`: the type aliases and structs that Aliases.luc imports. A type
+// alias is shared like a struct; it may name a struct and be named by one.
+type Memo = Buff<34>?;
+type Amount = uint;
+struct Payment { amount: Amount, memo: Memo }
+type Payments = List<Payment, 4>;

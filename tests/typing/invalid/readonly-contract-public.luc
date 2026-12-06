@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// A public function of another contract cannot be called from a readonly function.
+// --dep ledger=../valid/ledger.clar
+// expected 8:16: error: `.ledger.credit(who, 1)` calls public function `credit` of `.ledger`, but `give` is declared readonly: a readonly function writes nothing, and Clarity counts a call of a public function of another contract as a write, whatever it does: call a read-only function, or declare `give` `public` or `private`
+
+contract Invalid {
+    readonly fn give(who: principal): Result<bool, uint> {
+        return .ledger.credit(who, 1);
+    }
+}

@@ -1,0 +1,6 @@
+contract Repro {
+    public fn f(a: uint?): Result<uint, uint> {
+        let v = a ?? return err(5u);
+        return ok(v);
+    }
+}

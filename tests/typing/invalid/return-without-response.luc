@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: return type: `f` is declared to return Result<bool, uint>, but this value is of type bool; a response is written `ok(…)` or `err(…)`
+
+contract Invalid {
+    public fn f(): Result<bool, uint> {
+        return true;
+    }
+}

@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 8:18: error: argument `token` of `g`: expected Trait<sip010>, found principal
+
+contract Invalid {
+    interface sip010 { fn transfer(amount: uint, sender: principal, recipient: principal): Result<bool, uint>; }
+    private fn g(token: Trait<sip010>): principal { return contract.of(token); }
+    readonly fn f(who: principal): principal {
+        return g(who);
+    }
+}

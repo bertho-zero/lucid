@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// A write in a clarity block is found too, at its position.
+// expected 8:39: error: `(var-set total u1)` writes state variable `total`, but `peek` is declared readonly: a readonly function writes nothing. Declare it `public` or `private`
+
+contract Invalid {
+    state total: uint = 0;
+    readonly fn peek(): uint {
+        return clarity<uint> { (begin (var-set total u1) (var-get total)) };
+    }
+}

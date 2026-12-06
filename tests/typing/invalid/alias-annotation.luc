@@ -1,0 +1,10 @@
+// Invalid program: an annotation that names a type alias inside a list.
+// expected 7:38: error: `owners` is annotated List<Owner, 2> (List<principal, 2>), but this value is of type List<uint, 1>
+
+contract Invalid {
+    type Owner = principal;
+    readonly fn f(): bool {
+        let owners: List<Owner, 2> = [1u];
+        return true;
+    }
+}

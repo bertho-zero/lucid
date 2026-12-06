@@ -1,0 +1,8 @@
+// A branch whose last statement returns everywhere, in an if whose value `let` reads.
+// expected 5:31: error: return ends a block whose value is read (here: the value of `y`): Clarity has no value `never`: exit before with a guard `if c { return e; }` or write `x ?? return e`
+contract Probe {
+    readonly fn f(c: bool, d: bool): uint {
+        let y = if c { if d { return 1; } else { return 2; } } else { 3 };
+        return y;
+    }
+}

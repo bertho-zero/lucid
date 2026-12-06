@@ -1,0 +1,8 @@
+// A struct with the name of a trait imported under an alias.
+// expected 6:5: error: `Reader` is already the name of the imported trait `Reader` (line 4), which `Trait<Reader>` names; rename the struct
+// --dep traits=../shared/traits.clar
+import { reader as Reader } from .traits;
+contract TraitStruct {
+    struct Reader { x: uint }
+    public fn read(r: Trait<Reader>): Result<uint, uint> { return r.read(1); }
+}

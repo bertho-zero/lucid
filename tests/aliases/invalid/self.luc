@@ -1,0 +1,5 @@
+// A type alias that names itself.
+// expected 4:10: error: recursive type alias `Chain`: a type alias is replaced by its type, which cannot contain the alias, directly or through another type
+contract SelfAlias {
+    type Chain = List<Chain, 2>;
+}

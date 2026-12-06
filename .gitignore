@@ -1,0 +1,7 @@
+/target/
+/tests/node_modules/
+/build/
+/.playwright-mcp/
+node_modules/
+build/
+/bin/

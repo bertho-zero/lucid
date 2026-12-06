@@ -1,0 +1,8 @@
+// Rule 8: a Lucid keyword is not a name; @name publishes `principal` (corpus/repro/19, C6).
+// expected 5:25: error: `principal` is a Lucid keyword, not a name. To publish `principal`, write @name("principal") before the parameter, which takes a Lucid name: for example `@name("principal") principal_value`
+
+contract Invalid {
+    private fn interest(principal: uint, rate: uint): uint {
+        return rate;
+    }
+}

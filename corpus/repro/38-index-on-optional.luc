@@ -1,0 +1,6 @@
+contract Repro {
+    map history: Map<principal, List<uint, 10>>;
+    readonly fn first(who: principal): uint? {
+        return history[who][0];
+    }
+}

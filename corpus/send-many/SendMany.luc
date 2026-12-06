@@ -1,0 +1,20 @@
+// Lucid port of send-many: grouped STX transfers, all or nothing.
+contract SendMany {
+    struct Payment { to: principal, ustx: uint }
+
+    private fn send_stx(recipient: Payment): Result<bool, uint> {
+        return stx.transfer(recipient.ustx, tx.sender, recipient.to);
+    }
+
+    // Keeps the first error met, otherwise the last result.
+    private fn check_err(result: Result<bool, uint>, prior: Result<bool, uint>): Result<bool, uint> {
+        return match prior {
+            ok(_ok_value) => result,
+            err(err_value) => err(err_value),
+        };
+    }
+
+    public fn send_many(recipients: List<Payment, 200>): Result<bool, uint> {
+        return recipients.map(send_stx).fold(check_err, ok(true));
+    }
+}

@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:31: error: `+` expects integers (int or uint), found principal
+
+contract Invalid {
+    readonly fn f(): uint {
+        return block.height + tx.sender;
+    }
+}

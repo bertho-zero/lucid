@@ -1,0 +1,4 @@
+// An import after the declarations of a library.
+// expected 4:1: error: imports are written at the top of the file, before the declarations
+struct Order { id: uint }
+import { Quote } from "../lib/Shared.luc";

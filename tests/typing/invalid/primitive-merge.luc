@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:34: error: `clarity::merge` merges two tuples, found uint
+
+contract Invalid {
+    readonly fn f(a: { x: uint }): { x: uint } {
+        return clarity::merge(a, 1u);
+    }
+}

@@ -1,0 +1,7 @@
+// A struct declared under the name of an imported one.
+// expected 6:5: error: `Quote` is already the name of the imported struct `Quote` (line 3); rename the struct, or import it under another name with `as`
+import { Quote } from "../lib/Shared.luc";
+
+contract Probe {
+    struct Quote { price: uint }
+}

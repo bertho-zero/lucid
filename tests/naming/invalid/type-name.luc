@@ -1,0 +1,6 @@
+// Rule 5: a type name is in PascalCase.
+// expected 5:12: error: struct `listing` is written in PascalCase, without `_`: `Listing`
+
+contract Invalid {
+    struct listing { price: uint }
+}

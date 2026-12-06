@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:24: error: `.fold(f, initial)`: the result of each call is the accumulator of the next one, but `grow` returns List<uint, 4>, which its parameter `acc`, of type List<uint, 3>, does not accept; the maximum length of the value (4) exceeds the declared bound (3). To return to the declared bound: `.as_max_len(3)`, which returns an optional value (none if the actual length exceeds 3)
+
+contract Invalid {
+    private fn grow(n: uint, acc: List<uint, 3>): List<uint, 4> { return acc.append(n); }
+    readonly fn f(xs: List<uint, 3>): uint {
+        return xs.fold(grow, []).len();
+    }
+}

@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:27: error: `.fold(f, initial)` calls `tally` with the element then the accumulator, but its parameters are in the reverse order: the element, of type bool, would go into `acc`, of type uint, and the accumulator into `flag`. Clarity passes the element first, unlike reduce: declare `fn tally(flag: bool, acc: uint)`
+
+contract Invalid {
+    private fn tally(acc: uint, flag: bool): uint { return if flag { acc + 1 } else { acc }; }
+    readonly fn f(flags: List<bool, 3>): uint {
+        return flags.fold(tally, 0);
+    }
+}

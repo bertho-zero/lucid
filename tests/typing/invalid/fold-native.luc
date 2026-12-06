@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:24: error: `.fold(f, initial)`: the native function `+` does not accept the element then the accumulator, of types (uint, bool)
+
+contract Invalid {
+    readonly fn f(xs: List<uint, 3>): uint {
+        return xs.fold(clarity::`+`, true);
+    }
+}

@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: brackets read a map (`m[key]`) or an element of a list, a buffer or a string (`xs[i]`), but this value is of type { amount: uint }; a tuple field is read `t.field`
+
+contract Invalid {
+    readonly fn f(entry: { amount: uint }): uint? {
+        return entry[0];
+    }
+}

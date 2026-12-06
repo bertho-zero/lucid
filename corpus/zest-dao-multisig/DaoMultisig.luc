@@ -1,0 +1,276 @@
+// Lucid port of dao-multisig (Zest Protocol v2).
+// Multisignature governance: signers, approval threshold, timelocked proposals.
+
+import { proposal-script as ProposalScript } from .dao-traits;
+
+contract DaoMultisig {
+    const DEPLOYER = tx.sender;
+    const MAX_SIGNERS = 20;
+    const TIMELOCK = 86400;               // 1 day, in seconds
+    const IMPL_UPDATE_TIMELOCK = 604800;  // 7 days, in seconds
+
+    const ERR_DAO = err(100001);
+    const ERR_SIGNER = err(100002);
+    const ERR_SANITY_SIGNER = err(100003);
+    const ERR_SANITY_PROPOSAL = err(100004);
+    const ERR_PROPOSAL_EXPIRED = err(100005);
+    const ERR_IMPL_UPDATE_PENDING = err(100006);
+    const ERR_IMPL_UPDATE_NOT_READY = err(100007);
+
+    struct ImplUpdate { new_impl: principal, scheduled_at: uint }
+    struct Proposal {
+        script: principal,
+        approvals: List<principal, 20>,
+        executed: bool,
+        created_at: uint,
+        urgent: bool,
+        expires_at: uint,
+    }
+
+    state threshold: uint = 0;
+    state signer_count: uint = 0;
+    state nonce: uint = 0;
+    state default_expiry_duration: uint = 2592000;  // 30 days, in seconds
+    state pending_impl_update: ImplUpdate? = none;
+
+    map signers: Map<principal, bool>;
+    map proposals: Map<uint, Proposal>;
+
+    // -- Authorization -------------------------------------------------------
+
+    private fn check_dao_auth(): Result<bool, uint> {
+        require(tx.sender == .dao-executor, ERR_DAO);
+        return ok(true);
+    }
+
+    private fn check_signer_auth(): Result<bool, uint> {
+        require(is_signer(tx.sender), ERR_SIGNER);
+        return ok(true);
+    }
+
+    // Stops the VM if the signer is already registered (duplicate in the init list).
+    @allow(unwrap-panic)
+    private fn set_signer(signer: principal): bool {
+        return (if signers.insert(signer, true) { ok(true) } else { err(ERR_SANITY_SIGNER) })!;
+    }
+
+    // -- Reads ----------------------------------------------------------------
+
+    readonly fn get_threshold(): uint { return threshold; }
+    readonly fn get_signer_count(): uint { return signer_count; }
+    readonly fn get_nonce(): uint { return nonce; }
+
+    readonly fn is_signer(addr: principal): bool {
+        return signers[addr] ?? false;
+    }
+
+    readonly fn get_proposal(id: uint): Proposal? {
+        return proposals[id];
+    }
+
+    readonly fn get_approval_count(id: uint): uint? {
+        return match proposals[id] {
+            some(proposal) => some(proposal.approvals.len()),
+            none => none,
+        };
+    }
+
+    readonly fn has_approved(signer: principal, id: uint): bool {
+        return match proposals[id] {
+            some(proposal) => proposal.approvals.index_of(signer).is_some(),
+            none => false,
+        };
+    }
+
+    readonly fn get_pending_impl_update(): ImplUpdate? {
+        return pending_impl_update;
+    }
+
+    // -- Initialization -------------------------------------------------------
+
+    public fn init(signer_list: List<principal, 20>, new_threshold: uint): Result<bool, uint> {
+        let count = signer_list.len();
+        require(
+            DEPLOYER == tx.sender && new_threshold > 0 && new_threshold <= count && threshold == 0,
+            ERR_SANITY_SIGNER);
+
+        signer_list.map(set_signer);
+        threshold = new_threshold;
+        signer_count = count;
+        return ok(true);
+    }
+
+    // -- Signer management ----------------------------------------------------
+
+    public fn add_signer(addr: principal): Result<bool, uint> {
+        check_dao_auth()?;
+        require(!is_signer(addr), ERR_SANITY_SIGNER);
+        require(signer_count < MAX_SIGNERS, ERR_SANITY_SIGNER);
+        signers[addr] = true;
+        signer_count += 1;
+
+        print({
+            action: "dao-add-signer",
+            caller: tx.sender,
+            data: { signer: addr, signers_count: signer_count, threshold: threshold },
+        });
+        return ok(true);
+    }
+
+    public fn remove_signer(addr: principal): Result<bool, uint> {
+        let count = signer_count;
+        let current_threshold = threshold;
+        check_dao_auth()?;
+        require(is_signer(addr), ERR_SANITY_SIGNER);
+        require(count > 1, ERR_SANITY_SIGNER);
+        require(count - 1 >= current_threshold, ERR_SANITY_SIGNER);
+        signers.delete(addr);
+        signer_count = count - 1;
+
+        print({
+            action: "dao-remove-signer",
+            caller: tx.sender,
+            data: { signer: addr, signers_count: count - 1, threshold: current_threshold },
+        });
+        return ok(true);
+    }
+
+    public fn set_threshold(new_threshold: uint): Result<bool, uint> {
+        check_dao_auth()?;
+        require(new_threshold > 0, ERR_SANITY_SIGNER);
+        require(new_threshold <= signer_count, ERR_SANITY_SIGNER);
+
+        print({
+            action: "dao-set-threshold",
+            caller: tx.sender,
+            data: { old_threshold: threshold, new_threshold: new_threshold, signers_count: signer_count },
+        });
+        threshold = new_threshold;
+        return ok(true);
+    }
+
+    public fn set_default_expiry_duration(duration: uint): Result<bool, uint> {
+        check_dao_auth()?;
+        require(duration >= TIMELOCK, ERR_SANITY_PROPOSAL);
+
+        print({
+            action: "dao-set-default-expiry-duration",
+            caller: tx.sender,
+            data: { old_duration: default_expiry_duration, new_duration: duration },
+        });
+        default_expiry_duration = duration;
+        return ok(true);
+    }
+
+    // -- Implementation update ------------------------------------------------
+
+    // Step 1: schedule (DAO authorization, hence through a proposal).
+    public fn schedule_impl_update(new_impl: principal): Result<bool, uint> {
+        let now = block.time;
+        check_dao_auth()?;
+        require(pending_impl_update.is_none(), ERR_IMPL_UPDATE_PENDING);
+        pending_impl_update = some({ new_impl: new_impl, scheduled_at: now });
+
+        print({
+            action: "dao-schedule-impl-update",
+            caller: tx.sender,
+            data: { new_impl: new_impl, scheduled_at: now, executable_at: now + IMPL_UPDATE_TIMELOCK },
+        });
+        return ok(true);
+    }
+
+    // Step 2: execute after the timelock (second proposal).
+    public fn execute_impl_update(): Result<bool, uint> {
+        let now = block.time;
+        let update = pending_impl_update ?? return ERR_SANITY_PROPOSAL;
+        check_dao_auth()?;
+        require(now >= update.scheduled_at + IMPL_UPDATE_TIMELOCK, ERR_IMPL_UPDATE_NOT_READY);
+        .dao-executor.set_impl(update.new_impl)?;
+        pending_impl_update = none;
+
+        print({
+            action: "dao-execute-impl-update",
+            caller: tx.sender,
+            data: { new_impl: update.new_impl, executed_at: now },
+        });
+        return ok(true);
+    }
+
+    // `!`: unwrap-panic of the original (no pending update: stop without a code).
+    @allow(unwrap-panic)
+    public fn cancel_impl_update(): Result<bool, uint> {
+        check_dao_auth()?;
+        require(pending_impl_update.is_some(), ERR_SANITY_PROPOSAL);
+
+        print({
+            action: "dao-cancel-impl-update",
+            caller: tx.sender,
+            data: { cancelled_impl: pending_impl_update!.new_impl },
+        });
+        pending_impl_update = none;
+        return ok(true);
+    }
+
+    // -- Proposals ------------------------------------------------------------
+
+    public fn propose(script: principal, urgent: bool): Result<uint, uint> {
+        let id = nonce;
+        let now = block.time;
+        let expiry = now + default_expiry_duration;
+        check_signer_auth()?;
+
+        proposals[id] = {
+            script: script,
+            approvals: [tx.sender],
+            executed: false,
+            created_at: now,
+            urgent: urgent,
+            expires_at: expiry,
+        };
+        nonce = id + 1;
+        return ok(id);
+    }
+
+    // `!`: unwrap-panic of the original, allowed statement by statement (T7, W2).
+    public fn approve(id: uint): Result<bool, uint> {
+        // Unknown proposal.
+        @allow(unwrap-panic)
+        let proposal = proposals[id]!;
+        let approvals = proposal.approvals;
+        // Approval list already full: as-max-len? returns none.
+        @allow(unwrap-panic)
+        let napprovals = approvals.append(tx.sender).as_max_len(20)!;
+        check_signer_auth()?;
+
+        // Expiry first.
+        require(block.time < proposal.expires_at, ERR_PROPOSAL_EXPIRED);
+        require(
+            !proposal.executed && approvals.index_of(tx.sender).is_none(),
+            ERR_SANITY_PROPOSAL);
+
+        proposals[id] = { ...proposal, approvals: napprovals };
+        return ok(true);
+    }
+
+    // `!`: unwrap-panic of the original on an unknown proposal.
+    @allow(unwrap-panic)
+    public fn execute(id: uint, script: Trait<ProposalScript>): Result<bool, uint> {
+        let proposal = proposals[id]!;
+        let mature_at = proposal.created_at + TIMELOCK;
+        let current_threshold = threshold;
+        let approvals = proposal.approvals.len();
+        let now = block.time;
+        check_signer_auth()?;
+
+        require(now < proposal.expires_at, ERR_PROPOSAL_EXPIRED);
+        require(
+            !proposal.executed
+                && contract.of(script) == proposal.script
+                && approvals >= current_threshold
+                && (now >= mature_at || proposal.urgent),
+            ERR_SANITY_PROPOSAL);
+
+        proposals[id] = { ...proposal, executed: true };
+        return .dao-executor.execute_proposal(script);
+    }
+}

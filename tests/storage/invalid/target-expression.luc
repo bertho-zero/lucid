@@ -1,0 +1,10 @@
+// Non-assignable target: an expression that is not storage.
+// expected 7:9: error: `g() = …`: this expression receives no assignment. Only a state variable (`x = v;`, `x += v;`) or a map entry (`m[k] = v;`) receives an assignment
+
+contract Invalid {
+    private fn g(): uint { return 1; }
+    public fn f(): Result<bool, uint> {
+        g() = 2;
+        return ok(true);
+    }
+}

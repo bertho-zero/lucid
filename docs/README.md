@@ -1,0 +1,40 @@
+# Lucid documentation
+
+The language guide describes Lucid 0.12 topic by topic, with the Clarity each form produces and the messages the compiler gives. The [specification](../SPEC.md) states the grammar and the translation rules in one place.
+
+## Language guide
+
+| Page | Content |
+|---|---|
+| [Naming](naming.md) | Lucid names and Clarity names: the three classes of names, the conversion rule, `@name("…")`, external names, collisions, deployment names |
+| [Values and types](types.md) | `match`, `?` propagation and token operations; type aliases; the type checker, integer literals, read-only functions, what is left to Clarinet |
+| [Storage](storage.md) | `state`, maps and tokens: `m[k] = v`, compound assignments, the tuple spread, `insert`, supply caps |
+| [Control flow](control-flow.md) | The three block positions, guards, `if let`, `match` as a statement, what the compiler produces, the depth of the produced Clarity |
+| [Reporting errors](errors.md) | Error constants, `require`, `?? return` and when its exit value is evaluated |
+| [Lists](lists.md) | `map`, `filter`, `fold`, `as_max_len`, indexing with brackets, typing rules and pitfalls |
+| [Asset outflows](assets.md) | `as contract`, `restrict assets`, allowances and `burn` |
+| [Contracts, imports and traits](contracts.md) | The `contract` block, comments, imports (the structs, type aliases and constants of a file, a contract and its traits by name), calling other contracts, traits |
+| [Standard library](stdlib.md) | Reference: STX, context roots (`stx`, `contract`, `block`, `chain`, `tx`), blocks read at a height, consensus encoding, value methods, list literals, `clarity::` |
+| [Warnings](warnings.md) | The fifteen warnings, the lints of Clarinet that Lucid relays, `--deny-warnings`, `@allow(…)` and the `allow` field of the manifest |
+
+## Using the compiler
+
+| Page | Content |
+|---|---|
+| [Building a project](project.md) | `lucidc build`, the `lucid.json` manifest, build outputs, compiling a single contract, dependencies, validation by Clarinet, error messages |
+| [The examples](examples.md) | The six example contracts, and the cost of the Clarity Coin transfer compared with the Stacks Cookbook |
+| [Selling an NFT for Clarity Coin](../examples/SALE.md) | The marketplace example: listing, buying, rollback, error codes |
+| [Migration notes](migration.md) | From v0.11 to v0.12, from v0.10 to v0.11, and from v0.7 to v0.8 |
+
+## Verification
+
+| Page | Content |
+|---|---|
+| [Testing and verification](testing.md) | The test suites, the documentation snippets, the coverage matrix, the concordance oracle, mutations, the corpus |
+| [Coverage matrix](coverage-matrix.html) | For each Clarity primitive, its Lucid form and the examples executed on Clarity 7 (open the file locally) |
+| [Corpus provenance](../corpus/SOURCES.md) | The eight real contracts ported to Lucid, their sources and licences |
+| [Friction log](../corpus/BACKLOG.md) | What porting the corpus revealed, measured version after version |
+
+## Project
+
+[Specification](../SPEC.md) · [Changelog](../CHANGELOG.md) · [Roadmap](../PLAN.md) · [Contributing](../CONTRIBUTING.md)

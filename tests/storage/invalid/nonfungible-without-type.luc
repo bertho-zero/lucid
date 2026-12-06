@@ -1,0 +1,6 @@
+// A non-fungible token requires the type of its identifiers.
+// expected 5:27: error: `nonfungible` requires the type of its identifiers: `Token<uint>`
+
+contract Invalid {
+    nonfungible art: Token;
+}

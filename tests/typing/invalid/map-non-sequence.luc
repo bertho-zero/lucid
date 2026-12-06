@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 7:16: error: `.map(f, …sequences)` applies to a list, a buffer or a string, found uint
+
+contract Invalid {
+    private fn inc(n: uint): uint { return n + 1; }
+    readonly fn f(n: uint): uint {
+        return n.map(inc).len();
+    }
+}

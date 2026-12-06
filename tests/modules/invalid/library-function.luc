@@ -1,0 +1,4 @@
+// A library declares structs and constants only.
+// expected 4:1: error: a file without `contract` declares structs and constants, for other files to import; a function belongs to a contract
+struct Order { id: uint }
+readonly fn first(): uint { return 1u; }

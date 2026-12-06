@@ -1,0 +1,10 @@
+// Spread without a field: it changes nothing.
+// expected 7:18: error: `{ ...config }` changes nothing: write `config`. A spread is written with the fields it replaces or adds: `{ ...config, field: value }`
+
+contract Invalid {
+    state config: { fee: uint } = { fee: 1 };
+    public fn f(): Result<bool, uint> {
+        config = { ...config };
+        return ok(true);
+    }
+}

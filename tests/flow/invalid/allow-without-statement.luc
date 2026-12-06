@@ -1,0 +1,11 @@
+// @allow at the end of a block, with no statement to follow.
+// expected 8:9: error: expected a statement after `@allow(…)`: it is written before a statement, a function or `contract`
+contract Probe {
+    public fn f(c: bool): Result<bool, uint> {
+        if c {
+            print(1);
+            @allow(unwrap-panic)
+        }
+        return ok(true);
+    }
+}

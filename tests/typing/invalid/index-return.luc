@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:16: error: return type: `f` is declared to return uint, but this value is of type uint?; the value is optional: handle it with `?? default`, `?? return e`, `!` or `match`
+
+contract Invalid {
+    readonly fn f(xs: List<uint, 3>): uint {
+        return xs[0];
+    }
+}

@@ -1,0 +1,6 @@
+// A struct and a type alias with the same name.
+// expected 5:10: error: duplicate type name `Entry`: the struct `Entry` (line 4) already has it; rename the type alias
+contract StructThenAlias {
+    struct Entry { amount: uint }
+    type Entry = uint;
+}

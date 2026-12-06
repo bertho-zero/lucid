@@ -1,0 +1,29 @@
+// Warning all-assets-unsafe: the all_assets_unsafe allocation removes every limit.
+// warning 9:33 [all-assets-unsafe] `all_assets_unsafe` lets the block move out all the assets of the contract, without limit: the protection of `as contract` is gone
+// warning 12:26 [all-assets-unsafe] `all_assets_unsafe` lets the block move out all the assets of the contract, without limit: the protection of `as contract` is gone
+contract AllAssetsUnsafe {
+    interface script { fn run(): Result<bool, uint>; }
+
+    // Positives: as a return value, as a statement.
+    public fn execute(s: Trait<script>): Result<bool, uint> {
+        return as contract with all_assets_unsafe { s.run()? };
+    }
+    public fn twice(s: Trait<script>): Result<bool, uint> {
+        as contract with all_assets_unsafe { s.run()? }?;
+        return ok(true);
+    }
+
+    // Negatives: enumerated allocations, or none.
+    public fn bounded(s: Trait<script>, amount: uint): Result<bool, uint> {
+        return as contract with stx(amount), pox { s.run()? };
+    }
+    public fn nothing(s: Trait<script>): Result<bool, uint> {
+        return as contract { s.run()? };
+    }
+
+    // Local suppression.
+    @allow(all-assets-unsafe)
+    public fn trusted(s: Trait<script>): Result<bool, uint> {
+        return as contract with all_assets_unsafe { s.run()? };
+    }
+}

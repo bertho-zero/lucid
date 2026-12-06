@@ -1,0 +1,8 @@
+contract Repro {
+    const TIMELOCK = 10u;
+    state timelock: uint = 1u;
+    readonly fn f(amount: uint): uint {
+        let total = amount + 1u;   // `Timelock` below: case mistake on TIMELOCK
+        return total + TIMELOCK + timelock + Timelock;
+    }
+}

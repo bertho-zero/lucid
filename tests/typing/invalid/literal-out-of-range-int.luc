@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:19: error: this literal exceeds the bound of an int (2^127 - 1) and nothing in its context makes it a uint; for a uint, write the suffix `u`
+
+contract Invalid {
+    readonly fn f(): int {
+        let big = 170141183460469231731687303715884105728;
+        return big;
+    }
+}

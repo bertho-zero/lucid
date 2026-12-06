@@ -1,0 +1,3 @@
+// The constants that Relayed.luc imports.
+const LIMIT: uint = 10u;
+const SPARE: uint = 20u;

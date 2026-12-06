@@ -1,0 +1,85 @@
+// Lucid port of ExecutorDAO (Marvin Janssen): the core of the DAO.
+// The original is in Clarity 1 (`as-contract`, `block-height`); the port targets Clarity 6/7
+// where these forms no longer exist: `current-contract`, `as-contract?`, `stacks-block-height`.
+
+import { proposal-trait as ProposalTrait } from .proposal-trait;
+import { extension-trait as ExtensionTrait } from .extension-trait;
+
+contract ExecutorDao {
+    const ERR_UNAUTHORISED = err(1000);
+    const ERR_ALREADY_EXECUTED = err(1001);
+    const ERR_INVALID_EXTENSION = err(1002);
+
+    struct ExtensionSwitch { extension: principal, enabled: bool }
+
+    state executive: principal = tx.sender;
+    map executed_proposals: Map<principal, uint>;
+    map extensions: Map<principal, bool>;
+
+    // --- Authorization
+
+    private fn is_self_or_extension(): Result<bool, uint> {
+        require(tx.sender == contract.self || is_extension(contract.caller), ERR_UNAUTHORISED);
+        return ok(true);
+    }
+
+    // --- Extensions
+
+    readonly fn is_extension(extension: principal): bool {
+        return extensions[extension] ?? false;
+    }
+
+    public fn set_extension(extension: principal, enabled: bool): Result<bool, uint> {
+        is_self_or_extension()?;
+        print({ event: "extension", extension: extension, enabled: enabled });
+        return ok(extensions.set(extension, enabled));
+    }
+
+    private fn set_extensions_iter(item: ExtensionSwitch): bool {
+        print({ event: "extension", extension: item.extension, enabled: item.enabled });
+        return extensions.set(item.extension, item.enabled);
+    }
+
+    public fn set_extensions(extension_list: List<ExtensionSwitch, 200>): Result<List<bool, 200>, uint> {
+        is_self_or_extension()?;
+        return ok(extension_list.map(set_extensions_iter));
+    }
+
+    // --- Proposals
+
+    readonly fn executed_at(proposal: Trait<ProposalTrait>): uint? {
+        return executed_proposals[contract.of(proposal)];
+    }
+
+    // all_assets_unsafe: a proposal runs arbitrary code on behalf of the DAO, that is its
+    // purpose (the original uses as-contract, without limit). Applies to the three blocks.
+    @allow(all-assets-unsafe)
+    public fn execute(proposal: Trait<ProposalTrait>, sender: principal): Result<bool, uint> {
+        is_self_or_extension()?;
+        require(
+            executed_proposals.insert(contract.of(proposal), block.height),
+            ERR_ALREADY_EXECUTED);
+        print({ event: "execute", proposal: proposal });
+        return as contract with all_assets_unsafe { proposal.execute(sender)? };
+    }
+
+    // --- Bootstrap
+
+    @allow(all-assets-unsafe)
+    public fn construct(proposal: Trait<ProposalTrait>): Result<bool, uint> {
+        let sender = tx.sender;
+        require(sender == executive, ERR_UNAUTHORISED);
+        executive = contract.self;
+        return as contract with all_assets_unsafe { execute(proposal, sender)? };
+    }
+
+    // --- Extension callbacks
+
+    @allow(all-assets-unsafe)
+    public fn request_extension_callback(extension: Trait<ExtensionTrait>, memo: Buff<34>): Result<bool, uint> {
+        let sender = tx.sender;
+        require(is_extension(contract.caller), ERR_INVALID_EXTENSION);
+        require(contract.caller == contract.of(extension), ERR_INVALID_EXTENSION);
+        return as contract with all_assets_unsafe { extension.callback(sender, memo)? };
+    }
+}

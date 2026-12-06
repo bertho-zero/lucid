@@ -1,0 +1,27 @@
+contract Fallback {
+    state hits: uint = 0;
+
+    private fn fallback(): uint {
+        hits += 1;
+        return 9;
+    }
+
+    public fn pick(value: uint?): Result<uint, uint> {
+        return ok(value ?? fallback());
+    }
+
+    public fn remember(value: Result<uint, uint>): Result<uint, uint> {
+        let accepted = value?;
+        hits += 1;
+        return ok(accepted);
+    }
+
+    public fn cancel(): Result<bool, uint> {
+        hits += 1;
+        return err(900);
+    }
+
+    readonly fn seen(): uint {
+        return hits;
+    }
+}

@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:23: error: `x` is annotated bool, but this value is of type uint
+
+contract Invalid {
+    readonly fn f(): bool {
+        let x: bool = clarity<uint> { u1 };
+        return x;
+    }
+}

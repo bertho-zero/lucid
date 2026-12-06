@@ -1,0 +1,7 @@
+contract Repro {
+    const ERR_X = err(200u);
+    public fn f(a: uint): Result<bool, uint> {
+        require(a > 0u, ERR_X);
+        return ok(true);
+    }
+}

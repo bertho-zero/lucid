@@ -1,0 +1,9 @@
+// Rule 3: a reference uses the Lucid name, never the name published by @name.
+// expected 7:16: error: `` `Megapont-Ape-Club` ``: the token `megapont_ape_club` (line 5) publishes this name, but a reference repeats its Lucid name: write `megapont_ape_club`
+
+contract Invalid {
+    @name("Megapont-Ape-Club") nonfungible megapont_ape_club: Token<uint>;
+    readonly fn f(id: uint): principal? {
+        return `Megapont-Ape-Club`.owner_of(id);
+    }
+}

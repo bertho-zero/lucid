@@ -1,0 +1,8 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:21: error: `&&` expects a bool, found uint; compare explicitly, for example `x > 0u`
+
+contract Invalid {
+    readonly fn f(a: bool, n: uint): bool {
+        return a && n;
+    }
+}

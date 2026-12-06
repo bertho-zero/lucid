@@ -1,0 +1,142 @@
+# Lucid
+
+[![CI](https://github.com/bertho-zero/lucid/actions/workflows/ci.yml/badge.svg)](https://github.com/bertho-zero/lucid/actions/workflows/ci.yml)
+
+Lucid is a language for Stacks smart contracts that compiles to Clarity 7. It gives Clarity a syntax with blocks, infix operators, explicit types and early exits, and nothing else: every Lucid operation maps to a read, a write or an exit that you can find in the produced Clarity file, and that file is the contract you publish.
+
+The compiler, `lucidc`, is written in Rust. It checks names and types itself, gives its diagnostics in Lucid terms on the faulty expression, then has Clarinet validate the contract it produces.
+
+## Why Lucid
+
+- **The published contract stays readable.** Lucid adds no runtime and no function you did not write: `require(c, ERR)` is `(asserts! c ERR)`, `m[k] = v;` is `(map-set m k v)`, `x?` is `(try! x)`. A name has one spelling in each language, `last_id` ↔ `last-id`, in both directions.
+- **Errors before deployment, in Lucid terms.** The type checker answers before Clarinet, in one or two milliseconds, at the position of the faulty expression, and never refuses a program that Clarinet accepts. Fifteen warnings flag constructs that compile but often hide a defect (`x!` that aborts without an error code, `tx.sender` inside `as contract`, an ignored `insert`, the time of the current block, always `none`, a token transfer from a sender that nothing checks…), and the lints that Clarinet finds in the produced Clarity are relayed.
+- **Measured, not claimed.** Of the 148 entries active in Clarity 7, 105 have a dedicated Lucid form, 43 a qualified form `clarity::name(…)`, and none needs an embedded `clarity` block any more (4 in 0.11.0). Every form is compiled and executed in simnet; the [coverage matrix](docs/coverage-matrix.html) shows the examples. Eight real contracts (DeFi lending, NFT collection, DAO, multisig, treasury, BNS resolver…) were ported and are compared in simnet with their originals: results, events, balances and ABI.
+
+## Example
+
+[examples/Token.luc](examples/Token.luc): the deployer can mint a capped fungible token, and the contract counts the mints of each recipient.
+
+```lucid
+contract Token {
+    const OWNER = tx.sender;
+    const OWNER_ONLY = err(100);
+    const ZERO_AMOUNT = err(101);
+
+    fungible token: Token(max_supply: 1_000_000);
+    map mints: Map<principal, uint>;
+
+    public fn mint(to: principal, amount: uint): Result<bool, uint> {
+        require(contract.caller == OWNER, OWNER_ONLY);
+        require(amount > 0, ZERO_AMOUNT);
+        token.mint(amount, to)?;
+        let previous = mints[to] ?? 0;
+        mints[to] = previous + 1;
+        return ok(true);
+    }
+
+    readonly fn count(who: principal): uint {
+        return mints[who] ?? 0;
+    }
+
+    readonly fn balance(who: principal): uint {
+        return token.balance_of(who);
+    }
+}
+```
+
+The compiler produces [examples/clarity/token.clar](examples/clarity/token.clar):
+
+```clarity
+(define-constant OWNER tx-sender)
+
+(define-constant OWNER_ONLY (err u100))
+
+(define-constant ZERO_AMOUNT (err u101))
+
+(define-fungible-token token u1000000)
+
+(define-map mints principal uint)
+
+(define-public (mint (to principal) (amount uint))
+  (begin
+    (asserts! (is-eq contract-caller OWNER) OWNER_ONLY)
+    (asserts! (> amount u0) ZERO_AMOUNT)
+    (try! (ft-mint? token amount to))
+    (let ((previous (match (map-get? mints to) lucid-opt-0 lucid-opt-0 u0)))
+      (map-set mints to (+ previous u1))
+      (ok true))))
+
+(define-read-only (count (who principal))
+  (match (map-get? mints who) lucid-opt-1 lucid-opt-1 u0))
+
+(define-read-only (balance (who principal))
+  (ft-get-balance token who))
+```
+
+A mistake is reported on the Lucid source, before Clarinet runs:
+
+<!-- lucid program Vault.luc
+contract Vault {
+    map balances: Map<principal, uint>;
+
+    readonly fn balance(who: principal): uint {
+        return balances[who];
+    }
+}
+-->
+```text
+Vault.luc:5:16: error: return type: `balance` is declared to return uint, but this value is of type uint?; the value is optional: handle it with `?? default`, `?? return e`, `!` or `match`
+ 5 |         return balances[who];
+   |                ^^^^^^^^^^^^^
+```
+
+## Install and build
+
+Requirements: Linux x86-64, Rust 1.100 or later, and [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) in the `PATH` (the compiler calls it to validate each contract; `CLARINET=/path` or `--clarinet PATH` selects another binary).
+
+```bash
+cargo build --release --locked      # produces target/release/lucidc
+```
+
+## Quick start
+
+Compile one contract to Clarity (without `-o`, the checked contract is written to standard output):
+
+```bash
+./target/release/lucidc examples/Token.luc --contract-name token -o token.clar
+```
+
+Compile the six example contracts as one Clarinet project, described by [lucid.json](lucid.json), and call the token in a console:
+
+```bash
+manifest=$(./target/release/lucidc build) &&
+  clarinet console -m "$manifest" -e '(contract-call? .clarity-coin get-symbol)'
+# (ok "CC")
+```
+
+`lucidc build` prints the path of the `Clarinet.toml` it produced, under `build/4.1/`. [Building a project](docs/project.md) describes the manifest, dependencies on deployed contracts and the build outputs; the [examples](docs/examples.md) page lists what each example shows.
+
+## Project status
+
+Lucid 0.12.0 targets Clarity 7 at epoch 4.1, its only target. Clarity 7 is active on testnet and activates on mainnet at Bitcoin block 979,500 (SIP-046), expected around December 9, 2026. A Lucid contract can still call contracts deployed in earlier Clarity versions.
+
+The language is before 1.0 and still changes in breaking ways: a removed form is refused with a message that gives the new one, and [docs/migration.md](docs/migration.md) lists the changes. The [changelog](CHANGELOG.md) records each version with its measurements, the last one 0.12.0 (unified imports, Lucid forms for the last four block-only primitives, effect analysis of `readonly` functions, depth checks of the produced Clarity, type aliases, the warning `unchecked-sender`, the lints of Clarinet relayed, documentation snippets compiled by the tests); the [roadmap](PLAN.md) gives the next version, v0.13: source maps, a formatter, a language server and the question of comments in the published Clarity.
+
+## Documentation
+
+- [Language guide](docs/README.md): naming, values and types, storage, control flow, errors, lists, asset outflows, contracts, imports and traits, standard library, warnings.
+- [Specification](SPEC.md): grammar, typing rules and translation to Clarity.
+- [Testing and verification](docs/testing.md): the test suites, the documentation snippets, the coverage matrix, the concordance oracle, mutations and the corpus of real contracts ([provenance](corpus/SOURCES.md), [friction log](corpus/BACKLOG.md)).
+- [Contributing](CONTRIBUTING.md): build, verification commands, continuous integration, issues and the invariants every change keeps.
+- [Security policy](SECURITY.md): a miscompilation that can lose funds is reported privately; supported versions and scope.
+
+## License
+
+Lucid is licensed under either of
+
+- the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)), or
+- the MIT license ([LICENSE-MIT](LICENSE-MIT)),
+
+at your option. Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Lucid by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+
+The contracts of the corpus keep their own licences, listed in [corpus/SOURCES.md](corpus/SOURCES.md) (MIT licence texts in [corpus/LICENSES/](corpus/LICENSES/)). No binary is distributed: Cargo fetches the Rust dependencies with their own licences.

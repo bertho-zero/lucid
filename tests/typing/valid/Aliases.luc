@@ -1,0 +1,42 @@
+// Type aliases (v0.12): the expected type of a literal comes through an alias as through the type
+// it stands for, and a type error shows the alias and its type. The literals are written without
+// suffix: the mutations move what the inference decides.
+contract Aliases {
+    type Amount = uint;
+    type Delta = int;
+    type Memo = Buff<4>?;
+    type Amounts = List<Amount, 3>;
+    type Entry = { amount: Amount, delta: Delta, memo: Memo };
+    type Answer = Result<Amount, Amount>;
+
+    const LIMIT: Amount = 100;
+    const ERR_LIMIT = err(7);
+    state total: Amount = 0;
+    state drift: Delta = 0;
+    map entries: Map<Amount, Entry>;
+
+    public fn add(amount: Amount, memo: Memo): Answer {
+        require(amount > 0, ERR_LIMIT);
+        require(total + amount <= LIMIT, err(8));
+        total += amount;
+        drift -= 1;
+        entries[total] = { amount: amount, delta: drift, memo: memo };
+        return ok(total);
+    }
+    readonly fn sum(xs: Amounts): Amount {
+        return xs.fold(plus, 0);
+    }
+    private fn plus(x: Amount, acc: Amount): Amount {
+        return x + acc;
+    }
+    readonly fn entry(id: Amount): Entry? {
+        return entries[id];
+    }
+    readonly fn first(xs: Amounts): Amount {
+        let head: Amount = xs[0] ?? 0;
+        return head + 1;
+    }
+    readonly fn note(m: Memo): Buff<4> {
+        return m ?? 0x00;
+    }
+}

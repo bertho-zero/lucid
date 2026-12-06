@@ -1,0 +1,11 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// So does a transfer of STX, even inside the body of an asset block.
+// expected 8:13: error: `stx.transfer(10, contract.self, to)` transfers STX, but `pay` is declared readonly: a readonly function writes nothing. Declare it `public` or `private`
+
+contract Invalid {
+    readonly fn pay(to: principal): Result<bool, uint> {
+        return as contract with stx(10) {
+            stx.transfer(10, contract.self, to)?
+        };
+    }
+}

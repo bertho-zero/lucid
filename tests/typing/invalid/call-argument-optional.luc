@@ -1,0 +1,10 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 8:18: error: argument `a` of `g`: expected uint, found uint?; the value is optional: handle it with `?? default`, `?? return e`, `!` or `match`
+
+contract Invalid {
+    map m: Map<uint, uint>;
+    private fn g(a: uint): uint { return a; }
+    readonly fn f(): uint {
+        return g(m[1u]);
+    }
+}

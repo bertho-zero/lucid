@@ -1,0 +1,8 @@
+// A family takes one height.
+// expected 6:22: error: `block.tenure_info(height)` expects 1 argument (height), found 0
+
+contract Invalid {
+    readonly fn f(): uint? {
+        return block.tenure_info().time;
+    }
+}

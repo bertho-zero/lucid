@@ -1,0 +1,9 @@
+// Rule 4: a contract whose actual name has no Lucid spelling.
+// --dep BNS-V2=../traits.clar
+// expected 7:17: error: unknown contract `bns_v2` (`bns-v2`): neither a contract of the project nor a dependency of this name; close actual name: BNS-V2; write `.BNS-V2`. A dependency is declared with --dep NAME=file.clar or in `dependencies` of the manifest
+
+contract Invalid {
+    readonly fn f(): Result<uint, uint> {
+        return .bns_v2.get_price(1);
+    }
+}
