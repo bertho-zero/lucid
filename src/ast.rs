@@ -6,6 +6,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
 pub struct Error {
     pub at: At,
+    // The end of what the error points at, when known; otherwise the end of the token at `at`
+    // (lexer.rs, `token_end`).
+    pub end: Option<At>,
     pub message: String,
 }
 // Context roots: `tx.sender`, `contract.self`, `stx.transfer(…)`, `block.height`, `chain.id`.
@@ -38,8 +41,48 @@ pub fn example(body: &str) -> String {
 pub fn fail<T>(at: At, msg: impl Into<String>) -> Result<T> {
     Err(Error {
         at,
+        end: None,
         message: msg.into(),
     })
+}
+// An error that points at a name, an expression or a fragment of Clarity, from its start to its
+// end.
+pub fn fail_on<T>(x: &impl Spanned, msg: impl Into<String>) -> Result<T> {
+    let (at, end) = x.span();
+    Err(Error {
+        at,
+        end: Some(end),
+        message: msg.into(),
+    })
+}
+// What a diagnostic can point at: its start and its end in the source.
+pub trait Spanned {
+    fn span(&self) -> (At, At);
+}
+impl<T: Spanned + ?Sized> Spanned for &T {
+    fn span(&self) -> (At, At) {
+        (**self).span()
+    }
+}
+impl<T: Spanned + ?Sized> Spanned for Box<T> {
+    fn span(&self) -> (At, At) {
+        (**self).span()
+    }
+}
+impl Spanned for Name {
+    fn span(&self) -> (At, At) {
+        (self.at, self.end())
+    }
+}
+impl Spanned for Expr {
+    fn span(&self) -> (At, At) {
+        (self.at, self.end)
+    }
+}
+impl Spanned for Sexp {
+    fn span(&self) -> (At, At) {
+        (self.at, self.at + self.text.len())
+    }
 }
 impl fmt::Display for Error {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {

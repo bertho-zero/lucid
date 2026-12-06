@@ -68,6 +68,17 @@ jobs:
           python3 --version
 
       - run: cargo build --release --locked
+      # The diagnostics of lucidc on the examples become annotations of the run. The problem
+      # matcher reads the human format, and is registered for this step only: the suites below
+      # print refused programs on purpose.
+      - name: Examples, diagnostics as annotations
+        run: |
+          echo "::add-matcher::.github/lucidc-problem-matcher.json"
+          code=0
+          target/release/lucidc build --deny-warnings > /dev/null || code=$?
+          echo "::remove-matcher owner=lucidc::"
+          echo "::remove-matcher owner=lucidc-global::"
+          exit "$code"
       - run: cargo fmt --check
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings

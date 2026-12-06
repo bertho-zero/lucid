@@ -186,27 +186,32 @@ fn check(
             for d in diags.iter().filter(|d| d["level"] == "Error") {
                 let message = d["message"].as_str().unwrap_or("Clarity error");
                 let span = &d["spans"][0];
-                let line = span["start_line"].as_u64().unwrap_or(1) as usize;
-                let col = span["start_column"].as_u64().unwrap_or(1) as usize;
+                let number = |key: &str| span[key].as_u64().unwrap_or(1) as usize;
+                let (line, col) = (number("start_line"), number("start_column"));
                 let diagnostic = if let Some(c) = source {
+                    // At the Lucid source of the flagged Clarity: its start, and the token there
+                    // (source maps, 13b-2, will give the range).
                     let at = document(c, annotations).origin(line, col);
+                    let end = crate::lexer::Lexer::token_end(&c.source, at);
                     let message = format!("{kind}: {message}");
                     Diagnostic::at(
                         &c.path,
                         &c.source,
-                        (at, at),
+                        (at, end),
                         Severity::Error,
                         message,
                         false,
                     )
                 } else {
-                    // A Clarity dependency, at its place in the file that Clarinet checked, a copy
-                    // of the dependency.
+                    // A Clarity dependency, at Clarinet's range in the file it checked, a copy of
+                    // the dependency; Clarinet's end column is the last one of the range.
                     let checked = fs::read_to_string(dir.join(file)).unwrap_or_default();
+                    let end = (number("end_line"), number("end_column") + 1);
+                    let location = Location::lines(dependency, &checked, (line, col), end);
                     Diagnostic {
                         severity: Severity::Error,
                         message: message.to_owned(),
-                        location: Some(Location::at_line(dependency, &checked, line, col)),
+                        location: Some(location),
                         excerpt: false,
                     }
                 };

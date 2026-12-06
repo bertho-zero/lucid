@@ -3,7 +3,7 @@
 // A file without `contract` (a library) holds only these; a contract file shares them too.
 // Functions, state, maps, tokens and traits are never imported from a file: they belong to a
 // deployed contract, imported by its name (`import coin from .clarity_coin;`, parser.rs).
-use crate::{ast::*, diagnostic, parser::Parser, Failure};
+use crate::{ast::*, diagnostic, diagnostic_on, failure, parser::Parser, Failure};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -92,8 +92,7 @@ impl Modules {
 
     // A contract file, with the structs and the constants of the files it imports.
     pub fn contract(&mut self, path: &Path, source: &str) -> FileResult<Module> {
-        let mut module =
-            Parser::parse(source).map_err(|e| diagnostic(path, source, e.at, &e.message))?;
+        let mut module = Parser::parse(source).map_err(|e| failure(path, source, &e))?;
         if module.library {
             let at = source.len() - source.trim_start().len();
             return Err(diagnostic(
@@ -237,7 +236,7 @@ impl Modules {
             for item in &import.items {
                 let name = &item.name.text;
                 let local = item.local();
-                let fail = |message: String| Err(diagnostic(path, source, item.name.at, &message));
+                let fail = |message: String| Err(diagnostic_on(path, source, &item.name, &message));
                 if !seen.insert(name) {
                     return fail(format!(
                         "duplicate import: `{name}` is already imported from {written}"
@@ -260,15 +259,15 @@ impl Modules {
                 // The form of a local name given with `as`: that of what it names.
                 let alias = |problem: Option<String>| match (&item.alias, problem) {
                     (Some(alias), Some(problem)) => {
-                        Err(diagnostic(path, source, alias.at, &problem))
+                        Err(diagnostic_on(path, source, alias, &problem))
                     }
                     _ => Ok(()),
                 };
                 if let Some(alias) = item.alias.as_ref().filter(|a| a.exact) {
-                    return Err(diagnostic(
+                    return Err(diagnostic_on(
                         path,
                         source,
-                        alias.at,
+                        alias,
                         &format!(
                             "{}: an imported name is written without backticks",
                             names::code(&alias.to_string())
@@ -357,8 +356,7 @@ impl Modules {
             return Ok(exports.clone());
         }
         let source = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let module =
-            Parser::parse(&source).map_err(|e| diagnostic(path, &source, e.at, &e.message))?;
+        let module = Parser::parse(&source).map_err(|e| failure(path, &source, &e))?;
         self.loading.push((canonical.to_owned(), path.to_owned()));
         let imported = self.imports(path, &source, &module);
         self.loading.pop();
@@ -381,7 +379,7 @@ impl Modules {
         module: Module,
         imported: &mut Imported,
     ) -> FileResult<(Exports, bool, Vec<Import>)> {
-        let failure = |e: Error| diagnostic(path, source, e.at, &e.message);
+        let failure = |e: Error| failure(path, source, &e);
         let line = |at: At| source[..at.min(source.len())].matches('\n').count() + 1;
         let library = module.library;
         let mut structs = vec![];
@@ -402,10 +400,10 @@ impl Modules {
                 }
                 DeclKind::Const(name, annotation, value) => {
                     if let Some(item) = imported.items.iter().find(|i| i.local == name.text) {
-                        return Err(diagnostic(
+                        return Err(diagnostic_on(
                             path,
                             source,
-                            name.at,
+                            &name,
                             &format!(
                                 "`{name}` is already imported (line {}); rename the constant, or \
                                  import it under another name with `as`",
@@ -936,6 +934,7 @@ impl Scope {
             return Ok(t.clone());
         }
         let (origin, t) = self.definitions.get(name).cloned().ok_or_else(|| Error {
+            end: None,
             at,
             message: format!("unknown type `{name}`"),
         })?;

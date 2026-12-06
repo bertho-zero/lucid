@@ -31,13 +31,13 @@ npm test --prefix tests
 python3 verify.py
 ```
 
-`npm test --prefix tests` runs, in order: the link checker of the documentation, the documentation snippets (`docs`), every simnet suite (conformance, marketplace, project, modules, aliases, control, flow, depth, naming, stdlib, lists, storage, blocks, assets), the coverage matrix check, the type checker suites (`typing`, `warnings`), the mutation trials and the corpus. The whole run is wrapped by the concordance oracle, which compares the types inferred by the compiler with the interface Clarinet returns for every contract compiled along the way. A single suite runs with `npm run test:<name> --prefix tests` (for example `test:flow`, `test:blocks`, `test:corpus`, `test:links`, `test:docs`). [docs/testing.md](docs/testing.md) describes what each suite verifies.
+`npm test --prefix tests` runs, in order: the link checker of the documentation, the documentation snippets (`docs`), every simnet suite (conformance, marketplace, project, modules, aliases, control, flow, depth, naming, stdlib, lists, storage, blocks, assets), the coverage matrix check, the type checker suites (`typing`, `warnings`), the diagnostics as JSON (`messages`), the mutation trials and the corpus. The whole run is wrapped by the concordance oracle, which compares the types inferred by the compiler with the interface Clarinet returns for every contract compiled along the way. A single suite runs with `npm run test:<name> --prefix tests` (for example `test:flow`, `test:blocks`, `test:corpus`, `test:links`, `test:docs`). [docs/testing.md](docs/testing.md) describes what each suite verifies.
 
 After the run, the tree must be unchanged: the marketplace suite compares the six contracts it compiles with `examples/clarity/`, and the corpus suite recompiles the eight ports in place, so `git status --short` must show nothing new under `examples/clarity/` and `corpus/`.
 
 ## Continuous integration
 
-[.github/workflows/ci.yml](.github/workflows/ci.yml) runs the commands above on each push to `main` and each pull request, on Ubuntu 24.04, with the Rust of `rust-toolchain.toml`, Node.js 24, the Python 3.12 of the runner and Clarinet 4.2.0 downloaded from its release and checked against its SHA-256. It then fails if the tree changed: `git status --porcelain` must print nothing. The 2,000 mutation trials are not part of it.
+[.github/workflows/ci.yml](.github/workflows/ci.yml) runs the commands above on each push to `main` and each pull request, on Ubuntu 24.04, with the Rust of `rust-toolchain.toml`, Node.js 24, the Python 3.12 of the runner and Clarinet 4.2.0 downloaded from its release and checked against its SHA-256. After the build, it compiles the examples (`lucidc build --deny-warnings`) with a problem matcher, [.github/lucidc-problem-matcher.json](.github/lucidc-problem-matcher.json), which turns each diagnostic of that step into an annotation of the run ([Annotations in GitHub Actions](docs/project.md#annotations-in-github-actions)). It then fails if the tree changed: `git status --porcelain` must print nothing. The 2,000 mutation trials are not part of it.
 
 ## Invariants
 

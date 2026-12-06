@@ -446,8 +446,8 @@ fn written<T>(
         }
     }
     match close {
-        Some(lucid) => fail(
-            n.at,
+        Some(lucid) => fail_on(
+            &n,
             format!(
                 "`{}`: write `{}` (the standard library is written one way only, \
                  in snake_case)",
@@ -759,7 +759,7 @@ impl<'a> Lower<'a> {
             };
             let advice =
                 (!real.is_empty()).then(|| names::advice(&n.text, &real, "field", names::writing));
-            return fail(n.at, Self::capital(n, advice));
+            return fail_on(&n, Self::capital(n, advice));
         }
         Ok(clarity)
     }
@@ -776,8 +776,8 @@ impl<'a> Lower<'a> {
     // A name that Lucid keeps for itself: a root, a function of the standard library.
     fn lucid_name(&self, n: &Name, what: &str) -> Result<()> {
         if !n.exact && ROOTS.contains(&n.text.as_str()) {
-            return fail(
-                n.at,
+            return fail_on(
+                &n,
                 format!(
                     "`{n}` is a reserved root of Lucid ({}); rename the {what}",
                     Self::members(&n.text)
@@ -785,8 +785,8 @@ impl<'a> Lower<'a> {
             );
         }
         if let Some((_, form)) = FUNCTIONS.iter().find(|f| !n.exact && f.0 == n.text) {
-            return fail(
-                n.at,
+            return fail_on(
+                &n,
                 format!("`{n}` is a reserved function of Lucid (`{form}`); rename the {what}"),
             );
         }
@@ -818,8 +818,8 @@ impl<'a> Lower<'a> {
             .iter()
             .find(|(native, _)| *native == clarity)
             .map_or(String::new(), |(_, name)| format!(", for example `{name}`"));
-        fail(
-            n.at,
+        fail_on(
+            &n,
             format!(
                 "{subject} name reserved by Clarity ({kind}): the deployment would fail; rename \
                  the {what}{instead}"
@@ -1021,8 +1021,8 @@ impl<'a> Lower<'a> {
                     let clarity = m.clarity();
                     self.legal(m, &clarity, "method")?;
                     if let Some(first) = seen.insert(clarity.clone(), m) {
-                        return fail(
-                            m.at,
+                        return fail_on(
+                            &m,
                             if first.text == m.text {
                                 format!("duplicate method `{m}`")
                             } else {
@@ -1086,7 +1086,7 @@ impl<'a> Lower<'a> {
                     format!(".{}", path_writing(real))
                 })
             });
-            return fail(n.at, Self::capital(n, advice));
+            return fail_on(&n, Self::capital(n, advice));
         }
         let name = match self.env {
             Some(env) if !n.exact => {
@@ -1108,8 +1108,8 @@ impl<'a> Lower<'a> {
                             format!(".{}", path_writing(real))
                         });
                         if required && address.is_none() {
-                            return fail(
-                                n.at,
+                            return fail_on(
+                                &n,
                                 format!(
                                     "unknown contract {shown}: neither a contract of the \
                                      project nor a dependency of this name; {advice}. A \
@@ -1119,8 +1119,8 @@ impl<'a> Lower<'a> {
                             );
                         }
                         if same {
-                            return fail(
-                                n.at,
+                            return fail_on(
+                                &n,
                                 format!(
                                     "unknown contract {shown}: no known contract has this \
                                      name; {advice}"
@@ -1150,13 +1150,13 @@ impl<'a> Lower<'a> {
         let capital = !n.exact && !n.text.contains('-') && names::capital(&n.text);
         let Some(real) = real else {
             if capital {
-                return fail(n.at, Self::capital(n, None));
+                return fail_on(&n, Self::capital(n, None));
             }
             return Ok(unresolved(n));
         };
         if capital {
-            return fail(
-                n.at,
+            return fail_on(
+                &n,
                 Self::capital(n, Some(names::advice(&n.text, real, "such", write))),
             );
         }
@@ -1175,8 +1175,8 @@ impl<'a> Lower<'a> {
         } else {
             format!("{shown} becomes `{converted}`, absent")
         };
-        fail(
-            n.at,
+        fail_on(
+            &n,
             format!(
                 "{subject} {owner}; {}",
                 names::advice(&n.text, real, "such", write)
@@ -1218,16 +1218,13 @@ impl<'a> Lower<'a> {
     fn resolve(&self, n: &Name, locals: &Locals) -> Result<Option<Target>> {
         if n.exact {
             if let Some(local) = locals.values().find(|l| l.published == n.text) {
-                return fail(
-                    n.at,
-                    self.respell(n, local.label(), &local.source, local.at),
-                );
+                return fail_on(&n, self.respell(n, local.label(), &local.source, local.at));
             }
             let Some(symbol) = self.globals.get(&n.text) else {
                 return Ok(None);
             };
             if let Some(lucid) = &symbol.lucid {
-                return fail(n.at, self.respell(n, symbol.role.label(), lucid, symbol.at));
+                return fail_on(&n, self.respell(n, symbol.role.label(), lucid, symbol.at));
             }
             return Ok(Some(Target::Global(n.text.clone(), symbol.role)));
         }
@@ -1235,21 +1232,21 @@ impl<'a> Lower<'a> {
         // declaration close to it is suggested.
         if names::capital(&n.text) {
             return match self.near(n, locals) {
-                Some(message) => fail(n.at, message),
+                Some(message) => fail_on(&n, message),
                 None => Ok(None),
             };
         }
         let key = n.key();
         if let Some(local) = locals.get(&key) {
             if local.source != n.text {
-                return fail(
-                    n.at,
+                return fail_on(
+                    &n,
                     self.misspelled(n, local.label(), &local.source, local.at),
                 );
             }
             if n.ignored() {
-                return fail(
-                    n.at,
+                return fail_on(
+                    &n,
                     format!(
                         "`{n}` is marked ignored: remove the `_` from its declaration (line {}) \
                          to read it",
@@ -1262,14 +1259,14 @@ impl<'a> Lower<'a> {
         let published = self.renamed.get(&key).unwrap_or(&key);
         if let Some(symbol) = self.globals.get(published) {
             if let Some(lucid) = symbol.lucid.as_ref().filter(|lucid| **lucid != n.text) {
-                return fail(
-                    n.at,
+                return fail_on(
+                    &n,
                     self.misspelled(n, symbol.role.label(), lucid, symbol.at),
                 );
             }
             if let (Origin::Hidden { from, by }, false) = (&symbol.origin, self.copying) {
-                return fail(
-                    n.at,
+                return fail_on(
+                    &n,
                     format!(
                         "`{n}` is not imported: the imported constant `{by}` uses the constant \
                          {from}, copied under this name. To read it, add it to the import of \
@@ -1280,7 +1277,7 @@ impl<'a> Lower<'a> {
             return Ok(Some(Target::Global(published.clone(), symbol.role)));
         }
         if let Some(message) = self.near(n, locals) {
-            return fail(n.at, message);
+            return fail_on(&n, message);
         }
         Ok(None)
     }
@@ -1396,8 +1393,8 @@ impl<'a> Lower<'a> {
             .get(&key)
             .or_else(|| locals.values().find(|l| l.published == clarity));
         if let Some(first) = twin {
-            return fail(
-                n.at,
+            return fail_on(
+                &n,
                 if first.source == source {
                     format!("duplicate binding `{n}`")
                 } else {
@@ -1411,8 +1408,8 @@ impl<'a> Lower<'a> {
         }
         if let Some(symbol) = self.globals.get(&clarity) {
             if symbol.role == Role::Contract {
-                return fail(
-                    n.at,
+                return fail_on(
+                    &n,
                     format!(
                         "the {what} `{n}` takes the name of the imported contract `{}` (line {}), \
                          which a reference could not tell from it: rename the {what}",
@@ -1421,8 +1418,8 @@ impl<'a> Lower<'a> {
                     ),
                 );
             }
-            return fail(
-                n.at,
+            return fail_on(
+                &n,
                 format!(
                     "the {what} `{n}` takes the Clarity name `{clarity}`, already held by \
                      {}. Clarity forbids shadowing a definition of the contract: rename the \
@@ -1432,8 +1429,8 @@ impl<'a> Lower<'a> {
             );
         }
         if let Some(symbol) = self.renamed.get(&key).and_then(|p| self.globals.get(p)) {
-            return fail(
-                n.at,
+            return fail_on(
+                &n,
                 format!(
                     "the {what} `{n}` is spelled like the {} `{}` (line {}), published under \
                      another name by @name: a reference could not tell which one it designates; \
@@ -1531,7 +1528,7 @@ impl<'a> Lower<'a> {
             }
             Type::Trait(n) => {
                 let Some(alias) = self.trait_named(n)? else {
-                    return fail(n.at, format!("unknown trait `{n}`"));
+                    return fail_on(&n, format!("unknown trait `{n}`"));
                 };
                 Ok(atom(at, format!("<{alias}>")))
             }
@@ -1885,8 +1882,8 @@ impl<'a> Lower<'a> {
             }
             Stmt::If(cond) => return self.conditional(cond, locals, terminal, steps),
             Stmt::Eval(e) if matches!(e.kind, ExprKind::Assets(_)) => {
-                return fail(
-                    e.at,
+                return fail_on(
+                    &e,
                     "ignored result: this block returns a Result<T, uint> that says whether the \
                      allocations were respected; handle it with `?`, \
                      `?? return e`, `match` or `let _ = … ;`",
@@ -2141,8 +2138,8 @@ impl<'a> Lower<'a> {
         let assign = op.map_or("=".to_owned(), |op| format!("{op}="));
         let statement = format!("`{} {assign} …`", self.written(place));
         match &place.kind {
-            Name(n) if n.placeholder() => fail(
-                place.at,
+            Name(n) if n.placeholder() => fail_on(
+                &place,
                 "`_` receives no assignment: to ignore a value, write `let _ = …;`",
             ),
             Name(n) => match self.resolve(n, locals)? {
@@ -2155,8 +2152,8 @@ impl<'a> Lower<'a> {
                     }
                     Ok(app(at, "var-set", vec![atom(at, name), v]))
                 }
-                target => fail(
-                    place.at,
+                target => fail_on(
+                    &place,
                     self.unassignable(&statement, n, target.as_ref(), None),
                 ),
             },
@@ -2168,7 +2165,7 @@ impl<'a> Lower<'a> {
                 match named {
                     Some((_, Target::Global(name, Role::Map))) => {
                         if op.is_some() {
-                            return fail(place.at, self.compound_entry(place, op, value));
+                            return fail_on(&place, self.compound_entry(place, op, value));
                         }
                         let key = self.expr(k, locals)?;
                         let v = self.expr(value, locals)?;
@@ -2180,8 +2177,8 @@ impl<'a> Lower<'a> {
                             Ty::Ascii(_) | Ty::Utf8(_) => "a string is a value",
                             _ => "a list is a value",
                         };
-                        fail(
-                            place.at,
+                        fail_on(
+                            &place,
                             format!(
                                 "{statement}: {noun} and is not modified in place: write \
                                  `{n} = {n}.replace_at({}, {}) ?? return ERR;`, which returns \
@@ -2191,11 +2188,11 @@ impl<'a> Lower<'a> {
                             ),
                         )
                     }
-                    Some((n, target)) => fail(
-                        place.at,
+                    Some((n, target)) => fail_on(
+                        &place,
                         self.unassignable(&statement, n, Some(&target), Some(place)),
                     ),
-                    None => fail(place.at, Self::not_a_place(&statement)),
+                    None => fail_on(&place, Self::not_a_place(&statement)),
                 }
             }
             Member(..) => {
@@ -2211,7 +2208,7 @@ impl<'a> Lower<'a> {
                 }
                 path.reverse();
                 if path.is_empty() {
-                    return fail(place.at, Self::not_a_place(&statement));
+                    return fail_on(&place, Self::not_a_place(&statement));
                 }
                 let target = match &root.kind {
                     Name(n) => self.resolve(n, locals)?.map(|t| (n, t)),
@@ -2237,20 +2234,20 @@ impl<'a> Lower<'a> {
                     spread(base, &fields, &update)
                 };
                 match target {
-                    Some((n, Target::Global(_, Role::State))) => fail(
-                        place.at,
+                    Some((n, Target::Global(_, Role::State))) => fail_on(
+                        &place,
                         format!(
                             "{statement}: Clarity always rewrites the whole value of a state \
                              variable: write `{n} = {};`",
                             rebuilt(&n.to_string())
                         ),
                     ),
-                    Some((n, target)) => fail(
-                        place.at,
+                    Some((n, target)) => fail_on(
+                        &place,
                         self.unassignable(&statement, n, Some(&target), Some(place)),
                     ),
-                    None if entry => fail(
-                        place.at,
+                    None if entry => fail_on(
+                        &place,
                         format!(
                             "{statement}: the entry may be absent and Clarity rewrites it \
                              whole: write `let entry = {root} ?? return ERR; {root} = {};`",
@@ -2258,18 +2255,18 @@ impl<'a> Lower<'a> {
                             root = self.written(root)
                         ),
                     ),
-                    None => fail(place.at, Self::not_a_place(&statement)),
+                    None => fail_on(&place, Self::not_a_place(&statement)),
                 }
             }
-            Namespace(root) => fail(
-                place.at,
+            Namespace(root) => fail_on(
+                &place,
                 format!(
                     "{statement}: `{root}` is a reserved root of Lucid ({}), not a state \
                      variable. {ASSIGNABLE}",
                     Self::members(root)
                 ),
             ),
-            _ => fail(place.at, Self::not_a_place(&statement)),
+            _ => fail_on(&place, Self::not_a_place(&statement)),
         }
     }
     fn not_a_place(statement: &str) -> String {
@@ -2360,7 +2357,7 @@ impl<'a> Lower<'a> {
     // types it against the declared result (typer.rs, `leave`).
     fn exit(&mut self, e: &Expr, locals: &Locals) -> Result<Form> {
         if !self.inside {
-            return fail(e.at, EXIT_OUTSIDE_FUNCTION);
+            return fail_on(&e, EXIT_OUTSIDE_FUNCTION);
         }
         self.expr(e, locals)
     }
@@ -2425,7 +2422,7 @@ impl<'a> Lower<'a> {
         let test = match self.typed.of(x).shape().0 {
             Ty::Optional(_) => "is-some",
             Ty::Response(..) => "is-ok",
-            Ty::Unknown => return fail(x.at, LAZY_EXIT_UNKNOWN),
+            Ty::Unknown => return fail_on(&x, LAZY_EXIT_UNKNOWN),
             // Neither optional nor a response: the checker reports it in Lucid terms, and
             // Clarinet refuses `unwrap!` there too.
             _ => return Ok(app(at, "unwrap!", vec![subject, value])),
@@ -2536,16 +2533,16 @@ impl<'a> Lower<'a> {
         }
         let calls = CONTEXT_CALLS.iter().filter(|row| row.0 == root);
         if let Some(row) = written(n, calls.map(|row| (row.1, row)), &shown)? {
-            return fail(
-                n.at,
+            return fail_on(
+                &n,
                 format!("`{root}.{}` is a function: call it with ({})", row.1, row.3),
             );
         }
         let families = BLOCK_FAMILIES.iter().filter(|_| root == "block");
         if let Some(row) = written(n, families.map(|row| (row.0, row)), &shown)? {
             let (list, suggested) = property_list(row);
-            return fail(
-                n.at,
+            return fail_on(
+                &n,
                 format!(
                     "`block.{}` reads a block at a height, one property at a time: write \
                      `block.{}({}).{suggested}`; properties: {list}",
@@ -2553,8 +2550,8 @@ impl<'a> Lower<'a> {
                 ),
             );
         }
-        fail(
-            n.at,
+        fail_on(
+            &n,
             format!(
                 "`{root}.{n}` does not exist; available: {}",
                 Self::members(root)
@@ -2578,11 +2575,11 @@ impl<'a> Lower<'a> {
         let shown = |p: &str| format!("{form}.{p}");
         let known = properties(function).iter().map(|p| (p.lucid.as_str(), p));
         let Some(found) = written(property, known, &shown)? else {
-            return fail(property.at, Self::unknown_property(row, property));
+            return fail_on(&property, Self::unknown_property(row, property));
         };
         let [height] = args else {
-            return fail(
-                written_family.at,
+            return fail_on(
+                &written_family,
                 format!(
                     "`{form}` expects 1 argument ({parameter}), found {}",
                     args.len()
@@ -2651,8 +2648,8 @@ impl<'a> Lower<'a> {
         let calls = CONTEXT_CALLS.iter().filter(|row| row.0 == root);
         let Some(row) = written(method, calls.map(|row| (row.1, row)), &shown)? else {
             let fields = CONTEXT.iter().filter(|row| row.0 == root);
-            return fail(
-                method.at,
+            return fail_on(
+                &method,
                 match written(method, fields.map(|row| (row.1, row)), &shown)? {
                     Some(row) => format!(
                         "`{root}.{}` is a value: write it without parentheses",
@@ -2668,8 +2665,8 @@ impl<'a> Lower<'a> {
         let written = format!("{root}.{}", row.1);
         self.available(at, row.2, Some(&written))?;
         if args.len() != arity(row.3) {
-            return fail(
-                method.at,
+            return fail_on(
+                &method,
                 format!(
                     "`{written}` expects {} ({}), found {}",
                     plural(arity(row.3)),
@@ -2692,8 +2689,8 @@ impl<'a> Lower<'a> {
                     _ => None,
                 };
                 let Some(name) = target else {
-                    return fail(
-                        a.at,
+                    return fail_on(
+                        &a,
                         "`contract.of` expects the name of a parameter of type Trait<I>",
                     );
                 };
@@ -2725,8 +2722,8 @@ impl<'a> Lower<'a> {
             let (lucid, clarity, parameters) = AS_MAX_LEN;
             self.available(at, clarity, Some(&format!("x.{lucid}({parameters})")))?;
             let [bound] = args else {
-                return fail(
-                    method.at,
+                return fail_on(
+                    &method,
                     format!(
                         "`{lucid}({parameters})` expects 1 argument, the wanted maximum \
                          length, found {}",
@@ -2735,8 +2732,8 @@ impl<'a> Lower<'a> {
                 );
             };
             let Some(length) = literal_bound(bound) else {
-                return fail(
-                    bound.at,
+                return fail_on(
+                    &bound,
                     format!(
                         "`{lucid}` expects a literal bound, from 0 to {}: Clarity reads it at \
                          compile time, like the bound of a List<T, N> type. Write for example \
@@ -2758,8 +2755,8 @@ impl<'a> Lower<'a> {
             } else {
                 ""
             };
-            return fail(
-                method.at,
+            return fail_on(
+                &method,
                 format!(
                     "unknown method `{method}` on a value{hint}; value methods: \
                      {}. A contract call is written on a Trait<I> parameter, on a `.contract` \
@@ -2770,8 +2767,8 @@ impl<'a> Lower<'a> {
         };
         self.available(at, row.1, Some(&format!("x.{}({})", row.0, row.2)))?;
         if args.len() != arity(row.2) {
-            return fail(
-                method.at,
+            return fail_on(
+                &method,
                 format!(
                     "`{}({})` expects {}, found {}",
                     row.0,
@@ -2834,8 +2831,8 @@ impl<'a> Lower<'a> {
                 "filter" => "1 argument, the function that decides".to_owned(),
                 _ => "2 arguments, the function then the initial value".to_owned(),
             };
-            return fail(
-                method.at,
+            return fail_on(
+                &method,
                 format!("`{shown}` expects {expected}, found {}", args.len()),
             );
         }
@@ -2856,15 +2853,15 @@ impl<'a> Lower<'a> {
         match &e.kind {
             ExprKind::Name(n) => match self.resolve(n, locals)? {
                 Some(Target::Global(name, Role::Function)) => Ok(atom(e.at, name)),
-                Some(Target::Local(_)) => fail(
-                    e.at,
+                Some(Target::Local(_)) => fail_on(
+                    &e,
                     format!(
                         "`{n}` is a local binding, not a function: Clarity has no function \
                          values. {advice}"
                     ),
                 ),
-                Some(Target::Global(_, role)) => fail(
-                    e.at,
+                Some(Target::Global(_, role)) => fail_on(
+                    &e,
                     format!(
                         "`{n}` is {} of the contract, not a function. {advice}",
                         role.kind()
@@ -2877,8 +2874,8 @@ impl<'a> Lower<'a> {
                         .filter(|(_, symbol)| symbol.role == Role::Function)
                         .map(|(_, symbol)| symbol.source.clone())
                         .collect();
-                    fail(
-                        e.at,
+                    fail_on(
+                        &e,
                         format!(
                             "unknown function `{n}`: {advice}; {}",
                             names::hint(&n.text, &functions, "function")
@@ -2892,8 +2889,8 @@ impl<'a> Lower<'a> {
                     return Ok(atom(e.at, name));
                 }
                 let lucid = row["lucid_name"].as_str().unwrap_or("");
-                fail(
-                    e.at,
+                fail_on(
+                    &e,
                     format!(
                         "`{name}` cannot be passed to `{method}`: Clarity accepts there only \
                          its simple native functions (arithmetic, comparisons, and, or, \
@@ -2907,15 +2904,15 @@ impl<'a> Lower<'a> {
                     ),
                 )
             }
-            ExprKind::Call(..) => fail(
-                e.at,
+            ExprKind::Call(..) => fail_on(
+                &e,
                 format!(
                     "{advice}, without parentheses or arguments: the function is called for \
                      each element"
                 ),
             ),
-            _ => fail(
-                e.at,
+            _ => fail_on(
+                &e,
                 format!(
                     "{advice}. Clarity has neither anonymous functions nor function values: \
                      declare a private function and pass its name"
@@ -3175,8 +3172,8 @@ impl<'a> Lower<'a> {
         };
         self.available(at, form, Some(written))?;
         if scope.allowances.len() > MAX_ALLOWANCES {
-            return fail(
-                scope.allowances[MAX_ALLOWANCES].name.at,
+            return fail_on(
+                &scope.allowances[MAX_ALLOWANCES].name,
                 format!(
                     "too many allocations: `{written}` accepts {MAX_ALLOWANCES} at most, \
                      found {}",
@@ -3210,8 +3207,8 @@ impl<'a> Lower<'a> {
         let n = &a.name;
         let rows = ALLOWANCES.iter().map(|row| (row.0, row));
         let Some(row) = written(n, rows, &|lucid| lucid.to_owned())? else {
-            return fail(
-                n.at,
+            return fail_on(
+                &n,
                 format!(
                     "unknown allocation {}; allocations: {}",
                     names::code(&n.to_string()),
@@ -3236,15 +3233,15 @@ impl<'a> Lower<'a> {
         }
         if clarity == "with-all-assets-unsafe" {
             if scope.owner.is_some() {
-                return fail(
-                    n.at,
+                return fail_on(
+                    &n,
                     "`all_assets_unsafe` is accepted only by `as contract`: to restrict \
                      nothing, remove `restrict assets`",
                 );
             }
             if scope.allowances.len() > 1 {
-                return fail(
-                    n.at,
+                return fail_on(
+                    &n,
                     "`all_assets_unsafe` allows everything and is used alone: remove the other \
                      allocations, or remove `all_assets_unsafe` so that they apply",
                 );
@@ -3287,8 +3284,8 @@ impl<'a> Lower<'a> {
                 ));
             }
             if let Some(token) = own(other)? {
-                return fail(
-                    given[0].at,
+                return fail_on(
+                    &given[0],
                     format!(
                         "`{token}` is a {} token: write `{}({token}, …)`",
                         if other == Role::Ft {
@@ -3324,8 +3321,8 @@ impl<'a> Lower<'a> {
                             .filter(|(_, symbol)| symbol.role == role)
                             .map(|(clarity, _)| clarity.as_str())
                             .collect();
-                        return fail(
-                            given[1].at,
+                        return fail_on(
+                            &given[1],
                             format!(
                                 "{text} is not a {} token of this contract ({}). Write \
                                  `{lucid}(token, {what})` with the Lucid name of the token, or \
@@ -3345,8 +3342,8 @@ impl<'a> Lower<'a> {
                     }
                 }
                 if name.is_some_and(|name| !token_name(name)) {
-                    return fail(
-                        given[1].at,
+                    return fail_on(
+                        &given[1],
                         format!(
                             "invalid token name {text}: write the Clarity name of the token as \
                              its contract declares it (for example \"wrapped-token\"), or \
@@ -3420,8 +3417,8 @@ impl<'a> Lower<'a> {
                 if let Call(family, _) = &base.kind {
                     if let Some((_, row)) = block_family(family) {
                         if properties(row.1).iter().any(|p| p.lucid == method.text) {
-                            return fail(
-                                method.at,
+                            return fail_on(
+                                &method,
                                 format!(
                                     "`block.{}({}).{method}` is a value: write it without \
                                      parentheses",

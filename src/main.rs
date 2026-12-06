@@ -23,6 +23,7 @@ const HELP: &str = "Lucid → Clarity
 
 Usage: lucidc INPUT.luc [OPTIONS]
        lucidc build [--manifest lucid.json] [--epoch 4.1] [--clarinet PATH] [--deny-warnings]
+                    [--message-format human|json]
        lucidc --help | --version
 
 Compiles one contract, has Clarinet validate the Clarity produced, then writes it.
@@ -47,6 +48,8 @@ Options:
   --clarinet PATH           the Clarinet 4.2.0 binary; without it, the CLARINET variable,
                             then clarinet in the PATH
   --deny-warnings           turn warnings into errors
+  --message-format FORMAT   human (the default), or json: each diagnostic as one JSON
+                            object per line, on standard error
   -h, --help                print this help
   -V, --version             print the version
 
@@ -55,7 +58,8 @@ Warnings are written to standard error without stopping the compilation;
 import or `contract` silences one; `\"allow\": [\"name\"]` in lucid.json, in a whole project.
 The lints that Clarinet reports on the Clarity produced are warnings named `clarinet:<lint>`.
 Errors are written `file:line:column: error: message`, or `lucidc: error: message` when
-they have no position in a source.";
+they have no position in a source; `--message-format json` gives each one with its range,
+its severity and the name of a warning.";
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -87,9 +91,23 @@ fn clarinet_tool() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| "clarinet".into())
 }
-// An error at a position of a source: `file:line:column: error: message`.
+// An error at a position of a source: `file:line:column: error: message`. Its range is the
+// token at that position.
 fn diagnostic(path: &Path, src: &str, at: usize, message: &str) -> Failure {
-    Diagnostic::at(path, src, (at, at), Severity::Error, message, false).into()
+    let end = lexer::Lexer::token_end(src, at);
+    Diagnostic::at(path, src, (at, end), Severity::Error, message, false).into()
+}
+// An error that points at a name or an expression of a source, from its start to its end.
+fn diagnostic_on(path: &Path, src: &str, x: &impl ast::Spanned, message: &str) -> Failure {
+    Diagnostic::at(path, src, x.span(), Severity::Error, message, false).into()
+}
+// An error of the parser or of the lowering, at its range, or at the token where it starts.
+fn failure(path: &Path, src: &str, e: &ast::Error) -> Failure {
+    match e.end {
+        Some(end) => Diagnostic::at(path, src, (e.at, end), Severity::Error, &e.message, false),
+        None => return diagnostic(path, src, e.at, &e.message),
+    }
+    .into()
 }
 // A parsed source. Every contract of a build is parsed before any is lowered: a call to
 // another contract is resolved against the real names that contract exposes.
@@ -305,7 +323,7 @@ fn compile(
         .map(|(p, typed)| {
             // Names and forms first: a type error on a misread program would mislead.
             let built = lower::lower(&p.source, version, &p.module, Some(&known), &typed)
-                .map_err(|e| diagnostic(&p.path, &p.source, e.at, &e.message))?;
+                .map_err(|e| failure(&p.path, &p.source, &e))?;
             if !typed.errors.is_empty() && typer_reports() {
                 let errors = typed.errors.iter();
                 return Err(Failure(
@@ -331,8 +349,40 @@ fn compile(
         })
         .collect()
 }
+// The options that take a value, on `lucidc` and `lucidc build`: what follows them is a value.
+const VALUED: &[&str] = &[
+    "-o",
+    "--output",
+    "--contract-name",
+    "--epoch",
+    "--clarinet",
+    "--dep",
+    "--manifest",
+    "--message-format",
+];
+// `--message-format`, read before any other argument, so that every diagnostic of the run, an
+// error of the command line included, is written in that format.
+fn message_format(args: &[String]) -> Result<(), Failure> {
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--message-format" {
+            let value = args
+                .get(i + 1)
+                .ok_or("expected a value for --message-format")?;
+            diagnostics::set_format(diagnostics::Format::parse(value)?);
+        }
+        i += if VALUED.contains(&args[i].as_str()) {
+            2
+        } else {
+            1
+        };
+    }
+    Ok(())
+}
 fn run() -> std::result::Result<(), Failure> {
-    let mut args = env::args().skip(1).peekable();
+    let args: Vec<String> = env::args().skip(1).collect();
+    message_format(&args)?;
+    let mut args = args.into_iter().peekable();
     if args.next_if(|a| a == "build").is_some() {
         return project::build(args);
     }
@@ -362,6 +412,10 @@ fn run() -> std::result::Result<(), Failure> {
             "--epoch" => epoch = value()?,
             "--clarinet" => clarinet = value()?.into(),
             "--deny-warnings" => deny = true,
+            // Read before the other arguments (`message_format`).
+            "--message-format" => {
+                value()?;
+            }
             "--dep" => {
                 let v = value()?;
                 let (n, p) = v.split_once('=').ok_or("--dep expects NAME=PATH")?;

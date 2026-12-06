@@ -29,6 +29,8 @@
 //   ```text                  when its first line is a diagnostic (`File.luc:LINE:COLUMN: …` or
 //                            `lucidc: error: …`), the error output is exactly that text; the
 //                            program is compiled as File.luc.
+//   ```json                  when its first line is a diagnostic as JSON (`{"schema":1,…`), the
+//                            same with `--message-format json`, the file named by `"file"`.
 // Any other block (Clarity, diagnostics or text with no program before it or after a fragment,
 // shell commands, JSON) is not checked, and counted with its reason. The contracts a snippet calls or whose
 // traits it imports are given by docs/deps/*.clar (`--dep`), chosen by the names the snippet
@@ -111,8 +113,10 @@ function blocks(text) {
   return out;
 }
 // The block that shows the output of `b`: the next one, at most two lines of text between them.
-const output = (b, next) => next && next.gap <= 2 && (next.info === 'clarity' || (next.info === 'text' && diagnostic(next.text))) ? next : null;
+const output = (b, next) => next && next.gap <= 2 && (next.info === 'clarity' || (next.info === 'text' && diagnostic(next.text))
+  || (next.info === 'json' && json(next.text))) ? next : null;
 const diagnostic = text => /^(\S+\.luc:\d+:\d+: |lucidc: error: )/.test(text);
+const json = text => text.startsWith('{"schema":1,');
 // The top-level forms of a Clarity text, as written.
 function forms(text) {
   const out = [];
@@ -159,7 +163,7 @@ try {
       if (b.info !== 'lucid') {
         if (b.info === 'clarity') skip('Clarity with no Lucid program before it', page, b);
         else if (b.info === 'text' && b.text.trim().split('\n').every(l => l.startsWith('lucidc: error: '))) skip('error of the command line or the manifest', page, b);
-        else if (b.info === 'text' && diagnostic(b.text)) skip('diagnostic with no Lucid program before it', page, b);
+        else if ((b.info === 'text' && diagnostic(b.text)) || (b.info === 'json' && json(b.text))) skip('diagnostic with no Lucid program before it', page, b);
         else if (b.info === 'text') skip('text: grammar, transcript or plain text', page, b);
         else skip(`${b.info || 'unlabelled'} block: commands or data`, page, b);
         continue;
@@ -194,14 +198,16 @@ try {
           continue;
         }
       }
-      const named = shown && shown.info === 'text' ? shown.text.match(/^(\S+\.luc):\d+:\d+: /)?.[1] : null;
+      const named = !shown ? null : shown.info === 'text' ? shown.text.match(/^(\S+\.luc):\d+:\d+: /)?.[1]
+        : shown.info === 'json' ? shown.text.match(/"file":"([^"\/]+\.luc)"/)?.[1] : null;
       const name = file ?? b.hidden ?? named ?? 'Snippet.luc';
       const whole = Boolean(b.hidden) || /^(@\S+\s+)*contract\s/m.test(b.text) || /^import\s/m.test(b.text);
       if (!whole) assert.ok(!named, `${where}: a diagnostic is compared for a whole program only`);
       assert.ok(!b.context || !whole, `${where}: a context is given to a snippet without \`contract\``);
       if (!file) writeFileSync(join(workspace, name), whole ? b.text : `contract Snippet { ${b.context}\n${b.text}}\n`);
       const others = contracts.filter(c => c.path !== name && c.name !== b.without);
-      const run = spawnSync(compiler, [name, '--clarinet', clarinet, ...dependencies(b.text, others)], {cwd: workspace, encoding: 'utf8'});
+      const format = shown?.info === 'json' ? ['--message-format', 'json'] : [];
+      const run = spawnSync(compiler, [name, '--clarinet', clarinet, ...format, ...dependencies(b.text, others)], {cwd: workspace, encoding: 'utf8'});
       const problem = message => failures.push(`${where}: ${message}`);
       if (b.hidden) counts.hidden++;
       if (b.kind === 'error') {

@@ -7,7 +7,7 @@ use std::{
 };
 
 const HELP: &str = "Usage: lucidc build [--manifest lucid.json] [--epoch 4.1] [--clarinet PATH] \
-                    [--deny-warnings]
+                    [--deny-warnings] [--message-format human|json]
 
 Compiles and validates every contract of the project. The paths of the manifest are
 relative to its directory. Standard output gives the path of the validated
@@ -23,6 +23,9 @@ Options:
                    clarinet in the PATH
   --deny-warnings  turn warnings into errors, like `\"deny_warnings\": true` in the
                    manifest
+  --message-format FORMAT
+                   human (the default), or json: each diagnostic as one JSON object per
+                   line, on standard error
   -h, --help       print this help
 
 `\"allow\": [\"name\", …]` in the manifest silences warnings in every contract of the
@@ -82,6 +85,10 @@ pub fn build(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
             "--epoch" => epoch = Some(next()?),
             "--clarinet" => tool = next()?.into(),
             "--deny-warnings" => deny = true,
+            // Read before the other arguments (main.rs, `message_format`).
+            "--message-format" => {
+                next()?;
+            }
             "-h" | "--help" => {
                 println!("{HELP}");
                 return Ok(());

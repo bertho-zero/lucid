@@ -350,6 +350,7 @@ impl<'a> Parser<'a> {
         let from = if self.t.kind == Kind::String && self.t.text.starts_with('"') {
             let token = self.bump()?;
             let file: String = serde_json::from_str(&token.text).map_err(|e| Error {
+                end: None,
                 at: token.at,
                 message: format!("invalid path: {e}"),
             })?;
@@ -382,8 +383,8 @@ impl<'a> Parser<'a> {
         match &from {
             Source::File(_, file) => {
                 if let Some(binding) = &binding {
-                    return fail(
-                        binding.at,
+                    return fail_on(
+                        &binding,
                         format!(
                             "a file is imported by the names it declares: `import {{ … }} from \
                              \"{file}\";`. `import {binding} from …` names a deployed contract, \
@@ -395,8 +396,8 @@ impl<'a> Parser<'a> {
                     .iter()
                     .find(|i| i.name.exact || i.name.text.contains('-'))
                 {
-                    return fail(
-                        item.name.at,
+                    return fail_on(
+                        &item.name,
                         format!(
                             "{}: a file shares its structs and its constants, imported under \
                              the name they are declared with",
@@ -452,8 +453,8 @@ impl<'a> Parser<'a> {
                         .or_else(|| current.iter().find(|n| n.text == local.text).map(|n| n.at));
                     current.push(local);
                     if let Some(first) = first {
-                        return fail(
-                            local.at,
+                        return fail_on(
+                            &local,
                             format!(
                                 "duplicate import `{local}`: the name is already imported (line \
                                  {}); import it under another name",
@@ -466,8 +467,8 @@ impl<'a> Parser<'a> {
                 for item in &items {
                     let trait_key = crate::lower::unresolved(&item.name);
                     if traits.contains(&trait_key) {
-                        return fail(
-                            item.name.at,
+                        return fail_on(
+                            &item.name,
                             format!(
                                 "duplicate import: the trait `{trait_key}` of `{shown}` is \
                                  already imported"
@@ -492,8 +493,8 @@ impl<'a> Parser<'a> {
                 for item in &items {
                     let Some(alias) = &item.alias else {
                         let alias = names::type_spelling(&names::suggest(&item.name.text));
-                        return fail(
-                            item.name.at,
+                        return fail_on(
+                            &item.name,
                             format!(
                                 "a trait is imported under a type name, in PascalCase: \
                                  `import {{ {} as {alias} }} from {shown};`",
@@ -502,13 +503,13 @@ impl<'a> Parser<'a> {
                         );
                     };
                     if alias.exact {
-                        return fail(
-                            alias.at,
+                        return fail_on(
+                            &alias,
                             Self::backticked(Place::Type("trait alias"), &alias.text),
                         );
                     }
                     if let Some(problem) = names::type_problem(&alias.text, "trait alias") {
-                        return fail(alias.at, problem);
+                        return fail_on(&alias, problem);
                     }
                     let path = TraitPath {
                         contract: contract.clone(),
@@ -751,6 +752,7 @@ impl<'a> Parser<'a> {
             }
             let token = self.bump()?;
             let text: String = serde_json::from_str(&token.text).map_err(|e| Error {
+                end: None,
                 at,
                 message: format!("invalid name: {e}"),
             })?;
@@ -819,8 +821,11 @@ impl<'a> Parser<'a> {
                 name.push('-');
                 name.push_str(&self.bump()?.text);
             }
-            crate::lint::known(&name, "`@allow(…)`", false)
-                .map_err(|message| Error { at, message })?;
+            crate::lint::known(&name, "`@allow(…)`", false).map_err(|message| Error {
+                at,
+                end: Some(self.end),
+                message,
+            })?;
             into.allow.push(Allow {
                 name,
                 at: Some((at, self.end)),
@@ -1049,7 +1054,7 @@ impl<'a> Parser<'a> {
     fn reference(&mut self) -> Result<Name> {
         let n = self.name()?;
         match names::reference_problem(&n.text).filter(|_| !n.exact) {
-            Some(problem) => fail(n.at, problem),
+            Some(problem) => fail_on(&n, problem),
             None => Ok(n),
         }
     }
@@ -1098,8 +1103,8 @@ impl<'a> Parser<'a> {
         }
         for key in keys {
             if let Some(first) = seen.get(&key) {
-                return fail(
-                    n.at,
+                return fail_on(
+                    &n,
                     if first.text == n.text {
                         format!(
                             "duplicate field or parameter {}",
@@ -1285,8 +1290,8 @@ impl<'a> Parser<'a> {
                 );
             }
             let cap = self.expr(0)?;
-            return fail(
-                cap.at,
+            return fail_on(
+                &cap,
                 format!(
                     "name the supply cap: `Token(max_supply: {})`",
                     self.text(&cap)
@@ -1413,6 +1418,7 @@ impl<'a> Parser<'a> {
         }
         let n = decimal(&self.bump()?.text, at)?;
         n.parse::<u32>().map_err(|_| Error {
+            end: None,
             at,
             message: "bound out of range".into(),
         })?;
@@ -1992,6 +1998,7 @@ impl<'a> Parser<'a> {
                 let raw = self.bump()?.text;
                 let n = decimal(&raw, at)?;
                 let signed = format!("-{n}").parse::<i128>().map_err(|_| Error {
+                    end: None,
                     at,
                     message: "signed integer out of range".into(),
                 })?;
@@ -2588,6 +2595,7 @@ fn number(s: &str, at: At) -> Result<String> {
     }
     if let Some(raw) = s.strip_suffix('u') {
         let v = decimal(raw, at)?.parse::<u128>().map_err(|_| Error {
+            end: None,
             at,
             message: "uint out of range".into(),
         })?;
@@ -2596,6 +2604,7 @@ fn number(s: &str, at: At) -> Result<String> {
         // Beyond the bound of an int, the literal can only be a uint: the type checker
         // tells whether its context makes it one.
         let v = decimal(s, at)?.parse::<u128>().map_err(|_| Error {
+            end: None,
             at,
             message: "integer out of range".into(),
         })?;

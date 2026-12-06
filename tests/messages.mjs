@@ -1,0 +1,212 @@
+// Diagnostics as JSON (step 13b): `--message-format json` writes each diagnostic as one JSON
+// object per line on the error output, with its range; the human format is unchanged.
+//
+//   1. Every refused program of tests/*/invalid (no Clarinet: they are refused before it) is
+//      compiled in both formats: the same exit status and standard output; each JSON line
+//      parses, has the fields of schema 1, and its `rendered` texts, one after the other, are
+//      the human output; the first line of each is rebuilt from `file`, `range.start`,
+//      `severity`, `name` and `message`; each range lies in its file, its lines and columns agree
+//      with its byte offsets, it is empty only at the end of the file and never starts with a
+//      space; the error of `// expected LINE:COLUMN` starts there.
+//   2. The warning files (tests/warnings), with Clarinet: the same, and the carets of each excerpt
+//      cover the range up to the end of its first line.
+//   3. Errors without a position (`file` and `range` null), the refusal of --deny-warnings after
+//      the warnings, an error in a Clarity dependency at Clarinet's range, an error of the
+//      generated contract at its Lucid position, a project built with `lucidc build`, an
+//      unknown format, and the Clarity on the standard output, identical in both formats.
+//   4. The problem matcher of the continuous integration (.github/lucidc-problem-matcher.json)
+//      reads every human diagnostic of the suite as its JSON says.
+import assert from 'node:assert/strict';
+import {execFile, spawnSync} from 'node:child_process';
+import {existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {availableParallelism, tmpdir} from 'node:os';
+import {dirname, join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '..');
+const bin = v => (v.includes('/') ? resolve(v) : v);
+const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
+const clarinet = bin(process.env.CLARINET || 'clarinet');
+const temporary = mkdtempSync(join(tmpdir(), 'lucid-messages-'));
+const absent = join(temporary, 'clarinet-absent');
+const run = (args, options = {}) => new Promise(done => {
+  execFile(compiler, args, {encoding: 'utf8', ...options}, (error, stdout, stderr) => {
+    done({status: error ? error.code ?? 1 : 0, stdout, stderr});
+  });
+});
+async function pool(items, worker) {
+  const queue = [...items];
+  const lanes = Array.from({length: Math.min(8, availableParallelism())}, async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) await worker(next);
+  });
+  await Promise.all(lanes);
+}
+const dependencies = file => readFileSync(file, 'utf8').split('\n').filter(l => l.startsWith('// --dep '))
+  .flatMap(l => { const [name, path] = l.slice(9).trim().split('='); return ['--dep', name + '=' + join(dirname(file), path)]; });
+
+// Every human diagnostic of the suite, with its JSON, for the problem matcher.
+const seen = [];
+const counts = {diagnostics: 0, located: 0, wide: 0};
+// The line and the column (characters) of a byte offset, as the compiler counts them.
+function position(bytes, offset) {
+  const before = bytes.subarray(0, offset);
+  const line = before.filter(b => b === 10).length + 1;
+  const start = before.lastIndexOf(10) + 1;
+  return {line, column: Array.from(before.subarray(start).toString('utf8')).length + 1, offset};
+}
+const severity = d => d.severity === 'error' ? 'error' : `warning[${d.name}]`;
+// Checks the JSON output of a run against its human output; gives the diagnostics. `base`: the
+// folder of the run, for the files it names; a build prints the path of a new generation.
+function compare(label, human, json, base = here) {
+  assert.equal(json.status, human.status, label + ': exit status');
+  const generation = out => out.replace(/\/gen-\w+\/Clarinet\.toml\n$/, '/gen-…/Clarinet.toml\n');
+  assert.equal(generation(json.stdout), generation(human.stdout), label + ': standard output');
+  const lines = json.stderr.split('\n').filter(l => l !== '');
+  const all = lines.map(l => { try { return JSON.parse(l); } catch { assert.fail(`${label}: not JSON: ${l}`); } });
+  assert.equal(all.map(d => d.rendered).join('\n') + (all.length ? '\n' : ''), human.stderr, label + ': rendered texts');
+  for (const d of all) {
+    counts.diagnostics++;
+    assert.deepEqual(Object.keys(d), ['schema', 'type', 'severity', 'name', 'message', 'file', 'range', 'suggestions', 'related', 'rendered'], label);
+    assert.equal(d.schema, 1, label);
+    assert.equal(d.type, 'diagnostic', label);
+    assert.ok(d.severity === 'error' ? d.name === null : d.severity === 'warning' && typeof d.name === 'string', label);
+    assert.deepEqual([d.suggestions, d.related], [[], []], label);
+    const first = d.rendered.split('\n')[0];
+    seen.push({first, d});
+    if (d.file === null) {
+      assert.equal(d.range, null, label);
+      assert.equal(first, `lucidc: ${severity(d)}: ${d.message}`, label);
+      continue;
+    }
+    counts.located++;
+    const {start, end} = d.range;
+    assert.equal(first, `${d.file}:${start.line}:${start.column}: ${severity(d)}: ${d.message}`, label);
+    const bytes = readFileSync(resolve(base, d.file));
+    assert.ok(start.offset <= end.offset && end.offset <= bytes.length, `${label}: range ${JSON.stringify(d.range)}`);
+    assert.deepEqual(position(bytes, start.offset), start, label + ': start');
+    assert.deepEqual(position(bytes, end.offset), end, label + ': end');
+    const text = bytes.subarray(start.offset, end.offset).toString('utf8');
+    assert.ok(text !== '' || start.offset === bytes.length, `${label}: empty range at ${first}`);
+    assert.doesNotMatch(text, /^\s/, `${label}: range starting with a space at ${first}`);
+    if (/\s/.test(text.trim())) counts.wide++;
+    // The excerpt, when there is one, underlines the range up to the end of its first line.
+    const excerpt = d.rendered.split('\n');
+    if (excerpt.length === 3) {
+      const shown = text.split('\n')[0];
+      assert.equal(excerpt[2].split('|')[1].trim().length, Math.max(1, Array.from(shown).length), `${label}: carets of ${first}`);
+    }
+  }
+  return all;
+}
+
+try {
+  // 1. The refused programs, before Clarinet.
+  const invalid = readdirSync(here).filter(d => existsSync(join(here, d, 'invalid'))).sort()
+    .flatMap(d => readdirSync(join(here, d, 'invalid')).filter(n => n.endsWith('.luc')).sort().map(n => join(here, d, 'invalid', n)));
+  assert.ok(invalid.length >= 350, 'refused programs expected in tests/*/invalid');
+  await pool(invalid, async file => {
+    const args = [file, '--clarinet', absent, ...dependencies(file)];
+    const human = await run(args);
+    const json = await run([...args, '--message-format', 'json']);
+    const label = file.slice(here.length + 1);
+    assert.equal(human.status, 1, label);
+    const all = compare(label, human, json);
+    const expected = readFileSync(file, 'utf8').match(/^\/\/ expected (\d+):(\d+): /m);
+    const own = all.find(d => d.file === file);
+    assert.ok(own, `${label}: no diagnostic in the file`);
+    assert.deepEqual([own.range.start.line, own.range.start.column], [Number(expected[1]), Number(expected[2])], label);
+  });
+
+  // 2. The warnings, with Clarinet.
+  const warned = [...readdirSync(join(here, 'warnings')).filter(n => n.endsWith('.luc')).map(n => join(here, 'warnings', n)),
+    join(here, 'warnings', 'clarinet', 'Relayed.luc')];
+  await pool(warned, async file => {
+    const args = [file, '--clarinet', clarinet, ...dependencies(file)];
+    const human = await run(args);
+    const json = await run([...args, '--message-format', 'json']);
+    const label = file.slice(here.length + 1);
+    assert.equal(human.status, 0, label + human.stderr);
+    const all = compare(label, human, json);
+    assert.ok(all.length > 0 && all.every(d => d.severity === 'warning'), label);
+  });
+  const denied = join(here, 'warnings', 'UnwrapPanic.luc');
+  const deny = ['--deny-warnings', '--clarinet', clarinet];
+  const refusal = compare('--deny-warnings', await run([denied, ...deny, ...dependencies(denied)]), await run([denied, ...deny, ...dependencies(denied), '--message-format', 'json']));
+  assert.equal(refusal.at(-1).file, null);
+  assert.match(refusal.at(-1).message, /^compilation refused: \d+ warnings? with --deny-warnings/);
+  assert.ok(refusal.slice(0, -1).every(d => d.severity === 'warning'));
+
+  // 3. Errors without a position, Clarinet's errors, a project, the standard output.
+  writeFileSync(join(temporary, 'old.json'), '{"contracts": [], "denyWarnings": true}');
+  writeFileSync(join(temporary, 'broken.clar'), '(define-read-only (f)\n  (+ u1 1))\n');
+  writeFileSync(join(temporary, 'Uses.luc'), 'import broken from .broken;\ncontract Uses {\n  readonly fn g(): uint { return 1u; }\n}\n');
+  writeFileSync(join(temporary, 'Block.luc'), '@abi(kebab)\ncontract Repro {\n    readonly fn is_good(a: uint): bool { return a > 0u; }\n' +
+    '    readonly fn f(a: List<uint, 4>): List<bool, 4> {\n        return clarity<List<bool, 4>> { (map is_good a) };\n    }\n}\n');
+  writeFileSync(join(temporary, 'Warned.luc'), 'contract Warned {\n    readonly fn f(o: uint?): uint { return o!; }\n}\n');
+  writeFileSync(join(temporary, 'lucid.json'), '{"contracts": [{"name": "warned", "source": "Warned.luc"}]}');
+  const options = {cwd: temporary};
+  let others = 0;
+  const pair = async (label, args) => {
+    others++;
+    return compare(label, await run(args, options), await run([...args, '--message-format', 'json'], options), temporary);
+  };
+  for (const args of [['--bogus'], ['Missing.luc'], ['build', '--manifest', 'old.json'], ['build', '--bogus'], ['a.luc', 'b.luc']]) {
+    const all = await pair(args.join(' '), args);
+    assert.equal(all.length, 1, args.join(' '));
+    assert.equal(all[0].file, null, args.join(' '));
+  }
+  // Read before any other argument: the error of an unknown option comes out in JSON wherever
+  // the format is given; a value of --dep is not taken for the option.
+  const early = await run(['--message-format', 'json', '--bogus'], options);
+  assert.equal(JSON.parse(early.stderr).message, 'unknown option `--bogus`');
+  const valued = await run(['Missing.luc', '--dep', '--message-format', '--message-format', 'json'], options);
+  assert.equal(JSON.parse(valued.stderr).message, '--dep expects NAME=PATH');
+  // An unknown format, or a missing one, is said in the human format.
+  for (const [args, message] of [[['x.luc', '--message-format', 'xml'], 'unknown message format `xml`: `human` or `json`'],
+    [['x.luc', '--message-format'], 'expected a value for --message-format']]) {
+    const result = await run(args, options);
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr, `lucidc: error: ${message}\n`);
+  }
+  const [dependency] = await pair('Clarity dependency', ['Uses.luc', '--dep', 'broken=broken.clar', '--clarinet', clarinet]);
+  assert.equal(dependency.file, 'broken.clar');
+  assert.equal(readFileSync(join(temporary, 'broken.clar'), 'utf8').slice(dependency.range.start.offset, dependency.range.end.offset), '(+ u1 1)');
+  const [generated] = await pair('generated contract', ['Block.luc', '--clarinet', clarinet]);
+  assert.match(generated.message, /^generated contract: /);
+  assert.deepEqual([generated.range.start.line, generated.range.start.column], [5, 41]);
+  // The token at the start of the flagged Clarity until the source map (13b-2) gives its range.
+  const flagged = readFileSync(join(temporary, 'Block.luc'), 'utf8').slice(generated.range.start.offset, generated.range.end.offset);
+  assert.ok(flagged !== '' && '(map is_good a)'.startsWith(flagged), flagged);
+  const project = await pair('build', ['build', '--clarinet', clarinet]);
+  assert.deepEqual(project.map(d => [d.name, d.file]), [['unwrap-panic', join(temporary, 'Warned.luc')]]);
+  const examples = join(root, 'examples');
+  const token = await run(['Token.luc', '--clarinet', clarinet], {cwd: examples});
+  const tokenJson = await run(['Token.luc', '--clarinet', clarinet, '--message-format', 'json'], {cwd: examples});
+  assert.equal(token.status, 0, token.stderr);
+  assert.deepEqual([tokenJson.status, tokenJson.stdout, tokenJson.stderr], [0, token.stdout, ''], 'Token.luc');
+  assert.match(token.stdout, /^\(define-/);
+
+  // 4. The problem matcher reads the human first lines as the JSON says.
+  const [located, global] = JSON.parse(readFileSync(join(root, '.github', 'lucidc-problem-matcher.json'), 'utf8')).problemMatcher;
+  const read = (matcher, line) => {
+    const p = matcher.pattern[0];
+    const m = line.match(new RegExp(p.regexp));
+    return m && Object.fromEntries(['file', 'line', 'column', 'severity', 'code', 'message'].filter(k => p[k]).map(k => [k, m[p[k]] ?? null]));
+  };
+  for (const {first, d} of seen) {
+    if (d.file === null) {
+      assert.equal(read(located, first), null, first);
+      assert.deepEqual(read(global, first), {severity: 'error', message: d.message}, first);
+    } else {
+      assert.deepEqual(read(located, first), {file: d.file, line: String(d.range.start.line), column: String(d.range.start.column),
+        severity: d.severity, code: d.name, message: d.message}, first);
+      assert.equal(read(global, first), null, first);
+    }
+  }
+  console.log(`messages: ${invalid.length} refused programs and ${warned.length} with warnings in both formats, ${others + 2} other runs in both formats and 4 errors of the option · ` +
+    `${counts.diagnostics} diagnostics as JSON, ${counts.located} with a range (${counts.wide} over more than one token), each ` +
+    `rendered as the human output · problem matcher: ${seen.length} first lines read as their JSON says`);
+} finally {
+  rmSync(temporary, {recursive: true, force: true});
+}

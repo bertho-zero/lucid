@@ -1,0 +1,28 @@
+{
+  "problemMatcher": [
+    {
+      "owner": "lucidc",
+      "pattern": [
+        {
+          "regexp": "^(.+?):(\\d+):(\\d+): (error|warning)(?:\\[([^\\]]+)\\])?: (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "code": 5,
+          "message": 6
+        }
+      ]
+    },
+    {
+      "owner": "lucidc-global",
+      "pattern": [
+        {
+          "regexp": "^lucidc: (error): (.*)$",
+          "severity": 1,
+          "message": 2
+        }
+      ]
+    }
+  ]
+}

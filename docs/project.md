@@ -140,3 +140,57 @@ lucidc: error: <path>/lucid.json: `denyWarnings` is written `deny_warnings` sinc
 ```
 
 Until v0.12, an error was written without `error:` (`Vault.luc:5:16: return type: …`), and an error without a position without `lucidc: error:`.
+
+### Diagnostics as JSON
+
+`--message-format json`, on `lucidc FILE.luc` as on `lucidc build` (v0.13), writes each diagnostic as one JSON object per line (JSON Lines), for an editor, a language server or a script. They go to standard error, as in the human format, which `--message-format human` gives and which stays the default: standard output keeps the Clarity, or the path of the `Clarinet.toml` of a build, and the exit status does not change (0, or 1 when the compilation fails). The option is read before the other arguments, so that an error of the command line is written in JSON too; an unknown format is refused in the human format. The type error above gives:
+
+<!-- lucid program Vault.luc
+contract Vault {
+    map balances: Map<principal, uint>;
+
+    readonly fn balance(who: principal): uint {
+        return balances[who];
+    }
+}
+-->
+```json
+{"schema":1,"type":"diagnostic","severity":"error","name":null,"message":"return type: `balance` is declared to return uint, but this value is of type uint?; the value is optional: handle it with `?? default`, `?? return e`, `!` or `match`","file":"Vault.luc","range":{"start":{"line":5,"column":16,"offset":121},"end":{"line":5,"column":29,"offset":134}},"suggestions":[],"related":[],"rendered":"Vault.luc:5:16: error: return type: `balance` is declared to return uint, but this value is of type uint?; the value is optional: handle it with `?? default`, `?? return e`, `!` or `match`\n 5 |         return balances[who];\n   |                ^^^^^^^^^^^^^"}
+```
+
+| Field | Content |
+|---|---|
+| `schema` | `1`, the version of this schema. It changes only if a field changes its meaning or disappears; a field may be added without changing it, so a reader ignores the fields it does not know |
+| `type` | `"diagnostic"` |
+| `severity` | `"error"` or `"warning"` |
+| `name` | The stable name of a warning (`"unwrap-panic"`, `"clarinet:unused_const"`), the one that `@allow` takes; `null` for an error |
+| `message` | The message, as the human format writes it after `error: ` or `warning[name]: ` |
+| `file` | The path of the file, as the human format writes it; `null` for an error without a position in a source |
+| `range` | `start` and `end`, each with `line` and `column` counted from 1, the column in characters, and `offset`, in bytes of the UTF-8 file from 0; `end` is excluded. A range covers what the diagnostic is about (a name, an expression), or at least the token where it starts; it is empty only at the end of a file. `null` without a position |
+| `suggestions`, `related` | Edits that fix the diagnostic, and other places it refers to: always empty in this version |
+| `rendered` | The diagnostic in the human format, excerpt included |
+
+An error without a position has neither file nor range:
+
+```json
+{"schema":1,"type":"diagnostic","severity":"error","name":null,"message":"Missing.luc: No such file or directory (os error 2)","file":null,"range":null,"suggestions":[],"related":[],"rendered":"lucidc: error: Missing.luc: No such file or directory (os error 2)"}
+```
+
+Under `--deny-warnings`, the warnings keep their severity, followed by the refusal, an error without a position, as in the human format. The error of a Clarity dependency has the range that Clarinet gives in its `.clar` file; an error that Clarinet finds in the generated contract is placed at the Lucid source that produced the faulty Clarity, its range being the token there until the source maps of v0.13.
+
+### Annotations in GitHub Actions
+
+The first line of a diagnostic, `file:line:column: error: message` or `warning[name]:`, keeps this form, so that a problem matcher can read it: [.github/lucidc-problem-matcher.json](../.github/lucidc-problem-matcher.json) turns each diagnostic of a step into an annotation of the run, at its file and line, with the name of a warning as its code. The continuous integration of Lucid registers it around the build of the examples only, since the test suites print refused programs on purpose:
+
+```yaml
+- name: Examples, diagnostics as annotations
+  run: |
+    echo "::add-matcher::.github/lucidc-problem-matcher.json"
+    code=0
+    target/release/lucidc build --deny-warnings > /dev/null || code=$?
+    echo "::remove-matcher owner=lucidc::"
+    echo "::remove-matcher owner=lucidc-global::"
+    exit "$code"
+```
+
+GitHub shows at most 10 error and 10 warning annotations per step, and 50 per job; the log of the step keeps every diagnostic.

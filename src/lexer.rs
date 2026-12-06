@@ -190,6 +190,19 @@ impl<'a> Lexer<'a> {
             text: self.src[at..self.pos].into(),
         })
     }
+    // The end of the token that starts at `at`: the range a diagnostic gets when its producer
+    // gives only a start (a name, a keyword, a literal, a symbol). One character when no token
+    // starts there (a space, a comment, a token the lexer refuses); nothing at the end.
+    pub fn token_end(src: &str, at: At) -> At {
+        if at >= src.len() || !src.is_char_boundary(at) {
+            return at.min(src.len());
+        }
+        let mut lexer = Lexer { src, pos: at };
+        match lexer.next() {
+            Ok(token) if token.at == at && token.kind != Kind::End => lexer.pos,
+            _ => at + src[at..].chars().next().map_or(0, char::len_utf8),
+        }
+    }
     // A contract or trait name in a path, read from `at` with its hyphens as in Clarity
     // (`.clarity-coin`, `'SP….sip-010-trait-ft-standard::sip-010-trait`).
     pub fn segment(&mut self, at: At) -> &'a str {
@@ -284,6 +297,24 @@ mod tests {
             .into_iter()
             .map(|(_, text)| text)
             .collect()
+    }
+    #[test]
+    fn a_diagnostic_without_an_end_covers_the_token_where_it_starts() {
+        let src = "let `is-ok` = u\"é\" + 10_000; // c\n\"open";
+        let range = |at: At| &src[at..Lexer::token_end(src, at)];
+        assert_eq!(range(0), "let");
+        assert_eq!(range(4), "`is-ok`");
+        assert_eq!(range(12), "=");
+        assert_eq!(range(14), "u\"é\"");
+        assert_eq!(range(20), "+");
+        assert_eq!(range(22), "10_000");
+        // Not a token: a space, a comment, an unterminated string give one character; the end
+        // of the text, nothing.
+        assert_eq!(range(3), " ");
+        assert_eq!(range(30), "/");
+        assert_eq!(range(35), "\"");
+        assert_eq!(Lexer::token_end(src, src.len()), src.len());
+        assert_eq!(Lexer::token_end(src, src.len() + 5), src.len());
     }
     #[test]
     fn block_comments_nest() {

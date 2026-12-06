@@ -6,9 +6,16 @@
 // `warning[name]:` for a warning, then, for a diagnostic that asks for it, the line of the
 // source with the range underlined; `lucidc: error: message` for an error without a position in
 // a source (the command line, the manifest, a file that cannot be read, Clarinet).
+//
+// `--message-format json` writes each diagnostic as one JSON object per line (JSON Lines), on the
+// error output too: the standard output keeps the Clarity, or the path of the Clarinet.toml of a
+// build. The schema is versioned by its field `schema`; a field may be added without changing
+// it.
 use crate::ast::At;
+use serde::Serialize;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 // An error stops the build. A warning (lint.rs) is shown under its stable name and lets the
 // build go on, unless `--deny-warnings` is given.
@@ -19,7 +26,7 @@ pub enum Severity {
 }
 // A place in a text: the line and the column from 1, the column counting characters (Unicode
 // scalar values), and the offset in bytes from 0.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Position {
     pub line: usize,
     pub column: usize,
@@ -79,13 +86,18 @@ impl Location {
             line_text: line_of(src, start.offset).to_owned(),
         }
     }
-    // A place that Clarinet gives by its line and column in a Clarity text.
-    pub fn at_line(file: &Path, src: &str, line: usize, column: usize) -> Self {
-        let start = Position::at_line(src, line, column);
+    // A range that Clarinet gives by lines and columns in a Clarity text, `end` excluded.
+    pub fn lines(file: &Path, src: &str, start: (usize, usize), end: (usize, usize)) -> Self {
+        let start = Position::at_line(src, start.0, start.1);
+        let end = Position::at_line(src, end.0, end.1);
         Self {
             file: file.to_owned(),
             start,
-            end: start,
+            end: if end.offset < start.offset {
+                start
+            } else {
+                end
+            },
             line_text: line_of(src, start.offset).to_owned(),
         }
     }
@@ -166,6 +178,75 @@ impl Diagnostic {
         )
     }
 }
+// The version of the JSON schema of a diagnostic.
+pub const SCHEMA: u32 = 1;
+#[derive(Serialize)]
+struct Json<'a> {
+    schema: u32,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    severity: &'static str,
+    name: Option<&'static str>,
+    message: &'a str,
+    file: Option<String>,
+    range: Option<Range>,
+    // Edits that fix the diagnostic, and other places it refers to: empty in this version.
+    suggestions: [(); 0],
+    related: [(); 0],
+    rendered: String,
+}
+#[derive(Serialize)]
+struct Range {
+    start: Position,
+    end: Position,
+}
+impl Diagnostic {
+    // The diagnostic as one line of JSON.
+    pub fn json(&self) -> String {
+        let (severity, name) = match self.severity {
+            Severity::Error => ("error", None),
+            Severity::Warning(name) => ("warning", Some(name)),
+        };
+        let json = Json {
+            schema: SCHEMA,
+            kind: "diagnostic",
+            severity,
+            name,
+            message: &self.message,
+            file: self.location.as_ref().map(|l| l.file.display().to_string()),
+            range: self.location.as_ref().map(|l| Range {
+                start: l.start,
+                end: l.end,
+            }),
+            suggestions: [],
+            related: [],
+            rendered: self.human(),
+        };
+        serde_json::to_string(&json).expect("a diagnostic is serialisable")
+    }
+}
+// How diagnostics are written: `--message-format human` (the default) or `json`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Format {
+    Human,
+    Json,
+}
+impl Format {
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "human" => Ok(Self::Human),
+            "json" => Ok(Self::Json),
+            _ => Err(format!(
+                "unknown message format `{value}`: `human` or `json`"
+            )),
+        }
+    }
+}
+static FORMAT: OnceLock<Format> = OnceLock::new();
+// Chosen once, from the command line, before anything is reported.
+pub fn set_format(format: Format) {
+    let _ = FORMAT.set(format);
+}
 // Why `lucidc` stops: one or more diagnostics, the last one an error.
 #[derive(Debug, PartialEq)]
 pub struct Failure(pub Vec<Diagnostic>);
@@ -197,10 +278,17 @@ pub fn render(diagnostics: &[Diagnostic]) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-// Writes diagnostics on the error output.
+// Writes diagnostics on the error output, in the format of the command line.
 pub fn print(diagnostics: &[Diagnostic]) {
-    if !diagnostics.is_empty() {
-        eprintln!("{}", render(diagnostics));
+    if diagnostics.is_empty() {
+        return;
+    }
+    match FORMAT.get().copied().unwrap_or(Format::Human) {
+        Format::Human => eprintln!("{}", render(diagnostics)),
+        Format::Json => {
+            let lines: Vec<String> = diagnostics.iter().map(Diagnostic::json).collect();
+            eprintln!("{}", lines.join("\n"));
+        }
     }
 }
 
@@ -239,6 +327,8 @@ mod tests {
         assert_eq!(Position::at_line(src, 2, 3).offset, 6);
         assert_eq!(Position::at_line(src, 2, 4).offset, 7);
         assert_eq!(Position::at_line(src, 9, 1).offset, 9);
+        let range = Location::lines(Path::new("d.clar"), src, (2, 2), (2, 4));
+        assert_eq!((range.start.offset, range.end.offset), (4, 7));
     }
     #[test]
     fn the_human_format_is_the_one_of_gcc() {
@@ -264,5 +354,52 @@ mod tests {
             Failure(vec![plain, Diagnostic::error("refused")]).to_string(),
             "A.luc:2:2: error: unknown\nlucidc: error: refused"
         );
+    }
+    #[test]
+    fn a_diagnostic_is_one_line_of_json() {
+        let src = "contract A {\n  \"é\\\"\" + 1\n}";
+        let file = Path::new("dir/A \"b\".luc");
+        let warning = Diagnostic::at(
+            file,
+            src,
+            (15, 20),
+            Severity::Warning("w-x"),
+            "a `b`\n\"c\"",
+            true,
+        );
+        let line = warning.json();
+        assert!(!line.contains('\n'), "{line}");
+        assert!(
+            line.starts_with(
+                "{\"schema\":1,\"type\":\"diagnostic\",\"severity\":\"warning\",\"name\":\"w-x\","
+            ),
+            "{line}"
+        );
+        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["message"], "a `b`\n\"c\"");
+        assert_eq!(value["file"], "dir/A \"b\".luc");
+        assert_eq!(
+            value["range"]["start"],
+            serde_json::json!({"line": 2, "column": 3, "offset": 15})
+        );
+        // `é` is one character and two bytes; the end is excluded.
+        assert_eq!(
+            value["range"]["end"],
+            serde_json::json!({"line": 2, "column": 7, "offset": 20})
+        );
+        assert_eq!(value["suggestions"], serde_json::json!([]));
+        assert_eq!(value["related"], serde_json::json!([]));
+        assert_eq!(value["rendered"], warning.human());
+        let error: serde_json::Value =
+            serde_json::from_str(&Diagnostic::error("no input file").json()).unwrap();
+        assert_eq!(error["severity"], "error");
+        assert_eq!(error["name"], serde_json::Value::Null);
+        assert_eq!(error["file"], serde_json::Value::Null);
+        assert_eq!(error["range"], serde_json::Value::Null);
+        assert_eq!(error["rendered"], "lucidc: error: no input file");
+        assert_eq!(Format::parse("json"), Ok(Format::Json));
+        assert!(Format::parse("github")
+            .unwrap_err()
+            .contains("`human` or `json`"));
     }
 }
