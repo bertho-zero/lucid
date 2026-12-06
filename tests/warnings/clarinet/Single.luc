@@ -1,0 +1,2 @@
+// A constant of one field, imported by Placed.luc: Clarinet flags it in the Clarity of the contract.
+const ONE = { a: 1u };

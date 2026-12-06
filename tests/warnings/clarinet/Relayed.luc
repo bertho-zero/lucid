@@ -1,21 +1,21 @@
-// Lints of Clarinet relayed by Lucid (step 12e), `warning[clarinet:<lint>]`, at the Lucid
-// declaration; a lint found inside a function gives its place in the generated contract.
+// Lints of Clarinet relayed by Lucid (step 12e), `warning[clarinet:<lint>]`, at the declaration their
+// message names, else (13b) at the Lucid expression, in Lucid terms; Placed.luc has more cases.
 // The last function triggers lints of Clarinet that Lucid does not relay, as it reports them
 // itself (`panic`, `unused_binding`, `unused_private_fn`, `unused_const` for an imported
 // constant) or as they flag its own Clarity (`flatten_variadic` for `a + b + c * d`, `noop` for
 // `-x`, `unnecessary_public`): each warning appears once.
 // warning 23:17 [unused-import] `SPARE` is imported and never used; remove it from the import
-// warning 24:20 [clarinet:unused_trait] imported trait `Reader` only appears in private functions, so cannot be used
-// warning 27:11 [clarinet:unused_const] constant `UNUSED` never used
-// warning 29:11 [clarinet:error_const] constant `ERR_AGAIN` has the same error value as `ERR_FIRST`
-// warning 30:11 [clarinet:error_const] constant `ERR_PLAIN` has the `ERR_` prefix but its value is not an error type
-// warning 31:11 [clarinet:unused_data_var] data variable `never` never used
-// warning 32:11 [clarinet:unused_data_var] data variable `fixed` never modified
-// warning 33:9 [clarinet:unused_map] map `unread` never used
-// warning 34:14 [clarinet:unused_token] fungible token `idle` never used
-// warning 37:17 [clarinet:noop] adding zero has no effect (generated contract `relayed`, line 27, column 3: `(+ x u0)`)
-// warning 38:17 [clarinet:unnecessary_as_max_len] unnecessary `as-max-len?`: sequence already has a maximum length of 3, which is within the specified limit of 5 (generated contract `relayed`, line 30, column 3: `(as-max-len? xs u5)`)
-// warning 39:17 [clarinet:unnecessary_tuple] single-field tuple is unnecessary (generated contract `relayed`, line 33, column 10: `{ a: u1 }`)
+// warning 24:20 [clarinet:unused_trait] imported trait `Reader` only appears in private functions, so it cannot be used
+// warning 27:11 [clarinet:unused_const] constant `UNUSED` is never used
+// warning 29:11 [clarinet:error_const] error constant `ERR_AGAIN` has the same value as `ERR_FIRST`: give each error its own code
+// warning 30:11 [clarinet:error_const] constant `ERR_PLAIN` is named like an error, `ERR_…`, but its value is not `err(…)`: declare it `err(…)`, or rename it
+// warning 31:11 [clarinet:unused_data_var] state variable `never` is never used
+// warning 32:11 [clarinet:unused_data_var] state variable `fixed` is never assigned: a `const` would do
+// warning 33:9 [clarinet:unused_map] map `unread` is never used
+// warning 34:14 [clarinet:unused_token] fungible token `idle` is never minted
+// warning 37:51 [clarinet:noop] `x + 0`: adding zero has no effect; write `x`
+// warning 38:67 [clarinet:unnecessary_as_max_len] `xs.as_max_len(5)` is unnecessary: `xs` already has a maximum length of 3, within 5; use it directly
+// warning 39:41 [clarinet:unnecessary_tuple] `{ a: 1u }` is a tuple of a single field: use its value directly
 // warning 42:16 [unused-private] private function `hidden` is called nowhere in the contract; remove it, or keep it with `@allow(unused-private)`
 // warning 46:13 [unused-binding] `spare` is never read; to ignore the value on purpose, write `_spare` or `_`
 // warning 47:22 [unwrap-panic] `!` aborts the transaction without an error code if the value is none or err(…): the caller will not know why. Prefer `?? return err(…)`, `?` or `match`; if the failure is impossible, say so with `@allow(unwrap-panic)`

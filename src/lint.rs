@@ -1994,24 +1994,39 @@ impl<'a> Lint<'a> {
     }
 }
 
-// A lint that Clarinet reports on the Clarity produced (validate.rs): its name, its message
-// and its place in the generated contract, lines and columns from 1.
+// A lint that Clarinet reports on the Clarity produced (validate.rs): its name, its message, its
+// suggestion, and its place in the generated contract, lines and columns from 1 (the end column
+// is the last one of the range).
 pub struct Relayed {
     pub lint: String,
     pub message: String,
+    pub suggestion: Option<String>,
     pub line: usize,
     pub column: usize,
     pub end_line: usize,
     pub end_column: usize,
 }
-// The lints of Clarinet on the contract `contract`, as warnings of its Lucid source. A lint on a
-// declaration that its message names (`constant `X` never used`) is reported at the name of that
-// declaration; any other one at the declaration that produced the flagged Clarity, with its
-// place in the generated contract: line, column and text. `@allow(clarinet:<lint>)` before
-// `contract` or before a function silences it, and an `@allow(clarinet:…)` that silences
-// nothing is `unused-allow`, as for the warnings of Lucid. Not relayed: `unused_const` for an
-// imported constant, which `unused-import` reports, and the claim of `noop` that `(- x)` has no
-// effect (it is the opposite of `x`, which `-x` writes).
+// The lints that Clarinet reports on a declaration that their message names: they stand at its
+// name, and their `@allow` before `contract` (or the function, for a function).
+pub const ON_DECLARATIONS: &[&str] = &[
+    "unused_const",
+    "unused_data_var",
+    "unused_map",
+    "unused_token",
+    "unused_trait",
+    "error_const",
+];
+// The lints of Clarinet on the contract `contract`, as warnings of its Lucid source (step 13b).
+// A lint on a declaration that its message names (`constant `X` never used`) is reported at the
+// name of that declaration; any other one at the Lucid source of the flagged Clarity, through the
+// source map of the program (clarity.rs): an expression (`x + 0`), a tuple type (its braces), the
+// text of a `clarity` block. Its message is said in Lucid terms; a message that Lucid does not
+// know is relayed as Clarinet writes it, with the place in the generated contract, and so is a
+// lint whose Clarity has no Lucid range. The closest `@allow(clarinet:<lint>)` silences it:
+// before the statements that hold it, the function, `contract`; one that silences nothing is
+// `unused-allow`, as for the warnings of Lucid. Not relayed: `unused_const` for an imported
+// constant, which `unused-import` reports, and the claim of `noop` that `(- x)` has no effect (it
+// is the opposite of `x`, which `-x` writes).
 pub fn relay(
     module: &Module,
     program: &crate::clarity::Document,
@@ -2020,7 +2035,7 @@ pub fn relay(
 ) -> Vec<Diagnostic> {
     let source: &str = &module.source;
     let mut used: BTreeSet<*const Allow> = BTreeSet::new();
-    let mut out = vec![];
+    let mut out: Vec<Diagnostic> = vec![];
     for lint in lints {
         if lint.lint == "noop" && lint.message.starts_with("`-` with fewer than 2 operands") {
             continue;
@@ -2030,61 +2045,21 @@ pub fn relay(
             Some(name) => name,
             None => Box::leak(full.into_boxed_str()),
         };
+        // The flagged Clarity: from its first character to after its last one.
         let offset = program.offset(lint.line, lint.column);
-        let stop = if lint.end_line == lint.line {
-            program.offset(lint.end_line, lint.end_column + 1)
-        } else {
-            program.text[offset..]
-                .find('\n')
-                .map_or(program.text.len(), |i| offset + i)
-        };
+        let stop = program
+            .offset(lint.end_line, lint.end_column + 1)
+            .max(offset);
         let excerpt: String = program
             .text
-            .get(offset..stop.max(offset))
+            .get(offset..stop)
+            .unwrap_or("")
+            .lines()
+            .next()
             .unwrap_or("")
             .chars()
             .take(80)
             .collect();
-        // The declaration the message names, by its Clarity name.
-        let named = lint.message.split('`').nth(1).filter(|_| {
-            matches!(
-                lint.lint.as_str(),
-                "unused_const"
-                    | "unused_data_var"
-                    | "unused_map"
-                    | "unused_token"
-                    | "unused_trait"
-                    | "error_const"
-            )
-        });
-        let declared = named.and_then(|named| {
-            module.decls.iter().find_map(|d| {
-                let n = match &d.kind {
-                    DeclKind::Const(n, ..)
-                    | DeclKind::State(n, ..)
-                    | DeclKind::Map(n, ..)
-                    | DeclKind::Ft(n, _)
-                    | DeclKind::Nft(n, _)
-                    | DeclKind::Fn(_, n, ..)
-                    | DeclKind::Interface(n, _) => (n.clarity() == named).then(|| (n.at, n.end())),
-                    DeclKind::Use(n, _) => (n.text == named).then(|| (n.at, n.end())),
-                    DeclKind::Native(forms) => forms.iter().find_map(|f| {
-                        let n = f.items.get(1)?;
-                        (f.head().starts_with("define-") || f.head() == "use-trait")
-                            .then_some(())?;
-                        (n.text == named).then(|| (n.at, n.at + n.text.len()))
-                    }),
-                    _ => None,
-                }?;
-                Some((d, n))
-            })
-        });
-        if let Some((d, _)) = declared {
-            // `unused-import` reports an imported constant that the contract never uses.
-            if lint.lint == "unused_const" && matches!(d.origin, Origin::Imported { .. }) {
-                continue;
-            }
-        }
         let place = match excerpt.trim() {
             "" => format!("generated contract `{contract}`, line {}", lint.line),
             text => format!(
@@ -2092,79 +2067,128 @@ pub fn relay(
                 lint.line, lint.column
             ),
         };
-        let (decl, at, end, message) = match declared {
-            Some((d, (at, end))) => (Some(d), at, end, lint.message.clone()),
-            _ => {
-                // The top-level form that holds the flagged Clarity, and the declaration it comes
-                // from: a function at its name, a `clarity` block where its text stands.
-                let start = program.text[..offset.min(program.text.len())]
-                    .rfind("\n\n(")
-                    .map_or(0, |i| i + 2);
-                let origin = program.source_at(start);
-                let d = module
-                    .decls
-                    .iter()
-                    .filter(|d| d.at <= origin)
-                    .max_by_key(|d| d.at);
-                let (at, end) = match d.map(|d| &d.kind) {
-                    Some(DeclKind::Native(_)) => {
-                        let at = program.source_at(offset);
-                        let rest = source.get(at..).unwrap_or("");
-                        let word = rest
-                            .find(|c: char| c.is_whitespace() || c == ')')
-                            .unwrap_or(rest.len());
-                        (at, at + word.max(1))
-                    }
-                    Some(DeclKind::Fn(_, n, ..))
-                    | Some(DeclKind::Const(n, ..))
-                    | Some(DeclKind::State(n, ..))
-                    | Some(DeclKind::Map(n, ..))
-                    | Some(DeclKind::Ft(n, _))
-                    | Some(DeclKind::Nft(n, _))
-                    | Some(DeclKind::Interface(n, _)) => (n.at, n.end()),
-                    _ => (origin, origin + 1),
-                };
-                (d, at, end, format!("{} ({place})", lint.message))
+        // The declaration the message names, by its Clarity name.
+        let named = lint
+            .message
+            .split('`')
+            .nth(1)
+            .filter(|_| ON_DECLARATIONS.contains(&lint.lint.as_str()));
+        let declared = named.and_then(|named| declaration(module, named));
+        if let Some((d, ..)) = declared {
+            // `unused-import` reports an imported constant that the contract never uses.
+            if lint.lint == "unused_const" && matches!(d.origin, Origin::Imported { .. }) {
+                continue;
             }
+        }
+        let (at, end, message) = if let Some((_, lucid, (at, end))) = &declared {
+            let (at, end) = (*at, *end);
+            let message =
+                declaration_message(lint, lucid, module).unwrap_or_else(|| lint.message.clone());
+            (at, end, message)
+        } else if let Some((at, end)) = program.lucid_range(offset, stop) {
+            // The Lucid source of the flagged Clarity, or the token where it starts.
+            let end = if end > at {
+                end
+            } else {
+                crate::lexer::Lexer::token_end(source, at)
+            };
+            let copied = enclosing(module, at).is_some_and(|d| d.origin != Origin::Source);
+            let written = &source[at..end.min(source.len())];
+            let parts = program.parts(offset, stop);
+            let parts: Vec<&str> = parts
+                .iter()
+                .map(|(_, (a, e))| source.get(*a..*e).unwrap_or(""))
+                .collect();
+            let replaced = lint
+                .suggestion
+                .as_deref()
+                .and_then(|s| s.strip_prefix("Replace with `"))
+                .and_then(|s| s.strip_suffix('`'))
+                .and_then(|r| {
+                    program
+                        .parts(offset, stop)
+                        .into_iter()
+                        .find(|(clarity, _)| *clarity == r)
+                        .and_then(|(_, (a, e))| source.get(a..e))
+                        .filter(|text| !text.is_empty())
+                });
+            match expression_message(lint, written, &parts, replaced).filter(|_| !copied) {
+                Some(message) => (at, end, message),
+                None => (at, end, format!("{} ({place})", lint.message)),
+            }
+        } else {
+            // No form holds it: at the declaration that produced the top-level form, with the
+            // place in the generated contract.
+            let start = program.text[..offset.min(program.text.len())]
+                .rfind("\n\n(")
+                .map_or(0, |i| i + 2);
+            let origin = program.source_at(start);
+            let (at, end) = match enclosing(module, origin).map(|d| &d.kind) {
+                Some(DeclKind::Fn(_, n, ..))
+                | Some(DeclKind::Const(n, ..))
+                | Some(DeclKind::State(n, ..))
+                | Some(DeclKind::Map(n, ..))
+                | Some(DeclKind::Ft(n, _))
+                | Some(DeclKind::Nft(n, _))
+                | Some(DeclKind::Interface(n, _)) => (n.at, n.end()),
+                _ => (origin, crate::lexer::Lexer::token_end(source, origin)),
+            };
+            (at, end, format!("{} ({place})", lint.message))
         };
-        // The closest `@allow` that names the lint: the function's, then the contract's.
-        let function = decl
-            .filter(|d| matches!(d.kind, DeclKind::Fn(..)))
-            .map_or(&[][..], |d| d.allow.as_slice());
-        let silencer = function
-            .iter()
-            .chain(module.allow.iter())
-            .find(|a| a.name == name);
-        if let Some(allow) = silencer {
+        // The closest `@allow` that names the lint: the statements' (innermost first), the
+        // function's, the contract's.
+        let mut scope: Vec<&Allow> = vec![];
+        if let Some(d) = enclosing(module, at) {
+            if let DeclKind::Fn(.., body) = &d.kind {
+                if declared.is_none() {
+                    statement_allows(body, (at, end), &mut scope);
+                }
+                scope.reverse();
+                scope.extend(&d.allow);
+            }
+        }
+        scope.extend(&module.allow);
+        if let Some(allow) = scope.into_iter().find(|a| a.name == name) {
             used.insert(allow as *const Allow);
             continue;
         }
-        out.push(Diagnostic {
+        let diagnostic = Diagnostic {
             at,
             end: end.max(at + 1),
             message,
             severity: Severity::Warning(name),
+        };
+        // A form flagged twice (a struct of one field, at each type that names it) is one warning.
+        let repeated = out.iter().any(|o| {
+            (o.at, o.end, &o.message, o.severity)
+                == (
+                    diagnostic.at,
+                    diagnostic.end,
+                    &diagnostic.message,
+                    diagnostic.severity,
+                )
         });
+        if !repeated {
+            out.push(diagnostic);
+        }
     }
     // An `@allow(clarinet:…)` that silences nothing, unless `@allow(unused-allow)` keeps it.
     let mut idle = vec![];
-    let scopes = std::iter::once((&module.allow, &module.allow)).chain(
-        module
-            .decls
-            .iter()
-            .filter(|d| matches!(d.kind, DeclKind::Fn(..)))
-            .map(|d| (&d.allow, &module.allow)),
-    );
-    for (allows, contract) in scopes {
+    let mut scopes: Vec<(Vec<&Allow>, Vec<&Allow>)> = vec![(module.allow.iter().collect(), vec![])];
+    for d in &module.decls {
+        if let DeclKind::Fn(.., body) = &d.kind {
+            scopes.push((d.allow.iter().collect(), module.allow.iter().collect()));
+            let around: Vec<&Allow> = d.allow.iter().chain(&module.allow).collect();
+            every_statement_allow(body, &around, &mut scopes);
+        }
+    }
+    for (allows, outer) in &scopes {
         for a in allows {
             let Some((at, end)) = a.at else { continue };
-            if !a.name.starts_with("clarinet:") || used.contains(&(a as *const Allow)) {
+            if !a.name.starts_with("clarinet:") || used.contains(&(*a as *const Allow)) {
                 continue;
             }
-            let kept = allows
-                .iter()
-                .chain(contract.iter())
-                .any(|o| o.name == UNUSED_ALLOW);
+            let kept = allows.iter().chain(outer).any(|o| o.name == UNUSED_ALLOW);
             if !kept {
                 idle.push(Diagnostic {
                     at,
@@ -2182,6 +2206,332 @@ pub fn relay(
     out.extend(idle);
     out.sort_by_key(|d| (d.at, d.end));
     out
+}
+// The declaration whose Clarity name is `named`: the declaration, its Lucid spelling, and the
+// range of its name.
+fn declaration<'m>(module: &'m Module, named: &str) -> Option<(&'m Decl, String, (At, At))> {
+    module.decls.iter().find_map(|d| {
+        let (lucid, range) = match &d.kind {
+            DeclKind::Const(n, ..)
+            | DeclKind::State(n, ..)
+            | DeclKind::Map(n, ..)
+            | DeclKind::Ft(n, _)
+            | DeclKind::Nft(n, _)
+            | DeclKind::Fn(_, n, ..)
+            | DeclKind::Interface(n, _) => {
+                (n.clarity() == named).then(|| (n.text.clone(), (n.at, n.end())))?
+            }
+            DeclKind::Use(n, _) => (n.text == named).then(|| (n.text.clone(), (n.at, n.end())))?,
+            DeclKind::Native(forms) => forms.iter().find_map(|f| {
+                let n = f.items.get(1)?;
+                (f.head().starts_with("define-") || f.head() == "use-trait").then_some(())?;
+                (n.text == named).then(|| (n.text.clone(), (n.at, n.at + n.text.len())))
+            })?,
+            _ => return None,
+        };
+        Some((d, lucid, range))
+    })
+}
+// The declaration of the module that holds the position `at`: the last one that starts before it.
+fn enclosing(module: &Module, at: At) -> Option<&Decl> {
+    module
+        .decls
+        .iter()
+        .filter(|d| d.at <= at)
+        .max_by_key(|d| d.at)
+}
+// The message of a lint on a declaration, in Lucid terms: its Lucid name, the Lucid words for
+// what it declares. `None` for a message Lucid does not know.
+fn declaration_message(lint: &Relayed, lucid: &str, module: &Module) -> Option<String> {
+    let m = lint.message.as_str();
+    let tail = m.splitn(3, '`').nth(2)?;
+    Some(match (lint.lint.as_str(), tail) {
+        ("unused_const", " never used") => format!("constant `{lucid}` is never used"),
+        ("unused_data_var", " never modified") => {
+            format!("state variable `{lucid}` is never assigned: a `const` would do")
+        }
+        ("unused_data_var", " never read") => {
+            format!("state variable `{lucid}` is assigned but never read")
+        }
+        ("unused_data_var", " never used") => format!("state variable `{lucid}` is never used"),
+        ("unused_map", " is read from but never written to") => {
+            format!("map `{lucid}` is read but never written")
+        }
+        ("unused_map", " never read from") => format!("map `{lucid}` is written but never read"),
+        ("unused_map", " never used") => format!("map `{lucid}` is never used"),
+        ("unused_token", " never used") if m.starts_with("fungible token") => {
+            format!("fungible token `{lucid}` is never minted")
+        }
+        ("unused_token", " never used") if m.starts_with("non-fungible token") => {
+            format!("non-fungible token `{lucid}` is never minted")
+        }
+        ("unused_trait", " is never used") => format!("imported trait `{lucid}` is never used"),
+        ("unused_trait", " only appears in private functions, so cannot be used") => format!(
+            "imported trait `{lucid}` only appears in private functions, so it cannot be used"
+        ),
+        ("error_const", _) if tail.starts_with(" has the same error value as `") => {
+            let other = tail.split('`').nth(1)?;
+            let other = declaration(module, other).map_or(other.to_owned(), |(_, l, _)| l);
+            format!(
+                "error constant `{lucid}` has the same value as `{other}`: give each error its \
+                 own code"
+            )
+        }
+        ("error_const", _)
+            if tail.starts_with(" has the ")
+                && m.ends_with("prefix but its value is not an error type") =>
+        {
+            format!(
+                "constant `{lucid}` is named like an error, `ERR_…`, but its value is not \
+                 `err(…)`: declare it `err(…)`, or rename it"
+            )
+        }
+        _ => return None,
+    })
+}
+// The messages of the lint `noop` of Clarinet 4.2.0 (`lints/noop.rs`), the only ones Lucid says
+// again in its own terms.
+const NOOP: &[fn(&str) -> bool] = &[
+    |m| m == "`is-eq` with a single operand always returns `true`",
+    |m| m.ends_with("` with fewer than 2 operands has no effect"),
+    |m| m.starts_with("comparing two boolean literals always returns `"),
+    |m| m == "comparing with `true` is unnecessary",
+    |m| m == "comparing with `false` is unnecessary, use `not` instead",
+    |m| m == "double negation is unnecessary",
+    |m| m.contains("` operand always evaluates to `"),
+    |m| m.contains("` is the identity element for `") && m.ends_with("` and has no effect"),
+    |m| m == "adding zero has no effect",
+    |m| m == "subtracting zero has no effect",
+    |m| m.starts_with("multiplying by zero always evaluates to `"),
+    |m| m == "multiplying by one has no effect",
+    |m| m.starts_with("dividing zero always evaluates to `"),
+    |m| m == "division by zero will cause a runtime error",
+    |m| m == "dividing by one has no effect",
+];
+// The message of a lint on an expression or a type, in Lucid terms: `written`, its Lucid
+// source; `parts`, the Lucid source of the forms it holds; `replaced`, the Lucid source of the
+// operand that Clarinet suggests to keep. `None` for a message Lucid does not know.
+fn expression_message(
+    lint: &Relayed,
+    written: &str,
+    parts: &[&str],
+    replaced: Option<&str>,
+) -> Option<String> {
+    let first = written.lines().next().unwrap_or("");
+    let shown: String = if first.chars().count() > 60 || first.len() < written.len() {
+        format!("{}…", first.chars().take(60).collect::<String>().trim_end())
+    } else {
+        first.to_owned()
+    };
+    let m = lint.message.as_str();
+    Some(match lint.lint.as_str() {
+        "noop" if NOOP.iter().any(|known| known(m)) => {
+            // Clarinet's operators and values, in Lucid: `and` is `&&`, `u0` is `0u`.
+            let said = m
+                .split('`')
+                .enumerate()
+                .map(|(i, piece)| match (i % 2, piece) {
+                    (1, "and") => "&&".to_owned(),
+                    (1, "or") => "||".to_owned(),
+                    (1, "not") => "!".to_owned(),
+                    (1, "is-eq") => "==".to_owned(),
+                    (1, value) if value.starts_with('u') && value[1..].parse::<u128>().is_ok() => {
+                        format!("{}u", &value[1..])
+                    }
+                    (_, piece) => piece.to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join("`")
+                .replace("use `!` instead", "write `!` instead");
+            match replaced {
+                Some(kept) => format!("`{shown}`: {said}; write `{kept}`"),
+                None => format!("`{shown}`: {said}"),
+            }
+        }
+        "unnecessary_as_max_len" => {
+            let numbers: Vec<&str> = m
+                .split(|c: char| !c.is_ascii_digit())
+                .filter(|n| !n.is_empty())
+                .collect();
+            let [length, bound] = numbers.as_slice() else {
+                return None;
+            };
+            let sequence = parts.get(1).filter(|s| !s.is_empty());
+            let instead = sequence.map_or("the sequence".to_owned(), |s| format!("`{s}`"));
+            format!(
+                "`{shown}` is unnecessary: {instead} already has a maximum length of {length}, \
+                 within {bound}; use it directly"
+            )
+        }
+        "unnecessary_tuple" if m == "single-field tuple is unnecessary" => {
+            format!("`{shown}` is a tuple of a single field: use its value directly")
+        }
+        "unnecessary_tuple" if m == "single-field tuple type is unnecessary" => format!(
+            "`{shown}` is a tuple type of a single field: use the type of its field directly"
+        ),
+        _ => return None,
+    })
+}
+// The `@allow` written before the statements of `b` that hold the range `at..end`, outermost
+// first, through the blocks nested in them.
+fn statement_allows<'a>(b: &'a Block, (at, end): (At, At), out: &mut Vec<&'a Allow>) {
+    for (i, statement) in b.stmts.iter().enumerate() {
+        let (start, stop) = statement_span(statement);
+        if start <= at && end <= stop {
+            out.extend(b.allowed(i));
+            for nested in statement_blocks(statement) {
+                if block_span(nested).is_some_and(|(s, e)| s <= at && end <= e) {
+                    statement_allows(nested, (at, end), out);
+                }
+            }
+            return;
+        }
+    }
+    if b.tail.at <= at && end <= b.tail.end {
+        out.extend(b.allowed(b.stmts.len()));
+        let mut nested = vec![];
+        expression_blocks(&b.tail, &mut nested);
+        for nested in nested {
+            if block_span(nested).is_some_and(|(s, e)| s <= at && end <= e) {
+                statement_allows(nested, (at, end), out);
+            }
+        }
+    }
+}
+// Every `@allow` written before a statement of `b`, with those in force around it.
+fn every_statement_allow<'a>(
+    b: &'a Block,
+    around: &[&'a Allow],
+    scopes: &mut Vec<(Vec<&'a Allow>, Vec<&'a Allow>)>,
+) {
+    for i in 0..=b.stmts.len() {
+        let own: Vec<&Allow> = b.allowed(i).iter().collect();
+        let mut nested = vec![];
+        match b.stmts.get(i) {
+            Some(statement) => nested.extend(statement_blocks(statement)),
+            None => expression_blocks(&b.tail, &mut nested),
+        }
+        let inner: Vec<&Allow> = own.iter().copied().chain(around.iter().copied()).collect();
+        if !own.is_empty() {
+            scopes.push((own, around.to_vec()));
+        }
+        for nested in nested {
+            every_statement_allow(nested, &inner, scopes);
+        }
+    }
+}
+// Where a statement stands: from its first token to the end of its last expression or block.
+fn statement_span(s: &Stmt) -> (At, At) {
+    match s {
+        Stmt::Let(at, _, _, e) | Stmt::Store(at, _, _, e) | Stmt::Require(at, _, e) => (*at, e.end),
+        Stmt::Eval(e) => (e.at, e.end),
+        Stmt::If(cond) => (cond.at, condition_end(cond)),
+    }
+}
+fn condition_end(cond: &Cond) -> At {
+    match &cond.otherwise {
+        None => block_span(&cond.then).map_or(cond.at, |(_, end)| end),
+        Some(Else::Block(b)) => block_span(b).map_or(cond.at, |(_, end)| end),
+        Some(Else::If(next)) => condition_end(next),
+    }
+}
+// Where a block stands: from its first statement to its end (the closing brace of a block of
+// instructions, where the parser puts its `true`).
+fn block_span(b: &Block) -> Option<(At, At)> {
+    let start = b
+        .stmts
+        .first()
+        .map_or(b.tail.at, |s| statement_span(s).0)
+        .min(b.tail.at);
+    let end = b
+        .stmts
+        .iter()
+        .map(|s| statement_span(s).1)
+        .chain([b.tail.end])
+        .max()?;
+    Some((start, end))
+}
+// The blocks that a statement holds, not those nested deeper in them.
+fn statement_blocks(s: &Stmt) -> Vec<&Block> {
+    let mut out = vec![];
+    match s {
+        Stmt::Let(_, _, _, e) | Stmt::Eval(e) => expression_blocks(e, &mut out),
+        Stmt::Store(_, place, _, e) | Stmt::Require(_, place, e) => {
+            expression_blocks(place, &mut out);
+            expression_blocks(e, &mut out);
+        }
+        Stmt::If(cond) => {
+            let mut next = Some(cond.as_ref());
+            while let Some(c) = next {
+                match &c.test {
+                    Test::Bool(test) => expression_blocks(test, &mut out),
+                    Test::Let { subject, .. } => expression_blocks(subject, &mut out),
+                }
+                out.push(&c.then);
+                next = match &c.otherwise {
+                    None => None,
+                    Some(Else::Block(b)) => {
+                        out.push(b);
+                        None
+                    }
+                    Some(Else::If(n)) => Some(n),
+                };
+            }
+        }
+    }
+    out
+}
+// The blocks of an expression, not those nested deeper in them.
+fn expression_blocks<'e>(e: &'e Expr, out: &mut Vec<&'e Block>) {
+    use ExprKind::*;
+    match &e.kind {
+        Namespace(_) | Literal(_) | Path(_) | Intrinsic(_) | Name(_) | Native(..) => {}
+        Decode(_, x) | Unary(_, x) | Try(x) | Force(x) | Member(x, _) => expression_blocks(x, out),
+        Index(x, y) | Binary(_, x, y) | Unwrap(x, y) => {
+            expression_blocks(x, out);
+            expression_blocks(y, out);
+        }
+        Call(target, args) => {
+            expression_blocks(target, out);
+            args.iter().for_each(|x| expression_blocks(x, out));
+        }
+        List(items) => items.iter().for_each(|x| expression_blocks(x, out)),
+        Tuple(fields) => fields.iter().for_each(|(_, x)| expression_blocks(x, out)),
+        Spread(base, fields) => {
+            expression_blocks(base, out);
+            fields.iter().for_each(|(_, x)| expression_blocks(x, out));
+        }
+        Branch(test, then, other) => {
+            expression_blocks(test, out);
+            out.push(then);
+            out.push(other);
+        }
+        Match(subject, arms, _) => {
+            expression_blocks(subject, out);
+            match arms.as_ref() {
+                MatchArms::Optional { some, none } => {
+                    out.push(&some.body);
+                    out.push(none);
+                }
+                MatchArms::Response { ok, err } => {
+                    out.push(&ok.body);
+                    out.push(&err.body);
+                }
+            }
+        }
+        Assets(asset) => {
+            if let Some(owner) = &asset.owner {
+                expression_blocks(owner, out);
+            }
+            for a in &asset.allowances {
+                a.args
+                    .iter()
+                    .flatten()
+                    .for_each(|x| expression_blocks(x, out));
+            }
+            out.push(&asset.body);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2670,8 +3020,8 @@ mod tests {
         );
     }
     #[test]
-    fn clarinet_lints_are_relayed_on_the_lucid_declaration() {
-        let src = "@allow(clarinet:unused_map) contract Example {\n    const UNUSED = 1u;\n    map idle: Map<uint, uint>;\n    readonly fn f(x: int): int { return -x + 0; }\n    @allow(clarinet:unused_trait) readonly fn g(): uint { return { a: 1u }.a; }\n}\n";
+    fn clarinet_lints_are_relayed_at_the_lucid_source() {
+        let src = "@allow(clarinet:unused_map) contract Example {\n    const UNUSED = 1u;\n    map idle: Map<uint, uint>;\n    readonly fn f(x: int): int { return -x + 0; }\n    @allow(clarinet:unused_trait) readonly fn g(): uint { return { a: 1u }.a; }\n    readonly fn h(x: int): int {\n        @allow(clarinet:noop)\n        let y = x * 1;\n        @allow(clarinet:unnecessary_tuple)\n        let z = y / 1;\n        return z;\n    }\n}\n";
         let module = Parser::parse(src).unwrap();
         let typed = typer::check(&module, None);
         let built = crate::lower::lower(src, 7, &module, None, &typed).unwrap();
@@ -2681,15 +3031,19 @@ mod tests {
             let column = at - built.program.text[..at].rfind('\n').map_or(0, |i| i + 1) + 1;
             (line, column)
         };
-        let lint =
-            |name: &str, message: &str, (line, column): (usize, usize), width: usize| Relayed {
-                lint: name.into(),
-                message: message.into(),
-                line,
-                column,
-                end_line: line,
-                end_column: column + width - 1,
-            };
+        let lint = |name: &str,
+                    message: &str,
+                    suggestion: Option<&str>,
+                    (line, column): (usize, usize),
+                    width: usize| Relayed {
+            lint: name.into(),
+            message: message.into(),
+            suggestion: suggestion.map(str::to_owned),
+            line,
+            column,
+            end_line: line,
+            end_column: column + width - 1,
+        };
         let found = relay(
             &module,
             &built.program,
@@ -2698,28 +3052,48 @@ mod tests {
                 lint(
                     "unused_const",
                     "constant `UNUSED` never used",
+                    None,
                     line("(define-constant"),
                     10,
                 ),
                 lint(
                     "unused_map",
                     "map `idle` never used",
+                    None,
                     line("(define-map"),
                     10,
                 ),
                 lint(
                     "noop",
                     "`-` with fewer than 2 operands has no effect",
+                    None,
                     line("(- x)"),
                     5,
                 ),
-                lint("noop", "adding zero has no effect", line("(+ (- x) 0)"), 11),
+                lint(
+                    "noop",
+                    "adding zero has no effect",
+                    Some("Replace with `(- x)`"),
+                    line("(+ (- x) 0)"),
+                    11,
+                ),
                 lint(
                     "unnecessary_tuple",
                     "single-field tuple is unnecessary",
+                    None,
                     line("{ a: u1 }"),
                     9,
                 ),
+                // Silenced by the `@allow` of its statement.
+                lint(
+                    "noop",
+                    "multiplying by one has no effect",
+                    Some("Replace with `x`"),
+                    line("(* x 1)"),
+                    7,
+                ),
+                // A message that Lucid does not know: as Clarinet writes it, with the place.
+                lint("noop", "a new kind of no-op", None, line("(/ y 1)"), 7),
             ],
         );
         let shown: Vec<(&str, &str, &str)> = found
@@ -2732,10 +3106,12 @@ mod tests {
         assert_eq!(
             shown,
             [
-                ("clarinet:unused_const", "UNUSED", "constant `UNUSED` never used"),
-                ("clarinet:noop", "f", "adding zero has no effect (generated contract `example`, line 6, column 3: `(+ (- x) 0)`)"),
+                ("clarinet:unused_const", "UNUSED", "constant `UNUSED` is never used"),
+                ("clarinet:noop", "-x + 0", "`-x + 0`: adding zero has no effect; write `-x`"),
                 ("unused-allow", "clarinet:unused_trait", "`@allow(clarinet:unused_trait)` silences no warning where it is written: remove it. An @allow without purpose would later silence, unreviewed, a new warning"),
-                ("clarinet:unnecessary_tuple", "g", "single-field tuple is unnecessary (generated contract `example`, line 9, column 10: `{ a: u1 }`)"),
+                ("clarinet:unnecessary_tuple", "{ a: 1u }", "`{ a: 1u }` is a tuple of a single field: use its value directly"),
+                ("unused-allow", "clarinet:unnecessary_tuple", "`@allow(clarinet:unnecessary_tuple)` silences no warning where it is written: remove it. An @allow without purpose would later silence, unreviewed, a new warning"),
+                ("clarinet:noop", "y / 1", "a new kind of no-op (generated contract `example`, line 13, column 12: `(/ y 1)`)"),
             ]
         );
         assert_eq!(known("clarinet:unused_map", "`allow`", true), Ok(()));

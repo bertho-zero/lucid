@@ -16,6 +16,13 @@ Step 13a changes no form of the language. It changes the published Clarity, neve
 | `a && b && c` as `(and (and a b) c)`, `a + b + c` as `(+ (+ a b) c)` | `(and a b c)` always; `(+ a b c)` when `c` has no effect (a name, a constant, a read), and likewise `-`, `*`, `/` and `concat`. Any other `c` keeps the nesting, where `a + b` is checked before `c` runs | [Translation](../SPEC.md#5-ast-and-translation) |
 | A function whose deepest point is a tuple at 131 or 132 nested lists (the tuple and its pairs 133 or 134): refused by the compiler, as by Clarity | Published: the braces count one level for the checker of Clarity and two for its parser, which allows 134 | [Depth](control-flow.md#depth-of-the-produced-clarity) |
 
+Step 13b changes no produced Clarity. Two changes can matter to a project or a script that reads the output of the compiler:
+
+| v0.12 | v0.13 | Section |
+|---|---|---|
+| A relayed lint of Clarinet inside a function reported at the name of the function, with Clarinet's message and its place in the generated contract: `` warning[clarinet:noop]: adding zero has no effect (generated contract `lint`, line 4, column 3: `(+ x u0)`) `` | At the Lucid expression, in Lucid terms: `` warning[clarinet:noop]: `x + 0`: adding zero has no effect; write `x` ``; the lints on a declaration keep their place, with Lucid names (`` map `entries` is never used `` for a map published as `ledger`). The names `clarinet:<lint>` do not change | [Lints of Clarinet](warnings.md#lints-of-clarinet) |
+| `@allow(clarinet:noop)` before a statement: refused | Accepted for a lint placed at an expression, which it silences in that statement; still refused for a lint on a declaration and before an import | [Lints of Clarinet](warnings.md#lints-of-clarinet) |
+
 ## From v0.11 to v0.12
 
 Step 12a changes no form and no produced Clarity. Two changes can matter to a project:

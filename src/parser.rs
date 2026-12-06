@@ -836,15 +836,33 @@ impl<'a> Parser<'a> {
         }
         self.expect(")")
     }
-    // A lint of Clarinet is found in the Clarity produced, and reported on a declaration: its
-    // `@allow` stands before a function or before `contract`.
+    // A lint of Clarinet is found in the Clarity produced. Before an import, no `@allow` of one
+    // applies. Before a statement (since v0.13), only the lints that Lucid places at an
+    // expression: a lint on a declaration (`unused_const`…) is silenced before `contract`.
     fn relayed_on_declaration(allow: &[Allow], place: &str) -> Result<()> {
-        match allow.iter().find(|a| a.name.starts_with("clarinet:")) {
-            Some(a) => fail(
+        let statement = place == "a statement";
+        let misplaced = allow.iter().find(|a| {
+            a.name
+                .strip_prefix("clarinet:")
+                .is_some_and(|lint| !statement || crate::lint::ON_DECLARATIONS.contains(&lint))
+        });
+        match misplaced {
+            Some(a) if statement => fail_span(
                 a.at.map_or(0, |(at, _)| at),
+                a.at.map_or(0, |(_, end)| end),
                 format!(
-                    "`@allow({})` is written before a function or before `contract`, not before \
-                     {place}: Lucid reports a lint of Clarinet on a declaration",
+                    "`@allow({})` is written before `contract`, or before a function, not \
+                     before a statement: Lucid reports this lint of Clarinet at the declaration \
+                     it names",
+                    a.name
+                ),
+            ),
+            Some(a) => fail_span(
+                a.at.map_or(0, |(at, _)| at),
+                a.at.map_or(0, |(_, end)| end),
+                format!(
+                    "`@allow({})` is written before a function, a statement or `contract`, not \
+                     before {place}: Lucid reports a lint of Clarinet in the code of the contract",
                     a.name
                 ),
             ),
@@ -2186,6 +2204,18 @@ impl<'a> Parser<'a> {
             let exact = false;
             Name(crate::ast::Name::new(at, text, exact))
         } else {
+            // Nothing above starts with this token, and a name cannot: `return 1u +;`.
+            let named = self.t.kind == Kind::Quoted
+                || (self.t.kind == Kind::Word && !RESERVED.contains(&self.t.text.as_str()));
+            if !named {
+                return fail(
+                    self.t.at,
+                    match self.t.kind {
+                        Kind::End => "expected an expression, found the end of the file".into(),
+                        _ => format!("expected an expression, found `{}`", self.t.text),
+                    },
+                );
+            }
             let n = self.reference()?;
             // A contract imported by name: its literal.
             let imported = self

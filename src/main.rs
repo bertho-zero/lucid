@@ -2346,12 +2346,17 @@ mod tests {
             (
                 "readonly fn f(a: uint): List<uint, 2> { return [,]; }",
                 ",];",
-                "expected an identifier",
+                "expected an expression, found `,`",
             ),
             (
                 "readonly fn f(a: uint): List<uint, 2> { return [a,, 1u]; }",
                 ", 1u]",
-                "expected an identifier",
+                "expected an expression, found `,`",
+            ),
+            (
+                "readonly fn f(): uint { return 1u +; }",
+                "; }",
+                "expected an expression, found `;`",
             ),
         ]);
     }
@@ -3665,6 +3670,52 @@ mod tests {
             ),
             "{shown}"
         );
+    }
+    #[test]
+    fn the_source_map_gives_the_lucid_source_of_each_form() {
+        let src = "contract Sample {\n    struct Owner { who: principal }\n    map owners: Map<Owner, { since: uint }>;\n    readonly fn sum(a: uint, b: uint, c: uint): uint {\n        let d = a + b + c;\n        let e = d * 2;\n        return e + 0;\n    }\n    readonly fn native(x: uint): uint { return clarity<uint> { (+ x u0) }; }\n}\n";
+        let program = lower::compile(src, 7).unwrap().program;
+        let text = &program.text;
+        // The Lucid source of the Clarity `clarity`, the first time the text writes it.
+        let source = |clarity: &str| {
+            let at = text.find(clarity).unwrap();
+            let (start, end) = program.lucid_range(at, at + clarity.len()).unwrap();
+            &src[start..end]
+        };
+        // Operations flattened by rule C, as the source writes them.
+        assert_eq!(source("(+ a b c)"), "a + b + c");
+        assert_eq!(source("(* d u2)"), "d * 2");
+        assert_eq!(source("(+ e u0)"), "e + 0");
+        assert_eq!(source("u2"), "2");
+        // A struct type, at the braces of the struct; a tuple type written in place, at its own.
+        assert_eq!(source("{ who: principal }"), "{ who: principal }");
+        assert_eq!(source("{ since: uint }"), "{ since: uint }");
+        // The text of a `clarity` block, character for character.
+        assert_eq!(source("(+ x u0)"), "(+ x u0)");
+        let raw = text.find("(+ x u0)").unwrap() + "(+ x ".len();
+        let (start, end) = program.lucid_range(raw, raw + 2).unwrap();
+        assert_eq!(&src[start..end], "u0");
+        // The merged `let` has no range of its own: it starts where its first binding does.
+        let at = text.find("(let ((d").unwrap();
+        let (start, end) = program.lucid_range(at, at + "(let ((d".len()).unwrap();
+        assert_eq!(start, end);
+        assert!(src[start..].starts_with("let d = a + b + c;"));
+        // The forms a form holds, in the order of the text.
+        let at = text.find("(* d u2)").unwrap();
+        let mut parts = program.parts(at, at + "(* d u2)".len());
+        parts.sort_by_key(|(_, (start, _))| *start);
+        let shown: Vec<&str> = parts.iter().map(|(clarity, _)| *clarity).collect();
+        assert_eq!(shown, ["*", "d", "u2"]);
+        // Every range of the map lies in the source, and covers what the source writes there.
+        for span in program.spans() {
+            let (start, end) = span.lucid;
+            assert!(start <= end && end <= src.len(), "{span:?}");
+            assert!(
+                end == start || !src[start..end].trim().is_empty(),
+                "{span:?}"
+            );
+            assert!(span.clarity.0 < span.clarity.1, "{span:?}");
+        }
     }
     #[test]
     fn errors_are_introduced_by_error_and_warnings_by_their_name() {

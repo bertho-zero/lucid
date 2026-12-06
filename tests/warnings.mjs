@@ -254,20 +254,32 @@ try {
     ['26:146 [unused-allow] `@allow(clarinet:noop)` silences no warning where it is written: remove it. An @allow without purpose would later silence, unreviewed, a new warning',
       '38:27 [unused-allow] `@allow(clarinet:unused_map)` silences no warning where it is written: remove it. An @allow without purpose would later silence, unreviewed, a new warning'],
     quietRelayed.stderr);
-  // A relayed lint is silenced before a function or `contract`, not before a statement; a lint
-  // that Lucid does not relay, or an unknown one, is refused, in `@allow` as in `allow`.
+  // Since 13b, a lint placed at an expression is silenced before its statement too (Placed.luc);
+  // a lint on a declaration is not, and none before an import. A lint that Lucid does not relay,
+  // or an unknown one, is refused, in `@allow` as in `allow`.
   for (const [text, refusal] of [
-    ['contract Sample { readonly fn f(): uint { @allow(clarinet:noop) let x = 1; return x + 0; } }',
-      /:1:50: error: `@allow\(clarinet:noop\)` is written before a function or before `contract`, not before a statement: Lucid reports a lint of Clarinet on a declaration$/m],
+    ['contract Sample { readonly fn f(): uint { @allow(clarinet:unused_const) let x = 1; return x; } }',
+      /:1:50: error: `@allow\(clarinet:unused_const\)` is written before `contract`, or before a function, not before a statement: Lucid reports this lint of Clarinet at the declaration it names$/m],
+    ['@allow(clarinet:noop) import { LIMIT } from "./Shared.luc";\ncontract Sample { readonly fn f(): uint { return LIMIT; } }',
+      /:1:8: error: `@allow\(clarinet:noop\)` is written before a function, a statement or `contract`, not before an import: Lucid reports a lint of Clarinet in the code of the contract$/m],
     ['@allow(clarinet:panic)\ncontract Sample { }', /:1:8: error: the Clarinet lint `panic` in `@allow\(…\)` is not relayed by Lucid: Lucid reports `x!` as `unwrap-panic`$/m],
     ['@allow(clarinet:unused_cons)\ncontract Sample { }', /:1:8: error: unknown Clarinet lint `unused_cons` in `@allow\(…\)`; relayed lints: clarinet:at_block, clarinet:error_const, /m],
   ]) {
-    const file = join(temporary, 'RelayedRefused.luc');
+    const file = join(temporary, 'clarinet', 'RelayedRefused.luc');
     writeFileSync(file, text);
     const attempt = run([file]);
     assert.equal(attempt.status, 1, text);
     assert.match(attempt.stderr, refusal, text);
   }
+  // Placed at the Lucid source (13b): types at their braces, a struct of one field once, a name
+  // published with `@name` in Lucid, the text of a `clarity` block, a statement's `@allow`, a lint
+  // in an imported constant at its import.
+  const placedFile = join(here, 'warnings', 'clarinet', 'Placed.luc');
+  const placed = spawnSync(compiler, [placedFile, '--clarinet', clarinet, '-o', join(temporary, 'placed.clar')], {encoding: 'utf8'});
+  assert.equal(placed.status, 0, placed.stderr);
+  const expectedPlaced = readFileSync(placedFile, 'utf8').split('\n').filter(l => l.startsWith('// warning ')).map(l => l.slice('// warning '.length));
+  assert.deepEqual(allWarnings(placed.stderr, placedFile), expectedPlaced, placed.stderr);
+  assert.equal(placed.stderr.trimEnd().split('\n').length, 3 * expectedPlaced.length, placed.stderr);
   const relayedProject = manifest({deny_warnings: true, allow: ['clarinet:unused_const']},
     'contract Vault {\n    const UNUSED = 1u;\n    readonly fn f(o: uint?): uint { return o ?? 0; }\n}\n');
   assert.equal(relayedProject.status, 0, relayedProject.stderr);
@@ -286,7 +298,7 @@ try {
 
   console.log(`warnings: ${files.length} warnings (${NAMES.join(', ')}) · ${total} positive cases at the exact position, ` +
     `negative cases silent · --deny-warnings and deny_warnings blocking · @allow on the contract, a function and a statement · manifest allow · ` +
-    `${relayedNames.size} lints of Clarinet relayed, each warning once · examples without warnings`);
+    `${relayedNames.size} lints of Clarinet relayed, each warning once, ${expectedPlaced.length} placed at the Lucid source · examples without warnings`);
 } finally {
   rmSync(temporary, {recursive: true, force: true});
 }

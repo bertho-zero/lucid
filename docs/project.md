@@ -95,7 +95,7 @@ Copies of the two standard traits (SIP-009 and SIP-010) and their metadata are i
 
 ## How a build is validated
 
-The parser builds the Lucid AST and the generator produces the Clarity with a map of source positions. The type checker checks types on the AST (see [Type checking](types.md#type-checking)), then the warnings are computed. Clarinet then analyses the contract and checks, on an instrumented copy, the annotations that the Clarity syntax does not keep; its lints of the contract, configured in the `[linter]` section of the project it checks, are relayed as warnings `clarinet:<lint>` (v0.12, [Lints of Clarinet](warnings.md#lints-of-clarinet)). The compiler replaces the output file only after validation. Forms without a dedicated Lucid syntax remain reachable through native `clarity` blocks or qualified intrinsics (`clarity::`), as the registry allows. The [specification](../SPEC.md) describes the core of the language; the pages of this guide describe each area in detail ([documentation index](README.md)).
+The parser builds the Lucid AST and the generator produces the Clarity with its source map, which gives the Lucid source of each form of the Clarity (since v0.13, its range); the diagnostics of Clarinet are placed with it. The type checker checks types on the AST (see [Type checking](types.md#type-checking)), then the warnings are computed. Clarinet then analyses the contract and checks, on an instrumented copy, the annotations that the Clarity syntax does not keep; its lints of the contract, configured in the `[linter]` section of the project it checks, are relayed as warnings `clarinet:<lint>` (v0.12, [Lints of Clarinet](warnings.md#lints-of-clarinet)). The compiler replaces the output file only after validation. Forms without a dedicated Lucid syntax remain reachable through native `clarity` blocks or qualified intrinsics (`clarity::`), as the registry allows. The [specification](../SPEC.md) describes the core of the language; the pages of this guide describe each area in detail ([documentation index](README.md)).
 
 ## Error messages
 
@@ -130,7 +130,7 @@ contract Repro {
 ```text
 05-exported-name-in-block.luc:5:41: error: generated contract: use of illegal / unresolved function 'is_good
  5 |         return clarity<List<bool, 4>> { (map is_good a) };
-   |                                         ^
+   |                                         ^^^^^^^^^^^^^^^
 ```
 
 An error that has no position in a source (the command line, the manifest, a file that cannot be read, the Clarinet binary, the refusal of `--deny-warnings`) starts with the name of the compiler; its message starts with the path of the file concerned, if there is one, and `lucidc build` names the manifest by its absolute path:
@@ -178,7 +178,7 @@ An error without a position has neither file nor range:
 {"schema":1,"type":"diagnostic","severity":"error","name":null,"message":"Missing.luc: No such file or directory (os error 2)","file":null,"range":null,"suggestions":[],"related":[],"rendered":"lucidc: error: Missing.luc: No such file or directory (os error 2)"}
 ```
 
-Under `--deny-warnings`, the warnings keep their severity, followed by the refusal, an error without a position, as in the human format. The error of a Clarity dependency has the range that Clarinet gives in its `.clar` file; an error that Clarinet finds in the generated contract is placed at the Lucid source that produced the faulty Clarity, its range being the token there until the source maps of v0.13.
+Under `--deny-warnings`, the warnings keep their severity, followed by the refusal, an error without a position, as in the human format. The error of a Clarity dependency has the range that Clarinet gives in its `.clar` file; an error that Clarinet finds in the generated contract is placed at the Lucid source that produced the faulty Clarity, its range given by the source map of the generated contract (the expression, the text of a `clarity` block), or the token where it starts.
 
 ### Annotations in GitHub Actions
 

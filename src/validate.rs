@@ -159,6 +159,7 @@ fn check(
                 lints.entry(name.to_owned()).or_default().push(Relayed {
                     lint: lint.to_owned(),
                     message: message.to_owned(),
+                    suggestion: d["suggestion"].as_str().map(str::to_owned),
                     line: at("start_line"),
                     column: at("start_column"),
                     end_line: at("end_line"),
@@ -189,10 +190,16 @@ fn check(
                 let number = |key: &str| span[key].as_u64().unwrap_or(1) as usize;
                 let (line, col) = (number("start_line"), number("start_column"));
                 let diagnostic = if let Some(c) = source {
-                    // At the Lucid source of the flagged Clarity: its start, and the token there
-                    // (source maps, 13b-2, will give the range).
-                    let at = document(c, annotations).origin(line, col);
-                    let end = crate::lexer::Lexer::token_end(&c.source, at);
+                    // At the Lucid source of the flagged Clarity: its start, as before the source
+                    // map, and the range the map gives from there, or the token there.
+                    let document = document(c, annotations);
+                    let at = document.origin(line, col);
+                    let from = document.offset(line, col);
+                    let to = document.offset(number("end_line"), number("end_column") + 1);
+                    let end = match document.lucid_range(from, to.max(from)) {
+                        Some((start, end)) if start == at && end > at => end,
+                        _ => crate::lexer::Lexer::token_end(&c.source, at),
+                    };
                     let message = format!("{kind}: {message}");
                     Diagnostic::at(&c.path, &c.source, (at, end), Severity::Error, message)
                 } else {

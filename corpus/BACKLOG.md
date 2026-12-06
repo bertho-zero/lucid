@@ -400,6 +400,7 @@ None. Until v0.11, four active primitives of the registry had only the block (`f
 | B3 | Return annotation error (`repro/12-…`) | **Resolved in v0.9** by the local type checker: `` 6:16: return type: `f` is declared to return Result<uint, uint>, but this value is of type uint?; a response is written `ok(…)` or `err(…)` ``, with the expression `some(b)` underlined | — |
 | B4 | `m[a]?.amount ?? 0u` (`03-…`): `?` is a `try!`, not optional chaining | **Resolved in v0.9**: two Lucid messages, on `m[a]?` ("`?` on an optional value makes the function return none… `?.` is not optional chaining: without `?`, `x.amount` reads the field through the optional value") then on `m[a]?.amount` ("`??` expects an optional value (T?) on the left, found uint") | A real `?.` stays out of scope; `m[a].amount ?? 0u` works. |
 | B6 | Lucid name in a block: function (`05-…`) or local binding (`16-…`) | `generated contract: use of unresolved variable 'asset_contract'` | Suggest the Clarity name: "in a block, write `asset-contract`" |
+| B8 | An operand missing after an operator, `return 1u +;` (noticed in the review of step 13b), or an empty item of a list, `[a,, 1u]` | `expected an identifier`, at the `;` or the `,`: the parser fell back to a name where an expression was expected | **Resolved in v0.13 (13b-2)**: `` expected an expression, found `;` ``, or `found the end of the file`, wherever a token can start neither an expression nor a name; nothing accepted or refused changes |
 
 ### Impossible
 

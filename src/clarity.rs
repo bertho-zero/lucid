@@ -1,7 +1,11 @@
 use crate::ast::At;
+// A form of the Clarity produced. `at`: where the Lucid source that produced it starts, where an
+// error of Clarinet on it is reported. `range`: the Lucid source it covers, when known (an
+// expression, lower.rs `expr_in`; a tuple type, its braces), for the source map.
 #[derive(Clone)]
 pub struct Form {
     pub at: At,
+    pub range: Option<(At, At)>,
     pub body: Body,
 }
 #[derive(Clone)]
@@ -13,18 +17,21 @@ pub enum Body {
 pub fn atom(at: At, s: impl Into<String>) -> Form {
     Form {
         at,
+        range: None,
         body: Body::Atom(s.into()),
     }
 }
 pub fn raw(at: At, text: &str) -> Form {
     Form {
         at,
+        range: None,
         body: Body::Raw(text.to_owned()),
     }
 }
 pub fn list(at: At, v: Vec<Form>) -> Form {
     Form {
         at,
+        range: None,
         body: Body::List(v),
     }
 }
@@ -34,10 +41,20 @@ pub fn app(at: At, h: &str, args: Vec<Form>) -> Form {
     v.extend(args);
     list(at, v)
 }
+// One entry of the source map of a document: a form of the Clarity text (`clarity`, its bytes)
+// and the Lucid source it comes from (`lucid`, `end` equal to the start while unknown).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Span {
+    pub clarity: (usize, usize),
+    pub lucid: (At, At),
+}
 pub struct Document {
     pub text: String,
     marks: Vec<(usize, At)>,
     raw_ranges: Vec<(usize, usize, At)>,
+    // The source map: every form emitted, with its range in the text and in the Lucid source.
+    // Metadata only: the text is the same with or without it.
+    spans: Vec<Span>,
 }
 impl Document {
     pub fn render(forms: &[Form]) -> Self {
@@ -45,6 +62,7 @@ impl Document {
             text: String::new(),
             marks: vec![],
             raw_ranges: vec![],
+            spans: vec![],
         };
         for f in forms {
             d.emit(f, 0);
@@ -53,6 +71,16 @@ impl Document {
         d
     }
     fn emit(&mut self, f: &Form, indent: usize) {
+        let start = self.text.len();
+        let entry = self.spans.len();
+        self.spans.push(Span {
+            clarity: (start, start),
+            lucid: f.range.unwrap_or((f.at, f.at)),
+        });
+        self.write(f, indent);
+        self.spans[entry].clarity.1 = self.text.len();
+    }
+    fn write(&mut self, f: &Form, indent: usize) {
         self.marks.push((self.text.len(), f.at));
         match &f.body {
             Body::Atom(s) => self.text.push_str(s),
@@ -70,13 +98,18 @@ impl Document {
                     if i > 0 {
                         self.text.push_str(", ")
                     }
-                    self.marks.push((self.text.len(), pair.at));
+                    let start = self.text.len();
+                    self.marks.push((start, pair.at));
                     let Body::List(kv) = &pair.body else {
                         unreachable!()
                     };
                     self.emit(&kv[0], indent + 2);
                     self.text.push_str(": ");
                     self.emit(&kv[1], indent + 2);
+                    self.spans.push(Span {
+                        clarity: (start, self.text.len()),
+                        lucid: pair.range.unwrap_or((pair.at, pair.at)),
+                    });
                 }
                 self.text.push_str(" }");
             }
@@ -112,7 +145,8 @@ impl Document {
                         // The bindings of a `let`, one per line, each under the first, as
                         // hand-written Clarity aligns them.
                         Body::List(bindings) if h == "let" && i == 1 && bindings.len() > 1 => {
-                            self.marks.push((self.text.len(), n.at));
+                            let start = self.text.len();
+                            self.marks.push((start, n.at));
                             self.text.push('(');
                             let column =
                                 self.text.len() - self.text.rfind('\n').map_or(0, |line| line + 1);
@@ -124,6 +158,10 @@ impl Document {
                                 self.emit(binding, indent + 4);
                             }
                             self.text.push(')');
+                            self.spans.push(Span {
+                                clarity: (start, self.text.len()),
+                                lucid: n.range.unwrap_or((n.at, n.at)),
+                            });
                         }
                         _ => self.emit(n, indent + 2),
                     }
@@ -149,6 +187,47 @@ impl Document {
     }
     pub fn origin(&self, line: usize, col: usize) -> At {
         self.source_at(self.offset(line, col))
+    }
+    // The Lucid source of the text `start..end`: the exact text of a `clarity` block, or the
+    // range of the innermost form that holds it, its end equal to its start when unknown. `None`
+    // when no form holds it (between two top-level forms).
+    pub fn lucid_range(&self, start: usize, end: usize) -> Option<(At, At)> {
+        if let Some((from, to, origin)) = self
+            .raw_ranges
+            .iter()
+            .find(|(from, to, _)| *from <= start && start < *to)
+        {
+            return Some((origin + (start - from), origin + (end.min(*to) - from)));
+        }
+        self.spans
+            .iter()
+            .filter(|s| s.clarity.0 <= start && end <= s.clarity.1)
+            .min_by_key(|s| s.clarity.1 - s.clarity.0)
+            .map(|s| s.lucid)
+    }
+    // Every entry of the source map.
+    #[cfg(test)]
+    pub fn spans(&self) -> &[Span] {
+        &self.spans
+    }
+    // The forms that the form at `start..end` holds directly: their text and their Lucid range.
+    pub fn parts(&self, start: usize, end: usize) -> Vec<(&str, (At, At))> {
+        let inner: Vec<&Span> = self
+            .spans
+            .iter()
+            .filter(|s| start <= s.clarity.0 && s.clarity.1 <= end && s.clarity != (start, end))
+            .collect();
+        inner
+            .iter()
+            .filter(|s| {
+                !inner.iter().any(|o| {
+                    o.clarity != s.clarity
+                        && o.clarity.0 <= s.clarity.0
+                        && s.clarity.1 <= o.clarity.1
+                })
+            })
+            .map(|s| (&self.text[s.clarity.0..s.clarity.1], s.lucid))
+            .collect()
     }
     // The byte of the text at a line and a column, both from 1, as Clarinet gives them.
     pub fn offset(&self, line: usize, col: usize) -> usize {

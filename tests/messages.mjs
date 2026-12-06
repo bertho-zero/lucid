@@ -13,7 +13,7 @@
 //   2. The warning files (tests/warnings), with Clarinet: the same.
 //   3. Errors without a position (`file` and `range` null), the refusal of --deny-warnings after
 //      the warnings, an error in a Clarity dependency at Clarinet's range, an error of the
-//      generated contract at its Lucid position, a project built with `lucidc build`, an
+//      generated contract at its Lucid range (the source map), a project built with `lucidc build`, an
 //      unknown format, and the Clarity on the standard output, identical in both formats.
 //   4. The problem matcher of the continuous integration (.github/lucidc-problem-matcher.json)
 //      reads every human diagnostic of the suite as its JSON says.
@@ -124,7 +124,7 @@ try {
 
   // 2. The warnings, with Clarinet.
   const warned = [...readdirSync(join(here, 'warnings')).filter(n => n.endsWith('.luc')).map(n => join(here, 'warnings', n)),
-    join(here, 'warnings', 'clarinet', 'Relayed.luc')];
+    join(here, 'warnings', 'clarinet', 'Relayed.luc'), join(here, 'warnings', 'clarinet', 'Placed.luc')];
   await pool(warned, async file => {
     const args = [file, '--clarinet', clarinet, ...dependencies(file)];
     const human = await run(args);
@@ -179,9 +179,8 @@ try {
   const [generated] = await pair('generated contract', ['Block.luc', '--clarinet', clarinet]);
   assert.match(generated.message, /^generated contract: /);
   assert.deepEqual([generated.range.start.line, generated.range.start.column], [5, 41]);
-  // The token at the start of the flagged Clarity until the source map (13b-2) gives its range.
-  const flagged = readFileSync(join(temporary, 'Block.luc'), 'utf8').slice(generated.range.start.offset, generated.range.end.offset);
-  assert.ok(flagged !== '' && '(map is_good a)'.startsWith(flagged), flagged);
+  // The range of the flagged Clarity, through the source map: here the text of a `clarity` block.
+  assert.equal(readFileSync(join(temporary, 'Block.luc'), 'utf8').slice(generated.range.start.offset, generated.range.end.offset), '(map is_good a)');
   const project = await pair('build', ['build', '--clarinet', clarinet]);
   assert.deepEqual(project.map(d => [d.name, d.file]), [['unwrap-panic', join(temporary, 'Warned.luc')]]);
   const examples = join(root, 'examples');

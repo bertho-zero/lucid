@@ -151,6 +151,7 @@ fn fold(steps: Vec<Step>, mut tail: VecDeque<Form>) -> VecDeque<Form> {
                         bindings.insert(0, binding);
                         // The merged `let` stands where the first binding is written.
                         only.at = at;
+                        only.range = None;
                         if let Body::List(v) = &mut only.body {
                             v[0].at = at;
                             v[1].at = at;
@@ -597,6 +598,9 @@ struct Lower<'a> {
     // Lowering a constant copied from another file: it may read the constants copied with it,
     // which the source cannot name.
     copying: bool,
+    // Expanding a struct or a type alias imported from another file, whose fields carry the
+    // positions of that file: its forms get no range of their own (the source map).
+    foreign: std::cell::Cell<bool>,
 }
 // The trait alias of a value the checker typed `Trait<I>`.
 fn trait_of(ty: &Ty) -> Option<String> {
@@ -671,6 +675,7 @@ pub fn lower(
         flat: false,
         flattened: BTreeSet::new(),
         copying: false,
+        foreign: std::cell::Cell::new(false),
     };
     for d in &module.decls {
         l.collect(d)?
@@ -1522,9 +1527,25 @@ impl<'a> Lower<'a> {
                         },
                     );
                 }
+                // A type of another file is shown at its import, in the source map.
+                let foreign = self.imported_types.contains(n) && !self.foreign.get();
+                self.foreign.set(self.foreign.get() || foreign);
                 let out = self.expand(&named, at, open);
+                if foreign {
+                    self.foreign.set(false);
+                }
                 open.remove(n);
-                out
+                let mut out = out?;
+                if let Some(&imported) = self.types.get(n).filter(|_| foreign) {
+                    if self
+                        .src
+                        .get(imported..)
+                        .is_some_and(|s| s.starts_with(n.as_str()))
+                    {
+                        out.range = Some((imported, imported + n.len()));
+                    }
+                }
+                Ok(out)
             }
             Type::Trait(n) => {
                 let Some(alias) = self.trait_named(n)? else {
@@ -1540,7 +1561,11 @@ impl<'a> Lower<'a> {
                         vec![atom(at, self.field(n)), self.expand(t, at, open)?],
                     ))
                 }
-                Ok(app(at, "tuple", fields))
+                let mut tuple = app(at, "tuple", fields);
+                if !self.foreign.get() {
+                    tuple.range = self.braces(p);
+                }
+                Ok(tuple)
             }
             Type::Form(n, args) => {
                 let (name, rev) = match n.as_str() {
@@ -1560,6 +1585,39 @@ impl<'a> Lower<'a> {
                     a.reverse()
                 }
                 Ok(app(at, name, a))
+            }
+        }
+    }
+    // The braces of a tuple type written in this file, `{ a: uint }`, found from its first field:
+    // the `{` before it, and the `}` that closes it. `None` if the source does not read so.
+    fn braces(&self, fields: &Params) -> Option<(At, At)> {
+        let (first, _) = fields.first()?;
+        let written = if first.exact {
+            format!("`{}`", first.text)
+        } else {
+            first.text.clone()
+        };
+        if !self.src.get(first.at..)?.starts_with(&written) {
+            return None;
+        }
+        let open = self.src[..first.at].trim_end();
+        open.ends_with('{').then_some(())?;
+        let start = open.len() - 1;
+        let mut lexer = crate::lexer::Lexer::new(self.src);
+        lexer.pos = start;
+        let mut depth = 0usize;
+        loop {
+            let token = lexer.next().ok()?;
+            match token.text.as_str() {
+                _ if token.kind == crate::lexer::Kind::End => return None,
+                "{" => depth += 1,
+                "}" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((start, lexer.pos));
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -1638,13 +1696,16 @@ impl<'a> Lower<'a> {
             Contract(..) => return Ok(vec![]),
             Const(n, t, e) => {
                 self.copying = matches!(d.origin, Origin::Imported { .. } | Origin::Hidden { .. });
+                // Its annotation was written in another file: no range from it (`braces`).
+                self.foreign.set(self.copying);
                 let expr = self.expr(e, &empty);
                 self.copying = false;
-                let expr = expr?;
+                let annotated = expr.and_then(|expr| self.annotated(at, t.as_ref(), expr));
+                self.foreign.set(false);
                 app(
                     at,
                     "define-constant",
-                    vec![atom(at, n.clarity()), self.annotated(at, t.as_ref(), expr)?],
+                    vec![atom(at, n.clarity()), annotated?],
                 )
             }
             State(n, t, e) => app(
@@ -2799,7 +2860,9 @@ impl<'a> Lower<'a> {
         if let Body::List(v) = &mut a.body {
             if v.len() >= 3 && matches!(&v[0].body, Body::Atom(h) if h == op) {
                 v.push(b);
+                // The whole operation, whose end `expr_in` gives.
                 a.at = at;
+                a.range = None;
                 return a;
             }
         }
@@ -2926,6 +2989,15 @@ impl<'a> Lower<'a> {
     // `pos` is passed on to the branches of `if` and `match` only: any other expression
     // reads the value of its operands, where a block cannot end with `return`.
     fn expr_in(&mut self, e: &Expr, locals: &Locals, pos: Pos) -> Result<Form> {
+        let mut f = self.expression(e, locals, pos)?;
+        // The form of the expression covers it in the source map (clarity.rs), unless it is the
+        // form of an operand, which keeps its own range.
+        if f.at == e.at && f.range.is_none() {
+            f.range = Some((e.at, e.end));
+        }
+        Ok(f)
+    }
+    fn expression(&mut self, e: &Expr, locals: &Locals, pos: Pos) -> Result<Form> {
         use ExprKind::*;
         let at = e.at;
         Ok(match &e.kind {

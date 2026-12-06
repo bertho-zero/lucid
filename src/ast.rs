@@ -45,6 +45,14 @@ pub fn fail<T>(at: At, msg: impl Into<String>) -> Result<T> {
         message: msg.into(),
     })
 }
+// An error at the range `at..end`.
+pub fn fail_span<T>(at: At, end: At, msg: impl Into<String>) -> Result<T> {
+    Err(Error {
+        at,
+        end: Some(end),
+        message: msg.into(),
+    })
+}
 // An error that points at a name, an expression or a fragment of Clarity, from its start to its
 // end.
 pub fn fail_on<T>(x: &impl Spanned, msg: impl Into<String>) -> Result<T> {

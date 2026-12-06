@@ -196,23 +196,55 @@ contract Lint {
 ```
 
 ```text
-Lint.luc:2:11: warning[clarinet:unused_const]: constant `UNUSED` never used
+Lint.luc:2:11: warning[clarinet:unused_const]: constant `UNUSED` is never used
  2 |     const UNUSED = 5u;
    |           ^^^^^^
-Lint.luc:4:17: warning[clarinet:noop]: adding zero has no effect (generated contract `lint`, line 4, column 3: `(+ x u0)`)
- 4 |     readonly fn f(x: uint): uint {
-   |                 ^
+Lint.luc:5:16: warning[clarinet:noop]: `x + 0`: adding zero has no effect; write `x`
+ 5 |         return x + 0;
+   |                ^^^^^
 ```
 
-The message is Clarinet's, about the Clarity: names are the published ones (`map `unused-map` never used`). A lint on a declaration that its message names (a constant, a variable, a map, a token, an imported trait) is reported at the name of that declaration; any other one at the declaration that produced the flagged Clarity (a function, at its name; a `clarity` block, where the flagged text stands), with the place in the generated contract, its line, column and text. A map back to the exact Lucid expression, and messages in Lucid terms, come with the source maps of v0.13.
+Since step 13b of v0.13, Lucid says where and what in its own terms, through the source map of the generated contract, which gives the Lucid source of each form of the Clarity. A lint on a declaration that its message names (a constant, a state variable, a map, a token, an imported trait) is reported at the name of that declaration, under its Lucid name (a map published as `ledger` with `@name` is named `entries`, as the source declares it); any other one at the Lucid source of the flagged Clarity: the expression (`x + 0`, `xs.as_max_len(5)`, `{ a: 1u }`), a tuple type at its braces (`{ owner: principal }`, a struct of one field once, at the braces of its declaration, whatever the types that name it), the text of a `clarity` block as written. The message is said in Lucid terms: `&&`, `||`, `!` and `==` where Clarinet writes `and`, `or`, `not` and `is-eq`, `0u` for `u0`, the operand to keep as the source writes it (`write `x``), `state variable` and `is never assigned: a `const` would do` for `data variable … never modified`. A message that Lucid does not know (another version of Clarinet) is relayed as Clarinet writes it, with the place in the generated contract, its line, column and text, as is a lint in a constant imported from another file, reported at its import, since the expression is written in that file. Until v0.13, every lint not on a declaration was reported at the declaration that produced the flagged Clarity (a function, at its name), with Clarinet's message and that place.
+
+<!-- lucid program Placed.luc
+contract Placed {
+    struct Owner { who: principal }
+    map deposits: Map<Owner, uint>;
+    map holders: Map<{ owner: principal }, Owner>;
+
+    public fn deposit(amount: uint): Result<bool, uint> {
+        deposits[{ who: tx.sender }] = amount;
+        holders[{ owner: tx.sender }] = { who: tx.sender };
+        return ok(true);
+    }
+    readonly fn flag(c: bool): bool { return c && true; }
+}
+-->
+```text
+Placed.luc:2:18: warning[clarinet:unnecessary_tuple]: `{ who: principal }` is a tuple type of a single field: use the type of its field directly
+ 2 |     struct Owner { who: principal }
+   |                  ^^^^^^^^^^^^^^^^^^
+Placed.luc:3:9: warning[clarinet:unused_map]: map `deposits` is written but never read
+ 3 |     map deposits: Map<Owner, uint>;
+   |         ^^^^^^^^
+Placed.luc:4:9: warning[clarinet:unused_map]: map `holders` is written but never read
+ 4 |     map holders: Map<{ owner: principal }, Owner>;
+   |         ^^^^^^^
+Placed.luc:4:22: warning[clarinet:unnecessary_tuple]: `{ owner: principal }` is a tuple type of a single field: use the type of its field directly
+ 4 |     map holders: Map<{ owner: principal }, Owner>;
+   |                      ^^^^^^^^^^^^^^^^^^^^
+Placed.luc:11:46: warning[clarinet:noop]: `c && true`: `true` is the identity element for `&&` and has no effect; write `c`
+ 11 |     readonly fn flag(c: bool): bool { return c && true; }
+    |                                              ^^^^^^^^^
+```
 
 | Lint of Clarinet | Verdict | Why |
 |---|---|---|
-| `unused_const`, `unused_data_var`, `unused_map`, `unused_token`, `unused_trait` | Relayed | A declaration that nothing uses, or a variable never written (a constant would do), a map never read or never written, a token never minted, a trait alias named only in private functions. `unused_const` is not relayed for an imported constant, which `unused-import` reports |
-| `error_const` | Relayed | Two `ERR_` constants with the same error value, or an `ERR_` constant that is not an `err(…)` |
-| `noop` | Relayed, one message excepted | An operation without effect: adding zero, `&& true`… Its claim that `(- x)` has no effect is false (`(- 5)` is -5 in Clarity, checked in `clarinet console`) and flags every `-x` of Lucid: that message is not relayed |
-| `unnecessary_as_max_len` | Relayed | `xs.as_max_len(n)` with a bound that the list already has |
-| `unnecessary_tuple` | Relayed | A tuple of one field, written in the source (`{ a: x }`, `{ owner: principal }`); the spread `{ ...b, f: x }`, `(merge b { f: x })`, is not flagged |
+| `unused_const`, `unused_data_var`, `unused_map`, `unused_token`, `unused_trait` | Relayed at the declaration | A declaration that nothing uses, or a variable never written (a constant would do), a map never read or never written, a token never minted, a trait alias named only in private functions. `unused_const` is not relayed for an imported constant, which `unused-import` reports |
+| `error_const` | Relayed at the declaration | Two `ERR_` constants with the same error value, or an `ERR_` constant that is not an `err(…)` |
+| `noop` | Relayed at the expression, one message excepted | An operation without effect: adding zero, `&& true`… Its claim that `(- x)` has no effect is false (`(- 5)` is -5 in Clarity, checked in `clarinet console`) and flags every `-x` of Lucid: that message is not relayed |
+| `unnecessary_as_max_len` | Relayed at the expression | `xs.as_max_len(n)` with a bound that the list already has |
+| `unnecessary_tuple` | Relayed at the expression or the type | A tuple of one field, written in the source (`{ a: x }`, `{ owner: principal }`, a struct of one field); the spread `{ ...b, f: x }`, `(merge b { f: x })`, is not flagged |
 | `at_block`, `renamed_builtin` | Relayed, never seen | `at-block` and the renamed names are refused in Clarity 7, or not flagged (`element-at`, `index-of`): no Lucid contract triggers them |
 | `panic`, `unused_binding`, `unused_private_fn` | Not relayed | Lucid reports them as `unwrap-panic`, `unused-binding` and `unused-private`; Clarinet's `unused_binding` also flags a parameter, which Lucid never reports (a parameter belongs to the ABI) |
 | `flatten_variadic` | Not relayed | It flags a nesting that Lucid keeps on purpose: since v0.13 `a && b && c` is `(and a b c)` and `a + b + c` is `(+ a b c)` when `c` is inert, but `a + b + f(x)` stays `(+ (+ a b) (f x))`, where `a + b` is checked before the call, and so does a right nesting `a + (b + c)`, which the source writes |
@@ -220,7 +252,7 @@ The message is Clarinet's, about the Clarity: names are the published ones (`map
 | `case_binding`, `case_const`, `case_data_var`, `case_fn`, `case_map`, `case_token`, `case_trait` | Not relayed | Style: Lucid sets the Clarity names (naming rule, `@name`); `case_trait` would flag every trait alias in PascalCase |
 | `call_checker` | Error | Not a lint: an error of the generated contract, reported as such |
 
-**Control.** A relayed lint is a warning like the others: `--deny-warnings` and `deny_warnings` block on it, `@allow(clarinet:unused_const)` before `contract` or before a function silences it there, and `"allow": ["clarinet:unused_const"]` in `lucid.json` in the whole project. It is reported on a declaration, so its `@allow` is not written before a statement or an import (refused, with the reason). An `@allow(clarinet:…)` that silences nothing is reported by `unused-allow`. A lint that Lucid does not relay, or an unknown one, is refused in `@allow` and in `allow` with the reason or the list of relayed lints (`` the Clarinet lint `panic` in `@allow(…)` is not relayed by Lucid: Lucid reports `x!` as `unwrap-panic` ``). Lucid never writes Clarinet's `;; #[allow(…)]` comments in the produced Clarity: a comment costs runtime at each call ([The examples](examples.md)).
+**Control.** A relayed lint is a warning like the others: `--deny-warnings` and `deny_warnings` block on it, `@allow(clarinet:unused_const)` before `contract` or before a function silences it there, and `"allow": ["clarinet:unused_const"]` in `lucid.json` in the whole project. Lucid filters them itself; it never writes Clarinet's `;; #[allow(…)]` comments in the Clarity. Since v0.13, a lint placed at an expression is also silenced by an `@allow` before the statement that holds it, the closest `@allow` winning as for the warnings of Lucid: `@allow(clarinet:noop)` before `let y = x * 1;` silences that statement only. This is the one form that v0.13 accepts and 0.12 refused. A lint on a declaration (`unused_const`, `unused_data_var`, `unused_map`, `unused_token`, `unused_trait`, `error_const`) is still silenced before `contract` or a function only, and no lint of Clarinet before an import: those `@allow` are refused, with the reason. An `@allow(clarinet:…)` that silences nothing is reported by `unused-allow`. A lint that Lucid does not relay, or an unknown one, is refused in `@allow` and in `allow` with the reason or the list of relayed lints (`` the Clarinet lint `panic` in `@allow(…)` is not relayed by Lucid: Lucid reports `x!` as `unwrap-panic` ``). A `;; #[allow(…)]` comment in the produced Clarity would cost runtime at each call ([The examples](examples.md)).
 
 ## Removed warnings
 

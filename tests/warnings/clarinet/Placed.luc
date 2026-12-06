@@ -1,0 +1,46 @@
+// Lints of Clarinet placed at the Lucid source (step 13b): the source map of the generated
+// contract gives the expression or the type that Clarinet flags, and its message is said in Lucid
+// terms. A struct of one field is reported once, at its braces, whatever the types that name it; a
+// map published under another name with `@name` is named in Lucid; `and` is `&&`; the text of a
+// `clarity` block is shown as written. `@allow(clarinet:noop)` before a statement silences the
+// lint of that statement only, and one that silences nothing is `unused-allow`. A lint in a
+// constant imported from a file is reported at its import, with Clarinet's message and the place
+// in the generated contract: the expression is written in the other file.
+// warning 17:10 [clarinet:unnecessary_tuple] single-field tuple is unnecessary (generated contract `placed`, line 1, column 22: `{ a: u1 }`)
+// warning 20:18 [clarinet:unnecessary_tuple] `{ who: principal }` is a tuple type of a single field: use the type of its field directly
+// warning 22:22 [clarinet:unnecessary_tuple] `{ owner: principal }` is a tuple type of a single field: use the type of its field directly
+// warning 23:25 [clarinet:unused_map] map `entries` is never used
+// warning 34:46 [clarinet:noop] `c && true`: `true` is the identity element for `&&` and has no effect; write `c`
+// warning 35:64 [clarinet:noop] `(+ x u0)`: adding zero has no effect
+// warning 39:16 [clarinet:noop] `y + 0`: adding zero has no effect; write `y`
+// warning 42:16 [unused-allow] `@allow(clarinet:noop)` silences no warning where it is written: remove it. An @allow without purpose would later silence, unreviewed, a new warning
+import { ONE } from "./Single.luc";
+
+contract Placed {
+    struct Owner { who: principal }
+    map deposits: Map<Owner, uint>;
+    map holders: Map<{ owner: principal }, Owner>;
+    @name("ledger") map entries: Map<uint, uint>;
+
+    public fn deposit(amount: uint): Result<bool, uint> {
+        deposits[{ who: tx.sender }] = amount;
+        holders[{ owner: tx.sender }] = { who: tx.sender };
+        return ok(true);
+    }
+    readonly fn held(who: principal): uint? {
+        return deposits[{ who: holders[{ owner: who }]?.who }];
+    }
+    readonly fn one(): uint { return ONE.a; }
+    readonly fn flag(c: bool): bool { return c && true; }
+    readonly fn native(x: uint): uint { return clarity<uint> { (+ x u0) }; }
+    readonly fn quiet(x: uint): uint {
+        @allow(clarinet:noop)
+        let y = x * 1;
+        return y + 0;
+    }
+    readonly fn idle(x: uint): uint {
+        @allow(clarinet:noop)
+        let y = x;
+        return y;
+    }
+}
