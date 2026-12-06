@@ -23,8 +23,9 @@ import { Cl, cvToString } from '@stacks/transactions';
 //   2. statement ifs nested by the source, around a number, a string, a buffer and a principal:
 //      the warning is given if and only if the simnet refuses to deploy the function, at the
 //      position of the first list too deep;
-//   3. 64 nested ifs: the compiler refuses them at the 133rd list; the same Clarity checked by
-//      `clarinet check` at 132 lists is accepted, at 133 refused;
+//   3. 64 nested ifs (132 lists, the statement of the deepest `if` being its branch) compile, 65
+//      are refused by the compiler at the 133rd list; the Clarity of 64 checked by `clarinet
+//      check` is accepted, one list deeper (133) refused;
 //   4. a tuple written `{ … }` in a `clarity` block, one level for the checker of Clarity and two
 //      for its parser, which refuses beyond 134: on both sides of each limit, the compiler and
 //      `clarinet check` agree.
@@ -161,10 +162,10 @@ try {
   assert.ok(refused >= 6 && deployed >= 6, `${deployed} deployed, ${refused} refused`);
 
   // 3. 132 lists accepted, 133 refused, by the compiler and by `clarinet check`.
-  const deepest = compile(nested(63, 'total += 1;'));
+  const deepest = compile(nested(64, 'total += 1;'));
   assert.equal(deepest.status, 0, deepest.stderr);
-  assert.equal(depth(deepest.code), 131);
-  const refusedSource = nested(64, 'total += 1;');
+  assert.equal(depth(deepest.code), 132);
+  const refusedSource = nested(65, 'total += 1;');
   const tooDeep = compile(refusedSource);
   assert.equal(tooDeep.status, 1);
   const line = refusedSource.split('\n').findIndex(l => l.includes('total += 1;')) + 1;
@@ -180,7 +181,7 @@ try {
     const out = spawnSync(clarinet, ['check'], { cwd: project, encoding: 'utf8' });
     return { code, status: out.status, said: out.stdout + out.stderr };
   };
-  const at132 = checked(1), at133 = checked(2);
+  const at132 = checked(0), at133 = checked(1);
   assert.equal(depth(at132.code), 132);
   assert.equal(at132.status, 0, at132.said);
   assert.equal(depth(at133.code), 133);

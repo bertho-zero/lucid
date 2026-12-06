@@ -60,22 +60,22 @@ function checkShape(code) {
     // if let … else if let … else if … else.
     '(match o v (begin (print v) true) (match p w (begin (print (+ w u100)) true) (if c (begin (print 1000) true) (begin (print 0) true))))',
     // if let ok / err: a fresh binder for the other side.
-    '(match r v (begin (var-set log v) true) lucid-err-0 (begin (var-set log u0) true))',
+    '(match r v (var-set log v) lucid-err-0 (var-set log u0))',
     '(match r lucid-ok-1 (ok (var-get log)) e (err (+ e u1000)))',
     // if let as a value.
     '(let ((a (match o v v u7)) (b (match r w w lucid-err-2 (match o v (+ v u1) u0)))) (+ a b))',
     // Statement match: require alone in a branch, assignments.
     '(match manager m (asserts! (is-eq tx-sender m) ERR_DENIED) (asserts! (is-eq tx-sender owner) ERR_DENIED))',
     '(match o v (var-set log v) (var-set count (+ (var-get count) u1)))',
-    '(match o v (begin (print v) true) (begin (var-set log u5) true))',
+    '(match o v (begin (print v) true) (var-set log u5))',
     // All branches return: the match is the value of the function.
     '(begin (var-set log u3) (match o v (begin (asserts! (not (> v u10)) (err v)) (ok v)) (ok u0)))',
     // S1 with the `_` binder: the rest goes into the err branch.
     '(match r v (begin (var-set log v) (ok v)) lucid-unused-3 (begin (var-set count (+ (var-get count) u1)) (ok (var-get count))))',
     // Guard then statement else if, then S1 with else.
-    '(asserts! (not c) (err u1)) (if d (begin (var-set count (+ (var-get count) u10)) true) true) (if (not d) (begin (var-set log u6) (ok u6)) (begin (var-set log u7) (ok (var-get log))))',
+    '(asserts! (not c) (err u1)) (if d (var-set count (+ (var-get count) u10)) true) (if (not d) (begin (var-set log u6) (ok u6)) (begin (var-set log u7) (ok (var-get log))))',
     // General form: a branch ends with (asserts! false e).
-    '(if (> a u3) (begin (var-set count (+ (var-get count) a)) true) (begin (var-set log a) (asserts! false (err a))))',
+    '(if (> a u3) (var-set count (+ (var-get count) a)) (begin (var-set log a) (asserts! false (err a))))',
     // A chain whose branches all return, last statement of a terminal guard.
     '(if c (begin (var-set count (+ (var-get count) u1)) (if (is-eq a u0) (ok u100) (if (is-eq a u1) (err u101) (ok u102)))) (begin (var-set log a) (ok a)))',
     // Guards in the body of as contract.

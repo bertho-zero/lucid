@@ -1227,12 +1227,12 @@ mod tests {
             ),
             (
                 "state log: uint = 0; public fn f(o: uint?): Result<bool, uint> { match o { some(v) => print(v), none => { log = 0; } } return ok(true); }",
-                "(match o v (begin (print v) true) (begin (var-set log u0) true))",
+                "(match o v (begin (print v) true) (var-set log u0))",
             ),
             (
                 "state log: uint = 0; public fn f(r: Result<uint, uint>): Result<uint, uint> { match r { err(e) => { log = e; }, ok(v) => return ok(v), } return ok(log); }",
                 // The arm that continues binds `e`: the rest stays out of it (S2).
-                "(match r v (asserts! false (ok v)) e (begin (var-set log e) true)) (ok (var-get log))",
+                "(match r v (asserts! false (ok v)) e (var-set log e)) (ok (var-get log))",
             ),
             // A match of values keeps its form, `;` after it.
             (
@@ -1391,6 +1391,81 @@ mod tests {
             .contains(&format!("{line}\n{}(w (+ y u3)))", " ".repeat(column))));
     }
     #[test]
+    fn a_block_of_one_require_or_assignment_before_true_is_that_form() {
+        let code = compact(
+            "const ERR_REVOKED = err(1u);
+             state x: uint = 0;
+             state y: uint = 0;
+             map m: Map<uint, uint>;
+             public fn iflet(o: { revoked: bool }?): Result<bool, uint> {
+                 if let some(c) = o { require(!c.revoked, ERR_REVOKED); }
+                 return ok(true);
+             }
+             public fn matched(o: { revoked: bool }?): Result<bool, uint> {
+                 match o { some(c) => { require(!c.revoked, ERR_REVOKED); }, none => {} }
+                 return ok(true);
+             }
+             public fn assigned(c: bool, k: uint): Result<bool, uint> {
+                 if c { x = 1; }
+                 if c { m[k] = 2; } else { y += 2; }
+                 if let some(v) = m[k] { m.set(k, v + 1); }
+                 if c { if k > 9 { return err(9u); } }
+                 return ok(true);
+             }
+             public fn kept(c: bool, k: uint): Result<bool, uint> {
+                 if c { let _ = m.insert(k, 1); }
+                 if c { m.delete(k); }
+                 if c { print(k); }
+                 if c { x = 1; y = 2; }
+                 if c { if k > 1 { x = 3; return err(4u); } }
+                 if c { if let some(w) = m[k] { x = w; return err(5u); } }
+                 let v = if c { x = 5; true } else { false };
+                 return ok(v);
+             }
+             private fn note(a: uint): bool { x = a; return true; }
+             private fn mark(k: uint): bool { m[k] = 1; return true; }
+             private fn positive(k: uint): bool { require(k > 0, false); return true; }
+             private fn pick(c: bool): bool { if c { x = 1; return true; } return false; }
+             private fn refused(a: uint): bool { x = a; return false; }
+             private fn passed(a: uint, b: bool): bool { x = a; return b; }
+             private fn dropped(k: uint): bool { m.delete(k); return true; }
+             private fn shown(a: uint): bool { print(a); return true; }",
+        );
+        for expected in [
+            // `require`, an assignment, `m.set` and a guard are a `bool` that is `true` whenever
+            // they return: the branch is the form, as hand-written Clarity writes it (F3).
+            "(match o c (asserts! (not (get revoked c)) ERR_REVOKED) true) (ok true)",
+            "(define-public (matched (o (optional { revoked: bool }))) (begin (match o c \
+             (asserts! (not (get revoked c)) ERR_REVOKED) true)",
+            "(if c (var-set x u1) true)",
+            "(if c (map-set m k u2) (var-set y (+ (var-get y) u2)))",
+            "(match (map-get? m k) v (map-set m k (+ v u1)) true)",
+            "(if c (asserts! (not (> k u9)) (err u9)) true)",
+            "(if c (asserts! (not (> k u1)) (begin (var-set x u3) (err u4))) true)",
+            // Not always `true` (`map-insert`, `map-delete`), not a `bool` (`print`), several
+            // forms, an exit, or a value block whose value is written: the `begin` stays.
+            "(if c (let ((lucid-unused-0 (map-insert m k u1))) true) true)",
+            "(if c (begin (map-delete m k) true) true)",
+            "(if c (begin (print k) true) true)",
+            "(if c (begin (var-set x u1) (var-set y u2) true) true)",
+            "(if c (begin (match (map-get? m k) w (begin (var-set x w) (asserts! false (err u5))) true) \
+             true) true)",
+            "(let ((v (if c (begin (var-set x u5) true) false))) (ok v))",
+            // A body or a terminal branch that returns the literal `true` after one of these
+            // forms is that form; any other value, or another form, keeps the `begin`.
+            "(define-private (note (a uint)) (var-set x a))",
+            "(define-private (mark (k uint)) (map-set m k u1))",
+            "(define-private (positive (k uint)) (asserts! (> k u0) false))",
+            "(define-private (pick (c bool)) (if c (var-set x u1) false))",
+            "(define-private (refused (a uint)) (begin (var-set x a) false))",
+            "(define-private (passed (a uint) (b bool)) (begin (var-set x a) b))",
+            "(define-private (dropped (k uint)) (begin (map-delete m k) true))",
+            "(define-private (shown (a uint)) (begin (print a) true))",
+        ] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+    }
+    #[test]
     fn ignored_bindings_get_a_clarity_name_of_their_own() {
         let code = compact(
             "fungible coin: Token;
@@ -1520,11 +1595,11 @@ mod tests {
             ),
             (
                 "public fn f(a: uint?): Result<uint,uint> { if let some(n) = a { if n > 1u { return ok(0u); } } return ok(2u); }",
-                "(match a n (begin (asserts! (not (> n u1)) (ok u0)) true) true) (ok u2)",
+                "(match a n (asserts! (not (> n u1)) (ok u0)) true) (ok u2)",
             ),
             (
                 "state s: uint = 0u; public fn f(c: bool, d: bool): Result<uint,uint> { if d { if c { s = 1u; return ok(1u); } } return ok(2u); }",
-                "(if d (begin (asserts! (not c) (begin (var-set s u1) (ok u1))) true) true) (ok u2)",
+                "(if d (asserts! (not c) (begin (var-set s u1) (ok u1))) true) (ok u2)",
             ),
             (
                 "public fn f(c: bool, d: bool, a: uint?): Result<uint,uint> { if d { if let some(n) = a { print(n); return ok(n); } } return ok(2u); }",
@@ -1581,8 +1656,8 @@ mod tests {
         for expected in [
             "(if (> n u5) (begin (var-set s n) (print n) true) true)",
             "(if (> n u5) true true)",
-            "(if (> n u5) (begin (var-set s u1) true) (if (> n u2) (begin (var-set s u2) true) (begin (var-set s u3) true)))",
-            "(if (> n u7) (begin (var-set s u7) true) (if (> n u6) (begin (var-set s u6) true) true))",
+            "(if (> n u5) (var-set s u1) (if (> n u2) (var-set s u2) (var-set s u3)))",
+            "(if (> n u7) (var-set s u7) (if (> n u6) (var-set s u6) true))",
         ] {
             assert!(code.contains(expected), "{expected}");
         }
@@ -1688,7 +1763,7 @@ mod tests {
         for expected in [
             "(let ((balance (unwrap! (map-get? ledger k) ERR_UNKNOWN)) (sum (add balance (unwrap! r (err u1)))))",
             "(var-set total (unwrap! (map-get? ledger sum) (ok u0)))",
-            "(match (map-get? ledger (var-get total)) n (begin (var-set total (unwrap! (map-get? ledger n) (err u2))) true) true)",
+            "(match (map-get? ledger (var-get total)) n (var-set total (unwrap! (map-get? ledger n) (err u2))) true)",
             "(match (map-get? ledger u1) lucid-opt-0 lucid-opt-0 (unwrap! (map-get? ledger u2) (err u3)))",
             "(match (map-get? ledger u3) lucid-opt-1 lucid-opt-1 u4)",
             "(define-read-only (g (k uint)) (+ (unwrap! (map-get? ledger k) u0) u1))",
@@ -2891,9 +2966,10 @@ mod tests {
             ("f", 42, 0)
         );
         assert!(text[deep.at..].starts_with("total += 1;"));
-        // 63: 131 lists, published; 64: 133, refused by Clarity, and by the compiler first.
-        assert!(lower::compile(&src(63), 7).is_ok());
-        let text = src(64);
+        // 64: 132 lists, published (the statement of the deepest `if` is its branch, F3); 65:
+        // 133, refused by Clarity, and by the compiler first.
+        assert!(lower::compile(&src(64), 7).is_ok());
+        let text = src(65);
         let error = lower::compile(&text, 7).err().unwrap();
         assert!(
             text[error.at..].starts_with("total += 1;"),
@@ -2993,10 +3069,10 @@ mod tests {
         assert!(src[at("u1")..].starts_with("1u"));
         assert!(src[at("n }")..].starts_with("n }"));
         // Depth: a tuple at the deepest point is one level for the checker of publication, so
-        // 64 nested statement ifs around `pairs.set(n, { a: n, b: n })` are published (the
-        // `map-set` at 131 lists, the braces at 132 for the checker and 133 for the parser),
-        // where `(tuple (a n) (b n))` nested 133 lists; at 65, the `map-set` is refused. For
-        // the simnet, a tuple is two lists and its word `tuple` stands one level above the
+        // 64 nested statement ifs around `pairs.set(n, { a: n + 1, b: n })` are published (the
+        // `map-set` at 130 lists, `(+ n u1)` at 132 for the checker and 133 for the parser),
+        // where `(tuple (a (+ n u1)) (b n))` nests 133 lists; at 65, the braces are refused.
+        // For the simnet, a tuple is two lists and its word `tuple` stands one level above the
         // fields, as in the list form: the warning counts the same depth.
         let nested = |count: usize| {
             let mut body = String::from(
@@ -3005,7 +3081,7 @@ mod tests {
             for i in 1..=count {
                 body += &format!("if n > {i} {{\n");
             }
-            body += "pairs.set(n, { a: n, b: n });\n";
+            body += "pairs.set(n, { a: n + 1, b: n });\n";
             body += &"}\n".repeat(count);
             format!("contract Example {{\n{body}return ok(n);\n}}\n}}")
         };
@@ -3013,10 +3089,10 @@ mod tests {
         assert!(output
             .program
             .text
-            .contains("(map-set pairs n { a: n, b: n })"));
+            .contains("(map-set pairs n { a: (+ n u1), b: n })"));
         let text = nested(65);
         let error = lower::compile(&text, 7).err().unwrap();
-        assert!(text[error.at..].starts_with("pairs.set("));
+        assert!(text[error.at..].starts_with("{ a: n + 1"));
         assert!(error
             .message
             .starts_with("the Clarity produced nests 133 lists deep here"));
@@ -3027,7 +3103,7 @@ mod tests {
             .ok()
             .unwrap();
         assert_eq!((deep.depth, deep.weight), (42, 0));
-        assert!(nested(19)[deep.at..].starts_with("{ a: n"));
+        assert!(nested(19)[deep.at..].starts_with("{ a: n + 1"));
     }
     #[test]
     fn postfix_precedes_lazy_right_associative_default() {

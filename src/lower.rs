@@ -1829,7 +1829,32 @@ impl<'a> Lower<'a> {
             (Some(_), _) => self.expr_in(&b.tail, &locals, Pos::Terminal)?,
             (None, _) => self.expr_in(&b.tail, &locals, pos)?,
         };
-        Ok(fold(steps, VecDeque::from([tail])))
+        let mut forms = fold(steps, VecDeque::from([tail]));
+        // F3 (v0.13): a block whose only form is an `asserts!`, a `var-set` or a `map-set` (a
+        // `require`, a guard, an assignment) before a `true` is that form: each of them is a
+        // `bool` that is `true` whenever it returns, so the block has the same value and the
+        // same type. The `true` is the one the parser adds to an instruction block, or a
+        // written `return true;` (a function body, a terminal branch): `(match o v (asserts! c
+        // e) true)`, as hand-written Clarity does, for `(match o v (begin (asserts! c e) true)
+        // true)`, and `(var-set x v)` for the body `{ x = v; return true; }`.
+        let returns_true = matches!(&b.tail.kind, ExprKind::Literal(t) if t == "true");
+        let ends_true = match pos {
+            Pos::Instruction => b.end == End::Open,
+            Pos::Terminal => b.returns.is_some() && returns_true,
+            Pos::Value => false,
+        };
+        if let (true, [only, end]) = (ends_true, forms.make_contiguous()) {
+            let head = match &only.body {
+                Body::List(v) => v.first().map(|h| &h.body),
+                _ => None,
+            };
+            if matches!(head, Some(Body::Atom(h)) if matches!(h.as_str(), "asserts!" | "var-set" | "map-set"))
+                && matches!(&end.body, Body::Atom(t) if t == "true")
+            {
+                forms.pop_back();
+            }
+        }
+        Ok(forms)
     }
     // A statement of a block. `terminal`: the value of the block is the result of the
     // function, and a statement that leaves it may take the rest of the block as a branch.

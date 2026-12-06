@@ -140,6 +140,7 @@ The Clarity is the one you would write by hand; a program accepted before step 1
 | `if let some(v) = o { A; return e; }` followed by `rest` | Terminal | `(match o v (begin A e) rest)` (S1: the rest becomes the `none` branch); S2 beyond the depth that the simnet deploys |
 | same | Elsewhere | `(match o v (begin A (asserts! false e)) true)` (S2) |
 | `if let … { A } else { B }` as a statement | Everywhere | `(match o v (begin A true) (begin B true))`; for `ok(v)`, `(match r v (begin A true) lucid-err-N (begin B true))` |
+| Statement block of one `require`, guard or assignment, or a body or terminal branch of one of them followed by `return true;` | Everywhere | That form alone, without `begin` or `true` (since v0.13): `if let some(c) = o { require(d, e); }` gives `(match o c (asserts! d e) true)`, `if c { x = 1; }` gives `(if c (var-set x u1) true)`, the body `{ x = a; return true; }` gives `(var-set x a)`. An `asserts!`, a `var-set` and a `map-set` are `true` whenever they return; any other form, or several, keeps `(begin … true)` |
 | Statement branch that ends with `return e` | Outside S1 | `(asserts! false e)` in place of the final `true` |
 | Branch `=> require(c, e)` | Everywhere | `(asserts! c e)` |
 | Statement `if c { i; }` | Everywhere | `(if c (begin i true) true)` |

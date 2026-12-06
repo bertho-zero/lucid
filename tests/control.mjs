@@ -40,7 +40,7 @@ function checkShape(code) {
     '(asserts! (not (is-eq n u0)) (err u1)) (asserts! (is-eq n u7) (ok n)) (asserts! (> n u5) (err u3)) (ok u77)',
     '(if (> amount u100) (begin (var-set log amount) (print amount) (ok u0)) (begin (asserts! (not (is-eq amount u13)) (err u13))',
     '(if flag (begin (var-set log amount) (print amount) true) true)',
-    '(if (> amount u5) (begin (var-set count u1) true) (if (> amount u2) (begin (var-set count u2) true) (begin (var-set count u3) true)))',
+    '(if (> amount u5) (var-set count u1) (if (> amount u2) (var-set count u2) (var-set count u3)))',
     '(define-constant ERR_UNKNOWN (err u404))',
     '(let ((balance (unwrap! (map-get? ledger k) ERR_UNKNOWN))) (asserts! (> balance u0) ERR_EMPTY) (var-set log balance) (ok balance))',
     '(let ((v (unwrap! (map-get? ledger k) (ok u0))))',

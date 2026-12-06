@@ -30,9 +30,7 @@
         (renewal (get renewal-height name-properties))
         (current-zonefile (map-get? zonefile { name: name, namespace: namespace })))
     (asserts! (or (is-eq (get lifetime namespace-props) u0) (<= burn-block-height (+ renewal u5000))) ERR_INVALID_PERIOD)
-    (match current-zonefile c-zonefile (begin
-        (asserts! (not (get revoked c-zonefile)) ERR_NAME_REVOKED)
-        true) true)
+    (match current-zonefile c-zonefile (asserts! (not (get revoked c-zonefile)) ERR_NAME_REVOKED) true)
     (match (get namespace-manager namespace-props) manager (asserts! (is-eq contract-caller manager) ERR_NOT_AUTHORIZED) (asserts! (is-eq contract-caller name-owner) ERR_NOT_AUTHORIZED))
     (map-set zonefile { name: name, namespace: namespace } { owner: name-owner, zonefile: new-zonefile, revoked: false })
     (print { topic: "update-zonefile", name: name, namespace: namespace, new-zonefile: new-zonefile })
