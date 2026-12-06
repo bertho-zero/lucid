@@ -230,11 +230,12 @@ function checkComments(epoch) {
   const open = spawnSync(compiler, argsFor(source, epoch, out), {encoding: 'utf8'});
   assert.equal(open.status, 1, open.stderr);
   assert.equal(open.stderr, source + ':2:5: error: unterminated comment: comments nest, and the `/*` at line 3, ' +
-    'column 5 opens a comment inside this one; each `/*` needs its own `*/`\n');
+    'column 5 opens a comment inside this one; each `/*` needs its own `*/`\n 2 |     /* old\n   |     ^\n');
   writeFileSync(source, 'contract Comments {\n    readonly fn f(): uint { return 1u; } */\n}\n');
   const stray = spawnSync(compiler, argsFor(source, epoch, out), {encoding: 'utf8'});
   assert.equal(stray.status, 1, stray.stderr);
-  assert.equal(stray.stderr, source + ':2:42: error: `*/` outside a comment: no `/*` is open here\n');
+  assert.equal(stray.stderr, source + ':2:42: error: `*/` outside a comment: no `/*` is open here\n' +
+    ' 2 |     readonly fn f(): uint { return 1u; } */\n   | ' + ' '.repeat(41) + '^\n');
 }
 
 try {

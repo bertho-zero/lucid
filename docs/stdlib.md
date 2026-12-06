@@ -150,6 +150,8 @@ contract Feed {
 -->
 ```text
 Feed.luc:3:17: error: `block.info(height)` is not a value: Clarity reads one property at a time, and charges each read. Write `block.info(height).time`; properties: header_hash, id_header_hash, time
+ 3 |         let x = block.info(h);
+   |                 ^^^^^
 ```
 
 Each property read is one call: two properties of the same block are two calls, and the height is evaluated twice. In epoch 4.1 (`costs-5`), a call of `get-stacks-block-info?` or `get-tenure-info?` costs 6,321 runtime units and one read; a call of `get-burn-block-info?`, 96,479.
@@ -237,6 +239,8 @@ contract Feed {
 -->
 ```text
 Feed.luc:4:16: error: `from_consensus_buff` cannot decode a Trait<I> (here `Trait<oracle>`): Clarity accepts the type, but returns none for every value that holds a contract. To decode a contract principal, write `from_consensus_buff<principal>(…)`
+ 4 |         return from_consensus_buff<Trait<oracle>>(b);
+   |                ^^^^^^^^^^^^^^^^^^^
 ```
 
 **The bound of an encoding.** `to_consensus_buff(x)` is a `Buff<N>?`, `N` being the largest encoding of a value of the type of `x`, as Clarity computes it: one byte for the type, then
@@ -313,6 +317,8 @@ contract Vault {
 -->
 ```text
 Vault.luc:3:22: error: unknown method `transfer` on a value; value methods: is_some(), is_none(), is_ok(), is_err(), len(), index_of(item), concat(other), append(item), element_at(index), slice(from, to), replace_at(index, item), map(f, …sequences), filter(f), fold(f, initial), as_max_len(bound). A contract call is written on a Trait<I> parameter, on a `.contract` literal or on a constant that holds one
+ 3 |         return token.transfer(1, tx.sender, to);
+   |                      ^^^^^^^^
 ```
 
 There is no `push`: a Clarity list cannot be modified, and `xs.append(x)` returns a list whose bound is `N + 1`. To store it in a variable with bound `N`, bring it back to that bound with `as_max_len`: `approvals = approvals.append(tx.sender).as_max_len(20) ?? return ERR_FULL;` (see [Bounding a list](lists.md#bounding-a-list-as_max_len)).

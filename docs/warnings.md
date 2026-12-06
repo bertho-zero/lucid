@@ -1,6 +1,6 @@
 # Warnings
 
-A warning flags a construct that compiles, that Clarity accepts, and that often hides a defect. It is written to standard error, once Clarinet has validated the contract, in the format of type errors: position, message, source line, underlined expression. It is introduced by `warning` and its stable name in brackets, `warning[name]:`, where an error has `error:` (see [Error messages](project.md#error-messages)). The compilation succeeds, and the generated Clarity is the same with or without warnings. Besides its fifteen warnings, Lucid relays some of the lints that Clarinet finds in the produced Clarity, named `clarinet:<lint>` ([Lints of Clarinet](#lints-of-clarinet), v0.12).
+A warning flags a construct that compiles, that Clarity accepts, and that often hides a defect. It is written to standard error, once Clarinet has validated the contract, in the format of errors: position, message, source line, underlined expression. It is introduced by `warning` and its stable name in brackets, `warning[name]:`, where an error has `error:` (see [Error messages](project.md#error-messages)). The compilation succeeds, and the generated Clarity is the same with or without warnings. Besides its fifteen warnings, Lucid relays some of the lints that Clarinet finds in the produced Clarity, named `clarinet:<lint>` ([Lints of Clarinet](#lints-of-clarinet), v0.12).
 
 <!-- lucid program Vault.luc
 contract Vault {

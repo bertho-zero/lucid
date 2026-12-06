@@ -7,6 +7,8 @@ compiles:
         (ok true)))
 ## 02-abi-kebab-collision-native.luc
 02-abi-kebab-collision-native.luc:3:17: error: `is_ok` becomes `is-ok`, a name reserved by Clarity (native function): the deployment would fail; rename the declaration
+ 3 |     readonly fn is_ok(a: uint): bool { return a > 0u; }
+   |                 ^^^^^
 ## 03-question-mark-field.luc
 03-question-mark-field.luc:4:16: error: `?` on an optional value makes the function return none, but `f` is declared to return uint. Choose the exit value with `?? return e`, give a default with `?? default`, or force with `!`. `?.` is not optional chaining: without `?`, `x.amount` reads the field through the optional value and returns an optional value
  4 |         return m[a]?.amount ?? 0u;
@@ -16,8 +18,12 @@ compiles:
    |                ^^^^^^^^^^^^
 ## 04-kebab-without-backticks.luc
 04-kebab-without-backticks.luc:2:24: error: `` `new-impl` ``: backticks designate a name without a Lucid spelling; write `new_impl`
+ 2 |     readonly fn f(a: { `new-impl`: principal, n: uint }): principal {
+   |                        ^^^^^^^^^^
 ## 05-exported-name-in-block.luc
 05-exported-name-in-block.luc:5:41: error: generated contract: use of illegal / unresolved function 'is_good
+ 5 |         return clarity<List<bool, 4>> { (map is_good a) };
+   |                                         ^
 ## 06-qualified-without-backticks.luc
 compiles:
     06-qualified-without-backticks.luc:2:17: warning[clarinet:unnecessary_tuple]: single-field tuple type is unnecessary (generated contract `repro`, line 1, column 25: `{ x: uint }`)
@@ -82,6 +88,8 @@ compiles:
         (ok true)))
 ## 16-lucid-binding-in-block.luc
 16-lucid-binding-in-block.luc:4:57: error: generated contract: use of unresolved variable 'asset_contract'
+ 4 |         return clarity<Result<bool, uint>> { (ok (is-eq asset_contract tx-sender)) };
+   |                                                         ^^^^^^^^^^^^^^
 ## 17-nested-guard.luc
 compiles:
     17-nested-guard.luc:2:11: warning[clarinet:unused_data_var]: data variable `total` never read
@@ -99,22 +107,40 @@ compiles:
         (ok a)))
 ## 18-exact-name-converted-reference.luc
 18-exact-name-converted-reference.luc:2:17: error: `` `Megapont-Ape-Club` ``: a declared name is written without backticks. To publish `Megapont-Ape-Club`, write @name("Megapont-Ape-Club") before the declaration, which takes a Lucid name: for example `@name("Megapont-Ape-Club") megapont_ape_club`
+ 2 |     nonfungible `Megapont-Ape-Club`: Token<uint>;
+   |                 ^^^^^^^^^^^^^^^^^^^
 ## 19-principal-parameter.luc
 19-principal-parameter.luc:2:25: error: `principal` is a Lucid keyword, not a name. To publish `principal`, write @name("principal") before the parameter, which takes a Lucid name: for example `@name("principal") principal_value`
+ 2 |     private fn interest(principal: uint, rate: uint): uint {
+   |                         ^^^^^^^^^
 ## 20-tolerant-reference.luc
 20-tolerant-reference.luc:3:45: error: `Raw_Field`: capital letter in a name. Names are written in snake_case: write `raw_field` (→ raw-field)
+ 3 |     readonly fn f(a: { signers_count: uint, Raw_Field: uint }): uint {
+   |                                             ^^^^^^^^^
 ## 21-digits.luc
 21-digits.luc:4:63: error: `getNFTs`: capital letter in a name. Names are written in snake_case: write `get_nfts` (→ get-nfts); for another published name, @name("…")
+ 4 |     readonly fn sip010_balance(amount1: uint, amount_2: uint, getNFTs: uint): uint {
+   |                                                               ^^^^^^^
 ## 22-native-name-binding.luc
 22-native-name-binding.luc:3:13: error: `len` is a name reserved by Clarity (native function): the deployment would fail; rename the binding, for example `length`
+ 3 |         let len = xs.len();
+   |             ^^^
 ## 23-constant-variable-case.luc
 23-constant-variable-case.luc:6:46: error: `Timelock` is not declared; close name: state variable `timelock` (line 3); write `timelock`
+ 6 |         return total + TIMELOCK + timelock + Timelock;
+   |                                              ^^^^^^^^
 ## 24-force-then-equality.luc
 24-force-then-equality.luc:3:17: error: `!==` is ambiguous: write `x! == y` or `(x!) == y` to compare the forced value, `x != y` for an inequality
+ 3 |         return a!==b;
+   |                 ^^
 ## 25-method-on-value.luc
 25-method-on-value.luc:3:22: error: unknown method `transfer` on a value; value methods: is_some(), is_none(), is_ok(), is_err(), len(), index_of(item), concat(other), append(item), element_at(index), slice(from, to), replace_at(index, item), map(f, …sequences), filter(f), fold(f, initial), as_max_len(bound). A contract call is written on a Trait<I> parameter, on a `.contract` literal or on a constant that holds one
+ 3 |         return token.transfer(1u, tx.sender, to);
+   |                      ^^^^^^^^
 ## 26-reserved-root.luc
 26-reserved-root.luc:3:13: error: `block` is a reserved root of Lucid (block.height, block.time, block.burn_height, block.tenure_height, block.info(height).property, block.tenure_info(height).property, block.burn_info(burn_height).property); rename the binding
+ 3 |         let block = block.height - start;
+   |             ^^^^^
 ## 27-append-bound.luc
 27-append-bound.luc:4:21: error: assignment of `approvals`: the state variable is declared List<principal, 20>, but this value is of type List<principal, 21>; the maximum length of the value (21) exceeds the declared bound (20). `append` returns a list whose bound is the bound of the list plus one. To return to the declared bound: `xs.append(x).as_max_len(20)`, which returns an optional value (none if the list is already full), to handle with `?? return e`, `?? default` or `!`
  4 |         approvals = approvals.append(tx.sender);
@@ -161,6 +187,8 @@ compiles:
    |                ^^
 ## 35-anonymous-function.luc
 35-anonymous-function.luc:3:23: error: Lucid has no anonymous functions: Clarity has neither closures nor functions as values, and a function cannot read the bindings of the one that uses it. Declare a private function and pass its name: `xs.map(double)`, `xs.filter(is_big)`, `xs.fold(sum, 0)`
+ 3 |         return xs.map(x => x * factor);
+   |                       ^
 ## 36-fold-order.luc
 compiles:
     36-fold-order.luc:6:24: warning[fold-order]: `sub` is called as sub(element, accumulator), but its first parameter is named `acc`: Clarity passes the element first, the reverse of reduce. Both have the type uint: the swap compiles. Declare `fn sub(n: uint, acc: uint)`, or @allow(fold-order)
@@ -187,8 +215,12 @@ compiles:
    |                ^^^^^^^^^^^^
 ## 39-constant-bound.luc
 39-constant-bound.luc:5:50: error: `as_max_len` expects a literal bound, from 0 to 4294967295: Clarity reads it at compile time, like the bound of a List<T, N> type. Write for example `xs.as_max_len(20)`
+ 5 |         signers = signers.append(who).as_max_len(MAX_SIGNERS) ?? return err(1);
+   |                                                  ^^^^^^^^^^^
 ## 40-for-loop.luc
 40-for-loop.luc:4:9: error: Lucid has no loops: Clarity has none. Walk a sequence with `xs.map(f)`, `xs.filter(f)` or `xs.fold(f, initial)`, where f is the name of a function of the contract; fold carries a state from one element to the next
+ 4 |         for x in xs { total = total + x; }
+   |         ^^^
 ## 41-allocation-identifiers.luc
 compiles:
     41-allocation-identifiers.luc:2:17: warning[clarinet:unused_token]: non-fungible token `art` never used

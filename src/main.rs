@@ -95,16 +95,16 @@ fn clarinet_tool() -> PathBuf {
 // token at that position.
 fn diagnostic(path: &Path, src: &str, at: usize, message: &str) -> Failure {
     let end = lexer::Lexer::token_end(src, at);
-    Diagnostic::at(path, src, (at, end), Severity::Error, message, false).into()
+    Diagnostic::at(path, src, (at, end), Severity::Error, message).into()
 }
 // An error that points at a name or an expression of a source, from its start to its end.
 fn diagnostic_on(path: &Path, src: &str, x: &impl ast::Spanned, message: &str) -> Failure {
-    Diagnostic::at(path, src, x.span(), Severity::Error, message, false).into()
+    Diagnostic::at(path, src, x.span(), Severity::Error, message).into()
 }
 // An error of the parser or of the lowering, at its range, or at the token where it starts.
 fn failure(path: &Path, src: &str, e: &ast::Error) -> Failure {
     match e.end {
-        Some(end) => Diagnostic::at(path, src, (e.at, end), Severity::Error, &e.message, false),
+        Some(end) => Diagnostic::at(path, src, (e.at, end), Severity::Error, &e.message),
         None => return diagnostic(path, src, e.at, &e.message),
     }
     .into()
@@ -193,18 +193,10 @@ fn report_warnings(
     all.push(refusal);
     Err(Failure(all))
 }
-// A type error or a warning of a source: the usual `file:line:column: error: message`, then
-// the line of the source with the faulty expression underlined. A warning is introduced by
+// A type error or a warning of a source, at its range. A warning is introduced by
 // `warning[name]` instead of `error`.
 fn located(path: &Path, src: &str, d: &typer::Diagnostic) -> Diagnostic {
-    Diagnostic::at(
-        path,
-        src,
-        (d.at, d.end),
-        d.severity,
-        d.message.clone(),
-        true,
-    )
+    Diagnostic::at(path, src, (d.at, d.end), d.severity, d.message.clone())
 }
 // Checks the types of every contract. A contract that calls another one of the project
 // needs its signatures: that one is checked first.
@@ -3681,10 +3673,9 @@ mod tests {
         let error = diagnostic(Path::new("A.luc"), src, 15, "expected a declaration");
         let location = error.0[0].location.as_ref().unwrap();
         assert_eq!((location.start.line, location.start.column), (2, 3));
-        assert!(!error.0[0].excerpt);
         assert_eq!(
             diagnostic(Path::new("A.luc"), src, 15, "expected a declaration").to_string(),
-            "A.luc:2:3: error: expected a declaration"
+            "A.luc:2:3: error: expected a declaration\n 2 |   x\n   |   ^"
         );
         // An error without a position in a source.
         assert_eq!(
@@ -3760,7 +3751,8 @@ contract Sample {
         assert_eq!(
             error.to_string(),
             "Sample.luc:2:5: error: unterminated comment: comments nest, and the `/*` at line \
-             3, column 5 opens a comment inside this one; each `/*` needs its own `*/`"
+             3, column 5 opens a comment inside this one; each `/*` needs its own `*/`\n \
+             2 |     /* old\n   |     ^"
         );
     }
     fn project(sources: &[(&str, &str)]) -> (Vec<Parsed>, names::Externals) {
@@ -4093,7 +4085,10 @@ contract Sample {
             "{error}"
         );
         assert!(
-            error.ends_with("main.luc → a.luc → b.luc → a.luc"),
+            error.ends_with(
+                "main.luc → a.luc → b.luc → a.luc\n 1 | import { A } from \"./a.luc\";\n   \
+                 |                   ^^^^^^^^^"
+            ),
             "{error}"
         );
         // Through the contract compiled itself.
@@ -4111,7 +4106,14 @@ contract Sample {
             "main.luc",
         )
         .unwrap_err();
-        assert!(error.ends_with("main.luc → a.luc → main.luc"), "{error}");
+        assert!(
+            error
+                .lines()
+                .next()
+                .unwrap()
+                .ends_with("main.luc → a.luc → main.luc"),
+            "{error}"
+        );
         // In a contract and in a library; `@allow` before an import or before `contract`.
         let (_, warnings) = files(
             &[

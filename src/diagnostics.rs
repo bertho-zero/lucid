@@ -3,9 +3,9 @@
 // Printing is the last step, so that every diagnostic of a run is written in the same format.
 //
 // The human format is the one of gcc and clang: `file:line:column: error: message`, or
-// `warning[name]:` for a warning, then, for a diagnostic that asks for it, the line of the
-// source with the range underlined; `lucidc: error: message` for an error without a position in
-// a source (the command line, the manifest, a file that cannot be read, Clarinet).
+// `warning[name]:` for a warning, then the line of the source with the range underlined;
+// `lucidc: error: message` for an error without a position in a source (the command line, the
+// manifest, a file that cannot be read, Clarinet).
 //
 // `--message-format json` writes each diagnostic as one JSON object per line (JSON Lines), on the
 // error output too: the standard output keeps the Clarity, or the path of the Clarinet.toml of a
@@ -114,8 +114,6 @@ pub struct Diagnostic {
     pub message: String,
     // `None`: an error without a position in a source.
     pub location: Option<Location>,
-    // Whether the human format shows the line of the source with the range underlined.
-    pub excerpt: bool,
 }
 impl Diagnostic {
     // An error without a position in a source.
@@ -124,7 +122,6 @@ impl Diagnostic {
             severity: Severity::Error,
             message: message.into(),
             location: None,
-            excerpt: false,
         }
     }
     // An error or a warning at the range `at..end` of the source `src` of `file`.
@@ -134,17 +131,15 @@ impl Diagnostic {
         (at, end): (At, At),
         severity: Severity,
         message: impl Into<String>,
-        excerpt: bool,
     ) -> Self {
         Self {
             severity,
             message: message.into(),
             location: Some(Location::new(file, src, at, end)),
-            excerpt,
         }
     }
-    // The human format: the first line, then the excerpt if the diagnostic has one. The excerpt
-    // underlines the range up to the end of its first line, a tab shown as one space.
+    // The human format: the first line, then, for a diagnostic with a position, the line of the
+    // source with the range underlined up to the end of that line, a tab shown as one space.
     pub fn human(&self) -> String {
         let severity = match self.severity {
             Severity::Error => "error".to_owned(),
@@ -160,9 +155,6 @@ impl Diagnostic {
             l.start.column,
             self.message
         );
-        if !self.excerpt {
-            return first;
-        }
         let width = if l.end.line == l.start.line {
             l.end.column - l.start.column
         } else {
@@ -334,17 +326,20 @@ mod tests {
     fn the_human_format_is_the_one_of_gcc() {
         let src = "contract A {\n\tx + 1\n}";
         let file = Path::new("A.luc");
-        let plain = Diagnostic::at(file, src, (14, 15), Severity::Error, "unknown", false);
-        assert_eq!(plain.human(), "A.luc:2:2: error: unknown");
-        let shown = Diagnostic::at(file, src, (14, 19), Severity::Warning("w"), "sum", true);
+        let plain = Diagnostic::at(file, src, (14, 15), Severity::Error, "unknown");
+        assert_eq!(
+            plain.human(),
+            "A.luc:2:2: error: unknown\n 2 |  x + 1\n   |  ^"
+        );
+        let shown = Diagnostic::at(file, src, (14, 19), Severity::Warning("w"), "sum");
         assert_eq!(
             shown.human(),
             "A.luc:2:2: warning[w]: sum\n 2 |  x + 1\n   |  ^^^^^"
         );
         // Over several lines: underlined to the end of the first; an empty range gets one caret.
-        let long = Diagnostic::at(file, src, (14, 21), Severity::Error, "m", true);
+        let long = Diagnostic::at(file, src, (14, 21), Severity::Error, "m");
         assert!(long.human().ends_with("\n   |  ^^^^^"), "{}", long.human());
-        let empty = Diagnostic::at(file, src, (16, 10), Severity::Error, "m", true);
+        let empty = Diagnostic::at(file, src, (16, 10), Severity::Error, "m");
         assert!(empty.human().ends_with("\n   |    ^"), "{}", empty.human());
         assert_eq!(
             Failure::from("no input file").to_string(),
@@ -352,7 +347,7 @@ mod tests {
         );
         assert_eq!(
             Failure(vec![plain, Diagnostic::error("refused")]).to_string(),
-            "A.luc:2:2: error: unknown\nlucidc: error: refused"
+            "A.luc:2:2: error: unknown\n 2 |  x + 1\n   |  ^\nlucidc: error: refused"
         );
     }
     #[test]
@@ -365,7 +360,6 @@ mod tests {
             (15, 20),
             Severity::Warning("w-x"),
             "a `b`\n\"c\"",
-            true,
         );
         let line = warning.json();
         assert!(!line.contains('\n'), "{line}");

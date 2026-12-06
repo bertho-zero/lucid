@@ -122,6 +122,8 @@ contract Bank {
 -->
 ```text
 Bank.luc:7:9: error: `balances[who]` is of type uint? (the key may be absent): write `balances[who] = (balances[who] ?? 0) + amount;`
+ 7 |         balances[who] += amount;
+   |         ^^^^^^^^^^^^^
 ```
 
 ## Completing a tuple: the spread

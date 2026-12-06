@@ -180,13 +180,23 @@ contract Vault {
 -->
 ```text
 Vault.luc:9:13: error: return is not accepted at the end of the body of `as contract` or `restrict assets`: the value of the body is wrapped in ok(…) and does not leave the function. Write the value of the body without return. To leave the function from the body: a guard `if c { return e; }`, require(c, e), x? or x ?? return e
+ 9 |             return stx.transfer(amount, contract.self, to);
+   |             ^^^^^^
 Vault.luc:9:13: error: the body of `as contract` cannot end with a response, but it ends with `ok(…)`. Clarity already wraps its value: a body that ends with `v` gives `ok(v)`, of type Result<T, uint>. Write the value alone, or handle the response with `?` or `?? return e`
  9 |             ok(true)
    |             ^^^^^^^^
 Vault.luc:8:9: error: ignored result: this block returns a Result<T, uint> that says whether the allocations were respected; handle it with `?`, `?? return e`, `match` or `let _ = … ;`
+ 8 |         as contract with stx(amount) { stx.transfer(amount, contract.self, to)? };
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 Vault.luc:8:39: error: `all_assets_unsafe` allows everything and is used alone: remove the other allocations, or remove `all_assets_unsafe` so that they apply
+ 8 |         as contract with stx(amount), all_assets_unsafe { stx.transfer(amount, contract.self, to)? }?;
+   |                                       ^^^^^^^^^^^^^^^^^
 Vault.luc:8:26: error: `stacking(amount)` (`with-stacking`) is unavailable in Clarity 7; since Clarity 6 the allocation is written `staking(amount)` (`with-staking`)
+ 8 |         as contract with stacking(amount) { stx.transfer(amount, contract.self, to)? }?;
+   |                          ^^^^^^^^
 Vault.luc:8:57: error: "vault_share" is not a fungible token of this contract (declared: vault-share). Write `ft(token, amount)` with the Lucid name of the token, or "*" for all
+ 8 |         as contract with stx(amount), ft(contract.self, "vault_share", amount) { vault_share.burn(amount, contract.self)? }?;
+   |                                                         ^^^^^^^^^^^^^
 ```
 
 The token name of **another** contract is not checked: `ft(.wrapped, "wrapped_token", n)` compiles, and if the token is called `wrapped-token` the allocation never applies (`err(128u)` at run time). A name that is not a Clarity name is refused at compile time; computed at run time, it aborts the transaction.

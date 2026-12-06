@@ -61,6 +61,8 @@ contract Vault {
 
 ```text
 Vault.luc:2:5: error: unterminated comment: comments nest, and the `/*` at line 2, column 20 opens a comment inside this one; each `/*` needs its own `*/`
+ 2 |     /* Sources: src/*.luc
+   |     ^
 ```
 
 ## Imports
@@ -112,9 +114,17 @@ contract Market {
 -->
 ```text
 Market.luc:2:1: error: duplicate import: "./types/Sale.luc" is already imported (line 1); add the names to that import
+ 2 | import { Quote as Offer } from "./types/Sale.luc";
+   | ^^^^^^
 Market.luc:2:10: error: duplicate import `Quote`: the name is already imported (line 1); import it under another name with `as`
+ 2 | import { Quote } from "./types/Sale.luc";
+   |          ^^^^^
 Market.luc:4:19: error: the parameter `service` takes the name of the imported contract `service` (line 1), which a reference could not tell from it: rename the parameter
+ 4 |     readonly fn f(service: principal): bool { return true; }
+   |                   ^^^^^^^
 Market.luc:4:5: error: imports are written at the top of the file, before `contract`
+ 4 |     import { Quote } from "./types/Sale.luc";
+   |     ^^^^^^
 ```
 
 An imported name that the file never uses gets the warning `unused-import` ([Warnings](warnings.md)): `` `Quote` is imported and never used; remove it from the import ``. A trait named only by `implements` or in a `clarity` block is used. `@allow(unused-import)` is written before the import, or before `contract` for the whole file.
@@ -143,9 +153,17 @@ module Sale {
 -->
 ```text
 Market.luc:2:5: error: `use` is replaced by an import at the top of the file since v0.12: `import { sip-010-trait as Fungible } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;`, before `contract`
+ 2 |     use Fungible from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard::sip-010-trait;
+   |     ^^^
 Market.luc:2:5: error: `implements` is written in the header of the contract since v0.12: `contract Market implements .traits::reader {`
+ 2 |     implements .traits::reader;
+   |     ^^^^^^^^^^
 Market.luc:2:5: error: `import type` is written `import` since v0.12, at the top of the file: `import { Quote } from "./types/Sale.luc";`
+ 2 |     import type { Quote } from "./types/Sale.luc";
+   |     ^^^^^^
 Sale.luc:1:1: error: `module` no longer exists since v0.12: a file without `contract` is a module. Write its structs and constants at the top level of the file, without `module … {` and its closing `}`
+ 1 | module Sale {
+   | ^^^^^^
 ```
 
 ## Modules: sharing structs and constants
@@ -218,6 +236,8 @@ contract Market {
 -->
 ```text
 Market.luc:4:11: error: `BASE` takes the Clarity name `BASE`, already held by the constant `BASE` of `Errors.luc` (line 4), copied because the imported constant `ERR_ZERO_PRICE` uses it; rename the declaration, or import `BASE` under another name with `as`
+ 4 |     const BASE = 1u;
+   |           ^^^^
 ```
 
 **The type of a shared constant does not depend on the importer.** Since v0.9, an integer literal written without a suffix is an `int`, unless its context wants a `uint`, and the uses of a constant without annotation are part of that context: `const ERR_X = err(7);` is `(err u7)` in a contract that returns it from a `Result<bool, uint>` function, `(err 7)` in another. Copied into two contracts, the same constant would get two types. An imported constant therefore gives the type of its literals: a `u` suffix (`err(7u)`), or an annotation, which fixes every literal of the value and which no use changes (`const PRICES: Range = { low: 1, … }`). A literal without either is refused at the import, rather than typed by its file alone, where `err(7)` would silently become an `int` error code. Here, two more constants of `types/Errors.luc`, `const OWNER = tx.sender;` (line 8) and `const LOOSE = err(7);` (line 9), are imported:
@@ -245,7 +265,11 @@ contract Market {
 -->
 ```text
 Market.luc:1:10: error: constant `LOOSE` of "./types/Errors.luc" (line 9) has an integer literal without a suffix, `7`: a shared constant gives the type of its literals, which would otherwise come from the uses in each file that imports it. Write `7u` for a uint, or annotate the constant with its type (`const LOOSE: … = …`)
+ 1 | import { LOOSE } from "./types/Errors.luc";
+   |          ^^^^^
 Market.luc:1:10: error: constant `OWNER` of "./types/Errors.luc" cannot be imported: its value is not fixed: `tx.sender` (line 8) depends on the contract, the transaction or the block that evaluates it. A constant is shared when its value is made of literals, `ok`, `err`, `some`, `none`, tuples, lists, principals and operators on such constants
+ 1 | import { OWNER } from "./types/Errors.luc";
+   |          ^^^^^
 ```
 
 Functions, state variables, maps, tokens and traits are never imported from a file: they belong to a deployed contract, which is imported by name and called.
@@ -257,6 +281,8 @@ contract Market {
 -->
 ```text
 Market.luc:1:10: error: `quote` is a function of "./Shop.luc": a file shares its structs and its constants; a function, a variable, a map or a token belongs to a deployed contract: import the contract, `import name from .contract;`, and call it
+ 1 | import { quote } from "./Shop.luc";
+   |          ^^^^^
 ```
 
 The grammar is in [SPEC.md, section 3](../SPEC.md#3-core-grammar).
@@ -293,6 +319,8 @@ contract Consumer {
 -->
 ```text
 Consumer.luc:2:22: error: unknown contract `service`: neither a contract of the project nor a dependency of this name; available names: consumer, traits. A dependency is declared with --dep NAME=file.clar or in `dependencies` of the manifest
+ 2 | import service from .service;
+   |                      ^^^^^^^
 ```
 
 How dependencies are declared, including Clarity contracts already deployed in an earlier version, is described in [Building a project](project.md#dependencies). How a Lucid spelling designates an actual name of another contract (`.clarity_coin` for `.clarity-coin`, backticks for a name with no Lucid spelling such as `` `getRawValue` ``) is described in [Naming](naming.md#contracts-traits-and-external-methods).

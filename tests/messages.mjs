@@ -7,9 +7,10 @@
 //      the human output; the first line of each is rebuilt from `file`, `range.start`,
 //      `severity`, `name` and `message`; each range lies in its file, its lines and columns agree
 //      with its byte offsets, it is empty only at the end of the file and never starts with a
-//      space; the error of `// expected LINE:COLUMN` starts there.
-//   2. The warning files (tests/warnings), with Clarinet: the same, and the carets of each excerpt
-//      cover the range up to the end of its first line.
+//      space, and the excerpt under the first line shows the line of its start with the range
+//      underlined up to the end of that line; the error of `// expected LINE:COLUMN` starts
+//      there.
+//   2. The warning files (tests/warnings), with Clarinet: the same.
 //   3. Errors without a position (`file` and `range` null), the refusal of --deny-warnings after
 //      the warnings, an error in a Clarity dependency at Clarinet's range, an error of the
 //      generated contract at its Lucid position, a project built with `lucidc build`, an
@@ -90,12 +91,15 @@ function compare(label, human, json, base = here) {
     assert.ok(text !== '' || start.offset === bytes.length, `${label}: empty range at ${first}`);
     assert.doesNotMatch(text, /^\s/, `${label}: range starting with a space at ${first}`);
     if (/\s/.test(text.trim())) counts.wide++;
-    // The excerpt, when there is one, underlines the range up to the end of its first line.
+    // The excerpt: the line of the start, and the range underlined up to the end of that line.
     const excerpt = d.rendered.split('\n');
-    if (excerpt.length === 3) {
-      const shown = text.split('\n')[0];
-      assert.equal(excerpt[2].split('|')[1].trim().length, Math.max(1, Array.from(shown).length), `${label}: carets of ${first}`);
-    }
+    assert.equal(excerpt.length, 3, `${label}: excerpt of ${first}`);
+    const source = bytes.toString('utf8').split('\n')[start.line - 1];
+    assert.equal(excerpt[1], ` ${start.line} | ${source.replaceAll('\t', ' ')}`, `${label}: line of ${first}`);
+    const carets = excerpt[2].match(/^ +\| ( *)(\^+)$/);
+    assert.ok(carets, `${label}: carets of ${first}`);
+    assert.equal(carets[1].length, start.column - 1, `${label}: carets of ${first}`);
+    assert.equal(carets[2].length, Math.max(1, Array.from(text.split('\n')[0]).length), `${label}: carets of ${first}`);
   }
   return all;
 }

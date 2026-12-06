@@ -22,6 +22,8 @@ contract Vault {
 -->
 ```text
 Vault.luc:3:24: error: return ends a block whose value is read (here: the value of `y`): Clarity has no value `never`: exit before with a guard `if c { return e; }` or write `x ?? return e`
+ 3 |         let y = if c { return err(1); } else { 2 };
+   |                        ^^^^^^
 ```
 
 This limit comes from Clarity, checked with Clarinet 4.2.0: the branches of an `if` or a `match` must have the same type, and no form leaves the function while having the type of the other branch. `(if c (asserts! false u1) u2)` is refused (a `bool` and a `uint`), and so are `(unwrap! none u1)` and `(try! (err u1))` (undetermined type). `asserts!`, `unwrap!` and `try!` leave the function through `let`, `begin`, `if` and `match`, at any depth, but not through a call; only `asserts!` is lazy, so it is the only form that can exit after statements. Hence the three positions: at the end of a terminal block, the returned value is that of the block; at the end of a statement block, `(asserts! false e)` exits and its value, `true`, is ignored; at the end of a value block, a value `never` would be needed, and it does not exist. `x ?? return e` remains the only exit allowed in the middle of an expression.

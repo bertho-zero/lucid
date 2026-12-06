@@ -95,10 +95,20 @@ contract vault {
 -->
 ```text
 Vault.luc:5:17: error: `getNFTById`: capital letter in a name. Names are written in snake_case: write `get_nft_by_id` (→ get-nft-by-id); for another published name, @name("…")
+ 5 |     readonly fn getNFTById(id: uint): uint { return id; }
+   |                 ^^^^^^^^^^
 Vault.luc:6:11: error: constant `max_supply` is written MAX_SUPPLY: it is published as written (Clarity/Clarinet convention)
+ 6 |     const max_supply = 1u;
+   |           ^^^^^^^^^^
 Vault.luc:8:13: error: `TOTAL`: all capitals are reserved for constants; write `total`
+ 8 |         let TOTAL = one;
+   |             ^^^^^
 Vault.luc:9:24: error: `Raw_Field`: capital letter in a name. Names are written in snake_case: write `raw_field` (→ raw-field)
+ 9 |     readonly fn h(e: { Raw_Field: uint }): uint { return e.Raw_Field; }
+   |                        ^^^^^^^^^
 Vault.luc:1:10: error: contract `vault` is written in PascalCase: `Vault` (deployed as `vault` without --contract-name)
+ 1 | contract vault {
+   |          ^^^^^
 ```
 
 ## Conversion rule
@@ -177,10 +187,20 @@ contract Client {
 -->
 ```text
 Vault.luc:5:17: error: `getNFTById`: capital letter in a name. Names are written in snake_case: write `get_nft_by_id` (→ get-nft-by-id); for another published name, @name("…")
+ 5 |     readonly fn getNFTById(id: uint): uint { return id; }
+   |                 ^^^^^^^^^^
 Vault.luc:6:36: error: `lastId`: capital letter in a name. Names are written in snake_case: write `last_id` (→ last-id)
+ 6 |     readonly fn f(): uint { return lastId; }
+   |                                    ^^^^^^
 Vault.luc:4:22: error: `ownerId`: capital letter in a name, which is written in snake_case; close actual name: owner-id; write `owner_id`
+ 4 |         return entry.ownerId;
+   |                      ^^^^^^^
 Vault.luc:2:55: error: `coin.balanceOf`: write `coin.balance_of` (the standard library is written one way only, in snake_case)
+ 2 |     readonly fn f(who: principal): uint { return coin.balanceOf(who); }
+   |                                                       ^^^^^^^^^
 Client.luc:3:31: error: `getRawValue`: capital letter in a name, which is written in snake_case; close actual name: getRawValue; write `` `getRawValue` ``
+ 3 |         return .legacy_oracle.getRawValue().`Raw_Field`;
+   |                               ^^^^^^^^^^^
 ```
 
 On an external name (method, field, trait, contract), the message names the close actual name: an actual name in kebab-case is written in snake_case, an actual name that has capitals between backticks. The standard library has its own message (see below); after `clarity::`, the primitive is written as in the Clarity documentation, each `-` turned into `_`: `` `clarity::bitAnd`: … write `clarity::bit_and` ``.
@@ -213,7 +233,11 @@ contract Vault {
 -->
 ```text
 Vault.luc:6:36: error: `Total` is not declared; close name: state variable `total` (line 3); write `total`
+ 6 |     readonly fn f(): uint { return Total; }
+   |                                    ^^^^^
 Vault.luc:9:16: error: `TOTAL` is not declared; close name: state variable `total` (line 3); write `total`
+ 9 |         return TOTAL + one;
+   |                ^^^^^
 ```
 
 The particular resolution order of v0.8, which looked for a constant under the exact spelling before anything else, is gone: `OWNER` is a constant by its form, `owner` another name.
@@ -248,7 +272,11 @@ contract Vault {
 -->
 ```text
 Vault.luc:7:16: error: `` `last-id` ``: backticks designate a name without a Lucid spelling; write `last_id`
+ 7 |         return `last-id` + one;
+   |                ^^^^^^^^^
 Vault.luc:9:25: error: `` clarity::`bit-shift-left` ``: backticks designate a name without a Lucid spelling; write `clarity::bit_shift_left`
+ 9 |         return clarity::`bit-shift-left`(x, one);
+   |                         ^^^^^^^^^^^^^^^^
 ```
 
 Backticks no longer declare a name, except on a struct or tuple field, which keeps them (`` { `Raw_Field`: uint } ``): to publish a chosen name, use `@name("…")`.
@@ -309,6 +337,8 @@ contract Vault {
 -->
 ```text
 Vault.luc:4:16: error: `` `Megapont-Ape-Club` ``: the token `megapont_ape_club` (line 2) publishes this name, but a reference repeats its Lucid name: write `megapont_ape_club`
+ 4 |         return `Megapont-Ape-Club`.owner_of(id);
+   |                ^^^^^^^^^^^^^^^^^^^
 ```
 
 `@name` combines with `@allow`, in any order. It is not written before `contract` (the deployment name comes from the manifest or from `--contract-name`), nor yet on a field, which keeps its backticks.
@@ -348,6 +378,8 @@ contract Client {
 -->
 ```text
 Client.luc:3:31: error: `getRawValue`: capital letter in a name, which is written in snake_case; close actual name: getRawValue; write `` `getRawValue` ``
+ 3 |         return .legacy_oracle.getRawValue().`Raw_Field`;
+   |                               ^^^^^^^^^^^
 ```
 
 The ambiguity of v0.8 (`get-owner` and `getOwner` in the same contract) is gone: `get_owner` designates `get-owner`, `` `getOwner` `` the other. Paths are read with their hyphens, as in Clarity: `.clarity-coin`, `.BNS-V2`, `'SP3FB….sip-010-trait-ft-standard::sip-010-trait`. A name written with its hyphens is an exact Clarity name.

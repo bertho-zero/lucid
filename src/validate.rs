@@ -194,14 +194,7 @@ fn check(
                     let at = document(c, annotations).origin(line, col);
                     let end = crate::lexer::Lexer::token_end(&c.source, at);
                     let message = format!("{kind}: {message}");
-                    Diagnostic::at(
-                        &c.path,
-                        &c.source,
-                        (at, end),
-                        Severity::Error,
-                        message,
-                        false,
-                    )
+                    Diagnostic::at(&c.path, &c.source, (at, end), Severity::Error, message)
                 } else {
                     // A Clarity dependency, at Clarinet's range in the file it checked, a copy of
                     // the dependency; Clarinet's end column is the last one of the range.
@@ -212,7 +205,6 @@ fn check(
                         severity: Severity::Error,
                         message: message.to_owned(),
                         location: Some(location),
-                        excerpt: false,
                     }
                 };
                 messages.push(diagnostic);

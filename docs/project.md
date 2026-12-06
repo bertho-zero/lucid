@@ -99,7 +99,7 @@ The parser builds the Lucid AST and the generator produces the Clarity with a ma
 
 ## Error messages
 
-The compiler writes its diagnostics to standard error, in the format of gcc and clang. An error found in a source gives the file, the line and the column, then `error:` and the message. A type error adds the source line, with the faulty expression underlined; a warning has the same form, introduced by `warning[name]:` instead of `error:` (see [Warnings](warnings.md)):
+The compiler writes its diagnostics to standard error, in the format of gcc and clang. An error found in a source gives the file, the line and the column, then `error:` and the message, then the line of the source, with what the error is about underlined (a name, an expression, or the token where it starts); a warning has the same form, introduced by `warning[name]:` instead of `error:` (see [Warnings](warnings.md)):
 
 <!-- lucid program Vault.luc
 contract Vault {
@@ -129,6 +129,8 @@ contract Repro {
 -->
 ```text
 05-exported-name-in-block.luc:5:41: error: generated contract: use of illegal / unresolved function 'is_good
+ 5 |         return clarity<List<bool, 4>> { (map is_good a) };
+   |                                         ^
 ```
 
 An error that has no position in a source (the command line, the manifest, a file that cannot be read, the Clarinet binary, the refusal of `--deny-warnings`) starts with the name of the compiler; its message starts with the path of the file concerned, if there is one, and `lucidc build` names the manifest by its absolute path:
@@ -139,7 +141,7 @@ lucidc: error: Missing.luc: No such file or directory (os error 2)
 lucidc: error: <path>/lucid.json: `denyWarnings` is written `deny_warnings` since 0.11
 ```
 
-Until v0.12, an error was written without `error:` (`Vault.luc:5:16: return type: …`), and an error without a position without `lucidc: error:`.
+Until v0.12, an error was written without `error:` (`Vault.luc:5:16: return type: …`), and an error without a position without `lucidc: error:`; until v0.13, only type errors and warnings showed the line of the source.
 
 ### Diagnostics as JSON
 
