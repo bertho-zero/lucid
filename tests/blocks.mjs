@@ -85,8 +85,8 @@ function checkShape(code) {
     '(get-burn-block-info? header-hash burn-block-height)',
     '(unwrap! (get-stacks-block-info? time (var-get written-at)) ERR_NO_BLOCK)',
     // The type to decode, a struct expanded to its tuple.
-    '(from-consensus-buff? (tuple (user principal) (amount uint) (expiry uint)) payload)',
-    '(from-consensus-buff? (list 2 (tuple (price uint) (seller principal))) b)',
+    '(from-consensus-buff? { user: principal, amount: uint, expiry: uint } payload)',
+    '(from-consensus-buff? (list 2 { price: uint, seller: principal }) b)',
     '(from-consensus-buff? (list 3 (string-ascii 4)) b)',
     '(from-consensus-buff? (response uint int) b)',
     '(from-consensus-buff? (optional principal) b)',

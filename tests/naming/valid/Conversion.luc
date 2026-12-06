@@ -4,7 +4,7 @@
 // clarity: (define-constant MAX_SUPPLY u100)
 // clarity: (define-constant WALLET_1 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5)
 // clarity: (define-data-var last-id uint u0)
-// clarity: (define-map account-records principal (tuple (total-deposited uint) (last-seen uint)))
+// clarity: (define-map account-records principal { total-deposited: uint, last-seen: uint })
 // clarity: (define-fungible-token vault-share)
 // clarity: (define-read-only (get-nft-by-id (token-id uint)) (+ token-id MAX_SUPPLY))
 // clarity: (define-read-only (sip010-balance (sip-010-trait uint) (amount1 uint) (amount-2 uint)) (+ (+ sip-010-trait amount1) amount-2))

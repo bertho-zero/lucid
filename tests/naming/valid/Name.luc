@@ -2,14 +2,14 @@
 // use the Lucid name, the Clarity uses the published name everywhere, the string of an allocation included.
 // clarity: (define-constant ERR-NOT-FOUND (err u404))
 // clarity: (define-data-var lastId uint u0)
-// clarity: (define-map Ledger_V2 uint (tuple (ownerId principal)))
+// clarity: (define-map Ledger_V2 uint { ownerId: principal })
 // clarity: (define-fungible-token Wrapped-Coin)
 // clarity: (define-non-fungible-token Megapont-Ape-Club uint)
 // clarity: (define-private (calculate-accrued-interest (principal uint) (start-block uint)) (* principal start-block))
 // clarity: (define-read-only (getOwner (id uint)) (unwrap-panic (nft-get-owner? Megapont-Ape-Club id)))
 // clarity: (asserts! (is-eq (unwrap! (nft-get-owner? Megapont-Ape-Club id) ERR-NOT-FOUND) current-contract) ERR-NOT-FOUND)
 // clarity: (as-contract? ((with-nft current-contract "Megapont-Ape-Club" (list id)) (with-ft current-contract "Wrapped-Coin" u1)) (try! (nft-transfer? Megapont-Ape-Club id current-contract recipient)) (try! (ft-transfer? Wrapped-Coin u1 current-contract recipient)) (calculate-accrued-interest (var-get lastId) u2))
-// clarity: (map-set Ledger_V2 id (tuple (ownerId (getOwner id))))
+// clarity: (map-set Ledger_V2 id { ownerId: (getOwner id) })
 // The declarations exist for their published names: Clarinet's unused lints and the single-field
 // tuple of `ledger` are not the subject here.
 @allow(clarinet:unused_data_var, clarinet:unused_map, clarinet:unused_token, clarinet:unnecessary_tuple)

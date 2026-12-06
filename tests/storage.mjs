@@ -59,13 +59,13 @@ function checkShape(code) {
     '(var-set total (/ (var-get total) u2))',
     '(var-set total (mod (var-get total) u1000))',
     '(var-set drift (* (var-get drift) -1))',
-    // Spread: (merge base (tuple …)), literal typed by the replaced field, added field.
-    '(map-set proposals id (merge proposal (tuple (votes (+ (get votes proposal) u1)))))',
-    '(map-set proposals id (merge proposal (tuple (executed true) (votes u0))))',
-    '(print (merge proposal (tuple (event "announce") (id id))))',
-    '(var-set config (merge (var-get config) (tuple (fee u5))))',
-    '(inner (merge (get inner (var-get config)) (tuple (high u9))))',
-    '(var-set config (merge (var-get config) (tuple (paused true) (fee (bump)))))',
+    // Spread: (merge base { … }), literal typed by the replaced field, added field.
+    '(map-set proposals id (merge proposal { votes: (+ (get votes proposal) u1) }))',
+    '(map-set proposals id (merge proposal { executed: true, votes: u0 }))',
+    '(print (merge proposal { event: "announce", id: id }))',
+    '(var-set config (merge (var-get config) { fee: u5 }))',
+    'inner: (merge (get inner (var-get config)) { high: u9 })',
+    '(var-set config (merge (var-get config) { paused: true, fee: (bump) }))',
     // The methods keep their result.
     '(ok (map-set balances who amount))',
     '(asserts! (map-insert balances who amount) ERR_TAKEN)',

@@ -42,7 +42,7 @@ try {
     assert.doesNotMatch(aliased, new RegExp(`\\b${alias}\\b`), `${alias}: a type name is never emitted`);
   }
   assert.match(aliased, /\(define-public \(read \(feed <Reader>\) \(id uint\)\)/);
-  assert.ok(aliased.includes('(define-non-fungible-token badge (tuple (owner principal) (memo (optional (buff 34)))))'));
+  assert.ok(aliased.includes('(define-non-fungible-token badge { owner: principal, memo: (optional (buff 34)) })'));
 
   // 2. Refusals, before Clarinet.
   const invalid = files('invalid');

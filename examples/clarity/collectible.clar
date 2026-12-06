@@ -18,7 +18,7 @@
 
 (define-data-var last-id uint u0)
 
-(define-map listings uint (tuple (seller principal) (price uint) (revision uint)))
+(define-map listings uint { seller: principal, price: uint, revision: uint })
 
 (define-data-var last-revision uint u0)
 
@@ -56,7 +56,7 @@
     (asserts! (is-eq (nft-get-owner? artwork id) (some seller)) OWNER_ONLY)
     (asserts! (> price u0) ZERO_PRICE)
     (let ((revision (+ (var-get last-revision) u1)))
-      (let ((quote (tuple (seller seller) (price price) (revision revision))))
+      (let ((quote { seller: seller, price: price, revision: revision }))
         (map-set listings id quote)
         (var-set last-revision revision)
         (ok quote)))))
@@ -67,7 +67,7 @@
     (asserts! (is-eq (get revision quote) revision) QUOTE_MISMATCH)
     (ok (map-delete listings id))))
 
-(define-public (settle-sale (id uint) (quote (tuple (seller principal) (price uint) (revision uint))) (buyer principal))
+(define-public (settle-sale (id uint) (quote { seller: principal, price: uint, revision: uint }) (buyer principal))
   (begin
     (asserts! (is-eq contract-caller .marketplace) MARKET_ONLY)
     (asserts! (is-eq buyer tx-sender) BUYER_MISMATCH)

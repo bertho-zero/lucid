@@ -31,7 +31,7 @@ contract Tips {
   (begin
     (asserts! (is-none (map-get? tips tx-sender)) ERR_ALREADY_TIPPED)
     (try! (stx-transfer? amount tx-sender current-contract))
-    (map-set tips tx-sender (tuple (amount amount) (height stacks-block-height)))
+    (map-set tips tx-sender { amount: amount, height: stacks-block-height })
     (var-set tippers (+ (var-get tippers) u1))
     (ok (stx-get-balance current-contract))))
 
@@ -203,13 +203,13 @@ contract SignedOrder {
 (define-public (fill (payload (buff 300)) (signature (buff 65)))
   (begin
     (asserts! (secp256k1-verify (sha256 payload) signature SIGNER) ERR_BAD_SIGNATURE)
-    (let ((order (unwrap! (from-consensus-buff? (tuple (user principal) (amount uint) (expiry uint) (nonce uint)) payload) ERR_BAD_PAYLOAD)))
+    (let ((order (unwrap! (from-consensus-buff? { user: principal, amount: uint, expiry: uint, nonce: uint } payload) ERR_BAD_PAYLOAD)))
       (asserts! (<= stacks-block-height (get expiry order)) ERR_EXPIRED)
       (asserts! (is-none (map-get? filled (get nonce order))) ERR_REPLAY)
       (map-set filled (get nonce order) true)
       (ok (get amount order)))))
 
-(define-read-only (encode (order (tuple (user principal) (amount uint) (expiry uint) (nonce uint))))
+(define-read-only (encode (order { user: principal, amount: uint, expiry: uint, nonce: uint }))
   (to-consensus-buff? order))
 ```
 

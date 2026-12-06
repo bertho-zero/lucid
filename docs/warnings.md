@@ -212,7 +212,7 @@ The message is Clarinet's, about the Clarity: names are the published ones (`map
 | `error_const` | Relayed | Two `ERR_` constants with the same error value, or an `ERR_` constant that is not an `err(…)` |
 | `noop` | Relayed, one message excepted | An operation without effect: adding zero, `&& true`… Its claim that `(- x)` has no effect is false (`(- 5)` is -5 in Clarity, checked in `clarinet console`) and flags every `-x` of Lucid: that message is not relayed |
 | `unnecessary_as_max_len` | Relayed | `xs.as_max_len(n)` with a bound that the list already has |
-| `unnecessary_tuple` | Relayed | A tuple of one field, written in the source (`{ a: x }`, `{ owner: principal }`); the spread `{ ...b, f: x }`, `(merge b (tuple (f x)))`, is not flagged |
+| `unnecessary_tuple` | Relayed | A tuple of one field, written in the source (`{ a: x }`, `{ owner: principal }`); the spread `{ ...b, f: x }`, `(merge b { f: x })`, is not flagged |
 | `at_block`, `renamed_builtin` | Relayed, never seen | `at-block` and the renamed names are refused in Clarity 7, or not flagged (`element-at`, `index-of`): no Lucid contract triggers them |
 | `panic`, `unused_binding`, `unused_private_fn` | Not relayed | Lucid reports them as `unwrap-panic`, `unused-binding` and `unused-private`; Clarinet's `unused_binding` also flags a parameter, which Lucid never reports (a parameter belongs to the ABI) |
 | `flatten_variadic` | Not relayed | It flags the Clarity that Lucid writes for `a + b + c` or `a && b && c`, `(+ (+ a b) c)`, which the source cannot write otherwise |

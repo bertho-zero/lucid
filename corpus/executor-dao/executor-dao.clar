@@ -25,15 +25,15 @@
 (define-public (set-extension (extension principal) (enabled bool))
   (begin
     (try! (is-self-or-extension))
-    (print (tuple (event "extension") (extension extension) (enabled enabled)))
+    (print { event: "extension", extension: extension, enabled: enabled })
     (ok (map-set extensions extension enabled))))
 
-(define-private (set-extensions-iter (item (tuple (extension principal) (enabled bool))))
+(define-private (set-extensions-iter (item { extension: principal, enabled: bool }))
   (begin
-    (print (tuple (event "extension") (extension (get extension item)) (enabled (get enabled item))))
+    (print { event: "extension", extension: (get extension item), enabled: (get enabled item) })
     (map-set extensions (get extension item) (get enabled item))))
 
-(define-public (set-extensions (extension-list (list 200 (tuple (extension principal) (enabled bool)))))
+(define-public (set-extensions (extension-list (list 200 { extension: principal, enabled: bool })))
   (begin
     (try! (is-self-or-extension))
     (ok (map set-extensions-iter extension-list))))
@@ -45,7 +45,7 @@
   (begin
     (try! (is-self-or-extension))
     (asserts! (map-insert executed-proposals (contract-of proposal) stacks-block-height) ERR_ALREADY_EXECUTED)
-    (print (tuple (event "execute") (proposal proposal)))
+    (print { event: "execute", proposal: proposal })
     (as-contract? ((with-all-assets-unsafe)) (try! (contract-call? proposal execute sender)))))
 
 (define-public (construct (proposal <ProposalTrait>))

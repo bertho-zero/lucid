@@ -4,5 +4,5 @@
 
 (define-public (inspect (ft <Fungible>) (nft <Collectible>) (who principal) (id uint))
   (match (contract-call? ft get-balance who) amount (let ((owner (try! (contract-call? nft get-owner id))))
-      (ok (tuple (balance amount) (owner owner)))) reason (err reason)))
+      (ok { balance: amount, owner: owner })) reason (err reason)))
 

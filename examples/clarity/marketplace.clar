@@ -4,7 +4,7 @@
 
 (define-constant ZERO_PRICE (err u412))
 
-(define-public (buy (id uint) (quote (tuple (seller principal) (price uint) (revision uint))))
+(define-public (buy (id uint) (quote { seller: principal, price: uint, revision: uint }))
   (let ((buyer contract-caller))
     (asserts! (is-eq buyer tx-sender) DIRECT_BUYER_ONLY)
     (asserts! (not (is-eq buyer (get seller quote))) SELF_PURCHASE)

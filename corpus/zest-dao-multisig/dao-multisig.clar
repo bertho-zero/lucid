@@ -30,11 +30,11 @@
 
 (define-data-var default-expiry-duration uint u2592000)
 
-(define-data-var pending-impl-update (optional (tuple (new-impl principal) (scheduled-at uint))) none)
+(define-data-var pending-impl-update (optional { new-impl: principal, scheduled-at: uint }) none)
 
 (define-map signers principal bool)
 
-(define-map proposals uint (tuple (script principal) (approvals (list 20 principal)) (executed bool) (created-at uint) (urgent bool) (expires-at uint)))
+(define-map proposals uint { script: principal, approvals: (list 20 principal), executed: bool, created-at: uint, urgent: bool, expires-at: uint })
 
 (define-private (check-dao-auth)
   (begin
@@ -90,7 +90,7 @@
     (asserts! (< (var-get signer-count) MAX_SIGNERS) ERR_SANITY_SIGNER)
     (map-set signers addr true)
     (var-set signer-count (+ (var-get signer-count) u1))
-    (print (tuple (action "dao-add-signer") (caller tx-sender) (data (tuple (signer addr) (signers-count (var-get signer-count)) (threshold (var-get threshold))))))
+    (print { action: "dao-add-signer", caller: tx-sender, data: { signer: addr, signers-count: (var-get signer-count), threshold: (var-get threshold) } })
     (ok true)))
 
 (define-public (remove-signer (addr principal))
@@ -102,7 +102,7 @@
       (asserts! (>= (- count u1) current-threshold) ERR_SANITY_SIGNER)
       (map-delete signers addr)
       (var-set signer-count (- count u1))
-      (print (tuple (action "dao-remove-signer") (caller tx-sender) (data (tuple (signer addr) (signers-count (- count u1)) (threshold current-threshold)))))
+      (print { action: "dao-remove-signer", caller: tx-sender, data: { signer: addr, signers-count: (- count u1), threshold: current-threshold } })
       (ok true))))
 
 (define-public (set-threshold (new-threshold uint))
@@ -110,7 +110,7 @@
     (try! (check-dao-auth))
     (asserts! (> new-threshold u0) ERR_SANITY_SIGNER)
     (asserts! (<= new-threshold (var-get signer-count)) ERR_SANITY_SIGNER)
-    (print (tuple (action "dao-set-threshold") (caller tx-sender) (data (tuple (old-threshold (var-get threshold)) (new-threshold new-threshold) (signers-count (var-get signer-count))))))
+    (print { action: "dao-set-threshold", caller: tx-sender, data: { old-threshold: (var-get threshold), new-threshold: new-threshold, signers-count: (var-get signer-count) } })
     (var-set threshold new-threshold)
     (ok true)))
 
@@ -118,7 +118,7 @@
   (begin
     (try! (check-dao-auth))
     (asserts! (>= duration TIMELOCK) ERR_SANITY_PROPOSAL)
-    (print (tuple (action "dao-set-default-expiry-duration") (caller tx-sender) (data (tuple (old-duration (var-get default-expiry-duration)) (new-duration duration)))))
+    (print { action: "dao-set-default-expiry-duration", caller: tx-sender, data: { old-duration: (var-get default-expiry-duration), new-duration: duration } })
     (var-set default-expiry-duration duration)
     (ok true)))
 
@@ -126,8 +126,8 @@
   (let ((now stacks-block-time))
     (try! (check-dao-auth))
     (asserts! (is-none (var-get pending-impl-update)) ERR_IMPL_UPDATE_PENDING)
-    (var-set pending-impl-update (some (tuple (new-impl new-impl) (scheduled-at now))))
-    (print (tuple (action "dao-schedule-impl-update") (caller tx-sender) (data (tuple (new-impl new-impl) (scheduled-at now) (executable-at (+ now IMPL_UPDATE_TIMELOCK))))))
+    (var-set pending-impl-update (some { new-impl: new-impl, scheduled-at: now }))
+    (print { action: "dao-schedule-impl-update", caller: tx-sender, data: { new-impl: new-impl, scheduled-at: now, executable-at: (+ now IMPL_UPDATE_TIMELOCK) } })
     (ok true)))
 
 (define-public (execute-impl-update)
@@ -137,14 +137,14 @@
       (asserts! (>= now (+ (get scheduled-at update) IMPL_UPDATE_TIMELOCK)) ERR_IMPL_UPDATE_NOT_READY)
       (try! (contract-call? .dao-executor set-impl (get new-impl update)))
       (var-set pending-impl-update none)
-      (print (tuple (action "dao-execute-impl-update") (caller tx-sender) (data (tuple (new-impl (get new-impl update)) (executed-at now)))))
+      (print { action: "dao-execute-impl-update", caller: tx-sender, data: { new-impl: (get new-impl update), executed-at: now } })
       (ok true))))
 
 (define-public (cancel-impl-update)
   (begin
     (try! (check-dao-auth))
     (asserts! (is-some (var-get pending-impl-update)) ERR_SANITY_PROPOSAL)
-    (print (tuple (action "dao-cancel-impl-update") (caller tx-sender) (data (tuple (cancelled-impl (get new-impl (unwrap-panic (var-get pending-impl-update))))))))
+    (print { action: "dao-cancel-impl-update", caller: tx-sender, data: { cancelled-impl: (get new-impl (unwrap-panic (var-get pending-impl-update))) } })
     (var-set pending-impl-update none)
     (ok true)))
 
@@ -153,7 +153,7 @@
     (let ((now stacks-block-time))
       (let ((expiry (+ now (var-get default-expiry-duration))))
         (try! (check-signer-auth))
-        (map-set proposals id (tuple (script script) (approvals (list tx-sender)) (executed false) (created-at now) (urgent urgent) (expires-at expiry)))
+        (map-set proposals id { script: script, approvals: (list tx-sender), executed: false, created-at: now, urgent: urgent, expires-at: expiry })
         (var-set nonce (+ id u1))
         (ok id)))))
 
@@ -164,7 +164,7 @@
         (try! (check-signer-auth))
         (asserts! (< stacks-block-time (get expires-at proposal)) ERR_PROPOSAL_EXPIRED)
         (asserts! (and (not (get executed proposal)) (is-none (index-of? approvals tx-sender))) ERR_SANITY_PROPOSAL)
-        (map-set proposals id (merge proposal (tuple (approvals napprovals))))
+        (map-set proposals id (merge proposal { approvals: napprovals }))
         (ok true)))))
 
 (define-public (execute (id uint) (script <ProposalScript>))
@@ -176,6 +176,6 @@
             (try! (check-signer-auth))
             (asserts! (< now (get expires-at proposal)) ERR_PROPOSAL_EXPIRED)
             (asserts! (and (and (and (not (get executed proposal)) (is-eq (contract-of script) (get script proposal))) (>= approvals current-threshold)) (or (>= now mature-at) (get urgent proposal))) ERR_SANITY_PROPOSAL)
-            (map-set proposals id (merge proposal (tuple (executed true))))
+            (map-set proposals id (merge proposal { executed: true }))
             (contract-call? .dao-executor execute-proposal script)))))))
 

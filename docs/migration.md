@@ -4,11 +4,13 @@ How to move a project to a newer version of Lucid. Since v0.11, an abandoned for
 
 ## From v0.12 to v0.13
 
-Step 13a changes no form of the language. It changes the depth the compiler measures:
+Step 13a changes no form of the language. It changes the published Clarity, never what it does: each change gives the same results, events, balances and interface, measured in simnet on the corpus, the examples and every program of the test suites. **A contract deployed from 0.12 no longer recompiles byte for byte with 0.13**: to compare a deployed contract with its source, compile it with the version that produced it. Step 13b pins the compiler version in `lucid.json`, so that `lucidc build --check` and `lucidc verify` recompile with that version.
 
 | v0.12 | v0.13 | Section |
 |---|---|---|
 | A `clarity` block whose tuples `{ … }` nest beyond the 134 levels of the parser of Clarity, which counts a tuple two levels, while the compiler counted it one against 132: refused by Clarinet (`AST has too deep of an expression nesting`) | Refused by the compiler, at the position of the brace too deep. Nothing that Clarinet accepts is refused | [Depth](control-flow.md#depth-of-the-produced-clarity) |
+| A tuple published `(tuple (a x) (b y))`, as a value and as a type | `{ a: x, b: y }`, on one line, spaced as `clarinet format` writes it (`{ owner: who }` for one field): the same program for Clarity, whose parser expands the braces into the list, 5 bytes shorter. A relayed `clarinet:unnecessary_tuple` quotes the braces, at their column. A `clarity` block keeps what it writes | [Translation](../SPEC.md#5-ast-and-translation) |
+| A function whose deepest point is a tuple at 131 or 132 nested lists (the tuple and its pairs 133 or 134): refused by the compiler, as by Clarity | Published: the braces count one level for the checker of Clarity and two for its parser, which allows 134 | [Depth](control-flow.md#depth-of-the-produced-clarity) |
 
 ## From v0.11 to v0.12
 

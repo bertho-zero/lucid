@@ -6,7 +6,7 @@
 
 (define-map token-count principal uint)
 
-(define-map market uint (tuple (price uint) (commission principal)))
+(define-map market uint { price: uint, commission: principal })
 
 (define-constant CONTRACT_OWNER tx-sender)
 
@@ -100,17 +100,17 @@
   (map-get? market id))
 
 (define-public (list-in-ustx (id uint) (price uint) (comm <CommissionTrait>))
-  (let ((listing (tuple (price price) (commission (contract-of comm)))))
+  (let ((listing { price: price, commission: (contract-of comm) }))
     (asserts! (is-sender-owner id) ERR_NOT_AUTHORIZED)
     (map-set market id listing)
-    (print (merge listing (tuple (a "list-in-ustx") (id id))))
+    (print (merge listing { a: "list-in-ustx", id: id }))
     (ok true)))
 
 (define-public (unlist-in-ustx (id uint))
   (begin
     (asserts! (is-sender-owner id) ERR_NOT_AUTHORIZED)
     (map-delete market id)
-    (print (tuple (a "unlist-in-ustx") (id id)))
+    (print { a: "unlist-in-ustx", id: id })
     (ok true)))
 
 (define-public (buy-in-ustx (id uint) (comm <CommissionTrait>))
@@ -122,7 +122,7 @@
         (try! (contract-call? comm pay id price))
         (try! (trnsfr id owner tx-sender))
         (map-delete market id)
-        (print (tuple (a "buy-in-ustx") (id id)))
+        (print { a: "buy-in-ustx", id: id })
         (ok true)))))
 
 (define-public (set-base-uri (new-base-uri (string-ascii 80)))

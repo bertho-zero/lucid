@@ -20,13 +20,13 @@ compiles:
 05-exported-name-in-block.luc:5:41: error: generated contract: use of illegal / unresolved function 'is_good
 ## 06-qualified-without-backticks.luc
 compiles:
-    06-qualified-without-backticks.luc:2:17: warning[clarinet:unnecessary_tuple]: single-field tuple type is unnecessary (generated contract `repro`, line 1, column 25: `(tuple (x uint))`)
+    06-qualified-without-backticks.luc:2:17: warning[clarinet:unnecessary_tuple]: single-field tuple type is unnecessary (generated contract `repro`, line 1, column 25: `{ x: uint }`)
      2 |     readonly fn f(a: { x: uint }, b: { y: uint }): { x: uint, y: uint } {
        |                 ^
-    06-qualified-without-backticks.luc:2:17: warning[clarinet:unnecessary_tuple]: single-field tuple type is unnecessary (generated contract `repro`, line 1, column 46: `(tuple (y uint))`)
+    06-qualified-without-backticks.luc:2:17: warning[clarinet:unnecessary_tuple]: single-field tuple type is unnecessary (generated contract `repro`, line 1, column 41: `{ y: uint }`)
      2 |     readonly fn f(a: { x: uint }, b: { y: uint }): { x: uint, y: uint } {
        |                 ^
-    (define-read-only (f (a (tuple (x uint))) (b (tuple (y uint))))
+    (define-read-only (f (a { x: uint }) (b { y: uint }))
       (merge a b))
 ## 07-early-return.luc
 compiles:

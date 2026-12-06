@@ -41,7 +41,7 @@ contract Ledger {
 (define-public (execute (id uint))
   (let ((proposal (unwrap! (map-get? proposals id) ERR_UNKNOWN)))
     (asserts! (not (get executed proposal)) ERR_DONE)
-    (map-set proposals id (merge proposal (tuple (executed true))))
+    (map-set proposals id (merge proposal { executed: true }))
     (ok true)))
 ```
 
@@ -50,7 +50,7 @@ contract Ledger {
 | `m[k] = v;` | `(map-set m k v)` | Writes the entry, whether the key is new or present; `k` is evaluated before `v`. Statement only. |
 | `x = e;` | `(var-set x e)` | Unchanged. |
 | `x += e;`, `x -= e;`, `x *= e;`, `x /= e;`, `x %= e;` | `(var-set x (+ (var-get x) e))`, with `-`, `*`, `/`, `mod` | Exactly `x = x + e`: same Clarity, same VM abort on overflow. A `state` variable of type `int` or `uint`. |
-| `{ ...base, f: x, g: y }` | `(merge base (tuple (f x) (g y)))` | The value of `base`, a tuple, with the named fields replaced or added; `base` is evaluated first, then the fields in order. |
+| `{ ...base, f: x, g: y }` | `(merge base { f: x, g: y })` | The value of `base`, a tuple, with the named fields replaced or added; `base` is evaluated first, then the fields in order. |
 | `m.set(k, v)` | `(map-set m k v)` | Expression that always returns `true`. Still accepted, like `xs.element_at(i)` next to `xs[i]`. |
 | `m.insert(k, v)` | `(map-insert m k v)` | `true` and a write if the key is new; `false` and **no write** otherwise. As a statement: warning `unchecked-insert`. |
 | `m.delete(k)` | `(map-delete m k)` | `true` if the entry existed, `false` otherwise. |
@@ -126,7 +126,7 @@ Bank.luc:7:9: error: `balances[who]` is of type uint? (the key may be absent): w
 
 ## Completing a tuple: the spread
 
-`{ ...base, f: x }` is the value of `base`, a tuple, with field `f` replaced by `x`, or added. It is `(merge base (tuple (f x)))`, which used to be written `clarity::merge(base, { f: x })`. The three `clarity::merge` of the corpus became spreads (DaoMultisig 2, Megapont 1), with the same Clarity, and the corpus no longer has any `clarity::` form. `clarity::merge` remains available, like any function with evaluated arguments, to join two whole tuples.
+`{ ...base, f: x }` is the value of `base`, a tuple, with field `f` replaced by `x`, or added. It is `(merge base { f: x })`, which used to be written `clarity::merge(base, { f: x })`. The three `clarity::merge` of the corpus became spreads (DaoMultisig 2, Megapont 1), with the same Clarity, and the corpus no longer has any `clarity::` form. `clarity::merge` remains available, like any function with evaluated arguments, to join two whole tuples.
 
 - **A single spread, first.** `{ paused: true, ...config }` and `{ ...a, x: 1, ...b }` are refused with the form to write (`` the spread is written first in the tuple: `{ ...config, paused: true }` ``); so is `{ ...config }` alone (`` `{ ...config }` changes nothing: write `config` ``).
 - **The base is a tuple.** An optional base is refused with a hint: `` the base of a spread is optional: `proposals[id]` is of type { executed: bool, votes: uint }?. Handle the absence first: `let entry = proposals[id] ?? return ERR;` then `{ ...entry, … }` ``.
@@ -154,7 +154,7 @@ Dao.luc:9:40: error: `executd` is not a field of the values of map `proposals` (
    |                                        ^^^^^^^
 ```
 
-**Evaluation order.** The base is evaluated before the fields. In `config = { ...config, paused: true, fee: bump() };`, `config` is read before the call: if `bump` writes `config`, its write is lost, as in `(var-set config (merge (var-get config) (tuple (paused true) (fee (bump)))))`. To keep it, compute first: `let fee = bump(); config = { ...config, paused: true, fee: fee };`. The suite `tests/storage.mjs` runs this case next to the same program written by hand.
+**Evaluation order.** The base is evaluated before the fields. In `config = { ...config, paused: true, fee: bump() };`, `config` is read before the call: if `bump` writes `config`, its write is lost, as in `(var-set config (merge (var-get config) { paused: true, fee: (bump) }))`. To keep it, compute first: `let fee = bump(); config = { ...config, paused: true, fee: fee };`. The suite `tests/storage.mjs` runs this case next to the same program written by hand.
 
 ## insert: warning `unchecked-insert`
 

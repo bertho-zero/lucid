@@ -15,6 +15,6 @@
     (try! (if (is-eq asset-contract ZEST_STX_WRAPPER_CONTRACT)
         (as-contract? ((with-stx amount)) (try! (contract-call? token transfer amount tx-sender recipient none)))
         (as-contract? ((with-ft asset-contract "*" amount)) (try! (contract-call? token transfer amount tx-sender recipient none)))))
-    (print (tuple (action "dao-treasury-withdraw") (caller tx-sender) (data (tuple (token (contract-of token)) (amount amount) (recipient recipient)))))
+    (print { action: "dao-treasury-withdraw", caller: tx-sender, data: { token: (contract-of token), amount: amount, recipient: recipient } })
     (ok true)))
 

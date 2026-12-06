@@ -15,7 +15,7 @@
 // warning 34:14 [clarinet:unused_token] fungible token `idle` never used
 // warning 37:17 [clarinet:noop] adding zero has no effect (generated contract `relayed`, line 27, column 3: `(+ x u0)`)
 // warning 38:17 [clarinet:unnecessary_as_max_len] unnecessary `as-max-len?`: sequence already has a maximum length of 3, which is within the specified limit of 5 (generated contract `relayed`, line 30, column 3: `(as-max-len? xs u5)`)
-// warning 39:17 [clarinet:unnecessary_tuple] single-field tuple is unnecessary (generated contract `relayed`, line 33, column 10: `(tuple (a u1))`)
+// warning 39:17 [clarinet:unnecessary_tuple] single-field tuple is unnecessary (generated contract `relayed`, line 33, column 10: `{ a: u1 }`)
 // warning 42:16 [unused-private] private function `hidden` is called nowhere in the contract; remove it, or keep it with `@allow(unused-private)`
 // warning 46:13 [unused-binding] `spare` is never read; to ignore the value on purpose, write `_spare` or `_`
 // warning 47:22 [unwrap-panic] `!` aborts the transaction without an error code if the value is none or err(…): the caller will not know why. Prefer `?? return err(…)`, `?` or `match`; if the failure is impossible, say so with `@allow(unwrap-panic)`

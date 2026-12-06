@@ -164,7 +164,7 @@ struct Quote { seller: principal, price: uint, revision: uint }
 import { Quote } from "./types/Sale.luc";
 ```
 
-The compiler expands `Quote` to a Clarity tuple at each use; in [examples/clarity/marketplace.clar](../examples/clarity/marketplace.clar), the parameter `quote: Quote` of `buy` becomes `(quote (tuple (seller principal) (price uint) (revision uint)))`. The module stays a source file: only contracts appear in `lucid.json`. The same import works when a contract is compiled alone. A file can itself import structs, type aliases and constants to define its own; these imports stay local, a file shares only what it declares. Import cycles and recursive structs produce a diagnostic (`import cycle: Market.luc → types/Sale.luc → types/Money.luc → types/Sale.luc`, ``recursive struct `Node` ``).
+The compiler expands `Quote` to a Clarity tuple at each use; in [examples/clarity/marketplace.clar](../examples/clarity/marketplace.clar), the parameter `quote: Quote` of `buy` becomes `(quote { seller: principal, price: uint, revision: uint })`. The module stays a source file: only contracts appear in `lucid.json`. The same import works when a contract is compiled alone. A file can itself import structs, type aliases and constants to define its own; these imports stay local, a file shares only what it declares. Import cycles and recursive structs produce a diagnostic (`import cycle: Market.luc → types/Sale.luc → types/Money.luc → types/Sale.luc`, ``recursive struct `Node` ``).
 
 **Constants.** A constant is shared when its value is fixed, the same wherever it is evaluated: literals, `ok`, `err`, `some`, `none`, tuples, lists, principals, and operators on such constants, including the fields of a tuple. Each contract that imports it receives a copy, `(define-constant NAME value)`, before its own declarations, with the constants its value names, in the order of their dependencies:
 
@@ -195,7 +195,7 @@ contract Shop {
 ```
 
 ```clarity
-(define-constant PRICES (tuple (low u1) (high u1000000)))
+(define-constant PRICES { low: u1, high: u1000000 })
 
 (define-constant BASE u400)
 
@@ -203,7 +203,7 @@ contract Shop {
 
 (define-constant ERR_RANGE (err (+ BASE u2)))
 
-(define-read-only (accepts (price uint) (range (tuple (low uint) (high uint))))
+(define-read-only (accepts (price uint) (range { low: uint, high: uint }))
   (and (>= price (get low range)) (<= price (get high range))))
 ```
 
@@ -404,7 +404,7 @@ contract AssetReader {
 
 (define-public (inspect (ft <Fungible>) (nft <Collectible>) (who principal) (id uint))
   (match (contract-call? ft get-balance who) amount (let ((owner (try! (contract-call? nft get-owner id))))
-      (ok (tuple (balance amount) (owner owner)))) reason (err reason)))
+      (ok { balance: amount, owner: owner })) reason (err reason)))
 ```
 
 [ClarityCoin.luc](../examples/ClarityCoin.luc) and [Collectible.luc](../examples/Collectible.luc) import the SIP-010 and SIP-009 traits and implement them in their header, `contract ClarityCoin implements Sip010 {`. The trait sources are copies of the published contracts ([provenance](../examples/standards/SOURCES.md)).

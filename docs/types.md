@@ -59,7 +59,7 @@ contract Tips {
 Nothing is emitted for an alias: each use is replaced by its type, as a struct is by its tuple, and the published interface shows the type in full.
 
 ```clarity
-(define-map tips uint (tuple (sender principal) (amount uint) (memo (optional (buff 34)))))
+(define-map tips uint { sender: principal, amount: uint, memo: (optional (buff 34)) })
 
 (define-data-var count uint u0)
 

@@ -24,13 +24,13 @@ contract Vault {
 ```clarity
 (define-constant ERR_UNKNOWN_ACCOUNT (err u404))
 (define-data-var last-deposit-id uint u0)
-(define-map account-records principal (tuple (total-deposited uint) (last-deposit-id uint)))
+(define-map account-records principal { total-deposited: uint, last-deposit-id: uint })
 (define-fungible-token vault-share)
 
 (define-public (deposit-for (account-owner principal) (deposit-amount uint))
   (let ((next-id (+ (var-get last-deposit-id) u1)))
     (try! (ft-mint? vault-share deposit-amount account-owner))
-    (map-set account-records account-owner (tuple (total-deposited deposit-amount) (last-deposit-id next-id)))
+    (map-set account-records account-owner { total-deposited: deposit-amount, last-deposit-id: next-id })
     (var-set last-deposit-id next-id)
     (ok next-id)))
 ```

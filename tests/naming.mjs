@@ -40,7 +40,7 @@ function checkShape({ vault, client }) {
   for (const expected of [
     '(define-constant ERR_UNKNOWN_ACCOUNT (err u404))',
     '(define-data-var last-deposit-id uint u0)',
-    '(define-map account-records principal (tuple (total-deposited uint) (last-deposit-id uint)))',
+    '(define-map account-records principal { total-deposited: uint, last-deposit-id: uint })',
     '(define-fungible-token vault-share)',
     '(define-trait price-source ((get-price (uint) (response uint uint))))',
     '(define-public (deposit-for (account-owner principal) (deposit-amount uint))',

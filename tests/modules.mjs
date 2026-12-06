@@ -149,8 +149,8 @@ try {
     // The constants, copied in the order of their dependencies, before the declarations; UNIT is
     // copied because ERR_SALE and LIMITS use it.
     assert.ok(compact(shopCode).startsWith('(use-trait Reader .traits.reader) (define-constant UNIT u100) ' +
-      '(define-constant ERR_SALE (err (+ UNIT u1))) (define-constant LIMITS (tuple (low UNIT) (high (* UNIT u10)))) ' +
-      '(define-constant ZERO (tuple (units u0))) (define-read-only (units '), shopCode);
+      '(define-constant ERR_SALE (err (+ UNIT u1))) (define-constant LIMITS { low: UNIT, high: (* UNIT u10) }) ' +
+      '(define-constant ZERO { units: u0 }) (define-read-only (units '), shopCode);
     for (const expected of [
       '(define-read-only (balance (who principal)) (contract-call? .coin balance who))',
       '(define-read-only (is-coin (who principal)) (is-eq who .coin))',
@@ -194,8 +194,8 @@ try {
   assert.equal(text(pointer), first);
   write('types/money types.luc', money.replace('units: uint', 'units: uint, scale: uint').replace('{ units: 0 }', '{ units: 0, scale: 1 }'));
   const rebuilt = dirname(run(buildArgs));
-  for (const name of ['echo', 'shop']) assert.match(text(join(rebuilt, 'contracts', name + '.clar')), /\(scale uint\)/);
-  assert.match(text(join(rebuilt, 'contracts', 'shop.clar')), /\(define-constant ZERO \(tuple \(units u0\) \(scale u1\)\)\)/);
+  for (const name of ['echo', 'shop']) assert.match(text(join(rebuilt, 'contracts', name + '.clar')), /scale: uint/);
+  assert.match(text(join(rebuilt, 'contracts', 'shop.clar')), /\(define-constant ZERO \{ units: u0, scale: u1 \}\)/);
   assert.equal(existsSync(join(rebuilt, 'contracts', 'Sale.clar')), false);
   write('types/money types.luc', money);
 

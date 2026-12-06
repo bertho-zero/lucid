@@ -48,19 +48,19 @@ function checkShape(code) {
     '(ok (stx-get-balance current-contract))',
     '(get unlocked (stx-account who))',
     '(define-read-only (liquid) stx-liquid-supply)',
-    '(tuple (sender tx-sender) (caller contract-caller) (sponsor tx-sponsor?) (self current-contract) (height stacks-block-height) (time stacks-block-time) (burn-height burn-block-height) (tenure-height tenure-height) (chain-id chain-id) (mainnet is-in-mainnet) (regtest is-in-regtest))',
+    '{ sender: tx-sender, caller: contract-caller, sponsor: tx-sponsor?, self: current-contract, height: stacks-block-height, time: stacks-block-time, burn-height: burn-block-height, tenure-height: tenure-height, chain-id: chain-id, mainnet: is-in-mainnet, regtest: is-in-regtest }',
     '(ok (contract-of reader))',
     '(let ((same reader)) (let ((direct (try! (contract-call? ECHO read n)))) (ok (+ (+ direct (try! (contract-call? same read n))) (try! (contract-call? reader read u1))))))',
     '(define-read-only (deposited (who principal)) (unwrap-panic (map-get? deposits who)))',
     '(is-eq (unwrap-panic (map-get? deposits a)) (unwrap-panic (map-get? deposits b)))',
     '(define-read-only (differs (a (optional uint)) (b (optional uint))) (not (is-eq a b)))',
-    '(tuple (is-some (is-some o)) (is-none (is-none o)) (is-ok (is-ok r)) (is-err (is-err r)))',
-    '(tuple (len (len xs)) (at (index-of? xs x)) (first (element-at? xs u0)) (far (element-at? xs u9)))',
+    '{ is-some: (is-some o), is-none: (is-none o), is-ok: (is-ok r), is-err: (is-err r) }',
+    '{ len: (len xs), at: (index-of? xs x), first: (element-at? xs u0), far: (element-at? xs u9) }',
     '(append (concat a b) x)',
     '(list a (+ a u1) (* a u2))',
     '(list (list a tx-sender) (list))',
     '(var-set queue (list a u7))',
-    '(tuple (merged (merge a b)) (part (slice? s u1 u3)) (standard (is-standard who)) (balance (stx-get-balance who)) (size (len (list u1 u2 u3))))',
+    '{ merged: (merge a b), part: (slice? s u1 u3), standard: (is-standard who), balance: (stx-get-balance who), size: (len (list u1 u2 u3)) }',
   ]) assert.ok(compact.includes(expected), 'expected Clarity: ' + expected);
 }
 

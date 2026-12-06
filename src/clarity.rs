@@ -61,6 +61,25 @@ impl Document {
                 self.text.push_str(s);
                 self.raw_ranges.push((start, self.text.len(), f.at));
             }
+            // A tuple is written with braces, on one line, as `clarinet format` spaces it:
+            // `(tuple (a x) (b y))` is `{ a: x, b: y }`, the same program for Clarity (its
+            // parser expands the braces into the list form), 5 bytes shorter.
+            Body::List(v) if tuple_pairs(v) => {
+                self.text.push_str("{ ");
+                for (i, pair) in v[1..].iter().enumerate() {
+                    if i > 0 {
+                        self.text.push_str(", ")
+                    }
+                    self.marks.push((self.text.len(), pair.at));
+                    let Body::List(kv) = &pair.body else {
+                        unreachable!()
+                    };
+                    self.emit(&kv[0], indent + 2);
+                    self.text.push_str(": ");
+                    self.emit(&kv[1], indent + 2);
+                }
+                self.text.push_str(" }");
+            }
             Body::List(v) => {
                 self.text.push('(');
                 let h = match v.first().map(|n| &n.body) {
@@ -135,6 +154,17 @@ impl Document {
     }
 }
 
+// Whether a list is a tuple `(tuple (k v)…)`: the head `tuple`, a word Clarity reserves, and
+// pairs whose key is a name.
+fn tuple_pairs(v: &[Form]) -> bool {
+    matches!(v.first().map(|h| &h.body), Some(Body::Atom(h)) if h == "tuple")
+        && v.len() > 1
+        && v[1..].iter().all(|pair| {
+            matches!(&pair.body, Body::List(kv)
+                if kv.len() == 2 && matches!(kv[0].body, Body::Atom(_)))
+        })
+}
+
 // ---- Nesting of the published Clarity (F1 of v0.12) ----
 //
 // Clarity refuses at publication an expression nested too deep, which stacks-core 4.1.0 counts
@@ -166,8 +196,8 @@ pub struct Nesting {
     pub refused: Option<(usize, usize, usize)>,
     // For a function: the largest depth plus weight of a value (0 for a name, a number, a bool,
     // 1 for a buffer or a standard principal, 2 for a string or a contract principal), and the
-    // first value beyond SIMNET_DEPTH: the offset of its list, the depth of that list and the
-    // weight of the value.
+    // first value beyond SIMNET_DEPTH: the offset of its list, the depth of that list (a tuple
+    // `{ … }` counting two) and the weight of the value.
     pub simnet: usize,
     pub beyond: Option<(usize, usize, usize)>,
 }
@@ -231,6 +261,15 @@ pub fn nesting(text: &str) -> Vec<Nesting> {
                     f.refused = Some((i, parsed, PARSED_DEPTH));
                 }
             }
+            // The simnet stores a tuple `{ … }` expanded, `(tuple (k v)…)`: the word `tuple`
+            // stands in the first of its two lists, one level above the fields.
+            if c == b'{' && f.function.is_some() {
+                let need = parsed - 1;
+                f.simnet = f.simnet.max(need);
+                if need > SIMNET_DEPTH && f.beyond.is_none() {
+                    f.beyond = Some((i, need, 0));
+                }
+            }
             i += 1;
             continue;
         }
@@ -277,7 +316,7 @@ pub fn nesting(text: &str) -> Vec<Nesting> {
             f.simnet = f.simnet.max(need);
             if need > SIMNET_DEPTH && f.beyond.is_none() {
                 let list = open.last().map_or(start, |(at, _)| *at);
-                f.beyond = Some((list, open.len(), weight(leaf)));
+                f.beyond = Some((list, parsed, weight(leaf)));
             }
         }
     }

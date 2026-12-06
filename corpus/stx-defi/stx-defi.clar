@@ -1,6 +1,6 @@
-(define-map deposits (tuple (owner principal)) (tuple (amount uint)))
+(define-map deposits { owner: principal } { amount: uint })
 
-(define-map loans principal (tuple (amount uint) (last-interaction-block uint)))
+(define-map loans principal { amount: uint, last-interaction-block: uint })
 
 (define-data-var total-deposits uint u0)
 
@@ -15,10 +15,10 @@
 (define-constant ERR_OVERBORROW (err u300))
 
 (define-private (deposit-of (who principal))
-  (match (get amount (map-get? deposits (tuple (owner who)))) lucid-opt-0 lucid-opt-0 u0))
+  (match (get amount (map-get? deposits { owner: who })) lucid-opt-0 lucid-opt-0 u0))
 
 (define-private (loan-of (who principal))
-  (match (map-get? loans who) lucid-opt-1 lucid-opt-1 (tuple (amount u0) (last-interaction-block u0))))
+  (match (map-get? loans who) lucid-opt-1 lucid-opt-1 { amount: u0, last-interaction-block: u0 }))
 
 (define-private (pay-out (amount uint) (recipient principal))
   (as-contract? ((with-stx amount)) (try! (stx-transfer? amount current-contract recipient))))
@@ -32,7 +32,7 @@
 (define-public (deposit (amount uint))
   (let ((current-balance (deposit-of tx-sender)))
     (try! (stx-transfer? amount tx-sender current-contract))
-    (map-set deposits (tuple (owner tx-sender)) (tuple (amount (+ current-balance amount))))
+    (map-set deposits { owner: tx-sender } { amount: (+ current-balance amount) })
     (var-set total-deposits (+ (var-get total-deposits) amount))
     (ok true)))
 
@@ -43,11 +43,11 @@
         (let ((total-due_ (+ (get amount loan) (unwrap-panic accrued-interest))))
           (asserts! (<= amount allowed-borrow) ERR_OVERBORROW)
           (try! (pay-out amount tx-sender))
-          (map-set loans tx-sender (tuple (amount amount) (last-interaction-block burn-block-height)))
+          (map-set loans tx-sender { amount: amount, last-interaction-block: burn-block-height })
           (ok true))))))
 
 (define-read-only (get-balance-by-sender)
-  (ok (map-get? deposits (tuple (owner tx-sender)))))
+  (ok (map-get? deposits { owner: tx-sender })))
 
 (define-read-only (get-balance)
   (ok (var-get total-deposits)))
@@ -63,7 +63,7 @@
       (let ((total-due (+ (get amount loan) accrued-interest)))
         (asserts! (>= total-due amount) ERR_OVERPAY)
         (try! (stx-transfer? amount tx-sender current-contract))
-        (map-set loans tx-sender (tuple (amount (- total-due amount)) (last-interaction-block burn-block-height)))
+        (map-set loans tx-sender { amount: (- total-due amount), last-interaction-block: burn-block-height })
         (var-set pool-reserve (+ (var-get pool-reserve) accrued-interest))
         (ok true)))))
 

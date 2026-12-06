@@ -70,12 +70,18 @@ function checkInventory(version) {
 }
 
 // Inspect the emitted operation in its specific function, including special forms in allowance lists.
+// A tuple `{ k: v, … }` is read as the parser of Clarity expands it, `(tuple (k v) …)`.
 function forms(source) {
   const root=[],stack=[root];
-  for(const token of source.match(/;;[^\n]*|u?"(?:\\.|[^"\\])*"|[()]|[^\s()]+/g) || []) {
+  for(const token of source.match(/;;[^\n]*|u?"(?:\\.|[^"\\])*"|[(){},]|[^\s(){},]+/g) || []) {
     if(token.startsWith(';;')) continue;
-    if(token==='(') { const list=[]; stack.at(-1).push(list); stack.push(list); }
-    else if(token===')') { assert.ok(stack.length>1); stack.pop(); }
+    if(token==='('||token==='{') { const list=token==='{'?Object.assign(['tuple'],{braces:true}):[]; stack.at(-1).push(list); stack.push(list); }
+    else if(token===')') { assert.ok(stack.length>1 && !stack.at(-1).pair); stack.pop(); }
+    else if(token===','||token==='}') {
+      if(stack.at(-1).pair) stack.pop();
+      if(token==='}') { assert.ok(stack.at(-1).braces); stack.pop(); }
+    }
+    else if(stack.at(-1).braces && token.endsWith(':')) { const pair=Object.assign([token.slice(0,-1)],{pair:true}); stack.at(-1).push(pair); stack.push(pair); }
     else stack.at(-1).push(token);
   }
   assert.equal(stack.length,1);

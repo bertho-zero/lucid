@@ -2717,8 +2717,8 @@ mod tests {
                 lint(
                     "unnecessary_tuple",
                     "single-field tuple is unnecessary",
-                    line("(tuple (a u1))"),
-                    14,
+                    line("{ a: u1 }"),
+                    9,
                 ),
             ],
         );
@@ -2735,7 +2735,7 @@ mod tests {
                 ("clarinet:unused_const", "UNUSED", "constant `UNUSED` never used"),
                 ("clarinet:noop", "f", "adding zero has no effect (generated contract `example`, line 6, column 3: `(+ (- x) 0)`)"),
                 ("unused-allow", "clarinet:unused_trait", "`@allow(clarinet:unused_trait)` silences no warning where it is written: remove it. An @allow without purpose would later silence, unreviewed, a new warning"),
-                ("clarinet:unnecessary_tuple", "g", "single-field tuple is unnecessary (generated contract `example`, line 9, column 10: `(tuple (a u1))`)"),
+                ("clarinet:unnecessary_tuple", "g", "single-field tuple is unnecessary (generated contract `example`, line 9, column 10: `{ a: u1 }`)"),
             ]
         );
         assert_eq!(known("clarinet:unused_map", "`allow`", true), Ok(()));

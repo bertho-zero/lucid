@@ -689,9 +689,17 @@ Five outputs of [`repro/outputs-v0.8.txt`](repro/outputs-v0.8.txt) gain a relaye
 
 The published Clarity is made to read like hand-written Clarity, one change at a time, each shown equivalent in simnet on the corpus, the examples and every program the suites compile ([CHANGELOG](../CHANGELOG.md)). The depth of the produced Clarity is fixed first.
 
+**Tuples.** A tuple is written `{ a: x, b: y }`, as a value and as a type, on one line with the inner spacing of `clarinet format`, where 0.12 wrote `(tuple (a x) (b y))`. The originals of the corpus write braces, mostly without the inner spaces (`{a: x}`, 2 bytes less per tuple); `clarinet format` puts a tuple of two fields or more on one line per field, with a trailing comma, which would cost more bytes than the list form (+863 on the 14 published files against −295 for one line). Seven of the eight ports change (54 tuples, −270 bytes), all but `dao-executor`; simnet equivalence identical on the six comparisons, ABI included.
+
 | # | Origin | Case | Detail | Proposal |
 |---|---|---|---|---|
 | F7 | S | A tuple `{ … }` counted one level at publication | stacks-core 4.1.0 counts a tuple literal twice: one level for the `VaryStackDepthChecker`, which refuses beyond 132, two for the parser, the list of pairs it becomes, which refuses beyond 134. The compiler counted one against 132: a `clarity` block holding three tuples or more on a deep path passed it and was refused by Clarinet, with Clarinet's message (45 levels of `(get a {a: …})` in a constant: 91 counted, 136 for the parser). | **Closed (v0.13, 13a)**: both counts and both limits; the error names the one exceeded. Nothing that Clarinet accepts is refused, and the Clarity is unchanged ([Depth](../docs/control-flow.md#depth-of-the-produced-clarity)). |
+
+### Outputs of `repro/` that change
+
+| Reproduction | Before (0.12) | After (13a) |
+|---|---|---|
+| `06-qualified-without-backticks` | `(define-read-only (f (a (tuple (x uint))) (b (tuple (y uint))))`; the two relayed `clarinet:unnecessary_tuple` quote `(tuple (x uint))` at column 25 and `(tuple (y uint))` at column 46 | `(define-read-only (f (a { x: uint }) (b { y: uint }))`; they quote `{ x: uint }` at column 25 and `{ y: uint }` at column 41 |
 
 ## Ranking of the ten most costly gaps
 

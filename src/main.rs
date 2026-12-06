@@ -542,18 +542,18 @@ mod tests {
             "(define-constant ERR_OWNER_ONLY (err u100))",
             "(define-constant MAX_SUPPLY u5)",
             "(define-data-var last-id uint u0)",
-            "(define-map user-balances principal (tuple (last-seen uint) (total-amount uint)))",
+            "(define-map user-balances principal { last-seen: uint, total-amount: uint })",
             "(define-fungible-token clarity-coin)",
             "(define-non-fungible-token art-work uint)",
             "(define-trait price-feed ((get-price (uint) (response uint uint))))",
             "(define-read-only (get-nft-by-id (token-id uint)) (+ (private-helper token-id) MAX_SUPPLY))",
             "(define-private (private-helper (token-id uint)) (+ (var-get last-id) token-id))",
-            "(define-read-only (owner-of (e (tuple (owner-id uint)))) (get owner-id e))",
+            "(define-read-only (owner-of (e { owner-id: uint })) (get owner-id e))",
             "(define-public (set-last (new-value uint) (feed <price-feed>))",
             "(asserts! (> new-value u0) ERR_OWNER_ONLY)",
             "(var-set last-id new-value)",
-            "(let ((previous-seen (match (map-get? user-balances tx-sender) lucid-opt-0 lucid-opt-0 (tuple (last-seen u0) (total-amount u0)))))",
-            "(map-set user-balances tx-sender (tuple (last-seen new-value) (total-amount (get total-amount previous-seen))))",
+            "(let ((previous-seen (match (map-get? user-balances tx-sender) lucid-opt-0 lucid-opt-0 { last-seen: u0, total-amount: u0 })))",
+            "(map-set user-balances tx-sender { last-seen: new-value, total-amount: (get total-amount previous-seen) })",
             "(match (nft-get-owner? art-work new-value) minted-id (begin (print minted-id) true) true)",
             "(try! (ft-mint? clarity-coin new-value tx-sender))",
             "(match (some (var-get last-id)) to-print (ok (print to-print)) (contract-call? feed get-price u1))",
@@ -671,10 +671,10 @@ mod tests {
         );
         for expected in [
             "(define-data-var lastId uint u0)",
-            "(define-map Ledger_V2 uint (tuple (ownerId uint)))",
+            "(define-map Ledger_V2 uint { ownerId: uint })",
             "(define-non-fungible-token Megapont-Ape-Club uint)",
             "(define-constant ERR-AUTH (err u1))",
-            "(define-read-only (legacyName (someArg uint)) (let ((tmp-value (match (map-get? Ledger_V2 someArg) lucid-opt-0 lucid-opt-0 (tuple (ownerId (var-get lastId)))))) (get ownerId tmp-value)))",
+            "(define-read-only (legacyName (someArg uint)) (let ((tmp-value (match (map-get? Ledger_V2 someArg) lucid-opt-0 lucid-opt-0 { ownerId: (var-get lastId) }))) (get ownerId tmp-value)))",
             "(define-read-only (caller) (legacyName u1))",
             "(define-public (mint (principal uint)) (begin (asserts! (> principal u0) ERR-AUTH) (try! (nft-mint? Megapont-Ape-Club principal tx-sender)) (ok true)))",
             "(with-nft current-contract \"Megapont-Ape-Club\" (list id))",
@@ -947,9 +947,7 @@ mod tests {
             "readonly fn f(a: { list: uint, is_ok: bool }): uint { return { get: a.list }.get; }",
         );
         assert!(
-            code.contains(
-                "(f (a (tuple (list uint) (is-ok bool)))) (get get (tuple (get (get list a))))"
-            ),
+            code.contains("(f (a { list: uint, is-ok: bool })) (get get { get: (get list a) })"),
             "{code}"
         );
     }
@@ -1661,7 +1659,7 @@ mod tests {
             "(unwrap! o E)",
             "(unwrap! o (err (var-get total)))",
             "(unwrap! o (err k))",
-            "(unwrap! o (err (get amount (match found lucid-opt-0 lucid-opt-0 (tuple (amount u1) (tags (list k u2)))))))",
+            "(unwrap! o (err (get amount (match found lucid-opt-0 lucid-opt-0 { amount: u1, tags: (list k u2) }))))",
             "(let ((lucid-x-1 o)) (asserts! (is-some lucid-x-1) (err (if c u1 u2))) (unwrap-panic lucid-x-1))",
             "(unwrap! o (and (and (> k u2) (not c)) (not (is-eq tx-sender contract-caller))))",
             "(let ((lucid-x-2 o)) (asserts! (is-some lucid-x-2) (is-eq (is-some (map-get? ledger k)) c)) (unwrap-panic lucid-x-2))",
@@ -1749,8 +1747,8 @@ mod tests {
             "(try! (stx-transfer? amount tx-sender to))",
             "(try! (stx-transfer-memo? amount current-contract to 0x01))",
             "(stx-burn? amount contract-caller)",
-            "(tuple (a (stx-get-balance who)) (b stx-liquid-supply) (c stacks-block-height) (d stacks-block-time) \
-             (e burn-block-height) (f (+ tenure-height chain-id)) (g is-in-mainnet) (h is-in-regtest) (i tx-sponsor?))",
+            "{ a: (stx-get-balance who), b: stx-liquid-supply, c: stacks-block-height, d: stacks-block-time, \
+             e: burn-block-height, f: (+ tenure-height chain-id), g: is-in-mainnet, h: is-in-regtest, i: tx-sponsor? }",
             "(+ (+ (get locked (stx-account who)) (stx-get-balance who)) burn-block-height)",
             "(ok (contract-of reader))",
             "(let ((same reader)) (ok (is-eq (contract-of same) current-contract)))",
@@ -1839,13 +1837,13 @@ mod tests {
              readonly fn earlier(n: uint): uint? { return block.info(10).time; }",
         );
         for expected in [
-            "(tuple (a (get-stacks-block-info? id-header-hash h)) (b (get-stacks-block-info? header-hash h)) \
-             (c (get-stacks-block-info? time h)))",
-            "(tuple (a (get-tenure-info? time h)) (b (get-tenure-info? vrf-seed h)) (c (get-tenure-info? \
-             burnchain-header-hash h)) (d (get-tenure-info? miner-address h)) (e (get-tenure-info? \
-             miner-spend-winner h)) (f (get-tenure-info? miner-spend-total h)) (g (get-tenure-info? block-reward h)))",
-            "(tuple (a (get-burn-block-info? header-hash bh)) (b (get-burn-block-info? pox-addrs bh)) \
-             (c (get payout (get-burn-block-info? pox-addrs bh))))",
+            "{ a: (get-stacks-block-info? id-header-hash h), b: (get-stacks-block-info? header-hash h), \
+             c: (get-stacks-block-info? time h) }",
+            "{ a: (get-tenure-info? time h), b: (get-tenure-info? vrf-seed h), c: (get-tenure-info? \
+             burnchain-header-hash h), d: (get-tenure-info? miner-address h), e: (get-tenure-info? \
+             miner-spend-winner h), f: (get-tenure-info? miner-spend-total h), g: (get-tenure-info? block-reward h) }",
+            "{ a: (get-burn-block-info? header-hash bh), b: (get-burn-block-info? pox-addrs bh), \
+             c: (get payout (get-burn-block-info? pox-addrs bh)) }",
             "(match (get-stacks-block-info? time (- stacks-block-height u1)) lucid-opt-0 lucid-opt-0 u0)",
             // A literal height is a uint.
             "(get-stacks-block-info? time u10)",
@@ -1904,11 +1902,11 @@ mod tests {
              readonly fn amount(b: Buff<100>): uint { return from_consensus_buff<Order>(b).amount ?? 0; }",
         );
         for expected in [
-            "(from-consensus-buff? (tuple (user principal) (amount uint)) b)",
+            "(from-consensus-buff? { user: principal, amount: uint } b)",
             "(from-consensus-buff? (list 3 (string-ascii 4)) b)",
             "(from-consensus-buff? (optional (response uint int)) b)",
             "(to-consensus-buff? o)",
-            "(match (get amount (from-consensus-buff? (tuple (user principal) (amount uint)) b)) lucid-opt-0 lucid-opt-0 u0)",
+            "(match (get amount (from-consensus-buff? { user: principal, amount: uint } b)) lucid-opt-0 lucid-opt-0 u0)",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
         }
@@ -1992,7 +1990,7 @@ mod tests {
         );
         assert!(code.contains("(define-data-var block uint u7)"), "{code}");
         assert!(code.contains(
-            "(let ((stx-entry (tuple (chain chain)))) (+ (+ (+ (+ (+ (+ (var-get block) (get chain stx-entry)) (get block entry)) \
+            "(let ((stx-entry { chain: chain })) (+ (+ (+ (+ (+ (+ (var-get block) (get chain stx-entry)) (get block entry)) \
              (get stx entry)) (get tx entry)) (get contract entry)) stacks-block-height))"
         ), "{code}");
         // Another case is no ordinary name: a capital is refused with a spelling.
@@ -2293,9 +2291,9 @@ mod tests {
             "(var-set total (/ (var-get total) u3))",
             "(var-set total (mod (var-get total) u4))",
             "(var-set drift (- (var-get drift) 5))",
-            "(map-set proposals id (merge proposal (tuple (executed true))))",
-            "(var-set config (merge (var-get config) (tuple (fee u2) (inner (merge (get inner (var-get config)) (tuple (high amount)))))))",
-            "(print (merge proposal (tuple (id id))))",
+            "(map-set proposals id (merge proposal { executed: true }))",
+            "(var-set config (merge (var-get config) { fee: u2, inner: (merge (get inner (var-get config)) { high: amount }) }))",
+            "(print (merge proposal { id: id }))",
             "(ok (map-set balances who u0))",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
@@ -2406,7 +2404,7 @@ mod tests {
              }",
         );
         for expected in [
-            "(define-public (pay (recipients (list 200 (tuple (to principal) (ustx uint))))) (fold check-err (map send-stx recipients) (ok true)))",
+            "(define-public (pay (recipients (list 200 { to: principal, ustx: uint }))) (fold check-err (map send-stx recipients) (ok true)))",
             "(begin (map record xs) (let ((pairs (map pair xs bytes flags)))",
             "(let ((big (len (filter is-big (map double xs)))))",
             "(let ((native (+ (fold + xs u0) (fold sum (map double (list u1 u2)) u0))))",
@@ -2873,6 +2871,91 @@ mod tests {
         );
     }
     #[test]
+    fn tuples_are_written_with_braces_as_clarinet_format_spaces_them() {
+        // Values and types, one field or several, nested, in a list, a spread, a map key; a
+        // `clarity` block keeps what it writes.
+        let code = compact(
+            "struct Pair { a: uint, b: { c: bool } }
+             map pairs: Map<{ owner: principal }, Pair>;
+             public fn put(x: Pair): Result<bool, uint> {
+                 pairs.set({ owner: tx.sender }, { ...x, a: 1u });
+                 return ok(true);
+             }
+             readonly fn make(): List<Pair, 2> { return [{ a: 1u, b: { c: true } }]; }
+             readonly fn raw(): uint { return clarity<uint> { (get a (tuple (a u1))) }; }",
+        );
+        for expected in [
+            "(define-map pairs { owner: principal } { a: uint, b: { c: bool } })",
+            "(define-public (put (x { a: uint, b: { c: bool } }))",
+            "(map-set pairs { owner: tx-sender } (merge x { a: u1 }))",
+            "(define-read-only (make) (list { a: u1, b: { c: true } }))",
+            "(get a (tuple (a u1)))",
+        ] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+        // Only `tuple` followed by pairs keyed by a name is a tuple.
+        use clarity::{app, atom, list, Document, Form};
+        let pair = |k: &str, v: &str| list(0, vec![atom(0, k), atom(0, v)]);
+        let shown = |f: Form| Document::render(&[f]).text;
+        assert_eq!(
+            shown(app(0, "tuple", vec![pair("a", "u1")])),
+            "{ a: u1 }\n\n"
+        );
+        let two = app(0, "tuple", vec![pair("a", "u1"), pair("b", "u2")]);
+        assert_eq!(shown(two), "{ a: u1, b: u2 }\n\n");
+        assert_eq!(shown(app(0, "tuple", vec![])), "(tuple)\n\n");
+        assert_eq!(shown(app(0, "tuple", vec![atom(0, "x")])), "(tuple x)\n\n");
+        let keyed = app(
+            0,
+            "tuple",
+            vec![list(0, vec![pair("a", "u1"), atom(0, "u2")])],
+        );
+        assert_eq!(shown(keyed), "(tuple ((a u1) u2))\n\n");
+        // The braces and each field map back to the source.
+        let src = crate::ast::example("readonly fn f(n: uint): uint { return { a: 1u, b: n }.b; }");
+        let program = lower::compile(&src, 7).unwrap().program;
+        let at = |needle: &str| program.source_at(program.text.find(needle).unwrap());
+        assert!(src[at("{ a:")..].starts_with("{ a: 1u"));
+        assert!(src[at("u1")..].starts_with("1u"));
+        assert!(src[at("n }")..].starts_with("n }"));
+        // Depth: a tuple at the deepest point is one level for the checker of publication, so
+        // 64 nested statement ifs around `pairs.set(n, { a: n, b: n })` are published (the
+        // `map-set` at 131 lists, the braces at 132 for the checker and 133 for the parser),
+        // where `(tuple (a n) (b n))` nested 133 lists; at 65, the `map-set` is refused. For
+        // the simnet, a tuple is two lists and its word `tuple` stands one level above the
+        // fields, as in the list form: the warning counts the same depth.
+        let nested = |count: usize| {
+            let mut body = String::from(
+                "map pairs: Map<uint, { a: uint, b: uint }>;\npublic fn f(n: uint): Result<uint, uint> {\n",
+            );
+            for i in 1..=count {
+                body += &format!("if n > {i} {{\n");
+            }
+            body += "pairs.set(n, { a: n, b: n });\n";
+            body += &"}\n".repeat(count);
+            format!("contract Example {{\n{body}return ok(n);\n}}\n}}")
+        };
+        let output = lower::compile(&nested(64), 7).unwrap();
+        assert!(output
+            .program
+            .text
+            .contains("(map-set pairs n { a: n, b: n })"));
+        let text = nested(65);
+        let error = lower::compile(&text, 7).err().unwrap();
+        assert!(text[error.at..].starts_with("pairs.set("));
+        assert!(error
+            .message
+            .starts_with("the Clarity produced nests 133 lists deep here"));
+        let [deep] = lower::compile(&nested(19), 7)
+            .unwrap()
+            .deep
+            .try_into()
+            .ok()
+            .unwrap();
+        assert_eq!((deep.depth, deep.weight), (42, 0));
+        assert!(nested(19)[deep.at..].starts_with("{ a: n"));
+    }
+    #[test]
     fn postfix_precedes_lazy_right_associative_default() {
         let code=compile("private fn f(x: Result<uint?, uint>, y: uint?): Result<uint,uint> { return ok(x? ?? y ?? 4u); }").unwrap();
         assert!(code.contains(
@@ -2952,7 +3035,7 @@ mod tests {
     #[test]
     fn aliases_expand_to_structural_tuple_types() {
         let code=compile("struct Entry { amount: uint, owner: principal } readonly fn amount_of(e: Entry): uint { return e.amount; }").unwrap();
-        assert!(code.contains("(tuple (amount uint) (owner principal))"));
+        assert!(code.contains("{ amount: uint, owner: principal }"));
         assert!(code.contains("(get amount e)"));
     }
     #[test]
@@ -3660,7 +3743,7 @@ contract Sample {
         // `BASE`, which the imported constants use, is copied first; `ERR_RANGE` under its
         // local name.
         assert!(
-            code.starts_with("(define-constant BASE u10) (define-constant RANGE (tuple (low BASE) (high (* BASE u10)))) (define-constant ERR_OUT (err (+ BASE u1))) (define-constant STEP 2) (define-public (check (n uint) (r (tuple (low uint) (high uint))))"),
+            code.starts_with("(define-constant BASE u10) (define-constant RANGE { low: BASE, high: (* BASE u10) }) (define-constant ERR_OUT (err (+ BASE u1))) (define-constant STEP 2) (define-public (check (n uint) (r { low: uint, high: uint }))"),
             "{code}"
         );
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -3674,7 +3757,7 @@ contract Sample {
         .unwrap();
         let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            code.starts_with("(define-constant LIMIT_BASE u10) (define-constant RANGE (tuple (low LIMIT_BASE) (high (* LIMIT_BASE u10)))) (define-constant BASE u1)"),
+            code.starts_with("(define-constant LIMIT_BASE u10) (define-constant RANGE { low: LIMIT_BASE, high: (* LIMIT_BASE u10) }) (define-constant BASE u1)"),
             "{code}"
         );
         for (main, message) in [

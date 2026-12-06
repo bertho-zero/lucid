@@ -31,7 +31,7 @@ contract Payouts {
 ```
 
 ```clarity
-(define-public (pay-all (payments (list 20 (tuple (to principal) (ustx uint)))))
+(define-public (pay-all (payments (list 20 { to: principal, ustx: uint })))
   (begin
     (try! (fold first-error (map send payments) (ok true)))
     (let ((total (fold + (map amount-of payments) u0)))
