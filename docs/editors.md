@@ -26,6 +26,18 @@ The words that Lucid reads by their position are coloured by it: `type` and `sta
 
 A compiler that cannot be started is reported once, with a button to `lucid.path`. Formatting is *Format Document*; to format on save, `"[lucid]": { "editor.formatOnSave": true }` in the settings. In an untrusted folder, the extension highlights and runs nothing, and `lucid.path` of the workspace is read only once the folder is trusted.
 
+## The language server: `lucidc lsp`
+
+`lucidc lsp` (v0.14) is the language server of Lucid: an editor starts it as a program, `lucidc lsp`, and speaks the Language Server Protocol with it on its standard input and output. It is the compiler itself, of the version that `lucid.path` or the `PATH` gives. It
+
+- checks each `.luc` document while it is typed: every stage of Lucid (the syntax, the imports, the names, the lowering, the types, the warnings) on the text of the editor, saved or not, the other open documents included, Clarinet apart; on the six contracts of the Esbee project, about 25 ms per change;
+- runs Clarinet when a document is saved, in the background, as `lucidc check` does (about 0.3 s): its errors and its lints stay until the next save, but those whose text is gone; a save that Lucid refuses runs no Clarinet;
+- formats a document, as `lucidc fmt -`.
+
+A document belongs to the project of the nearest `lucid.json`, from its folder up to the folder of the workspace, when that manifest lists it or when it is a module, a file without `contract`; the whole project is checked, its pin applied as `lucidc build` applies it (another version of `lucidc` refuses the project, its error on `lucid.json`), and a module that no contract imports yet for its syntax. A contract that no manifest lists is checked alone, as `lucidc check FILE.luc`; a module alone, for its syntax only. A file with a syntax error shows its syntax errors only, and the other contracts of its project are checked without it. Clarinet is the program of the `CLARINET` variable, or `clarinet` in the `PATH`. Positions are counted in UTF-16, and the text of a document is sent whole on each change.
+
+The VS Code extension becomes its client, and this page gives the configuration of Neovim and Helix, in step 14b-6; until then, the extension runs `lucidc check` on save, as below.
+
 ## Diagnostics and formatting in any editor
 
 Two commands of the compiler serve an editor, without writing anything next to the sources:

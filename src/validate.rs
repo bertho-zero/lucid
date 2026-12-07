@@ -2,7 +2,7 @@ use crate::{
     clarity::Document,
     diagnostics::{Location, Stage},
     lint::Relayed,
-    Contract, Diagnostic, Failure, Severity,
+    lower, Contract, Diagnostic, Failure, Severity,
 };
 use serde_json::Value;
 use std::{
@@ -96,18 +96,40 @@ fn dependency(dir: &Path, manifest: &mut String, id: &str, path: &Path, epoch: &
     }
     Ok(())
 }
-fn document(contract: &Contract, annotations: bool) -> &Document {
-    if annotations {
-        &contract.built.probe
-    } else {
-        &contract.built.program
+// What Clarinet validates of a contract written in Lucid: a contract of a build, or the copy of
+// it that the language server hands to the thread that runs Clarinet (v0.14).
+pub trait Validated {
+    fn name(&self) -> &str;
+    fn path(&self) -> &Path;
+    fn source(&self) -> &str;
+    fn built(&self) -> &lower::Output;
+}
+impl Validated for Contract {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn path(&self) -> &Path {
+        &self.path
+    }
+    fn source(&self) -> &str {
+        &self.source
+    }
+    fn built(&self) -> &lower::Output {
+        &self.built
     }
 }
-fn write_contracts(dir: &Path, contracts: &[Contract], annotations: bool) -> Result<()> {
+fn document(contract: &impl Validated, annotations: bool) -> &Document {
+    if annotations {
+        &contract.built().probe
+    } else {
+        &contract.built().program
+    }
+}
+fn write_contracts(dir: &Path, contracts: &[impl Validated], annotations: bool) -> Result<()> {
     for contract in contracts {
         let path = dir
             .join("contracts")
-            .join(format!("{}.clar", contract.name));
+            .join(format!("{}.clar", contract.name()));
         fs::write(&path, &document(contract, annotations).text)
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
@@ -119,7 +141,7 @@ type Lints = BTreeMap<String, Vec<Relayed>>;
 fn check(
     dir: &Path,
     tool: &Path,
-    contracts: &[Contract],
+    contracts: &[impl Validated],
     deps: &[(String, PathBuf)],
     annotations: bool,
 ) -> std::result::Result<Lints, Failure> {
@@ -148,7 +170,7 @@ fn check(
                 .file_stem()
                 .and_then(|v| v.to_str())
                 .unwrap_or(file);
-            if !contracts.iter().any(|c| c.name == name) {
+            if !contracts.iter().any(|c| c.name() == name) {
                 continue;
             }
             for d in group.as_array().into_iter().flatten() {
@@ -181,7 +203,7 @@ fn check(
                 .file_stem()
                 .and_then(|v| v.to_str())
                 .unwrap_or(file);
-            let source = contracts.iter().find(|c| c.name == name);
+            let source = contracts.iter().find(|c| c.name() == name);
             let dependency = deps
                 .iter()
                 .find(|(id, _)| id == name)
@@ -200,13 +222,13 @@ fn check(
                     let to = document.offset(number("end_line"), number("end_column") + 1);
                     let end = match document.lucid_range(from, to.max(from)) {
                         Some((start, end)) if start == at && end > at => end,
-                        _ => crate::lexer::Lexer::token_end(&c.source, at),
+                        _ => crate::lexer::Lexer::token_end(c.source(), at),
                     };
                     let message = format!("{kind}: {message}");
                     let range = (at, end);
                     Diagnostic::at(
-                        &c.path,
-                        &c.source,
+                        c.path(),
+                        c.source(),
                         range,
                         Severity::Error,
                         Stage::Clarinet,
@@ -239,10 +261,10 @@ fn check(
 
 // The `[linter]` section of the Clarinet.toml of a build: the lints of the contracts written in
 // Lucid only, without those that Lucid does not relay (lint.rs, `NOT_RELAYED`).
-fn linter(contracts: &[Contract]) -> String {
+fn linter(contracts: &[impl Validated]) -> String {
     let files: Vec<String> = contracts
         .iter()
-        .map(|c| format!("\"contracts/{}.clar\"", c.name))
+        .map(|c| format!("\"contracts/{}.clar\"", c.name()))
         .collect();
     let mut out = format!(
         "\n[linter]\ninclude = [{}]\n\n[linter.lints]\n",
@@ -260,7 +282,7 @@ fn linter(contracts: &[Contract]) -> String {
 pub fn validate(
     tool: &Path,
     epoch: &str,
-    contracts: &[Contract],
+    contracts: &[impl Validated],
     deps: &[(String, PathBuf)],
     work: &Path,
     setup: Stage,
@@ -297,13 +319,13 @@ pub fn validate(
     let mut manifest =
         String::from("[project]\nname = \"lucid-project\"\ncache_dir = \"./.cache\"\n");
     for c in contracts {
-        if !valid_name(&c.name) {
-            return Err(setup.fail(format!("invalid deployment name `{}`", c.name)));
+        if !valid_name(c.name()) {
+            return Err(setup.fail(format!("invalid deployment name `{}`", c.name())));
         }
-        if !names.insert(&c.name) {
-            return Err(setup.fail(format!("duplicate contract `{}`", c.name)));
+        if !names.insert(c.name()) {
+            return Err(setup.fail(format!("duplicate contract `{}`", c.name())));
         }
-        local_contract(&mut manifest, &c.name, epoch, None);
+        local_contract(&mut manifest, c.name(), epoch, None);
     }
     for (id, path) in deps {
         if !names.insert(id) {
@@ -317,7 +339,7 @@ pub fn validate(
     let lints = check(&dir, &tool, contracts, deps, false)?;
     if contracts
         .iter()
-        .any(|c| c.built.program.text != c.built.probe.text)
+        .any(|c| c.built().program.text != c.built().probe.text)
     {
         write_contracts(&dir, contracts, true).map_err(clarinet)?;
         check(&dir, &tool, contracts, deps, true)?;

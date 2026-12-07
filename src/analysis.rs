@@ -12,16 +12,12 @@ use std::path::{Path, PathBuf};
 // The sources of a build: the text given for a file, which an editor holds and has perhaps not
 // saved, or else the file on disk. A file is known by its canonical path, or by its absolute
 // path when it is not on disk.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Sources {
     open: BTreeMap<PathBuf, String>,
 }
 impl Sources {
     // The text of a file, read in place of the disk.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the language server, step 14b-5")
-    )]
     pub fn open(&mut self, path: &Path, text: impl Into<String>) {
         self.open.insert(Self::key(path), text.into());
     }

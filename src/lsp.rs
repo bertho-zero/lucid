@@ -1,0 +1,1223 @@
+// The language server (v0.14, step 14b-5): `lucidc lsp`, the Language Server Protocol on the
+// standard input and output, on `lsp-server` and `lsp-types`.
+//
+// One thread analyses: it reads the messages, and after each batch of them (the changes that
+// arrived meanwhile coalesced) runs every stage of Lucid (analysis.rs) on the scopes that changed,
+// the texts of the editor read in place of the disk (`Sources`), and publishes their
+// diagnostics. On save, a second thread runs Clarinet on the contracts of the scope; its
+// diagnostics stay until the next save of the scope, but those whose range is gone. A scope is the
+// project of the nearest `lucid.json` that lists the file, or that the file, a module, may serve;
+// otherwise the file alone. Positions are in UTF-16, the text is sent whole.
+use crate::analysis::{self, Sources};
+use crate::diagnostics::{Diagnostic as Found, Severity, Stage};
+use crate::{lint, lower, modules::Modules, parser::Parser, project, validate, Contract, Parsed};
+use crossbeam_channel::{select, unbounded, Receiver, Sender};
+use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
+use lsp_types as lsp;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+pub const HELP: &str = "Usage: lucidc lsp
+
+Runs the language server of Lucid on the standard input and output (the Language Server
+Protocol): the errors and warnings of every stage of Lucid on each change, the texts of the
+editor read in place of the disk; those of Clarinet on each save; formatting. An editor
+starts it; see docs/editors.md.";
+
+// What a document belongs to: the project of a manifest, a contract alone, or a module alone,
+// whose syntax only is checked.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Scope {
+    Project(PathBuf),
+    File(PathBuf),
+    Module(PathBuf),
+}
+impl Scope {
+    // The file where a diagnostic without a position stands, at its start.
+    fn anchor(&self) -> &Path {
+        match self {
+            Scope::Project(path) | Scope::File(path) | Scope::Module(path) => path,
+        }
+    }
+}
+
+// A contract handed to the thread that runs Clarinet: what Clarinet validates of it.
+struct Copied {
+    name: String,
+    path: PathBuf,
+    source: String,
+    built: lower::Output,
+}
+impl validate::Validated for Copied {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn path(&self) -> &Path {
+        &self.path
+    }
+    fn source(&self) -> &str {
+        &self.source
+    }
+    fn built(&self) -> &lower::Output {
+        &self.built
+    }
+}
+struct Job {
+    scope: Scope,
+    generation: u64,
+    setup: Stage,
+    epoch: String,
+    deps: Vec<(String, PathBuf)>,
+    contracts: Vec<Copied>,
+}
+struct Done {
+    scope: Scope,
+    generation: u64,
+    result: Result<BTreeMap<String, Vec<lint::Relayed>>, Vec<Found>>,
+}
+
+// `lucidc lsp`: the server on the standard input and output.
+pub fn serve(mut args: impl Iterator<Item = String>) -> Result<(), crate::Failure> {
+    if let Some(arg) = args.next() {
+        if arg == "-h" || arg == "--help" {
+            println!("{HELP}");
+            return Ok(());
+        }
+        return Err(Stage::Cli.fail(format!("`lucidc lsp` takes no argument: `{arg}`")));
+    }
+    let (connection, io) = Connection::stdio();
+    let served = run(&connection, crate::clarinet_tool());
+    drop(connection);
+    io.join().map_err(|e| Stage::Cli.fail(e.to_string()))?;
+    served.map_err(|e| Stage::Cli.fail(e))
+}
+
+// The server on `connection`, Clarinet being `tool`, until the client asks it to exit.
+pub fn run(connection: &Connection, tool: PathBuf) -> Result<(), String> {
+    let (id, params) = connection.initialize_start().map_err(|e| e.to_string())?;
+    let params: lsp::InitializeParams =
+        serde_json::from_value(params).map_err(|e| e.to_string())?;
+    let capabilities = lsp::ServerCapabilities {
+        position_encoding: Some(lsp::PositionEncodingKind::UTF16),
+        text_document_sync: Some(lsp::TextDocumentSyncCapability::Options(
+            lsp::TextDocumentSyncOptions {
+                open_close: Some(true),
+                change: Some(lsp::TextDocumentSyncKind::FULL),
+                save: Some(lsp::TextDocumentSyncSaveOptions::Supported(true)),
+                ..Default::default()
+            },
+        )),
+        document_formatting_provider: Some(lsp::OneOf::Left(true)),
+        ..Default::default()
+    };
+    let result = serde_json::json!({
+        "capabilities": capabilities,
+        "serverInfo": {"name": "lucidc", "version": env!("CARGO_PKG_VERSION")},
+    });
+    connection
+        .initialize_finish(id, result)
+        .map_err(|e| e.to_string())?;
+    let mut roots: Vec<PathBuf> = params
+        .workspace_folders
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|f| path_of(&f.uri))
+        .collect();
+    #[allow(deprecated)]
+    if let Some(root) = params.root_uri.as_ref().and_then(path_of) {
+        roots.push(root);
+    }
+    let (jobs, queue) = unbounded::<Job>();
+    let (finished, results) = unbounded::<Done>();
+    let worker = std::thread::spawn(move || clarinet(&tool, queue, finished));
+    let mut server = Server {
+        sender: connection.sender.clone(),
+        roots,
+        open: BTreeMap::new(),
+        scopes: BTreeMap::new(),
+        dirty: BTreeSet::new(),
+        saved: BTreeSet::new(),
+        lucid: BTreeMap::new(),
+        clarinet: BTreeMap::new(),
+        pending: BTreeMap::new(),
+        generation: 0,
+        jobs: Some(jobs),
+        shutdown: false,
+    };
+    let served = server.serve(connection, &results);
+    // The thread of Clarinet ends with its queue, after the run it may be doing.
+    server.jobs = None;
+    let _ = worker.join();
+    served
+}
+
+struct Server {
+    sender: Sender<Message>,
+    // The folders of the workspace: the search of a manifest stops at the one of a file.
+    roots: Vec<PathBuf>,
+    // The documents open in the editor, and the scope of each.
+    open: BTreeMap<PathBuf, String>,
+    scopes: BTreeMap<PathBuf, Scope>,
+    // The scopes to analyse, and those saved, to validate, after the batch of messages.
+    dirty: BTreeSet<Scope>,
+    saved: BTreeSet<Scope>,
+    // The diagnostics of each scope, by file: those of Lucid, from its last analysis, and those
+    // of Clarinet, from its last save.
+    lucid: BTreeMap<Scope, BTreeMap<PathBuf, Vec<lsp::Diagnostic>>>,
+    clarinet: BTreeMap<Scope, BTreeMap<PathBuf, Vec<lsp::Diagnostic>>>,
+    // The contracts of the last save of each scope that Clarinet validates, for its lints.
+    pending: BTreeMap<Scope, (u64, Vec<Contract>)>,
+    generation: u64,
+    jobs: Option<Sender<Job>>,
+    shutdown: bool,
+}
+
+impl Server {
+    fn serve(&mut self, connection: &Connection, results: &Receiver<Done>) -> Result<(), String> {
+        loop {
+            select! {
+                recv(connection.receiver) -> message => {
+                    let Ok(first) = message else { return Ok(()) };
+                    // The messages that arrived meanwhile: their changes, analysed once.
+                    let batch: Vec<Message> =
+                        std::iter::once(first).chain(connection.receiver.try_iter()).collect();
+                    for message in batch {
+                        if !self.handle(message)? {
+                            return Ok(());
+                        }
+                    }
+                    self.flush()?;
+                }
+                recv(results) -> done => {
+                    if let Ok(done) = done {
+                        self.validated(done)?;
+                    }
+                }
+            }
+        }
+    }
+
+    // One message; `false` on `exit`.
+    fn handle(&mut self, message: Message) -> Result<bool, String> {
+        match message {
+            // A request is answered after the changes before it are analysed and published.
+            Message::Request(request) => {
+                self.flush()?;
+                self.request(request)?
+            }
+            Message::Notification(n) if n.method == "exit" => return Ok(false),
+            // A notification whose parameters do not read is left aside.
+            Message::Notification(n) => match n.method.as_str() {
+                "textDocument/didOpen" => {
+                    if let Ok(p) = params::<lsp::DidOpenTextDocumentParams>(n.params) {
+                        if let Some(path) = path_of(&p.text_document.uri) {
+                            self.changed(path, Some(p.text_document.text));
+                        }
+                    }
+                }
+                "textDocument/didChange" => {
+                    // The whole text: the last change holds it.
+                    if let Ok(p) = params::<lsp::DidChangeTextDocumentParams>(n.params) {
+                        if let (Some(path), Some(change)) = (
+                            path_of(&p.text_document.uri),
+                            p.content_changes.into_iter().last(),
+                        ) {
+                            self.changed(path, Some(change.text));
+                        }
+                    }
+                }
+                "textDocument/didClose" => {
+                    if let Ok(p) = params::<lsp::DidCloseTextDocumentParams>(n.params) {
+                        if let Some(path) = path_of(&p.text_document.uri) {
+                            self.changed(path, None);
+                        }
+                    }
+                }
+                "textDocument/didSave" => {
+                    if let Ok(p) = params::<lsp::DidSaveTextDocumentParams>(n.params) {
+                        if let Some(scope) = path_of(&p.text_document.uri)
+                            .and_then(|path| self.scopes.get(&path).cloned())
+                        {
+                            self.dirty.insert(scope.clone());
+                            self.saved.insert(scope);
+                        }
+                    }
+                }
+                _ => {}
+            },
+            Message::Response(_) => {}
+        }
+        Ok(true)
+    }
+
+    fn request(&mut self, request: Request) -> Result<(), String> {
+        let response = if self.shutdown {
+            Response::new_err(
+                request.id,
+                ErrorCode::InvalidRequest as i32,
+                "the server is shutting down".into(),
+            )
+        } else {
+            match request.method.as_str() {
+                "shutdown" => {
+                    self.shutdown = true;
+                    Response::new_ok(request.id, ())
+                }
+                "textDocument/formatting" => {
+                    match params::<lsp::DocumentFormattingParams>(request.params) {
+                        Ok(p) => {
+                            let edits = path_of(&p.text_document.uri)
+                                .map_or(vec![], |path| self.format(&path));
+                            Response::new_ok(request.id, edits)
+                        }
+                        Err(e) => Response::new_err(request.id, ErrorCode::InvalidParams as i32, e),
+                    }
+                }
+                method => Response::new_err(
+                    request.id,
+                    ErrorCode::MethodNotFound as i32,
+                    format!("unknown method {method}"),
+                ),
+            }
+        };
+        self.send(response.into())
+    }
+
+    // A document opened or changed (`Some` text), or closed: its scope, and the one it had, to
+    // analyse again.
+    fn changed(&mut self, path: PathBuf, text: Option<String>) {
+        let before = self.scopes.remove(&path);
+        match text {
+            Some(text) => {
+                let scope = self.scope(&path, &text);
+                self.open.insert(path.clone(), text);
+                self.scopes.insert(path, scope.clone());
+                self.dirty.insert(scope);
+            }
+            None => {
+                self.open.remove(&path);
+            }
+        }
+        if let Some(scope) = before {
+            self.dirty.insert(scope);
+        }
+    }
+
+    // The scope of a document: the project of the nearest manifest, from its folder up to the
+    // folder of the workspace that holds it, when the manifest lists it or when it is a module;
+    // a module alone; or the file alone.
+    fn scope(&self, path: &Path, text: &str) -> Scope {
+        let module = match Parser::parse_all(text) {
+            Ok(m) => m.library,
+            Err(_) => !text
+                .lines()
+                .any(|line| line.trim_start().starts_with("contract ")),
+        };
+        let root = self
+            .roots
+            .iter()
+            .filter(|r| path.starts_with(r))
+            .max_by_key(|r| r.components().count());
+        let mut folder = path.parent();
+        while let Some(dir) = folder {
+            let manifest = dir.join("lucid.json");
+            if manifest.is_file() {
+                if module || lists(&manifest, path) {
+                    return Scope::Project(manifest);
+                }
+                break;
+            }
+            if root.is_some_and(|r| r == dir) {
+                break;
+            }
+            folder = dir.parent();
+        }
+        if module {
+            Scope::Module(path.to_owned())
+        } else {
+            Scope::File(path.to_owned())
+        }
+    }
+
+    // The texts of the open documents, read in place of the disk.
+    fn sources(&self) -> Sources {
+        let mut sources = Sources::default();
+        for (path, text) in &self.open {
+            sources.open(path, text.clone());
+        }
+        sources
+    }
+
+    // After a batch of messages: each scope that changed analysed, its diagnostics published;
+    // each scope saved validated by Clarinet when Lucid accepts it.
+    fn flush(&mut self) -> Result<(), String> {
+        for scope in std::mem::take(&mut self.dirty) {
+            let still = self.scopes.values().any(|s| *s == scope);
+            let saved = self.saved.remove(&scope);
+            if !still && !matches!(scope, Scope::Project(_)) {
+                // A file alone that is closed: its diagnostics go with it.
+                let old = self.lucid.remove(&scope).unwrap_or_default();
+                let clarinet = self.clarinet.remove(&scope).unwrap_or_default();
+                self.pending.remove(&scope);
+                for file in old.keys().chain(clarinet.keys()) {
+                    self.publish(file)?;
+                }
+                continue;
+            }
+            let sources = self.sources();
+            let documents: Vec<PathBuf> = self
+                .scopes
+                .iter()
+                .filter(|(_, s)| **s == scope)
+                .map(|(path, _)| path.clone())
+                .collect();
+            let (found, accepted) = analyse(&scope, &sources, &documents);
+            let fresh = self.convert(&scope, found, &sources, &BTreeMap::new());
+            let old = self.lucid.insert(scope.clone(), fresh).unwrap_or_default();
+            let mut files: BTreeSet<PathBuf> = old.into_keys().collect();
+            files.extend(self.lucid[&scope].keys().cloned());
+            // Its open documents, those without a diagnostic included.
+            files.extend(
+                self.scopes
+                    .iter()
+                    .filter(|(_, s)| **s == scope)
+                    .map(|(path, _)| path.clone()),
+            );
+            if saved {
+                // The diagnostics of the previous save go; Clarinet runs on what Lucid accepts.
+                if let Some(old) = self.clarinet.remove(&scope) {
+                    files.extend(old.into_keys());
+                }
+                self.pending.remove(&scope);
+                if let Some((contracts, deps, epoch)) = accepted {
+                    self.generation += 1;
+                    let copied = contracts
+                        .iter()
+                        .map(|c| Copied {
+                            name: c.name.clone(),
+                            path: c.path.clone(),
+                            source: c.source.clone(),
+                            built: c.built.clone(),
+                        })
+                        .collect();
+                    let setup = match scope {
+                        Scope::Project(_) => Stage::Project,
+                        _ => Stage::Cli,
+                    };
+                    let job = Job {
+                        scope: scope.clone(),
+                        generation: self.generation,
+                        setup,
+                        epoch,
+                        deps,
+                        contracts: copied,
+                    };
+                    if let Some(jobs) = &self.jobs {
+                        let _ = jobs.send(job);
+                    }
+                    self.pending
+                        .insert(scope.clone(), (self.generation, contracts));
+                }
+            }
+            for file in files {
+                self.publish(&file)?;
+            }
+        }
+        Ok(())
+    }
+
+    // What Clarinet says of a save: its errors and its lints, kept until the next save.
+    fn validated(&mut self, done: Done) -> Result<(), String> {
+        let Some((generation, contracts)) = self.pending.get(&done.scope) else {
+            return Ok(());
+        };
+        if *generation != done.generation {
+            return Ok(());
+        }
+        let mut texts: BTreeMap<PathBuf, String> = BTreeMap::new();
+        for c in contracts {
+            texts.insert(key(&c.path), c.source.clone());
+        }
+        let found: Vec<Found> = match done.result {
+            Err(errors) => errors,
+            Ok(lints) => contracts
+                .iter()
+                .flat_map(|c| {
+                    let lints = lints.get(&c.name).map_or(&[][..], Vec::as_slice);
+                    lint::relay(&c.module, &c.built.program, &c.name, lints)
+                        .into_iter()
+                        .map(|d| crate::located(&c.path, &c.source, &d))
+                })
+                .collect(),
+        };
+        self.pending.remove(&done.scope);
+        let sources = self.sources();
+        let converted = self.convert(&done.scope, found, &sources, &texts);
+        // The files it speaks of, and the open documents of the scope, which it validated.
+        let mut files: BTreeSet<PathBuf> = converted.keys().cloned().collect();
+        files.extend(
+            self.scopes
+                .iter()
+                .filter(|(_, s)| **s == done.scope)
+                .map(|(path, _)| path.clone()),
+        );
+        self.clarinet.insert(done.scope, converted);
+        for file in files {
+            self.publish(&file)?;
+        }
+        Ok(())
+    }
+
+    // The diagnostics of a scope, by file, in the positions of LSP: UTF-16 code units on the text
+    // that the stage read (`texts` first, then `sources`); one without a position at the start of
+    // the anchor of the scope.
+    fn convert(
+        &self,
+        scope: &Scope,
+        found: Vec<Found>,
+        sources: &Sources,
+        texts: &BTreeMap<PathBuf, String>,
+    ) -> BTreeMap<PathBuf, Vec<lsp::Diagnostic>> {
+        let text_of = |path: &Path| -> String {
+            texts
+                .get(&key(path))
+                .cloned()
+                .unwrap_or_else(|| sources.read(path).unwrap_or_default())
+        };
+        let mut out: BTreeMap<PathBuf, Vec<lsp::Diagnostic>> = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        for d in found {
+            let (file, range) = match &d.location {
+                Some(l) => {
+                    let text = text_of(&l.file);
+                    let range = lsp::Range::new(
+                        position(&text, l.start.offset),
+                        position(&text, l.end.offset),
+                    );
+                    (key(&l.file), range)
+                }
+                None => (key(scope.anchor()), lsp::Range::default()),
+            };
+            if !seen.insert((file.clone(), d.message.clone(), range_key(&range))) {
+                continue;
+            }
+            let (severity, code) = match d.severity {
+                Severity::Error => (lsp::DiagnosticSeverity::ERROR, d.origin.name().to_owned()),
+                Severity::Warning(name) => (lsp::DiagnosticSeverity::WARNING, name.to_owned()),
+            };
+            let unnecessary = code.starts_with("unused-");
+            let related: Vec<lsp::DiagnosticRelatedInformation> = d
+                .related
+                .iter()
+                .filter_map(|(l, message)| {
+                    let text = text_of(&l.file);
+                    Some(lsp::DiagnosticRelatedInformation {
+                        location: lsp::Location::new(
+                            uri_of(&key(&l.file))?,
+                            lsp::Range::new(
+                                position(&text, l.start.offset),
+                                position(&text, l.end.offset),
+                            ),
+                        ),
+                        message: message.clone(),
+                    })
+                })
+                .collect();
+            out.entry(file).or_default().push(lsp::Diagnostic {
+                range,
+                severity: Some(severity),
+                code: Some(lsp::NumberOrString::String(code)),
+                source: Some("lucidc".into()),
+                message: d.message,
+                related_information: (!related.is_empty()).then_some(related),
+                tags: unnecessary.then(|| vec![lsp::DiagnosticTag::UNNECESSARY]),
+                ..Default::default()
+            });
+        }
+        out
+    }
+
+    // The diagnostics of a file: those of Lucid, and those of Clarinet whose range is still in its
+    // text, of every scope.
+    fn publish(&self, file: &Path) -> Result<(), String> {
+        let Some(uri) = uri_of(file) else {
+            return Ok(());
+        };
+        let text = self
+            .open
+            .get(file)
+            .cloned()
+            .or_else(|| std::fs::read_to_string(file).ok())
+            .unwrap_or_default();
+        let mut diagnostics: Vec<lsp::Diagnostic> = self
+            .lucid
+            .values()
+            .filter_map(|by| by.get(file))
+            .flatten()
+            .cloned()
+            .collect();
+        diagnostics.extend(
+            self.clarinet
+                .values()
+                .filter_map(|by| by.get(file))
+                .flatten()
+                .filter(|d| within(&text, &d.range))
+                .cloned(),
+        );
+        let params = lsp::PublishDiagnosticsParams::new(uri, diagnostics, None);
+        self.send(Message::Notification(Notification::new(
+            "textDocument/publishDiagnostics".into(),
+            params,
+        )))
+    }
+
+    // The formatting of a document, in process: the whole text replaced, or nothing when it is
+    // formatted already or does not parse.
+    fn format(&self, path: &Path) -> Vec<lsp::TextEdit> {
+        let Some(text) = self.open.get(path) else {
+            return vec![];
+        };
+        match crate::fmt::format(text) {
+            Ok(formatted) if formatted != *text => vec![lsp::TextEdit::new(
+                lsp::Range::new(lsp::Position::new(0, 0), position(text, text.len())),
+                formatted,
+            )],
+            _ => vec![],
+        }
+    }
+
+    fn send(&self, message: Message) -> Result<(), String> {
+        self.sender.send(message).map_err(|e| e.to_string())
+    }
+}
+
+// Every stage of Lucid on a scope: its diagnostics, and when it has no error, the contracts that
+// Clarinet validates, with its dependencies and its target. A file with a syntax error gives its
+// syntax errors only, the other contracts of its project knowing it by its name; a module of a
+// project open in the editor (`documents`) that no contract imports yet, its syntax errors.
+type Accepted = (Vec<Contract>, Vec<(String, PathBuf)>, String);
+fn analyse(
+    scope: &Scope,
+    sources: &Sources,
+    documents: &[PathBuf],
+) -> (Vec<Found>, Option<Accepted>) {
+    let mut modules = Modules::default();
+    modules.sources = sources.clone();
+    let mut found = vec![];
+    let (parsed, unread, deps, version, epoch, setup) = match scope {
+        Scope::Module(path) => {
+            let text = sources.read(path).unwrap_or_default();
+            if let Err(errors) = Parser::parse_all(&text) {
+                found.extend(crate::syntax(path, &text, &errors).0);
+            }
+            return (found, None);
+        }
+        Scope::File(path) => {
+            let version = crate::clarity_version(crate::EPOCH).expect("the target");
+            match Parsed::load(path.clone(), None, &mut modules, Stage::Cli) {
+                Ok(p) => (
+                    vec![p],
+                    vec![],
+                    vec![],
+                    version,
+                    crate::EPOCH.to_owned(),
+                    Stage::Cli,
+                ),
+                Err(failure) => return (failure.0, None),
+            }
+        }
+        Scope::Project(manifest) => {
+            let text = match sources.read(manifest) {
+                Ok(text) => text,
+                Err(e) => {
+                    let message = format!("{}: {e}", manifest.display());
+                    return (vec![Found::error(Stage::Project, message)], None);
+                }
+            };
+            let setup = match project::setup(manifest, &text, None, false) {
+                Ok(setup) => setup,
+                Err(failure) => return (failure.0, None),
+            };
+            let mut parsed = vec![];
+            let mut unread = vec![];
+            for ((name, _), read) in setup
+                .contracts
+                .iter()
+                .zip(project::read(&setup, &mut modules))
+            {
+                match read {
+                    Ok(p) => parsed.push(p),
+                    Err(failure) => {
+                        found.extend(failure.0);
+                        unread.push(name.clone());
+                    }
+                }
+            }
+            let read: BTreeSet<PathBuf> = modules
+                .inputs()
+                .map(|p| key(p))
+                .chain(setup.contracts.iter().map(|(_, p)| key(p)))
+                .collect();
+            for document in documents.iter().filter(|d| !read.contains(*d)) {
+                let text = sources.read(document).unwrap_or_default();
+                if let Err(errors) = Parser::parse_all(&text) {
+                    found.extend(crate::syntax(document, &text, &errors).0);
+                }
+            }
+            (
+                parsed,
+                unread,
+                setup.deps,
+                setup.version,
+                setup.epoch,
+                Stage::Project,
+            )
+        }
+    };
+    let analysed = match analysis::analyse(parsed, &unread, &deps, version, setup, &modules.sources)
+    {
+        Ok(analysed) => analysed,
+        Err(failure) => {
+            found.extend(failure.0);
+            return (found, None);
+        }
+    };
+    for a in &analysed {
+        found.extend(a.errors.iter().cloned());
+        found.extend(
+            a.warnings
+                .iter()
+                .map(|d| crate::located(&a.path, &a.source, d)),
+        );
+    }
+    found.extend(modules.warnings.iter().cloned());
+    let accepted = unread
+        .is_empty()
+        .then(|| analysis::outcome(analysed, &[], usize::MAX).ok())
+        .flatten()
+        .map(|contracts| (contracts, deps, epoch));
+    (found, accepted)
+}
+
+// The thread that runs Clarinet, `tool`, one save after the other; of the saves of a scope that
+// wait, the last one only.
+fn clarinet(tool: &Path, queue: Receiver<Job>, finished: Sender<Done>) {
+    while let Ok(first) = queue.recv() {
+        let mut jobs: BTreeMap<Scope, Job> = BTreeMap::new();
+        for job in std::iter::once(first).chain(queue.try_iter()) {
+            jobs.insert(job.scope.clone(), job);
+        }
+        for job in jobs.into_values() {
+            let result = match tempfile::tempdir() {
+                Err(e) => Err(vec![Found::error(Stage::Clarinet, e.to_string())]),
+                Ok(work) => validate::validate(
+                    tool,
+                    &job.epoch,
+                    &job.contracts,
+                    &job.deps,
+                    work.path(),
+                    job.setup,
+                )
+                .map(|(_, lints)| lints)
+                .map_err(|failure| failure.0),
+            };
+            let done = Done {
+                scope: job.scope,
+                generation: job.generation,
+                result,
+            };
+            if finished.send(done).is_err() {
+                return;
+            }
+        }
+    }
+}
+
+fn params<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T, String> {
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
+// The path of a `file:` URI, its escapes decoded.
+fn path_of(uri: &lsp::Uri) -> Option<PathBuf> {
+    let text = uri.as_str().strip_prefix("file://")?;
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if let Some(byte) = text
+                .get(i + 1..i + 3)
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            {
+                out.push(byte);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    let path = PathBuf::from(String::from_utf8(out).ok()?);
+    Some(key(&path))
+}
+// The `file:` URI of a path, the bytes outside the unreserved ones and `/` escaped.
+fn uri_of(path: &Path) -> Option<lsp::Uri> {
+    let mut text = String::from("file://");
+    for byte in path.to_str()?.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            text.push(byte as char);
+        } else {
+            text.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    lsp::Uri::from_str(&text).ok()
+}
+// A path as the server knows it: canonical, or absolute when it is not on disk.
+fn key(path: &Path) -> PathBuf {
+    path.canonicalize()
+        .or_else(|_| std::path::absolute(path))
+        .unwrap_or_else(|_| path.to_owned())
+}
+// Whether `manifest` lists `path` among its contracts.
+fn lists(manifest: &Path, path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(manifest) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    let root = manifest.parent().unwrap_or(Path::new(""));
+    value["contracts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c["source"].as_str())
+        .any(|source| key(&root.join(source)) == path)
+}
+
+// The position of LSP of the byte `offset` of `text`: its line from 0, and its column in UTF-16
+// code units from 0.
+fn position(text: &str, offset: usize) -> lsp::Position {
+    let mut offset = offset.min(text.len());
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    let before = &text[..offset];
+    let start = before.rfind('\n').map_or(0, |i| i + 1);
+    lsp::Position::new(
+        before.matches('\n').count() as u32,
+        before[start..].encode_utf16().count() as u32,
+    )
+}
+// Whether a range is still in a text: its end on a line of it, at most at the end of that line.
+fn within(text: &str, range: &lsp::Range) -> bool {
+    let end = range.end;
+    text.split('\n').nth(end.line as usize).is_some_and(|line| {
+        line.trim_end_matches('\r').encode_utf16().count() >= end.character as usize
+    })
+}
+fn range_key(range: &lsp::Range) -> (u32, u32, u32, u32) {
+    (
+        range.start.line,
+        range.start.character,
+        range.end.line,
+        range.end.character,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+    use std::fs;
+    use std::time::Duration;
+
+    // A client of a server that runs in a thread, over a connection in memory. The messages
+    // given are queued before the server starts, so that it reads them in one batch. The server
+    // is stopped when the client goes, a failed test included.
+    struct Client {
+        connection: Connection,
+        server: Option<std::thread::JoinHandle<Result<(), String>>>,
+        id: i32,
+        // Notifications received while waiting for something else.
+        seen: Vec<Notification>,
+    }
+    impl Client {
+        fn start(root: &Path, tool: &Path, queued: &[Message]) -> Client {
+            let (server, connection) = Connection::memory();
+            let init =
+                json!({"processId": null, "rootUri": uri_of(root).unwrap(), "capabilities": {}});
+            connection
+                .sender
+                .send(Request::new(0.into(), "initialize".into(), init).into())
+                .unwrap();
+            connection
+                .sender
+                .send(Notification::new("initialized".into(), json!({})).into())
+                .unwrap();
+            for message in queued {
+                connection.sender.send(message.clone()).unwrap();
+            }
+            let tool = tool.to_owned();
+            let handle = std::thread::spawn(move || run(&server, tool));
+            let mut client = Client {
+                connection,
+                server: Some(handle),
+                id: 0,
+                seen: vec![],
+            };
+            let response = client.response(0);
+            assert!(response.get("capabilities").is_some(), "{response}");
+            client
+        }
+        fn notify(&self, method: &str, params: Value) {
+            self.connection
+                .sender
+                .send(Notification::new(method.into(), params).into())
+                .unwrap();
+        }
+        fn request(&mut self, method: &str, params: Value) -> Value {
+            self.id += 1;
+            let id = self.id;
+            self.connection
+                .sender
+                .send(Request::new(id.into(), method.into(), params).into())
+                .unwrap();
+            self.response(id)
+        }
+        fn next(&self) -> Message {
+            self.connection
+                .receiver
+                .recv_timeout(Duration::from_secs(20))
+                .expect("a message of the server")
+        }
+        fn response(&mut self, id: i32) -> Value {
+            loop {
+                match self.next() {
+                    Message::Response(r) if r.id == id.into() => {
+                        return r.response_result.expect("a result");
+                    }
+                    Message::Notification(n) => self.seen.push(n),
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+        }
+        // The next diagnostics published for `file` that `wanted` accepts.
+        fn diagnostics(
+            &mut self,
+            file: &Path,
+            wanted: impl Fn(&[lsp::Diagnostic]) -> bool,
+        ) -> Vec<lsp::Diagnostic> {
+            let uri = uri_of(&key(file)).unwrap();
+            loop {
+                // The publications of the file in their order; those of the other files wait.
+                while let Some(i) = self.seen.iter().position(|n| {
+                    n.method == "textDocument/publishDiagnostics"
+                        && n.params["uri"].as_str() == Some(uri.as_str())
+                }) {
+                    let n = self.seen.remove(i);
+                    let p: lsp::PublishDiagnosticsParams =
+                        serde_json::from_value(n.params).unwrap();
+                    if wanted(&p.diagnostics) {
+                        return p.diagnostics;
+                    }
+                }
+                match self.next() {
+                    Message::Notification(n) => self.seen.push(n),
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+        }
+        fn stop(mut self) {
+            assert_eq!(self.request("shutdown", Value::Null), Value::Null);
+            self.notify("exit", Value::Null);
+            let served = self
+                .server
+                .take()
+                .unwrap()
+                .join()
+                .expect("the server thread");
+            assert_eq!(served, Ok(()));
+        }
+    }
+    impl Drop for Client {
+        fn drop(&mut self) {
+            if let Some(server) = self.server.take() {
+                let _ = self
+                    .connection
+                    .sender
+                    .send(Notification::new("exit".into(), Value::Null).into());
+                let _ = server.join();
+            }
+        }
+    }
+    fn opened(path: &Path, text: &str) -> Value {
+        json!({"textDocument": {"uri": uri_of(&key(path)).unwrap(), "languageId": "lucid", "version": 1, "text": text}})
+    }
+    fn changed(path: &Path, version: i32, text: &str) -> Value {
+        json!({"textDocument": {"uri": uri_of(&key(path)).unwrap(), "version": version}, "contentChanges": [{"text": text}]})
+    }
+    fn document(path: &Path) -> Value {
+        json!({"textDocument": {"uri": uri_of(&key(path)).unwrap()}})
+    }
+    fn formatting(path: &Path) -> Value {
+        json!({"textDocument": {"uri": uri_of(&key(path)).unwrap()}, "options": {"tabSize": 4, "insertSpaces": true}})
+    }
+    fn code(d: &lsp::Diagnostic) -> String {
+        match &d.code {
+            Some(lsp::NumberOrString::String(code)) => code.clone(),
+            _ => String::new(),
+        }
+    }
+    const NO_CLARINET: &str = "/nonexistent/clarinet";
+
+    #[test]
+    fn the_server_starts_says_what_it_does_and_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let (server, connection) = Connection::memory();
+        connection
+            .sender
+            .send(
+                Request::new(
+                    1.into(),
+                    "initialize".into(),
+                    json!({"processId": null, "rootUri": null, "capabilities": {}}),
+                )
+                .into(),
+            )
+            .unwrap();
+        connection
+            .sender
+            .send(Notification::new("initialized".into(), json!({})).into())
+            .unwrap();
+        let handle = std::thread::spawn(move || run(&server, PathBuf::from(NO_CLARINET)));
+        let Ok(Message::Response(response)) =
+            connection.receiver.recv_timeout(Duration::from_secs(20))
+        else {
+            panic!("the answer to initialize");
+        };
+        let result = response.response_result.unwrap();
+        assert_eq!(
+            result["capabilities"],
+            json!({
+                "positionEncoding": "utf-16",
+                "textDocumentSync": {"openClose": true, "change": 1, "save": true},
+                "documentFormattingProvider": true,
+            })
+        );
+        assert_eq!(result["serverInfo"]["name"], "lucidc");
+        let mut client = Client {
+            connection,
+            server: Some(handle),
+            id: 1,
+            seen: vec![],
+        };
+        // An unknown request is refused; the server goes on.
+        client.id += 1;
+        let id = client.id;
+        client
+            .connection
+            .sender
+            .send(Request::new(id.into(), "textDocument/hover".into(), json!({})).into())
+            .unwrap();
+        let Message::Response(refused) = client.next() else {
+            panic!("an answer")
+        };
+        assert_eq!(
+            refused.response_result.err().map(|e| e.code),
+            Some(ErrorCode::MethodNotFound as i32)
+        );
+        drop(dir);
+        client.stop();
+    }
+
+    // The errors of the text of the editor, while it is typed, in UTF-16: a character outside
+    // the BMP before the error counts two units. A file with a syntax error gives its syntax
+    // errors only; fixed, nothing.
+    #[test]
+    fn diagnostics_follow_the_text_of_the_editor() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Typed.luc");
+        // On disk, a text that compiles: the editor's is read.
+        fs::write(&file, "contract Typed {\n}\n").unwrap();
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
+        let line = "    readonly fn f(): uint { /* é😀 */ return nope; }";
+        let text = format!("contract Typed {{\n{line}\n}}\n");
+        client.notify("textDocument/didOpen", opened(&file, &text));
+        let found = client.diagnostics(&file, |d| !d.is_empty());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(code(&found[0]), "names");
+        let start = line.find("nope").unwrap();
+        let units = line[..start].encode_utf16().count() as u32;
+        assert_eq!(
+            units,
+            start as u32 - 3,
+            "é is one unit in two bytes, 😀 two in four"
+        );
+        assert_eq!(
+            found[0].range,
+            lsp::Range::new(
+                lsp::Position::new(1, units),
+                lsp::Position::new(1, units + 4)
+            )
+        );
+        // A warning and a syntax error: the syntax error only.
+        let broken =
+            "contract Typed {\n    readonly fn f(): uint { let unused = 1; return 1 }\n}\n";
+        client.notify("textDocument/didChange", changed(&file, 2, broken));
+        let found = client.diagnostics(&file, |_| true);
+        assert_eq!(found.iter().map(code).collect::<Vec<_>>(), ["syntax"]);
+        let warned =
+            "contract Typed {\n    readonly fn f(): uint { let unused = 1; return 1; }\n}\n";
+        client.notify("textDocument/didChange", changed(&file, 3, warned));
+        let found = client.diagnostics(&file, |_| true);
+        assert_eq!(
+            found.iter().map(code).collect::<Vec<_>>(),
+            ["unused-binding"]
+        );
+        assert_eq!(found[0].tags, Some(vec![lsp::DiagnosticTag::UNNECESSARY]));
+        let fixed = "contract Typed {\n    readonly fn f(): uint { return 1; }\n}\n";
+        client.notify("textDocument/didChange", changed(&file, 4, fixed));
+        assert!(client.diagnostics(&file, |_| true).is_empty());
+        client.stop();
+    }
+
+    // A burst of changes that arrives at once is analysed once, on its last text.
+    #[test]
+    fn a_burst_of_changes_is_analysed_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Burst.luc");
+        let text = |n: usize| {
+            format!("contract Burst {{\n    readonly fn f(): uint {{ return v{n}; }}\n}}\n")
+        };
+        let mut queued = vec![Message::Notification(Notification::new(
+            "textDocument/didOpen".into(),
+            opened(&file, &text(0)),
+        ))];
+        for n in 1..=5 {
+            queued.push(Message::Notification(Notification::new(
+                "textDocument/didChange".into(),
+                changed(&file, n as i32 + 1, &text(n)),
+            )));
+        }
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &queued);
+        // A request after the burst: what the server published before answering it.
+        client.request("textDocument/formatting", formatting(&file));
+        let published: Vec<lsp::PublishDiagnosticsParams> = client
+            .seen
+            .drain(..)
+            .filter(|n| n.method == "textDocument/publishDiagnostics")
+            .map(|n| serde_json::from_value(n.params).unwrap())
+            .collect();
+        assert_eq!(published.len(), 1, "one analysis for six messages");
+        assert_eq!(published[0].diagnostics.len(), 1);
+        assert_eq!(published[0].diagnostics[0].message, "unknown value `v5`");
+        client.stop();
+    }
+
+    // On save, Clarinet runs in its thread; its diagnostics stay while the text changes, until
+    // the next save, and none comes when Lucid refuses the contract. Clarinet is missing here:
+    // its error, without a position, stands at the start of the file.
+    #[test]
+    fn a_save_runs_clarinet_and_keeps_its_diagnostics_until_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Saved.luc");
+        let good = "contract Saved {\n    readonly fn f(): uint { return 1; }\n}\n";
+        fs::write(&file, good).unwrap();
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
+        client.notify("textDocument/didOpen", opened(&file, good));
+        assert!(client.diagnostics(&file, |_| true).is_empty());
+        client.notify("textDocument/didSave", document(&file));
+        let missing = |d: &[lsp::Diagnostic]| d.iter().any(|d| code(d) == "clarinet");
+        let found = client.diagnostics(&file, missing);
+        assert!(found[0].message.contains(NO_CLARINET), "{found:?}");
+        assert_eq!(found[0].range, lsp::Range::default());
+        // Typed, not saved: kept.
+        let edited = "contract Saved {\n    readonly fn f(): uint { return 2; }\n}\n";
+        client.notify("textDocument/didChange", changed(&file, 2, edited));
+        assert!(missing(&client.diagnostics(&file, |_| true)));
+        // Saved with an error: Lucid's error only.
+        let wrong = "contract Saved {\n    readonly fn f(): uint { return nope; }\n}\n";
+        client.notify("textDocument/didChange", changed(&file, 3, wrong));
+        client.diagnostics(&file, |_| true);
+        client.notify("textDocument/didSave", document(&file));
+        let found = client.diagnostics(&file, |d| !missing(d));
+        assert_eq!(found.iter().map(code).collect::<Vec<_>>(), ["names"]);
+        client.stop();
+    }
+
+    #[test]
+    fn formatting_runs_in_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Loose.luc");
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
+        let loose = "contract Loose{const X=1;}\n";
+        client.notify("textDocument/didOpen", opened(&file, loose));
+        let edits: Vec<lsp::TextEdit> =
+            serde_json::from_value(client.request("textDocument/formatting", formatting(&file)))
+                .unwrap();
+        assert_eq!(
+            edits,
+            [lsp::TextEdit::new(
+                lsp::Range::new(lsp::Position::new(0, 0), lsp::Position::new(1, 0)),
+                "contract Loose {\n    const X = 1;\n}\n".into()
+            )]
+        );
+        for text in [
+            "contract Loose {\n    const X = 1;\n}\n",
+            "contract Loose{const X=;}\n",
+        ] {
+            client.notify("textDocument/didChange", changed(&file, 2, text));
+            let edits = client.request("textDocument/formatting", formatting(&file));
+            assert_eq!(edits, json!([]), "{text}");
+        }
+        client.stop();
+    }
+
+    // A project: the contract opened and the others of its manifest, analysed together; one with
+    // a syntax error gives its syntax error only, and the others know it by its name. A pin of
+    // another compiler refuses the project, on its manifest. A module open in the editor that no
+    // contract imports yet gives its syntax errors.
+    #[test]
+    fn a_project_is_analysed_whole_and_pinned() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("lucid.json");
+        let contracts =
+            r#"[{"name": "good", "source": "Good.luc"}, {"name": "bad", "source": "Bad.luc"}]"#;
+        fs::write(&manifest, format!(r#"{{"contracts": {contracts}}}"#)).unwrap();
+        let good = dir.path().join("Good.luc");
+        let bad = dir.path().join("Bad.luc");
+        let calls = "contract Good {\n    public fn f(): Result<uint, uint> {\n        return .bad.g();\n    }\n    readonly fn h(): uint { let unused = 1; return 1; }\n}\n";
+        fs::write(&good, calls).unwrap();
+        fs::write(
+            &bad,
+            "contract Bad {\n    readonly fn g(): uint { return 1 }\n}\n",
+        )
+        .unwrap();
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
+        client.notify("textDocument/didOpen", opened(&good, calls));
+        let found = client.diagnostics(&good, |_| true);
+        assert_eq!(
+            found.iter().map(code).collect::<Vec<_>>(),
+            ["unused-binding"]
+        );
+        let found = client.diagnostics(&bad, |_| true);
+        assert_eq!(found.iter().map(code).collect::<Vec<_>>(), ["syntax"]);
+        // A module of the project that no contract imports yet: its syntax.
+        let draft = dir.path().join("Draft.luc");
+        client.notify("textDocument/didOpen", opened(&draft, "const LIMIT = ;\n"));
+        let found = client.diagnostics(&draft, |_| true);
+        assert_eq!(found.iter().map(code).collect::<Vec<_>>(), ["syntax"]);
+        fs::write(
+            &manifest,
+            format!(r#"{{"lucidc": "0.0.1", "contracts": {contracts}}}"#),
+        )
+        .unwrap();
+        client.notify("textDocument/didChange", changed(&good, 2, calls));
+        let found = client.diagnostics(&manifest, |d| !d.is_empty());
+        assert_eq!(code(&found[0]), "project");
+        assert!(found[0].message.contains("0.0.1"), "{}", found[0].message);
+        client.stop();
+    }
+}

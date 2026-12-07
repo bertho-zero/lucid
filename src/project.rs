@@ -220,29 +220,40 @@ pub fn sources(path: &Path) -> Result<Vec<PathBuf>, Failure> {
 // Builds the project; with `check`, writes nothing and compares the files of `out_dir` with the
 // Clarity compiled (`None` when they are the same); `Command::Check` writes nothing and compares
 // nothing (`None`).
-fn compile_project(
+// What a manifest sets for a build (v0.14: read by `lucidc build`, `lucidc check` and the language
+// server): its contracts and their deployment names, its Clarity dependencies, its target, and
+// what the contracts are compiled with.
+pub struct Setup {
+    pub contracts: Vec<(String, PathBuf)>,
+    pub deps: Vec<(String, PathBuf)>,
+    pub epoch: String,
+    pub version: u8,
+    pub emission: crate::docs::Mode,
+    pub allow: Vec<String>,
+    pub deny_warnings: bool,
+    pub out_dir: Option<PathBuf>,
+    pub pinned: bool,
+}
+// The setup of the manifest `path`, canonical, whose text is `text`, checked as `lucidc build`
+// checks it, in this order: its JSON, the pin of the compiler, `out_dir` for `--check`, its
+// contracts, its `allow`, `doc_comments`, the target (`--epoch` on the command line,
+// `override_epoch`), and its dependencies.
+pub fn setup(
     path: &Path,
+    text: &str,
     override_epoch: Option<String>,
-    tool: &Path,
-    deny: bool,
     check: bool,
-    command: Command,
-) -> Result<Option<PathBuf>, Failure> {
-    let path = path
-        .canonicalize()
-        .map_err(|e| Stage::Project.fail(format!("{}: {e}", path.display())))?;
+) -> Result<Setup, Failure> {
     let refused =
         |e: &dyn std::fmt::Display| Stage::Project.fail(format!("{}: {e}", path.display()));
     let root = path
         .parent()
         .ok_or_else(|| Stage::Project.fail("directory of the manifest not found"))?;
-    let text = fs::read_to_string(&path).map_err(|e| refused(&e))?;
-    let manifest = parse_manifest(&text).map_err(|e| refused(&e))?;
+    let manifest = parse_manifest(text).map_err(|e| refused(&e))?;
     // Before any source is read: another compiler would not give the published Clarity.
     if let Some(version) = &manifest.lucidc {
         pinned(version, false).map_err(|e| refused(&e))?;
     }
-    let pinned_here = manifest.lucidc.is_some();
     let out_dir = manifest.out_dir.as_ref().map(|dir| root.join(dir));
     if check && out_dir.is_none() {
         return Err(refused(
@@ -286,50 +297,88 @@ fn compile_project(
             lucid.source.display()
         )));
     }
-    let mut modules = crate::modules::Modules::default();
-    modules.allow = manifest.allow.clone();
-    modules.emission = emission;
-    // Each contract is read even when another fails (v0.14): each one shows its own errors.
-    let loaded = manifest
+    Ok(Setup {
+        contracts: manifest
+            .contracts
+            .into_iter()
+            .map(|c| (c.name, root.join(c.source)))
+            .collect(),
+        deps: manifest
+            .dependencies
+            .into_iter()
+            .map(|d| (d.name, root.join(d.source)))
+            .collect(),
+        epoch,
+        version,
+        emission,
+        allow: manifest.allow,
+        deny_warnings: manifest.deny_warnings,
+        out_dir,
+        pinned: manifest.lucidc.is_some(),
+    })
+}
+
+// The contracts of a setup read through `modules`, each one even when another fails (v0.14),
+// with what the manifest sets for each: the doc comments it publishes, the warnings it allows.
+pub fn read(setup: &Setup, modules: &mut crate::modules::Modules) -> Vec<Result<Parsed, Failure>> {
+    modules.allow = setup.allow.clone();
+    modules.emission = setup.emission;
+    setup
         .contracts
-        .into_iter()
-        .map(|c| {
-            Parsed::load(
-                root.join(c.source),
-                Some(c.name),
-                &mut modules,
-                Stage::Project,
-            )
+        .iter()
+        .map(|(name, source)| {
+            let mut p = Parsed::load(source.clone(), Some(name.clone()), modules, Stage::Project)?;
+            p.module.emission = setup.emission;
+            // Never reported by `unused-allow`: a setting of the whole project.
+            p.module.allow.extend(
+                setup
+                    .allow
+                    .iter()
+                    .map(|name| crate::ast::Allow::implied(name)),
+            );
+            Ok(p)
         })
-        .collect();
-    let mut parsed = crate::gathered(loaded)?;
-    for p in &mut parsed {
-        p.module.emission = emission;
-        // Never reported by `unused-allow`: a setting of the whole project.
-        p.module.allow.extend(
-            manifest
-                .allow
-                .iter()
-                .map(|name| crate::ast::Allow::implied(name)),
-        );
-    }
-    let deps: Vec<_> = manifest
-        .dependencies
-        .into_iter()
-        .map(|d| (d.name, root.join(d.source)))
-        .collect();
-    let mut contracts = compile(parsed, &deps, version, Stage::Project, &modules, usize::MAX)?;
+        .collect()
+}
+
+fn compile_project(
+    path: &Path,
+    override_epoch: Option<String>,
+    tool: &Path,
+    deny: bool,
+    check: bool,
+    command: Command,
+) -> Result<Option<PathBuf>, Failure> {
+    let path = path
+        .canonicalize()
+        .map_err(|e| Stage::Project.fail(format!("{}: {e}", path.display())))?;
+    let root = path
+        .parent()
+        .ok_or_else(|| Stage::Project.fail("directory of the manifest not found"))?;
+    let text = fs::read_to_string(&path)
+        .map_err(|e| Stage::Project.fail(format!("{}: {e}", path.display())))?;
+    let setup = setup(&path, &text, override_epoch, check)?;
+    let pinned_here = setup.pinned;
+    let out_dir = setup.out_dir.clone();
+    let epoch = setup.epoch.clone();
+    let deps = setup.deps.clone();
+    let mut modules = crate::modules::Modules::default();
+    let parsed = crate::gathered(read(&setup, &mut modules))?;
+    let mut contracts = compile(
+        parsed,
+        &deps,
+        setup.version,
+        Stage::Project,
+        &modules,
+        usize::MAX,
+    )?;
     let work = tempfile::tempdir().map_err(|e| Stage::Project.fail(e.to_string()))?;
     let (checked, lints) =
         validate::validate(tool, &epoch, &contracts, &deps, work.path(), Stage::Project)
             .map_err(|f| crate::with_warnings(f, &contracts, &modules.warnings))?;
     crate::relay(&mut contracts, &lints);
     crate::record_for_oracle(&checked, &contracts).map_err(|e| Stage::Project.fail(e))?;
-    crate::report_warnings(
-        &contracts,
-        &modules.warnings,
-        deny || manifest.deny_warnings,
-    )?;
+    crate::report_warnings(&contracts, &modules.warnings, deny || setup.deny_warnings)?;
     if command == Command::Check {
         return Ok(None);
     }

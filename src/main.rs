@@ -8,6 +8,7 @@ mod fmt;
 mod lexer;
 mod lint;
 mod lower;
+mod lsp;
 mod modules;
 mod names;
 mod parser;
@@ -30,6 +31,7 @@ Usage: lucidc INPUT.luc [OPTIONS]
                     [--message-format human|json]
        lucidc check [INPUT.luc] [OPTIONS]
        lucidc fmt [FILE.luc… | FOLDER… | -] [--check] [--exclude PATH]… [--manifest lucid.json]
+       lucidc lsp
        lucidc --help | --version
 
 Compiles one contract, has Clarinet validate the Clarity produced, then writes it.
@@ -37,6 +39,7 @@ Compiles one contract, has Clarinet validate the Clarity produced, then writes i
 `lucidc check` compiles and validates a contract or a project, and writes nothing: see
 `lucidc check --help`.
 `lucidc fmt` formats Lucid sources: see `lucidc fmt --help`.
+`lucidc lsp` runs the language server, for an editor: see `lucidc lsp --help`.
 
 Options:
   -o, --output OUTPUT.clar  write the checked contract to this file; without -o, it is
@@ -509,6 +512,9 @@ fn run() -> std::result::Result<(), Failure> {
     }
     if args.next_if(|a| a == "fmt").is_some() {
         return fmt::cli::run(args);
+    }
+    if args.next_if(|a| a == "lsp").is_some() {
+        return lsp::serve(args);
     }
     compile_file(args, Output::Write)
 }

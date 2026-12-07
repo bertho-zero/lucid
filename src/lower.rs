@@ -747,6 +747,7 @@ impl Published {
         }
     }
 }
+#[derive(Clone)]
 pub struct Output {
     pub program: Document,
     pub probe: Document,
@@ -756,6 +757,7 @@ pub struct Output {
 // A function body that the simnet of Clarinet 4.2.0 cannot deploy (clarity.rs, SIMNET_DEPTH):
 // the source of its first list too deep, the Clarity name of the function, the depth of that
 // list and the weight of the value it holds (lint.rs, `deep-nesting`).
+#[derive(Clone)]
 pub struct Deep {
     pub at: At,
     pub function: String,

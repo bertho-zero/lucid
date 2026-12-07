@@ -48,6 +48,7 @@ pub struct Span {
     pub clarity: (usize, usize),
     pub lucid: (At, At),
 }
+#[derive(Clone)]
 pub struct Document {
     pub text: String,
     marks: Vec<(usize, At)>,
