@@ -53,9 +53,12 @@ compiles:
     (define-map m uint uint)
     (define-public (f (a uint))
       (begin
-        (match (map-get? m a) v (begin
+        (match (map-get? m a)
+          v
+          (begin
             (print v)
-            true) (begin
+            true)
+          (begin
             (print u0)
             true))
         (ok a)))

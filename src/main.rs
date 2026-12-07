@@ -4317,4 +4317,37 @@ contract Sample {
             assert!(rest.starts_with(at), "{body}: {rest}");
         }
     }
+    #[test]
+    fn a_match_whose_branch_spans_lines_puts_each_part_on_its_own_line() {
+        // F8 (v0.13): the `let` of a branch starts its line, its bindings near the margin; a
+        // `match` that fits on its line stays there.
+        let code = compile(
+            "private fn g(o: uint?): uint { return match o { some(v) => { let a = v + 1; \
+             let b = a * 2; b }, none => 0 }; }
+             private fn h(o: uint?): uint { return match o { some(v) => v + 1, none => 0 }; }
+             readonly fn f(o: uint?): uint { return g(o) + h(o); }",
+        )
+        .unwrap();
+        assert!(
+            code.contains(
+                "(define-private (g (o (optional uint)))\n  (match o\n    v\n    (let ((a (+ v u1))\n          (b (* a u2)))\n      b)\n    u0))"
+            ),
+            "{code}"
+        );
+        assert!(
+            code.contains("(define-private (h (o (optional uint)))\n  (match o v (+ v u1) u0))"),
+            "{code}"
+        );
+        // A response: each binder and each branch.
+        let code = compile(
+            "private fn k(r: Result<uint, uint>): Result<uint, uint> { return match r { \
+             ok(v) => { print(v); ok(v) }, err(e) => err(e) }; }
+             readonly fn f(r: Result<uint, uint>): Result<uint, uint> { return k(r); }",
+        )
+        .unwrap();
+        assert!(
+            code.contains("  (match r\n    v\n    (begin\n      (print v)\n      (ok v))\n    e\n    (err e)))"),
+            "{code}"
+        );
+    }
 }

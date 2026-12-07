@@ -52,11 +52,15 @@
   (default-to u0 (map-get? token-count account)))
 
 (define-private (trnsfr (id uint) (sender principal) (recipient principal))
-  (match (nft-transfer? Megapont-Ape-Club id sender recipient) success (let ((sender-balance (get-balance sender))
-                                                                             (recipient-balance (get-balance recipient)))
+  (match (nft-transfer? Megapont-Ape-Club id sender recipient)
+    success
+    (let ((sender-balance (get-balance sender))
+          (recipient-balance (get-balance recipient)))
       (map-set token-count sender (- sender-balance u1))
       (map-set token-count recipient (+ recipient-balance u1))
-      (ok success)) error (err error)))
+      (ok success))
+    error
+    (err error)))
 
 (define-public (transfer (id uint) (sender principal) (recipient principal))
   (begin
@@ -83,14 +87,18 @@
   (let ((next-id (+ u1 (var-get last-id))))
     (asserts! (called-from-mint) ERR_NOT_AUTHORIZED)
     (asserts! (< (var-get last-id) APE_LIMIT) ERR_SOLD_OUT)
-    (match (nft-mint? Megapont-Ape-Club next-id new-owner) success_ (let ((current-balance (get-balance new-owner)))
+    (match (nft-mint? Megapont-Ape-Club next-id new-owner)
+      success_
+      (let ((current-balance (get-balance new-owner)))
         (try! (pay u23750000 WALLET_1))
         (try! (pay u22500000 WALLET_2))
         (try! (pay u2500000 WALLET_3))
         (try! (pay u1250000 WALLET_4))
         (var-set last-id next-id)
         (map-set token-count new-owner (+ current-balance u1))
-        (ok true)) error (err (* error u10000)))))
+        (ok true))
+      error
+      (err (* error u10000)))))
 
 (define-private (is-sender-owner (id uint))
   (let ((owner (unwrap! (nft-get-owner? Megapont-Ape-Club id) false)))

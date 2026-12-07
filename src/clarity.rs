@@ -121,20 +121,7 @@ impl Document {
                 };
                 for (i, n) in v.iter().enumerate() {
                     if i > 0 {
-                        let multiline = matches!(h, "begin")
-                            || (i >= 2
-                                && matches!(
-                                    h,
-                                    "let"
-                                        | "define-public"
-                                        | "define-private"
-                                        | "define-read-only"
-                                        | "if"
-                                ))
-                            // A body of several expressions gets one line each.
-                            || (i >= 2 && h == "as-contract?" && v.len() > 3)
-                            || (i >= 3 && h == "restrict-assets?" && v.len() > 4);
-                        if multiline {
+                        if breaks_before(v, i) {
                             self.text.push('\n');
                             self.text.push_str(&" ".repeat(indent + 2))
                         } else {
@@ -253,6 +240,40 @@ impl Document {
 
 // Whether a list is a tuple `(tuple (k v)…)`: the head `tuple`, a word Clarity reserves, and
 // pairs whose key is a name.
+// Whether the printer starts a line before the item `i` of the list `v`, its head at 0.
+fn breaks_before(v: &[Form], i: usize) -> bool {
+    let h = match v.first().map(|n| &n.body) {
+        Some(Body::Atom(s)) => s.as_str(),
+        _ => "",
+    };
+    i > 0
+        && (h == "begin"
+            || (i >= 2
+                && matches!(
+                    h,
+                    "let" | "define-public" | "define-private" | "define-read-only" | "if"
+                ))
+            // A body of several expressions gets one line each.
+            || (i >= 2 && h == "as-contract?" && v.len() > 3)
+            || (i >= 3 && h == "restrict-assets?" && v.len() > 4)
+            // A `match` whose branches span several lines puts each item after its subject on
+            // its own line, as `if` does: a `let` in a branch then starts its line, and its
+            // bindings line up under the first one near the margin (F8).
+            || (i >= 2 && h == "match" && v[2..].iter().any(spans_lines)))
+}
+// Whether the printer writes `f` over several lines.
+fn spans_lines(f: &Form) -> bool {
+    match &f.body {
+        Body::Atom(_) => false,
+        Body::Raw(s) => s.contains('\n'),
+        // A tuple stands on one line, unless one of its values does not.
+        Body::List(v) if tuple_pairs(v) => v[1..].iter().any(|pair| match &pair.body {
+            Body::List(kv) => spans_lines(&kv[1]),
+            _ => false,
+        }),
+        Body::List(v) => (1..v.len()).any(|i| breaks_before(v, i)) || v.iter().any(spans_lines),
+    }
+}
 fn tuple_pairs(v: &[Form]) -> bool {
     matches!(v.first().map(|h| &h.body), Some(Body::Atom(h)) if h == "tuple")
         && v.len() > 1

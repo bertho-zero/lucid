@@ -124,9 +124,12 @@ public fn classify(o: uint?): Result<uint, uint> {
 
 ```clarity
 (define-public (classify (o (optional uint)))
-  (match o v (begin
+  (match o
+    v
+    (begin
       (asserts! (not (> v u10)) (err v))
-      (ok v)) (ok u0)))
+      (ok v))
+    (ok u0)))
 ```
 
 ## What the compiler produces

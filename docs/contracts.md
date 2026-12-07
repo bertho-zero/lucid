@@ -474,8 +474,12 @@ contract AssetReader {
 (use-trait Collectible 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait.nft-trait)
 
 (define-public (inspect (ft <Fungible>) (nft <Collectible>) (who principal) (id uint))
-  (match (contract-call? ft get-balance who) amount (let ((owner (try! (contract-call? nft get-owner id))))
-      (ok { balance: amount, owner: owner })) reason (err reason)))
+  (match (contract-call? ft get-balance who)
+    amount
+    (let ((owner (try! (contract-call? nft get-owner id))))
+      (ok { balance: amount, owner: owner }))
+    reason
+    (err reason)))
 ```
 
 [ClarityCoin.luc](../examples/ClarityCoin.luc) and [Collectible.luc](../examples/Collectible.luc) import the SIP-010 and SIP-009 traits and implement them in their header, `contract ClarityCoin implements Sip010 {`. The trait sources are copies of the published contracts ([provenance](../examples/standards/SOURCES.md)).
