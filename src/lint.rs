@@ -1331,28 +1331,41 @@ impl<'a> Lint<'a> {
 // `nft-transfer?`, `ft-burn?` and `nft-burn?` do not require it to be `tx-sender`, unlike
 // `stx-transfer?` (verified in simnet: another account moves and burns the tokens of a holder).
 // A public function whose sender is one of its parameters, or a binding of it, lets anyone move
-// anyone's tokens, unless a guard compares that parameter with the caller first.
+// anyone's tokens, unless a guard checks the caller first. Clarity leaves the authorisation to
+// the contract (the holder itself, an allowance, a controller, an admin): the warning looks for
+// the hole only, an operation that no check of the caller guards.
 //
 // A guard is a condition evaluated before the operation, on its path: `require(c, e)`, the
 // test of a statement `if` one of whose branches returns, the test of an `if`, `if let` or
 // `match` around the operation, the operand of `?`, `?? return` or `!` in an earlier
-// statement. It checks the parameter when it names it (or a binding of it) and names the
-// caller: `tx.sender`, `contract.caller`, a binding of one of them, or a call of a function of
-// the contract whose body reads one of them. Its form does not matter (`sender == tx.sender`,
-// `tx.sender == sender || contract.caller == sender`, an allowance read at `{ owner: sender,
-// spender: tx.sender }`): the warning looks for the hole, a sender that no check relates to the
-// caller. A transfer, a burn or a mint is not a check, even if it names both.
+// statement. Each operand of `&&` is a guard of its own. A guard checks the caller when it
+// names `tx.sender`, `contract.caller`, a binding of one of them or of a value computed from
+// them and no parameter (`let admin = admins[contract.caller] ?? false;`), or calls a function
+// of the contract whose body reads one of them, all outside `as contract`. Such a guard covers
+// the parameters it names (or a binding of them): a check of the sender, whatever its form
+// (`sender == tx.sender`, `tx.sender == sender || contract.caller == sender`, an allowance read
+// at `{ owner: sender, spender: tx.sender }`). If it names no parameter, it is a role check
+// (`contract.caller == CONTROLLER`, a data variable, `admins[contract.caller]`, `is_admin()`),
+// which covers them all; but in the operand of an exit, a call of another contract restricts
+// nobody (`vault.deposit(tx.sender)?`), so the caller it is given makes no role check. A field
+// of a parameter (`args.owner`) names the parameter; a binding of a value computed from
+// parameters (`let o = owners[id] ?? return …;`), even with the caller, names one and covers
+// none, so that a guard comparing the caller with it is neither a check of the sender nor a
+// role check. A transfer, a burn or a mint is not a check, even if it names both.
 //
 // A private function is summarised: the parameters that reach the sender of a token operation
 // without such a guard in its body. A public function that gives it a parameter of its own,
 // unchecked, is reported at the argument; so is a list parameter given to `map`, `filter` or
-// `fold` with such a function. Not followed: a field of a parameter (`args.sender`), a value
-// computed from it, a `clarity` block, a check written after the operation.
+// `fold` with such a function. Not followed: a field of a parameter (`args.sender`) or a value
+// computed from it as a sender, a `clarity` block, a check written after the operation.
 #[derive(Clone, Copy, PartialEq)]
 enum Held {
     // A parameter of the function walked, by its index.
     Param(usize),
-    // `tx.sender` or `contract.caller`, outside `as contract`.
+    // A value computed from a parameter: not a sender, but not a role either.
+    Derived,
+    // `tx.sender` or `contract.caller`, outside `as contract`, or a value computed from it and
+    // from no parameter (`admins[contract.caller] ?? false`).
     Caller,
     Other,
 }
@@ -1395,8 +1408,20 @@ struct Senders<'a, 'l> {
     // The `@allow(unchecked-sender)` that silenced a sink of a private function.
     silencers: Vec<&'a Allow>,
 }
+// What a condition or a bound value names (`Senders::names`).
+#[derive(Default)]
+struct Named {
+    params: BTreeSet<usize>,
+    // A value computed from a parameter.
+    derived: bool,
+    caller: bool,
+    // The caller named outside the calls of other contracts.
+    restricts: bool,
+}
 // The walk of one function.
 struct Walk<'a> {
+    // The number of its parameters, which a role check covers.
+    params: usize,
     allows: Vec<&'a Allow>,
     as_contract: usize,
     found: Vec<Found<'a>>,
@@ -1430,7 +1455,7 @@ impl<'a> Senders<'a, '_> {
         self.functions.get(&self.published(n)).copied()
     }
     // Whether the body of a function of the contract reads the caller, itself or through the
-    // functions it calls.
+    // functions it calls, outside `as contract`.
     fn mentions(&mut self, name: &str) -> bool {
         if let Some(&known) = self.mentions.get(name) {
             return known;
@@ -1446,18 +1471,24 @@ impl<'a> Senders<'a, '_> {
         };
         let mut calls = vec![];
         let mut caller = false;
-        visit_block(body, &mut |e| match &e.kind {
-            ExprKind::Member(base, n) => {
-                if let ExprKind::Namespace(root) = &base.kind {
-                    caller |= is_caller(root, n);
-                }
+        let mut switched = vec![];
+        visit_block(body, &mut |e| {
+            if switches(e, &mut switched) {
+                return;
             }
-            ExprKind::Call(target, _) => {
-                if let ExprKind::Name(n) = &target.kind {
-                    calls.push(n.clone());
+            match &e.kind {
+                ExprKind::Member(base, n) => {
+                    if let ExprKind::Namespace(root) = &base.kind {
+                        caller |= is_caller(root, n);
+                    }
                 }
+                ExprKind::Call(target, _) => {
+                    if let ExprKind::Name(n) = &target.kind {
+                        calls.push(n.clone());
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         });
         let known = caller
             || calls.iter().any(|n| {
@@ -1468,43 +1499,97 @@ impl<'a> Senders<'a, '_> {
         self.mentions.insert(name.to_owned(), known);
         known
     }
-    // The parameters that a condition relates to the caller: those it names, if it names the
-    // caller too.
-    fn relates(&mut self, e: &Expr, scope: &Holds, walk: &Walk) -> BTreeSet<usize> {
-        let mut params = BTreeSet::new();
-        let mut caller = false;
+    // What an expression names: the parameters, a value computed from one, the caller, and
+    // whether it names the caller outside the calls of other contracts. In `as contract`,
+    // `tx.sender`, `contract.caller` and the functions that read them give the contract; a
+    // binding keeps the value it was given.
+    fn names(&mut self, e: &Expr, scope: &Holds, walk: &Walk) -> Named {
+        let mut named = Named::default();
         let mut calls = vec![];
-        visit(e, &mut |x| match &x.kind {
-            ExprKind::Name(n) if !n.exact => match scope.get(&n.key()) {
-                Some(Held::Param(i)) => {
-                    params.insert(*i);
-                }
-                Some(Held::Caller) => caller = true,
-                _ => {}
-            },
-            ExprKind::Member(base, n) => {
-                if let ExprKind::Namespace(root) = &base.kind {
-                    caller |= walk.as_contract == 0 && is_caller(root, n);
-                }
+        let mut switched = vec![];
+        let mut foreign: Vec<(At, At)> = vec![];
+        visit(e, &mut |x| {
+            let contract = walk.as_contract > 0 || switches(x, &mut switched);
+            let outside = !foreign.iter().any(|&(at, end)| at <= x.at && x.at < end);
+            if self.external(x) {
+                foreign.push((x.at, x.end));
             }
-            ExprKind::Call(target, _) => calls.push(&**target),
-            _ => {}
-        });
-        if !caller {
-            for target in calls {
-                if let Some(d) = self.function(target, scope) {
-                    let DeclKind::Fn(_, n, ..) = &d.kind else {
-                        continue;
-                    };
-                    if self.mentions(&n.clarity()) {
-                        caller = true;
-                        break;
+            match &x.kind {
+                ExprKind::Name(n) if !n.exact => match scope.get(&n.key()) {
+                    Some(Held::Param(i)) => {
+                        named.params.insert(*i);
                     }
+                    Some(Held::Derived) => named.derived = true,
+                    Some(Held::Caller) => {
+                        named.caller = true;
+                        named.restricts |= outside;
+                    }
+                    _ => {}
+                },
+                ExprKind::Member(base, n) if !contract => {
+                    if let ExprKind::Namespace(root) = &base.kind {
+                        if is_caller(root, n) {
+                            named.caller = true;
+                            named.restricts |= outside;
+                        }
+                    }
+                }
+                ExprKind::Call(target, _) if !contract => calls.push((&**target, outside)),
+                _ => {}
+            }
+        });
+        for (target, outside) in calls {
+            if named.restricts {
+                break;
+            }
+            if let Some(d) = self.function(target, scope) {
+                let DeclKind::Fn(_, n, ..) = &d.kind else {
+                    continue;
+                };
+                if self.mentions(&n.clarity()) {
+                    named.caller = true;
+                    named.restricts |= outside;
                 }
             }
         }
-        if caller {
-            params
+        named
+    }
+    // Whether `x` calls a function of another contract: on a contract imported by name, a
+    // contract literal or a trait.
+    fn external(&self, x: &Expr) -> bool {
+        let ExprKind::Call(target, _) = &x.kind else {
+            return false;
+        };
+        let ExprKind::Member(receiver, _) = &target.kind else {
+            return false;
+        };
+        matches!(receiver.kind, ExprKind::Path(_))
+            || matches!(
+                self.lint.typed.of(receiver).shape().0,
+                Ty::Contract(_) | Ty::Trait(_)
+            )
+    }
+    // The parameters that a condition checks, if it names the caller: those it names, or all of
+    // them if it names none (a role check). A value computed from a parameter is named but
+    // covers nothing. Each operand of `&&` is a condition of its own. In the operand of an exit
+    // (`exit`), a call of another contract restricts nobody: the caller it is given makes no
+    // role check.
+    fn relates(&mut self, e: &Expr, scope: &Holds, walk: &Walk, exit: bool) -> BTreeSet<usize> {
+        if let ExprKind::Binary(op, x, y) = &e.kind {
+            if op == "&&" {
+                let mut out = self.relates(x, scope, walk, exit);
+                out.extend(self.relates(y, scope, walk, exit));
+                return out;
+            }
+        }
+        let named = self.names(e, scope, walk);
+        let role = if exit { named.restricts } else { named.caller };
+        if !named.caller {
+            BTreeSet::new()
+        } else if !named.params.is_empty() || named.derived {
+            named.params
+        } else if role {
+            (0..walk.params).collect()
         } else {
             BTreeSet::new()
         }
@@ -1524,7 +1609,7 @@ impl<'a> Senders<'a, '_> {
                     if !m.exact && matches!(m.text.as_str(), "transfer" | "transfer_memo" | "burn" | "mint")))
                 || matches!(y.kind, ExprKind::Assets(_));
             if !operation {
-                out.extend(self.relates(y, scope, walk));
+                out.extend(self.relates(y, scope, walk, true));
             }
         }
         out
@@ -1592,6 +1677,7 @@ impl<'a> Senders<'a, '_> {
             }
         }
         let mut walk = Walk {
+            params: params.len(),
             allows: d.allow.iter().collect(),
             as_contract: 0,
             found: vec![],
@@ -1599,8 +1685,10 @@ impl<'a> Senders<'a, '_> {
         self.block(body, &scope, &BTreeSet::new(), &mut walk);
         walk
     }
-    fn held(&self, e: &Expr, scope: &Holds, walk: &Walk) -> Held {
-        match &e.kind {
+    // What a binding to `e` holds: a parameter or the caller itself, a value computed from a
+    // parameter, or a value computed from the caller and no parameter, which stands for it.
+    fn held(&mut self, e: &Expr, scope: &Holds, walk: &Walk) -> Held {
+        let held = match &e.kind {
             ExprKind::Name(n) if !n.exact => scope.get(&n.key()).copied().unwrap_or(Held::Other),
             ExprKind::Member(base, n) => match &base.kind {
                 ExprKind::Namespace(root) if walk.as_contract == 0 && is_caller(root, n) => {
@@ -1609,6 +1697,17 @@ impl<'a> Senders<'a, '_> {
                 _ => Held::Other,
             },
             _ => Held::Other,
+        };
+        if held != Held::Other {
+            return held;
+        }
+        let named = self.names(e, scope, walk);
+        if !named.params.is_empty() || named.derived {
+            Held::Derived
+        } else if named.caller {
+            Held::Caller
+        } else {
+            Held::Other
         }
     }
     fn bind(scope: &mut Holds, n: &Name, held: Held) {
@@ -1643,7 +1742,7 @@ impl<'a> Senders<'a, '_> {
                 Stmt::Require(_, test, exit) => {
                     self.expr(test, &scope, &checked, walk);
                     self.expr(exit, &scope, &checked, walk);
-                    checked.extend(self.relates(test, &scope, walk));
+                    checked.extend(self.relates(test, &scope, walk, false));
                     checked.extend(self.exits(test, &scope, walk));
                 }
                 Stmt::If(cond) => {
@@ -1685,10 +1784,7 @@ impl<'a> Senders<'a, '_> {
                 ..
             } => {
                 self.expr(subject, scope, checked, walk);
-                let held = match self.held(subject, scope, walk) {
-                    Held::Param(i) => Held::Param(i),
-                    _ => Held::Other,
-                };
+                let held = self.held(subject, scope, walk);
                 Self::bind(&mut inside, binding, held);
                 if let Some(binder) = binder {
                     Self::bind(&mut other, binder, held);
@@ -1696,7 +1792,7 @@ impl<'a> Senders<'a, '_> {
                 subject
             }
         };
-        let mut guards = self.relates(tested, scope, walk);
+        let mut guards = self.relates(tested, scope, walk, false);
         guards.extend(self.exits(tested, scope, walk));
         let within: BTreeSet<usize> = checked.union(&guards).copied().collect();
         self.block(&cond.then, &inside, &within, walk);
@@ -1759,18 +1855,15 @@ impl<'a> Senders<'a, '_> {
             Branch(test, then, other) => {
                 self.expr(test, scope, checked, walk);
                 let mut within = checked.clone();
-                within.extend(self.relates(test, scope, walk));
+                within.extend(self.relates(test, scope, walk, false));
                 self.block(then, scope, &within, walk);
                 self.block(other, scope, &within, walk);
             }
             Match(subject, arms, _) => {
                 self.expr(subject, scope, checked, walk);
                 let mut within = checked.clone();
-                within.extend(self.relates(subject, scope, walk));
-                let held = match self.held(subject, scope, walk) {
-                    Held::Param(i) => Held::Param(i),
-                    _ => Held::Other,
-                };
+                within.extend(self.relates(subject, scope, walk, false));
+                let held = self.held(subject, scope, walk);
                 match arms.as_ref() {
                     MatchArms::Optional { some, none } => {
                         self.arm(some, scope, held, &within, walk);
@@ -1916,6 +2009,17 @@ fn is_caller(root: &str, n: &Name) -> bool {
             (root, n.text.as_str()),
             ("tx", "sender") | ("contract", "caller")
         )
+}
+// Whether `x` stands in an `as contract` block, where the sender is the contract, among those
+// that a walk in order (`visit`) has met in `switched`; an `as contract` block is added there.
+fn switches(x: &Expr, switched: &mut Vec<(At, At)>) -> bool {
+    let inside = switched.iter().any(|&(at, end)| at <= x.at && x.at < end);
+    if let ExprKind::Assets(asset) = &x.kind {
+        if asset.owner.is_none() {
+            switched.push((x.at, x.end));
+        }
+    }
+    inside
 }
 // Every expression of `e`, `e` included, the blocks it holds too.
 fn visit<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
@@ -2093,7 +2197,8 @@ impl<'a> Lint<'a> {
                 "{subject}; {what}. Unlike `stx.transfer`, a token transfer or burn does not \
                  require its sender to be `tx.sender`: anyone can call `{function}` with the \
                  principal of another holder. Check it first, `require(tx.sender == {}, \
-                 ERR_NOT_OWNER);`; if another check authorises the call, say so with \
+                 ERR_NOT_OWNER);`, or restrict the caller to a role, `require(contract.caller \
+                 == ADMIN, ERR_NOT_ADMIN);`; if another check authorises the call, say so with \
                  `@allow({UNCHECKED_SENDER})`",
                 f.written
             );
@@ -3072,7 +3177,8 @@ mod tests {
     fn a_token_moved_from_an_unchecked_parameter_is_reported() {
         let d = "const OWNER = tx.sender; const E = err(1); fungible coin: Token; \
                  nonfungible art: Token<uint>; map allowed: Map<{ owner: principal, spender: principal }, uint>; \
-                 clarity { (define-fungible-token raw) }";
+                 state controller: principal = tx.sender; map admins: Map<principal, bool>; \
+                 map owners: Map<uint, principal>; clarity { (define-fungible-token raw) }";
         let f = |body: &str| format!("{d} {body}");
         warned(
             UNCHECKED_SENDER,
@@ -3082,10 +3188,22 @@ mod tests {
                 (&f("public fn t(a: uint, s: principal): Result<bool, uint> { return raw.burn(a, s); }"), &["s"]),
                 (&f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { let x = s; let y = x; return coin.transfer(a, y, r); }"), &["y"]),
                 (&f("public fn t(a: uint, s: principal?, r: principal): Result<bool, uint> { return match s { some(v) => coin.transfer(a, v, r), none => ok(false) }; }"), &["v"]),
-                // Checks of something else: another parameter, the owner, after the transfer.
+                // The caller checked against another parameter only, after the transfer.
                 (&f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { require(tx.sender == r, E); return coin.transfer(a, s, r); }"), &["s"]),
-                (&f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { require(tx.sender == OWNER, E); return coin.transfer(a, s, r); }"), &["s"]),
                 (&f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { coin.transfer(a, s, r)?; require(tx.sender == s, E); return ok(true); }"), &["s"]),
+                // A condition that names a parameter checks that one only; a field of a
+                // parameter or a value computed from one is not a role, even with the caller.
+                (&f("public fn t(a: uint, s: principal): Result<bool, uint> { require(contract.caller == OWNER || a > 0, E); return coin.burn(a, s); }"), &["s"]),
+                (&f("public fn t(a: uint, q: { seller: principal }, s: principal): Result<bool, uint> { require(tx.sender == q.seller, E); return coin.transfer(a, s, OWNER); }"), &["s"]),
+                (&f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { let n = allowed[{ owner: r, spender: tx.sender }] ?? 0; require(n >= a, E); return coin.transfer(a, s, r); }"), &["s"]),
+                (&f("public fn t(id: uint, s: principal): Result<bool, uint> { let o = owners[id] ?? return E; require(tx.sender == o, E); return coin.transfer(1, s, o); }"), &["s"]),
+                (&f("public fn t(id: uint, s: principal): Result<bool, uint> { if let some(o) = owners[id] { require(contract.caller == o, E); return coin.burn(1, s); } return E; }"), &["s"]),
+                // In `as contract`, the sender and the functions that read it give the contract.
+                (&f("private fn is_admin(): bool { return tx.sender == OWNER; } \
+                     public fn t(a: uint, s: principal): Result<bool, uint> { return as contract with ft(coin, a) { require(is_admin(), E); coin.burn(a, s)? }; }"), &["s"]),
+                (&f("@allow(sender-in-as-contract) public fn t(a: uint, s: principal): Result<bool, uint> { return as contract with ft(coin, a) { require(contract.caller == OWNER, E); coin.burn(a, s)? }; }"), &["s"]),
+                (&f("@allow(sender-in-as-contract) private fn refund(): Result<bool, uint> { return as contract with stx(1) { stx.transfer(1, contract.self, tx.sender)? }; } \
+                     public fn t(a: uint, s: principal): Result<bool, uint> { refund()?; return coin.burn(a, s); }"), &["s"]),
                 // A payment that names the caller and the parameter is not a check.
                 (&f("public fn t(id: uint, s: principal): Result<bool, uint> { stx.transfer(1, tx.sender, s)?; return art.transfer(id, s, tx.sender); }"), &["s"]),
                 // Through private functions and callbacks, reported at the argument.
@@ -3106,6 +3224,27 @@ mod tests {
             &f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { let n = allowed[{ owner: s, spender: tx.sender }] ?? return E; require(n >= a, E); return coin.transfer(a, s, r); }"),
             &f("private fn mv(id: uint, s: principal): Result<bool, uint> { require(contract.caller == s, E); return art.transfer(id, s, OWNER); } public fn t(id: uint, s: principal): Result<bool, uint> { return mv(id, s); }"),
             &f("private fn mv(id: uint, s: principal): Result<bool, uint> { return art.transfer(id, s, OWNER); } public fn t(id: uint, s: principal): Result<bool, uint> { require(tx.sender == s, E); return mv(id, s); }"),
+            // A role check, a guard of the caller that names no parameter, covers them all: a
+            // constant, a data variable, a map keyed by the caller, a function that reads it,
+            // `!=`, `?`, a `match`, in the private function, before `map`.
+            &f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { require(tx.sender == OWNER, E); return coin.transfer(a, s, r); }"),
+            &f("public fn t(a: uint, s: principal): Result<bool, uint> { require(contract.caller == controller, E); return coin.burn(a, s); }"),
+            &f("public fn t(a: uint, s: principal): Result<bool, uint> { require(admins[contract.caller] ?? false, E); return coin.burn(a, s); }"),
+            &f("private fn is_admin(): bool { return tx.sender == OWNER; } public fn t(a: uint, s: principal): Result<bool, uint> { require(is_admin(), E); return coin.burn(a, s); }"),
+            &f("public fn t(id: uint, s: principal): Result<bool, uint> { if contract.caller != OWNER { return E; } return art.burn(id, s); }"),
+            &f("private fn authorise(): Result<bool, uint> { require(contract.caller == OWNER, E); return ok(true); } public fn t(a: uint, s: principal): Result<bool, uint> { authorise()?; return coin.burn(a, s); }"),
+            &f("public fn t(a: uint, s: principal): Result<bool, uint> { return match admins[contract.caller] { some(_on) => coin.burn(a, s), none => E }; }"),
+            &f("private fn mv(id: uint, s: principal): Result<bool, uint> { require(contract.caller == OWNER, E); return art.transfer(id, s, OWNER); } public fn t(id: uint, s: principal): Result<bool, uint> { return mv(id, s); }"),
+            &f("private fn one(o: principal): Result<bool, uint> { return coin.burn(1, o); } \
+                public fn t(os: List<principal, 4>): Result<bool, uint> { require(contract.caller == OWNER, E); let _ = os.map(one); return ok(true); }"),
+            &f("public fn t(a: uint, s: principal): Result<bool, uint> { require(contract.caller == OWNER || tx.sender == s, E); return coin.burn(a, s); }"),
+            // Each operand of `&&` is a guard: a role beside a parameter.
+            &f("public fn t(a: uint, s: principal): Result<bool, uint> { require(contract.caller == OWNER && a > 0, E); return coin.burn(a, s); }"),
+            &f("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { require(a > 0 && (r != s && tx.sender == OWNER), E); return coin.transfer(a, s, r); }"),
+            // A value computed from the caller and no parameter stands for it.
+            &f("public fn t(a: uint, s: principal): Result<bool, uint> { let admin = admins[contract.caller] ?? false; require(admin, E); return coin.burn(a, s); }"),
+            &f("public fn t(a: uint, s: principal): Result<bool, uint> { let entry = admins[tx.sender]; let on = entry ?? false; if !on { return E; } return coin.burn(a, s); }"),
+            &f("private fn is_admin(): bool { return tx.sender == OWNER; } public fn t(a: uint, s: principal): Result<bool, uint> { let allowed_here = is_admin(); require(allowed_here, E); return coin.burn(a, s); }"),
             // Not a parameter: the caller, the contract, a constant, storage; a mint.
             &f("public fn t(a: uint, r: principal): Result<bool, uint> { coin.transfer(a, tx.sender, r)?; coin.mint(a, r)?; return coin.transfer(a, OWNER, r); }"),
             &f("public fn t(a: uint, r: principal): Result<bool, uint> { return as contract with ft(coin, a) { coin.transfer(a, contract.self, r)? }; }"),
@@ -3127,9 +3266,30 @@ mod tests {
              it without checking that it is the caller. Unlike `stx.transfer`, a token transfer \
              or burn does not require its sender to be `tx.sender`: anyone can call `give` with \
              the principal of another holder. Check it first, `require(tx.sender == sender, \
-             ERR_NOT_OWNER);`; if another check authorises the call, say so with \
+             ERR_NOT_OWNER);`, or restrict the caller to a role, `require(contract.caller == \
+             ADMIN, ERR_NOT_ADMIN);`; if another check authorises the call, say so with \
              `@allow(unchecked-sender)`"
         );
+        // A call of another contract in the operand of an exit restricts nobody, even given the
+        // caller; it checks a parameter that it names with the caller. In a condition, a read
+        // of another contract that names the caller is a role check.
+        let g = |body: &str| format!("import vault from .vault; contract Example {{ {d} {body} }}");
+        let cases: &[(&str, &[&str])] = &[
+            ("public fn t(a: uint, s: principal): Result<bool, uint> { vault.deposit(tx.sender)?; return coin.burn(a, s); }", &["s"]),
+            ("public fn t(a: uint, s: principal): Result<bool, uint> { let me = contract.caller; let _ = vault.deposit(me) ?? return E; return coin.burn(a, s); }", &["s"]),
+            ("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { vault.credit(tx.sender, r)?; return coin.transfer(a, s, r); }", &["s"]),
+            ("public fn t(a: uint, s: principal, r: principal): Result<bool, uint> { vault.credit(tx.sender, s)?; return coin.transfer(a, s, r); }", &[]),
+            ("public fn t(a: uint, s: principal): Result<bool, uint> { require(vault.is_member(contract.caller), E); return coin.burn(a, s); }", &[]),
+            ("private fn authorise(): Result<bool, uint> { return vault.deposit(tx.sender); } public fn t(a: uint, s: principal): Result<bool, uint> { authorise()?; return coin.burn(a, s); }", &[]),
+        ];
+        for (body, places) in cases {
+            let src = g(body);
+            let expected: Vec<(&str, String)> = places
+                .iter()
+                .map(|p| (UNCHECKED_SENDER, (*p).to_owned()))
+                .collect();
+            assert_eq!(warnings_of(&src), expected, "{src}");
+        }
     }
     #[test]
     fn clarinet_lints_are_relayed_at_the_lucid_source() {

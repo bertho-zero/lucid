@@ -63,8 +63,6 @@ contract IouBondStx {
     /// STX leg paid out.
     public fn burn(amount: uint, owner: principal): Result<bool, uint> {
         require(contract.caller == CONTROLLER, ERR_UNAUTHORIZED);
-        // The pool burns the receipts of the member it pays: the caller is checked, not `owner`.
-        @allow(unchecked-sender)
         return bond_stx.burn(amount, owner);
     }
 }

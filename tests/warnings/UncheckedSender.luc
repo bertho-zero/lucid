@@ -1,18 +1,24 @@
-// Warning unchecked-sender: a token transfer or burn from a parameter that no guard relates to
-// the caller. `ft-transfer?`, `nft-transfer?`, `ft-burn?` and `nft-burn?` take the tokens of any
-// principal they are given; `stx.transfer` requires its sender to be tx.sender.
-// warning 45:31 [unchecked-sender] `sender` is a parameter of `transfer`; `coin.transfer(amount, sender, recipient)` moves tokens out of it without checking that it is the caller. Unlike `stx.transfer`, a token transfer or burn does not require its sender to be `tx.sender`
-// warning 49:29 [unchecked-sender] `owner` is a parameter of `burn`; `art.burn(id, owner)` burns tokens it holds without checking that it is the caller
-// warning 53:38 [unchecked-sender] `source` holds the parameter `sender` of `pay`; `coin.transfer(amount, source, to)` moves tokens out of it without checking that it is the caller
-// warning 56:25 [unchecked-sender] `sender` is a parameter of `give`; given to `move` (line 35), which moves tokens out of it with `art.transfer(id, sender, recipient)` (line 36) without checking that it is the caller
-// warning 59:28 [unchecked-sender] `sender` is a parameter of `relay`; given to `forward` (line 38), then to `move` (line 35), which moves tokens out of it with `art.transfer(id, sender, recipient)` (line 36) without checking that it is the caller
-// warning 62:17 [unchecked-sender] `owners` is a parameter of `burn_all`; given to `burn_one` (line 41), which burns tokens it holds with `coin.burn(1, owner)` (line 42) without checking that it is the caller
-// warning 73:38 [unchecked-sender] `sender` is a parameter of `wrong_check`; `coin.transfer(amount, sender, recipient)` moves tokens out of it without checking that it is the caller
-// warning 81:38 [unchecked-sender] `sender` is a parameter of `admin_move`; `coin.transfer(amount, sender, recipient)` moves tokens out of it without checking that it is the caller
-// warning 88:31 [unchecked-sender] `sender` is a parameter of `checked_late`; `coin.transfer(amount, sender, recipient)` moves tokens out of it without checking that it is the caller
-// warning 94:37 [unchecked-sender] `payer` holds the parameter `maybe` of `optional_sender`; `coin.transfer(1, payer, to)` moves tokens out of it without checking that it is the caller
-// Clarinet lints that are not the subject of this file: the tokens are never minted, the listings never written: only their senders matter.
-@allow(clarinet:unused_map, clarinet:unused_token)
+// Warning unchecked-sender: a token transfer or burn from a parameter that no check of the caller
+// guards. `ft-transfer?`, `nft-transfer?`, `ft-burn?` and `nft-burn?` take the tokens of any
+// principal they are given; `stx.transfer` requires its sender to be tx.sender. A check of the
+// caller covers the parameters it names, or all of them if it names none (a role check).
+// --dep vault=shared/vault.clar
+// warning 66:31 [unchecked-sender] `sender` is a parameter of `transfer`; `coin.transfer(amount, sender, recipient)` moves tokens out of it without checking that it is the caller. Unlike `stx.transfer`, a token transfer or burn does not require its sender to be `tx.sender`
+// warning 70:29 [unchecked-sender] `owner` is a parameter of `burn`; `art.burn(id, owner)` burns tokens it holds without checking that it is the caller
+// warning 74:38 [unchecked-sender] `source` holds the parameter `sender` of `pay`; `coin.transfer(amount, source, to)` moves tokens out of it without checking that it is the caller
+// warning 77:25 [unchecked-sender] `sender` is a parameter of `give`; given to `move` (line 56), which moves tokens out of it with `art.transfer(id, sender, recipient)` (line 57) without checking that it is the caller
+// warning 80:28 [unchecked-sender] `sender` is a parameter of `relay`; given to `forward` (line 59), then to `move` (line 56), which moves tokens out of it with `art.transfer(id, sender, recipient)` (line 57) without checking that it is the caller
+// warning 83:17 [unchecked-sender] `owners` is a parameter of `burn_all`; given to `burn_one` (line 62), which burns tokens it holds with `coin.burn(1, owner)` (line 63) without checking that it is the caller
+// warning 95:38 [unchecked-sender] `sender` is a parameter of `wrong_check`; `coin.transfer(amount, sender, recipient)` moves tokens out of it without checking that it is the caller
+// warning 100:45 [unchecked-sender] `sender` is a parameter of `listed_move`; `coin.transfer(listing.price, sender, listing.seller)` moves tokens out of it without checking that it is the caller
+// warning 105:31 [unchecked-sender] `holder` is a parameter of `sweep`; `coin.burn(amount, holder)` burns tokens it holds without checking that it is the caller
+// warning 110:34 [unchecked-sender] `owner` is a parameter of `deposit_first`; `coin.burn(amount, owner)` burns tokens it holds without checking that it is the caller
+// warning 117:31 [unchecked-sender] `sender` is a parameter of `checked_late`; `coin.transfer(amount, sender, recipient)` moves tokens out of it without checking that it is the caller
+// warning 123:37 [unchecked-sender] `payer` holds the parameter `maybe` of `optional_sender`; `coin.transfer(1, payer, to)` moves tokens out of it without checking that it is the caller
+import vault from .vault;
+
+// Clarinet lints that are not the subject of this file: the tokens are never minted, the maps and the controller never written: only their senders matter.
+@allow(clarinet:unused_map, clarinet:unused_token, clarinet:unused_data_var)
 contract UncheckedSender {
     const OWNER = tx.sender;
     const ERR_NOT_OWNER = err(401);
@@ -22,13 +28,28 @@ contract UncheckedSender {
     nonfungible art: Token<uint>;
     map allowances: Map<{ owner: principal, spender: principal }, uint>;
     map listings: Map<uint, { seller: principal, price: uint }>;
+    map admins: Map<principal, bool>;
+    map open: Map<principal, bool>;
+    map expiries: Map<uint, uint>;
+    state controller: principal = tx.sender;
 
     private fn is_owner(who: principal): bool {
         return who == tx.sender || who == contract.caller;
     }
+    private fn is_admin(): bool {
+        return contract.caller == OWNER;
+    }
     private fn checked_move(id: uint, sender: principal, recipient: principal): Result<bool, uint> {
         require(contract.caller == sender, ERR_NOT_OWNER);
         return art.transfer(id, sender, recipient);
+    }
+    private fn authorize(): Result<bool, uint> {
+        require(contract.caller == OWNER, ERR_NOT_OWNER);
+        return ok(true);
+    }
+    private fn controlled_burn(id: uint, holder: principal): Result<bool, uint> {
+        require(contract.caller == controller, ERR_NOT_OWNER);
+        return art.burn(id, holder);
     }
 
     // Positives.
@@ -62,8 +83,9 @@ contract UncheckedSender {
         let _ = owners.map(burn_one);
         return ok(true);
     }
-    // A check of another parameter, an owner check, a check after the transfer: the sender is
-    // not related to the caller where the tokens leave.
+    // The caller checked against another parameter or a value computed from one, in
+    // `as contract`, given to another contract, or after the transfer: the sender is not
+    // covered where the tokens leave.
     public fn wrong_check(
         amount: uint,
         sender: principal,
@@ -72,13 +94,20 @@ contract UncheckedSender {
         require(tx.sender == recipient, ERR_NOT_OWNER);
         return coin.transfer(amount, sender, recipient);
     }
-    public fn admin_move(
-        amount: uint,
-        sender: principal,
-        recipient: principal,
-    ): Result<bool, uint> {
-        require(tx.sender == OWNER, ERR_NOT_OWNER);
-        return coin.transfer(amount, sender, recipient);
+    public fn listed_move(id: uint, sender: principal): Result<bool, uint> {
+        let listing = listings[id] ?? return ERR_NOT_ALLOWED;
+        require(tx.sender == listing.seller, ERR_NOT_OWNER);
+        return coin.transfer(listing.price, sender, listing.seller);
+    }
+    public fn sweep(amount: uint, holder: principal): Result<bool, uint> {
+        return as contract with ft(coin, amount) {
+            require(is_admin(), ERR_NOT_OWNER);
+            coin.burn(amount, holder)?
+        };
+    }
+    public fn deposit_first(amount: uint, owner: principal): Result<bool, uint> {
+        vault.deposit(tx.sender)?;
+        return coin.burn(amount, owner);
     }
     public fn checked_late(
         amount: uint,
@@ -149,6 +178,52 @@ contract UncheckedSender {
     ): Result<bool, uint> {
         return checked_move(id, sender, recipient);
     }
+    // Negatives: a role check, a check of the caller that names no parameter, before the
+    // operation or in the private function that makes it: a constant, a data variable, a map
+    // keyed by the caller, a function that reads it, `!=`, an operand of `&&`, a binding of a
+    // role, a function of the contract that fails with `?`.
+    public fn admin_move(
+        amount: uint,
+        sender: principal,
+        recipient: principal,
+    ): Result<bool, uint> {
+        require(tx.sender == OWNER, ERR_NOT_OWNER);
+        return coin.transfer(amount, sender, recipient);
+    }
+    public fn controller_burn(amount: uint, owner: principal): Result<bool, uint> {
+        require(contract.caller == controller, ERR_NOT_OWNER);
+        return coin.burn(amount, owner);
+    }
+    public fn admin_burn(amount: uint, owner: principal): Result<bool, uint> {
+        require(admins[contract.caller] ?? false, ERR_NOT_OWNER);
+        return coin.burn(amount, owner);
+    }
+    public fn helper_role(id: uint, sender: principal, recipient: principal): Result<bool, uint> {
+        require(is_admin(), ERR_NOT_OWNER);
+        return move(id, sender, recipient);
+    }
+    public fn not_owner(amount: uint, owner: principal): Result<bool, uint> {
+        if contract.caller != OWNER {
+            return ERR_NOT_OWNER;
+        }
+        return coin.burn(amount, owner);
+    }
+    public fn seize(id: uint, holder: principal): Result<bool, uint> {
+        return controlled_burn(id, holder);
+    }
+    public fn bounded_burn(amount: uint, owner: principal): Result<bool, uint> {
+        require(contract.caller == OWNER && amount > 0, ERR_NOT_OWNER);
+        return coin.burn(amount, owner);
+    }
+    public fn bound_role(amount: uint, owner: principal): Result<bool, uint> {
+        let admin = admins[contract.caller] ?? false;
+        require(admin, ERR_NOT_OWNER);
+        return coin.burn(amount, owner);
+    }
+    public fn authorized_burn(amount: uint, owner: principal): Result<bool, uint> {
+        authorize()?;
+        return coin.burn(amount, owner);
+    }
     // Negatives: a sender that is not a parameter: the caller, the contract, a constant, a
     // value read from storage or a field of a parameter (not followed).
     public fn own(amount: uint, recipient: principal): Result<bool, uint> {
@@ -174,14 +249,16 @@ contract UncheckedSender {
         return coin.mint(amount, recipient);
     }
 
-    // Local suppression: a forced transfer by the owner, authorised on purpose.
+    // Local suppression: an authorisation that names no caller, a holder who opened its tokens
+    // to anyone, a pass that anyone may burn once it lapsed.
     @allow(unchecked-sender)
-    public fn recover(amount: uint, sender: principal): Result<bool, uint> {
-        require(tx.sender == OWNER, ERR_NOT_OWNER);
-        return coin.transfer(amount, sender, OWNER);
+    public fn take_open(amount: uint, holder: principal): Result<bool, uint> {
+        require(open[holder] ?? false, ERR_NOT_ALLOWED);
+        return coin.transfer(amount, holder, tx.sender);
     }
-    public fn seize(id: uint, holder: principal): Result<bool, uint> {
-        require(tx.sender == OWNER, ERR_NOT_OWNER);
+    public fn reap(id: uint, holder: principal): Result<bool, uint> {
+        let expiry = expiries[id] ?? return ERR_NOT_ALLOWED;
+        require(expiry < block.height, ERR_NOT_ALLOWED);
         @allow(unchecked-sender)
         return art.burn(id, holder);
     }
