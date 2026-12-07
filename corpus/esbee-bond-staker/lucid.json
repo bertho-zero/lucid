@@ -1,0 +1,12 @@
+{ "epoch": "4.1",
+  "deny_warnings": true,
+  "out_dir": ".",
+  "contracts": [
+    { "name": "iou-bond-btc-1", "source": "IouBondBtc.luc" },
+    { "name": "iou-bond-stx-1", "source": "IouBondStx.luc" },
+    { "name": "bond-treasury-1", "source": "BondTreasury.luc" },
+    { "name": "esbee-dao-bond-staker-1", "source": "BondStaker.luc" },
+    { "name": "bond-bridge-1", "source": "BondBridge.luc" },
+    { "name": "esbee-dao-1", "source": "EsbeeDao.luc" } ],
+  "dependencies": [
+    { "name": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal", "source": "../deps/sbtc-withdrawal.clar" } ] }

@@ -1,0 +1,9 @@
+contract Repro {
+    map stakes: Map<principal, uint>;
+    readonly fn position(who: principal): { sats: uint, ustx: uint } {
+        return match stakes[who] {
+            some(sats) => { sats: sats, ustx: sats * 5 },
+            none => { sats: 0, ustx: 0 },
+        };
+    }
+}

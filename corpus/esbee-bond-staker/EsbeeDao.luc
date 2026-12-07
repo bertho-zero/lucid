@@ -1,0 +1,366 @@
+// Lucid port of esbee-dao-1 (Esbee DAO, mainnet SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00).
+
+import { RegistrationUpdate } from "BondStaker.luc";
+import pool from .esbee-dao-bond-staker-1;
+import { signer-manager-trait as SignerManagerTrait } from 'SP000000000000000000002Q6VF78.pox-5;
+
+/// Esbee DAO
+///
+/// Operator of `bond-staker`, driven by member vote. Puts the five operator
+/// powers behind a proposal: set-next-bond, update-bond-registration,
+/// trust/distrust-signer-manager, update-operator, sweep-unattributed-principal.
+/// Weight = sqrti(committed sats); queued deposits do not count.
+/// A proposal needs: voting period, quorum, supermajority, execution delay,
+/// execution window, unchanged epoch. Calls out via `as-contract?` so the DAO
+/// is the operator. Install: update-operator(.esbee-dao-1, true), then retire
+/// the old operator. `bind-next-bond` stays permissionless; votes set the floor.
+contract EsbeeDao {
+    const ERR_NOT_A_MEMBER = err(5001);
+    const ERR_NO_LIVE_EPOCH = err(5002);
+    const ERR_UNKNOWN_PROPOSAL = err(5003);
+    const ERR_VOTING_CLOSED = err(5004);
+    const ERR_VOTING_OPEN = err(5005);
+    const ERR_ALREADY_VOTED = err(5006);
+    const ERR_NO_QUORUM = err(5007);
+    const ERR_REJECTED = err(5008);
+    const ERR_TOO_EARLY = err(5009);
+    const ERR_EXPIRED = err(5010);
+    const ERR_ALREADY_EXECUTED = err(5011);
+    const ERR_WRONG_KIND = err(5012);
+    const ERR_EPOCH_MOVED = err(5013);
+    const ERR_WRONG_TARGET = err(5014);
+
+    // How long each stage lasts, in burn blocks
+
+    /// ~2 days.
+    const VOTING_PERIOD = 288;
+
+    /// ~1 day after voting ends before execution; room to `request-exit`.
+    const EXECUTION_DELAY = 144;
+
+    /// ~1 week to execute after the delay; expired proposals are void.
+    const EXECUTION_WINDOW = 1008;
+
+    // What it takes to pass
+
+    /// Turnout required, in bips of sqrti(epoch total-shares) -- a lower bound on
+    /// the sum of member weights, hence set high.
+    const QUORUM_BIPS = 3000;
+
+    /// Yes share of votes cast required, in bips.
+    const APPROVAL_BIPS = 6000;
+
+    const MAX_BIPS = 10000;
+
+    // Proposals
+
+    /// The parameters of a proposal: one of the kinds trust-signer, distrust-signer,
+    /// signer-change, operator-change, next-bond, sweep; each kind uses some fields.
+    struct Fields {
+        kind: Ascii<24>,
+        code_hash: Buff<32>?,
+        target: principal?,
+        previous: principal?,
+        enabled: bool?,
+        index: uint?,
+    }
+
+    struct Proposal {
+        /// One of: trust-signer, distrust-signer, signer-change, operator-change,
+        /// next-bond, sweep. Parameters below are typed fields; each kind uses some.
+        kind: Ascii<24>,
+        code_hash: Buff<32>?,
+        target: principal?,
+        previous: principal?,
+        enabled: bool?,
+        index: uint?,
+        proposer: principal,
+        /// `epoch-count` at proposal time; execution requires it unchanged.
+        epoch: uint,
+        created_at: uint,
+        voting_ends_at: uint,
+        yes: uint,
+        no: uint,
+        executed: bool,
+    }
+
+    state proposal_count: uint = 0;
+
+    map proposals: Map<uint, Proposal>;
+
+    map votes: Map<{ proposal: uint, voter: principal }, { weight: uint, support: bool }>;
+
+    // Read-only
+
+    /// sqrti of the member's committed shares; 0 for non-members.
+    readonly fn get_weight(who: principal): uint {
+        return match pool.get_settled_member(who) {
+            some(record) => clarity::sqrti(record.shares),
+            none => 0,
+        };
+    }
+
+    /// Required turnout; 0 without a live epoch, so proposing requires one.
+    readonly fn get_quorum(): uint {
+        return match pool.get_live_epoch() {
+            some(live) => clarity::sqrti(live.total_shares) * QUORUM_BIPS / MAX_BIPS,
+            none => 0,
+        };
+    }
+
+    readonly fn get_proposal(id: uint): Proposal? {
+        return proposals[id];
+    }
+
+    readonly fn get_vote(id: uint, voter: principal): { weight: uint, support: bool }? {
+        return votes[{ proposal: id, voter: voter }];
+    }
+
+    readonly fn get_proposal_count(): uint {
+        return proposal_count;
+    }
+
+    /// All execution conditions for `id`; `ready` is their conjunction.
+    readonly fn get_status(id: uint): {
+        voting_open: bool,
+        votes_cast: uint,
+        quorum: uint,
+        met_quorum: bool,
+        approved: bool,
+        same_epoch: bool,
+        executable_from: uint,
+        expired: bool,
+        executed: bool,
+        ready: bool,
+    }? {
+        return match proposals[id] {
+            some(proposal) => {
+                let cast = proposal.yes + proposal.no;
+                let quorum = get_quorum();
+                let executable_from = proposal.voting_ends_at + EXECUTION_DELAY;
+                let voting_open = block.burn_height < proposal.voting_ends_at;
+                let met_quorum = cast >= quorum;
+                let approved = cast > 0 && proposal.yes * MAX_BIPS / cast >= APPROVAL_BIPS;
+                let same_epoch = proposal.epoch == current_epoch();
+                let expired = block.burn_height >= executable_from + EXECUTION_WINDOW;
+                some({
+                    voting_open: voting_open,
+                    votes_cast: cast,
+                    quorum: quorum,
+                    met_quorum: met_quorum,
+                    approved: approved,
+                    same_epoch: same_epoch,
+                    executable_from: executable_from,
+                    expired: expired,
+                    executed: proposal.executed,
+                    ready: !voting_open
+                        && met_quorum
+                        && approved
+                        && same_epoch
+                        && !expired
+                        && !proposal.executed
+                        && block.burn_height >= executable_from,
+                })
+            },
+            none => none,
+        };
+    }
+
+    readonly fn current_epoch(): uint {
+        return pool.get_config().epoch_count;
+    }
+
+    // Raising a proposal -- one typed entry point per kind
+
+    // The record is printed as stored, which it is: just written.
+    @allow(unwrap-panic)
+    private fn open_proposal(fields: Fields): Result<uint, uint> {
+        let id = proposal_count;
+        require(get_weight(tx.sender) > 0, ERR_NOT_A_MEMBER);
+        // Without a live epoch the quorum is 0.
+        require(pool.get_live_epoch().is_some(), ERR_NO_LIVE_EPOCH);
+
+        proposals[id] = {
+            ...fields,
+            proposer: tx.sender,
+            epoch: current_epoch(),
+            created_at: block.burn_height,
+            voting_ends_at: block.burn_height + VOTING_PERIOD,
+            yes: 0,
+            no: 0,
+            executed: false,
+        };
+        proposal_count = id + 1;
+        print({ ...proposals[id]!, topic: "propose" });
+        return ok(id);
+    }
+
+    const NO_HASH: Buff<32>? = none;
+    const NO_PRINCIPAL: principal? = none;
+    const NO_FLAG: bool? = none;
+    const NO_INDEX: uint? = none;
+
+    public fn propose_trust_signer(code_hash: Buff<32>): Result<uint, uint> {
+        return open_proposal({
+            kind: "trust-signer",
+            code_hash: some(code_hash),
+            target: NO_PRINCIPAL,
+            previous: NO_PRINCIPAL,
+            enabled: NO_FLAG,
+            index: NO_INDEX,
+        });
+    }
+
+    public fn propose_distrust_signer(code_hash: Buff<32>): Result<uint, uint> {
+        return open_proposal({
+            kind: "distrust-signer",
+            code_hash: some(code_hash),
+            target: NO_PRINCIPAL,
+            previous: NO_PRINCIPAL,
+            enabled: NO_FLAG,
+            index: NO_INDEX,
+        });
+    }
+
+    public fn propose_signer_change(
+        manager: principal,
+        old_manager: principal,
+    ): Result<uint, uint> {
+        return open_proposal({
+            kind: "signer-change",
+            code_hash: NO_HASH,
+            target: some(manager),
+            previous: some(old_manager),
+            enabled: NO_FLAG,
+            index: NO_INDEX,
+        });
+    }
+
+    public fn propose_operator_change(who: principal, enabled: bool): Result<uint, uint> {
+        return open_proposal({
+            kind: "operator-change",
+            code_hash: NO_HASH,
+            target: some(who),
+            previous: NO_PRINCIPAL,
+            enabled: some(enabled),
+            index: NO_INDEX,
+        });
+    }
+
+    /// Floor for `bind-next-bond`: index N+1 skips bond N. Read at bind time, so
+    /// the vote must complete before the bond becomes bindable.
+    public fn propose_next_bond(index: uint): Result<uint, uint> {
+        return open_proposal({
+            kind: "next-bond",
+            code_hash: NO_HASH,
+            target: NO_PRINCIPAL,
+            previous: NO_PRINCIPAL,
+            enabled: NO_FLAG,
+            index: some(index),
+        });
+    }
+
+    public fn propose_sweep(recipient: principal): Result<uint, uint> {
+        return open_proposal({
+            kind: "sweep",
+            code_hash: NO_HASH,
+            target: some(recipient),
+            previous: NO_PRINCIPAL,
+            enabled: NO_FLAG,
+            index: NO_INDEX,
+        });
+    }
+
+    // Voting
+
+    /// Weight is read and recorded at vote time; one vote per member per proposal.
+    public fn vote(
+        id: uint,
+        support: bool,
+    ): Result<{ proposal: uint, voter: principal, weight: uint, support: bool }, uint> {
+        let proposal = proposals[id] ?? return ERR_UNKNOWN_PROPOSAL;
+        let weight = get_weight(tx.sender);
+        require(block.burn_height < proposal.voting_ends_at, ERR_VOTING_CLOSED);
+        require(weight > 0, ERR_NOT_A_MEMBER);
+        require(
+            votes.insert({ proposal: id, voter: tx.sender }, { weight: weight, support: support }),
+            ERR_ALREADY_VOTED,
+        );
+
+        proposals[id] = {
+            ...proposal,
+            yes: proposal.yes + (if support { weight } else { 0 }),
+            no: proposal.no + (if support { 0 } else { weight }),
+        };
+        let result = { proposal: id, voter: tx.sender, weight: weight, support: support };
+        print({ ...result, topic: "vote" });
+        return ok(result);
+    }
+
+    // Execution -- permissionless once `get-status` reports `ready`
+
+    private fn authorize_execution(id: uint, kind: Ascii<24>): Result<Proposal, uint> {
+        let proposal = proposals[id] ?? return ERR_UNKNOWN_PROPOSAL;
+        let status = get_status(id) ?? return ERR_UNKNOWN_PROPOSAL;
+        require(proposal.kind == kind, ERR_WRONG_KIND);
+        require(!proposal.executed, ERR_ALREADY_EXECUTED);
+        require(!status.voting_open, ERR_VOTING_OPEN);
+        require(status.met_quorum, ERR_NO_QUORUM);
+        require(status.approved, ERR_REJECTED);
+        require(status.same_epoch, ERR_EPOCH_MOVED);
+        require(block.burn_height >= status.executable_from, ERR_TOO_EARLY);
+        require(!status.expired, ERR_EXPIRED);
+
+        proposals[id] = { ...proposal, executed: true };
+        print({ topic: "execute", proposal: id, kind: kind, yes: proposal.yes, no: proposal.no });
+        return ok(proposal);
+    }
+
+    // Each kind has the parameter it reads: forced, as the original does.
+    @allow(unwrap-panic)
+    public fn execute_trust_signer(
+        id: uint,
+    ): Result<{ code_hash: Buff<32>, trusted_at: uint, usable_from_epoch: uint }, uint> {
+        let proposal = authorize_execution(id, "trust-signer")?;
+        return ok(as contract { pool.trust_signer_manager(proposal.code_hash!)? }?);
+    }
+
+    @allow(unwrap-panic)
+    public fn execute_distrust_signer(id: uint): Result<bool, uint> {
+        let proposal = authorize_execution(id, "distrust-signer")?;
+        return ok(as contract { pool.distrust_signer_manager(proposal.code_hash!)? }?);
+    }
+
+    /// Traits cannot be stored: the executor passes them, checked against the vote.
+    public fn execute_signer_change(
+        id: uint,
+        manager: Trait<SignerManagerTrait>,
+        old_manager: Trait<SignerManagerTrait>,
+    ): Result<RegistrationUpdate, uint> {
+        let proposal = authorize_execution(id, "signer-change")?;
+        require(
+            some(contract.of(manager)) == proposal.target
+                && some(contract.of(old_manager)) == proposal.previous,
+            ERR_WRONG_TARGET,
+        );
+        return ok(as contract { pool.update_bond_registration(manager, old_manager)? }?);
+    }
+
+    @allow(unwrap-panic)
+    public fn execute_operator_change(id: uint): Result<principal, uint> {
+        let proposal = authorize_execution(id, "operator-change")?;
+        return ok(as contract { pool.update_operator(proposal.target!, proposal.enabled!)? }?);
+    }
+
+    @allow(unwrap-panic)
+    public fn execute_next_bond(id: uint): Result<uint, uint> {
+        let proposal = authorize_execution(id, "next-bond")?;
+        return ok(as contract { pool.set_next_bond(proposal.index!)? }?);
+    }
+
+    @allow(unwrap-panic)
+    public fn execute_sweep(id: uint): Result<uint, uint> {
+        let proposal = authorize_execution(id, "sweep")?;
+        return ok(as contract { pool.sweep_unattributed_principal(proposal.target!)? }?);
+    }
+}

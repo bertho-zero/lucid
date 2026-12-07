@@ -1,0 +1,8 @@
+contract Repro {
+    public fn deposit(sats: uint): Result<{ sats: uint, epoch: uint }, uint> {
+        let result = { sats: sats, epoch: 0 };
+        print({ ...result, topic: "deposit" });
+        print(clarity::merge({ topic: "deposit" }, result));
+        return ok(result);
+    }
+}

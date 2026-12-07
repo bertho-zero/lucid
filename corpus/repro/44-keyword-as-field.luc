@@ -1,0 +1,5 @@
+contract Repro {
+    private fn step(offset: uint, found: { from: uint, index: uint? }): { from: uint, index: uint? } {
+        return { ...found, index: some(found.from + offset) };
+    }
+}

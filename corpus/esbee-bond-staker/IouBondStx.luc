@@ -1,0 +1,70 @@
+// Lucid port of iou-bond-stx-1 (Esbee DAO, mainnet SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00).
+
+import pool from .esbee-dao-bond-staker-1;
+
+/// Bitcoin Staking Bond receipt: STX.
+///
+/// A non-transferable SIP-010 token mirroring a member's STX leg in
+/// `bond-staker`: balance = queued + bonded + released ustx. STX is only ever
+/// paid out on Stacks, so there is no locked counterpart. Only `bond-staker`
+/// mints or burns.
+contract IouBondStx {
+    const ERR_UNAUTHORIZED = err(7000);
+    const ERR_NOT_TRANSFERABLE = err(7001);
+
+    /// Only caller of [mint] and [burn].
+    const CONTROLLER = pool;
+
+    fungible bond_stx: Token;
+
+    // SIP-010
+
+    public fn transfer(
+        @name("amount_") amount: uint,
+        @name("sender_") sender: principal,
+        @name("recipient_") recipient: principal,
+        @name("memo_") memo: Buff<34>?,
+    ): Result<bool, uint> {
+        return ERR_NOT_TRANSFERABLE;
+    }
+
+    readonly fn get_name(): Result<Ascii<8>, uint> {
+        return ok("Bond STX");
+    }
+
+    readonly fn get_symbol(): Result<Ascii<7>, uint> {
+        return ok("bondSTX");
+    }
+
+    readonly fn get_decimals(): Result<uint, uint> {
+        return ok(6);
+    }
+
+    readonly fn get_balance(who: principal): Result<uint, uint> {
+        return ok(bond_stx.balance_of(who));
+    }
+
+    readonly fn get_total_supply(): Result<uint, uint> {
+        return ok(bond_stx.total_supply());
+    }
+
+    readonly fn get_token_uri(): Result<Utf8<256>?, uint> {
+        return ok(none);
+    }
+
+    // Controller
+
+    /// STX leg entered the pool.
+    public fn mint(amount: uint, recipient: principal): Result<bool, uint> {
+        require(contract.caller == CONTROLLER, ERR_UNAUTHORIZED);
+        return bond_stx.mint(amount, recipient);
+    }
+
+    /// STX leg paid out.
+    public fn burn(amount: uint, owner: principal): Result<bool, uint> {
+        require(contract.caller == CONTROLLER, ERR_UNAUTHORIZED);
+        // The pool burns the receipts of the member it pays: the caller is checked, not `owner`.
+        @allow(unchecked-sender)
+        return bond_stx.burn(amount, owner);
+    }
+}

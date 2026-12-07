@@ -1,0 +1,6 @@
+contract Repro {
+    const ERR_NOT_TRANSFERABLE = err(7001);
+    public fn transfer(_amount: uint, _sender: principal, _recipient: principal, _memo: Buff<34>?): Result<bool, uint> {
+        return ERR_NOT_TRANSFERABLE;
+    }
+}

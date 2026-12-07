@@ -1,0 +1,1660 @@
+// Lucid port of esbee-dao-bond-staker-1 (Esbee DAO, mainnet SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00).
+
+import treasury from .bond-treasury-1;
+import bridge from .bond-bridge-1;
+import iou_btc from .iou-bond-btc-1;
+import iou_stx from .iou-bond-stx-1;
+import sbtc_token from 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token;
+import pox_5, { signer-manager-trait as SignerManagerTrait } from 'SP000000000000000000002Q6VF78.pox-5;
+
+/// Bitcoin Staking Bond staker: a pooled pox-5 bond staker.
+///
+/// This contract is the pox-5 staker: allowlisted principal, sBTC and STX
+/// custodian towards pox-5. Members hold claims on this contract, mirrored by
+/// the non-transferable receipts `iou-bond-btc` and `iou-bond-stx`.
+/// Principal not held by pox-5 sits in `bond-treasury`; any sBTC held here is
+/// reward. The STX leg is held here because pox-5 locks the staker's own STX.
+///
+/// Epochs: one per bond staked. Epoch N+1 is a roll of epoch N into bond
+/// index+NEXT_BOND_OFFSET; pox-5 moves only the net sBTC difference and
+/// resizes the STX lock in place.
+/// Per member: sats and ustx (returned as deposited), shares (reward weight,
+/// 1 share = 1 committed sat). Leaving at a roll keeps the epoch's shares
+/// (`tail-epoch`); `unstake-sbtc-early` removes them and shrinks `total-shares`.
+/// A roll never fails for lack of allocation or STX: `stake` commits
+/// min(queued, allocation, STX-supported) and scales every member by the same
+/// fraction; the remainder is released once the old epoch stops paying.
+/// Rewards arrive as bare sBTC transfers; `sync-rewards` credits the oldest
+/// epoch still paying. An epoch pays until the midpoint of the next epoch's
+/// first cycle; at most two epochs pay at once and the latest never settles.
+/// Positions move at the roll, rewards at settlement; a member carried out of
+/// a paying epoch keeps a stash that `accrue-stash` draws until it settles.
+/// STX leg: `get-required-ustx` prices sats with the bound bond's terms,
+/// rounded up per deposit, so the pool never falls short of pox-5's minimum.
+/// Names follow pox-5: stake -> register-for-bond, unstake-sbtc -> unstake-sbtc,
+/// update-bond-registration -> update-bond-registration.
+///
+/// Lifecycle
+///
+/// ```text
+///   initialize          deployer, once: signer manager and operator.
+///   set-next-bond       operator, optional: floor on the next bond index.
+///   bind-next-bond      anyone, after the bond admin's `setup-bond` allowlists
+///                       this contract; reads terms from pox-5, opens deposits.
+///   deposit/deposit-stx anyone, while a bond is bound and its window is open.
+///   withdraw            depositor, until staked.
+///   stake               anyone, in the STAKE_WINDOW blocks before the prepare
+///                       phase; first call opens epoch 0, later calls roll.
+///   request-exit        member, released at the next roll.
+///   unstake-sbtc-early  member, committed sBTC back now.
+///   unstake-sbtc        anyone, after the live bond's 12 cycles; winds down.
+///   claim-*             anyone, for any member.
+/// ```
+///
+/// Nothing bond-specific is in the source; all terms are read at bind. The
+/// genesis bond starts at burn block 966,350 (cycle 143).
+contract BondStaker {
+    // Errors
+
+    const ERR_UNAUTHORIZED = err(2000);
+    const ERR_ALREADY_INITIALIZED = err(2001);
+    const ERR_NOT_INITIALIZED = err(2002);
+    const ERR_BOND_NOT_FOUND = err(2003);
+    const ERR_NOT_ALLOWLISTED = err(2004);
+    const ERR_ALLOCATION_EXCEEDED = err(2005);
+    const ERR_NOT_STAKED = err(2007);
+    const ERR_TOO_EARLY = err(2008);
+    const ERR_TOO_LATE = err(2009);
+    const ERR_NOTHING_DEPOSITED = err(2010);
+    const ERR_INVALID_SIGNER_MANAGER = err(2011);
+    const ERR_ALREADY_UNSTAKED = err(2012);
+    const ERR_POSITION_ACTIVE = err(2013);
+    const ERR_NOTHING_TO_CLAIM = err(2014);
+    const ERR_INVALID_AMOUNT = err(2016);
+    const ERR_SIGNER_NOT_REGISTERED = err(2017);
+    const ERR_NO_BOND_BOUND = err(2018);
+    const ERR_BOND_ALREADY_BOUND = err(2019);
+    const ERR_INVALID_BOND_INDEX = err(2020);
+    const ERR_INSUFFICIENT_STX = err(2021);
+    const ERR_NOT_EXITING = err(2022);
+    const ERR_ALREADY_EXITING = err(2023);
+    const ERR_UNKNOWN_EPOCH = err(2024);
+    const ERR_QUEUE_PENDING = err(2025);
+    const ERR_SIGNER_NOT_TRUSTED = err(2026);
+    const ERR_ALREADY_TRUSTED = err(2027);
+    const ERR_NOT_A_CONTRACT = err(2028);
+    const ERR_PRINCIPAL_IN_TRANSIT = err(2030);
+    const ERR_REWARDS_PENDING = err(2031);
+    // u2029 (ERR_BELOW_LAUNCH_FLOOR) retired; not reassigned.
+
+    // Protocol constants -- these mirror pox-5 and are not deployment knobs
+
+    /// Bond term in reward cycles (~6 months).
+    const BOND_LENGTH_CYCLES: uint = 12;
+
+    /// pox-5 opens a bond every 2 cycles; bond N+6 starts where bond N's term ends.
+    const NEXT_BOND_OFFSET = 6;
+
+    /// Burn blocks between a bind and the earliest `stake` (~4 days), so members can
+    /// read the terms and `request-exit`. Fits pox-5's setup window on each network.
+    const BIND_NOTICE = 576;
+
+    /// Bond periods `bind-next-bond` scans ahead (12 periods ~ 2 years).
+    const BOND_SEARCH = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+
+    /// Max distance of a `set-next-bond` floor past `earliest-reachable-bond`. It
+    /// bounds the protocol floor, not the pool's; floors cannot be walked stepwise.
+    const MAX_SKIP = 100;
+
+    /// Length of the `stake` window in burn blocks (~2 days). It closes where the
+    /// prepare phase before the bond opens -- see `stake-window-end-of`.
+    const STAKE_WINDOW = 288;
+
+    /// uSTX slack when inverting `get-required-ustx`, which rounds up twice.
+    const USTX_ROUNDING_SLACK = 2;
+
+    /// Fixed-point scale for the per-share reward accumulator.
+    const PRECISION = 1_000_000_000_000; // 1e12
+
+    /// Closed epochs one settlement catches up on; settle again for more.
+    const CATCHUP_STEPS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+    /// Only this principal may `initialize` the contract.
+    const DEPLOYER = tx.sender;
+
+    // Configuration
+
+    state initialized: bool = false;
+
+    /// May `set-next-bond` and move the pool between trusted signer managers. No
+    /// access to deposits; `stake` and `unstake-sbtc` stay permissionless. A set.
+    map operators: Map<principal, bool>;
+
+    /// The signer manager the pool stakes through. `stake` only accepts this one.
+    state signer_manager: principal = tx.sender;
+
+    /// Code hashes of signer managers the pool may move onto, stamped with the epoch
+    /// count when added; usable only after the pool has rolled out of that epoch.
+    map trusted_signers: Map<Buff<32>, uint>;
+
+    // The bound bond -- the one the next `stake` will commit to
+
+    state bond_bound: bool = false;
+    /// When the bond was bound. `stake` waits BIND_NOTICE blocks past it.
+    state bound_at_height: uint = 0;
+    state pending_bond_index: uint = 0;
+    state pending_max_sats: uint = 0;
+    /// `stx-value-ratio` is uSTX per 100 sats, `min-ustx-ratio` is in bips.
+    state pending_stx_value_ratio: uint = 0;
+    state pending_min_ustx_ratio: uint = 0;
+    state pending_start_height: uint = 0;
+    state pending_unlock_height: uint = 0;
+
+    /// Floor on the bond index `bind-next-bond` may take (`set-next-bond`). A floor,
+    /// not a pin: skip bond N by setting N+1; the walk continues past unset periods.
+    state min_bond_index: uint = 0;
+
+    // Epochs
+
+    /// The record of an epoch, in [epochs].
+    struct Epoch {
+        bond_index: uint,
+        first_reward_cycle: uint,
+        unlock_burn_height: uint,
+        staked_at_height: uint,
+        /// `staked-sats / eligible-sats` scales every member carried into the epoch.
+        /// `staked-sats` is fixed at the roll; `total-shares` is what is still in.
+        eligible_sats: uint,
+        total_shares: uint,
+        staked_sats: uint,
+        staked_ustx: uint,
+        /// Rewards per share (PRECISION-scaled) and the total credited so far.
+        reward_index: uint,
+        credited: uint,
+        /// Credit belonging to shares that have left; keeps `credited`, recomputed
+        /// from `total-shares * reward-index`, from dropping when shares leave.
+        credit_offset: uint,
+    }
+
+    /// One record per bond staked. Frozen at `stake` except the reward fields and
+    /// `total-shares`, which shrinks on early unstakes.
+    map epochs: Map<uint, Epoch>;
+
+    /// Number of epochs opened. The live epoch is `epoch-count - 1`.
+    state epoch_count: uint = 0;
+
+    /// Set by `unstake-sbtc`. The pool never stakes again.
+    state finished: bool = false;
+
+    // Pooled principal
+    //
+    //   queued    deposited, not yet committed. In the treasury; withdrawable.
+    //   bonded    committed to the live bond. In pox-5's custody.
+    //   exiting   the part of `bonded` that the next roll will release.
+    //   released  no longer committed, waiting to be claimed. In the treasury.
+    //
+    // Invariant: `queued-sats + released-sats` = treasury sBTC balance.
+
+    state queued_sats: uint = 0;
+    state queued_ustx: uint = 0;
+    state bonded_sats: uint = 0;
+    state bonded_ustx: uint = 0;
+    state exiting_sats: uint = 0;
+    state exiting_ustx: uint = 0;
+    state released_sats: uint = 0;
+    state released_ustx: uint = 0;
+
+    /// Principal moved from the treasury into this contract for the length of a
+    /// growing roll; `register-for-bond` may call back in, so readers subtract it.
+    state principal_in_transit: uint = 0;
+
+    // sBTC bridge: L1 BTC deposits are announced (with their STX leg) before
+    // broadcast, addressed to the treasury, then confirmed from the sBTC registry.
+
+    /// Announced, not yet swept: hold allocation room, STX leg paid, no sBTC yet.
+    state announced_sats: uint = 0;
+
+    /// Locked in the bridge for unsettled withdrawals; in the treasury until swept.
+    state withdrawing_sats: uint = 0;
+
+    // Pooled rewards. Credit is derived from the reward index in one step, never
+    // accumulated per sync, so pool and member credit floor the same way.
+
+    state total_credited: uint = 0;
+    state total_paid: uint = 0;
+
+    /// A member's position.
+    struct Member {
+        /// Reward weight, from `settled-epoch` until the member leaves.
+        shares: uint,
+        /// Committed principal.
+        bonded_sats: uint,
+        bonded_ustx: uint,
+        /// Deposited, not yet committed. Withdrawable until `queued-epoch` opens.
+        queued_sats: uint,
+        queued_ustx: uint,
+        queued_epoch: uint,
+        /// No longer committed (exit or roll haircut). Claimable.
+        released_sats: uint,
+        released_ustx: uint,
+        /// `reward-index` snapshots epoch `settled-epoch`; `pending` is unpaid.
+        settled_epoch: uint,
+        reward_index: uint,
+        pending: uint,
+        /// Claim kept on an epoch the roll carried them out of while it still pays.
+        tail_epoch: uint?,
+        tail_shares: uint,
+        tail_index: uint,
+        /// Epoch in which they asked to leave; the roll out of it releases them.
+        exit_epoch: uint?,
+    }
+
+    /// The members, by principal.
+    map members: Map<principal, Member>;
+
+    // What pox-5 answers, as this contract returns it. pox-5 is a boot contract, not a dependency
+    // that the compiler reads: its results are spelled out here.
+
+    /// The registration that pox-5's `register-for-bond` returns.
+    type Registration = {
+        amount_ustx: uint,
+        bond_index: uint,
+        btc_lockup: { txs: List<{ output_index: uint, txid: Buff<32> }, 10>?, type: Ascii<2> },
+        first_reward_cycle: uint,
+        is_l1_lock: bool,
+        sats_total: uint,
+        signer: principal,
+        staker: principal,
+        unlock_burn_height: uint,
+        unlock_cycle: uint,
+    };
+
+    /// What pox-5's `unstake-sbtc` returns.
+    type Unstaked = {
+        amount_withdrawn_sats: uint,
+        bond_index: uint,
+        new_amount_sats: uint,
+        signer: principal,
+        staker: principal,
+    };
+
+    /// What pox-5's `update-bond-registration` returns.
+    type RegistrationUpdate = {
+        amount_sats: uint,
+        amount_ustx: uint,
+        bond_index: uint,
+        first_reward_cycle: uint,
+        is_l1_lock: bool,
+        num_cycles: uint,
+        old_signer: principal,
+        signer: principal,
+        staker: principal,
+    };
+
+    // Read-only: configuration and pool state
+
+    readonly fn get_config(): {
+        initialized: bool,
+        signer_manager: principal,
+        epoch_count: uint,
+        finished: bool,
+        min_bond_index: uint,
+    } {
+        return {
+            initialized: initialized,
+            signer_manager: signer_manager,
+            epoch_count: epoch_count,
+            finished: finished,
+            min_bond_index: min_bond_index,
+        };
+    }
+
+    readonly fn is_operator(who: principal): bool {
+        return operators[who] ?? false;
+    }
+
+    /// Code hash of a deployed contract, as `trust-signer-manager` takes it.
+    readonly fn get_signer_manager_hash(manager: principal): Result<Buff<32>, uint> {
+        return clarity::`contract-hash?`(manager);
+    }
+
+    /// Epoch count at which this code hash was trusted, if it is.
+    readonly fn get_trusted_signer(code_hash: Buff<32>): uint? {
+        return trusted_signers[code_hash];
+    }
+
+    /// Whether `manager` is trusted and usable now.
+    readonly fn can_use_signer_manager(manager: principal): bool {
+        return match clarity::`contract-hash?`(manager) {
+            ok(code_hash) => match trusted_signers[code_hash] {
+                // Usable once an epoch later than `trusted-at - 1` has opened.
+                some(trusted_at) => epoch_count > trusted_at,
+                none => false,
+            },
+            err(_error) => false,
+        };
+    }
+
+    readonly fn get_bound_bond(): {
+        bound: bool,
+        bond_index: uint,
+        max_sats: uint,
+        stx_value_ratio: uint,
+        min_ustx_ratio: uint,
+        start_height: uint,
+        unlock_burn_height: uint,
+        stake_opens_at: uint,
+        stake_closes_at: uint,
+        stakeable: bool,
+        bound_at_height: uint,
+        notice_ends_at: uint,
+    } {
+        return {
+            bound: bond_bound,
+            bond_index: pending_bond_index,
+            max_sats: pending_max_sats,
+            stx_value_ratio: pending_stx_value_ratio,
+            min_ustx_ratio: pending_min_ustx_ratio,
+            start_height: pending_start_height,
+            unlock_burn_height: pending_unlock_height,
+            stake_opens_at: stake_window_start(),
+            stake_closes_at: stake_window_end(),
+            stakeable: can_still_stake(),
+            bound_at_height: bound_at_height,
+            notice_ends_at: bound_at_height + BIND_NOTICE,
+        };
+    }
+
+    readonly fn get_pool(): {
+        queued_sats: uint,
+        queued_ustx: uint,
+        bonded_sats: uint,
+        bonded_ustx: uint,
+        exiting_sats: uint,
+        exiting_ustx: uint,
+        released_sats: uint,
+        released_ustx: uint,
+        announced_sats: uint,
+        withdrawing_sats: uint,
+        total_credited: uint,
+        total_paid: uint,
+        unclaimed_rewards: uint,
+    } {
+        return {
+            queued_sats: queued_sats,
+            queued_ustx: queued_ustx,
+            bonded_sats: bonded_sats,
+            bonded_ustx: bonded_ustx,
+            exiting_sats: exiting_sats,
+            exiting_ustx: exiting_ustx,
+            released_sats: released_sats,
+            released_ustx: released_ustx,
+            announced_sats: announced_sats,
+            withdrawing_sats: withdrawing_sats,
+            total_credited: total_credited,
+            total_paid: total_paid,
+            unclaimed_rewards: get_unclaimed_rewards(),
+        };
+    }
+
+    readonly fn get_epoch(epoch: uint): Epoch? {
+        return epochs[epoch];
+    }
+
+    readonly fn get_live_epoch(): Epoch? {
+        return if epoch_count == 0 { none } else { epochs[epoch_count - 1] };
+    }
+
+    readonly fn get_member(member: principal): Member? {
+        return members[member];
+    }
+
+    /// What the next `stake` would commit. eligible = bonded - exiting + queued;
+    /// sats = min(eligible, allocation, STX-supported); short-ustx carries eligible.
+    readonly fn get_stake_preview(): {
+        eligible_sats: uint,
+        sats: uint,
+        ustx: uint,
+        required_ustx: uint,
+        short_ustx: uint,
+        scaled: bool,
+        stx_limited: bool,
+        allocation_limited: bool,
+    } {
+        let eligible = bonded_sats - exiting_sats + queued_sats;
+        let ustx = bonded_ustx - exiting_ustx + queued_ustx;
+        let required = get_required_ustx(eligible);
+        let allocation = pending_max_sats;
+        let affordable = get_sats_for_ustx(ustx);
+        let fits_allocation = if eligible < allocation { eligible } else { allocation };
+        let sats = if fits_allocation < affordable { fits_allocation } else { affordable };
+        return {
+            eligible_sats: eligible,
+            sats: sats,
+            ustx: ustx,
+            required_ustx: required,
+            short_ustx: if required > ustx { required - ustx } else { 0 },
+            scaled: sats < eligible,
+            stx_limited: affordable < fits_allocation,
+            allocation_limited: allocation < eligible,
+        };
+    }
+
+    /// STX leg pox-5 requires for `sats` under the bound bond's terms, rounded up.
+    readonly fn get_required_ustx(sats: uint): uint {
+        return ceil_div(
+            ceil_div(pending_stx_value_ratio * sats, 100) * pending_min_ustx_ratio,
+            10000,
+        );
+    }
+
+    /// Inverse of `get-required-ustx`: the most sats `ustx` carries. Tries the exact
+    /// quotient first; if it overshoots, recomputes with USTX_ROUNDING_SLACK held.
+    readonly fn get_sats_for_ustx(ustx: uint): uint {
+        let per_million = pending_stx_value_ratio * pending_min_ustx_ratio;
+        return if per_million == 0 {
+            0
+        } else {
+            let exact = ustx * 1_000_000 / per_million;
+            if get_required_ustx(exact) <= ustx {
+                exact
+            } else if ustx <= USTX_ROUNDING_SLACK {
+                0
+            } else {
+                (ustx - USTX_ROUNDING_SLACK) * 1_000_000 / per_million
+            }
+        };
+    }
+
+    /// Pooled principal not in pox-5's custody.
+    readonly fn get_treasury_balance(): uint {
+        return treasury.get_balance();
+    }
+
+    // sBTC answers `get-balance` with `ok`, always.
+    @allow(unwrap-panic)
+    private fn get_sbtc_balance(): uint {
+        return sbtc_token.get_balance(contract.self)!;
+    }
+
+    /// Credited, not yet paid out.
+    readonly fn get_unclaimed_rewards(): uint {
+        return total_credited - total_paid;
+    }
+
+    /// sBTC held beyond what is already recognised: the pot `sync-rewards` splits.
+    /// `principal-in-transit` is subtracted; everything else held here is reward.
+    readonly fn get_unrecognized_rewards(): uint {
+        let balance = get_sbtc_balance();
+        let recognized = get_unclaimed_rewards() + principal_in_transit;
+        return if balance > recognized { balance - recognized } else { 0 };
+    }
+
+    /// pox-5's prepare phase length; differs between mainnet and testnet.
+    // pox-5 answers `get-pox-info` with `ok`, always.
+    @allow(unwrap-panic)
+    readonly fn get_prepare_length(): uint {
+        return pox_5.get_pox_info()!.prepare_cycle_length;
+    }
+
+    /// Stake window close for a bond starting at `start`: where the preceding
+    /// prepare phase begins, since pox-5 registers nobody during it.
+    readonly fn stake_window_end_of(start: uint): uint {
+        let prepare = get_prepare_length();
+        return if start > prepare { start - prepare } else { 0 };
+    }
+
+    /// Stake window open: STAKE_WINDOW blocks before it closes.
+    readonly fn stake_window_start_of(start: uint): uint {
+        let closes = stake_window_end_of(start);
+        return if closes > STAKE_WINDOW { closes - STAKE_WINDOW } else { 0 };
+    }
+
+    readonly fn stake_window_start(): uint {
+        return stake_window_start_of(pending_start_height);
+    }
+
+    readonly fn stake_window_end(): uint {
+        return stake_window_end_of(pending_start_height);
+    }
+
+    /// False once the bound bond's window closed unstaked; it may then be rebound.
+    readonly fn can_still_stake(): bool {
+        return bond_bound && block.burn_height < stake_window_end();
+    }
+
+    /// Ended once the pool has rolled out of it; positions move only then.
+    readonly fn is_epoch_ended(epoch: uint): bool {
+        return epochs[epoch + 1].is_some();
+    }
+
+    /// Settled at the midpoint of the next epoch's first cycle: pox-5 pays twice per
+    /// cycle for the cycle just ended. The latest epoch never settles.
+    readonly fn is_epoch_settled(epoch: uint): bool {
+        return match epochs[epoch + 1] {
+            some(next) => block.burn_height
+                >= pox_5.distribution_cycle_to_burn_height(next.first_reward_cycle * 2 + 1),
+            none => false,
+        };
+    }
+
+    /// Epoch `sync-rewards` credits: the oldest still taking rewards (at most two).
+    readonly fn get_reward_epoch(): uint? {
+        let count = epoch_count;
+        return if count == 0 {
+            none
+        } else if count > 1 && !is_epoch_settled(count - 2) {
+            some(count - 2)
+        } else {
+            some(count - 1)
+        };
+    }
+
+    /// What the roll would commit plus announced bridge deposits not yet landed.
+    readonly fn get_committing_sats(): uint {
+        return get_stake_preview().eligible_sats + announced_sats;
+    }
+
+    /// Treasury sBTC the books do not attribute (returned bridge fee, unannounced
+    /// deposit, stray transfer). Never member principal.
+    readonly fn get_unattributed_principal(): uint {
+        let balance = get_treasury_balance();
+        let accounted = queued_sats + released_sats + withdrawing_sats;
+        return if balance > accounted { balance - accounted } else { 0 };
+    }
+
+    readonly fn ceil_div(numerator: uint, denominator: uint): uint {
+        return if denominator == 0 { 0 } else { (numerator + (denominator - 1)) / denominator };
+    }
+
+    /// Part of `amount` carried into `epoch`: scaled by staked/eligible, a property
+    /// of the roll, so late settlers scale the same as everyone carried by it.
+    readonly fn scale_into_epoch(amount: uint, epoch: uint): uint {
+        return match epochs[epoch] {
+            some(record) => if record.eligible_sats == 0
+                || record.staked_sats >= record.eligible_sats
+            {
+                amount
+            } else {
+                amount * record.staked_sats / record.eligible_sats
+            },
+            none => amount,
+        };
+    }
+
+    /// Part of `amount` the roll handed back. Floored separately, not as the
+    /// remainder of `scale-into-epoch`: both round down so the pool stays solvent.
+    readonly fn scale_released_from_epoch(amount: uint, epoch: uint): uint {
+        return match epochs[epoch] {
+            some(record) => if record.eligible_sats == 0
+                || record.staked_sats >= record.eligible_sats
+            {
+                0
+            } else {
+                amount * (record.eligible_sats - record.staked_sats) / record.eligible_sats
+            },
+            none => 0,
+        };
+    }
+
+    // Read-only: member state
+
+    /// The record with closed epochs settled, queued deposit committed, exit or
+    /// scale-back realised. Every member-facing function works from this.
+    readonly fn get_settled_member(member: principal): Member? {
+        return match members[member] {
+            some(record) => some(settle(record)),
+            none => none,
+        };
+    }
+
+    readonly fn get_claimable_rewards(member: principal): uint {
+        return match members[member] {
+            some(record) => settle(record).pending,
+            none => 0,
+        };
+    }
+
+    /// Released principal plus the queued deposit `withdraw` returns.
+    readonly fn get_claimable_principal(
+        member: principal,
+    ): { released_sats: uint, released_ustx: uint, queued_sats: uint, queued_ustx: uint } {
+        return match members[member] {
+            some(stored) => {
+                let record = settle(stored);
+                {
+                    released_sats: record.released_sats,
+                    released_ustx: record.released_ustx,
+                    queued_sats: record.queued_sats,
+                    queued_ustx: record.queued_ustx,
+                }
+            },
+            none => ({ released_sats: 0, released_ustx: 0, queued_sats: 0, queued_ustx: 0 }),
+        };
+    }
+
+    /// What `unstake-sbtc-early` would return and forfeit. `at-risk-rewards` is the
+    /// member's live-epoch share of unrecognised sBTC; zero while an old epoch pays.
+    readonly fn get_early_unstake_preview(member: principal): {
+        sats: uint,
+        ustx_at_roll: uint,
+        banked_rewards: uint,
+        at_risk_rewards: uint,
+        sync_first: bool,
+    } {
+        return match members[member] {
+            some(stored) => {
+                let record = settle(stored);
+                let at_risk = match get_live_epoch() {
+                    some(live) => {
+                        let live_shares = live.total_shares;
+                        if get_reward_epoch() == some(epoch_count - 1) && live_shares > 0 {
+                            get_unrecognized_rewards() * record.shares / live_shares
+                        } else {
+                            0
+                        }
+                    },
+                    none => 0,
+                };
+                {
+                    sats: record.bonded_sats,
+                    ustx_at_roll: record.bonded_ustx,
+                    banked_rewards: record.pending,
+                    at_risk_rewards: at_risk,
+                    // A full exit emptying the live epoch is refused while a sync would
+                    // still credit something -- see ERR_REWARDS_PENDING.
+                    sync_first: match get_live_epoch() {
+                        some(live) => record.shares == live.total_shares
+                            && get_reward_epoch() == some(epoch_count - 1)
+                            && get_recognizable_rewards() > 0,
+                        none => false,
+                    },
+                }
+            },
+            none => ({
+                sats: 0,
+                ustx_at_roll: 0,
+                banked_rewards: 0,
+                at_risk_rewards: 0,
+                sync_first: false,
+            }),
+        };
+    }
+
+    // Initialization
+
+    /// Deployer, once: signer manager and first operator.
+    public fn initialize(manager: principal, pool_operator: principal): Result<{
+        initialized: bool,
+        signer_manager: principal,
+        epoch_count: uint,
+        finished: bool,
+        min_bond_index: uint,
+    }, uint> {
+        require(tx.sender == DEPLOYER, ERR_UNAUTHORIZED);
+        require(!initialized, ERR_ALREADY_INITIALIZED);
+        require(pox_5.get_signer_info(manager).is_some(), ERR_SIGNER_NOT_REGISTERED);
+        // No deposits yet, so the first manager needs no notice.
+        trusted_signers[clarity::`contract-hash?`(manager) ?? return ERR_NOT_A_CONTRACT] = 0;
+        signer_manager = manager;
+        operators[pool_operator] = true;
+        initialized = true;
+        print({ ...get_config(), topic: "initialize" });
+        return ok(get_config());
+    }
+
+    /// Bindable: pox-5 has set the period up, this contract has an allowance, and
+    /// BIND_NOTICE fits before the stake window opens.
+    readonly fn bindable_bond(index: uint): bool {
+        let start = pox_5.bond_period_to_burn_height(index);
+        let opens = stake_window_start_of(start);
+        return pox_5.get_protocol_bond(index).is_some()
+            && (pox_5.get_bond_allowance(index, contract.self) ?? 0u) > 0u
+            && block.burn_height + BIND_NOTICE <= opens;
+    }
+
+    /// Earliest period the protocol leaves open, ignoring the members' floor: the
+    /// first whose window opens after BIND_NOTICE, no nearer than NEXT_BOND_OFFSET.
+    readonly fn earliest_reachable_bond(): uint {
+        let first = pox_5.bond_period_to_burn_height(0u);
+        let second = pox_5.bond_period_to_burn_height(1u);
+        // Period spacing is constant in pox-5; guarded against zero.
+        let spacing = if second > first { second - first } else { 1u };
+        // First start height whose window opens after the notice runs out.
+        let deadline = block.burn_height + BIND_NOTICE + STAKE_WINDOW + get_prepare_length();
+        let by_clock = if deadline <= first { 0 } else { ceil_div(deadline - first, spacing) };
+        let by_roll = match get_live_epoch() {
+            some(live) => live.bond_index + NEXT_BOND_OFFSET,
+            none => 0,
+        };
+        return if by_clock > by_roll { by_clock } else { by_roll };
+    }
+
+    /// Start of the walk: max(protocol floor, members' floor).
+    readonly fn earliest_bindable_bond(): uint {
+        let reachable = earliest_reachable_bond();
+        let by_members = min_bond_index;
+        return if reachable > by_members { reachable } else { by_members };
+    }
+
+    private fn check_bond_candidate(
+        offset: uint,
+        found: { `from`: uint, index: uint? },
+    ): { `from`: uint, index: uint? } {
+        return if found.index.is_some() {
+            found
+        } else {
+            let index = found.`from` + offset;
+            if bindable_bond(index) { { ...found, index: some(index) } } else { found }
+        };
+    }
+
+    /// First bindable period from `earliest-bindable-bond`; `none` if none yet.
+    readonly fn find_next_bond(): uint? {
+        return BOND_SEARCH.fold(check_bond_candidate, {
+            `from`: earliest_bindable_bond(),
+            index: none,
+        }).index;
+    }
+
+    /// Operator: floor for `bind-next-bond`. Skip bond N with N+1, aim at M with M,
+    /// u0 resets. Capped MAX_SKIP past the protocol floor, not the previous floor.
+    public fn set_next_bond(index: uint): Result<uint, uint> {
+        authorize_operator()?;
+        require(index <= earliest_reachable_bond() + MAX_SKIP, ERR_INVALID_BOND_INDEX);
+        min_bond_index = index;
+        print({ topic: "set-next-bond", index: index });
+        return ok(index);
+    }
+
+    /// Anyone: bind the next bond and open deposits. Index from `find-next-bond`,
+    /// allocation and terms from pox-5; needs the admin's `setup-bond` allowlist.
+    public fn bind_next_bond(): Result<{
+        bound: bool,
+        bond_index: uint,
+        max_sats: uint,
+        stx_value_ratio: uint,
+        min_ustx_ratio: uint,
+        start_height: uint,
+        unlock_burn_height: uint,
+        stake_opens_at: uint,
+        stake_closes_at: uint,
+        stakeable: bool,
+        bound_at_height: uint,
+        notice_ends_at: uint,
+    }, uint> {
+        require(initialized, ERR_NOT_INITIALIZED);
+        require(!finished, ERR_ALREADY_UNSTAKED);
+        // A bound bond whose window closed unstaked may be replaced.
+        require(!can_still_stake(), ERR_BOND_ALREADY_BOUND);
+        let index = find_next_bond() ?? return ERR_BOND_NOT_FOUND;
+        let bond = pox_5.get_protocol_bond(index) ?? return ERR_BOND_NOT_FOUND;
+        let allowance = pox_5.get_bond_allowance(index, contract.self)
+            ?? return ERR_NOT_ALLOWLISTED;
+        let start_height = pox_5.bond_period_to_burn_height(index);
+        let start_cycle = pox_5.bond_period_to_reward_cycle(index);
+        let unlock_height = pox_5.reward_cycle_to_burn_height(start_cycle + BOND_LENGTH_CYCLES);
+        // Both hold by construction of `find-next-bond`; asserted for readers.
+        require(
+            block.burn_height + BIND_NOTICE <= stake_window_start_of(start_height),
+            ERR_TOO_LATE,
+        );
+        require(
+            match get_live_epoch() {
+                some(live) => index >= live.bond_index + NEXT_BOND_OFFSET,
+                none => true,
+            },
+            ERR_INVALID_BOND_INDEX,
+        );
+
+        pending_bond_index = index;
+        // The whole allowance; `stake` scales to whatever turned up.
+        pending_max_sats = allowance;
+        pending_stx_value_ratio = bond.stx_value_ratio;
+        pending_min_ustx_ratio = bond.min_ustx_ratio;
+        pending_start_height = start_height;
+        pending_unlock_height = unlock_height;
+        bound_at_height = block.burn_height;
+        bond_bound = true;
+
+        print({ ...get_bound_bond(), topic: "bind-next-bond" });
+        return ok(get_bound_bond());
+    }
+
+    // Deposits
+
+    /// Deposit `sats` plus the STX leg (`get-required-ustx`). sBTC goes to the
+    /// treasury; STX is held here because pox-5 locks the staker's own STX.
+    public fn deposit(
+        sats: uint,
+    ): Result<{ depositor: principal, sats: uint, ustx: uint, queued_epoch: uint }, uint> {
+        let ustx = get_required_ustx(sats);
+        let record = settle(get_or_create_member(tx.sender));
+        let depositor = tx.sender;
+        require(bond_bound, ERR_NO_BOND_BOUND);
+        // Closes with the stake window: later deposits would price a bond the pool
+        // can no longer enter.
+        require(block.burn_height < stake_window_end(), ERR_TOO_LATE);
+        require(sats > 0, ERR_INVALID_AMOUNT);
+        require(get_committing_sats() + sats <= pending_max_sats, ERR_ALLOCATION_EXCEEDED);
+        queue_for_next_bond(record, depositor, sats, ustx)?;
+
+        let result = { depositor: depositor, sats: sats, ustx: ustx, queued_epoch: epoch_count };
+        print({ ...result, topic: "deposit" });
+        return ok(result);
+    }
+
+    /// Add STX only, to close `short-ustx` in `get-stake-preview` before a roll.
+    /// Returned to the depositor like any deposit.
+    public fn deposit_stx(
+        ustx: uint,
+    ): Result<{ depositor: principal, ustx: uint, queued_epoch: uint }, uint> {
+        let record = settle(get_or_create_member(tx.sender));
+        let depositor = tx.sender;
+        require(bond_bound, ERR_NO_BOND_BOUND);
+        require(block.burn_height < stake_window_end(), ERR_TOO_LATE);
+        require(ustx > 0, ERR_INVALID_AMOUNT);
+        queue_for_next_bond(record, depositor, 0, ustx)?;
+
+        let result = { depositor: depositor, ustx: ustx, queued_epoch: epoch_count };
+        print({ ...result, topic: "deposit-stx" });
+        return ok(result);
+    }
+
+    /// Take back the whole queued deposit; possible until `stake` commits it.
+    public fn withdraw(): Result<{ depositor: principal, sats: uint, ustx: uint }, uint> {
+        let record = settle(members[tx.sender] ?? return ERR_NOTHING_DEPOSITED);
+        let sats = record.queued_sats;
+        let ustx = record.queued_ustx;
+        let depositor = tx.sender;
+        require(sats + ustx > 0, ERR_NOTHING_DEPOSITED);
+
+        members[depositor] = { ...record, queued_sats: 0, queued_ustx: 0 };
+        queued_sats -= sats;
+        queued_ustx -= ustx;
+        pay_principal(depositor, sats, ustx)?;
+
+        let result = { depositor: depositor, sats: sats, ustx: ustx };
+        print({ ...result, topic: "withdraw" });
+        return ok(result);
+    }
+
+    // The bond position
+
+    /// Anyone, in the stake window: first call opens epoch 0, later calls roll into
+    /// the bound bond, adding queued deposits, releasing exits. Commits what fits.
+    public fn stake(manager: Trait<SignerManagerTrait>): Result<Registration, uint> {
+        let preview = get_stake_preview();
+        let eligible = preview.eligible_sats;
+        let sats = preview.sats;
+        let ustx = preview.ustx;
+        let index = pending_bond_index;
+        let custodied = bonded_sats;
+        let epoch = epoch_count;
+        let start_cycle = pox_5.bond_period_to_reward_cycle(index);
+        require(bond_bound, ERR_NO_BOND_BOUND);
+        require(!finished, ERR_ALREADY_UNSTAKED);
+        require(contract.of(manager) == signer_manager, ERR_INVALID_SIGNER_MANAGER);
+        require(eligible > 0, ERR_NOTHING_DEPOSITED);
+        // No usable STX for this bond.
+        require(sats > 0, ERR_INSUFFICIENT_STX);
+        require(block.burn_height >= stake_window_start(), ERR_TOO_EARLY);
+        require(block.burn_height < stake_window_end(), ERR_TOO_LATE);
+        // Notice check after the window check, so a closed window reads TOO_LATE.
+        require(block.burn_height >= bound_at_height + BIND_NOTICE, ERR_TOO_EARLY);
+
+        // pox-5 pulls only the net increase, so top up from the treasury first;
+        // flagged in transit so the balance still reads as reward meanwhile.
+        if sats > custodied {
+            principal_in_transit = sats - custodied;
+            treasury.payout(sats - custodied, contract.self)?;
+        }
+
+        // The net difference, whichever way it moves.
+        let result = as contract with ft(
+            sbtc_token,
+            "sbtc-token",
+            if sats > custodied { sats - custodied } else { custodied - sats },
+        ), staking(ustx), pox {
+            let registered = pox_5.register_for_bond(index, manager, ustx, err(sats), none)?;
+            // A shrinking roll refunds the difference here; forward to treasury.
+            if sats < custodied {
+                // `tx.sender` is the pool here: the sender of the refund.
+                @allow(sender-in-as-contract)
+                sbtc_token.transfer(custodied - sats, tx.sender, treasury, none)?;
+            }
+            registered
+        }?;
+        principal_in_transit = 0;
+
+        epochs[epoch] = {
+            bond_index: index,
+            first_reward_cycle: start_cycle,
+            unlock_burn_height: pending_unlock_height,
+            staked_at_height: block.burn_height,
+            eligible_sats: eligible,
+            total_shares: sats,
+            staked_sats: sats,
+            staked_ustx: ustx,
+            reward_index: 0,
+            credited: 0,
+            credit_offset: 0,
+        };
+        epoch_count = epoch + 1;
+
+        // Exits and the roll haircut are released; the rest carries across.
+        released_sats += exiting_sats + (eligible - sats);
+        released_ustx += exiting_ustx;
+        exiting_sats = 0;
+        exiting_ustx = 0;
+        queued_sats = 0;
+        queued_ustx = 0;
+        bonded_sats = sats;
+        bonded_ustx = ustx;
+        bond_bound = false;
+
+        print({
+            ...result,
+            topic: "stake",
+            epoch: epoch,
+            shares: sats,
+            eligible_sats: eligible,
+            released_sats: eligible - sats,
+        });
+        return ok(result);
+    }
+
+    /// Anyone, after the live bond's unlock height: pull the sBTC out of pox-5 and
+    /// release every position. pox-5 is skipped when nothing is left staked.
+    public fn unstake_sbtc(
+        manager: Trait<SignerManagerTrait>,
+    ): Result<{ sats: uint, ustx: uint, pox: Unstaked? }, uint> {
+        let live = get_live_epoch() ?? return ERR_NOT_STAKED;
+        let sats = bonded_sats;
+        let ustx = bonded_ustx;
+        require(!finished, ERR_ALREADY_UNSTAKED);
+        require(contract.of(manager) == signer_manager, ERR_INVALID_SIGNER_MANAGER);
+        require(block.burn_height >= live.unlock_burn_height, ERR_TOO_EARLY);
+
+        finished = true;
+        bond_bound = false;
+        released_sats += sats;
+        released_ustx += ustx;
+        bonded_sats = 0;
+        bonded_ustx = 0;
+        exiting_sats = 0;
+        exiting_ustx = 0;
+
+        let pox = if sats > 0 {
+            // sBTC returns here and is forwarded to the treasury; STX unlocks.
+            some(
+                as contract with ft(sbtc_token, "sbtc-token", sats), pox {
+                    let unstaked = pox_5.unstake_sbtc(manager, sats)?;
+                    @allow(sender-in-as-contract)
+                    sbtc_token.transfer(sats, tx.sender, treasury, none)?;
+                    unstaked
+                }?,
+            )
+        } else {
+            none
+        };
+        let result = { sats: sats, ustx: ustx, pox: pox };
+        print({ ...result, topic: "unstake-sbtc" });
+        return ok(result);
+    }
+
+    /// Operator: move the stake to another trusted signer manager. Positions kept.
+    public fn update_bond_registration(
+        manager: Trait<SignerManagerTrait>,
+        old_manager: Trait<SignerManagerTrait>,
+    ): Result<RegistrationUpdate, uint> {
+        authorize_operator()?;
+        require(get_live_epoch().is_some(), ERR_NOT_STAKED);
+        require(!finished, ERR_ALREADY_UNSTAKED);
+        require(contract.of(old_manager) == signer_manager, ERR_INVALID_SIGNER_MANAGER);
+        require(can_use_signer_manager(contract.of(manager)), ERR_SIGNER_NOT_TRUSTED);
+
+        signer_manager = contract.of(manager);
+
+        // No asset moves.
+        let result = as contract with pox {
+            pox_5.update_bond_registration(manager, old_manager, none)?
+        }?;
+        print({ ...result, topic: "update-bond-registration" });
+        return ok(result);
+    }
+
+    // Who the operator is
+
+    /// Operator: add or remove an operator, never yourself. Handover: enable the
+    /// newcomer, who disables you. May end empty; `unstake-sbtc` needs no operator.
+    public fn update_operator(who: principal, enabled: bool): Result<principal, uint> {
+        authorize_operator()?;
+        require(tx.sender != who, ERR_UNAUTHORIZED);
+        operators[who] = enabled;
+        print({ topic: "update-operator", operator: who, enabled: enabled });
+        return ok(who);
+    }
+
+    // The signer managers the operator may choose from
+
+    /// Operator: trust a code hash, usable from the next epoch so members can
+    /// leave at the roll first. A hash, so it can be vetted before deployment.
+    public fn trust_signer_manager(
+        code_hash: Buff<32>,
+    ): Result<{ code_hash: Buff<32>, trusted_at: uint, usable_from_epoch: uint }, uint> {
+        let trusted_at = epoch_count;
+        authorize_operator()?;
+        // Re-adding must not restart the clock.
+        require(trusted_signers.insert(code_hash, trusted_at), ERR_ALREADY_TRUSTED);
+        let result = {
+            code_hash: code_hash,
+            trusted_at: trusted_at,
+            usable_from_epoch: trusted_at + 1,
+        };
+        print({ ...result, topic: "trust-signer-manager" });
+        return ok(result);
+    }
+
+    /// Operator: distrust a code hash, effective at once. Does not undo a move made.
+    public fn distrust_signer_manager(code_hash: Buff<32>): Result<bool, uint> {
+        authorize_operator()?;
+        require(trusted_signers.delete(code_hash), ERR_SIGNER_NOT_TRUSTED);
+        print({ topic: "distrust-signer-manager", code_hash: code_hash });
+        return ok(true);
+    }
+
+    // Leaving
+
+    /// Member: be released at the next roll (or by `unstake-sbtc`). The queued part
+    /// is refunded now; the committed part keeps its shares until the epoch settles.
+    public fn request_exit(): Result<{
+        member: principal,
+        sats: uint,
+        ustx: uint,
+        refunded_sats: uint,
+        refunded_ustx: uint,
+        exit_epoch: uint,
+    }, uint> {
+        let record = settle(members[tx.sender] ?? return ERR_NOTHING_DEPOSITED);
+        let member = tx.sender;
+        let sats = record.bonded_sats;
+        let ustx = record.bonded_ustx;
+        let refund_sats = record.queued_sats;
+        let refund_ustx = record.queued_ustx;
+        let epoch = epoch_count;
+        require(epoch > 0, ERR_NOT_STAKED);
+        require(!finished, ERR_ALREADY_UNSTAKED);
+        require(record.exit_epoch.is_none(), ERR_ALREADY_EXITING);
+        require(sats > 0, ERR_NOTHING_DEPOSITED);
+
+        members[member] = {
+            ...record,
+            queued_sats: 0,
+            queued_ustx: 0,
+            exit_epoch: some(epoch - 1),
+        };
+        queued_sats -= refund_sats;
+        queued_ustx -= refund_ustx;
+        exiting_sats += sats;
+        exiting_ustx += ustx;
+        pay_principal(member, refund_sats, refund_ustx)?;
+
+        let result = {
+            member: member,
+            sats: sats,
+            ustx: ustx,
+            refunded_sats: refund_sats,
+            refunded_ustx: refund_ustx,
+            exit_epoch: epoch - 1,
+        };
+        print({ ...result, topic: "request-exit" });
+        return ok(result);
+    }
+
+    /// Member: withdraw a `request-exit` before the roll realises it.
+    public fn cancel_exit(): Result<{ member: principal, sats: uint, ustx: uint }, uint> {
+        let record = settle(members[tx.sender] ?? return ERR_NOTHING_DEPOSITED);
+        let member = tx.sender;
+        let epoch = record.exit_epoch ?? return ERR_NOT_EXITING;
+        // An exit set by `unstake-sbtc-early` has no sats or shares to return to;
+        // cancelling would carry bare STX into the next bond.
+        require(record.bonded_sats > 0, ERR_NOTHING_DEPOSITED);
+        // Only a request from the live epoch is still ahead of its roll.
+        require(epoch == epoch_count - 1, ERR_POSITION_ACTIVE);
+        require(!finished, ERR_ALREADY_UNSTAKED);
+
+        members[member] = { ...record, exit_epoch: none };
+        exiting_sats -= record.bonded_sats;
+        exiting_ustx -= record.bonded_ustx;
+
+        let result = { member: member, sats: record.bonded_sats, ustx: record.bonded_ustx };
+        print({ ...result, topic: "cancel-exit" });
+        return ok(result);
+    }
+
+    /// Member: take committed sBTC back now via pox-5 `unstake-sbtc`. The STX leg is
+    /// released at the roll; unrecognised rewards and the rest of the bond are lost.
+    public fn unstake_sbtc_early(manager: Trait<SignerManagerTrait>, sats: uint): Result<{
+        member: principal,
+        epoch: uint,
+        sats: uint,
+        remaining_sats: uint,
+        shares_after: uint,
+        ustx_at_roll: uint,
+        exiting: bool,
+        pox: Unstaked,
+    }, uint> {
+        // Checked here so a mismatch reads as this contract's error.
+        require(contract.of(manager) == signer_manager, ERR_INVALID_SIGNER_MANAGER);
+        // Ledger first, so a pool refusal reads as the pool's error. One tx.
+        let booked = apply_early_unstake(tx.sender, sats)?;
+        // pox-5 returns the sats here; forwarded to the treasury.
+        let unstaked = as contract with ft(sbtc_token, "sbtc-token", sats), pox {
+            let removed = pox_5.unstake_sbtc(manager, sats)?;
+            @allow(sender-in-as-contract)
+            sbtc_token.transfer(sats, tx.sender, treasury, none)?;
+            removed
+        }?;
+        let result = { ...booked, pox: unstaked };
+        print({ ...result, topic: "unstake-sbtc-early" });
+        return ok(result);
+    }
+
+    /// Ledger half of `unstake-sbtc-early`, split out so the fuzzer can drive it
+    /// without a protocol bond on simnet.
+    private fn apply_early_unstake(member: principal, sats: uint): Result<{
+        member: principal,
+        epoch: uint,
+        sats: uint,
+        remaining_sats: uint,
+        shares_after: uint,
+        ustx_at_roll: uint,
+        exiting: bool,
+    }, uint> {
+        let record = settle(members[member] ?? return ERR_NOTHING_DEPOSITED);
+        let live = get_live_epoch() ?? return ERR_NOT_STAKED;
+        let epoch = epoch_count - 1;
+        let held = record.bonded_sats;
+        let leaving_all = sats == held;
+        require(!finished, ERR_ALREADY_UNSTAKED);
+        // An exiting member's sats are already promised to the roll.
+        require(record.exit_epoch.is_none(), ERR_ALREADY_EXITING);
+        require(held > 0, ERR_NOTHING_DEPOSITED);
+        require(sats > 0, ERR_INVALID_AMOUNT);
+        // Underflow guards; all implied by the pool's invariants.
+        require(
+            sats <= held
+                && sats <= record.shares
+                && sats <= live.total_shares
+                && sats <= bonded_sats,
+            ERR_INVALID_AMOUNT,
+        );
+
+        let shares_left = live.total_shares - sats;
+        // The last shares out remove the denominator: a pot `sync-rewards` would
+        // still credit to this epoch must be recognised first; dust does not.
+        require(
+            !(shares_left == 0
+                && get_reward_epoch() == some(epoch)
+                && get_recognizable_rewards() > 0),
+            ERR_REWARDS_PENDING,
+        );
+        // Future rewards split by what remains; `credit-offset` keeps the credit.
+        epochs[epoch] = {
+            ...live,
+            total_shares: shares_left,
+            credit_offset: live.credited - shares_left * live.reward_index / PRECISION,
+        };
+        members[member] = {
+            ...record,
+            shares: record.shares - sats,
+            bonded_sats: held - sats,
+            released_sats: record.released_sats + sats,
+            // Nothing committed left: the roll frees the STX leg.
+            exit_epoch: if leaving_all { some(epoch) } else { record.exit_epoch },
+        };
+        bonded_sats -= sats;
+        released_sats += sats;
+        // Only the STX joins the exiting side; the sats are already released.
+        if leaving_all {
+            exiting_ustx += record.bonded_ustx;
+        }
+
+        return ok({
+            member: member,
+            epoch: epoch,
+            sats: sats,
+            remaining_sats: held - sats,
+            shares_after: shares_left,
+            ustx_at_roll: if leaving_all { record.bonded_ustx } else { 0 },
+            exiting: leaving_all,
+        });
+    }
+
+    // Rewards
+
+    /// The `sync-rewards` arithmetic: new index, new credited total and the amount
+    /// recognised. Zero when `total-shares` is 0 or the surplus is sub-share dust.
+    private fn reward_split(
+        record: Epoch,
+    ): { reward_index: uint, credited: uint, recognized: uint } {
+        let shares = record.total_shares;
+        let delta = if shares > 0 { get_unrecognized_rewards() * PRECISION / shares } else { 0 };
+        let next_index = record.reward_index + delta;
+        // Recomputed from the index, not accumulated -- see `total-credited`.
+        let credited = shares * next_index / PRECISION + record.credit_offset;
+        return {
+            reward_index: next_index,
+            credited: credited,
+            recognized: credited - record.credited,
+        };
+    }
+
+    /// What `sync-rewards` would credit now; zero when it would refuse.
+    readonly fn get_recognizable_rewards(): uint {
+        return match get_reward_epoch() {
+            some(epoch) => match epochs[epoch] {
+                some(record) => reward_split(record).recognized,
+                none => 0,
+            },
+            none => 0,
+        };
+    }
+
+    /// Anyone: split the unrecognised sBTC across the reward epoch's shares. Leaves
+    /// sub-share dust for a later call. Refused mid-roll (ERR_PRINCIPAL_IN_TRANSIT).
+    public fn sync_rewards(): Result<{ epoch: uint, recognized: uint, reward_index: uint }, uint> {
+        let epoch = get_reward_epoch() ?? return ERR_NOT_STAKED;
+        let record = epochs[epoch] ?? return ERR_UNKNOWN_EPOCH;
+        let split = reward_split(record);
+        let next_index = split.reward_index;
+        let credited = split.credited;
+        let recognized = split.recognized;
+        require(principal_in_transit == 0, ERR_PRINCIPAL_IN_TRANSIT);
+        require(recognized > 0, ERR_NOTHING_TO_CLAIM);
+
+        epochs[epoch] = { ...record, reward_index: next_index, credited: credited };
+        total_credited += recognized;
+
+        let result = { epoch: epoch, recognized: recognized, reward_index: next_index };
+        print({ ...result, topic: "sync-rewards" });
+        return ok(result);
+    }
+
+    /// Anyone: pay `member` their settled rewards.
+    public fn claim_rewards(member: principal): Result<uint, uint> {
+        let record = settle(members[member] ?? return ERR_NOTHING_DEPOSITED);
+        let amount = record.pending;
+        require(amount > 0, ERR_NOTHING_TO_CLAIM);
+
+        members[member] = { ...record, pending: 0 };
+        // Never exceeds `total-credited`: member and epoch credit floor alike.
+        total_paid += amount;
+
+        as contract with ft(sbtc_token, "sbtc-token", amount) {
+            @allow(sender-in-as-contract)
+            sbtc_token.transfer(amount, tx.sender, member, none)?
+        }?;
+
+        print({ topic: "claim-rewards", member: member, amount: amount });
+        return ok(amount);
+    }
+
+    /// Anyone: pay `member` their released principal. Shares stay on the books, so
+    /// rewards still owed keep settling.
+    public fn claim_principal(
+        member: principal,
+    ): Result<{ member: principal, sats: uint, ustx: uint }, uint> {
+        let record = settle(members[member] ?? return ERR_NOTHING_DEPOSITED);
+        let sats = record.released_sats;
+        let ustx = record.released_ustx;
+        require(sats + ustx > 0, ERR_NOTHING_TO_CLAIM);
+
+        members[member] = { ...record, released_sats: 0, released_ustx: 0 };
+        released_sats -= sats;
+        released_ustx -= ustx;
+        pay_principal(member, sats, ustx)?;
+
+        let result = { member: member, sats: sats, ustx: ustx };
+        print({ ...result, topic: "claim-principal" });
+        return ok(result);
+    }
+
+    /// Settle a record without moving money; repeat past CATCHUP_STEPS epochs.
+    public fn settle_member(member: principal): Result<Member, uint> {
+        let record = settle(members[member] ?? return ERR_NOTHING_DEPOSITED);
+        members[member] = record;
+        return ok(record);
+    }
+
+    // Ledger side of the L1 bridge; `bond-bridge` is the only caller.
+
+    private fn authorize_operator(): Result<bool, uint> {
+        require(is_operator(tx.sender), ERR_UNAUTHORIZED);
+        return ok(true);
+    }
+
+    private fn authorize_bridge(): Result<bool, uint> {
+        require(contract.caller == bridge, ERR_UNAUTHORIZED);
+        return ok(true);
+    }
+
+    /// Hold allocation room for an announced deposit; returns its STX leg.
+    public fn reserve_bridged_deposit(member: principal, sats: uint): Result<uint, uint> {
+        authorize_bridge()?;
+        require(bond_bound, ERR_NO_BOND_BOUND);
+        require(block.burn_height < stake_window_end(), ERR_TOO_LATE);
+        require(sats > 0, ERR_INVALID_AMOUNT);
+        require(get_committing_sats() + sats <= pending_max_sats, ERR_ALLOCATION_EXCEEDED);
+        require(settle(get_or_create_member(member)).exit_epoch.is_none(), ERR_ALREADY_EXITING);
+        announced_sats += sats;
+        return ok(get_required_ustx(sats));
+    }
+
+    /// Release the room of an abandoned announcement.
+    public fn abandon_bridged_deposit(sats: uint): Result<bool, uint> {
+        authorize_bridge()?;
+        announced_sats -= sats;
+        return ok(true);
+    }
+
+    /// Queue a confirmed bridge deposit; sats are in the treasury, STX handed over.
+    public fn credit_bridged_deposit(
+        member: principal,
+        sats: uint,
+        ustx: uint,
+    ): Result<bool, uint> {
+        authorize_bridge()?;
+        announced_sats -= sats;
+        credit_queue(settle(get_or_create_member(member)), member, sats, ustx)?;
+        return ok(true);
+    }
+
+    /// Move released sats to the bridge for a BTC withdrawal; returns the amount.
+    public fn debit_released_for_bridge(member: principal, max_fee: uint): Result<uint, uint> {
+        authorize_bridge()?;
+        let record = settle(members[member] ?? return ERR_NOTHING_DEPOSITED);
+        let locked = record.released_sats;
+        require(locked > max_fee, ERR_INVALID_AMOUNT);
+
+        members[member] = { ...record, released_sats: 0 };
+        released_sats -= locked;
+        withdrawing_sats += locked;
+        iou_btc.lock(locked, member)?;
+        return ok(locked);
+    }
+
+    /// Close a BTC withdrawal; rejected sats return to the member's released sats.
+    public fn settle_bridge_withdrawal(
+        member: principal,
+        sats: uint,
+        accepted: bool,
+    ): Result<bool, uint> {
+        authorize_bridge()?;
+        withdrawing_sats -= sats;
+        if accepted {
+            iou_btc.burn_locked(sats, member)?;
+        } else {
+            let record = settle(get_or_create_member(member));
+            members[member] = { ...record, released_sats: record.released_sats + sats };
+            released_sats += sats;
+            iou_btc.unlock(sats, member)?;
+        }
+        return ok(true);
+    }
+
+    /// Operator: pay out `get-unattributed-principal`; never member principal.
+    public fn sweep_unattributed_principal(recipient: principal): Result<uint, uint> {
+        let amount = get_unattributed_principal();
+        authorize_operator()?;
+        require(amount > 0, ERR_NOTHING_TO_CLAIM);
+        treasury.payout(amount, recipient)?;
+        print({ topic: "sweep-unattributed-principal", amount: amount, recipient: recipient });
+        return ok(amount);
+    }
+
+    // Private helpers
+
+    private fn get_or_create_member(member: principal): Member {
+        return members[member]
+            ?? {
+                shares: 0,
+                bonded_sats: 0,
+                bonded_ustx: 0,
+                queued_sats: 0,
+                queued_ustx: 0,
+                queued_epoch: 0,
+                released_sats: 0,
+                released_ustx: 0,
+                // Settled at the epoch not yet opened: no shares in anything that ran.
+                settled_epoch: epoch_count,
+                reward_index: 0,
+                pending: 0,
+                tail_epoch: none,
+                tail_shares: 0,
+                tail_index: 0,
+                exit_epoch: none,
+            };
+    }
+
+    /// Transfer sBTC to the treasury and STX here, then queue both.
+    private fn queue_for_next_bond(
+        record: Member,
+        depositor: principal,
+        sats: uint,
+        ustx: uint,
+    ): Result<bool, uint> {
+        if sats > 0 {
+            sbtc_token.transfer(sats, depositor, treasury, none)?;
+        }
+        if ustx > 0 {
+            stx.transfer(ustx, depositor, contract.self)?;
+        }
+
+        return credit_queue(record, depositor, sats, ustx);
+    }
+
+    /// Book a deposit into the queue; bridge deposits arrive already paid.
+    private fn credit_queue(
+        record: Member,
+        member: principal,
+        sats: uint,
+        ustx: uint,
+    ): Result<bool, uint> {
+        // An exiting member must `cancel-exit` first.
+        require(record.exit_epoch.is_none(), ERR_ALREADY_EXITING);
+        // One queued batch at a time, so it cannot be re-dated to a later epoch.
+        require(
+            record.queued_sats + record.queued_ustx == 0 || record.queued_epoch == epoch_count,
+            ERR_QUEUE_PENDING,
+        );
+        members[member] = {
+            ...record,
+            queued_sats: record.queued_sats + sats,
+            queued_ustx: record.queued_ustx + ustx,
+            queued_epoch: epoch_count,
+        };
+        queued_sats += sats;
+        queued_ustx += ustx;
+        return mint_receipts(member, sats, ustx);
+    }
+
+    /// sBTC from the treasury, STX from here.
+    private fn pay_principal(recipient: principal, sats: uint, ustx: uint): Result<bool, uint> {
+        burn_receipts(recipient, sats, ustx)?;
+        if sats > 0 {
+            treasury.payout(sats, recipient)?;
+        }
+        if ustx > 0 {
+            as contract with stx(ustx) {
+                @allow(sender-in-as-contract)
+                stx.transfer(ustx, tx.sender, recipient)?
+            }?;
+        }
+        return ok(true);
+    }
+
+    /// Receipt tokens mirror a member's principal: `iou-bond-btc` supply is
+    /// queued + bonded + released sats, `iou-bond-stx` the same in ustx.
+    private fn mint_receipts(member: principal, sats: uint, ustx: uint): Result<bool, uint> {
+        if sats > 0 {
+            iou_btc.mint(sats, member)?;
+        }
+        if ustx > 0 {
+            iou_stx.mint(ustx, member)?;
+        }
+        return ok(true);
+    }
+
+    private fn burn_receipts(member: principal, sats: uint, ustx: uint): Result<bool, uint> {
+        if sats > 0 {
+            iou_btc.burn(sats, member)?;
+        }
+        if ustx > 0 {
+            iou_stx.burn(ustx, member)?;
+        }
+        return ok(true);
+    }
+
+    /// Settle closed epochs, commit a queued deposit once its epoch opened, realise
+    /// an exit or wind-down, then accrue the current epoch and any stash.
+    readonly fn settle(record: Member): Member {
+        // `accrue-stash` runs before the fold (bank a stash about to be replaced)
+        // and after (draw down one the fold created). Idempotent.
+        return release_if_finished(
+            accrue_current(
+                accrue_stash(
+                    CATCHUP_STEPS.fold(advance_epoch, {
+                        record: commit_queue(accrue_stash(record)),
+                        done: false,
+                    }).record,
+                ),
+            ),
+        );
+    }
+
+    /// Commit a deposit queued for the member's settled epoch once it has opened,
+    /// scaled by that roll. Later queues are committed by `advance-epoch`.
+    private fn commit_queue(record: Member): Member {
+        return if record.queued_sats + record.queued_ustx > 0
+            && record.queued_epoch <= record.settled_epoch
+            && record.queued_epoch < epoch_count
+        {
+            let committed = scale_into_epoch(record.queued_sats, record.queued_epoch);
+            let handed_back = scale_released_from_epoch(record.queued_sats, record.queued_epoch);
+            {
+                ...record,
+                shares: record.shares + committed,
+                bonded_sats: record.bonded_sats + committed,
+                bonded_ustx: record.bonded_ustx + record.queued_ustx,
+                released_sats: record.released_sats + handed_back,
+                queued_sats: 0,
+                queued_ustx: 0,
+            }
+        } else {
+            record
+        };
+    }
+
+    /// One catch-up step: close `settled-epoch`, move into the next. Stops at an
+    /// epoch still open.
+    private fn advance_epoch(
+        _step: uint,
+        @name("state") walk: { record: Member, done: bool },
+    ): { record: Member, done: bool } {
+        let record = walk.record;
+        let epoch = record.settled_epoch;
+        return if walk.done || !is_epoch_ended(epoch) {
+            { ...walk, done: true }
+        } else {
+            let index = epochs[epoch].reward_index ?? 0;
+            // If the epoch left is still paying, stash the claim: `accrue-stash`.
+            let defer = !is_epoch_settled(epoch);
+            let next = epoch + 1;
+            let leaving = record.exit_epoch == some(epoch);
+            let joining = record.queued_epoch == next;
+            let joining_sats = if joining { record.queued_sats } else { 0 };
+            let joining_ustx = if joining { record.queued_ustx } else { 0 };
+            let offered = if leaving { 0 } else { record.bonded_sats + joining_sats };
+            let carried = scale_into_epoch(offered, next);
+            let handed_back = if leaving {
+                record.bonded_sats
+            } else {
+                scale_released_from_epoch(offered, next)
+            };
+            {
+                ...walk,
+                record: {
+                    ...record,
+                    pending: if defer {
+                        record.pending
+                    } else {
+                        record.pending + record.shares * (index - record.reward_index) / PRECISION
+                    },
+                    // At most one stash: an epoch settles half a cycle into the next,
+                    // cycles before the following roll.
+                    tail_epoch: if defer { some(epoch) } else { none },
+                    tail_shares: if defer { record.shares } else { 0 },
+                    tail_index: if defer { record.reward_index } else { 0 },
+                    reward_index: 0,
+                    settled_epoch: next,
+                    shares: carried,
+                    bonded_sats: carried,
+                    bonded_ustx: if leaving { 0 } else { record.bonded_ustx + joining_ustx },
+                    released_sats: record.released_sats + handed_back,
+                    released_ustx: record.released_ustx
+                        + (if leaving { record.bonded_ustx } else { 0 }),
+                    queued_sats: record.queued_sats - joining_sats,
+                    queued_ustx: record.queued_ustx - joining_ustx,
+                    // Spent by this roll; clearing the flag lets the member return.
+                    exit_epoch: if leaving { none } else { record.exit_epoch },
+                },
+            }
+        };
+    }
+
+    /// Draw down the stash on an epoch the member was rolled out of; dropped once
+    /// that epoch settles.
+    private fn accrue_stash(record: Member): Member {
+        return match record.tail_epoch {
+            some(epoch) => {
+                let index = epochs[epoch].reward_index ?? 0;
+                {
+                    ...record,
+                    pending: record.pending
+                        + record.tail_shares * (index - record.tail_index) / PRECISION,
+                    tail_index: index,
+                    tail_epoch: if is_epoch_settled(epoch) { none } else { some(epoch) },
+                    tail_shares: if is_epoch_settled(epoch) { 0 } else { record.tail_shares },
+                }
+            },
+            none => record,
+        };
+    }
+
+    /// Accrue the current epoch's credit since the member's index snapshot.
+    private fn accrue_current(record: Member): Member {
+        let index = epochs[record.settled_epoch].reward_index ?? 0;
+        return {
+            ...record,
+            pending: record.pending + record.shares * (index - record.reward_index) / PRECISION,
+            reward_index: index,
+        };
+    }
+
+    /// After `unstake-sbtc`, release committed principal; shares stay for rewards.
+    private fn release_if_finished(record: Member): Member {
+        return if finished && record.bonded_sats + record.bonded_ustx > 0 {
+            {
+                ...record,
+                released_sats: record.released_sats + record.bonded_sats,
+                released_ustx: record.released_ustx + record.bonded_ustx,
+                bonded_sats: 0,
+                bonded_ustx: 0,
+            }
+        } else {
+            record
+        };
+    }
+}

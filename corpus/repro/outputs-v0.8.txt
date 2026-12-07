@@ -235,5 +235,57 @@ compiles:
     (define-non-fungible-token art uint)
     (define-public (release (to principal))
       (as-contract? ((with-nft current-contract "art" (list 1 2))) (try! (nft-transfer? art u1 current-contract to))))
+## 42-tuple-as-match-arm.luc
+42-tuple-as-match-arm.luc:5:33: error: expected `}`, found `:`
+ 5 |             some(sats) => { sats: sats, ustx: sats * 5 },
+   |                                 ^
+## 43-spread-as-match-arm.luc
+43-spread-as-match-arm.luc:4:26: error: expected an expression, found `...`
+ 4 |             some(n) => { ...walk, seen: n },
+   |                          ^^^
+## 44-keyword-as-field.luc
+44-keyword-as-field.luc:2:44: error: `from` is a Lucid keyword, not a name: rename the field, for example `from_value`
+ 2 |     private fn step(offset: uint, found: { from: uint, index: uint? }): { from: uint, index: uint? } {
+   |                                            ^^^^
+## 45-keyword-as-parameter.luc
+45-keyword-as-parameter.luc:2:37: error: `state` is a Lucid keyword, not a name. To publish `state`, write @name("state") before the parameter, which takes a Lucid name: for example `@name("state") state_value`
+ 2 |     private fn advance(_step: uint, state: { done: bool }): { done: bool } {
+   |                                     ^^^^^
+## 46-root-as-parameter.luc
+46-root-as-parameter.luc:2:25: error: `tx` is a reserved root of Lucid (tx.sender, tx.sponsor); rename the parameter
+ 2 |     readonly fn version(tx: Buff<1024>): Buff<4>? {
+   |                         ^^
+## 47-ignored-public-parameter.luc
+47-ignored-public-parameter.luc:3:24: error: `_amount`: the name of a public parameter is published; write `amount` (an unread parameter is never reported)
+ 3 |     public fn transfer(_amount: uint, _sender: principal, _recipient: principal, _memo: Buff<34>?): Result<bool, uint> {
+   |                        ^^^^^^^
+## 48-boot-contract-literals.luc
+48-boot-contract-literals.luc:5:54: error: generated contract: expecting expression of type 'uint', found 'int'
+ 5 |         let first = pox_5.bond_period_to_burn_height(0);
+   |                                                      ^
+## 49-statement-if-around-try.luc
+compiles:
+    (define-private (pay (n uint))
+      (begin
+        (asserts! (< n u100) (err u1))
+        (ok true)))
+    (define-public (pay-both (sats uint) (ustx uint))
+      (begin
+        (if (> sats u0)
+          (begin
+            (try! (pay sats))
+            true)
+          true)
+        (if (> ustx u0)
+          (try! (pay ustx))
+          true)
+        (ok true)))
+## 50-topic-before-result.luc
+compiles:
+    (define-public (deposit (sats uint))
+      (let ((result { sats: sats, epoch: u0 }))
+        (print (merge result { topic: "deposit" }))
+        (print (merge { topic: "deposit" } result))
+        (ok result)))
 ## 13 local Clarity 2 dependency (real BNS-V2, adjacent .json present)
 compiles

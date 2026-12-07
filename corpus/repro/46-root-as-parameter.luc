@@ -1,0 +1,5 @@
+contract Repro {
+    readonly fn version(tx: Buff<1024>): Buff<4>? {
+        return tx.slice(0, 4).as_max_len(4);
+    }
+}

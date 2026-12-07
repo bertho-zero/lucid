@@ -1,0 +1,106 @@
+// Lucid port of iou-bond-btc-1 (Esbee DAO, mainnet SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00).
+
+import pool from .esbee-dao-bond-staker-1;
+
+/// Bitcoin Staking Bond receipt: sBTC.
+///
+/// A non-transferable SIP-010 token mirroring a member's sBTC principal in
+/// `bond-staker`: balance = queued + bonded + released sats. A second token,
+/// `bond-btc-locked`, mirrors sats the bridge holds in an sBTC withdrawal, so a
+/// wallet shows where the sBTC is. Only `bond-staker` moves either.
+contract IouBondBtc {
+    const ERR_UNAUTHORIZED = err(6000);
+    const ERR_NOT_TRANSFERABLE = err(6001);
+
+    /// Only caller of the mint, burn, lock and unlock functions.
+    const CONTROLLER = pool;
+
+    /// Principal claim on the pool, in sats.
+    fungible bond_btc: Token;
+    /// Principal in an sBTC withdrawal request, until the signers rule on it.
+    fungible bond_btc_locked: Token;
+
+    // SIP-010
+
+    public fn transfer(
+        @name("amount_") amount: uint,
+        @name("sender_") sender: principal,
+        @name("recipient_") recipient: principal,
+        @name("memo_") memo: Buff<34>?,
+    ): Result<bool, uint> {
+        return ERR_NOT_TRANSFERABLE;
+    }
+
+    readonly fn get_name(): Result<Ascii<9>, uint> {
+        return ok("Bond sBTC");
+    }
+
+    readonly fn get_symbol(): Result<Ascii<7>, uint> {
+        return ok("bondBTC");
+    }
+
+    readonly fn get_decimals(): Result<uint, uint> {
+        return ok(8);
+    }
+
+    readonly fn get_balance(who: principal): Result<uint, uint> {
+        return ok(bond_btc.balance_of(who));
+    }
+
+    readonly fn get_total_supply(): Result<uint, uint> {
+        return ok(bond_btc.total_supply());
+    }
+
+    readonly fn get_token_uri(): Result<Utf8<256>?, uint> {
+        return ok(none);
+    }
+
+    // Locked view
+
+    readonly fn get_locked_balance(who: principal): Result<uint, uint> {
+        return ok(bond_btc_locked.balance_of(who));
+    }
+
+    readonly fn get_locked_supply(): Result<uint, uint> {
+        return ok(bond_btc_locked.total_supply());
+    }
+
+    // Controller. The pool moves the receipts of the member it books: the caller is checked, not
+    // the holder (`@allow(unchecked-sender)`).
+
+    /// Principal entered the pool.
+    public fn mint(amount: uint, recipient: principal): Result<bool, uint> {
+        require(contract.caller == CONTROLLER, ERR_UNAUTHORIZED);
+        return bond_btc.mint(amount, recipient);
+    }
+
+    /// Principal paid out on Stacks.
+    public fn burn(amount: uint, owner: principal): Result<bool, uint> {
+        require(contract.caller == CONTROLLER, ERR_UNAUTHORIZED);
+        @allow(unchecked-sender)
+        return bond_btc.burn(amount, owner);
+    }
+
+    /// Released principal moved into an sBTC withdrawal request.
+    public fn lock(amount: uint, member: principal): Result<bool, uint> {
+        require(contract.caller == CONTROLLER, ERR_UNAUTHORIZED);
+        @allow(unchecked-sender)
+        bond_btc.burn(amount, member)?;
+        return bond_btc_locked.mint(amount, member);
+    }
+
+    /// The signers rejected the withdrawal; the principal is released again.
+    public fn unlock(amount: uint, member: principal): Result<bool, uint> {
+        require(contract.caller == CONTROLLER, ERR_UNAUTHORIZED);
+        @allow(unchecked-sender)
+        bond_btc_locked.burn(amount, member)?;
+        return bond_btc.mint(amount, member);
+    }
+
+    /// The signers accepted the withdrawal; the BTC left for L1.
+    public fn burn_locked(amount: uint, member: principal): Result<bool, uint> {
+        require(contract.caller == CONTROLLER, ERR_UNAUTHORIZED);
+        @allow(unchecked-sender)
+        return bond_btc_locked.burn(amount, member);
+    }
+}

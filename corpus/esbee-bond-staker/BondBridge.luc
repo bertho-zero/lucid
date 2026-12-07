@@ -1,0 +1,749 @@
+// Lucid port of bond-bridge-1 (Esbee DAO, mainnet SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00).
+
+import pool from .esbee-dao-bond-staker-1;
+import treasury from .bond-treasury-1;
+import sbtc_registry from 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-registry;
+
+/// Bitcoin Staking Bond bridge, version 2
+///
+/// L1 on-ramp and off-ramp for `bond-staker`: members join with bitcoin and
+/// leave to bitcoin without holding sBTC. Calls `bond-staker` and
+/// `bond-treasury`, is called by neither; deploy it last. Holds only the STX
+/// legs of open commitments and announcements.
+///
+/// Deposit: `commit-btc-address` (salted digest of the funding address), then
+/// `reveal-btc-address` REVEAL_DELAY burn blocks later (first reveal takes the
+/// address), then send from that address only, then `complete-btc-deposit`
+/// once the sBTC signers have swept it. `claim-btc-address` replaces commit
+/// and reveal for p2pkh, p2sh-p2wpkh, p2wpkh: a signature by the address key.
+/// Every input of the deposit tx must be locked to the announced script, and
+/// the announcement must predate the sweep. Credited for the swept amount.
+/// Withdraw: `claim-principal-to-btc` requests via `bond-treasury`;
+/// `reclaim-btc-withdrawal` settles the signers' verdict.
+contract BondBridge {
+    const ERR_INVALID_AMOUNT = err(4001);
+    const ERR_UNKNOWN_ANNOUNCEMENT = err(4002);
+    const ERR_ADDRESS_ANNOUNCED = err(4003);
+    const ERR_DEPOSIT_NOT_SWEPT = err(4004);
+    const ERR_DEPOSIT_MISDIRECTED = err(4005);
+    // u4006 retired (ERR_DEPOSIT_TOO_SMALL): a short deposit is credited for what
+    // arrived. Number kept reserved.
+    const ERR_DEPOSIT_CREDITED = err(4007);
+    const ERR_ANNOUNCEMENT_LIVE = err(4008);
+    const ERR_UNKNOWN_WITHDRAWAL = err(4009);
+    const ERR_WITHDRAWAL_PENDING = err(4010);
+    const ERR_UNKNOWN_COMMITMENT = err(4012);
+    const ERR_COMMITMENT_EXISTS = err(4013);
+    const ERR_REVEAL_TOO_SOON = err(4014);
+    const ERR_UNSUPPORTED_ADDRESS = err(4015);
+    const ERR_TXID_MISMATCH = err(4016);
+    const ERR_MALFORMED_TX = err(4017);
+    const ERR_INPUT_COUNT = err(4018);
+    const ERR_PARENT_MISMATCH = err(4019);
+    const ERR_FOREIGN_INPUT = err(4020);
+    const ERR_ANNOUNCED_TOO_LATE = err(4021);
+    const ERR_UNPROVABLE_ADDRESS = err(4022);
+    const ERR_WRONG_KEY = err(4023);
+    const ERR_BAD_SIGNATURE = err(4024);
+
+    // Error codes carried through the `check-input` fold (no `err` from a fold).
+    const CHECK_OK = 0;
+    const CHECK_MALFORMED = 4017;
+    const CHECK_PARENT = 4019;
+    const CHECK_FOREIGN = 4020;
+
+    /// Burn blocks a revealed announcement holds its address and pool room before
+    /// anyone may cancel it (about a week; a sweep takes hours).
+    const ANNOUNCE_TTL = 1000;
+
+    /// Burn blocks an unrevealed commitment holds pool room before anyone may
+    /// cancel it (about six hours; nothing is in flight yet).
+    const COMMIT_TTL = 36;
+
+    /// Burn blocks between commit and reveal. u2 guarantees a full bitcoin block:
+    /// a mempool copier must commit and wait this long before their own reveal.
+    const REVEAL_DELAY = 2;
+
+    // The fast lane: `claim-btc-address`
+    // Shapes whose hashbytes derive from a public key alone: p2pkh (either key
+    // encoding), p2sh-p2wpkh, p2wpkh. p2sh, p2wsh, p2tr keep commit and reveal.
+
+    /// Lowercase hex digits, one byte each.
+    const HEX_DIGITS = 0x30313233343536373839616263646566;
+
+    /// Prefix bitcoin's `signmessage` puts before a message: length byte, then
+    /// "Bitcoin Signed Message:\n".
+    const BTC_SIGNED_MESSAGE = 0x18426974636f696e205369676e6564204d6573736167653a0a;
+
+    /// "fastpool bond address claim: "; with the 40 hex digits that follow, the
+    /// signed message is 69 bytes (CLAIM_LENGTH 0x45).
+    const CLAIM_PREFIX = 0x66617374706f6f6c20626f6e64206164647265737320636c61696d3a20;
+    const CLAIM_LENGTH = 0x45;
+
+    /// Most inputs a deposit tx may have; each needs its parent tx passed in.
+    /// Parent size is unbounded.
+    const MAX_INPUTS = 8;
+
+    /// Fold driver: one `read-input` step per byte; the bytes are not read.
+    const INPUT_SLOTS = 0x0000000000000000;
+
+    /// Positions for `check-input`, which walks inputs and parents side by side.
+    const INPUT_INDEXES = [0, 1, 2, 3, 4, 5, 6, 7];
+
+    /// A bitcoin address in the sBTC shape.
+    type Address = { version: Buff<1>, hashbytes: Buff<32> };
+
+    /// An outpoint: the txid (internal byte order) and the output index.
+    type Outpoint = { txid: Buff<32>, index: uint };
+
+    /// Keyed by member too, so a digest copied from the mempool cannot block the
+    /// member's own commit.
+    map commitments: Map<{ member: principal, digest: Buff<32> }, { sats: uint, ustx: uint, committed_at_height: uint }>;
+
+    /// Keyed by scriptPubKey, not address: it is what `check-input` reads from
+    /// parents, and the three p2sh-shaped versions lock to one script.
+    map announcements: Map<Buff<34>, { member: principal, sats: uint, ustx: uint, announced_at_height: uint }>;
+
+    /// Credited bitcoin outputs; one credit per outpoint.
+    map credited: Map<{ txid: Buff<32>, vout_index: uint }, { member: principal, sats: uint }>;
+
+    map withdrawals: Map<uint, { member: principal, sats: uint }>;
+
+    // Reading bitcoin
+    // `get-bitcoin-tx-output?` reads outputs and txids; inputs are walked here,
+    // over a tx the sBTC registry vouched for, so no read can run past the end.
+
+    /// Little-endian integer of `size` (<= 8) bytes at `at`.
+    // At most 8 bytes are read: the bound of 16 always holds.
+    @allow(unwrap-panic)
+    private fn read_le(@name("tx") raw_tx: Buff<65536>, at: uint, size: uint): uint {
+        return clarity::buff_to_uint_le((raw_tx.slice(at, at + size) ?? 0x00).as_max_len(16)!);
+    }
+
+    /// Bitcoin varint at `at`: value and the offset just past it.
+    private fn read_varint(@name("tx") raw_tx: Buff<65536>, at: uint): { value: uint, next: uint } {
+        let marker = read_le(raw_tx, at, 1);
+        return if marker < 253 {
+            { value: marker, next: at + 1 }
+        } else if marker == 253 {
+            { value: read_le(raw_tx, at + 1, 2), next: at + 3 }
+        } else if marker == 254 {
+            { value: read_le(raw_tx, at + 1, 4), next: at + 5 }
+        } else {
+            { value: read_le(raw_tx, at + 1, 8), next: at + 9 }
+        };
+    }
+
+    /// Offset just past the input at `at`: txid 32, vout 4, scriptSig (varint,
+    /// bytes), sequence 4.
+    private fn input_end(@name("tx") raw_tx: Buff<65536>, at: uint): uint {
+        let script = read_varint(raw_tx, at + 36);
+        return script.next + script.value + 4;
+    }
+
+    // The txid is 32 bytes: its bound holds.
+    @allow(unwrap-panic)
+    private fn read_input(
+        _slot: Buff<1>,
+        @name("state") walk: { tx: Buff<65536>, cursor: uint, left: uint, inputs: List<Outpoint, 8> },
+    ): { tx: Buff<65536>, cursor: uint, left: uint, inputs: List<Outpoint, 8> } {
+        return if walk.left == 0 {
+            walk
+        } else {
+            let raw_tx = walk.tx;
+            let at = walk.cursor;
+            {
+                ...walk,
+                cursor: input_end(raw_tx, at),
+                left: walk.left - 1,
+                inputs: walk.inputs.append({
+                    // Internal byte order, as `get-bitcoin-tx-output?` returns.
+                    txid: (raw_tx.slice(at, at + 32) ?? 0x).as_max_len(32)!,
+                    index: read_le(raw_tx, at + 32, 4),
+                }).as_max_len(8) ?? walk.inputs,
+            }
+        };
+    }
+
+    /// Outpoints spent by `tx`; `none` for zero inputs or more than MAX_INPUTS.
+    private fn parse_inputs(@name("tx") raw_tx: Buff<65536>): List<Outpoint, 8>? {
+        // Skip version, and marker+flag (0x0001) of a witness serialization.
+        let at = if read_le(raw_tx, 4, 1) == 0 && read_le(raw_tx, 5, 1) == 1 { 6 } else { 4 };
+        let count = read_varint(raw_tx, at);
+        return if count.value == 0 || count.value > MAX_INPUTS {
+            none
+        } else {
+            some(
+                INPUT_SLOTS.fold(read_input, {
+                    tx: raw_tx,
+                    cursor: count.next,
+                    left: count.value,
+                    inputs: [],
+                }).inputs,
+            )
+        };
+    }
+
+    /// Input `position` against its parent: the parent's txid must be the one
+    /// the input names, and the spent output must be locked to `script`.
+    private fn check_input(
+        position: uint,
+        @name("state") walk: { inputs: List<Outpoint, 8>, parents: List<Buff<65536>, 8>, script: Buff<34>, error: uint },
+    ): { inputs: List<Outpoint, 8>, parents: List<Buff<65536>, 8>, script: Buff<34>, error: uint } {
+        return match walk.inputs[position] {
+            some(input) => if walk.error != CHECK_OK {
+                walk
+            } else {
+                match clarity::`get-bitcoin-tx-output?`(walk.parents[position] ?? 0x, input.index) {
+                    ok(output) => if output.txid != input.txid {
+                        { ...walk, error: CHECK_PARENT }
+                    } else if output.script == walk.script {
+                        walk
+                    } else {
+                        { ...walk, error: CHECK_FOREIGN }
+                    },
+                    err(_parse_error) => ({ ...walk, error: CHECK_MALFORMED }),
+                }
+            },
+            none => walk,
+        };
+    }
+
+    /// Byte reversal: internal txid order to the display order the sBTC registry
+    /// keys by.
+    // At most 32 bytes are prepended: the bound holds.
+    @allow(unwrap-panic)
+    private fn prepend_byte(byte: Buff<1>, acc: Buff<32>): Buff<32> {
+        return byte.concat(acc).as_max_len(32)!;
+    }
+
+    private fn reverse_32(input: Buff<32>): Buff<32> {
+        return input.fold(prepend_byte, 0x);
+    }
+
+    // Read-only
+
+    /// Where a deposit must be minted. sBTC sent to `bond-staker` is reward.
+    readonly fn get_deposit_address(): principal {
+        return treasury;
+    }
+
+    /// scriptPubKey of an address in the sBTC `{version, hashbytes}` shape;
+    /// `none` for anything but the six shapes below.
+    readonly fn get_address_script(address: Address): Buff<34>? {
+        let version = address.version;
+        let hash = address.hashbytes;
+        let short = hash.len() == 20;
+        let long = hash.len() == 32;
+        return if version == 0x00 && short {
+            // p2pkh: OP_DUP OP_HASH160 <20> OP_EQUALVERIFY OP_CHECKSIG
+            0x76a914.concat(hash).concat(0x88ac).as_max_len(34)
+        } else if (version == 0x01 || version == 0x02 || version == 0x03) && short {
+            // p2sh, p2sh-p2wpkh, p2sh-p2wsh: one script on chain.
+            // OP_HASH160 <20> OP_EQUAL
+            0xa914.concat(hash).concat(0x87).as_max_len(34)
+        } else if version == 0x04 && short {
+            // p2wpkh: OP_0 <20>
+            some(0x0014.concat(hash))
+        } else if version == 0x05 && long {
+            // p2wsh: OP_0 <32>
+            some(0x0020.concat(hash))
+        } else if version == 0x06 && long {
+            // p2tr: OP_1 <32>
+            some(0x5120.concat(hash))
+        } else {
+            none
+        };
+    }
+
+    /// Digest for `commit-btc-address`: sha256 over the script and a 32-byte
+    /// salt the member keeps until the reveal.
+    // A tuple of two buffers always encodes.
+    @allow(unwrap-panic)
+    readonly fn get_address_digest(address: Address, salt: Buff<32>): Buff<32>? {
+        return match get_address_script(address) {
+            some(script) => some(
+                clarity::sha256(to_consensus_buff({ script: script, salt: salt })!),
+            ),
+            none => none,
+        };
+    }
+
+    // A nibble is below 16: always a digit.
+    @allow(unwrap-panic)
+    private fn hex_digit(nibble: uint): Buff<1> {
+        return HEX_DIGITS[nibble]!;
+    }
+
+    // 20 bytes give 40 digits: the bound holds.
+    @allow(unwrap-panic)
+    private fn hex_byte(byte: Buff<1>, acc: Buff<40>): Buff<40> {
+        let value = clarity::buff_to_uint_be(byte);
+        return acc.concat(hex_digit(value / 16)).concat(hex_digit(value % 16)).as_max_len(40)!;
+    }
+
+    /// ASCII message a member signs for `claim-btc-address`: binds member and
+    /// contract; the address is bound by checking the signature against its key.
+    // A tuple of two principals always encodes.
+    @allow(unwrap-panic)
+    readonly fn get_address_claim_message(member: principal): Buff<69> {
+        return CLAIM_PREFIX.concat(
+            clarity::hash160(to_consensus_buff({ contract: contract.self, member: member })!).fold(
+                hex_byte,
+                0x,
+            ),
+        );
+    }
+
+    /// What a wallet's `signmessage` hashes for that message: double sha256 over
+    /// prefix, length and message.
+    readonly fn get_address_claim_digest(member: principal): Buff<32> {
+        return clarity::sha256(
+            clarity::sha256(
+                BTC_SIGNED_MESSAGE.concat(CLAIM_LENGTH).concat(get_address_claim_message(member)),
+            ),
+        );
+    }
+
+    /// Whether `claim-btc-address` takes the shape: p2pkh, p2sh-p2wpkh, p2wpkh.
+    readonly fn is_provable_address(address: Address): bool {
+        // p2pkh (0x00), p2sh-p2wpkh (0x02), p2wpkh (0x04)
+        return (address.version == 0x00 || address.version == 0x02 || address.version == 0x04)
+            && address.hashbytes.len() == 20;
+    }
+
+    /// Whether `hashbytes` derives from `public-key` under the address version;
+    /// false for shapes that cannot be rebuilt.
+    private fn address_matches_key(address: Address, public_key: Buff<33>): bool {
+        let version = address.version;
+        let hash = address.hashbytes;
+        let keyhash = clarity::hash160(public_key);
+        return if version == 0x00 {
+            // p2pkh may hash the compressed or the uncompressed key.
+            hash == keyhash
+                || hash
+                    == clarity::hash160(
+                        clarity::`secp256k1-decompress?`(public_key) ?? return false,
+                    )
+        } else if version == 0x02 {
+            // p2sh-p2wpkh: hash160 of the key's p2wpkh witness program.
+            hash == clarity::hash160(0x0014.concat(keyhash))
+        } else {
+            // p2wpkh: compressed key only.
+            version == 0x04 && hash == keyhash
+        };
+    }
+
+    readonly fn get_commitment(
+        member: principal,
+        digest: Buff<32>,
+    ): { sats: uint, ustx: uint, committed_at_height: uint }? {
+        return commitments[{ member: member, digest: digest }];
+    }
+
+    readonly fn get_announcement(
+        address: Address,
+    ): { member: principal, sats: uint, ustx: uint, announced_at_height: uint }? {
+        return match get_address_script(address) {
+            some(script) => announcements[script],
+            none => none,
+        };
+    }
+
+    /// `get-announcement` by script, as the events carry it.
+    readonly fn get_announcement_by_script(
+        script: Buff<34>,
+    ): { member: principal, sats: uint, ustx: uint, announced_at_height: uint }? {
+        return announcements[script];
+    }
+
+    readonly fn get_credited_deposit(
+        txid: Buff<32>,
+        vout_index: uint,
+    ): { member: principal, sats: uint }? {
+        return credited[{ txid: txid, vout_index: vout_index }];
+    }
+
+    readonly fn get_withdrawal(request_id: uint): { member: principal, sats: uint }? {
+        return withdrawals[request_id];
+    }
+
+    /// sBTC registry record of a deposit; `none` until swept.
+    readonly fn get_swept_deposit(txid: Buff<32>, vout_index: uint): {
+        amount: uint,
+        recipient: principal,
+        sweep_burn_hash: Buff<32>,
+        sweep_burn_height: uint,
+        sweep_txid: Buff<32>,
+    }? {
+        return sbtc_registry.get_completed_deposit(txid, vout_index);
+    }
+
+    /// STX leg for `sats` under the bond the pool is bound to.
+    readonly fn get_required_ustx(sats: uint): uint {
+        return pool.get_required_ustx(sats);
+    }
+
+    /// txid in display order, as the sBTC registry keys it; either serialization
+    readonly fn get_txid(@name("tx") raw_tx: Buff<65536>): Result<Buff<32>, uint> {
+        return match clarity::`get-bitcoin-tx-output?`(raw_tx, 0) {
+            ok(output) => ok(reverse_32(output.txid)),
+            err(_parse_error) => ERR_MALFORMED_TX,
+        };
+    }
+
+    /// The one scriptPubKey every input of `tx` is locked to, or the error
+    /// `complete-btc-deposit` would fail with. Does not check which tx this is.
+    readonly fn get_funding_script(
+        @name("tx") raw_tx: Buff<65536>,
+        parents: List<Buff<65536>, 8>,
+    ): Result<Buff<34>, uint> {
+        let inputs = parse_inputs(raw_tx) ?? return ERR_MALFORMED_TX;
+        require(inputs.len() == parents.len(), ERR_INPUT_COUNT);
+        let first = inputs[0] ?? return ERR_INPUT_COUNT;
+        let parent = parents[0] ?? return ERR_INPUT_COUNT;
+        let funding = clarity::`get-bitcoin-tx-output?`(parent, first.index)
+            ?? return ERR_MALFORMED_TX;
+        // Refused early so an unrelated parent cannot pick the lookup
+        // script; the fold below checks it again.
+        require(funding.txid == first.txid, ERR_PARENT_MISMATCH);
+        // Longer than any supported address script: never announced.
+        let script = funding.script.as_max_len(34) ?? return ERR_UNSUPPORTED_ADDRESS;
+        let checked = INPUT_INDEXES.fold(check_input, {
+            inputs: inputs,
+            parents: parents,
+            script: script,
+            error: CHECK_OK,
+        });
+        require(checked.error != CHECK_MALFORMED, ERR_MALFORMED_TX);
+        require(checked.error != CHECK_PARENT, ERR_PARENT_MISMATCH);
+        require(checked.error != CHECK_FOREIGN, ERR_FOREIGN_INPUT);
+        return ok(script);
+    }
+
+    // Coming in
+
+    /// Step 1: commit to the funding address (`get-address-digest`) and pay the
+    /// STX leg. Reserves `sats` of pool room from here on.
+    public fn commit_btc_address(digest: Buff<32>, sats: uint): Result<{
+        member: principal,
+        digest: Buff<32>,
+        sats: uint,
+        ustx: uint,
+        revealable_from: uint,
+        cancellable_from: uint,
+    }, uint> {
+        let member = tx.sender;
+        // Reserves pool room and prices the STX leg; rejects an exiting
+        // member, a closed stake window and sats the pool has no room for.
+        let ustx = pool.reserve_bridged_deposit(member, sats)?;
+        require(sats > 0, ERR_INVALID_AMOUNT);
+        require(
+            commitments.insert(
+                { member: member, digest: digest },
+                { sats: sats, ustx: ustx, committed_at_height: block.burn_height },
+            ),
+            ERR_COMMITMENT_EXISTS,
+        );
+
+        // STX leg held here until the sats arrive.
+        stx.transfer(ustx, member, contract.self)?;
+
+        let result = {
+            member: member,
+            digest: digest,
+            sats: sats,
+            ustx: ustx,
+            revealable_from: block.burn_height + REVEAL_DELAY,
+            cancellable_from: block.burn_height + COMMIT_TTL,
+        };
+        print({ ...result, topic: "commit-btc-address" });
+        return ok(result);
+    }
+
+    /// Step 2: reveal the committed address and take it. Send only after this
+    /// has confirmed, and only from this address (every input).
+    public fn reveal_btc_address(address: Address, salt: Buff<32>): Result<{
+        member: principal,
+        address: Address,
+        script: Buff<34>,
+        sats: uint,
+        ustx: uint,
+        deposit_to: principal,
+        cancellable_from: uint,
+    }, uint> {
+        let member = tx.sender;
+        let script = get_address_script(address) ?? return ERR_UNSUPPORTED_ADDRESS;
+        let digest = get_address_digest(address, salt) ?? return ERR_UNSUPPORTED_ADDRESS;
+        let commitment = commitments[{ member: member, digest: digest }]
+            ?? return ERR_UNKNOWN_COMMITMENT;
+        let sats = commitment.sats;
+        let ustx = commitment.ustx;
+        require(
+            block.burn_height >= commitment.committed_at_height + REVEAL_DELAY,
+            ERR_REVEAL_TOO_SOON,
+        );
+        // First reveal takes the address.
+        require(
+            announcements.insert(script, {
+                member: member,
+                sats: sats,
+                ustx: ustx,
+                announced_at_height: block.burn_height,
+            }),
+            ERR_ADDRESS_ANNOUNCED,
+        );
+        commitments.delete({ member: member, digest: digest });
+
+        let result = {
+            member: member,
+            address: address,
+            script: script,
+            sats: sats,
+            ustx: ustx,
+            deposit_to: get_deposit_address(),
+            cancellable_from: block.burn_height + ANNOUNCE_TTL,
+        };
+        print({ ...result, topic: "reveal-btc-address" });
+        return ok(result);
+    }
+
+    /// Steps 1 and 2 in one call: `signature` over `get-address-claim-digest` by
+    /// the address key. An earlier unproven announcement wins; no eviction.
+    public fn claim_btc_address(
+        address: Address,
+        public_key: Buff<33>,
+        signature: Buff<65>,
+        sats: uint,
+    ): Result<{
+        member: principal,
+        address: Address,
+        script: Buff<34>,
+        sats: uint,
+        ustx: uint,
+        deposit_to: principal,
+        cancellable_from: uint,
+    }, uint> {
+        let member = tx.sender;
+        let script = get_address_script(address) ?? return ERR_UNSUPPORTED_ADDRESS;
+        // Same reservation as the commit; any assert below unwinds it.
+        let ustx = pool.reserve_bridged_deposit(member, sats)?;
+        require(sats > 0, ERR_INVALID_AMOUNT);
+        require(is_provable_address(address), ERR_UNPROVABLE_ADDRESS);
+        // The key must rebuild the address before its signature binds it.
+        require(address_matches_key(address, public_key), ERR_WRONG_KEY);
+        require(
+            clarity::secp256k1_verify(get_address_claim_digest(member), signature, public_key),
+            ERR_BAD_SIGNATURE,
+        );
+
+        // First claim takes the address, same map as the reveal.
+        require(
+            announcements.insert(script, {
+                member: member,
+                sats: sats,
+                ustx: ustx,
+                announced_at_height: block.burn_height,
+            }),
+            ERR_ADDRESS_ANNOUNCED,
+        );
+
+        // STX leg held here until the sats arrive.
+        stx.transfer(ustx, member, contract.self)?;
+
+        let result = {
+            member: member,
+            address: address,
+            script: script,
+            sats: sats,
+            ustx: ustx,
+            deposit_to: get_deposit_address(),
+            cancellable_from: block.burn_height + ANNOUNCE_TTL,
+        };
+        print({ ...result, topic: "claim-btc-address" });
+        return ok(result);
+    }
+
+    /// Drop an unrevealed commitment and return its STX leg. Member any time;
+    /// anyone after COMMIT_TTL burn blocks.
+    public fn cancel_btc_commitment(
+        member: principal,
+        digest: Buff<32>,
+    ): Result<{ member: principal, digest: Buff<32>, sats: uint, ustx: uint }, uint> {
+        let commitment = commitments[{ member: member, digest: digest }]
+            ?? return ERR_UNKNOWN_COMMITMENT;
+        let ustx = commitment.ustx;
+        require(
+            tx.sender == member || block.burn_height >= commitment.committed_at_height + COMMIT_TTL,
+            ERR_ANNOUNCEMENT_LIVE,
+        );
+
+        commitments.delete({ member: member, digest: digest });
+        pool.abandon_bridged_deposit(commitment.sats)?;
+        as contract with stx(ustx) {
+            @allow(sender-in-as-contract)
+            stx.transfer(ustx, tx.sender, member)?
+        }?;
+
+        let result = { member: member, digest: digest, sats: commitment.sats, ustx: ustx };
+        print({ ...result, topic: "cancel-btc-commitment" });
+        return ok(result);
+    }
+
+    /// Step 5: credit a swept deposit to whoever announced its funding address.
+    /// `parents` is one tx per input of `tx`, in input order. Permissionless.
+    public fn complete_btc_deposit(
+        txid: Buff<32>,
+        vout_index: uint,
+        @name("tx") raw_tx: Buff<65536>,
+        parents: List<Buff<65536>, 8>,
+    ): Result<{
+        member: principal,
+        txid: Buff<32>,
+        vout_index: uint,
+        script: Buff<34>,
+        sats: uint,
+        announced_sats: uint,
+        ustx: uint,
+        swept_sats: uint,
+    }, uint> {
+        let swept = get_swept_deposit(txid, vout_index) ?? return ERR_DEPOSIT_NOT_SWEPT;
+        // `tx` must hash to the registry's txid; later reads rely on that.
+        require(get_txid(raw_tx)? == txid, ERR_TXID_MISMATCH);
+        // The one script every input is locked to.
+        let script = get_funding_script(raw_tx, parents)?;
+        let claim = announcements[script] ?? return ERR_UNKNOWN_ANNOUNCEMENT;
+        let member = claim.member;
+        let announced = claim.sats;
+        let ustx = claim.ustx;
+        // Credited: what arrived, capped at what was announced.
+        let credit = if swept.amount < announced { swept.amount } else { announced };
+        // Minted anywhere but the treasury, the pool does not hold the sats.
+        require(swept.recipient == get_deposit_address(), ERR_DEPOSIT_MISDIRECTED);
+        // Announcement must predate the sweep, or a swept deposit's funding
+        // address could be claimed after the fact.
+        require(claim.announced_at_height < swept.sweep_burn_height, ERR_ANNOUNCED_TOO_LATE);
+        // The signers' fee leaves the mint short of what was sent; a short
+        // deposit is credited as is. Excess stays in the treasury unattributed.
+        require(swept.amount > 0, ERR_INVALID_AMOUNT);
+        // One credit per outpoint.
+        require(
+            credited.insert({ txid: txid, vout_index: vout_index }, {
+                member: member,
+                sats: credit,
+            }),
+            ERR_DEPOSIT_CREDITED,
+        );
+
+        announcements.delete(script);
+        // Release the room reserved for sats that never arrived.
+        if credit < announced {
+            pool.abandon_bridged_deposit(announced - credit)?;
+        }
+        // STX moves before the ledger counts it. The whole leg as priced at the
+        // announcement; a leg sized for more sats only over-collateralises.
+        as contract with stx(ustx) {
+            @allow(sender-in-as-contract)
+            stx.transfer(ustx, tx.sender, pool)?
+        }?;
+        pool.credit_bridged_deposit(member, credit, ustx)?;
+
+        let result = {
+            member: member,
+            txid: txid,
+            vout_index: vout_index,
+            script: script,
+            sats: credit,
+            announced_sats: announced,
+            ustx: ustx,
+            swept_sats: swept.amount,
+        };
+        print({ ...result, topic: "complete-btc-deposit" });
+        return ok(result);
+    }
+
+    /// Drop an announcement and return its STX leg. Member any time; anyone
+    /// after ANNOUNCE_TTL burn blocks. Never after sending: the sats are lost.
+    public fn cancel_btc_deposit(address: Address): Result<{
+        member: principal,
+        address: Address,
+        script: Buff<34>,
+        sats: uint,
+        ustx: uint,
+    }, uint> {
+        let script = get_address_script(address) ?? return ERR_UNSUPPORTED_ADDRESS;
+        let claim = announcements[script] ?? return ERR_UNKNOWN_ANNOUNCEMENT;
+        let member = claim.member;
+        let ustx = claim.ustx;
+        require(
+            tx.sender == member || block.burn_height >= claim.announced_at_height + ANNOUNCE_TTL,
+            ERR_ANNOUNCEMENT_LIVE,
+        );
+
+        announcements.delete(script);
+        pool.abandon_bridged_deposit(claim.sats)?;
+        as contract with stx(ustx) {
+            @allow(sender-in-as-contract)
+            stx.transfer(ustx, tx.sender, member)?
+        }?;
+
+        let result = {
+            member: member,
+            address: address,
+            script: script,
+            sats: claim.sats,
+            ustx: ustx,
+        };
+        print({ ...result, topic: "cancel-btc-deposit" });
+        return ok(result);
+    }
+
+    // Going out
+
+    /// Withdraw the caller's released sats to bitcoin: `released - max-fee` goes
+    /// out, unspent fee stays with the pool. STX leg via `claim-principal`.
+    public fn claim_principal_to_btc(recipient: Address, max_fee: uint): Result<{
+        member: principal,
+        request_id: uint,
+        sats: uint,
+        amount: uint,
+        max_fee: uint,
+        recipient: Address,
+    }, uint> {
+        let member = tx.sender;
+        // Moves the released sats into the pool's withdrawing bucket.
+        let locked = pool.debit_released_for_bridge(member, max_fee)?;
+        let request_id = treasury.request_btc_withdrawal(locked - max_fee, recipient, max_fee)?;
+        withdrawals[request_id] = { member: member, sats: locked };
+        let result = {
+            member: member,
+            request_id: request_id,
+            sats: locked,
+            amount: locked - max_fee,
+            max_fee: max_fee,
+            recipient: recipient,
+        };
+        print({ ...result, topic: "claim-principal-to-btc" });
+        return ok(result);
+    }
+
+    /// Settle a withdrawal the sBTC signers have ruled on. Permissionless.
+    public fn reclaim_btc_withdrawal(
+        request_id: uint,
+    ): Result<{ member: principal, request_id: uint, sats: uint, accepted: bool }, uint> {
+        let request = get_withdrawal(request_id) ?? return ERR_UNKNOWN_WITHDRAWAL;
+        let bridged = sbtc_registry.get_withdrawal_request(request_id)
+            ?? return ERR_UNKNOWN_WITHDRAWAL;
+        let accepted = bridged.status ?? return ERR_WITHDRAWAL_PENDING;
+        let member = request.member;
+        let sats = request.sats;
+        withdrawals.delete(request_id);
+        // Rejected: sBTC is back in the treasury, restore the member's claim.
+        // Accepted: leftover `max-fee` is unattributed principal.
+        pool.settle_bridge_withdrawal(member, sats, accepted)?;
+
+        let result = { member: member, request_id: request_id, sats: sats, accepted: accepted };
+        print({ ...result, topic: "reclaim-btc-withdrawal" });
+        return ok(result);
+    }
+}

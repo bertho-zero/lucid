@@ -35,7 +35,7 @@ The language guide describes Lucid 0.12 topic by topic, with the Clarity each fo
 |---|---|
 | [Testing and verification](testing.md) | The test suites, the documentation snippets, the coverage matrix, the concordance oracle, mutations, the corpus |
 | [Coverage matrix](coverage-matrix.html) | For each Clarity primitive, its Lucid form and the examples executed on Clarity 7 (open the file locally) |
-| [Corpus provenance](../corpus/SOURCES.md) | The eight real contracts ported to Lucid, their sources and licences |
+| [Corpus provenance](../corpus/SOURCES.md) | The fourteen real contracts ported to Lucid (eight, then the six of the Esbee DAO system), their sources and licences |
 | [Friction log](../corpus/BACKLOG.md) | What porting the corpus revealed, measured version after version |
 
 ## Project

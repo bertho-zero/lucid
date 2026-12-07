@@ -1,0 +1,9 @@
+import pox_5 from 'SP000000000000000000002Q6VF78.pox-5;
+
+contract Repro {
+    readonly fn spacing(): uint {
+        let first = pox_5.bond_period_to_burn_height(0);
+        let second = pox_5.bond_period_to_burn_height(1);
+        return if second > first { second - first } else { 1 };
+    }
+}

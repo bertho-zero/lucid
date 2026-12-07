@@ -1,0 +1,8 @@
+contract Repro {
+    readonly fn checked(walk: { error: uint, seen: uint }, found: uint?): { error: uint, seen: uint } {
+        return match found {
+            some(n) => { ...walk, seen: n },
+            none => { ...walk, error: 4017 },
+        };
+    }
+}

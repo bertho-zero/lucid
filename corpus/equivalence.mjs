@@ -7,6 +7,10 @@
 // variables, tokens — identical; private functions of the original (the port may add some);
 // constants — type and value identical, name up to case and separator
 // (ERR-NOT-FOUND, err-not-found and ERR_NOT_FOUND are taken as the same name).
+// A suite may declare Clarinet `requirements` (published contracts, offline: those that the
+// simnet of Clarinet 4.2.0 does not embed are seeded in .cache/requirements from deps/), and
+// `assets: 'all'` to compare the final balances of every asset (fungible tokens included), not
+// only STX. The suites of the Esbee DAO system are in esbee-bond-staker/scenarios.mjs.
 // Usage: node equivalence.mjs [suite]   (LUCIDC=… to choose the compiler;
 //        target/release/lucidc by default)
 import assert from 'node:assert/strict';
@@ -16,6 +20,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initSimnet } from '@stacks/clarinet-sdk';
 import { Cl, cvToString } from '@stacks/transactions';
+import { esbeeSuites } from './esbee-bond-staker/scenarios.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const lucidc = resolve(process.env.LUCIDC || join(here, '..', 'target', 'release', 'lucidc'));
@@ -27,11 +32,23 @@ const dep = name => join(here, 'deps', name + '.clar');
 const mask = text => text.replace(/u1[6-9]\d{8}\b/g, 'uTIME');
 const show = value => mask(cvToString(value));
 
-function project(dir, contracts, version) {
+// `requirements`: published contract → name of its source in deps/ (seeded in the cache, with its
+// .json), or null for a contract that the simnet embeds.
+function project(dir, contracts, version, requirements = {}) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, 'contracts'), { recursive: true });
   mkdirSync(join(dir, 'settings'), { recursive: true });
   let toml = '[project]\nname = "corpus"\ncache_dir = "./.cache"\n';
+  const ids = Object.keys(requirements);
+  if (ids.length) {
+    toml += 'requirements = [' + ids.map(id => `{ contract_id = '${id}' }`).join(', ') + ']\n';
+    mkdirSync(join(dir, '.cache', 'requirements'), { recursive: true });
+    for (const [id, name] of Object.entries(requirements)) {
+      if (!name) continue;
+      cpSync(dep(name), join(dir, '.cache', 'requirements', id + '.clar'));
+      cpSync(join(here, 'deps', name + '.json'), join(dir, '.cache', 'requirements', id + '.json'));
+    }
+  }
   for (const [name, source] of contracts) {
     cpSync(source, join(dir, 'contracts', name + '.clar'));
     toml += `\n[contracts.${name}]\npath = "contracts/${name}.clar"\n` +
@@ -90,7 +107,7 @@ function abi(simnet, names, sources) {
   return { text: JSON.stringify(out, null, 1), privates, count: Object.values(out).reduce((n, c) => n + c.constants.length, 0) };
 }
 
-async function play(manifest, scenario) {
+async function play(manifest, scenario, assets) {
   const simnet = await initSimnet(manifest, true, { trackCosts: true, trackCoverage: false });
   const accounts = simnet.getAccounts();
   const who = name => accounts.get(name);
@@ -112,13 +129,15 @@ async function play(manifest, scenario) {
       return r;
     },
     burn: n => { simnet.mineEmptyBurnBlocks(n); },
+    burnTo: height => { if (height > simnet.burnBlockHeight) simnet.mineEmptyBurnBlocks(height - simnet.burnBlockHeight); },
+    burnHeight: () => simnet.burnBlockHeight,
     blocks: n => { simnet.mineEmptyBlocks(n); },
     fund(amount, to, sender) { simnet.transferSTX(amount, to, who(sender)); },
     skip(label) { log.push('~ ' + label); },
   };
   scenario(api);
-  const stx = [...(simnet.getAssetsMap().get('STX') ?? new Map())].sort().map(([k, v]) => `${k}=${v}`);
-  log.push('STX ' + stx.join(' '));
+  const balances = asset => [...(simnet.getAssetsMap().get(asset) ?? new Map())].sort().map(([k, v]) => `${k}=${v}`).join(' ');
+  for (const asset of assets === 'all' ? [...simnet.getAssetsMap().keys()].sort() : ['STX']) log.push(`${asset === 'STX' ? '' : 'ASSET '}${asset} ${balances(asset)}`);
   return { simnet, log, cost };
 }
 
@@ -343,20 +362,22 @@ const suites = [
       t.pub(ms, 'approve', [u(77)], 'wallet_1');                            // unknown proposal: VM abort
     },
   },
+  ...esbeeSuites,
 ];
 
 let failed = 0;
+const builds = {};
 const only = process.argv[2];
 for (const suite of suites) {
   if (only && suite.name !== only) continue;
   const base = join(simRoot, suite.name);
   const extra = [...(suite.deps ?? []).map(n => [n, dep(n)]), ...(suite.helpers ?? []).map(n => [n, helper(n)])];
   const origFiles = Object.fromEntries(Object.entries(suite.original).map(([n, f]) => [n, join(here, f)]));
-  const orig = project(join(base, 'orig'), [...extra, ...Object.entries(origFiles)], suite.version);
+  const orig = project(join(base, 'orig'), [...extra, ...Object.entries(origFiles)], suite.version, suite.requirements);
   const safe = async manifest => {
     try { return await play(manifest, t => suite.scenario(new Proxy(t, { get: (o, k) => typeof o[k] !== 'function' ? o[k] : (...a) => {
       try { return o[k](...a); } catch (e) { o.skip('VM abort: ' + String(e.message ?? e).split('\n')[0].replace(/^.*?(Runtime|Unwrap|Arithmetic)/, '$1').slice(0, 80)); }
-    } }))); } catch (e) { console.error(e); throw e; }
+    } })), suite.assets); } catch (e) { console.error(e); throw e; }
   };
   const norm = lines => lines.map(suite.normalise ?? (x => x));
   const a = await safe(orig), la = norm(a.log);
@@ -366,9 +387,10 @@ for (const suite of suites) {
   // Port: compiled by lucidc build for Clarity 7 (epoch 4.1), then replayed with the same test contracts.
   {
     const epoch = '4.1';
-    const built = execFileSync(lucidc, ['build', '--manifest', join(here, suite.name, 'lucid.json'), '--epoch', epoch], { encoding: 'utf8' }).trim();
+    const manifestFile = join(here, suite.project ?? suite.name, 'lucid.json');
+    const built = builds[manifestFile] ??= execFileSync(lucidc, ['build', '--manifest', manifestFile, '--epoch', epoch], { encoding: 'utf8' }).trim();
     const portFiles = Object.fromEntries(suite.ported.map(n => [n, join(dirname(built), 'contracts', n + '.clar')]));
-    const port = project(join(base, 'port-' + epoch), [...extra, ...Object.entries(portFiles)], { clarity: 7, epoch });
+    const port = project(join(base, 'port-' + epoch), [...extra, ...Object.entries(portFiles)], { clarity: 7, epoch }, suite.requirements);
     const b = await safe(port), lb = norm(b.log);
     let ok = true;
     const abiB = abi(b.simnet, suite.ported, portFiles);
@@ -386,7 +408,7 @@ for (const suite of suites) {
     for (let i = 0; i < Math.max(la.length, lb.length); i++) {
       if (la[i] !== lb[i]) { ok = false; console.log(`  step ${i}\n    original: ${la[i]}\n    port:     ${lb[i]}`); }
     }
-    console.log(`${ok ? 'IDENTICAL' : 'DIVERGENT'}  ${suite.name} @ ${epoch}: ${la.length - 1} steps (${oks} ok, ${errs} err), ABI ${sameAbi ? 'identical' : 'different'}` +
+    console.log(`${ok ? 'IDENTICAL' : 'DIVERGENT'}  ${suite.name} @ ${epoch}: ${la.filter(l => !/^(STX|ASSET) /.test(l)).length} steps (${oks} ok, ${errs} err), ABI ${sameAbi ? 'identical' : 'different'}` +
       ` (${abiA.count} constants, ${nPriv} original private functions${added.length ? ', added: ' + added.join(' ') : ''})`);
     if (a.cost.calls) console.log(`           cumulated runtime cost of the ${a.cost.calls} public calls: original ${a.cost.runtime}, port ${b.cost.runtime} (${((b.cost.runtime / a.cost.runtime - 1) * 100).toFixed(1)} %)`);
     if (!ok) failed++;

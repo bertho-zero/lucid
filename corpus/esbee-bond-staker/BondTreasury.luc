@@ -1,0 +1,70 @@
+// Lucid port of bond-treasury-1 (Esbee DAO, mainnet SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00).
+
+import pool from .esbee-dao-bond-staker-1;
+import bridge from .bond-bridge-1;
+import sbtc_token from 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token;
+import sbtc_withdrawal from 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal;
+
+/// Bitcoin Staking Bond treasury
+///
+/// Holds `bond-staker`'s sBTC principal; its balance is the pooled principal.
+/// Any sBTC held by `bond-staker` itself is reward. Bridge L1 deposits to this
+/// address, never to the pool. Moves sBTC only for `bond-staker` (payout) and
+/// `bond-bridge` (withdrawal request). Deploy before both.
+contract BondTreasury {
+    const ERR_UNAUTHORIZED = err(3000);
+
+    /// Only caller of [payout].
+    const CONTROLLER = pool;
+    /// Only caller of [request_btc_withdrawal].
+    const BRIDGE = bridge;
+
+    /// The pooled principal.
+    // sBTC answers `get-balance` with `ok`, always.
+    @allow(unwrap-panic)
+    readonly fn get_balance(): uint {
+        return sbtc_token.get_balance(contract.self)!;
+    }
+
+    readonly fn get_controller(): principal {
+        return CONTROLLER;
+    }
+
+    readonly fn get_bridge(): principal {
+        return BRIDGE;
+    }
+
+    /// Send `amount` sats of principal to `recipient`. CONTROLLER only.
+    public fn payout(amount: uint, recipient: principal): Result<uint, uint> {
+        require(contract.caller == CONTROLLER, ERR_UNAUTHORIZED);
+        as contract with ft(sbtc_token, "sbtc-token", amount) {
+            // In the body, `tx.sender` is the treasury: the sender of the transfer, as in the original.
+            @allow(sender-in-as-contract)
+            sbtc_token.transfer(amount, tx.sender, recipient, none)?
+        }?;
+        print({ topic: "payout", amount: amount, recipient: recipient });
+        return ok(amount);
+    }
+
+    /// Open an sBTC withdrawal of `amount` sats to `recipient`; returns request id.
+    /// BRIDGE only. The treasury requests, so rejected/unspent sats return here.
+    public fn request_btc_withdrawal(
+        amount: uint,
+        recipient: { version: Buff<1>, hashbytes: Buff<32> },
+        max_fee: uint,
+    ): Result<uint, uint> {
+        require(contract.caller == BRIDGE, ERR_UNAUTHORIZED);
+        // `amount + max-fee` is locked in place until the signers sweep.
+        let request_id = as contract with ft(sbtc_token, "sbtc-token", amount + max_fee) {
+            sbtc_withdrawal.initiate_withdrawal_request(amount, recipient, max_fee)?
+        }?;
+        print({
+            topic: "request-btc-withdrawal",
+            request_id: request_id,
+            amount: amount,
+            max_fee: max_fee,
+            recipient: recipient,
+        });
+        return ok(request_id);
+    }
+}

@@ -1,0 +1,13 @@
+contract Repro {
+    private fn pay(n: uint): Result<bool, uint> {
+        require(n < 100, err(1));
+        return ok(true);
+    }
+    public fn pay_both(sats: uint, ustx: uint): Result<bool, uint> {
+        if sats > 0 {
+            pay(sats)?;
+        }
+        if ustx > 0 { pay(ustx)? } else { true };
+        return ok(true);
+    }
+}

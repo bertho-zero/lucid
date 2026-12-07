@@ -1,0 +1,5 @@
+contract Repro {
+    private fn advance(_step: uint, state: { done: bool }): { done: bool } {
+        return { ...state, done: true };
+    }
+}

@@ -2,6 +2,8 @@
 # Recompiles each port for Clarity 7 (epoch 4.1, the only target of Lucid) with
 # target/release/lucidc; the output stays in <name>.clar, next to the .luc. A warning is a
 # failure (--deny-warnings): each port fixes its own or justifies them with @allow.
+# The six contracts of the Esbee DAO system call each other: they are built as one project
+# (esbee-bond-staker/lucid.json, whose out_dir writes each <name>.clar next to the sources).
 # Usage: ./compile-all.sh   (LUCIDC=/path/lucidc for another compiler)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -21,6 +23,8 @@ one executor-dao ExecutorDao.luc executor-dao proposal-trait=../deps/proposal-tr
 one zest-dao-executor DaoExecutor.luc dao-executor dao-traits=../deps/dao-traits.clar
 one zest-dao-multisig DaoMultisig.luc dao-multisig dao-traits=../deps/dao-traits.clar dao-executor=../zest-dao-executor/original.clar
 one zest-dao-treasury DaoTreasury.luc dao-treasury ft-trait=../deps/ft-trait.clar wstx=../deps/wstx.clar
+"$L" build --manifest esbee-bond-staker/lucid.json --epoch 4.1 --deny-warnings > /dev/null
+echo "ok  esbee-bond-staker/: iou-bond-btc-1, iou-bond-stx-1, bond-treasury-1, esbee-dao-bond-staker-1, bond-bridge-1, esbee-dao-1"
 
 # Additional check: the port of zonefile-resolver is type-checked against the real BNS-V2
 # (Clarity 2), declared here as a qualified dependency. The same check as a local dependency
