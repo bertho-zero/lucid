@@ -24,7 +24,7 @@ The manifest of the examples:
 
 ```json
 {
-  "lucidc": "0.14.0",
+  "lucidc": "0.15.0-dev",
   "epoch": "4.1",
   "out_dir": "examples/clarity",
   "contracts": [
@@ -80,7 +80,7 @@ lucidc: error: 1 published file is not the Clarity compiled now: `lucidc build` 
 
 `lucidc build` names the files by their absolute path, `<path>` being the folder of the manifest. Without `out_dir`, `--check` has nothing to compare and is refused. It is the step of a continuous integration that keeps the committed Clarity equal to its sources; the one of Lucid runs it on the examples ([Annotations in GitHub Actions](#annotations-in-github-actions)). For a single contract, `lucidc FILE.luc -o OUTPUT.clar --check` compares in the same way with `OUTPUT.clar`, without writing it.
 
-**The compiler pinned.** Another version of `lucidc` may write other Clarity for the same sources (0.13 rewrites the Clarity of 0.12, 0.14 two of its forms, and the patch release 0.10.1 changed it too), and only the compiler decides it: Clarinet validates and lints, it writes nothing. To rebuild the published Clarity byte for byte, a project names the exact version that builds it, `"lucidc": "0.14.0"`: any other version refuses the manifest before reading a source, `` lucidc: error: <path>/lucid.json: this project pins lucidc 0.13.0, and this is lucidc 0.14.0: another version may produce other Clarity. Build it with lucidc 0.13.0, or change the pin and review the differences with `lucidc build --check` ``. The value is a version, `MAJOR.MINOR.PATCH` with an optional pre-release; a range (`^0.13`, `~0.13.0`) is refused. A build between two releases is a pre-release, `0.15.0-dev` for the development of 0.15, which no project pinned to a release accepts. `lucidc build` does not ask for a pin; `--check` suggests one when it finds a difference in a project without it, at the end of the count: `` …rewrites it; the manifest pins no compiler: pin this one, `"lucidc": "0.14.0"`, so that the published Clarity can always be rebuilt byte for byte ``. The manifest of the examples pins 0.14.0.
+**The compiler pinned.** Another version of `lucidc` may write other Clarity for the same sources (0.13 rewrites the Clarity of 0.12, 0.14 two of its forms, and the patch release 0.10.1 changed it too), and only the compiler decides it: Clarinet validates and lints, it writes nothing. To rebuild the published Clarity byte for byte, a project names the exact version that builds it, `"lucidc": "0.14.0"`: any other version refuses the manifest before reading a source, `` lucidc: error: <path>/lucid.json: this project pins lucidc 0.13.0, and this is lucidc 0.14.0: another version may produce other Clarity. Build it with lucidc 0.13.0, or change the pin and review the differences with `lucidc build --check` ``. The value is a version, `MAJOR.MINOR.PATCH` with an optional pre-release; a range (`^0.13`, `~0.13.0`) is refused. A build between two releases is a pre-release, `0.15.0-dev` for the development of 0.15, which no project pinned to a release accepts. `lucidc build` does not ask for a pin; `--check` suggests one when it finds a difference in a project without it, at the end of the count: `` …rewrites it; the manifest pins no compiler: pin this one, `"lucidc": "0.14.0"`, so that the published Clarity can always be rebuilt byte for byte ``. The manifest of the examples pins the version under development, 0.15.0-dev, until the release of 0.15.0.
 
 ## Checking the sources without writing: `lucidc check`
 
@@ -132,6 +132,15 @@ Until v0.11, a `.luc` given to `--dep` was read as Clarity, with an empty interf
 The file `name.json` placed beside the `.clar` gives the epoch and the Clarity version of that contract, in the form `{"epoch":"Epoch24","clarity_version":"Clarity2"}`. It is required for a published contract. For a local contract it is optional: without it, the dependency is analysed as Clarity 7, like the compiled contract; with it, the dependency is analysed in its original version, which allows calling a contract of the same deployer written in Clarity 1 to 6 (a Clarity 2 `as-contract` no longer exists in Clarity 7). A file that is present but malformed is an error.
 
 A Lucid contract can therefore call a contract already deployed in an earlier version of Clarity (BNS-V2 in Clarity 2, tokens, DAOs…): a published contract keeps its version forever. The adjacent `.json` was already required for a qualified dependency `ADDRESS.name`; since v0.8 it is also read, when it exists, for a local dependency (`.BNS-V2`, a contract of the same deployer). The corpus port of `zonefile-resolver` compiles this way against the real BNS-V2, a Clarity 2 contract declared `.BNS-V2` ([corpus/deps/bns-v2-real](../corpus/deps/bns-v2-real)).
+
+**The interface beside the source** (v0.15). The `.json` beside the `.clar` may be the contract's interface, as Clarinet writes it: what a Stacks node answers to `/v2/contracts/interface/ADDRESS/NAME`, or what the Clarinet SDK gives (`getContractsInterfaces`). It holds the epoch and the Clarity version too, and Clarinet accepts its copy as it accepts the metadata alone. A Clarity source does not declare the results of its functions; the interface does, and the type checker reads them: with `"outputs": {"type": "uint128"}` for `get-x`, `.dep.get_x() + 1` is `(+ (contract-call? .dep get-x) u1)`, where without it the literal stays an `int`, which Clarinet refuses (`expecting expression of type 'uint', found 'int'`). Its types are shown in Lucid spelling, `amount_ustx` for the field `amount-ustx`. The interface must declare the public and read-only functions of the source, with the same parameters, and only the types that Clarinet writes:
+
+```text
+lucidc: error: <path>/dep.json: unknown type `"uint256"` in the result of `get-x`
+lucidc: error: <path>/dep.json: this interface does not match the source beside it: the source has a function that the interface lacks, `get-x`
+```
+
+A `.json` without `functions` is read as before, for the epoch and the version only.
 
 Copies of the two standard traits (SIP-009 and SIP-010) and their metadata are included in [examples/standards](../examples/standards), so that Clarinet can resolve the original identifiers locally. The compiled contracts keep these identifiers.
 

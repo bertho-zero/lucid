@@ -91,6 +91,14 @@ pub fn field(name: &str, ty: Ty) -> Field {
         ty,
     }
 }
+// A field read from Clarity, a source or an interface: shown in its Lucid spelling (v0.15).
+pub fn clarity_field(name: &str, ty: Ty) -> Field {
+    Field {
+        name: name.to_owned(),
+        shown: crate::names::writing(name),
+        ty,
+    }
+}
 
 impl Ty {
     // "Some type admitted by `bound`". A type without a subtype of its own stays itself.
@@ -368,6 +376,87 @@ pub fn interface(ty: &Ty) -> Value {
     }
 }
 
+// Whether two types of a parameter are the same, as a source and an interface give them (v0.15):
+// a trait reference matches any trait, the interface not naming it, and a type that Lucid cannot
+// read from the source matches anything.
+pub fn same_shape(a: &Ty, b: &Ty) -> bool {
+    use Ty::*;
+    match (a, b) {
+        (Unknown, _) | (_, Unknown) | (Trait(_), Trait(_)) => true,
+        (List(x, n), List(y, m)) => n == m && same_shape(x, y),
+        (Optional(x), Optional(y)) => same_shape(x, y),
+        (Response(o, e), Response(p, f)) => same_shape(o, p) && same_shape(e, f),
+        (Tuple(fs), Tuple(gs)) => {
+            fs.len() == gs.len()
+                && fs
+                    .iter()
+                    .zip(gs.iter())
+                    .all(|(f, g)| f.name == g.name && same_shape(&f.ty, &g.ty))
+        }
+        _ => a == b,
+    }
+}
+
+// A type of a contract interface, as Clarinet writes it (v0.15): the inverse of `interface`. A
+// field keeps its Clarity name and is shown in Lucid spelling; a trait reference does not say
+// which trait, `Trait<_>`. Any other form is refused, with what was found.
+pub fn from_interface(v: &Value) -> Result<Ty, String> {
+    let unknown = || {
+        let mut found = v.to_string();
+        if found.chars().count() > 60 {
+            found = found.chars().take(60).collect::<String>() + "…";
+        }
+        format!("unknown type `{found}`")
+    };
+    if let Some(atom) = v.as_str() {
+        return match atom {
+            "int128" => Ok(Ty::Int),
+            "uint128" => Ok(Ty::Uint),
+            "bool" => Ok(Ty::Bool),
+            "principal" => Ok(Ty::Principal),
+            "none" => Ok(Ty::No),
+            "trait_reference" => Ok(Ty::Trait("_".into())),
+            _ => Err(unknown()),
+        };
+    }
+    let Some((kind, body)) = v
+        .as_object()
+        .filter(|o| o.len() == 1)
+        .and_then(|o| o.iter().next())
+    else {
+        return Err(unknown());
+    };
+    let length = || {
+        body.get("length")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(unknown)
+    };
+    match kind.as_str() {
+        "buffer" => Ok(Ty::Buff(length()?)),
+        "string-ascii" => Ok(Ty::Ascii(length()?)),
+        "string-utf8" => Ok(Ty::Utf8(length()?)),
+        "optional" => Ok(optional(from_interface(body)?)),
+        "response" => Ok(response(
+            from_interface(&body["ok"])?,
+            from_interface(&body["error"])?,
+        )),
+        "list" => Ok(list(from_interface(&body["type"])?, length()?)),
+        "tuple" => {
+            let mut fields = vec![];
+            for f in body.as_array().ok_or_else(unknown)? {
+                let name = f["name"]
+                    .as_str()
+                    .filter(|n| !n.is_empty())
+                    .ok_or_else(unknown)?;
+                fields.push(clarity_field(name, from_interface(&f["type"])?));
+            }
+            Ok(tuple(fields))
+        }
+        _ => Err(unknown()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,5 +638,84 @@ mod tests {
             interface(&Ty::sub(Ascii(40))).to_string(),
             r#"{"unknown":{"string-ascii":{"length":40}}}"#
         );
+    }
+    #[test]
+    fn a_contract_interface_is_read_as_clarinet_writes_it() {
+        let read = |text: &str| from_interface(&serde_json::from_str(text).unwrap());
+        // Every form of Clarinet's grammar, its Lucid type, and back.
+        for (text, shown) in [
+            (r#""int128""#, "int"),
+            (r#""uint128""#, "uint"),
+            (r#""bool""#, "bool"),
+            (r#""principal""#, "principal"),
+            (r#""none""#, "_"),
+            (r#""trait_reference""#, "Trait<_>"),
+            (r#"{"buffer":{"length":32}}"#, "Buff<32>"),
+            (r#"{"string-ascii":{"length":2}}"#, "Ascii<2>"),
+            (r#"{"string-utf8":{"length":64}}"#, "Utf8<64>"),
+            (r#"{"optional":"uint128"}"#, "uint?"),
+            (
+                r#"{"response":{"ok":"bool","error":"uint128"}}"#,
+                "Result<bool, uint>",
+            ),
+            (
+                r#"{"list":{"type":"principal","length":10}}"#,
+                "List<principal, 10>",
+            ),
+            // A field keeps its Clarity name and shows its Lucid spelling.
+            (
+                r#"{"tuple":[{"name":"amount-ustx","type":"uint128"},{"name":"txid","type":{"buffer":{"length":32}}}]}"#,
+                "{ amount_ustx: uint, txid: Buff<32> }",
+            ),
+        ] {
+            let ty = read(text).unwrap();
+            assert_eq!(ty.to_string(), shown, "{text}");
+            if !matches!(ty, Trait(_)) {
+                assert_eq!(interface(&ty), serde_json::from_str::<Value>(text).unwrap());
+            }
+        }
+        let field = read(r#"{"tuple":[{"name":"amount-ustx","type":"uint128"}]}"#).unwrap();
+        assert_eq!(field.field("amount-ustx").unwrap().shown, "amount_ustx");
+        // Anything else is refused with what was found, a long form cut.
+        for (text, error) in [
+            (r#""uint256""#, r#"unknown type `"uint256"`"#),
+            (r#"{"buffer":{}}"#, r#"unknown type `{"buffer":{}}`"#),
+            (
+                r#"{"list":{"type":"int","length":2}}"#,
+                r#"unknown type `"int"`"#,
+            ),
+            (r#"{"response":{"ok":"bool"}}"#, "unknown type `null`"),
+            (
+                r#"{"tuple":[{"type":"bool"}]}"#,
+                r#"unknown type `{"tuple":[{"type":"bool"}]}`"#,
+            ),
+            (
+                r#"{"optional":"bool","x":1}"#,
+                r#"unknown type `{"optional":"bool","x":1}`"#,
+            ),
+            // What Lucid writes of a type it leaves to Clarinet is no type of an interface.
+            (r#"{"unknown":null}"#, r#"unknown type `{"unknown":null}`"#),
+            (
+                r#"{"buffer":{"length":4294967296}}"#,
+                r#"unknown type `{"buffer":{"length":4294967296}}`"#,
+            ),
+        ] {
+            assert_eq!(read(text), Err(error.to_owned()), "{text}");
+        }
+        assert!(read(&format!(r#""{}""#, "x".repeat(80)))
+            .unwrap_err()
+            .ends_with("xxx…`"));
+    }
+    #[test]
+    fn a_parameter_of_a_source_and_of_its_interface_compare_by_shape() {
+        let mut a = tup(&[("a", list(Uint, 2))]);
+        let b = tup(&[("a", list(Uint, 2))]);
+        assert!(same_shape(&a, &b));
+        assert!(same_shape(&Trait("sip-010".into()), &Trait("_".into())));
+        assert!(same_shape(&Unknown, &Buff(3)));
+        a = tup(&[("a", list(Uint, 3))]);
+        assert!(!same_shape(&a, &b));
+        assert!(!same_shape(&opt(Int), &opt(Uint)));
+        assert!(!same_shape(&Buff(2), &Buff(3)));
     }
 }

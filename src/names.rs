@@ -576,6 +576,92 @@ impl Interface {
         }
         Some(interface)
     }
+    // A contract known by its interface as Clarinet writes it (v0.15): its public and read-only
+    // functions, their parameters and their results typed. A form that is not Clarinet's is
+    // refused, with where it was found.
+    pub fn from_contract_interface(json: &serde_json::Value) -> Result<Self, String> {
+        let mut interface = Self {
+            ready: true,
+            ..Self::default()
+        };
+        let functions = json["functions"]
+            .as_array()
+            .ok_or("`functions` is not a list")?;
+        for f in functions {
+            let name = f["name"]
+                .as_str()
+                .filter(|n| !n.is_empty())
+                .ok_or("a function has no `name`")?;
+            let read_only = match f["access"].as_str() {
+                Some("public") => false,
+                Some("read_only") => true,
+                Some("private") => continue,
+                _ => return Err(format!("`{name}`: unknown access {}", f["access"])),
+            };
+            let mut params = vec![];
+            for a in f["args"]
+                .as_array()
+                .ok_or_else(|| format!("`{name}`: `args` is not a list"))?
+            {
+                let param = a["name"]
+                    .as_str()
+                    .filter(|n| !n.is_empty())
+                    .ok_or_else(|| format!("`{name}`: a parameter has no `name`"))?;
+                let ty = crate::types::from_interface(&a["type"])
+                    .map_err(|e| format!("{e} in the parameter `{param}` of `{name}`"))?;
+                params.push((writing(param), ty));
+            }
+            let result = crate::types::from_interface(&f["outputs"]["type"])
+                .map_err(|e| format!("{e} in the result of `{name}`"))?;
+            interface.functions.insert(name.to_owned());
+            if read_only {
+                interface.read_only.insert(name.to_owned());
+            }
+            let signature = crate::typer::Signature { params, result };
+            interface
+                .signatures
+                .functions
+                .insert(name.to_owned(), signature);
+        }
+        Ok(interface)
+    }
+    // A Clarity dependency typed by the interface kept beside its source (v0.15): the results of
+    // its functions come from the interface, which must declare the same public and read-only
+    // functions, with the same parameters, as the source.
+    pub fn typed_by(mut self, typed: Self) -> Result<Self, String> {
+        let differs = |what: &str, name: &str| {
+            Err(format!(
+                "this interface does not match the source beside it: {what} `{name}`"
+            ))
+        };
+        if let Some(name) = self.functions.symmetric_difference(&typed.functions).next() {
+            let side = if self.functions.contains(name) {
+                "the source has a function that the interface lacks,"
+            } else {
+                "the interface has a function that the source lacks,"
+            };
+            return differs(side, name);
+        }
+        if let Some(name) = self.read_only.symmetric_difference(&typed.read_only).next() {
+            return differs("read-only in one and public in the other:", name);
+        }
+        for (name, signature) in &typed.signatures.functions {
+            let Some(source) = self.signatures.functions.get(name) else {
+                continue;
+            };
+            let same = source.params.len() == signature.params.len()
+                && source
+                    .params
+                    .iter()
+                    .zip(&signature.params)
+                    .all(|((_, a), (_, b))| crate::types::same_shape(a, b));
+            if !same {
+                return differs("other parameters for", name);
+            }
+        }
+        self.signatures.functions = typed.signatures.functions;
+        Ok(self)
+    }
     pub fn from_module(module: &Module) -> Self {
         let mut interface = Self::default();
         for d in &module.decls {
@@ -1060,6 +1146,116 @@ mod tests {
         assert_eq!(super::closest("cat", ["bat", "hat"]), None);
         assert_eq!(super::closest("cat", ["bat", "bat"]), Some("bat"));
         assert_eq!(super::closest("x", []), None);
+    }
+    #[test]
+    fn a_contract_interface_gives_typed_functions() {
+        let json: serde_json::Value = serde_json::from_str(
+            r#"{"functions":[
+                {"name":"stake","access":"public","args":[{"name":"bond-index","type":"uint128"},{"name":"manager","type":"trait_reference"}],"outputs":{"type":{"response":{"ok":{"tuple":[{"name":"sats-total","type":"uint128"}]},"error":"uint128"}}}},
+                {"name":"get-balance","access":"read_only","args":[{"name":"who","type":"principal"}],"outputs":{"type":{"response":{"ok":"uint128","error":"none"}}}},
+                {"name":"helper","access":"private","args":[],"outputs":{"type":{"weird":1}}}
+            ],"variables":[],"maps":[],"fungible_tokens":[],"non_fungible_tokens":[],"epoch":"Epoch30","clarity_version":"Clarity3"}"#,
+        )
+        .unwrap();
+        let interface = Interface::from_contract_interface(&json).unwrap();
+        assert!(interface.ready);
+        // A private function is not offered, whatever its types.
+        assert_eq!(
+            interface.functions.iter().collect::<Vec<_>>(),
+            ["get-balance", "stake"]
+        );
+        assert_eq!(
+            interface.read_only.iter().collect::<Vec<_>>(),
+            ["get-balance"]
+        );
+        let shown = |name: &str| {
+            let s = &interface.signatures.functions[name];
+            let params: Vec<String> = s.params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+            format!("({}): {}", params.join(", "), s.result)
+        };
+        // Parameters and fields in Lucid spelling; the result typed.
+        assert_eq!(
+            shown("stake"),
+            "(bond_index: uint, manager: Trait<_>): Result<{ sats_total: uint }, uint>"
+        );
+        assert_eq!(shown("get-balance"), "(who: principal): Result<uint, _>");
+        // What is not Clarinet's interface is refused, with where it stands.
+        let refused = |functions: &str| {
+            let json = serde_json::from_str(&format!(r#"{{"functions":{functions}}}"#)).unwrap();
+            Interface::from_contract_interface(&json).err().unwrap()
+        };
+        for (functions, error) in [
+            ("{}", "`functions` is not a list"),
+            (
+                r#"[{"access":"public","args":[],"outputs":{"type":"bool"}}]"#,
+                "a function has no `name`",
+            ),
+            (
+                r#"[{"name":"f","access":"open","args":[],"outputs":{"type":"bool"}}]"#,
+                r#"`f`: unknown access "open""#,
+            ),
+            (
+                r#"[{"name":"f","access":"public","outputs":{"type":"bool"}}]"#,
+                "`f`: `args` is not a list",
+            ),
+            (
+                r#"[{"name":"f","access":"public","args":[{"type":"bool"}],"outputs":{"type":"bool"}}]"#,
+                "`f`: a parameter has no `name`",
+            ),
+            (
+                r#"[{"name":"f","access":"public","args":[{"name":"to-who","type":"principals"}],"outputs":{"type":"bool"}}]"#,
+                r#"unknown type `"principals"` in the parameter `to-who` of `f`"#,
+            ),
+            (
+                r#"[{"name":"f","access":"read_only","args":[],"outputs":{}}]"#,
+                "unknown type `null` in the result of `f`",
+            ),
+        ] {
+            assert_eq!(refused(functions), error, "{functions}");
+        }
+    }
+    #[test]
+    fn an_interface_types_the_source_beside_it() {
+        let source = "(define-public (stake (bond-index uint)) (ok {sats-total: u1}))
+                      (define-read-only (get-balance (who principal)) (ok u0))
+                      (define-trait manager ((validate (uint) (response bool uint))))";
+        let typed = |functions: &str| {
+            let json = serde_json::from_str(&format!(r#"{{"functions":[{functions}]}}"#)).unwrap();
+            Interface::from_clarity(source)
+                .unwrap()
+                .typed_by(Interface::from_contract_interface(&json).unwrap())
+        };
+        let stake = r#"{"name":"stake","access":"public","args":[{"name":"bond-index","type":"uint128"}],"outputs":{"type":{"response":{"ok":{"tuple":[{"name":"sats-total","type":"uint128"}]},"error":"none"}}}}"#;
+        let balance = r#"{"name":"get-balance","access":"read_only","args":[{"name":"who","type":"principal"}],"outputs":{"type":{"response":{"ok":"uint128","error":"none"}}}}"#;
+        let interface = typed(&format!("{stake},{balance}")).unwrap();
+        // The results come from the interface; the traits stay those of the source.
+        assert_eq!(
+            interface.signatures.functions["get-balance"]
+                .result
+                .to_string(),
+            "Result<uint, _>"
+        );
+        assert!(interface.traits.contains_key("manager"));
+        assert!(interface.signatures.traits.contains_key("manager"));
+        // The interface must say what the source declares.
+        let mismatch = |functions: &str| typed(functions).err().unwrap();
+        assert_eq!(
+            mismatch(stake),
+            "this interface does not match the source beside it: the source has a function that the interface lacks, `get-balance`"
+        );
+        let other = balance.replace("get-balance", "get-owner");
+        assert_eq!(
+            mismatch(&format!("{stake},{balance},{other}")),
+            "this interface does not match the source beside it: the interface has a function that the source lacks, `get-owner`"
+        );
+        assert_eq!(
+            mismatch(&format!("{stake},{}", balance.replace("read_only", "public"))),
+            "this interface does not match the source beside it: read-only in one and public in the other: `get-balance`"
+        );
+        assert_eq!(
+            mismatch(&format!("{stake},{}", balance.replace("\"principal\"", "\"uint128\""))),
+            "this interface does not match the source beside it: other parameters for `get-balance`"
+        );
     }
     #[test]
     fn hints_prefer_close_names() {

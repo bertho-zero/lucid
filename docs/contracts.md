@@ -379,7 +379,7 @@ How dependencies are declared, including Clarity contracts already deployed in a
 
 **From a `readonly` function**, an imported contract can be called when the function it calls is read-only: the call is written with the literal, which Clarity reads as static. A constant that holds a contract literal, `const ORACLE = .oracle;`, is still accepted, and `ORACLE.price(1)` gives `(contract-call? ORACLE price u1)`; but Clarity takes a name there for a trait, whose call is dynamic and counts as a write, whatever the function called. The compiler refuses such a call in a `readonly` function and gives the import ([Read-only functions](types.md#read-only-functions-what-clarity-counts-as-a-write)).
 
-The type checker types the call ([SPEC.md, "Typing rules"](../SPEC.md#typing-rules-v09), **External calls**): a function of a Lucid contract of the same project has the inferred type of its body, the called contract being typed before the caller; for a Clarity dependency, the parameters are read from its declaration, the result of a public function is a response with unknown sides, and that of a read-only function is unknown.
+The type checker types the call ([SPEC.md, "Typing rules"](../SPEC.md#typing-rules-v09), **External calls**): a function of a Lucid contract of the same project has the inferred type of its body, the called contract being typed before the caller; for a Clarity dependency, the parameters are read from its declaration, the result of a public function is a response with unknown sides, and that of a read-only function is unknown, unless the interface of the contract is kept beside its source (v0.15, [Dependencies](project.md#dependencies)), which gives the result of each function.
 
 ## Traits
 

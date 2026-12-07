@@ -180,6 +180,45 @@ try {
   const bumped = vm.callPublicFn('modern', 'bump', [], vm.deployer).result;
   assert.equal(bumped.type, Cl.ok(Cl.uint(0)).type);
   assert.deepEqual(vm.callReadOnlyFn('legacy', 'count', [], vm.deployer).result, Cl.uint(1));
+  // The interface beside a dependency (v0.15, E2): a `.json` that holds `functions`, as Clarinet
+  // writes it, types the results of the source, and still gives its epoch and its version, to a
+  // local dependency as to a published one, whose copy in its cache Clarinet accepts as it is.
+  const typedDir = join(scratch, 'typed project');
+  mkdirSync(typedDir);
+  const published = 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.typed-dep';
+  const face = {functions: [{name: 'get-x', access: 'read_only', args: [], outputs: {type: 'uint128'}}], variables: [], maps: [], fungible_tokens: [], non_fungible_tokens: [], epoch: 'Epoch33', clarity_version: 'Clarity4'};
+  for (const file of ['dep', 'typed-dep']) {
+    writeFileSync(join(typedDir, file + '.clar'), '(define-read-only (get-x) u5)\n');
+    writeFileSync(join(typedDir, file + '.json'), JSON.stringify(face));
+  }
+  writeFileSync(join(typedDir, 'next.luc'), `import typed from '${published};
+contract Next {
+    readonly fn local(): uint { return .dep.get_x() + 1; }
+    readonly fn published(): uint { return typed.get_x() + 2; }
+}
+`);
+  const typedManifest = join(typedDir, 'lucid.json');
+  const typedConfig = {contracts: [{name: 'next', source: 'next.luc'}], dependencies: [{name: 'dep', source: 'dep.clar'}, {name: published, source: 'typed-dep.clar'}]};
+  writeFileSync(typedManifest, JSON.stringify(typedConfig));
+  const typedBuilt = execFileSync(compiler, ['build', '--manifest', typedManifest, '--clarinet', clarinet], opts).trim();
+  const nextClarity = text(join(dirname(typedBuilt), 'contracts', 'next.clar'));
+  assert.match(nextClarity, /\(\+ \(contract-call\? \.dep get-x\) u1\)/);
+  assert.match(nextClarity, /\(\+ \(contract-call\? 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE\.typed-dep get-x\) u2\)/);
+  assert.match(text(typedBuilt), /\[contracts\.dep\]\npath = "contracts\/dep\.clar"\nclarity_version = 4\nepoch = "3\.3"\n/);
+  assert.equal(text(join(dirname(typedBuilt), '.cache', 'requirements', published + '.json')), JSON.stringify(face));
+  const typedVm = await initSimnet(typedBuilt, true);
+  assert.deepEqual(typedVm.callReadOnlyFn('next', 'local', [], typedVm.deployer).result, Cl.uint(6));
+  assert.deepEqual(typedVm.callReadOnlyFn('next', 'published', [], typedVm.deployer).result, Cl.uint(7));
+  // Without the interface, the literals stay int, and Clarinet refuses them.
+  writeFileSync(join(typedDir, 'dep.json'), '{"epoch":"Epoch33","clarity_version":"Clarity4"}');
+  const untyped = spawnSync(compiler, ['build', '--manifest', typedManifest, '--clarinet', clarinet], opts);
+  assert.equal(untyped.status, 1);
+  assert.match(untyped.stderr, /next\.luc:3:\d+: error: generated contract: expecting expression of type 'uint', found 'int'/);
+  // An interface that is not Clarinet's is refused, with its file and what was found.
+  writeFileSync(join(typedDir, 'dep.json'), JSON.stringify(face).replace('"uint128"', '"uint256"'));
+  const malformed = spawnSync(compiler, ['build', '--manifest', typedManifest, '--clarinet', clarinet], opts);
+  assert.equal(malformed.status, 1);
+  assert.match(malformed.stderr, /^lucidc: error: .*\/dep\.json: unknown type `"uint256"` in the result of `get-x`$/m);
   // The published files (v0.13): `out_dir`, `lucidc build --check`, the compiler pinned.
   const pub = join(scratch, 'published project');
   mkdirSync(pub);
@@ -310,7 +349,7 @@ try {
   assert.equal(singleChecked.status, 1);
   assert.match(singleChecked.stderr, /single\.clar:\d+:1: error: differs from the Clarity compiled from .*service\.luc\n/);
   assert.ok(text(singleOut).endsWith(';; edited\n'));
-  console.log('Project mode · transitive dependencies, epoch 4.1 only, local dependency in Clarity 2, diagnostics, failures and concurrency, generations kept and removed, out_dir, build --check, lucidc check and the pinned compiler validated');
+  console.log('Project mode · transitive dependencies, epoch 4.1 only, local dependency in Clarity 2, the interface beside a dependency, diagnostics, failures and concurrency, generations kept and removed, out_dir, build --check, lucidc check and the pinned compiler validated');
 } finally {
   rmSync(scratch, {recursive: true, force: true});
 }

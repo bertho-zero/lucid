@@ -99,6 +99,21 @@ pub fn analyse(
             .read(path)
             .ok()
             .and_then(|source| names::Interface::from_clarity(&source));
+        // The `.json` beside the source types its results when it is the contract's interface,
+        // which holds `functions` (v0.15); without them, it gives the epoch and the version only.
+        let beside = path.with_extension("json");
+        let typed = sources
+            .read(&beside)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .filter(|json| json.get("functions").is_some())
+            .map(|json| names::Interface::from_contract_interface(&json));
+        let interface = match (interface, typed) {
+            (_, Some(Err(e))) => Err(e),
+            (Some(interface), Some(Ok(typed))) => interface.typed_by(typed).map(Some),
+            (interface, _) => Ok(interface),
+        }
+        .map_err(|e| setup.fail(format!("{}: {e}", beside.display())))?;
         if known.contracts.insert(id.clone(), interface).is_some() {
             return Err(setup.fail(format!("duplicate dependency `{id}`")));
         }
@@ -293,5 +308,57 @@ mod tests {
         let known =
             analysed(&mut modules, &[("caller", &caller)], &["absent".into()]).expect("read");
         assert!(known[0].errors.is_empty(), "{:?}", known[0].errors);
+    }
+
+    // A Clarity dependency typed by the interface beside its source (v0.15, E2): the result of
+    // `get-x` types the literal next to it; the metadata alone leaves it to Clarinet, as before.
+    #[test]
+    fn the_interface_beside_a_dependency_types_its_results() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let (caller, dep, beside) = (
+            dir.path().join("D.luc"),
+            dir.path().join("dep.clar"),
+            dir.path().join("dep.json"),
+        );
+        let lucid = "contract D {\n    readonly fn next(): uint {\n        return .dep.get_x() + 1;\n    }\n}\n";
+        let interface = r#"{"functions":[{"name":"get-x","access":"read_only","args":[],"outputs":{"type":"uint128"}}],"variables":[],"maps":[],"fungible_tokens":[],"non_fungible_tokens":[],"epoch":"Epoch33","clarity_version":"Clarity4"}"#;
+        let run = |json: Option<&str>| {
+            let mut modules = Modules::default();
+            modules.sources.open(&caller, lucid);
+            modules
+                .sources
+                .open(&dep, "(define-read-only (get-x) u5)\n");
+            if let Some(json) = json {
+                modules.sources.open(&beside, json);
+            }
+            let parsed =
+                Parsed::load(caller.clone(), Some("d".into()), &mut modules, Stage::Cli).unwrap();
+            let deps = [("dep".to_owned(), dep.clone())];
+            analyse(vec![parsed], &[], &deps, 7, Stage::Cli, &modules.sources)
+        };
+        let clarity = |found: Vec<Analysed>| {
+            assert!(found[0].errors.is_empty(), "{:?}", found[0].errors);
+            found[0].built.as_ref().unwrap().program.text.clone()
+        };
+        assert!(
+            clarity(run(Some(interface)).unwrap()).contains("(+ (contract-call? .dep get-x) u1)")
+        );
+        for untyped in [
+            None,
+            Some(r#"{"epoch":"Epoch33","clarity_version":"Clarity4"}"#),
+        ] {
+            assert!(clarity(run(untyped).unwrap()).contains("(+ (contract-call? .dep get-x) 1)"));
+        }
+        // An interface that is not Clarinet's is refused, with its file and what was found.
+        let refused = |json: &str| run(Some(json)).err().unwrap().0[0].message.clone();
+        let file = beside.display();
+        assert_eq!(
+            refused(&interface.replace("\"uint128\"", "\"uint256\"")),
+            format!("{file}: unknown type `\"uint256\"` in the result of `get-x`")
+        );
+        assert_eq!(
+            refused(&interface.replace("get-x", "get-y")),
+            format!("{file}: this interface does not match the source beside it: the source has a function that the interface lacks, `get-x`")
+        );
     }
 }

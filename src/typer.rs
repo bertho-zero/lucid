@@ -155,7 +155,7 @@ pub fn clarity_type(form: &Sexp) -> Ty {
             .iter()
             .map(|f| match f.items.as_slice() {
                 [name, ty] if name.items.is_empty() => {
-                    Some(types::field(&name.text, clarity_type(ty)))
+                    Some(types::clarity_field(&name.text, clarity_type(ty)))
                 }
                 _ => None,
             })
@@ -213,7 +213,7 @@ fn curly_tuple(form: &Sexp) -> Option<Ty> {
             }),
             _ => return None,
         };
-        fields.push(types::field(name, ty));
+        fields.push(types::clarity_field(name, ty));
         if matches!(pieces.peek(), Some(Piece::Comma)) {
             pieces.next();
         }
@@ -230,7 +230,7 @@ pub fn clarity_function(form: &Sexp) -> Option<(String, Signature)> {
         let [n, ty] = p.items.as_slice() else {
             return None;
         };
-        params.push((n.text.clone(), clarity_type(ty)));
+        params.push((names::writing(&n.text), clarity_type(ty)));
     }
     let result = if form.head() == "define-public" {
         Ty::sub(response(Ty::Unknown, Ty::Unknown))
@@ -546,6 +546,70 @@ struct Input<'e> {
     ty: Ty,
     // The type the expression should have for its unsuffixed literals to be read as `uint`.
     literal: Option<Ty>,
+}
+
+// The first field whose type a declared type refuses, through responses, optionals, lists and
+// tuples that have the same fields on both sides (v0.15): its path (`btc_lockup.type`), its
+// declared and found types, and the found type with the other fields elided. `None` when the
+// types differ elsewhere.
+struct FieldDifference {
+    path: String,
+    wanted: Ty,
+    found: Ty,
+    elided: String,
+}
+fn field_difference(want: &Ty, have: &Ty) -> Option<FieldDifference> {
+    use Ty::*;
+    match (want.shape().0, have.shape().0) {
+        (Response(ok, err), Response(o, e)) => {
+            if !admits(ok, o) {
+                let mut d = field_difference(ok, o)?;
+                d.elided = format!("Result<{}, {e}>", d.elided);
+                Some(d)
+            } else if !admits(err, e) {
+                let mut d = field_difference(err, e)?;
+                d.elided = format!("Result<{o}, {}>", d.elided);
+                Some(d)
+            } else {
+                None
+            }
+        }
+        (Optional(a), Optional(b)) => {
+            let mut d = field_difference(a, b)?;
+            d.elided = format!("{}?", d.elided);
+            Some(d)
+        }
+        (List(a, n), List(b, m)) if n >= m => {
+            let mut d = field_difference(a, b)?;
+            d.elided = format!("List<{}, {m}>", d.elided);
+            Some(d)
+        }
+        (Tuple(fs), Tuple(gs))
+            if fs.len() == gs.len() && fs.iter().zip(gs.iter()).all(|(f, g)| f.name == g.name) =>
+        {
+            let (i, (f, g)) = fs
+                .iter()
+                .zip(gs.iter())
+                .enumerate()
+                .find(|(_, (f, g))| !admits(&f.ty, &g.ty))?;
+            let mut d = field_difference(&f.ty, &g.ty).unwrap_or_else(|| FieldDifference {
+                path: String::new(),
+                wanted: f.ty.clone(),
+                found: g.ty.clone(),
+                elided: g.ty.to_string(),
+            });
+            d.path = if d.path.is_empty() {
+                f.shown.clone()
+            } else {
+                format!("{}.{}", f.shown, d.path)
+            };
+            let before = if i > 0 { "…, " } else { "" };
+            let after = if i + 1 < gs.len() { ", …" } else { "" };
+            d.elided = format!("{{ {before}{}: {}{after} }}", g.shown, d.elided);
+            Some(d)
+        }
+        _ => None,
+    }
 }
 
 fn plural(count: usize) -> String {
@@ -1033,14 +1097,26 @@ impl<'a> Checker<'a> {
             return;
         }
         let found = self.out.of(e).clone();
-        let hint = self.hint(declared, &found, Some(e));
+        let differs = self.differs(declared, &found, Some(e));
         self.error(
             e,
-            format!(
-                "return type: `{function}` is declared to return {shown}, but this value \
-                 is of type {found}{hint}"
-            ),
+            format!("return type: `{function}` is declared to return {shown}, but {differs}"),
         );
+    }
+    // How a value differs from the type declared for it: the field that differs when both are
+    // tuples with the same fields (v0.15), its type and the rest elided, else the whole type and
+    // what usually repairs it.
+    fn differs(&self, declared: &Ty, found: &Ty, e: Option<&Expr>) -> String {
+        match field_difference(declared, found) {
+            Some(d) => format!(
+                "this value is of type {}: its field `{}` is of type {}, where {} is declared",
+                d.elided, d.path, d.found, d.wanted
+            ),
+            None => format!(
+                "this value is of type {found}{}",
+                self.hint(declared, found, e)
+            ),
+        }
     }
     // What usually repairs a value of type `found` where `expected` is wanted.
     fn hint(&self, expected: &Ty, found: &Ty, e: Option<&Expr>) -> String {
@@ -1932,11 +2008,8 @@ impl<'a> Checker<'a> {
                     )
                 }
                 Leave::Value => {
-                    let hint = self.hint(&declared, &thrown, Some(e));
-                    format!(
-                        "exit value: `{function}` is declared to return {shown}, but this \
-                         value is of type {thrown}{hint}"
-                    )
+                    let differs = self.differs(&declared, &thrown, Some(e));
+                    format!("exit value: `{function}` is declared to return {shown}, but {differs}")
                 }
             };
             self.error(e, message);
@@ -6115,6 +6188,78 @@ mod tests {
             let found = diagnostics_with(body, Some(&known));
             assert!(found.is_empty(), "{body} : {found:?}");
         }
+    }
+    // A Clarity dependency typed by its interface (v0.15): its results are known, its types are
+    // shown in Lucid spelling, and a return-type error names the field that differs.
+    #[test]
+    fn an_interface_types_a_clarity_dependency_in_lucid_terms() {
+        let source = "(define-public (reg (bond-index uint)) (ok {amount-ustx: u1, lockup: {kind: \"aa\", count: u1}, sats-total: u3}))
+                      (define-read-only (get-x) u5)";
+        let json: Value = serde_json::from_str(r#"{"functions":[
+            {"name":"reg","access":"public","args":[{"name":"bond-index","type":"uint128"}],"outputs":{"type":{"response":{"ok":{"tuple":[
+                {"name":"amount-ustx","type":"uint128"},
+                {"name":"lockup","type":{"tuple":[{"name":"count","type":"uint128"},{"name":"kind","type":{"string-ascii":{"length":2}}}]}},
+                {"name":"sats-total","type":"uint128"}]},"error":"uint128"}}}},
+            {"name":"get-x","access":"read_only","args":[],"outputs":{"type":"uint128"}}]}"#).unwrap();
+        let mut known = Externals::default();
+        let typed = Interface::from_clarity(source)
+            .unwrap()
+            .typed_by(Interface::from_contract_interface(&json).unwrap())
+            .unwrap();
+        known.contracts.insert("dep".to_owned(), Some(typed));
+        let types = inferred_with(
+            "readonly fn a(): uint { return .dep.get_x(); }
+             public fn b(): Result<uint, uint> { let r = .dep.reg(1u)?; return ok(r.sats_total); }",
+            Some(&known),
+            &["a", "b"],
+        );
+        assert_eq!(types, ["uint", "Result<uint, uint>"]);
+        let record =
+            "{ amount_ustx: uint, lockup: { count: uint, kind: Ascii<2> }, sats_total: uint }";
+        for (body, underlined, message) in [
+            // The parameters and the fields of an external type in Lucid spelling.
+            ("readonly fn f(): bool { return .dep.get_x(); }", ".dep.get_x()", "return type: `f` is declared to return bool, but this value is of type uint".to_owned()),
+            ("public fn f(): Result<bool, uint> { return .dep.reg(); }", ".dep.reg()", "`.dep.reg` expects 1 argument (bond_index: uint), found 0".to_owned()),
+            ("public fn f(): Result<uint, uint> { let r = .dep.reg(true)?; return ok(r.sats_total); }", "true", "argument `bond_index` of `.dep.reg`: expected uint, found bool".to_owned()),
+            ("public fn f(): Result<uint, uint> { return .dep.reg(1u); }", ".dep.reg(1u)", format!("return type: `f` is declared to return Result<uint, uint>, but this value is of type Result<{record}, uint>; the ok value must be of type uint, this one is of type {record}")),
+            // The first field that differs, the other fields elided.
+            (
+                "type R = { amount_ustx: uint, lockup: { count: uint, kind: Ascii<2> }, sats_total: int };
+                 public fn f(): Result<R, uint> { return .dep.reg(1u); }",
+                ".dep.reg(1u)",
+                "return type: `f` is declared to return Result<{ amount_ustx: uint, lockup: { count: uint, kind: Ascii<2> }, sats_total: int }, uint>, but this value is of type Result<{ …, sats_total: uint }, uint>: its field `sats_total` is of type uint, where int is declared".to_owned(),
+            ),
+            (
+                "public fn f(): Result<{ amount_ustx: uint, lockup: { count: uint, kind: Ascii<1> }, sats_total: uint }, uint> { return .dep.reg(1u); }",
+                ".dep.reg(1u)",
+                "but this value is of type Result<{ …, lockup: { …, kind: Ascii<2> }, … }, uint>: its field `lockup.kind` is of type Ascii<2>, where Ascii<1> is declared".to_owned(),
+            ),
+            (
+                "public fn f(): Result<{ amount_ustx: bool, lockup: { count: uint, kind: Ascii<2> }, sats_total: uint }?, uint> { let r = .dep.reg(1u)?; return ok(some(r)); }",
+                "ok(some(r))",
+                "but this value is of type Result<{ amount_ustx: uint, … }?, _>: its field `amount_ustx` is of type uint, where bool is declared".to_owned(),
+            ),
+            // Tuples whose fields differ by their names are both written whole, as before.
+            (
+                "readonly fn f(): { amount_ustx: uint }? { return some({ total: 1u }); }",
+                "some({ total: 1u })",
+                "return type: `f` is declared to return { amount_ustx: uint }?, but this value is of type { total: uint }?".to_owned(),
+            ),
+        ] {
+            let found = diagnostics_with(body, Some(&known));
+            assert_eq!(found.len(), 1, "{body} : {found:?}");
+            assert_eq!(found[0].0, underlined, "{body}");
+            assert!(found[0].1.contains(&message), "{body} : {}", found[0].1);
+        }
+        // An exit value is told the same way.
+        let found = diagnostics_with(
+            "const E = err({ a: true, b: 1u }); public fn f(c: bool): Result<bool, { a: bool, b: int }> { require(c, E); return ok(true); }",
+            None,
+        );
+        assert!(
+            found[0].1.ends_with("but this value is of type Result<_, { …, b: uint }>: its field `b` is of type uint, where int is declared"),
+            "{found:?}"
+        );
     }
     #[test]
     fn a_contract_checked_too_early_reports_what_it_misses() {

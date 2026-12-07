@@ -55,7 +55,8 @@ Options:
                             the Clarity version of an already deployed dependency, for
                             example {\"epoch\":\"Epoch24\",\"clarity_version\":\"Clarity2\"}. It
                             is required for ADDRESS.name, optional for a local name
-                            (default: the target)
+                            (default: the target). The contract's interface, as Clarinet
+                            writes it, gives them too, and types its results
   --dep NAME=FILE.luc       a contract written in Lucid that the input calls, compiled and
                             validated with it under the local name NAME; only the input
                             is written

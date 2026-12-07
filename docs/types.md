@@ -168,7 +168,7 @@ The expected type passes through what only carries a value: `ok(…)`, `err(…)
 | `const ERR = err(100);` then `require(c, ERR)` in a `Result<bool, uint>` function | `uint` | Use of the name |
 | `let fee = 3; … amount + fee` | `uint` | Use of the name |
 | `return 1 + 2;` in an `int` function, `let x = 1;` never confronted with a `uint`, `print(1)` | `int` | Nothing requires a `uint`: Clarity's default |
-| `price() + 1`, `price` being a read-only function of a Clarity dependency | `int` | The type checker does not know the type of the neighbour: write `1u` |
+| `price() + 1`, `price` being a read-only function of a Clarity dependency given without its interface | `int` | The type checker does not know the type of the neighbour: write `1u` |
 | `const UNUSED = err(1);` never used | `int` | No use |
 
 **What is refused.** A literal does not change sign or value.
@@ -201,7 +201,7 @@ Bad.luc:8:17: error: assignment of `count`: the state variable is declared uint,
 - A value that is not made of literals only is not converted: in `a + (b + 1)` with `b: int`, the error stays on `b + 1`.
 - Out of range: above 2^128 - 1, the literal is refused when it is read (`integer out of range`). Between 2^127 and 2^128 - 1 it can only be a `uint`: accepted where a `uint` is required (`const MAX = 340282366920938463463374607431768211455;` compared with a `uint`), refused elsewhere (`` this literal exceeds the bound of an int (2^127 - 1) and nothing in its context makes it a uint; for a uint, write the suffix `u` ``).
 
-**What does not change.** The `u` suffix is still accepted everywhere, and is still needed where the type checker does not know the type (the result of a Clarity dependency, a `clarity` block). A literal is read as a `uint` only where step 9a of v0.9 refused it as an `int`: a program that compiled therefore keeps each of its literals, and its Clarity, byte for byte. Only programs that were refused before are now accepted. The counterpart of rule 3: the type of a `const` or a `let` without annotation depends on its uses. `const FEE = 10;` used only in `print(FEE)` is an `int`, and becomes a `uint` the day it is added to a `uint`; to fix the type, annotate it (`const FEE: uint = 10;`) or add the suffix.
+**What does not change.** The `u` suffix is still accepted everywhere, and is still needed where the type checker does not know the type (the result of a Clarity dependency given without its interface, a `clarity` block). A literal is read as a `uint` only where step 9a of v0.9 refused it as an `int`: a program that compiled therefore keeps each of its literals, and its Clarity, byte for byte. Only programs that were refused before are now accepted. The counterpart of rule 3: the type of a `const` or a `let` without annotation depends on its uses. `const FEE = 10;` used only in `print(FEE)` is an `int`, and becomes a `uint` the day it is added to a `uint`; to fix the type, annotate it (`const FEE: uint = 10;`) or add the suffix.
 
 **Measurement.** The examples and the corpus ports wrote 103 `u` suffixes. 98 were removed without changing one byte of the generated Clarity. The 5 that remain, in the port of `zonefile-resolver`, are the two cases of the table: two error constants that the contract never uses, and three literals next to a result of BNS-V2, a Clarity dependency whose body the type checker does not read.
 
@@ -226,7 +226,7 @@ The type checker applies the rules of the Clarity type checker (stacks-core, `ad
 | `if`, `match`, `if let` | Boolean condition, optional or `Result` subject (`some`, or `ok` and `err`), branches of the same type when the construct is a value; used as a statement (v0.11), its branches are not joined and each `return` that ends one is an early exit, typed against the declared return type |
 | Statement | No response left unhandled |
 | Call of a function of the contract, of a trait method, of a function of a Lucid contract of the project or given with `--dep NAME=File.luc` | Number and type of the arguments; the result has the inferred type |
-| Call of a Clarity dependency | Number and type of the arguments; a public function returns a response |
+| Call of a Clarity dependency | Number and type of the arguments; a public function returns a response; with the interface beside its source (v0.15), the result of each function |
 | Maps, tokens, `stx.*`, context, value methods, list and tuple literals, fields | Keys, values, identifiers, amounts, receiver, existing field |
 | `xs.map(f, …)`, `xs.filter(f)`, `xs.fold(f, initial)` | Number of parameters of `f`, element type of each sequence, `bool` returned for `filter`, initial value and result against the accumulator for `fold`; the result has the type that Clarity infers (see [Lists](lists.md)); since v0.11, `fold` parameters in the order of a `reduce` give a single error |
 | `xs.as_max_len(n)`, `xs[i]`, `xs.slice(a, b)`, `xs.replace_at(i, x)` | Receiver that is a sequence, `uint` indexes, element of the sequence's type; the result is optional |
@@ -295,7 +295,7 @@ Clarinet reported only the first, at the start of the function, as `expecting re
 The type checker never refuses a program that Clarinet accepts. As soon as a construct escapes it, it gives that construct an unknown type, which every rule accepts, and Clarinet decides:
 
 - the content of a `clarity<T> { … }` or `clarity { … }` block: `T` bounds the type of the value, without its lengths being compared; a function defined in a block has the parameters it declares and an unknown result;
-- the result of a function of a Clarity dependency, whose body is not read (a public function is a `Result` whose two sides are unknown);
+- the result of a function of a Clarity dependency given without its interface, whose body is not read (a public function is a `Result` whose two sides are unknown);
 - the conformance of a contract to a trait (`implements`, a contract literal passed for a `Trait<I>`), the comparison of two traits;
 - an encoding whose bound exceeds 1,048,571 bytes, which Clarinet refuses (`created a type which was greater than maximum allowed value size`), and the bound of an encoding of several contract literals mixed (`if c { .a } else { .b }`), for which Clarinet decides;
 - the checks that are not type checks: recursion, costs, a reserved name defined in a `clarity` block, the existence of a published contract that is not declared as a dependency (the compiler refuses the other reserved names and unknown contracts itself, see [Collisions detected before Clarinet](naming.md#collisions-detected-before-clarinet)); for read-only functions, a `contract-call?` written in a `clarity` block with a contract literal, and a call of a contract that is not known while compiling (since v0.12, everything else that writes is refused by the type checker, see [Read-only functions](#read-only-functions-what-clarity-counts-as-a-write)).
