@@ -53,4 +53,17 @@ contract Expressions {
     private fn double(x: uint): uint {
         x * 2
     }
+    // `state` and `from` are names where no declaration or import expects them (v0.14).
+    private fn step(state: { from: uint }, from: uint?): { from: uint } {
+        //          ^ variable.parameter
+        //                   ^ property
+        //                                 ^ variable.parameter
+        match from {
+            //^ variable
+            some(n) => { from: n, ...state },
+            //           ^ property
+            //                       ^ variable
+            none => state,
+        }
+    }
 }

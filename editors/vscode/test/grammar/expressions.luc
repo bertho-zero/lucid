@@ -63,4 +63,16 @@ contract Expressions {
 //                                      ^^^^ variable.other.lucid
 //                                             ^^^^^^^^^^^^^ variable.other.quoted.lucid
     }
+    private fn g(state: { from: uint }, _memo: uint): { from: uint } {
+//               ^^^^^ variable.other.lucid
+//                        ^^^^ variable.other.lucid
+        let from = state.from;
+//          ^^^^ variable.other.lucid
+//                 ^^^^^ variable.other.lucid
+//                       ^^^^ variable.other.property.lucid
+        match some(from) { some(n) => { from: n, ...state }, none => { ...state, from: 0 } }
+//                 ^^^^ variable.other.lucid
+//                                      ^^^^ variable.other.lucid
+//                                               ^^^ keyword.operator.lucid
+    }
 }

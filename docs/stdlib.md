@@ -71,7 +71,7 @@ Members have a single spelling, in snake_case, like the methods of tokens: `bloc
 
 Blocks read at a height (`block.info(h).time`…) are described in [Blocks read at a height](#blocks-read-at-a-height).
 
-`tx`, `contract`, `stx`, `block` and `chain` are reserved as roots: a declaration, a parameter, a binding or a contract imported by name with that name is refused at the position of the name (see the [collision table](naming.md#collisions-detected-before-clarinet)). Tuple fields are not affected (`entry.block`, `{ stx: 1u }`). To publish such a name, write `@name("block") state block_count: uint = 0;`; `` `block` `` between backticks designates an ordinary name, distinct from the root, for example one defined in a `clarity` block. **Migration**: rename functions, variables and bindings named `stx`, `block` or `chain`.
+`tx`, `contract`, `stx`, `block` and `chain` are reserved as roots: a declaration, a parameter, a binding or a contract imported by name with that name is refused at the position of the name (see the [collision table](naming.md#collisions-detected-before-clarinet)). Tuple fields are not affected (`entry.block`, `{ stx: 1u }`). To publish such a name, write `@name("block") state block_count: uint = 0;`, or for a parameter `@name("tx") raw_tx: Buff<1024>`, which the message gives since v0.14 (`` `tx` is a reserved root of Lucid (tx.sender, tx.sponsor), not a name. To publish `tx`, write @name("tx") before the parameter, which takes a Lucid name: for example `@name("tx") tx_value` ``); unlike `state` and `from`, a root stays reserved, since `tx.sender` would otherwise be ambiguous; `` `block` `` between backticks designates an ordinary name, distinct from the root, for example one defined in a `clarity` block. **Migration**: rename functions, variables and bindings named `stx`, `block` or `chain`.
 
 ## Blocks read at a height
 
@@ -276,7 +276,7 @@ Feed.luc:7:16: error: return type: `encode` is declared to return Buff<200>?, bu
    |                ^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
-`from_consensus_buff` and `to_consensus_buff` are reserved, like the roots: a declaration, a parameter, a binding or a contract imported by name cannot take these names (`` `to_consensus_buff` is a reserved function of Lucid (`to_consensus_buff(value)`); rename the binding ``). The qualified form ``clarity::`to-consensus-buff?`(x)`` remains, with the same type.
+`from_consensus_buff` and `to_consensus_buff` are reserved, like the roots: a declaration, a parameter, a binding or a contract imported by name cannot take these names (`` `to_consensus_buff` is a reserved function of Lucid (`to_consensus_buff(value)`); rename the binding ``; for a parameter or a published declaration, since v0.14, the message gives the `@name` that publishes the name, as for a root). The qualified form ``clarity::`to-consensus-buff?`(x)`` remains, with the same type.
 
 ## Forcing a value: `x!`
 

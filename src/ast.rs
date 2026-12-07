@@ -444,6 +444,16 @@ pub struct Expr {
     pub end: At,
     pub kind: ExprKind,
 }
+// The parts of a spread in the order Clarity evaluates them, which is the order written: the
+// base then the fields, or the fields then the base when the spread is written last.
+pub fn spread_parts<'e>(base: &'e Expr, fields: &'e [(Name, Expr)], last: bool) -> Vec<&'e Expr> {
+    let written = fields.iter().map(|(_, x)| x);
+    if last {
+        written.chain([base]).collect()
+    } else {
+        [base].into_iter().chain(written).collect()
+    }
+}
 pub struct BoundArm {
     pub name: Name,
     pub body: Block,
@@ -489,8 +499,10 @@ pub enum ExprKind {
     Match(Box<Expr>, Box<MatchArms>, Option<Pattern>),
     Tuple(Vec<(Name, Expr)>),
     // `{ ...base, f: x }`: the tuple `base` with the fields written replaced or added, `(merge
-    // base (tuple (f x)))`. The base is evaluated first.
-    Spread(Box<Expr>, Vec<(Name, Expr)>),
+    // base { f: x })`, the base evaluated first. `true` when the spread is written last (v0.14),
+    // `{ f: x, ...base }`: `(merge { f: x } base)`, the fields evaluated first and those of the
+    // base winning. Either way the later part wins, as in `merge`.
+    Spread(Box<Expr>, Vec<(Name, Expr)>, bool),
     // `as-contract?` or `restrict-assets?`: a `Result<T, uint>` where `T` is the body value.
     Assets(Box<AssetScope>),
     Native(Type, Sexp),

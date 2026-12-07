@@ -776,10 +776,9 @@ fn pure(
             _ => refused("is a call"),
         },
         Tuple(fields) => fields.iter().try_for_each(|(_, x)| pure(x, names)),
-        Spread(base, fields) => {
-            pure(base, names)?;
-            fields.iter().try_for_each(|(_, x)| pure(x, names))
-        }
+        Spread(base, fields, last) => spread_parts(base, fields, *last)
+            .into_iter()
+            .try_for_each(|x| pure(x, names)),
         List(items) => items.iter().try_for_each(|x| pure(x, names)),
         Unary(_, x) => pure(x, names),
         Binary(_, x, y) | Index(x, y) => {
@@ -809,9 +808,9 @@ fn untyped(e: &Expr) -> Option<String> {
         Literal(text) if text.bytes().all(|c| c.is_ascii_digit()) => Some(text.clone()),
         Call(_, items) | List(items) => items.iter().find_map(untyped),
         Tuple(fields) => fields.iter().find_map(|(_, x)| untyped(x)),
-        Spread(base, fields) => {
-            untyped(base).or_else(|| fields.iter().find_map(|(_, x)| untyped(x)))
-        }
+        Spread(base, fields, last) => spread_parts(base, fields, *last)
+            .into_iter()
+            .find_map(untyped),
         Unary(_, x) | Member(x, _) => untyped(x),
         Binary(_, x, y) | Index(x, y) => untyped(x).or_else(|| untyped(y)),
         _ => None,
@@ -936,9 +935,10 @@ fn copy(e: &Expr, rename: &BTreeMap<String, String>, at: At, end: At) -> Expr {
         Name(n) => Name(name(n)),
         Call(target, args) => Call(Box::new(each(target)), args.iter().map(each).collect()),
         Tuple(fields) => Tuple(fields.iter().map(|(n, x)| (field(n), each(x))).collect()),
-        Spread(base, fields) => Spread(
+        Spread(base, fields, last) => Spread(
             Box::new(each(base)),
             fields.iter().map(|(n, x)| (field(n), each(x))).collect(),
+            *last,
         ),
         List(items) => List(items.iter().map(each).collect()),
         Unary(op, x) => Unary(op.clone(), Box::new(each(x))),

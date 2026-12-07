@@ -145,22 +145,22 @@ contract BondBridge {
     @allow(unwrap-panic)
     private fn read_input(
         _slot: Buff<1>,
-        @name("state") walk: { tx: Buff<65536>, cursor: uint, left: uint, inputs: List<Outpoint, 8> },
+        state: { tx: Buff<65536>, cursor: uint, left: uint, inputs: List<Outpoint, 8> },
     ): { tx: Buff<65536>, cursor: uint, left: uint, inputs: List<Outpoint, 8> } {
-        return if walk.left == 0 {
-            walk
+        return if state.left == 0 {
+            state
         } else {
-            let raw_tx = walk.tx;
-            let at = walk.cursor;
+            let raw_tx = state.tx;
+            let at = state.cursor;
             {
-                ...walk,
+                ...state,
                 cursor: input_end(raw_tx, at),
-                left: walk.left - 1,
-                inputs: walk.inputs.append({
+                left: state.left - 1,
+                inputs: state.inputs.append({
                     // Internal byte order, as `get-bitcoin-tx-output?` returns.
                     txid: (raw_tx.slice(at, at + 32) ?? 0x).as_max_len(32)!,
                     index: read_le(raw_tx, at + 32, 4),
-                }).as_max_len(8) ?? walk.inputs,
+                }).as_max_len(8) ?? state.inputs,
             }
         };
     }
@@ -188,24 +188,25 @@ contract BondBridge {
     /// the input names, and the spent output must be locked to `script`.
     private fn check_input(
         position: uint,
-        @name("state") walk: { inputs: List<Outpoint, 8>, parents: List<Buff<65536>, 8>, script: Buff<34>, error: uint },
+        state: { inputs: List<Outpoint, 8>, parents: List<Buff<65536>, 8>, script: Buff<34>, error: uint },
     ): { inputs: List<Outpoint, 8>, parents: List<Buff<65536>, 8>, script: Buff<34>, error: uint } {
-        return match walk.inputs[position] {
-            some(input) => if walk.error != CHECK_OK {
-                walk
+        return match state.inputs[position] {
+            some(input) => if state.error != CHECK_OK {
+                state
             } else {
-                match clarity::`get-bitcoin-tx-output?`(walk.parents[position] ?? 0x, input.index) {
+                match clarity::`get-bitcoin-tx-output?`(state.parents[position] ?? 0x, input.index)
+                {
                     ok(output) => if output.txid != input.txid {
-                        { ...walk, error: CHECK_PARENT }
-                    } else if output.script == walk.script {
-                        walk
+                        { ...state, error: CHECK_PARENT }
+                    } else if output.script == state.script {
+                        state
                     } else {
-                        { ...walk, error: CHECK_FOREIGN }
+                        { ...state, error: CHECK_FOREIGN }
                     },
-                    err(_parse_error) => ({ ...walk, error: CHECK_MALFORMED }),
+                    err(_parse_error) => { ...state, error: CHECK_MALFORMED },
                 }
             },
-            none => walk,
+            none => state,
         };
     }
 
@@ -457,7 +458,7 @@ contract BondBridge {
             revealable_from: block.burn_height + REVEAL_DELAY,
             cancellable_from: block.burn_height + COMMIT_TTL,
         };
-        print({ ...result, topic: "commit-btc-address" });
+        print({ topic: "commit-btc-address", ...result });
         return ok(result);
     }
 
@@ -504,7 +505,7 @@ contract BondBridge {
             deposit_to: get_deposit_address(),
             cancellable_from: block.burn_height + ANNOUNCE_TTL,
         };
-        print({ ...result, topic: "reveal-btc-address" });
+        print({ topic: "reveal-btc-address", ...result });
         return ok(result);
     }
 
@@ -560,7 +561,7 @@ contract BondBridge {
             deposit_to: get_deposit_address(),
             cancellable_from: block.burn_height + ANNOUNCE_TTL,
         };
-        print({ ...result, topic: "claim-btc-address" });
+        print({ topic: "claim-btc-address", ...result });
         return ok(result);
     }
 
@@ -586,7 +587,7 @@ contract BondBridge {
         }?;
 
         let result = { member: member, digest: digest, sats: commitment.sats, ustx: ustx };
-        print({ ...result, topic: "cancel-btc-commitment" });
+        print({ topic: "cancel-btc-commitment", ...result });
         return ok(result);
     }
 
@@ -658,7 +659,7 @@ contract BondBridge {
             ustx: ustx,
             swept_sats: swept.amount,
         };
-        print({ ...result, topic: "complete-btc-deposit" });
+        print({ topic: "complete-btc-deposit", ...result });
         return ok(result);
     }
 
@@ -694,7 +695,7 @@ contract BondBridge {
             sats: claim.sats,
             ustx: ustx,
         };
-        print({ ...result, topic: "cancel-btc-deposit" });
+        print({ topic: "cancel-btc-deposit", ...result });
         return ok(result);
     }
 
@@ -723,7 +724,7 @@ contract BondBridge {
             max_fee: max_fee,
             recipient: recipient,
         };
-        print({ ...result, topic: "claim-principal-to-btc" });
+        print({ topic: "claim-principal-to-btc", ...result });
         return ok(result);
     }
 
@@ -743,7 +744,7 @@ contract BondBridge {
         pool.settle_bridge_withdrawal(member, sats, accepted)?;
 
         let result = { member: member, request_id: request_id, sats: sats, accepted: accepted };
-        print({ ...result, topic: "reclaim-btc-withdrawal" });
+        print({ topic: "reclaim-btc-withdrawal", ...result });
         return ok(result);
     }
 }

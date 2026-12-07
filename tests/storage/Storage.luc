@@ -116,6 +116,12 @@ contract Storage {
         print({ ...proposal, event: "announce", id: id });
         return ok(true);
     }
+    // The spread written last (v0.14): (merge { … } proposal), its fields win, `votes` included.
+    public fn announce_last(id: uint): Result<bool, uint> {
+        let proposal = proposals[id] ?? return ERR_UNKNOWN;
+        print({ event: "announce", id: id, votes: 0, ...proposal });
+        return ok(true);
+    }
     // A literal takes the type of the field it replaces; a nested field is rewritten by a
     // nested spread.
     public fn set_fee(
@@ -135,6 +141,16 @@ contract Storage {
     public fn order(): Result<{ fee: uint, paused: bool, inner: { low: uint, high: uint } }, uint> {
         config = { ...config, paused: true, fee: bump() };
         return ok(config);
+    }
+    // Written last (v0.14), the base is read after the fields: the write of bump is kept, and the
+    // fields of the base replace those written; `round` is added.
+    public fn order_last(): Result<{
+        fee: uint,
+        paused: bool,
+        inner: { low: uint, high: uint },
+        round: uint,
+    }, uint> {
+        return ok({ round: bump(), paused: true, ...config });
     }
     // A list is a value: an element is replaced with replace_at.
     public fn replace(i: uint, value: uint): Result<List<uint, 4>, uint> {

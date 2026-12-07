@@ -82,6 +82,22 @@ match namespace_props.namespace_manager {
 (match (get namespace-manager namespace-props) manager (asserts! (is-eq contract-caller manager) ERR_NOT_AUTHORIZED) (asserts! (is-eq contract-caller name-owner) ERR_NOT_AUTHORIZED))
 ```
 
+A branch that is a value may be a tuple, written without parentheses since v0.14: after `=>`, `{` followed by a name and `:`, or by `...`, starts a tuple, and any other brace a block. No statement starts with `name:` or `...`, so the two tokens after the brace decide. A tuple as the only content of a block keeps its own braces, `if c { { ...found, index: i } } else { found }`; where a block is required (an `if` branch, a function body), a brace followed by `name:` is refused with that form: `` a block opens here, not a tuple: `sats:` starts no statement. A tuple that is the value of the block is written inside it, `{ { sats: … } }`; a binding is written `let sats = …;` ``.
+
+```lucid
+readonly fn position(stake: uint?): { sats: uint, ustx: uint } {
+    return match stake {
+        some(sats) => { sats: sats, ustx: sats * 5 },
+        none => { sats: 0, ustx: 0 },
+    };
+}
+```
+
+```clarity
+(define-read-only (position (stake (optional uint)))
+  (match stake sats { sats: sats, ustx: (* sats u5) } { sats: u0, ustx: u0 }))
+```
+
 A `match` whose branches are values keeps its meaning: used as a statement, it is followed by `;`, like the memo handling of [ClarityCoin.luc](../examples/ClarityCoin.luc), which gives `(match memo to-print (print to-print) 0x)`. Without `;`, the message says so: `` expected `;` after this match used as a statement: its branches end with values, which the statement ignores. Write `;` after `}`, or branches of statements `{ …; }` ``.
 
 ## `if let`: an optional or a response, and its else

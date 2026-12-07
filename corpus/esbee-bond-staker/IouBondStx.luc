@@ -20,10 +20,10 @@ contract IouBondStx {
     // SIP-010
 
     public fn transfer(
-        @name("amount_") amount: uint,
-        @name("sender_") sender: principal,
-        @name("recipient_") recipient: principal,
-        @name("memo_") memo: Buff<34>?,
+        _amount: uint,
+        _sender: principal,
+        _recipient: principal,
+        _memo: Buff<34>?,
     ): Result<bool, uint> {
         return ERR_NOT_TRANSFERABLE;
     }

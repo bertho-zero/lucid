@@ -1062,9 +1062,10 @@ impl<'a> Lint<'a> {
                 }
             }
             Tuple(fields) => fields.iter().for_each(|(_, x)| self.expr(x, locals)),
-            Spread(base, fields) => {
-                self.expr(base, locals);
-                fields.iter().for_each(|(_, x)| self.expr(x, locals));
+            Spread(base, fields, last) => {
+                for x in spread_parts(base, fields, *last) {
+                    self.expr(x, locals);
+                }
             }
             Assets(scope) => self.assets(scope, locals),
         }
@@ -1846,11 +1847,10 @@ impl<'a> Senders<'a, '_> {
             Tuple(fields) => fields
                 .iter()
                 .for_each(|(_, x)| self.expr(x, scope, checked, walk)),
-            Spread(base, fields) => {
-                self.expr(base, scope, checked, walk);
-                fields
-                    .iter()
-                    .for_each(|(_, x)| self.expr(x, scope, checked, walk));
+            Spread(base, fields, last) => {
+                for x in spread_parts(base, fields, *last) {
+                    self.expr(x, scope, checked, walk);
+                }
             }
             Branch(test, then, other) => {
                 self.expr(test, scope, checked, walk);
@@ -2038,9 +2038,10 @@ fn visit<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
         }
         List(items) => items.iter().for_each(|x| visit(x, f)),
         Tuple(fields) => fields.iter().for_each(|(_, x)| visit(x, f)),
-        Spread(base, fields) => {
-            visit(base, f);
-            fields.iter().for_each(|(_, x)| visit(x, f));
+        Spread(base, fields, last) => {
+            for x in spread_parts(base, fields, *last) {
+                visit(x, f);
+            }
         }
         Branch(test, then, other) => {
             visit(test, f);
@@ -2714,9 +2715,10 @@ fn expression_blocks<'e>(e: &'e Expr, out: &mut Vec<&'e Block>) {
         }
         List(items) => items.iter().for_each(|x| expression_blocks(x, out)),
         Tuple(fields) => fields.iter().for_each(|(_, x)| expression_blocks(x, out)),
-        Spread(base, fields) => {
-            expression_blocks(base, out);
-            fields.iter().for_each(|(_, x)| expression_blocks(x, out));
+        Spread(base, fields, last) => {
+            for x in spread_parts(base, fields, *last) {
+                expression_blocks(x, out);
+            }
         }
         Branch(test, then, other) => {
             expression_blocks(test, out);

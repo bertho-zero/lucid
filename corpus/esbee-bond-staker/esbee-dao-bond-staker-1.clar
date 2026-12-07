@@ -321,7 +321,7 @@
     (var-set signer-manager manager)
     (map-set operators pool-operator true)
     (var-set initialized true)
-    (print (merge (get-config) { topic: "initialize" }))
+    (print (merge { topic: "initialize" } (get-config)))
     (ok (get-config))))
 
 (define-read-only (bindable-bond (index uint))
@@ -391,7 +391,7 @@
       (var-set pending-unlock-height unlock-height)
       (var-set bound-at-height burn-block-height)
       (var-set bond-bound true)
-      (print (merge (get-bound-bond) { topic: "bind-next-bond" }))
+      (print (merge { topic: "bind-next-bond" } (get-bound-bond)))
       (ok (get-bound-bond)))))
 
 (define-public (deposit (sats uint))
@@ -404,7 +404,7 @@
     (asserts! (<= (+ (get-committing-sats) sats) (var-get pending-max-sats)) ERR_ALLOCATION_EXCEEDED)
     (try! (queue-for-next-bond record depositor sats ustx))
     (let ((result { depositor: depositor, sats: sats, ustx: ustx, queued-epoch: (var-get epoch-count) }))
-      (print (merge result { topic: "deposit" }))
+      (print (merge { topic: "deposit" } result))
       (ok result))))
 
 (define-public (deposit-stx (ustx uint))
@@ -415,7 +415,7 @@
     (asserts! (> ustx u0) ERR_INVALID_AMOUNT)
     (try! (queue-for-next-bond record depositor u0 ustx))
     (let ((result { depositor: depositor, ustx: ustx, queued-epoch: (var-get epoch-count) }))
-      (print (merge result { topic: "deposit-stx" }))
+      (print (merge { topic: "deposit-stx" } result))
       (ok result))))
 
 (define-public (withdraw)
@@ -429,7 +429,7 @@
     (var-set queued-ustx (- (var-get queued-ustx) ustx))
     (try! (pay-principal depositor sats ustx))
     (let ((result { depositor: depositor, sats: sats, ustx: ustx }))
-      (print (merge result { topic: "withdraw" }))
+      (print (merge { topic: "withdraw" } result))
       (ok result))))
 
 (define-public (stake (manager <SignerManagerTrait>))
@@ -476,7 +476,7 @@
       (var-set bonded-sats sats)
       (var-set bonded-ustx ustx)
       (var-set bond-bound false)
-      (print (merge result { topic: "stake", epoch: epoch, shares: sats, eligible-sats: eligible, released-sats: (- eligible sats) }))
+      (print (merge { topic: "stake", epoch: epoch, shares: sats, eligible-sats: eligible, released-sats: (- eligible sats) } result))
       (ok result))))
 
 (define-public (unstake-sbtc (manager <SignerManagerTrait>))
@@ -500,7 +500,7 @@
                     unstaked))))
             none))
           (result { sats: sats, ustx: ustx, pox: pox }))
-      (print (merge result { topic: "unstake-sbtc" }))
+      (print (merge { topic: "unstake-sbtc" } result))
       (ok result))))
 
 (define-public (update-bond-registration (manager <SignerManagerTrait>) (old-manager <SignerManagerTrait>))
@@ -512,7 +512,7 @@
     (asserts! (can-use-signer-manager (contract-of manager)) ERR_SIGNER_NOT_TRUSTED)
     (var-set signer-manager (contract-of manager))
     (let ((result (try! (as-contract? ((with-pox)) (try! (contract-call? 'SP000000000000000000002Q6VF78.pox-5 update-bond-registration manager old-manager none))))))
-      (print (merge result { topic: "update-bond-registration" }))
+      (print (merge { topic: "update-bond-registration" } result))
       (ok result))))
 
 (define-public (update-operator (who principal) (enabled bool))
@@ -528,7 +528,7 @@
     (try! (authorize-operator))
     (asserts! (map-insert trusted-signers code-hash trusted-at) ERR_ALREADY_TRUSTED)
     (let ((result { code-hash: code-hash, trusted-at: trusted-at, usable-from-epoch: (+ trusted-at u1) }))
-      (print (merge result { topic: "trust-signer-manager" }))
+      (print (merge { topic: "trust-signer-manager" } result))
       (ok result))))
 
 (define-public (distrust-signer-manager (code-hash (buff 32)))
@@ -557,7 +557,7 @@
     (var-set exiting-ustx (+ (var-get exiting-ustx) ustx))
     (try! (pay-principal member refund-sats refund-ustx))
     (let ((result { member: member, sats: sats, ustx: ustx, refunded-sats: refund-sats, refunded-ustx: refund-ustx, exit-epoch: (- epoch u1) }))
-      (print (merge result { topic: "request-exit" }))
+      (print (merge { topic: "request-exit" } result))
       (ok result))))
 
 (define-public (cancel-exit)
@@ -571,7 +571,7 @@
     (var-set exiting-sats (- (var-get exiting-sats) (get bonded-sats record)))
     (var-set exiting-ustx (- (var-get exiting-ustx) (get bonded-ustx record)))
     (let ((result { member: member, sats: (get bonded-sats record), ustx: (get bonded-ustx record) }))
-      (print (merge result { topic: "cancel-exit" }))
+      (print (merge { topic: "cancel-exit" } result))
       (ok result))))
 
 (define-public (unstake-sbtc-early (manager <SignerManagerTrait>) (sats uint))
@@ -582,7 +582,7 @@
                 (try! (contract-call? 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token transfer sats tx-sender .bond-treasury-1 none))
                 removed))))
           (result (merge booked { pox: unstaked })))
-      (print (merge result { topic: "unstake-sbtc-early" }))
+      (print (merge { topic: "unstake-sbtc-early" } result))
       (ok result))))
 
 (define-private (apply-early-unstake (member principal) (sats uint))
@@ -635,7 +635,7 @@
     (map-set epochs epoch (merge record { reward-index: next-index, credited: credited }))
     (var-set total-credited (+ (var-get total-credited) recognized))
     (let ((result { epoch: epoch, recognized: recognized, reward-index: next-index }))
-      (print (merge result { topic: "sync-rewards" }))
+      (print (merge { topic: "sync-rewards" } result))
       (ok result))))
 
 (define-public (claim-rewards (member principal))
@@ -658,7 +658,7 @@
     (var-set released-ustx (- (var-get released-ustx) ustx))
     (try! (pay-principal member sats ustx))
     (let ((result { member: member, sats: sats, ustx: ustx }))
-      (print (merge result { topic: "claim-principal" }))
+      (print (merge { topic: "claim-principal" } result))
       (ok result))))
 
 (define-public (settle-member (member principal))

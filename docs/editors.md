@@ -22,6 +22,8 @@ code --install-extension lucid-vscode.vsix
 | `lucid.checkOnSave` | `true` | Run `lucidc check` when a source is saved |
 | `lucid.checkOnOpen` | `false` | Also run it when a source is opened, once for its project |
 
+The words that Lucid reads by their position are coloured by it: `type` and `state` as keywords where they start a declaration (`state total: uint`), `from` where a path follows it on the line (`from "./Sale.luc"`, `from .coin`), and as names elsewhere (`state.done`, a field `from`), as the compiler reads them since v0.14; the TextMate grammar reads one line at a time, so a `from` whose path is on the next line, which `lucidc fmt` never writes, is coloured as a name. The tree-sitter grammar below reads them by the same positions.
+
 A compiler that cannot be started is reported once, with a button to `lucid.path`. Formatting is *Format Document*; to format on save, `"[lucid]": { "editor.formatOnSave": true }` in the settings. In an untrusted folder, the extension highlights and runs nothing, and `lucid.path` of the workspace is read only once the folder is trusted.
 
 ## Diagnostics and formatting in any editor

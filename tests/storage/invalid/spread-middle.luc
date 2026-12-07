@@ -1,0 +1,10 @@
+// Spread between fields: it is written first or last, and the nested form says the order.
+// expected 7:34: error: a spread is written first or last in a tuple, not between fields. Read in order, each part replacing the fields before it, this tuple is `{ ...{ paused: true, ...config }, fee: 2 }`
+
+contract Invalid {
+    state config: { fee: uint, paused: bool } = { fee: 1, paused: false };
+    public fn f(): Result<bool, uint> {
+        config = { paused: true, ...config, fee: 2 };
+        return ok(true);
+    }
+}

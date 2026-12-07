@@ -1,5 +1,5 @@
 // `from_consensus_buff` is reserved too.
-// expected 5:16: error: `from_consensus_buff` is a reserved function of Lucid (`from_consensus_buff<T>(buffer)`); rename the declaration
+// expected 5:16: error: `from_consensus_buff` is a reserved function of Lucid (`from_consensus_buff<T>(buffer)`), not a name. To publish `from-consensus-buff`, write @name("from-consensus-buff") before the declaration, which takes a Lucid name: for example `@name("from-consensus-buff") from_consensus_buff_value`
 
 contract Invalid {
     private fn from_consensus_buff(b: Buff<20>): bool { return true; }

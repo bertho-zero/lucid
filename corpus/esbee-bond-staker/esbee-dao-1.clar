@@ -84,7 +84,7 @@
     (asserts! (is-some (contract-call? .esbee-dao-bond-staker-1 get-live-epoch)) ERR_NO_LIVE_EPOCH)
     (map-set proposals id (merge fields { proposer: tx-sender, epoch: (current-epoch), created-at: burn-block-height, voting-ends-at: (+ burn-block-height VOTING_PERIOD), yes: u0, no: u0, executed: false }))
     (var-set proposal-count (+ id u1))
-    (print (merge (unwrap-panic (map-get? proposals id)) { topic: "propose" }))
+    (print (merge { topic: "propose" } (unwrap-panic (map-get? proposals id))))
     (ok id)))
 
 (define-constant NO_HASH none)
@@ -125,7 +125,7 @@
               u0
               weight)) }))
     (let ((result { proposal: id, voter: tx-sender, weight: weight, support: support }))
-      (print (merge result { topic: "vote" }))
+      (print (merge { topic: "vote" } result))
       (ok result))))
 
 (define-private (authorize-execution (id uint) (kind (string-ascii 24)))

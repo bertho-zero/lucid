@@ -230,6 +230,21 @@ impl<'a> Lexer<'a> {
             _ => at + src[at..].chars().next().map_or(0, char::len_utf8),
         }
     }
+    // Whether the tokens from here, just after a `{`, start the content of a tuple: a name and
+    // `:`, or `...`. No statement starts so (Lucid has no labels), so the two tokens tell a
+    // tuple from a block where an expression may start with a brace (v0.14).
+    pub fn opens_tuple(&self) -> Result<bool> {
+        let mut ahead = self.clone();
+        let first = ahead.next()?;
+        Ok(match first.kind {
+            Kind::Symbol => first.text == "...",
+            Kind::Word | Kind::Quoted => {
+                let second = ahead.next()?;
+                second.kind == Kind::Symbol && second.text == ":"
+            }
+            _ => false,
+        })
+    }
     // A contract or trait name in a path, read from `at` with its hyphens as in Clarity
     // (`.clarity-coin`, `'SP….sip-010-trait-ft-standard::sip-010-trait`).
     pub fn segment(&mut self, at: At) -> &'a str {

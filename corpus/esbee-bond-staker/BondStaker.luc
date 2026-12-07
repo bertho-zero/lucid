@@ -629,7 +629,7 @@ contract BondStaker {
                     queued_ustx: record.queued_ustx,
                 }
             },
-            none => ({ released_sats: 0, released_ustx: 0, queued_sats: 0, queued_ustx: 0 }),
+            none => { released_sats: 0, released_ustx: 0, queued_sats: 0, queued_ustx: 0 },
         };
     }
 
@@ -671,13 +671,13 @@ contract BondStaker {
                     },
                 }
             },
-            none => ({
+            none => {
                 sats: 0,
                 ustx_at_roll: 0,
                 banked_rewards: 0,
                 at_risk_rewards: 0,
                 sync_first: false,
-            }),
+            },
         };
     }
 
@@ -699,7 +699,7 @@ contract BondStaker {
         signer_manager = manager;
         operators[pool_operator] = true;
         initialized = true;
-        print({ ...get_config(), topic: "initialize" });
+        print({ topic: "initialize", ...get_config() });
         return ok(get_config());
     }
 
@@ -739,12 +739,12 @@ contract BondStaker {
 
     private fn check_bond_candidate(
         offset: uint,
-        found: { `from`: uint, index: uint? },
-    ): { `from`: uint, index: uint? } {
+        found: { from: uint, index: uint? },
+    ): { from: uint, index: uint? } {
         return if found.index.is_some() {
             found
         } else {
-            let index = found.`from` + offset;
+            let index = found.from + offset;
             if bindable_bond(index) { { ...found, index: some(index) } } else { found }
         };
     }
@@ -752,7 +752,7 @@ contract BondStaker {
     /// First bindable period from `earliest-bindable-bond`; `none` if none yet.
     readonly fn find_next_bond(): uint? {
         return BOND_SEARCH.fold(check_bond_candidate, {
-            `from`: earliest_bindable_bond(),
+            from: earliest_bindable_bond(),
             index: none,
         }).index;
     }
@@ -817,7 +817,7 @@ contract BondStaker {
         bound_at_height = block.burn_height;
         bond_bound = true;
 
-        print({ ...get_bound_bond(), topic: "bind-next-bond" });
+        print({ topic: "bind-next-bond", ...get_bound_bond() });
         return ok(get_bound_bond());
     }
 
@@ -840,7 +840,7 @@ contract BondStaker {
         queue_for_next_bond(record, depositor, sats, ustx)?;
 
         let result = { depositor: depositor, sats: sats, ustx: ustx, queued_epoch: epoch_count };
-        print({ ...result, topic: "deposit" });
+        print({ topic: "deposit", ...result });
         return ok(result);
     }
 
@@ -857,7 +857,7 @@ contract BondStaker {
         queue_for_next_bond(record, depositor, 0, ustx)?;
 
         let result = { depositor: depositor, ustx: ustx, queued_epoch: epoch_count };
-        print({ ...result, topic: "deposit-stx" });
+        print({ topic: "deposit-stx", ...result });
         return ok(result);
     }
 
@@ -875,7 +875,7 @@ contract BondStaker {
         pay_principal(depositor, sats, ustx)?;
 
         let result = { depositor: depositor, sats: sats, ustx: ustx };
-        print({ ...result, topic: "withdraw" });
+        print({ topic: "withdraw", ...result });
         return ok(result);
     }
 
@@ -954,12 +954,12 @@ contract BondStaker {
         bond_bound = false;
 
         print({
-            ...result,
             topic: "stake",
             epoch: epoch,
             shares: sats,
             eligible_sats: eligible,
             released_sats: eligible - sats,
+            ...result,
         });
         return ok(result);
     }
@@ -999,7 +999,7 @@ contract BondStaker {
             none
         };
         let result = { sats: sats, ustx: ustx, pox: pox };
-        print({ ...result, topic: "unstake-sbtc" });
+        print({ topic: "unstake-sbtc", ...result });
         return ok(result);
     }
 
@@ -1020,7 +1020,7 @@ contract BondStaker {
         let result = as contract with pox {
             pox_5.update_bond_registration(manager, old_manager, none)?
         }?;
-        print({ ...result, topic: "update-bond-registration" });
+        print({ topic: "update-bond-registration", ...result });
         return ok(result);
     }
 
@@ -1052,7 +1052,7 @@ contract BondStaker {
             trusted_at: trusted_at,
             usable_from_epoch: trusted_at + 1,
         };
-        print({ ...result, topic: "trust-signer-manager" });
+        print({ topic: "trust-signer-manager", ...result });
         return ok(result);
     }
 
@@ -1108,7 +1108,7 @@ contract BondStaker {
             refunded_ustx: refund_ustx,
             exit_epoch: epoch - 1,
         };
-        print({ ...result, topic: "request-exit" });
+        print({ topic: "request-exit", ...result });
         return ok(result);
     }
 
@@ -1129,7 +1129,7 @@ contract BondStaker {
         exiting_ustx -= record.bonded_ustx;
 
         let result = { member: member, sats: record.bonded_sats, ustx: record.bonded_ustx };
-        print({ ...result, topic: "cancel-exit" });
+        print({ topic: "cancel-exit", ...result });
         return ok(result);
     }
 
@@ -1157,7 +1157,7 @@ contract BondStaker {
             removed
         }?;
         let result = { ...booked, pox: unstaked };
-        print({ ...result, topic: "unstake-sbtc-early" });
+        print({ topic: "unstake-sbtc-early", ...result });
         return ok(result);
     }
 
@@ -1278,7 +1278,7 @@ contract BondStaker {
         total_credited += recognized;
 
         let result = { epoch: epoch, recognized: recognized, reward_index: next_index };
-        print({ ...result, topic: "sync-rewards" });
+        print({ topic: "sync-rewards", ...result });
         return ok(result);
     }
 
@@ -1317,7 +1317,7 @@ contract BondStaker {
         pay_principal(member, sats, ustx)?;
 
         let result = { member: member, sats: sats, ustx: ustx };
-        print({ ...result, topic: "claim-principal" });
+        print({ topic: "claim-principal", ...result });
         return ok(result);
     }
 
@@ -1561,12 +1561,12 @@ contract BondStaker {
     /// epoch still open.
     private fn advance_epoch(
         _step: uint,
-        @name("state") walk: { record: Member, done: bool },
+        state: { record: Member, done: bool },
     ): { record: Member, done: bool } {
-        let record = walk.record;
+        let record = state.record;
         let epoch = record.settled_epoch;
-        return if walk.done || !is_epoch_ended(epoch) {
-            { ...walk, done: true }
+        return if state.done || !is_epoch_ended(epoch) {
+            { ...state, done: true }
         } else {
             let index = epochs[epoch].reward_index ?? 0;
             // If the epoch left is still paying, stash the claim: `accrue-stash`.
@@ -1584,7 +1584,7 @@ contract BondStaker {
                 scale_released_from_epoch(offered, next)
             };
             {
-                ...walk,
+                ...state,
                 record: {
                     ...record,
                     pending: if defer {

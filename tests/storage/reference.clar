@@ -106,6 +106,11 @@
     (print (merge proposal { event: "announce", id: id }))
     (ok true)))
 
+(define-public (announce-last (id uint))
+  (let ((proposal (unwrap! (map-get? proposals id) ERR_UNKNOWN)))
+    (print (merge { event: "announce", id: id, votes: 0 } proposal))
+    (ok true)))
+
 (define-public (set-fee (fee uint))
   (begin
     (var-set config (merge (var-get config) { fee: u5 }))
@@ -123,6 +128,9 @@
   (begin
     (var-set config (merge (var-get config) { paused: true, fee: (bump) }))
     (ok (var-get config))))
+
+(define-public (order-last)
+  (ok (merge { round: (bump), paused: true } (var-get config))))
 
 (define-public (replace (i uint) (value uint))
   (begin

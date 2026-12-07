@@ -519,11 +519,15 @@
         },
         {
           "name": "keyword.other.import.lucid",
-          "match": "(?<![.\\w`])\\b(?:from|implements|use)\\b"
+          "match": "(?<![.\\w`])\\b(?:implements|use)\\b"
+        },
+        {
+          "name": "keyword.other.import.lucid",
+          "match": "(?<![.\\w`])\\bfrom\\b(?=\\s+[\"'.])"
         },
         {
           "name": "keyword.declaration.lucid",
-          "match": "(?<![.\\w`])\\b(?:contract|struct|interface|const|state|map|fungible|nonfungible|let|fn)\\b"
+          "match": "(?<![.\\w`])\\b(?:contract|struct|interface|const|map|fungible|nonfungible|let|fn)\\b"
         },
         {
           "name": "storage.modifier.lucid",

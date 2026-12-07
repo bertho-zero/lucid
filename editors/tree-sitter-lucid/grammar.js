@@ -383,9 +383,18 @@ module.exports = grammar({
 
     parenthesized_expression: ($) => seq('(', $._expression, ')'),
     list_expression: ($) => seq('[', commaSepTrailing($._expression), ']'),
-    // `{ a: x }`, `{ ...base, field: value }`: one spread, first, then at least one field.
+    // `{ a: x }`, `{ ...base, field: value }`, `{ field: value, ...base }` (v0.14): one spread,
+    // first or last, and at least one field.
     tuple_expression: ($) =>
-      seq('{', optional(seq($.spread, ',')), commaSep1($.field_initializer), optional(','), '}'),
+      seq(
+        '{',
+        choice(
+          seq(optional(seq($.spread, ',')), commaSep1($.field_initializer)),
+          seq(commaSep1($.field_initializer), ',', $.spread),
+        ),
+        optional(','),
+        '}',
+      ),
     spread: ($) => seq('...', $._expression),
     field_initializer: ($) =>
       seq(field('name', $._name), ':', field('value', $._expression)),

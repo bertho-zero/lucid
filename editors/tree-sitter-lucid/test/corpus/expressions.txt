@@ -216,8 +216,9 @@ Tuples, spreads and lists
 contract Tuples {
     readonly fn f(p: { a: uint, b: uint }): { a: uint, b: uint } {
         let q = { ...p, b: 2, };
+        let r = { b: 3, ...q };
         let empty = [];
-        { a: q.a, b: 1 }
+        { a: r.a, b: 1 }
     }
 }
 
@@ -256,6 +257,14 @@ contract Tuples {
               (field_initializer
                 name: (identifier)
                 value: (integer))))
+          (let_declaration
+            name: (identifier)
+            value: (tuple_expression
+              (field_initializer
+                name: (identifier)
+                value: (integer))
+              (spread
+                (identifier))))
           (let_declaration
             name: (identifier)
             value: (list_expression))

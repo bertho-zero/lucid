@@ -457,7 +457,7 @@ fn comments_in_awkward_places() {
 fn imports_attributes_and_lists() {
     // An import of several items and a long `@allow` break like a list; an import of one item
     // stays on its line; a long list breaks one item per line; an operator after a `match`
-    // follows its `}`; `a!=b` is `a != b`.
+    // follows its `}`; `a!=b` is `a != b`; a tuple after `=>`, and a spread written last (v0.14).
     check(
         r#"import { a_very_long_name_one, a_very_long_name_two, a_very_long_name_three, FOUR } from "./lib/File.luc";
 import { sip_010_trait as Sip010 } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;
@@ -470,6 +470,8 @@ contract Lists implements Sip010 {
         let long_list = [100000000, 200000000, 300000000, 400000000, 500000000, 600000000, 700000000];
         log(who, v, { first: 1000000000, second: 2000000000, third: 3000000000, fourth: 400000000 });
         let s = { ...base(), first: 1 };
+        let t = { topic:"x",...s, };
+        let u = match o { some(a) => {first:a,...s}, none => {...s,first:0} };
         let d = a!=b;
         return ok(v);
     }
@@ -512,6 +514,11 @@ contract Lists implements Sip010 {
             fourth: 400000000,
         });
         let s = { ...base(), first: 1 };
+        let t = { topic: "x", ...s };
+        let u = match o {
+            some(a) => { first: a, ...s },
+            none => { ...s, first: 0 },
+        };
         let d = a != b;
         return ok(v);
     }

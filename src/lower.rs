@@ -797,21 +797,35 @@ impl<'a> Lower<'a> {
         };
         self.native_name(n, clarity, what, row)
     }
-    // A name that Lucid keeps for itself: a root, a function of the standard library.
+    // A name that Lucid keeps for itself: a root, a function of the standard library. Where the
+    // name is published (a parameter, a function, a variable, a map, a token), `@name` keeps it
+    // in the ABI, as for a keyword (parser.rs, `declared`).
     fn lucid_name(&self, n: &Name, what: &str) -> Result<()> {
+        let rename = |reserved: String| {
+            if matches!(what, "parameter" | "declaration") {
+                let key = n.key();
+                format!(
+                    "{reserved}, not a name. To publish `{key}`, write @name(\"{key}\") before \
+                     the {what}, which takes a Lucid name: for example `@name(\"{key}\") \
+                     {n}_value`"
+                )
+            } else {
+                format!("{reserved}; rename the {what}")
+            }
+        };
         if !n.exact && ROOTS.contains(&n.text.as_str()) {
             return fail_on(
                 &n,
-                format!(
-                    "`{n}` is a reserved root of Lucid ({}); rename the {what}",
+                rename(format!(
+                    "`{n}` is a reserved root of Lucid ({})",
                     Self::members(&n.text)
-                ),
+                )),
             );
         }
         if let Some((_, form)) = FUNCTIONS.iter().find(|f| !n.exact && f.0 == n.text) {
             return fail_on(
                 &n,
-                format!("`{n}` is a reserved function of Lucid (`{form}`); rename the {what}"),
+                rename(format!("`{n}` is a reserved function of Lucid (`{form}`)")),
             );
         }
         Ok(())
@@ -957,11 +971,12 @@ impl<'a> Lower<'a> {
         } else {
             n.clarity()
         };
-        if role == Role::Contract {
+        match role {
             // Never emitted: only the names of Lucid matter.
-            self.lucid_name(n, "imported contract")?;
-        } else {
-            self.legal(n, &clarity, "declaration")?;
+            Role::Contract => self.lucid_name(n, "imported contract")?,
+            // An `interface` takes no `@name`.
+            Role::Trait => self.legal(n, &clarity, "trait")?,
+            _ => self.legal(n, &clarity, "declaration")?,
         }
         let spelling = (n.to_string(), Some(n.text.clone()));
         // A type name has no other key than its spelling.
@@ -2605,7 +2620,7 @@ impl<'a> Lower<'a> {
             List(items) => items.iter().all(|x| self.inert(x, locals)),
             Tuple(fields) => fields.iter().all(|(_, x)| self.inert(x, locals)),
             // `merge` of inert values cannot fail.
-            Spread(base, fields) => {
+            Spread(base, fields, _) => {
                 self.inert(base, locals) && fields.iter().all(|(_, x)| self.inert(x, locals))
             }
             // Arithmetic is left out: it may overflow or divide by zero.
@@ -3367,17 +3382,24 @@ impl<'a> Lower<'a> {
                 }
                 app(at, "tuple", out)
             }
-            // `{ ...base, f: x }`: `merge` evaluates the base, then the fields in order. The
-            // checker refuses a base that is not a tuple (typer.rs, `Spread`).
-            Spread(base, fields) => {
+            // `{ ...base, f: x }`: `merge` evaluates the base, then the fields in order;
+            // `{ f: x, ...base }` (v0.14), the fields then the base, whose fields win. The checker
+            // refuses a base that is not a tuple (typer.rs, `Spread`).
+            Spread(base, fields, last) => {
                 self.available(at, "merge", Some("{ ...base, field: value }"))?;
-                let base = self.reading("the base of the spread", |l| l.expr(base, locals))?;
+                let spread =
+                    |l: &mut Self| l.reading("the base of the spread", |l| l.expr(base, locals));
+                let first = if *last { None } else { Some(spread(self)?) };
                 let mut out = vec![];
                 for (n, x) in fields {
                     let value = self.reading(format!("the field `{n}`"), |l| l.expr(x, locals))?;
                     out.push(list(at, vec![atom(at, self.field(n)), value]))
                 }
-                app(at, "merge", vec![base, app(at, "tuple", out)])
+                let written = app(at, "tuple", out);
+                match first {
+                    Some(base) => app(at, "merge", vec![base, written]),
+                    None => app(at, "merge", vec![written, spread(self)?]),
+                }
             }
         })
     }

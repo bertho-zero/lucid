@@ -1,5 +1,5 @@
 // Two spreads: merge combines two tuples.
-// expected 7:39: error: a single spread per tuple, first: `{ ...config, fee: 2 }` replaces or adds the fields written. To join two whole tuples: `clarity::merge(config, other)`
+// expected 7:39: error: a single spread per tuple, first or last: `{ ...config, fee: 2 }` replaces or adds the fields written, `{ fee: 2, ...other }` keeps those of `other`. To join two whole tuples: `clarity::merge(config, other)`
 
 contract Invalid {
     state config: { fee: uint, paused: bool } = { fee: 1, paused: false };

@@ -1027,7 +1027,8 @@ impl<'a> Reader<'a> {
     }
     // What follows `=>`, and how it ends (`None`: an expression without braces).
     fn arm_body(&mut self) -> Result<(Doc, Option<End>)> {
-        if self.is("{") {
+        // `=> { a: x }` is a tuple (parser.rs, `arm_body`).
+        if self.is("{") && !self.lex.opens_tuple()? {
             let b = self.block()?;
             let end = b.end;
             let doc = if b.value && b.close_lead.comments.is_empty() {

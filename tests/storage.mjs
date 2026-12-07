@@ -15,7 +15,8 @@ import { Cl, cvToString } from '@stacks/transactions';
 //      interface. The steps cover a new key and an existing key, none stored in a
 //      Map<K, V?>, the result of set, insert and delete, the five compound assignments and
 //      an overflow, the evaluation order of m[k] = v (key then value) and of the spread (base
-//      then fields), an added field, a nested spread, and a capped token;
+//      then fields, or fields then base when it is written last, v0.14), an added field, a
+//      nested spread, and a capped token;
 //   3. storage/invalid/*.luc: one refused form per file (non-assignable target, compound
 //      assignment on a map entry, misplaced spread, former spelling of the supply cap). The
 //      line `// expected LINE:COLUMN: error: message` gives the required diagnostic: the
@@ -66,6 +67,9 @@ function checkShape(code) {
     '(var-set config (merge (var-get config) { fee: u5 }))',
     'inner: (merge (get inner (var-get config)) { high: u9 })',
     '(var-set config (merge (var-get config) { paused: true, fee: (bump) }))',
+    // The spread written last (v0.14): (merge { … } base), the fields evaluated first.
+    '(print (merge { event: "announce", id: id, votes: 0 } proposal))',
+    '(ok (merge { round: (bump), paused: true } (var-get config)))',
     // The methods keep their result.
     '(ok (map-set balances who amount))',
     '(asserts! (map-insert balances who amount) ERR_TAKEN)',
@@ -177,6 +181,9 @@ function checkBehaviour(sim) {
   read('proposal_of', [u(1)], '(some (tuple (executed false) (title "first") (votes u2)))');
   const announced = call('announce', [u(1)], '(ok true)');
   assert.deepEqual(announced.printed, ['(tuple (event "announce") (executed false) (id u1) (title "first") (votes u2))']);
+  // The spread written last: the fields of the base win, `votes` included.
+  const last = call('announce_last', [u(1)], '(ok true)');
+  assert.deepEqual(last.printed, announced.printed);
   call('execute', [u(1)], '(ok true)');
   read('proposal_of', [u(1)], '(some (tuple (executed true) (title "first") (votes u0)))');
   call('execute', [u(2)], '(err u404)');
@@ -185,6 +192,10 @@ function checkBehaviour(sim) {
   // The base is read before the fields: the write of bump, logged, is lost.
   const order = call('order', [], '(ok (tuple (fee u7) (inner (tuple (high u9) (low u1))) (paused true)))');
   assert.deepEqual(order.printed, ['(tuple (fee u115) (inner (tuple (high u9) (low u1))) (paused false))']);
+  // Written last, the base is read after the fields: the write of bump is kept, its fields win
+  // over `paused: true`, and `round` is added.
+  const after = call('order_last', [], '(ok (tuple (fee u107) (inner (tuple (high u9) (low u1))) (paused false) (round u7)))');
+  assert.deepEqual(after.printed, ['(tuple (fee u107) (inner (tuple (high u9) (low u1))) (paused false))']);
   // A list element is replaced with replace_at.
   call('replace', [u(1), u(8)], '(ok (list u0 u8 u0 u0))');
   call('replace', [u(4), u(1)], '(err u416)');

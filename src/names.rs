@@ -94,10 +94,11 @@ pub fn label(name: &str) -> String {
     }
     out
 }
-// Words of the language, never names (parser.rs).
+// Words of the language, never names (parser.rs). `type`, `state` and `from` are contextual:
+// words where a declaration or an import expects them, names anywhere else (`state` and `from`
+// since v0.14), as `as`, `restrict`, `assets`, `of` and `with` are outside an asset block.
 pub const RESERVED: &[&str] = &[
     "const",
-    "state",
     "map",
     "struct",
     "fungible",
@@ -108,7 +109,6 @@ pub const RESERVED: &[&str] = &[
     "private",
     "readonly",
     "use",
-    "from",
     "implements",
     "clarity",
     "if",

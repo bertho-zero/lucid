@@ -233,7 +233,7 @@ The type checker applies the rules of the Clarity type checker (stacks-core, `ad
 | `as contract`, `restrict assets` | Owner, allocations, body that does not end with a response; the block is a `Result<T, uint>` |
 | `m[k] = v;`, `x op= e;` (v0.11) | Key admitted by `K`, value by `V`; numeric variable and a value of its type for `op=` |
 | `readonly fn` (v0.12) | Nothing that Clarity counts as a write, followed through the functions it calls (see [Read-only functions](#read-only-functions-what-clarity-counts-as-a-write)) |
-| `{ ...base, f: x }` (v0.11) | Base that is a tuple, and not an optional; the result has the type that Clarity gives to `merge`; towards typed storage, an unknown field is named with the close field |
+| `{ ...base, f: x }` (v0.11), `{ f: x, ...base }` (v0.14) | Base that is a tuple, and not an optional; the result has the type that Clarity gives to `merge`, the later part winning (written last, the base keeps its fields and their types); towards typed storage, an unknown field is named with the close field |
 | `block.info(h).p`, `block.tenure_info(h).p`, `block.burn_info(bh).p` (v0.12) | A `uint` height; the result is the type of the property, optional (`block.info(h).time` is a `uint?`) |
 | `from_consensus_buff<T>(b)`, `to_consensus_buff(x)` (v0.12) | A buffer of at most 1,048,576 bytes to decode, and a result `T?` (`T??` for an optional `T`, with a hint); the encoding is a `Buff<N>?`, `N` computed as Clarity computes it from the type of `x` (see [Consensus encoding](stdlib.md#consensus-encoding)) |
 

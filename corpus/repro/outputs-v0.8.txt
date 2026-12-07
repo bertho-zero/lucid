@@ -236,29 +236,43 @@ compiles:
     (define-public (release (to principal))
       (as-contract? ((with-nft current-contract "art" (list 1 2))) (try! (nft-transfer? art u1 current-contract to))))
 ## 42-tuple-as-match-arm.luc
-42-tuple-as-match-arm.luc:5:33: error: expected `}`, found `:`
- 5 |             some(sats) => { sats: sats, ustx: sats * 5 },
-   |                                 ^
+compiles:
+    42-tuple-as-match-arm.luc:2:9: warning[clarinet:unused_map]: map `stakes` is read but never written
+     2 |     map stakes: Map<principal, uint>;
+       |         ^^^^^^
+    (define-map stakes principal uint)
+    (define-read-only (position (who principal))
+      (match (map-get? stakes who) sats { sats: sats, ustx: (* sats u5) } { sats: u0, ustx: u0 }))
 ## 43-spread-as-match-arm.luc
-43-spread-as-match-arm.luc:4:26: error: expected an expression, found `...`
- 4 |             some(n) => { ...walk, seen: n },
-   |                          ^^^
+compiles:
+    (define-read-only (checked (walk { error: uint, seen: uint }) (found (optional uint)))
+      (match found n (merge walk { seen: n }) (merge walk { error: u4017 })))
 ## 44-keyword-as-field.luc
-44-keyword-as-field.luc:2:44: error: `from` is a Lucid keyword, not a name: rename the field, for example `from_value`
- 2 |     private fn step(offset: uint, found: { from: uint, index: uint? }): { from: uint, index: uint? } {
-   |                                            ^^^^
+compiles:
+    44-keyword-as-field.luc:2:16: warning[unused-private]: private function `step` is called nowhere in the contract; remove it, or keep it with `@allow(unused-private)`
+     2 |     private fn step(offset: uint, found: { from: uint, index: uint? }): { from: uint, index: uint? } {
+       |                ^^^^
+    (define-private (step (offset uint) (found { from: uint, index: (optional uint) }))
+      (merge found { index: (some (+ (get from found) offset)) }))
 ## 45-keyword-as-parameter.luc
-45-keyword-as-parameter.luc:2:37: error: `state` is a Lucid keyword, not a name. To publish `state`, write @name("state") before the parameter, which takes a Lucid name: for example `@name("state") state_value`
- 2 |     private fn advance(_step: uint, state: { done: bool }): { done: bool } {
-   |                                     ^^^^^
+compiles:
+    45-keyword-as-parameter.luc:2:16: warning[unused-private]: private function `advance` is called nowhere in the contract; remove it, or keep it with `@allow(unused-private)`
+     2 |     private fn advance(_step: uint, state: { done: bool }): { done: bool } {
+       |                ^^^^^^^
+    45-keyword-as-parameter.luc:2:44: warning[clarinet:unnecessary_tuple]: `{ done: bool }` is a tuple type of a single field: use the type of its field directly
+     2 |     private fn advance(_step: uint, state: { done: bool }): { done: bool } {
+       |                                            ^^^^^^^^^^^^^^
+    (define-private (advance (step_ uint) (state { done: bool }))
+      (merge state { done: true }))
 ## 46-root-as-parameter.luc
-46-root-as-parameter.luc:2:25: error: `tx` is a reserved root of Lucid (tx.sender, tx.sponsor); rename the parameter
+46-root-as-parameter.luc:2:25: error: `tx` is a reserved root of Lucid (tx.sender, tx.sponsor), not a name. To publish `tx`, write @name("tx") before the parameter, which takes a Lucid name: for example `@name("tx") tx_value`
  2 |     readonly fn version(tx: Buff<1024>): Buff<4>? {
    |                         ^^
 ## 47-ignored-public-parameter.luc
-47-ignored-public-parameter.luc:3:24: error: `_amount`: the name of a public parameter is published; write `amount` (an unread parameter is never reported)
- 3 |     public fn transfer(_amount: uint, _sender: principal, _recipient: principal, _memo: Buff<34>?): Result<bool, uint> {
-   |                        ^^^^^^^
+compiles:
+    (define-constant ERR_NOT_TRANSFERABLE (err u7001))
+    (define-public (transfer (amount_ uint) (sender_ principal) (recipient_ principal) (memo_ (optional (buff 34))))
+      ERR_NOT_TRANSFERABLE)
 ## 48-boot-contract-literals.luc
 48-boot-contract-literals.luc:5:54: error: generated contract: expecting expression of type 'uint', found 'int'
  5 |         let first = pox_5.bond_period_to_burn_height(0);

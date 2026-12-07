@@ -100,3 +100,66 @@ contract Edges {
                 object: (identifier)
                 member: (identifier)))
             right: (integer)))))))
+
+===================================================================
+from and state as names, tuples as the value of a match arm (v0.14)
+===================================================================
+
+contract Words {
+    private fn step(state: { from: uint, done: bool }, from: uint?): { from: uint, done: bool } {
+        match from {
+            some(n) => { from: n, ...state },
+            none => { ...state, done: true },
+        }
+    }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (tuple_type
+              (field_declaration
+                name: (identifier)
+                type: (primitive_type))
+              (field_declaration
+                name: (identifier)
+                type: (primitive_type))))
+          (parameter
+            name: (identifier)
+            type: (optional_type
+              type: (primitive_type))))
+        return_type: (tuple_type
+          (field_declaration
+            name: (identifier)
+            type: (primitive_type))
+          (field_declaration
+            name: (identifier)
+            type: (primitive_type)))
+        body: (block
+          value: (match_expression
+            value: (identifier)
+            (match_arm
+              pattern: (pattern
+                binding: (identifier))
+              value: (tuple_expression
+                (field_initializer
+                  name: (identifier)
+                  value: (identifier))
+                (spread
+                  (identifier))))
+            (match_arm
+              value: (tuple_expression
+                (spread
+                  (identifier))
+                (field_initializer
+                  name: (identifier)
+                  value: (boolean))))))))))

@@ -1148,7 +1148,7 @@ mod tests {
             ("readonly fn f(o: uint?): uint { if let some(as_max_len) = o { print(as_max_len); } return 0u; }", "", ""),
             ("interface i { fn is_err(): Result<bool, uint>; }", "is_err()", "rename the method"),
             ("import { reader as Len } from .traits; readonly fn f(len: uint): uint { return 1u; }", "len: uint", "`len` is a name reserved"),
-            ("readonly fn _f(): uint { return 1u; }", "_f()", "`_f`: the prefix `_` marks a binding ignored on purpose (let, match or if let binder, parameter of a private function); rename the declaration `f`"),
+            ("readonly fn _f(): uint { return 1u; }", "_f()", "`_f`: the prefix `_` marks a binding ignored on purpose (let, match or if let binder, parameter of a function); rename the declaration `f`"),
             ("readonly fn f(a: { _x: uint }): uint { return a._x; }", "_x: uint", "the prefix `_` marks a binding ignored on purpose, not a field"),
             ("readonly fn f(_: uint): uint { return 1u; }", "_: uint", "`_` names nothing"),
             // A word of the language is no name: `@name` publishes it under a Lucid name.
@@ -1156,8 +1156,18 @@ mod tests {
              "`principal` is a Lucid keyword, not a name. To publish `principal`, write @name(\"principal\") before the parameter, which takes a Lucid name: for example `@name(\"principal\") principal_value`"),
             ("readonly fn f(): uint { let map = 1u; return map; }", "map =",
              "`map` is a Lucid keyword, not a name: rename the binding, for example `map_value`"),
-            ("readonly fn f(_memo: uint): uint { return 1u; }", "_memo:", "`_memo`: the name of a readonly parameter is published; write `memo` (an unread parameter is never reported)"),
-            ("public fn f(_memo: uint): Result<bool, uint> { return ok(true); }", "_memo:", "`_memo`: the name of a public parameter is published; write `memo`"),
+            // An ignored parameter of a public or readonly function is published `memo_` (v0.14),
+            // and stays unread.
+            ("public fn f(_memo: uint): Result<bool, uint> { return ok(_memo > 0u); }", "_memo > 0u", "`_memo` is marked ignored: remove the `_` from its declaration (line 1) to read it"),
+            ("interface i { fn get_it(_memo: uint): Result<uint, uint>; }", "_memo:", "`_memo`: the prefix `_` marks a binding ignored on purpose (let, match or if let binder, parameter of a function); rename the parameter `memo`"),
+            // A root or a function of the standard library is no name: `@name` publishes it.
+            ("readonly fn f(tx: Buff<64>): uint { return 1u; }", "tx: Buff",
+             "`tx` is a reserved root of Lucid (tx.sender, tx.sponsor), not a name. To publish `tx`, write @name(\"tx\") before the parameter, which takes a Lucid name: for example `@name(\"tx\") tx_value`"),
+            ("readonly fn block(): uint { return 1u; }", "block()", "not a name. To publish `block`, write @name(\"block\") before the declaration"),
+            ("readonly fn f(): uint { let tx = 1u; return tx; }", "tx = 1u", "`tx` is a reserved root of Lucid (tx.sender, tx.sponsor); rename the binding"),
+            // `@name("tx")` does not make `tx` a Lucid name: the message says which name it takes.
+            ("readonly fn f(@name(\"tx\") tx: uint): uint { return 1u; }", "tx: uint", "which takes a Lucid name: for example `@name(\"tx\") tx_value`"),
+            ("readonly fn f(to_consensus_buff: uint): uint { return 1u; }", "to_consensus_buff:", "`to_consensus_buff` is a reserved function of Lucid (`to_consensus_buff(value)`), not a name. To publish `to-consensus-buff`, write @name(\"to-consensus-buff\") before the parameter"),
             ("readonly fn f(x: uint): uint { let _x = 1u; return _x; }", "_x; }", "`_x` is marked ignored: remove the `_` from its declaration (line 1) to read it"),
             ("readonly fn f(): uint { let _x = 1u; return x; }", "x; }", "`x` is not declared; the binding `_x` (line 1) is marked ignored: to read it, remove the `_` from its declaration"),
         ] {
@@ -1177,6 +1187,27 @@ mod tests {
         );
         assert!(
             code.contains("(f (a { list: uint, is-ok: bool })) (get get { get: (get list a) })"),
+            "{code}"
+        );
+        // `_x` on a parameter of a public or readonly function publishes `x_` (v0.14), as on a
+        // private one, and `@name` keeps a root in the ABI.
+        let code = compact(
+            "public fn transfer(_amount: uint, _memo: Buff<34>?): Result<bool, uint> { return err(1u); } \
+             readonly fn get_txid(@name(\"tx\") raw_tx: Buff<64>, _at: uint): Buff<32> { return clarity::sha256(raw_tx); }",
+        );
+        for expected in [
+            "(define-public (transfer (amount_ uint) (memo_ (optional (buff 34)))) (err u1))",
+            "(define-read-only (get-txid (tx (buff 64)) (at_ uint)) (sha256 tx))",
+        ] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+        // `state` and `from` are names wherever no declaration or import expects them (v0.14).
+        let code = compact(
+            "state count: uint = 0u; \
+             private fn step(state: { from: uint, done: bool }): { from: uint, done: bool } { let from = state.from; return { ...state, from: from + 1u }; }",
+        );
+        assert!(
+            code.contains("(define-private (step (state { from: uint, done: bool })) (let ((from (get from state))) (merge state { from: (+ from u1) })))"),
             "{code}"
         );
     }
@@ -2316,9 +2347,9 @@ mod tests {
             ("readonly fn f(): uint { let to_consensus_buff = 1u; return 1u; }", "to_consensus_buff = 1u",
              "`to_consensus_buff` is a reserved function of Lucid (`to_consensus_buff(value)`); rename the binding"),
             ("private fn from_consensus_buff(): bool { return true; }", "from_consensus_buff()",
-             "`from_consensus_buff` is a reserved function of Lucid (`from_consensus_buff<T>(buffer)`); rename the declaration"),
+             "`from_consensus_buff` is a reserved function of Lucid (`from_consensus_buff<T>(buffer)`), not a name. To publish `from-consensus-buff`, write @name(\"from-consensus-buff\") before the declaration, which takes a Lucid name: for example `@name(\"from-consensus-buff\") from_consensus_buff_value`"),
             ("state to_consensus_buff: uint = 0;", "to_consensus_buff:", "reserved function"),
-            ("readonly fn f(from_consensus_buff: uint): uint { return 1u; }", "from_consensus_buff: uint", "rename the parameter"),
+            ("readonly fn f(from_consensus_buff: uint): uint { return 1u; }", "from_consensus_buff: uint", "write @name(\"from-consensus-buff\") before the parameter"),
             ("readonly fn f(): bool { let g = to_consensus_buff; return true; }", "to_consensus_buff;",
              "`to_consensus_buff` is a function of the standard library: call it, `to_consensus_buff(value)`"),
         ]);
@@ -2342,7 +2373,7 @@ mod tests {
             ("readonly fn f(): uint { let block = 1u; return block; }", "block = 1u",
              "`block` is a reserved root of Lucid (block.height, block.time, block.burn_height, block.tenure_height, block.info(height).property, \
               block.tenure_info(height).property, block.burn_info(burn_height).property); rename the binding"),
-            ("readonly fn chain(): uint { return 1u; }", "chain()", "`chain` is a reserved root of Lucid (chain.id, chain.is_mainnet, chain.is_regtest); rename the declaration"),
+            ("readonly fn chain(): uint { return 1u; }", "chain()", "`chain` is a reserved root of Lucid (chain.id, chain.is_mainnet, chain.is_regtest), not a name. To publish `chain`, write @name(\"chain\") before the declaration, which takes a Lucid name: for example `@name(\"chain\") chain_value`"),
             ("readonly fn f(stx: uint): uint { return 1u; }", "stx: uint", "`stx` is a reserved root"),
             ("state tx: uint = 0u;", "tx: uint", "`tx` is a reserved root of Lucid (tx.sender, tx.sponsor)"),
             ("state contract: uint = 1u;", "contract: uint", "`contract` is a reserved root"),
@@ -2660,6 +2691,8 @@ mod tests {
                  proposals[id] = {{ ...proposal, executed: true }};
                  config = {{ ...config, fee: 2, inner: {{ ...config.inner, high: amount }} }};
                  print({{ ...proposal, id: id }});
+                 print({{ topic: \"vote\", id: id, ...proposal }});
+                 config = {{ fee: 0, ...config }};
                  return ok(balances.set(who, 0));
              }}"
         ));
@@ -2679,6 +2712,9 @@ mod tests {
             "(map-set proposals id (merge proposal { executed: true }))",
             "(var-set config (merge (var-get config) { fee: u2, inner: (merge (get inner (var-get config)) { high: amount }) }))",
             "(print (merge proposal { id: id }))",
+            // The spread written last (v0.14): the fields first, those of the base winning.
+            "(print (merge { topic: \"vote\", id: id } proposal))",
+            "(var-set config (merge { fee: 0 } (var-get config)))",
             "(ok (map-set balances who u0))",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
@@ -2704,8 +2740,9 @@ mod tests {
             ("nope = 1;", "nope", "`nope = …`: `nope` is not declared"),
             ("tx.sender = who;", "tx.sender", "this expression receives no assignment"),
             ("let p = { ...proposals[id] ?? return ERR }; print(p);", "{ ...", "`{ ...proposals[id] ?? return ERR }` changes nothing"),
-            ("let p = { executed: true, ...config };", "...config", "the spread is written first in the tuple: `{ ...config, executed: true }`"),
-            ("let p = { ...config, fee: 1, ...config };", "...config }", "a single spread per tuple, first"),
+            ("let p = { fee: a, ...config, paused: true };", "...config, paused", "a spread is written first or last in a tuple, not between fields. Read in order, each part replacing the fields before it, this tuple is `{ ...{ fee: a, ...config }, paused: true }`"),
+            ("let p = { ...config, fee: 1, ...config };", "...config }", "a single spread per tuple, first or last: `{ ...config, fee: 1 }` replaces or adds the fields written, `{ fee: 1, ...config }` keeps those of `config`. To join two whole tuples: `clarity::merge(config, config)`"),
+            ("let p = { fee: 1, ...config, ...config };", "...config }", "a single spread per tuple, first or last"),
         ];
         let bodies: Vec<String> = cases.iter().map(|(body, ..)| f(body)).collect();
         refused(

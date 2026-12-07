@@ -7,15 +7,12 @@ tests/modules/invalid/implements-duplicate.luc
 tests/modules/invalid/implements-unknown-alias.luc
 tests/modules/invalid/import-duplicate-contract.luc
 
-# naming: the spelling of a name, or @name (37)
+# naming: the spelling of a name, or @name (32)
 corpus/repro/04-kebab-without-backticks.luc
 corpus/repro/18-exact-name-converted-reference.luc
 corpus/repro/19-principal-parameter.luc
 corpus/repro/20-tolerant-reference.luc
 corpus/repro/21-digits.luc
-corpus/repro/44-keyword-as-field.luc
-corpus/repro/45-keyword-as-parameter.luc
-corpus/repro/47-ignored-public-parameter.luc
 tests/aliases/invalid/keyword.luc
 tests/aliases/invalid/lowercase.luc
 tests/blocks/invalid/property-backticks.luc
@@ -32,8 +29,6 @@ tests/naming/invalid/capital-field.luc
 tests/naming/invalid/capitals.luc
 tests/naming/invalid/constant-form.luc
 tests/naming/invalid/ignored-declaration.luc
-tests/naming/invalid/ignored-public-parameter.luc
-tests/naming/invalid/ignored-readonly-parameter.luc
 tests/naming/invalid/label.luc
 tests/naming/invalid/lucid-keyword.luc
 tests/naming/invalid/name-field.luc
@@ -61,7 +56,3 @@ tests/flow/invalid/mixed-branches-match.luc
 tests/flow/invalid/unreachable-if.luc
 tests/flow/invalid/unreachable-match.luc
 tests/flow/invalid/unreachable-return.luc
-
-# braces: a tuple after `=>`, where lucidc reads a block (corpus/BACKLOG.md, E6) (2)
-corpus/repro/42-tuple-as-match-arm.luc
-corpus/repro/43-spread-as-match-arm.luc

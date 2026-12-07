@@ -227,7 +227,7 @@
     (asserts! (map-insert commitments { member: member, digest: digest } { sats: sats, ustx: ustx, committed-at-height: burn-block-height }) ERR_COMMITMENT_EXISTS)
     (try! (stx-transfer? ustx member current-contract))
     (let ((result { member: member, digest: digest, sats: sats, ustx: ustx, revealable-from: (+ burn-block-height REVEAL_DELAY), cancellable-from: (+ burn-block-height COMMIT_TTL) }))
-      (print (merge result { topic: "commit-btc-address" }))
+      (print (merge { topic: "commit-btc-address" } result))
       (ok result))))
 
 (define-public (reveal-btc-address (address { version: (buff 1), hashbytes: (buff 32) }) (salt (buff 32)))
@@ -241,7 +241,7 @@
     (asserts! (map-insert announcements script { member: member, sats: sats, ustx: ustx, announced-at-height: burn-block-height }) ERR_ADDRESS_ANNOUNCED)
     (map-delete commitments { member: member, digest: digest })
     (let ((result { member: member, address: address, script: script, sats: sats, ustx: ustx, deposit-to: (get-deposit-address), cancellable-from: (+ burn-block-height ANNOUNCE_TTL) }))
-      (print (merge result { topic: "reveal-btc-address" }))
+      (print (merge { topic: "reveal-btc-address" } result))
       (ok result))))
 
 (define-public (claim-btc-address (address { version: (buff 1), hashbytes: (buff 32) }) (public-key (buff 33)) (signature (buff 65)) (sats uint))
@@ -255,7 +255,7 @@
     (asserts! (map-insert announcements script { member: member, sats: sats, ustx: ustx, announced-at-height: burn-block-height }) ERR_ADDRESS_ANNOUNCED)
     (try! (stx-transfer? ustx member current-contract))
     (let ((result { member: member, address: address, script: script, sats: sats, ustx: ustx, deposit-to: (get-deposit-address), cancellable-from: (+ burn-block-height ANNOUNCE_TTL) }))
-      (print (merge result { topic: "claim-btc-address" }))
+      (print (merge { topic: "claim-btc-address" } result))
       (ok result))))
 
 (define-public (cancel-btc-commitment (member principal) (digest (buff 32)))
@@ -266,7 +266,7 @@
     (try! (contract-call? .esbee-dao-bond-staker-1 abandon-bridged-deposit (get sats commitment)))
     (try! (as-contract? ((with-stx ustx)) (try! (stx-transfer? ustx tx-sender member))))
     (let ((result { member: member, digest: digest, sats: (get sats commitment), ustx: ustx }))
-      (print (merge result { topic: "cancel-btc-commitment" }))
+      (print (merge { topic: "cancel-btc-commitment" } result))
       (ok result))))
 
 (define-public (complete-btc-deposit (txid (buff 32)) (vout-index uint) (tx (buff 65536)) (parents (list 8 (buff 65536))))
@@ -293,7 +293,7 @@
       (try! (as-contract? ((with-stx ustx)) (try! (stx-transfer? ustx tx-sender .esbee-dao-bond-staker-1))))
       (try! (contract-call? .esbee-dao-bond-staker-1 credit-bridged-deposit member credit ustx))
       (let ((result { member: member, txid: txid, vout-index: vout-index, script: script, sats: credit, announced-sats: announced, ustx: ustx, swept-sats: (get amount swept) }))
-        (print (merge result { topic: "complete-btc-deposit" }))
+        (print (merge { topic: "complete-btc-deposit" } result))
         (ok result)))))
 
 (define-public (cancel-btc-deposit (address { version: (buff 1), hashbytes: (buff 32) }))
@@ -306,7 +306,7 @@
     (try! (contract-call? .esbee-dao-bond-staker-1 abandon-bridged-deposit (get sats claim)))
     (try! (as-contract? ((with-stx ustx)) (try! (stx-transfer? ustx tx-sender member))))
     (let ((result { member: member, address: address, script: script, sats: (get sats claim), ustx: ustx }))
-      (print (merge result { topic: "cancel-btc-deposit" }))
+      (print (merge { topic: "cancel-btc-deposit" } result))
       (ok result))))
 
 (define-public (claim-principal-to-btc (recipient { version: (buff 1), hashbytes: (buff 32) }) (max-fee uint))
@@ -315,7 +315,7 @@
         (request-id (try! (contract-call? .bond-treasury-1 request-btc-withdrawal (- locked max-fee) recipient max-fee))))
     (map-set withdrawals request-id { member: member, sats: locked })
     (let ((result { member: member, request-id: request-id, sats: locked, amount: (- locked max-fee), max-fee: max-fee, recipient: recipient }))
-      (print (merge result { topic: "claim-principal-to-btc" }))
+      (print (merge { topic: "claim-principal-to-btc" } result))
       (ok result))))
 
 (define-public (reclaim-btc-withdrawal (request-id uint))
@@ -327,6 +327,6 @@
     (map-delete withdrawals request-id)
     (try! (contract-call? .esbee-dao-bond-staker-1 settle-bridge-withdrawal member sats accepted))
     (let ((result { member: member, request-id: request-id, sats: sats, accepted: accepted }))
-      (print (merge result { topic: "reclaim-btc-withdrawal" }))
+      (print (merge { topic: "reclaim-btc-withdrawal" } result))
       (ok result))))
 

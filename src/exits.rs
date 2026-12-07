@@ -247,9 +247,10 @@ impl<'a> Sets<'a> {
             }
             List(items) => items.iter().for_each(|x| self.expr(x, found)),
             Tuple(fields) => fields.iter().for_each(|(_, x)| self.expr(x, found)),
-            Spread(base, fields) => {
-                self.expr(base, found);
-                fields.iter().for_each(|(_, x)| self.expr(x, found));
+            Spread(base, fields, last) => {
+                for x in spread_parts(base, fields, *last) {
+                    self.expr(x, found);
+                }
             }
             Branch(test, then, other) => {
                 self.expr(test, found);

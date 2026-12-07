@@ -1,5 +1,5 @@
 // Rule 6: the `_` prefix applies only to a binding.
-// expected 5:11: error: `_total`: the prefix `_` marks a binding ignored on purpose (let, match or if let binder, parameter of a private function); rename the declaration `total`
+// expected 5:11: error: `_total`: the prefix `_` marks a binding ignored on purpose (let, match or if let binder, parameter of a function); rename the declaration `total`
 
 contract Invalid {
     state _total: uint = 0;

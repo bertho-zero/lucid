@@ -9,7 +9,8 @@ base and fields of a spread, supply cap of a token, function made readonly, guar
 statement block, return changed into an if whose two branches return, pattern of if let, else
 removed, match branch changed; since v0.12, family, height and property of a block read, type to
 decode, value encoded, bound of an encoding, private function made readonly, contract imported by
-name called through a constant, and the same mutations through type aliases (step 12e)…) and compares two verdicts: the one of the type checker alone,
+name called through a constant, and the same mutations through type aliases (step 12e); since
+v0.14, base and fields of a spread written last…) and compares two verdicts: the one of the type checker alone,
 and the one of Clarinet, with the type checker silent (LUCID_TYPER=off). A program that the type
 checker refuses and Clarinet accepts is a false positive: the script shows it and exits with an
 error. A mutation that the compiler refuses for its syntax, its imports or its form, by a stage
@@ -160,6 +161,13 @@ MUT = [
  (r'\{ \.\.\.([\w.]+), (\w+): ([^,}]+)', lambda m: f'{{ ...{m.group(1)}, {m.group(2)}: -{m.group(3)}'),
  (r'\{ \.\.\.([\w.]+), (\w+): ([^,}]+)', lambda m: f'{{ ...{m.group(1)}, {m.group(2)}: true'),
  (r'\{ \.\.\.([\w.]+), ', lambda m: '{ ...[1, 2], '), (r'\{ \.\.\.([\w.]+), ', lambda m: f'{{ ...{{ seen: true }}, '),
+ # The spread written last (v0.14): its base, and a field written before it, which the base
+ # replaces or not.
+ (r', \.\.\.([\w.]+) \}', lambda m: f', ...some({m.group(1)}) }}'), (r', \.\.\.([\w.]+) \}', lambda m: ' }'),
+ (r', \.\.\.([\w.]+) \}', lambda m: ', ...[1, 2] }'), (r', \.\.\.([\w.]+) \}', lambda m: ', ...{ seen: true } }'),
+ (r'(\w+): ([^,{}]+), \.\.\.', lambda m: f'{m.group(1)}: -{m.group(2)}, ...'),
+ (r'(\w+): ([^,{}]+), \.\.\.', lambda m: f'{m.group(1)}: true, ...'),
+ (r'(\w+): ([^,{}]+), \.\.\.', lambda m: f'{m.group(1)}x: {m.group(2)}, ...'),
  (r'max_supply: ([^)]+)\)', lambda m: 'max_supply: -1)'), (r'max_supply: ([^)]+)\)', lambda m: 'max_supply: true)'),
  (r'max_supply: ([^)]+)\)', lambda m: f'max_supply: {m.group(1)}u)'),
  (r'\bpublic fn (\w+)\(', lambda m: f'readonly fn {m.group(1)}('),

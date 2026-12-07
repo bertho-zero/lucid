@@ -1,6 +1,10 @@
 // Rule 6: `_x` marks a binding deliberately ignored and is published `x_`: it coexists with
-// `x`. `_` alone gets a generated name. No warning (compiled with --deny-warnings).
+// `x`. `_` alone gets a generated name. A parameter of a public or readonly function takes the
+// prefix too (v0.14): it is published `memo_`, the name the ABI shows. No warning (compiled with
+// --deny-warnings).
 // clarity: (define-private (record (memo_ (buff 4)) (amount uint)) amount)
+// clarity: (define-public (transfer (amount uint) (memo_ (optional (buff 34)))) (ok (> amount u0)))
+// clarity: (define-read-only (f (memo_ uint)) u1)
 // clarity: (let ((total_ (ft-mint? coin amount tx-sender)) (total (record 0x amount))
 // clarity: (match (some total) lucid-unused-
 // clarity: (match r value_ true code (is-eq code u0))
@@ -23,5 +27,13 @@ contract Ignored {
             err(code) => code == 0,
         };
         return ok(present && decided);
+    }
+
+    public fn transfer(amount: uint, _memo: Buff<34>?): Result<bool, uint> {
+        return ok(amount > 0);
+    }
+
+    readonly fn f(_memo: uint): uint {
+        return 1;
     }
 }

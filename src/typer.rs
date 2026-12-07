@@ -1198,8 +1198,30 @@ impl<'a> Checker<'a> {
                     Some(f) => self.flexible(x, &f.ty, sites, next),
                     None => false,
                 }),
+            // The fields written that the base does not replace, and the base for the others.
+            Spread(base, fields, true) => {
+                let (Ty::Tuple(all), Ty::Tuple(own)) = (wanted, self.out.of(base).shape().0) else {
+                    return false;
+                };
+                let written: Vec<&(crate::ast::Name, Expr)> = fields
+                    .iter()
+                    .filter(|(n, _)| own.iter().all(|f| f.name != n.clarity()))
+                    .collect();
+                let kept = all
+                    .iter()
+                    .filter(|f| written.iter().all(|(n, _)| n.clarity() != f.name))
+                    .cloned()
+                    .collect();
+                written
+                    .iter()
+                    .all(|(n, x)| match wanted.field(&n.clarity()) {
+                        Some(f) => self.flexible(x, &f.ty, sites, next),
+                        None => false,
+                    })
+                    && self.flexible(base, &types::tuple(kept), sites, next)
+            }
             // The fields written, and the base for the fields it keeps.
-            Spread(base, fields) => {
+            Spread(base, fields, false) => {
                 let Ty::Tuple(all) = wanted else {
                     return false;
                 };
@@ -1291,7 +1313,7 @@ impl<'a> Checker<'a> {
             List(args) => args.iter().any(|x| self.inferred(x, depth + 1)),
             Index(x, _) => self.inferred(x, depth + 1),
             Tuple(fields) => fields.iter().any(|(_, x)| self.inferred(x, depth + 1)),
-            Spread(base, fields) => {
+            Spread(base, fields, _) => {
                 self.inferred(base, depth + 1)
                     || fields.iter().any(|(_, x)| self.inferred(x, depth + 1))
             }
@@ -1741,7 +1763,7 @@ impl<'a> Checker<'a> {
     // replacing. Reported on the field, with the declared field it is close to. `owner` says
     // whose type it is: "of the values of map `m`", "of state variable `s`".
     fn stray_field(&mut self, e: &Expr, declared: &Ty, owner: &str) -> bool {
-        let ExprKind::Spread(_, fields) = &e.kind else {
+        let ExprKind::Spread(_, fields, _) = &e.kind else {
             return false;
         };
         let wanted = declared.shape().0;
@@ -2081,29 +2103,57 @@ impl<'a> Checker<'a> {
                 }
                 types::tuple(out)
             }
-            Spread(base, fields) => self.spread(base, fields, scope),
+            Spread(base, fields, last) => self.spread(base, fields, *last, scope),
             Assets(scoped) => self.assets(scoped, scope),
         }
     }
-    // `{ ...base, f: x }` is `(merge base (tuple (f x)))`: the fields of the base, with those
-    // written replaced or added. An unsuffixed literal takes the type of the field of the base
-    // it replaces: `{ ...entry, amount: 0 }` keeps `amount` a `uint`.
-    fn spread(&mut self, base: &'a Expr, fields: &'a [(Name, Expr)], scope: &Scope) -> Ty {
+    // `{ ...base, f: x }` is `(merge base { f: x })`: the fields of the base, with those written
+    // replaced or added. An unsuffixed literal takes the type of the field of the base it
+    // replaces: `{ ...entry, amount: 0 }` keeps `amount` a `uint`. `{ f: x, ...base }` (`last`,
+    // v0.14) is `(merge { f: x } base)`: the fields written, those of the base replacing them,
+    // as `merge` types it; the fields are evaluated, and typed, first.
+    fn spread(
+        &mut self,
+        base: &'a Expr,
+        fields: &'a [(Name, Expr)],
+        last: bool,
+        scope: &Scope,
+    ) -> Ty {
+        let mut before = vec![];
+        if last {
+            for (n, x) in fields {
+                before.push(Field {
+                    name: n.clarity(),
+                    shown: shown(n),
+                    ty: self.expr(x, scope),
+                });
+            }
+        }
         let found = self.expr(base, scope);
+        let written = self.written(base);
+        let form = if last {
+            format!("{{ …, ...{written} }}")
+        } else {
+            format!("{{ ...{written}, … }}")
+        };
         let (mut known, loose): (Option<Vec<Field>>, bool) = match found.shape() {
             (Ty::Tuple(fields), loose) => (Some(fields.to_vec()), loose),
             (Ty::Optional(inner), _) if definite(&found) => {
-                let written = self.written(base);
                 let what = match inner.shape().0 {
                     Ty::Tuple(_) | Ty::Unknown => "",
                     _ => "; a spread completes a tuple",
+                };
+                let then = if last {
+                    "{ …, ...entry }"
+                } else {
+                    "{ ...entry, … }"
                 };
                 self.error(
                     base,
                     format!(
                         "the base of a spread is optional: `{written}` is of type {found}. \
                          Handle the absence first: `let entry = {written} ?? return ERR;` then \
-                         `{{ ...entry, … }}`{what}"
+                         `{then}`{what}"
                     ),
                 );
                 (None, false)
@@ -2111,15 +2161,27 @@ impl<'a> Checker<'a> {
             (other, _) if definite(other) => {
                 self.error(
                     base,
-                    format!(
-                        "`{{ ...{}, … }}` completes a tuple, but this value is of type {found}",
-                        self.written(base)
-                    ),
+                    format!("`{form}` completes a tuple, but this value is of type {found}"),
                 );
                 (None, false)
             }
             _ => (None, false),
         };
+        if last {
+            // The fields of the base win: a field written that the base has is replaced.
+            return match known {
+                Some(kept) => {
+                    before.retain(|f| kept.iter().all(|k| k.name != f.name));
+                    before.extend(kept);
+                    if loose {
+                        Ty::sub(types::tuple(before))
+                    } else {
+                        types::tuple(before)
+                    }
+                }
+                None => Ty::Unknown,
+            };
+        }
         for (n, x) in fields {
             let mut ty = self.expr(x, scope);
             let name = n.clarity();
@@ -4445,9 +4507,10 @@ mod tests {
                 }
                 List(items) => items.iter().for_each(|x| walk(x, out)),
                 Tuple(fields) => fields.iter().for_each(|(_, x)| walk(x, out)),
-                Spread(base, fields) => {
-                    walk(base, out);
-                    fields.iter().for_each(|(_, x)| walk(x, out));
+                Spread(base, fields, last) => {
+                    for x in spread_parts(base, fields, *last) {
+                        walk(x, out);
+                    }
                 }
                 Branch(test, then, other) => {
                     walk(test, out);
@@ -4591,6 +4654,20 @@ mod tests {
                 "{ ...clarity<{ amount: uint }> { { amount: u1 } }, memo: 0x01 }",
                 "…{ amount: uint, memo: Buff<1> }",
             ),
+            // The spread written last (v0.14): the fields of the base replace those written.
+            ("{ amount: -1, ...E }", "{ amount: uint, memo: Ascii<2> }"),
+            (
+                "{ extra: true, memo: 0x01, ...E }",
+                "{ amount: uint, extra: bool, memo: Ascii<2> }",
+            ),
+            (
+                "{ amount: true, ...{ ...E, extra: 1 } }",
+                "{ amount: uint, extra: int, memo: Ascii<2> }",
+            ),
+            (
+                "{ memo: 0x01, ...clarity<{ amount: uint }> { { amount: u1 } } }",
+                "…{ amount: uint, memo: Buff<1> }",
+            ),
         ] {
             let found = ty_in(d, expr);
             match expected.strip_prefix('…') {
@@ -4608,10 +4685,12 @@ mod tests {
                      s = { ...s, a: 5 };
                      m[2] = { ...e, c: 3 + 4 };
                      print({ ...e, a: 6, d: 7 });
+                     s = { b: 8, ...{ a: 9 } };
+                     print({ a: 10, ...e });
                      return ok(true);
                  }"
             ),
-            ["0", "1", "5", "2", "3", "4", "6"]
+            ["0", "1", "5", "2", "3", "4", "6", "8", "9"]
         );
     }
     #[test]
@@ -4630,6 +4709,9 @@ mod tests {
             ("state s: { amount: uint } = { amount: 0 }; public fn f(): Result<bool, uint> { s = { ...s, total: 1 }; return ok(true); }", "total", "`total` is not a field of state variable `s` (fields: amount); a spread keeps the fields of its base"),
             ("map m: Map<uint, uint>; readonly fn r(): bool { if true { m[1] = 2; } return true; }", "m[1] = 2", "`m[1] = …` writes to a map, but `r` is declared readonly"),
             ("readonly fn r(o: { a: uint }?): { a: uint } { return { ...o, a: 1 }; }", "o", "the base of a spread is optional: `o` is of type { a: uint }?"),
+            ("readonly fn r(o: { a: uint }?): { a: uint, b: uint } { return { b: 1, ...o }; }", "o", "the base of a spread is optional: `o` is of type { a: uint }?. Handle the absence first: `let entry = o ?? return ERR;` then `{ …, ...entry }`"),
+            ("state s: { amount: uint } = { amount: 0 }; public fn f(): Result<bool, uint> { s = { total: 1, ...s }; return ok(true); }", "total", "`total` is not a field of state variable `s` (fields: amount); a spread keeps the fields of its base"),
+            ("readonly fn r(n: uint): { a: uint } { return { a: 1, ...n }; }", "n", "`{ …, ...n }` completes a tuple, but this value is of type uint"),
         ]);
     }
     #[test]

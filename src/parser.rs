@@ -988,9 +988,10 @@ impl<'a> Parser<'a> {
         }
     }
     // Attaches `@name("…")` to the name it publishes. A published name that the Lucid name
-    // already gives would only repeat it.
+    // already gives would only repeat it; a root or a function of the standard library is no
+    // Lucid name at all, which the lowering says with the `@name` to write.
     fn rename(n: &mut Name, (_, at, text): (At, At, String)) -> Result<()> {
-        if names::publish(&n.text) == text {
+        if names::publish(&n.text) == text && !names::reserved(&n.text) {
             return fail(
                 at,
                 format!(
@@ -1075,13 +1076,9 @@ impl<'a> Parser<'a> {
         }
         if n.ignored() {
             match place {
-                Place::Binding | Place::Parameter("private") => {}
-                Place::Parameter(visibility @ ("public" | "readonly")) => {
-                    return Some(format!(
-                        "`{text}`: the name of a {visibility} parameter is published; write \
-                         `{bare}` (an unread parameter is never reported)"
-                    ))
-                }
+                // A parameter of a public or readonly function too (v0.14): `_memo` publishes
+                // `memo_`, as on a private one.
+                Place::Binding | Place::Parameter("private" | "public" | "readonly") => {}
                 Place::Field => {
                     return Some(format!(
                         "`{text}`: the prefix `_` marks a binding ignored on purpose, not a \
@@ -1091,8 +1088,7 @@ impl<'a> Parser<'a> {
                 _ => {
                     return Some(format!(
                         "`{text}`: the prefix `_` marks a binding ignored on purpose (let, match \
-                         or if let binder, parameter of a private function); rename the {} \
-                         `{bare}`",
+                         or if let binder, parameter of a function); rename the {} `{bare}`",
                         place.what()
                     ))
                 }
@@ -1672,6 +1668,9 @@ impl<'a> Parser<'a> {
         })
     }
     fn block_body(&mut self, mode: Mode) -> Result<Block> {
+        if self.is("{") && self.tuple_ahead()? {
+            return fail(self.lex.clone().next()?.at, self.tuple_for_block()?);
+        }
         self.expect("{")?;
         let mut stmts = vec![];
         let mut allow = vec![];
@@ -1829,6 +1828,38 @@ impl<'a> Parser<'a> {
             end,
             allow,
             bare: false,
+        })
+    }
+    // Whether the brace that is the current token opens a tuple (lexer.rs, `opens_tuple`).
+    fn tuple_ahead(&self) -> Result<bool> {
+        self.lex.opens_tuple()
+    }
+    // A tuple where a block is required (the body of a function, a branch of `if` or `else`, an
+    // asset block): what to write.
+    fn tuple_for_block(&self) -> Result<String> {
+        let mut ahead = self.lex.clone();
+        let first = ahead.next()?;
+        Ok(if first.text == "..." {
+            let next = ahead.next()?;
+            let base = match next.kind {
+                Kind::Word => next.text,
+                Kind::Quoted => format!("`{}`", next.text),
+                _ => "base".to_owned(),
+            };
+            format!(
+                "a block opens here, not a tuple: `...` starts no statement. A tuple that is the \
+                 value of the block is written inside it, `{{ {{ ...{base}, … }} }}`"
+            )
+        } else {
+            let name = match first.kind {
+                Kind::Quoted => format!("`{}`", first.text),
+                _ => first.text,
+            };
+            format!(
+                "a block opens here, not a tuple: `{name}:` starts no statement. A tuple that is \
+                 the value of the block is written inside it, `{{ {{ {name}: … }} }}`; a binding \
+                 is written `let {name} = …;`"
+            )
         })
     }
     // Why a function body has no final value: what to write.
@@ -2289,9 +2320,24 @@ impl<'a> Parser<'a> {
             };
             let mut fields = vec![];
             let mut seen = BTreeMap::new();
+            // `{ f: x, ...base }` (v0.14): the spread written last, after one field at least.
+            let mut tail = None;
             loop {
                 if self.is("...") {
-                    return self.misplaced_spread(base.as_ref(), &fields);
+                    if let Some(base) = &base {
+                        let written = self.written(&fields);
+                        return self.misplaced_spread(base, &written);
+                    }
+                    let spread = self.t.at;
+                    self.bump()?;
+                    let last = self.expr(0)?;
+                    self.take(",")?;
+                    if !self.is("}") {
+                        return self.middle_spread(spread, &fields, &last);
+                    }
+                    self.bump()?;
+                    tail = Some(last);
+                    break;
                 }
                 let n = self.declared(Place::Field)?;
                 Self::distinct(&mut seen, &n)?;
@@ -2305,9 +2351,10 @@ impl<'a> Parser<'a> {
                     break;
                 }
             }
-            match base {
-                Some(base) => Spread(Box::new(base), fields),
-                None => Tuple(fields),
+            match (base, tail) {
+                (Some(base), _) => Spread(Box::new(base), fields, false),
+                (None, Some(last)) => Spread(Box::new(last), fields, true),
+                (None, None) => Tuple(fields),
             }
         } else if let Some(contract) = self.contract_path()? {
             Path(contract)
@@ -2392,38 +2439,68 @@ impl<'a> Parser<'a> {
             .collect::<Vec<_>>()
             .join(" ")
     }
-    // A second spread, or one after a field: `merge` joins two tuples, the base and the fields
-    // written. What to write instead, with the names of the source.
-    fn misplaced_spread(&mut self, base: Option<&Expr>, fields: &[(Name, Expr)]) -> Result<Expr> {
+    // The fields written, as the source writes them, for a diagnostic.
+    fn written(&self, fields: &[(Name, Expr)]) -> Vec<String> {
+        fields
+            .iter()
+            .map(|(n, x)| format!("{n}: {}", self.text(x)))
+            .collect()
+    }
+    // A second spread: `merge` joins two tuples, the base and the fields written. What to write
+    // instead, with the names of the source. `base`: the first spread, `written` the fields.
+    fn misplaced_spread(&mut self, base: &Expr, written: &[String]) -> Result<Expr> {
         let at = self.t.at;
         self.expect("...")?;
         let other = self.expr(0)?;
         let other = self.text(&other);
-        let written: Vec<String> = fields
-            .iter()
-            .map(|(n, x)| format!("{n}: {}", self.text(x)))
-            .collect();
+        let base = self.text(base);
+        let fields = if written.is_empty() {
+            "field: value".to_owned()
+        } else {
+            written.join(", ")
+        };
         fail(
             at,
-            match base {
-                None => format!(
-                    "the spread is written first in the tuple: `{{ ...{other}, {} }}`",
-                    written.join(", ")
-                ),
-                Some(base) => {
-                    let base = self.text(base);
-                    format!(
-                        "a single spread per tuple, first: `{{ ...{base}, {} }}` replaces or \
-                         adds the fields written. To join two whole tuples: \
-                         `clarity::merge({base}, {other})`",
-                        if written.is_empty() {
-                            "field: value".to_owned()
-                        } else {
-                            written.join(", ")
-                        }
-                    )
-                }
-            },
+            format!(
+                "a single spread per tuple, first or last: `{{ ...{base}, {fields} }}` replaces \
+                 or adds the fields written, `{{ {fields}, ...{other} }}` keeps those of \
+                 `{other}`. To join two whole tuples: `clarity::merge({base}, {other})`"
+            ),
+        )
+    }
+    // A spread between fields, from the item after it: `{ x: 1, ...a, y: 2 }`. Each part replaces
+    // the fields before it, which `{ ...{ x: 1, ...a }, y: 2 }` writes with one spread per tuple.
+    fn middle_spread(&mut self, at: At, before: &[(Name, Expr)], spread: &Expr) -> Result<Expr> {
+        let before = self.written(before);
+        let mut after = vec![];
+        loop {
+            if self.is("...") {
+                let mut written = before.clone();
+                written.extend(after);
+                return self.misplaced_spread(spread, &written);
+            }
+            let n = self.declared(Place::Field)?;
+            self.expect(":")?;
+            let x = self.expr(0)?;
+            after.push(format!("{n}: {}", self.text(&x)));
+            if self.take("}")? {
+                break;
+            }
+            self.expect(",")?;
+            if self.take("}")? {
+                break;
+            }
+        }
+        fail(
+            at,
+            format!(
+                "a spread is written first or last in a tuple, not between fields. Read in \
+                 order, each part replacing the fields before it, this tuple is `{{ ...{{ {}, \
+                 ...{} }}, {} }}`",
+                before.join(", "),
+                self.text(spread),
+                after.join(", ")
+            ),
         )
     }
     // Two words that open a form only when they follow each other (`as contract`,
@@ -2634,7 +2711,8 @@ impl<'a> Parser<'a> {
             allow: vec![],
             bare: true,
         };
-        if self.is("{") {
+        // `=> { a: x }` and `=> { ...b, a: x }` are tuples (v0.14); any other brace opens a block.
+        if self.is("{") && !self.tuple_ahead()? {
             return Ok(Body::Block(self.block_body(Mode::Any)?));
         }
         if self.take("return")? {

@@ -191,7 +191,7 @@ contract EsbeeDao {
             executed: false,
         };
         proposal_count = id + 1;
-        print({ ...proposals[id]!, topic: "propose" });
+        print({ topic: "propose", ...proposals[id]! });
         return ok(id);
     }
 
@@ -293,7 +293,7 @@ contract EsbeeDao {
             no: proposal.no + (if support { 0 } else { weight }),
         };
         let result = { proposal: id, voter: tx.sender, weight: weight, support: support };
-        print({ ...result, topic: "vote" });
+        print({ topic: "vote", ...result });
         return ok(result);
     }
 

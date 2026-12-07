@@ -1,0 +1,8 @@
+// Rule 6: an ignored parameter of a public function is published `memo_` and is not read either.
+// expected 6:19: error: `_memo` is marked ignored: remove the `_` from its declaration (line 5) to read it
+
+contract Invalid {
+    public fn transfer(amount: uint, _memo: Buff<34>?): Result<bool, uint> {
+        return ok(_memo.is_some() && amount > 0);
+    }
+}
