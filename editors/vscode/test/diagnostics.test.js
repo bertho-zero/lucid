@@ -34,15 +34,15 @@ test('a column in characters becomes a column in UTF-16 code units', () => {
 
 test('an error: its range on the lines of its file, its stage as code', () => {
   const line = '    /* 😀😀 */ readonly fn g(): uint { return nope; }';
-  const stderr = diagnostic({origin: 'lowering', message: 'unknown value `nope`', file: 'E.luc', range: {start: {line: 2, column: 45, offset: 68}, end: {line: 2, column: 49, offset: 72}}});
+  const stderr = diagnostic({origin: 'names', message: 'unknown value `nope`', file: 'E.luc', range: {start: {line: 2, column: 45, offset: 68}, end: {line: 2, column: 49, offset: 72}}});
   const {problems, other} = parse(stderr + '\n', file => (file === 'E.luc' ? ['contract E {', line, '}'] : undefined));
   assert.deepEqual(other, []);
   const [p] = problems;
   assert.deepEqual({file: p.file, severity: p.severity, code: p.code, origin: p.origin, href: p.href, unnecessary: p.unnecessary}, {
     file: 'E.luc',
     severity: 'error',
-    code: 'lowering',
-    origin: 'lowering',
+    code: 'names',
+    origin: 'names',
     href: undefined,
     unnecessary: false,
   });

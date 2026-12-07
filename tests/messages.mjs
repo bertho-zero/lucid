@@ -53,10 +53,10 @@ const dependencies = file => readFileSync(file, 'utf8').split('\n').filter(l => 
 
 // Every human diagnostic of the suite, with its JSON, for the problem matcher.
 const seen = [];
-const counts = {diagnostics: 0, located: 0, wide: 0};
+const counts = {diagnostics: 0, located: 0, wide: 0, suggested: 0, related: 0};
 // The stages of `lucidc` that a diagnostic comes from (`origin`), and how many of each the suite
 // sees: `format`, a fault of the formatter, is never expected.
-const stages = ['cli', 'project', 'syntax', 'imports', 'lowering', 'types', 'lint', 'clarinet', 'check', 'format'];
+const stages = ['cli', 'project', 'syntax', 'imports', 'names', 'lowering', 'types', 'lint', 'clarinet', 'check', 'format'];
 const origins = Object.fromEntries(stages.map(s => [s, 0]));
 // The line and the column (characters) of a byte offset, as the compiler counts them.
 function position(bytes, offset) {
@@ -87,7 +87,25 @@ function compare(label, human, json, base = here) {
     if (d.severity === 'warning') assert.equal(d.origin, d.name.startsWith('clarinet:') ? 'clarinet' : 'lint', label);
     else assert.ok(d.origin !== 'lint' || d.message.startsWith('compilation refused: '), `${label}: origin of ${d.message}`);
     origins[d.origin]++;
-    assert.deepEqual([d.suggestions, d.related], [[], []], label);
+    // A suggestion (v0.14, an error of names): the name to write in place of the range of the
+    // diagnostic; a related place: a range of a file, with what is there.
+    for (const s of d.suggestions) {
+      assert.deepEqual(Object.keys(s), ['message', 'range', 'replacement'], label);
+      assert.deepEqual(s.range, d.range, label);
+      assert.equal(s.message, `write \`${s.replacement}\``, label);
+      assert.match(d.message, new RegExp(`\`${s.replacement}\``), label);
+      counts.suggested++;
+    }
+    for (const r of d.related) {
+      assert.deepEqual(Object.keys(r), ['message', 'file', 'range'], label);
+      const bytes = readFileSync(resolve(base, r.file));
+      assert.deepEqual(position(bytes, r.range.start.offset), r.range.start, label + ': related start');
+      assert.deepEqual(position(bytes, r.range.end.offset), r.range.end, label + ': related end');
+      const named = bytes.subarray(r.range.start.offset, r.range.end.offset).toString('utf8');
+      assert.ok(r.message.includes(`\`${named}\``), `${label}: related ${r.message} at ${named}`);
+      counts.related++;
+    }
+    if (d.suggestions.length || d.related.length) assert.equal(d.origin, 'names', label);
     const first = d.rendered.split('\n')[0];
     seen.push({first, d});
     if (d.file === null) {
@@ -137,7 +155,7 @@ try {
     assert.deepEqual([own.range.start.line, own.range.start.column], [Number(expected[1]), Number(expected[2])], label);
     // The type errors, which Clarinet confirms, are in tests/typing/invalid; the other folders
     // hold forms that the compiler refuses before its type checker reports.
-    const expectedOrigins = label.startsWith('typing/') ? ['types'] : ['syntax', 'imports', 'lowering'];
+    const expectedOrigins = label.startsWith('typing/') ? ['types'] : ['syntax', 'imports', 'names', 'lowering'];
     // Their warnings, computed whatever the errors since v0.14, come after the errors.
     const errors = all.filter(d => d.severity === 'error');
     for (const d of errors) assert.ok(expectedOrigins.includes(d.origin), `${label}: origin ${d.origin}`);
@@ -214,16 +232,18 @@ try {
   // lucidc check (v0.14) gives the diagnostics of the command that would write.
   assert.deepEqual(await pair('check', ['check', '--clarinet', clarinet]), project);
   assert.deepEqual(await pair('check Block.luc', ['check', 'Block.luc', '--clarinet', clarinet]), [generated]);
-  // A refusal of each stage that reports before the type checker, the syntax, the imports and the
-  // lowering, without Clarinet; then `fmt --check`, whose differences and count come from
+  // A refusal of each stage that reports before the type checker, the syntax, the imports, the
+  // names and the lowering, without Clarinet; then `fmt --check`, whose differences and count come from
   // `check`, as the difference of a published file that `--check` compares.
   writeFileSync(join(temporary, 'Syntax.luc'), 'contract Syntax {\n    readonly fn f(): uint {\n        return 1u +;\n    }\n}\n');
   writeFileSync(join(temporary, 'Imports.luc'), 'import { Missing } from "./Nowhere.luc";\ncontract Imports {\n}\n');
-  writeFileSync(join(temporary, 'Lowering.luc'), 'contract Lowering {\n    readonly fn f(): uint {\n        return nothing;\n    }\n}\n');
+  writeFileSync(join(temporary, 'Names.luc'), 'contract Names {\n    readonly fn f(): uint {\n        return nothing;\n    }\n}\n');
+  writeFileSync(join(temporary, 'Lowering.luc'), 'contract Lowering {\n    readonly fn f(): uint {\n        return 1u << 130;\n    }\n}\n');
   writeFileSync(join(temporary, 'Loose.luc'), 'contract Loose{\n    readonly fn f(): uint {\n        return 1u;\n    }\n}\n');
   writeFileSync(join(temporary, 'loose.clar'), ';; another Clarity\n');
   for (const [file, origin, message] of [['Syntax.luc', 'syntax', 'expected an expression, found `;`'],
-    ['Imports.luc', 'imports', 'import "./Nowhere.luc": No such file or directory (os error 2)'], ['Lowering.luc', 'lowering', 'unknown value `nothing`']]) {
+    ['Imports.luc', 'imports', 'import "./Nowhere.luc": No such file or directory (os error 2)'], ['Names.luc', 'names', 'unknown value `nothing`'],
+    ['Lowering.luc', 'lowering', 'shift by 130: Clarity takes the amount modulo 128, so `1u << 130` is `1u << 2`; write an amount below 128']]) {
     const all = await pair(file, [file, '--clarinet', absent]);
     assert.deepEqual(all.map(d => [d.origin, d.message]), [[origin, message]], file);
   }
@@ -259,7 +279,8 @@ try {
     }
   }
   console.log(`messages: ${invalid.length} refused programs and ${warned.length} with warnings in both formats, ${others + 2} other runs in both formats and 4 errors of the option · ` +
-    `${counts.diagnostics} diagnostics as JSON, ${counts.located} with a range (${counts.wide} over more than one token), each ` +
+    `${counts.diagnostics} diagnostics as JSON, ${counts.located} with a range (${counts.wide} over more than one token), ` +
+    `${counts.suggested} with a name to write and ${counts.related} with the declaration it names, each ` +
     `rendered as the human output · by origin: ${stages.filter(s => origins[s]).map(s => `${s} ${origins[s]}`).join(', ')} · ` +
     `problem matcher: ${seen.length} first lines read as their JSON says`);
 } finally {

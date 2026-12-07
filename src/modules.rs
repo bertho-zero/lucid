@@ -1027,6 +1027,7 @@ impl Scope {
             end: None,
             at,
             message: format!("unknown type `{name}`"),
+            ..Error::default()
         })?;
         if !self.visiting.insert(name.to_owned()) {
             return fail(

@@ -18,8 +18,8 @@ checker refuses and Clarinet accepts is a false positive: the script shows it an
 error. A mutation that the compiler refuses for its syntax, its imports or its form, by a stage
 that reports before the type checker, is counted apart, "refused for their form": it says
 nothing of the type checker. The stage is the `origin` of the diagnostic, in its JSON form
-(`--message-format json`, since v0.13): `types` for the type checker, `syntax`, `imports` or
-`lowering` for a refusal for the form.
+(`--message-format json`, since v0.13): `types` for the type checker, `syntax`, `imports`,
+`names` (v0.14) or `lowering` for a refusal for the form.
 
 The sources write their literals without suffix: each mutation moves what the inference must
 decide (a literal that becomes a uint through its context, or stays an int). One trial in four
@@ -278,8 +278,9 @@ for i in range(N):
 
 
 # The stages that report a refusal for the form: they run before the type checker, or report
-# before it (the lowering, so that a type error on a misread program does not mislead).
-FORM = {'syntax', 'imports', 'lowering'}
+# before it (the names and the lowering, so that a type error on a misread program does not
+# mislead).
+FORM = {'syntax', 'imports', 'names', 'lowering'}
 
 
 def verdict(job):

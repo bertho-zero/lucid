@@ -223,6 +223,8 @@ fn check(
                         origin: Stage::Clarinet,
                         message: message.to_owned(),
                         location: Some(location),
+                        replacement: None,
+                        related: vec![],
                     }
                 };
                 messages.push(diagnostic);

@@ -643,6 +643,7 @@ impl<'a> Parser<'a> {
                 end: None,
                 at: token.at,
                 message: format!("invalid path: {e}"),
+                ..Error::default()
             })?;
             if file.is_empty() {
                 return fail(token.at, "empty path");
@@ -1037,6 +1038,7 @@ impl<'a> Parser<'a> {
                 end: None,
                 at,
                 message: format!("invalid name: {e}"),
+                ..Error::default()
             })?;
             let legal = text.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
                 && text
@@ -1107,6 +1109,7 @@ impl<'a> Parser<'a> {
                 at,
                 end: Some(self.end),
                 message,
+                ..Error::default()
             })?;
             into.allow.push(Allow {
                 name,
@@ -1758,6 +1761,7 @@ impl<'a> Parser<'a> {
             end: None,
             at,
             message: "bound out of range".into(),
+            ..Error::default()
         })?;
         Ok(Type::Bound(n))
     }
@@ -2403,6 +2407,7 @@ impl<'a> Parser<'a> {
                     end: None,
                     at,
                     message: "signed integer out of range".into(),
+                    ..Error::default()
                 })?;
                 Literal(signed.to_string())
             } else {
@@ -3090,6 +3095,7 @@ fn number(s: &str, at: At) -> Result<String> {
             end: None,
             at,
             message: "uint out of range".into(),
+            ..Error::default()
         })?;
         Ok(format!("u{v}"))
     } else {
@@ -3099,6 +3105,7 @@ fn number(s: &str, at: At) -> Result<String> {
             end: None,
             at,
             message: "integer out of range".into(),
+            ..Error::default()
         })?;
         Ok(v.to_string())
     }
@@ -3323,6 +3330,7 @@ mod tests {
             at: 3,
             end: None,
             message: message.into(),
+            ..Error::default()
         };
         p.keep(error("first"));
         p.keep(error("second"));

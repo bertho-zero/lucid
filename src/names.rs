@@ -387,13 +387,50 @@ pub fn nearest<'a>(wanted: &str, real: impl IntoIterator<Item = &'a String>) -> 
         .map(|n| (distance(&folded, &key(n)), *n))
         .collect();
     ranked.sort();
-    let limit = (folded.chars().count() / 3).max(2);
+    let limit = close_limit(folded.chars().count());
     ranked
         .into_iter()
         .filter(|(d, _)| *d <= limit)
         .take(3)
         .map(|(_, n)| n.clone())
         .collect()
+}
+// The one name of `real` close to `wanted` (v0.14, step 14b-3), the suggestion for a name that
+// names nothing: the same but for case and separators, otherwise the nearest by edit distance
+// on the comparison keys, at most `LIMIT`; none when two names are as close, the choice being
+// the reader's.
+pub fn closest<'a>(wanted: &str, real: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let folded = key(wanted);
+    let limit = close_limit(folded.chars().count());
+    let mut best: Option<(usize, &str)> = None;
+    let mut tied = false;
+    for name in real {
+        let k = key(name);
+        let d = if k == folded {
+            0
+        } else {
+            distance(&folded, &k)
+        };
+        match best {
+            _ if d > limit => {}
+            Some((nearest, chosen)) if d == nearest && chosen != name => tied = true,
+            Some((nearest, _)) if d >= nearest => {}
+            _ => {
+                best = Some((d, name));
+                tied = false;
+            }
+        }
+    }
+    best.filter(|_| !tied).map(|(_, name)| name)
+}
+// The largest edit distance of a close name, by the length of the key of the name written: two
+// edits, a third of the length beyond six characters. Measured in step 14b-3 on 171 typos of
+// names read in the sources of the repository (one character deleted, inserted, replaced, or
+// two swapped): the right name for 161, a wrong one for none; on 171 unknown names that are no
+// typo, a suggestion for 4. One edit at most gives 128 right names, three at most 10 wrong
+// suggestions out of 171.
+fn close_limit(length: usize) -> usize {
+    (length / 3).max(2)
 }
 // A fragment of code quoted in a message: between backticks, or between double backticks
 // with inner spaces when it holds a backtick itself (`` `getRawValue` ``), as in Markdown.
@@ -441,6 +478,17 @@ fn distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
+// The names of `real`, for a diagnostic that suggests none of them (v0.14): the first eight.
+pub fn listed(real: &[String], kind: &str) -> String {
+    if real.is_empty() {
+        return format!("no {kind} name is known here");
+    }
+    let mut all: Vec<&str> = real.iter().map(String::as_str).collect();
+    all.sort();
+    let more = if all.len() > 8 { ", …" } else { "" };
+    all.truncate(8);
+    format!("available names: {}{more}", all.join(", "))
+}
 // Sentence appended to a "not found" diagnostic: the closest real names when there are
 // some, otherwise the first known names.
 pub fn hint<'a>(wanted: &str, real: impl IntoIterator<Item = &'a String>, kind: &str) -> String {
@@ -988,6 +1036,30 @@ mod tests {
         let methods: Vec<_> = interface.traits["sip-010-trait"].iter().collect();
         assert_eq!(methods, ["get-balance", "transfer"]);
         assert!(Interface::from_clarity("(define-public (f) (ok true)").is_none());
+    }
+    #[test]
+    fn one_name_is_suggested_when_it_is_close_and_alone() {
+        let real = ["total", "total_due", "owner", "OWNER_ONLY", "balances"];
+        let closest = |wanted: &str| super::closest(wanted, real);
+        // Case and separators, then one or two edits, a swap of two characters included.
+        assert_eq!(closest("Total"), Some("total"));
+        assert_eq!(closest("OWNERONLY"), Some("OWNER_ONLY"));
+        assert_eq!(closest("totl"), Some("total"));
+        assert_eq!(closest("balnaces"), Some("balances"));
+        assert_eq!(closest("ownr"), Some("owner"));
+        // Two edits at most, a third of the length on a longer name: three on eight characters
+        // are too many, three on nine are not.
+        assert_eq!(closest("tozzz"), None);
+        assert_eq!(closest("bxxxnces"), None);
+        assert_eq!(closest("totaldxx"), Some("total_due"));
+        assert_eq!(
+            super::closest("bxxxncesx", ["balancesx"]),
+            Some("balancesx")
+        );
+        // Two names as close: none, the choice being the reader's.
+        assert_eq!(super::closest("cat", ["bat", "hat"]), None);
+        assert_eq!(super::closest("cat", ["bat", "bat"]), Some("bat"));
+        assert_eq!(super::closest("x", []), None);
     }
     #[test]
     fn hints_prefer_close_names() {

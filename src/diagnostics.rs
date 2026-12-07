@@ -45,8 +45,12 @@ pub enum Stage {
     // The files that a source imports (modules.rs): finding and reading them, the names
     // imported, the structs, type aliases and constants they share.
     Imports,
-    // The translation into Clarity (lower.rs): a name that names nothing, a form refused, the
-    // depth of the Clarity produced, a doc comment that cannot be published.
+    // The names (v0.14, step 14b-3): a name that names nothing in scope (a value, a function, a
+    // type, a trait, a contract), or that is not written as its declaration; found while
+    // translating into Clarity (lower.rs), with the close declaration as a suggestion.
+    Names,
+    // The translation into Clarity (lower.rs): a form refused, the depth of the Clarity
+    // produced, a doc comment that cannot be published.
     Lowering,
     // The type checker (typer.rs), effects of `readonly` functions included.
     Types,
@@ -69,6 +73,7 @@ impl Stage {
             Stage::Project => "project",
             Stage::Syntax => "syntax",
             Stage::Imports => "imports",
+            Stage::Names => "names",
             Stage::Lowering => "lowering",
             Stage::Types => "types",
             Stage::Lint => "lint",
@@ -181,6 +186,11 @@ pub struct Diagnostic {
     pub message: String,
     // `None`: an error without a position in a source.
     pub location: Option<Location>,
+    // The text that fixes the diagnostic, written in place of its range (v0.14, step 14b-3):
+    // `suggestions` in the JSON format. The human format says it in the message.
+    pub replacement: Option<String>,
+    // The places that the message names, each with what it is: `related` in the JSON format.
+    pub related: Vec<(Location, String)>,
 }
 impl Diagnostic {
     // An error without a position in a source.
@@ -190,6 +200,8 @@ impl Diagnostic {
             origin,
             message: message.into(),
             location: None,
+            replacement: None,
+            related: vec![],
         }
     }
     // An error or a warning at the range `at..end` of the source `src` of `file`.
@@ -206,6 +218,8 @@ impl Diagnostic {
             origin,
             message: message.into(),
             location: Some(Location::new(file, src, at, end)),
+            replacement: None,
+            related: vec![],
         }
     }
     // The human format: the first line, then, for a diagnostic with a position, the line of the
@@ -253,10 +267,25 @@ struct Json<'a> {
     message: &'a str,
     file: Option<String>,
     range: Option<Range>,
-    // Edits that fix the diagnostic, and other places it refers to: empty in this version.
-    suggestions: [(); 0],
-    related: [(); 0],
+    // Edits that fix the diagnostic, and other places it refers to (v0.14, step 14b-3: an error
+    // of names, the close declaration).
+    suggestions: Vec<Suggestion<'a>>,
+    related: Vec<Related<'a>>,
     rendered: String,
+}
+// An edit that fixes a diagnostic: the text to write in place of a range of its file.
+#[derive(Serialize)]
+struct Suggestion<'a> {
+    message: String,
+    range: Range,
+    replacement: &'a str,
+}
+// Another place that a diagnostic names, and what it is.
+#[derive(Serialize)]
+struct Related<'a> {
+    message: &'a str,
+    file: String,
+    range: Range,
 }
 #[derive(Serialize)]
 struct Range {
@@ -282,8 +311,31 @@ impl Diagnostic {
                 start: l.start,
                 end: l.end,
             }),
-            suggestions: [],
-            related: [],
+            suggestions: self
+                .location
+                .iter()
+                .zip(&self.replacement)
+                .map(|(l, replacement)| Suggestion {
+                    message: format!("write {}", crate::names::code(replacement)),
+                    range: Range {
+                        start: l.start,
+                        end: l.end,
+                    },
+                    replacement,
+                })
+                .collect(),
+            related: self
+                .related
+                .iter()
+                .map(|(l, message)| Related {
+                    message,
+                    file: l.file.display().to_string(),
+                    range: Range {
+                        start: l.start,
+                        end: l.end,
+                    },
+                })
+                .collect(),
             rendered: self.human(),
         };
         serde_json::to_string(&json).expect("a diagnostic is serialisable")
@@ -462,6 +514,33 @@ mod tests {
         assert_eq!(value["suggestions"], serde_json::json!([]));
         assert_eq!(value["related"], serde_json::json!([]));
         assert_eq!(value["rendered"], warning.human());
+        // An error of names (v0.14): the name to write at its range, the declaration it names.
+        let src = "contract A {\n    state total: uint = 0;\n    x = totl;\n}";
+        let file = Path::new("A.luc");
+        let mut named = Diagnostic::at(file, src, (48, 52), Severity::Error, Stage::Names, "m");
+        named.replacement = Some("total".into());
+        named.related.push((
+            Location::new(file, src, 23, 28),
+            "the state variable `total` is declared here".into(),
+        ));
+        let value: serde_json::Value = serde_json::from_str(&named.json()).unwrap();
+        assert_eq!(value["origin"], "names");
+        let range = |line: usize, column: usize, offset: usize, length: usize| {
+            serde_json::json!({
+                "start": {"line": line, "column": column, "offset": offset},
+                "end": {"line": line, "column": column + length, "offset": offset + length},
+            })
+        };
+        assert_eq!(
+            value["suggestions"],
+            serde_json::json!([{"message": "write `total`", "range": range(3, 9, 48, 4), "replacement": "total"}])
+        );
+        assert_eq!(
+            value["related"],
+            serde_json::json!([{"message": "the state variable `total` is declared here", "file": "A.luc", "range": range(2, 11, 23, 5)}])
+        );
+        assert_eq!(&src[48..52], "totl");
+        assert_eq!(&src[23..28], "total");
         let error: serde_json::Value =
             serde_json::from_str(&Diagnostic::error(Stage::Cli, "no input file").json()).unwrap();
         assert_eq!(error["severity"], "error");
@@ -482,6 +561,7 @@ mod tests {
             Stage::Project,
             Stage::Syntax,
             Stage::Imports,
+            Stage::Names,
             Stage::Lowering,
             Stage::Types,
             Stage::Lint,
@@ -493,8 +573,8 @@ mod tests {
         assert_eq!(
             names,
             [
-                "cli", "project", "syntax", "imports", "lowering", "types", "lint", "clarinet",
-                "check", "format"
+                "cli", "project", "syntax", "imports", "names", "lowering", "types", "lint",
+                "clarinet", "check", "format"
             ]
         );
         assert_eq!(Stage::of_warning("unwrap-panic"), Stage::Lint);

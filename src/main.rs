@@ -137,13 +137,28 @@ fn diagnostic_on(
 ) -> Failure {
     Diagnostic::at(path, src, x.span(), Severity::Error, stage, message).into()
 }
-// An error of the parser or of the lowering, at its range, or at the token where it starts.
+// An error of the parser or of the lowering, at its range, or at the token where it starts; an
+// error of names (v0.14) of the stage `names`, with its suggestion and the declaration it names.
 fn failure(stage: Stage, path: &Path, src: &str, e: &ast::Error) -> Failure {
-    match e.end {
+    let stage = if e.names.is_some() {
+        Stage::Names
+    } else {
+        stage
+    };
+    let mut d = match e.end {
         Some(end) => Diagnostic::at(path, src, (e.at, end), Severity::Error, stage, &e.message),
-        None => return diagnostic(stage, path, src, e.at, &e.message),
+        None => diagnostic(stage, path, src, e.at, &e.message).0.remove(0),
+    };
+    if let Some(names) = &e.names {
+        d.replacement = names.replacement.clone();
+        if let Some((at, end, what)) = &names.related {
+            d.related.push((
+                diagnostics::Location::new(path, src, *at, *end),
+                what.clone(),
+            ));
+        }
     }
-    .into()
+    d.into()
 }
 // The syntax errors of a source (`Parser::parse_all`), each at its range.
 fn syntax(path: &Path, src: &str, errors: &[ast::Error]) -> Failure {
@@ -3213,7 +3228,7 @@ mod tests {
         let advice = "`map` expects the name of a function of the contract (private, readonly or public), or `clarity::name` for a simple native function";
         let cases: Vec<(String, &str, &str)> = [
             ("readonly fn f(xs: List<uint, 3>): List<uint, 3> { return xs.map(triple); }", "triple)", "unknown function `triple`: `map` expects the name of a function of the contract"),
-            ("readonly fn f(xs: List<uint, 3>): List<uint, 3> { return xs.map(doubl); }", "doubl)", "close names: double"),
+            ("readonly fn f(xs: List<uint, 3>): List<uint, 3> { return xs.map(doubl); }", "doubl)", "close name: function `double` (line 1)"),
             ("readonly fn f(xs: List<uint, 3>, g: uint): List<uint, 3> { return xs.map(g); }", "g); }", "`g` is a local binding, not a function: Clarity has no function values."),
             ("readonly fn f(xs: List<uint, 3>): List<uint, 3> { return xs.map(LIMIT); }", "LIMIT)", "`LIMIT` is a constant of the contract, not a function."),
             ("readonly fn f(xs: List<uint, 3>): List<uint, 3> { return xs.filter(total); }", "total)", "`total` is a state variable of the contract, not a function. `filter` expects the name"),
@@ -5059,7 +5074,7 @@ contract Sample {
             for (at, (inserted, stage, unknown)) in functions.iter().flat_map(|&at| {
                 [
                     (" let _t: uint = \"x\";", Stage::Types, false),
-                    (" let _n = zz_unknown;", Stage::Lowering, true),
+                    (" let _n = zz_unknown;", Stage::Names, true),
                 ]
                 .map(|variant| (at, variant))
             }) {
@@ -5140,5 +5155,61 @@ contract Sample {
             programs += 1;
         }
         assert!(programs > 300, "{programs} programs");
+    }
+
+    // ---- Names (v0.14, step 14b-3) ----
+
+    // A name that names nothing, at each of the four places where the lowering suggests the
+    // declaration close to it, and the spellings it already corrected: the error of the stage
+    // `names`, its message, the name to write in place of its range and the declaration named.
+    #[test]
+    fn a_name_that_names_nothing_gets_the_close_declaration() {
+        let header = "contract Names {\n    state total: uint = 0;\n    map balances: Map<principal, uint>;\n    private fn double(n: uint): uint { return n * 2; }\n";
+        // The body of a function, the message, and the name suggested with the line of its
+        // declaration.
+        type Case<'a> = (&'a str, &'a str, Option<(&'a str, usize)>);
+        let cases: &[Case] = &[
+            // An unknown value: a binding, a parameter or a definition read as a value.
+            ("    readonly fn f(amount: uint): uint { return amout + totl; }", "unknown value `amout`; close name: parameter `amount` (line 5)", Some(("amount", 5))),
+            ("    readonly fn f(): uint { let count = 1; return cout; }", "unknown value `cout`; close name: binding `count` (line 5)", Some(("count", 5))),
+            ("    readonly fn f(): uint { return balnces[tx.sender] ?? 0; }", "unknown value `balnces`; close name: map `balances` (line 3)", Some(("balances", 3))),
+            // An assignment, and a map entry assigned.
+            ("    public fn f(): Result<bool, uint> { totl = 1; return ok(true); }", "`totl = …`: `totl` is not declared; close name: state variable `total` (line 2)", Some(("total", 2))),
+            ("    public fn f(): Result<bool, uint> { balnces[tx.sender] = 1; return ok(true); }", "`balnces[tx.sender] = …`: `balnces` is not declared; close name: map `balances` (line 3)", Some(("balances", 3))),
+            // A function given to `map`, `filter` or `fold`.
+            ("    readonly fn f(xs: List<uint, 3>): List<uint, 3> { return xs.map(doubel); }", "close name: function `double` (line 4)", Some(("double", 4))),
+            // Nothing close: no suggestion, what was said before.
+            ("    readonly fn f(): uint { return zzz; }", "unknown value `zzz`", None),
+            ("    public fn f(): Result<bool, uint> { zzz = 1; return ok(true); }", "`zzz = …`: `zzz` is not declared. Only a state variable", None),
+            ("    readonly fn f(xs: List<uint, 3>): List<uint, 3> { return xs.map(zzz); }", "; available names: double", None),
+            // The spellings corrected since v0.11, now of the stage `names`.
+            ("    readonly fn f(): uint { return Total; }", "`Total` is not declared; close name: state variable `total` (line 2); write `total`", Some(("total", 2))),
+        ];
+        for (body, message, suggested) in cases {
+            let src = format!("{header}{body}\n}}\n");
+            let found = stages(Path::new("Names.luc"), &src).expect_err(body);
+            let error = &found[0];
+            assert_eq!(error.origin, Stage::Names, "{body}");
+            assert!(error.message.contains(message), "{body}: {}", error.message);
+            match suggested {
+                Some((name, line)) => {
+                    assert_eq!(error.replacement.as_deref(), Some(*name), "{body}");
+                    let (place, what) = &error.related[0];
+                    assert_eq!(
+                        (place.start.line, &src[place.start.offset..place.end.offset]),
+                        (*line, *name),
+                        "{body}"
+                    );
+                    assert!(
+                        what.ends_with(&format!("`{name}` is declared here")),
+                        "{what}"
+                    );
+                }
+                None => assert!(
+                    error.replacement.is_none() && error.related.is_empty(),
+                    "{body}"
+                ),
+            }
+        }
     }
 }

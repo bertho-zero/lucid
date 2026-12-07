@@ -256,12 +256,29 @@ contract Vault {
 | `type` | `"diagnostic"` |
 | `severity` | `"error"` or `"warning"` |
 | `name` | The stable name of a warning (`"unwrap-panic"`, `"clarinet:unused_const"`), the one that `@allow` takes; `null` for an error |
-| `origin` | The stage of `lucidc` that produced the diagnostic (v0.13), one of the ten below; the human format does not show it |
+| `origin` | The stage of `lucidc` that produced the diagnostic (v0.13), one of the eleven below; the human format does not show it |
 | `message` | The message, as the human format writes it after `error: ` or `warning[name]: ` |
 | `file` | The path of the file, as the human format writes it; `null` for an error without a position in a source |
 | `range` | `start` and `end`, each with `line` and `column` counted from 1, the column in characters, and `offset`, in bytes of the UTF-8 file from 0; `end` is excluded. A range covers what the diagnostic is about (a name, an expression), or at least the token where it starts; it is empty only at the end of a file. `null` without a position |
-| `suggestions`, `related` | Edits that fix the diagnostic, and other places it refers to: always empty in this version |
+| `suggestions` | Edits that fix the diagnostic (v0.14), each with a `message`, the `range` to replace and its `replacement`: the name to write, for an error of names when one declaration is close to the name written; `[]` otherwise |
+| `related` | Other places that the diagnostic names (v0.14), each with a `message`, a `file` and a `range`: the declaration that an error of names suggests, or of which it says that the name written repeats it otherwise; `[]` otherwise |
 | `rendered` | The diagnostic in the human format, excerpt included |
+
+A name that names nothing gets the one declaration close to it, when there is one: the same name but for its case and its separators, or else one at two edits at most (a third of the name when it is longer), as one suggestion, never a list, nothing when two names are as close (v0.14):
+
+<!-- lucid program Counter.luc
+contract Counter {
+    state total: uint = 0;
+
+    public fn add(amount: uint): Result<bool, uint> {
+        total = totl + amount;
+        return ok(true);
+    }
+}
+-->
+```json
+{"schema":1,"type":"diagnostic","severity":"error","name":null,"origin":"names","message":"unknown value `totl`; close name: state variable `total` (line 2)","file":"Counter.luc","range":{"start":{"line":5,"column":17,"offset":117},"end":{"line":5,"column":21,"offset":121}},"suggestions":[{"message":"write `total`","range":{"start":{"line":5,"column":17,"offset":117},"end":{"line":5,"column":21,"offset":121}},"replacement":"total"}],"related":[{"message":"the state variable `total` is declared here","file":"Counter.luc","range":{"start":{"line":2,"column":11,"offset":29},"end":{"line":2,"column":16,"offset":34}}}],"rendered":"Counter.luc:5:17: error: unknown value `totl`; close name: state variable `total` (line 2)\n 5 |         total = totl + amount;\n   |                 ^^^^"}
+```
 
 An error without a position has neither file nor range:
 
@@ -269,7 +286,7 @@ An error without a position has neither file nor range:
 {"schema":1,"type":"diagnostic","severity":"error","name":null,"origin":"cli","message":"Missing.luc: No such file or directory (os error 2)","file":null,"range":null,"suggestions":[],"related":[],"rendered":"lucidc: error: Missing.luc: No such file or directory (os error 2)"}
 ```
 
-`origin` tells an error of a source from one of the command line or of the manifest, and a refusal of the type checker from one of the syntax or of the lowering:
+`origin` tells an error of a source from one of the command line or of the manifest, and a refusal of the type checker from one of the syntax, of the names or of the lowering:
 
 | `origin` | What produced the diagnostic |
 |---|---|
@@ -277,14 +294,15 @@ An error without a position has neither file nor range:
 | `"project"` | The manifest, `lucid.json`: its JSON and its fields, the pin of the compiler, the contracts and the dependencies it lists, the files it names |
 | `"syntax"` | The lexer and the parser: a form that does not parse, a name that breaks the [naming rule](naming.md) where it is declared or read |
 | `"imports"` | The files that a source imports: a file that cannot be found or read, an imported name, the structs, type aliases and constants it shares; a file without `contract` compiled alone |
-| `"lowering"` | The translation into Clarity: a name that names nothing, a form refused, the depth of the Clarity produced, a doc comment that cannot be published |
+| `"names"` | The names (v0.14): a name that names nothing in scope (a value, a function, a type, a trait, a contract), or that is not written as its declaration; with the declaration close to it, if there is one, in `suggestions` and `related`. Found while translating into Clarity |
+| `"lowering"` | The translation into Clarity: a form refused, the depth of the Clarity produced, a doc comment that cannot be published (a name that names nothing, until v0.14) |
 | `"types"` | The type checker, the effects of `readonly` functions included |
 | `"lint"` | The warnings of Lucid, and the refusal of `--deny-warnings` |
 | `"clarinet"` | Clarinet: an error in the generated contract or in a Clarity dependency, a relayed lint (`clarinet:<lint>`), a failure to run it (its binary, its version) |
 | `"check"` | `--check` of `lucidc`, `lucidc build` and `lucidc fmt`: a file that is not what `lucidc` would write, and their count |
 | `"format"` | A fault of the formatter, which leaves the file as it is |
 
-A compilation stops at the first stage that refuses it, in the order of the table (the syntax and the imports of all its sources together, since v0.14): the lowering reports its errors before the type checker, since a type error on a misread program would mislead. A contract refused for its form thus has errors of `syntax`, `imports` or `lowering`, and none of `types`, which the [mutation trials](testing.md#mutations) read to tell the two kinds of refusal apart; each contract of a build goes through these stages, whatever the others give (v0.14). The warnings of Lucid (`lint`) come once Clarinet has validated the contracts, or after the errors of a refused build, computed whatever the errors since v0.14 (but `deep-nesting`, which needs the Clarity of a contract that the lowering refused, and without the refusal of `--deny-warnings`); those of Clarinet (`clarinet`) once it has validated the contracts; as in the human format.
+A compilation stops at the first stage that refuses it, in the order of the table (the syntax and the imports of all its sources together, since v0.14): the names and the lowering report their errors before the type checker, since a type error on a misread program would mislead. A contract refused for its form thus has errors of `syntax`, `imports`, `names` or `lowering`, and none of `types`, which the [mutation trials](testing.md#mutations) read to tell the two kinds of refusal apart; each contract of a build goes through these stages, whatever the others give (v0.14). The warnings of Lucid (`lint`) come once Clarinet has validated the contracts, or after the errors of a refused build, computed whatever the errors since v0.14 (but `deep-nesting`, which needs the Clarity of a contract that the lowering refused, and without the refusal of `--deny-warnings`); those of Clarinet (`clarinet`) once it has validated the contracts; as in the human format.
 
 Under `--deny-warnings`, the warnings keep their severity, followed by the refusal, an error without a position, as in the human format. The error of a Clarity dependency has the range that Clarinet gives in its `.clar` file; an error that Clarinet finds in the generated contract is placed at the Lucid source that produced the faulty Clarity, its range given by the source map of the generated contract (the expression, the text of a `clarity` block), or the token where it starts.
 

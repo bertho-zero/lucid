@@ -14,7 +14,7 @@ npm run package --prefix editors/vscode -- --out "$PWD/lucid-vscode.vsix"
 code --install-extension lucid-vscode.vsix
 ```
 
-**On save**, it runs `lucidc check --message-format json` on the project of the nearest `lucid.json` (in the folder of the file or above it) when that manifest lists the file in `contracts`, or when the file is a module, which has no `contract`; on the file alone otherwise; and for a module outside any project, it checks its syntax only. The diagnostics of a run replace those of the previous run of the same project or file. A warning has its name as code, linked to [Warnings](warnings.md); an error has the stage that refused it (`syntax`, `types`, `clarinet`…), the `origin` of its JSON; the warnings about an unused name fade it. *Lucid: Check* runs the check on the current file, and *Lucid: Show Output* shows what ran.
+**On save**, it runs `lucidc check --message-format json` on the project of the nearest `lucid.json` (in the folder of the file or above it) when that manifest lists the file in `contracts`, or when the file is a module, which has no `contract`; on the file alone otherwise; and for a module outside any project, it checks its syntax only. The diagnostics of a run replace those of the previous run of the same project or file. A warning has its name as code, linked to [Warnings](warnings.md); an error has the stage that refused it (`syntax`, `names`, `types`, `clarinet`…), the `origin` of its JSON, and a name that names nothing the declaration close to it as related information; the warnings about an unused name fade it. *Lucid: Check* runs the check on the current file, and *Lucid: Show Output* shows what ran.
 
 | Setting | Default | |
 |---|---|---|

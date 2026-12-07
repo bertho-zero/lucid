@@ -4,13 +4,25 @@ use std::rc::Rc;
 pub type At = usize;
 pub type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Error {
     pub at: At,
     // The end of what the error points at, when known; otherwise the end of the token at `at`
     // (lexer.rs, `token_end`).
     pub end: Option<At>,
     pub message: String,
+    // An error of names (v0.14, step 14b-3), reported by the stage `names`, and what fixes it.
+    // Boxed: an `Error` stays small, as deep recursions return it.
+    pub names: Option<Box<Names>>,
+}
+// What an error of names says beside its message: a name that names nothing in scope, or that is
+// not written as its declaration.
+#[derive(Debug, Default)]
+pub struct Names {
+    // The text to write in place of what the error points at, when one name is close to it.
+    pub replacement: Option<String>,
+    // The declaration that the message names, in the same source: its range and what it is.
+    pub related: Option<(At, At, String)>,
 }
 // Context roots: `tx.sender`, `contract.self`, `stx.transfer(…)`, `block.height`, `chain.id`;
 // since v0.14 (group B), the roots of the signatures, of Bitcoin, and `principal`, a type
@@ -57,6 +69,7 @@ pub fn fail<T>(at: At, msg: impl Into<String>) -> Result<T> {
         at,
         end: None,
         message: msg.into(),
+        ..Error::default()
     })
 }
 // An error at the range `at..end`.
@@ -65,6 +78,7 @@ pub fn fail_span<T>(at: At, end: At, msg: impl Into<String>) -> Result<T> {
         at,
         end: Some(end),
         message: msg.into(),
+        ..Error::default()
     })
 }
 // An error that points at a name, an expression or a fragment of Clarity, from its start to its
@@ -75,6 +89,7 @@ pub fn fail_on<T>(x: &impl Spanned, msg: impl Into<String>) -> Result<T> {
         at,
         end: Some(end),
         message: msg.into(),
+        ..Error::default()
     })
 }
 // What a diagnostic can point at: its start and its end in the source.

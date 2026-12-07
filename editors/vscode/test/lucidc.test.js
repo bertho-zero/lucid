@@ -86,6 +86,16 @@ test('the real lucidc: a project, a contract alone, a module alone, the formatte
   assert.deepEqual([warning.severity, warning.code, warning.unnecessary], ['warning', 'unused-binding', true]);
   assert.equal(text.split('\n')[2].slice(warning.range?.start.character, warning.range?.end.character), 'unused');
 
+  // A name that names nothing (v0.14): of the stage `names`, with the declaration close to it as
+  // a related place, on its line.
+  const typo = join(scratch, 'Typo.luc');
+  const typed = 'contract Typo {\n    state total: uint = 0;\n    readonly fn f(): uint {\n        return totl;\n    }\n}\n';
+  writeFileSync(typo, typed);
+  result = await check(typo, typed);
+  const [unknown] = result.problems;
+  assert.deepEqual([unknown.code, unknown.message], ['names', 'unknown value `totl`; close name: state variable `total` (line 2)']);
+  assert.deepEqual(unknown.related.map(r => [r.message, r.range.start]), [['the state variable `total` is declared here', {line: 1, character: 10}]]);
+
   // A module outside any project: its syntax only, the file being standard input.
   const loose = join(scratch, 'Loose.luc');
   const broken = 'struct Point { x: uint,, }\n';

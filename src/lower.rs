@@ -19,6 +19,16 @@ enum Role {
     // A contract imported by name: never emitted, each use is the contract literal.
     Contract,
 }
+// The roles of the definitions that an unknown value may have meant (v0.14, step 14b-3): any
+// that a name reads as a value, a map or a token before `[…]` or a method, an imported contract.
+const VALUES: &[Role] = &[
+    Role::Value,
+    Role::State,
+    Role::Map,
+    Role::Ft,
+    Role::Nft,
+    Role::Contract,
+];
 impl Role {
     fn label(self) -> &'static str {
         match self {
@@ -1318,24 +1328,24 @@ impl<'a> Lower<'a> {
                             format!(".{}", path_writing(real))
                         });
                         if required && address.is_none() {
-                            return fail_on(
-                                &n,
+                            return Err(Self::names_error(
+                                n,
                                 format!(
                                     "unknown contract {shown}: neither a contract of the \
                                      project nor a dependency of this name; {advice}. A \
                                      dependency is declared with --dep NAME=file.clar or in \
                                      `dependencies` of the manifest"
                                 ),
-                            );
+                            ));
                         }
                         if same {
-                            return fail_on(
-                                &n,
+                            return Err(Self::names_error(
+                                n,
                                 format!(
                                     "unknown contract {shown}: no known contract has this \
                                      name; {advice}"
                                 ),
-                            );
+                            ));
                         }
                         converted
                     }
@@ -1428,13 +1438,13 @@ impl<'a> Lower<'a> {
     fn resolve(&self, n: &Name, locals: &Locals) -> Result<Option<Target>> {
         if n.exact {
             if let Some(local) = locals.values().find(|l| l.published == n.text) {
-                return fail_on(&n, self.respell(n, local.label(), &local.source, local.at));
+                return Err(self.respell(n, local.label(), &local.source, local.at));
             }
             let Some(symbol) = self.globals.get(&n.text) else {
                 return Ok(None);
             };
             if let Some(lucid) = &symbol.lucid {
-                return fail_on(&n, self.respell(n, symbol.role.label(), lucid, symbol.at));
+                return Err(self.respell(n, symbol.role.label(), lucid, symbol.at));
             }
             return Ok(Some(Target::Global(n.text.clone(), symbol.role)));
         }
@@ -1442,77 +1452,145 @@ impl<'a> Lower<'a> {
         // declaration close to it is suggested.
         if names::capital(&n.text) {
             return match self.near(n, locals) {
-                Some(message) => fail_on(&n, message),
+                Some(error) => Err(error),
                 None => Ok(None),
             };
         }
         let key = n.key();
         if let Some(local) = locals.get(&key) {
             if local.source != n.text {
-                return fail_on(
-                    &n,
-                    self.misspelled(n, local.label(), &local.source, local.at),
-                );
+                return Err(self.misspelled(n, local.label(), &local.source, local.at));
             }
             if n.ignored() {
-                return fail_on(
-                    &n,
-                    format!(
-                        "`{n}` is marked ignored: remove the `_` from its declaration (line {}) \
-                         to read it",
-                        self.line(local.at)
-                    ),
+                let message = format!(
+                    "`{n}` is marked ignored: remove the `_` from its declaration (line {}) to \
+                     read it",
+                    self.line(local.at)
                 );
+                let e = Self::names_error(n, message);
+                return Err(self.naming(e, local.label(), &local.source, local.at, false));
             }
             return Ok(Some(Target::Local(local.clone())));
         }
         let published = self.renamed.get(&key).unwrap_or(&key);
         if let Some(symbol) = self.globals.get(published) {
             if let Some(lucid) = symbol.lucid.as_ref().filter(|lucid| **lucid != n.text) {
-                return fail_on(
-                    &n,
-                    self.misspelled(n, symbol.role.label(), lucid, symbol.at),
-                );
+                return Err(self.misspelled(n, symbol.role.label(), lucid, symbol.at));
             }
             if let (Origin::Hidden { from, by }, false) = (&symbol.origin, self.copying) {
-                return fail_on(
-                    &n,
+                return Err(Self::names_error(
+                    n,
                     format!(
                         "`{n}` is not imported: the imported constant `{by}` uses the constant \
                          {from}, copied under this name. To read it, add it to the import of \
                          `{by}`"
                     ),
-                );
+                ));
             }
             return Ok(Some(Target::Global(published.clone(), symbol.role)));
         }
-        if let Some(message) = self.near(n, locals) {
-            return fail_on(&n, message);
+        if let Some(error) = self.near(n, locals) {
+            return Err(error);
         }
         Ok(None)
     }
+    // An error of names at `x` (v0.14, step 14b-3): a name that names nothing in scope, or that
+    // is not written as its declaration; the stage `names` reports it.
+    fn names_error(x: &impl Spanned, message: impl Into<String>) -> Error {
+        let (at, end) = x.span();
+        Error {
+            at,
+            end: Some(end),
+            message: message.into(),
+            names: Some(Box::default()),
+        }
+    }
+    // `e`, with the declaration that its message names, the `label` `spelled` declared at `decl`,
+    // as a related place; and, when `write`, `spelled` as the text to write in place of the name.
+    fn naming(&self, mut e: Error, label: &str, spelled: &str, decl: At, write: bool) -> Error {
+        let end = crate::lexer::Lexer::token_end(self.src, decl);
+        let what = format!("the {label} {} is declared here", names::code(spelled));
+        let names = e.names.get_or_insert_with(Box::default);
+        names.related = Some((decl, end, what));
+        if write {
+            names.replacement = Some(spelled.to_owned());
+        }
+        e
+    }
+    // Whether the error suggests a name to write.
+    fn suggests(e: &Error) -> bool {
+        e.names.as_ref().is_some_and(|n| n.replacement.is_some())
+    }
+    // The one declaration close to `n`, a name that names nothing (v0.14, step 14b-3): among the
+    // bindings in scope, if `locals`, and the definitions of the contract whose role is in
+    // `roles`; its label, its spelling and its position. None when no name is close enough, or
+    // when two are as close (`names::closest`).
+    fn close(
+        &self,
+        n: &Name,
+        locals: Option<&Locals>,
+        roles: &[Role],
+    ) -> Option<(&'static str, String, At)> {
+        let mut candidates: Vec<(&'static str, String, At)> = locals
+            .into_iter()
+            .flat_map(|l| l.values())
+            .map(|l| (l.label(), l.source.clone(), l.at))
+            .collect();
+        candidates.extend(
+            self.globals
+                .iter()
+                .filter(|(_, s)| {
+                    roles.contains(&s.role) && !matches!(s.origin, Origin::Hidden { .. })
+                })
+                .map(|(published, s)| {
+                    let spelled = s.lucid.clone().unwrap_or_else(|| names::writing(published));
+                    (s.role.label(), spelled, s.at)
+                }),
+        );
+        // A binding marked ignored is not read (`near` says so).
+        candidates.retain(|(_, spelled, _)| !spelled.starts_with('_'));
+        let chosen = names::closest(&n.text, candidates.iter().map(|c| c.1.as_str()))?.to_owned();
+        candidates.into_iter().find(|c| c.1 == chosen)
+    }
+    // The error of `n`, a name that names nothing: `message`, then the declaration close to it
+    // (`close`), suggested, and named as a related place.
+    fn unknown(&self, n: &Name, message: String, locals: Option<&Locals>, roles: &[Role]) -> Error {
+        match self.close(n, locals, roles) {
+            Some((label, spelled, decl)) => {
+                let message = format!(
+                    "{message}; close name: {label} {} (line {})",
+                    names::code(&spelled),
+                    self.line(decl)
+                );
+                self.naming(Self::names_error(n, message), label, &spelled, decl, true)
+            }
+            None => Self::names_error(n, message),
+        }
+    }
     // A backtick reference to a name declared in Lucid.
-    fn respell(&self, n: &Name, label: &str, lucid: &str, at: At) -> String {
+    fn respell(&self, n: &Name, label: &str, lucid: &str, at: At) -> Error {
         let (shown, spelled) = (names::code(&n.to_string()), names::code(lucid));
-        format!(
+        let message = format!(
             "{shown}: the {label} {spelled} (line {}) publishes this name, but a reference \
              repeats its Lucid name: write {spelled}",
             self.line(at)
-        )
+        );
+        self.naming(Self::names_error(n, message), label, lucid, at, true)
     }
     // A reference whose spelling is not the declared one, though both give the same key.
-    fn misspelled(&self, n: &Name, label: &str, lucid: &str, at: At) -> String {
+    fn misspelled(&self, n: &Name, label: &str, lucid: &str, at: At) -> Error {
         let (shown, spelled) = (names::code(&n.to_string()), names::code(lucid));
-        format!(
+        let message = format!(
             "{shown} is not declared; the {label} {spelled} (line {}) gives the same Clarity \
              name `{}`: write {spelled}",
             self.line(at),
             n.key()
-        )
+        );
+        self.naming(Self::names_error(n, message), label, lucid, at, true)
     }
     // A declaration close to an undeclared reference, by case and separators, or under its
     // published name: what to write instead.
-    fn near(&self, n: &Name, locals: &Locals) -> Option<String> {
+    fn near(&self, n: &Name, locals: &Locals) -> Option<Error> {
         // A struct or a type alias names a type, which an expression cannot use.
         if let Some(&at) = self.types.get(&n.text).filter(|_| !n.exact) {
             let what = if self.type_aliases.contains(&n.text) {
@@ -1520,10 +1598,13 @@ impl<'a> Lower<'a> {
             } else {
                 "a struct"
             };
-            return Some(format!(
-                "`{n}` is {what} (line {}), a type, not a value: it is written where a type is \
-                 expected (`x: {n}`)",
-                self.line(at)
+            return Some(Self::names_error(
+                n,
+                format!(
+                    "`{n}` is {what} (line {}), a type, not a value: it is written where a type \
+                     is expected (`x: {n}`)",
+                    self.line(at)
+                ),
             ));
         }
         let folded = names::key(&n.text);
@@ -1546,15 +1627,17 @@ impl<'a> Lower<'a> {
         let line = self.line(at);
         let (shown, spelled) = (names::code(&n.to_string()), names::code(&lucid));
         if lucid.strip_prefix('_') == Some(n.text.as_str()) {
-            return Some(format!(
+            let message = format!(
                 "{shown} is not declared; the {label} {spelled} (line {line}) is marked ignored: \
                  to read it, remove the `_` from its declaration"
-            ));
+            );
+            return Some(self.naming(Self::names_error(n, message), label, &lucid, at, false));
         }
-        Some(format!(
+        let message = format!(
             "{shown} is not declared; close name: {label} {spelled} (line {line}); write \
              {spelled}"
-        ))
+        );
+        Some(self.naming(Self::names_error(n, message), label, &lucid, at, true))
     }
     fn global(&self, n: &Name, locals: &Locals, role: Role) -> Result<Option<String>> {
         Ok(match self.resolve(n, locals)? {
@@ -1842,7 +1925,12 @@ impl<'a> Lower<'a> {
             }
             Type::Named(n) | Type::Alias(n) => {
                 let Some(named) = self.aliases.get(n).cloned() else {
-                    return fail(at, format!("unknown type `{n}`"));
+                    return Err(Error {
+                        at,
+                        end: None,
+                        message: format!("unknown type `{n}`"),
+                        names: Some(Box::default()),
+                    });
                 };
                 if !open.insert(n.clone()) {
                     return fail(
@@ -1880,7 +1968,7 @@ impl<'a> Lower<'a> {
             }
             Type::Trait(n) => {
                 let Some(alias) = self.trait_named(n)? else {
-                    return fail_on(&n, format!("unknown trait `{n}`"));
+                    return Err(Self::names_error(n, format!("unknown trait `{n}`")));
                 };
                 Ok(atom(at, format!("<{alias}>")))
             }
@@ -2619,6 +2707,8 @@ impl<'a> Lower<'a> {
                     }
                     Ok(app(at, "var-set", vec![atom(at, name), v]))
                 }
+                // A name that names nothing (v0.14): the state variable close to it.
+                None => Err(self.undeclared(&statement, n, Role::State)),
                 target => fail_on(
                     &place,
                     self.unassignable(&statement, n, target.as_ref(), None),
@@ -2626,7 +2716,11 @@ impl<'a> Lower<'a> {
             },
             Index(x, k) => {
                 let named = match &x.kind {
-                    Name(n) => self.resolve(n, locals)?.map(|target| (n, target)),
+                    Name(n) => match self.resolve(n, locals)? {
+                        Some(target) => Some((n, target)),
+                        // A name that names nothing (v0.14): the map close to it.
+                        None => return Err(self.undeclared(&statement, n, Role::Map)),
+                    },
                     _ => None,
                 };
                 match named {
@@ -2735,6 +2829,20 @@ impl<'a> Lower<'a> {
             ),
             _ => fail_on(&place, Self::not_a_place(&statement)),
         }
+    }
+    // `statement` assigns to `n`, a name that names nothing (v0.14, step 14b-3): the declaration
+    // of `role` close to it, if any; otherwise what receives an assignment.
+    fn undeclared(&self, statement: &str, n: &Name, role: Role) -> Error {
+        let mut e = self.unknown(
+            n,
+            format!("{statement}: `{n}` is not declared"),
+            None,
+            &[role],
+        );
+        if !Self::suggests(&e) {
+            e.message = format!("{}. {ASSIGNABLE}", e.message);
+        }
+        e
     }
     fn not_a_place(statement: &str) -> String {
         format!("{statement}: this expression receives no assignment. {ASSIGNABLE}")
@@ -3594,20 +3702,25 @@ impl<'a> Lower<'a> {
                         role.kind()
                     ),
                 ),
+                // A name that names nothing: the function close to it (v0.14), or those of the
+                // contract.
                 None => {
-                    let functions: Vec<String> = self
-                        .globals
-                        .iter()
-                        .filter(|(_, symbol)| symbol.role == Role::Function)
-                        .map(|(_, symbol)| symbol.source.clone())
-                        .collect();
-                    fail_on(
-                        &e,
-                        format!(
-                            "unknown function `{n}`: {advice}; {}",
-                            names::hint(&n.text, &functions, "function")
-                        ),
-                    )
+                    let message = format!("unknown function `{n}`: {advice}");
+                    let mut error = self.unknown(n, message, None, &[Role::Function]);
+                    if !Self::suggests(&error) {
+                        let functions: Vec<String> = self
+                            .globals
+                            .iter()
+                            .filter(|(_, symbol)| symbol.role == Role::Function)
+                            .map(|(_, symbol)| symbol.source.clone())
+                            .collect();
+                        error.message = format!(
+                            "{}; {}",
+                            error.message,
+                            names::listed(&functions, "function")
+                        );
+                    }
+                    Err(error)
                 }
             },
             ExprKind::Intrinsic(name) => {
@@ -3707,7 +3820,12 @@ impl<'a> Lower<'a> {
                             ),
                         )
                     }
-                    None => return fail(at, format!("unknown value `{n}`")),
+                    None => {
+                        // The value close to it (v0.14): a binding in scope or a definition
+                        // that is read as a value.
+                        let message = format!("unknown value `{n}`");
+                        return Err(self.unknown(n, message, Some(locals), VALUES));
+                    }
                 },
             },
             Namespace(n) => {
