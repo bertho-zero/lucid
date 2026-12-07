@@ -3,31 +3,30 @@
 [Lucid](https://github.com/bertho-zero/lucid) is a language for Stacks smart contracts that compiles to readable Clarity. This extension gives VS Code its `.luc` sources:
 
 - **Highlighting**, also in the ```` ```lucid ```` blocks of Markdown files, and the Clarity of a `clarity { … }` block.
-- **The diagnostics of the compiler on save**: the errors and warnings of `lucidc check`, Clarinet included, at their range, a warning with its name and a link to its documentation, an unused name faded.
-- **Formatting** with `lucidc fmt`, the one layout of Lucid: *Format Document*, and on save if you ask for it (below).
+- **The diagnostics of the compiler while you type**: the errors and warnings of Lucid on the text of the editor, saved or not, at their range, a warning with its name and a link to its documentation, an unused name faded; those of Clarinet when a file is saved.
+- **Formatting**, the one layout of Lucid, as `lucidc fmt`: *Format Document*, and on save if you ask for it (below).
 - **Editing**: comments (`//`, `/* */`), brackets, indentation, and `///` doc comments continued when you press Enter.
 
-The extension runs the compiler; it does not ship it. Its version is that of `lucidc`, and it needs `lucidc` 0.14 or later, with [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) in the `PATH`, as `lucidc` does ([Building a project](https://github.com/bertho-zero/lucid/blob/main/docs/project.md)).
+The extension runs the compiler; it does not ship it. Its version is that of `lucidc`, and it needs `lucidc` 0.14 or later, with [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) in the `PATH` for the diagnostics of Clarinet, as `lucidc` does ([Building a project](https://github.com/bertho-zero/lucid/blob/main/docs/project.md)).
 
-## What runs on save
+## The language server
 
-When a `.luc` file is saved, the extension runs `lucidc check --message-format json`, which compiles and validates like `lucidc build` and writes nothing:
+The extension is the client of the language server of the compiler, `lucidc lsp`, which it starts in a trusted workspace ([The language server](https://github.com/bertho-zero/lucid/blob/main/docs/editors.md#the-language-server-lucidc-lsp)):
 
-- on the project of the nearest `lucid.json`, in the folder of the file or above it, when that manifest lists the file in its `contracts`, or when the file has no `contract` (a module, whose errors come with the contracts that import it);
-- on the file alone otherwise;
-- for a module outside any project, only its syntax is checked (`lucidc fmt -`).
+- a `.luc` file is checked as you type, by every stage of Lucid, with the other open files: the whole project of the nearest `lucid.json` when that manifest lists the file or when the file has no `contract` (a module, whose errors come with the contracts that import it), the file alone otherwise; about 25 ms a change on a project of six contracts;
+- when it is saved, Clarinet checks it in the background, as `lucidc check` does (about 0.3 s), and its diagnostics stay until the next save;
+- *Format Document* formats it in the server.
 
-The diagnostics of a run replace those of the previous run of the same project or file, on every file they name. A check takes about a quarter of a second on the projects of the Lucid repository, most of it in Clarinet. *Lucid: Check* runs it on the current file, *Lucid: Show Output* shows what ran.
+*Lucid: Restart Server* restarts `lucidc lsp`, after a new `lucidc` is built for example; *Lucid: Show Output* shows its messages.
 
 ## Settings
 
 | Setting | Default | |
 |---|---|---|
 | `lucid.path` | `lucidc` | The compiler: a name looked up in the `PATH`, or a path, absolute or relative to the workspace folder; `${workspaceFolder}` stands for that folder |
-| `lucid.checkOnSave` | `true` | Run `lucidc check` when a `.luc` file is saved |
-| `lucid.checkOnOpen` | `false` | Also run it when a `.luc` file is opened, once for its project |
+| `lucid.clarinetOnSave` | `true` | Run Clarinet when a `.luc` file is saved; the diagnostics of Lucid show as you type whatever it is |
 
-A compiler that cannot be started is reported once, with a button to the setting, not at each save. To format on save:
+A change of either setting restarts the server. A compiler that cannot be started is reported once, with a button to the setting, and so is a `lucidc` older than 0.14, which has no language server. To format on save:
 
 ```json
 "[lucid]": {
@@ -41,4 +40,4 @@ In an untrusted folder, sources are highlighted and nothing runs: the extension 
 
 ## Licence
 
-`MIT OR Apache-2.0`, as Lucid. The extension is developed in [editors/vscode](https://github.com/bertho-zero/lucid/tree/main/editors/vscode) of the Lucid repository; [Editors](https://github.com/bertho-zero/lucid/blob/main/docs/editors.md) describes it with the other editors.
+`MIT OR Apache-2.0`, as Lucid. The package holds the client of the Language Server Protocol of VS Code, [vscode-languageclient](https://github.com/microsoft/vscode-languageserver-node) (MIT), and the packages it needs, each with its licence (MIT, ISC, BlueOak-1.0.0). The extension is developed in [editors/vscode](https://github.com/bertho-zero/lucid/tree/main/editors/vscode) of the Lucid repository; [Editors](https://github.com/bertho-zero/lucid/blob/main/docs/editors.md) describes it with the other editors.

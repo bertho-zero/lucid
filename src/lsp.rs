@@ -18,6 +18,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+// The page of the warnings, whose sections a warning links to (a Rust test checks them).
+const WARNINGS: &str = "https://github.com/bertho-zero/lucid/blob/main/docs/warnings.md";
+
 pub const HELP: &str = "Usage: lucidc lsp
 
 Runs the language server of Lucid on the standard input and output (the Language Server
@@ -128,6 +131,9 @@ pub fn run(connection: &Connection, tool: PathBuf) -> Result<(), String> {
     if let Some(root) = params.root_uri.as_ref().and_then(path_of) {
         roots.push(root);
     }
+    // The options of the client (v0.14, step 14b-6): `clarinetOnSave`, `true` unless `false`.
+    let options = params.initialization_options.unwrap_or_default();
+    let clarinet_on_save = options["clarinetOnSave"].as_bool().unwrap_or(true);
     let (jobs, queue) = unbounded::<Job>();
     let (finished, results) = unbounded::<Done>();
     let worker = std::thread::spawn(move || clarinet(&tool, queue, finished));
@@ -143,6 +149,7 @@ pub fn run(connection: &Connection, tool: PathBuf) -> Result<(), String> {
         pending: BTreeMap::new(),
         generation: 0,
         jobs: Some(jobs),
+        clarinet_on_save,
         shutdown: false,
     };
     let served = server.serve(connection, &results);
@@ -170,6 +177,8 @@ struct Server {
     pending: BTreeMap<Scope, (u64, Vec<Contract>)>,
     generation: u64,
     jobs: Option<Sender<Job>>,
+    // Whether a save runs Clarinet (the option `clarinetOnSave` of the client).
+    clarinet_on_save: bool,
     shutdown: bool,
 }
 
@@ -234,7 +243,7 @@ impl Server {
                         }
                     }
                 }
-                "textDocument/didSave" => {
+                "textDocument/didSave" if self.clarinet_on_save => {
                     if let Ok(p) = params::<lsp::DidSaveTextDocumentParams>(n.params) {
                         if let Some(scope) = path_of(&p.text_document.uri)
                             .and_then(|path| self.scopes.get(&path).cloned())
@@ -507,6 +516,18 @@ impl Server {
                 Severity::Warning(name) => (lsp::DiagnosticSeverity::WARNING, name.to_owned()),
             };
             let unnecessary = code.starts_with("unused-");
+            // A warning, with the page that describes it.
+            let documented = matches!(d.severity, Severity::Warning(_)).then(|| {
+                let part = if code.starts_with("clarinet:") {
+                    "lints-of-clarinet"
+                } else {
+                    "the-twenty-warnings"
+                };
+                let href = format!("{WARNINGS}#{part}");
+                lsp::CodeDescription {
+                    href: lsp::Uri::from_str(&href).expect("a link"),
+                }
+            });
             let related: Vec<lsp::DiagnosticRelatedInformation> = d
                 .related
                 .iter()
@@ -528,6 +549,7 @@ impl Server {
                 range,
                 severity: Some(severity),
                 code: Some(lsp::NumberOrString::String(code)),
+                code_description: documented,
                 source: Some("lucidc".into()),
                 message: d.message,
                 related_information: (!related.is_empty()).then_some(related),
@@ -845,9 +867,12 @@ mod tests {
     }
     impl Client {
         fn start(root: &Path, tool: &Path, queued: &[Message]) -> Client {
+            Client::with(root, tool, queued, json!(null))
+        }
+        // With the initialization options `options`.
+        fn with(root: &Path, tool: &Path, queued: &[Message], options: Value) -> Client {
             let (server, connection) = Connection::memory();
-            let init =
-                json!({"processId": null, "rootUri": uri_of(root).unwrap(), "capabilities": {}});
+            let init = json!({"processId": null, "rootUri": uri_of(root).unwrap(), "capabilities": {}, "initializationOptions": options});
             connection
                 .sender
                 .send(Request::new(0.into(), "initialize".into(), init).into())
@@ -1077,6 +1102,8 @@ mod tests {
             ["unused-binding"]
         );
         assert_eq!(found[0].tags, Some(vec![lsp::DiagnosticTag::UNNECESSARY]));
+        let link = found[0].code_description.as_ref().map(|d| d.href.as_str());
+        assert_eq!(link, Some(&*format!("{WARNINGS}#the-twenty-warnings")));
         let fixed = "contract Typed {\n    readonly fn f(): uint { return 1; }\n}\n";
         client.notify("textDocument/didChange", changed(&file, 4, fixed));
         assert!(client.diagnostics(&file, |_| true).is_empty());
@@ -1145,6 +1172,33 @@ mod tests {
         let found = client.diagnostics(&file, |d| !missing(d));
         assert_eq!(found.iter().map(code).collect::<Vec<_>>(), ["names"]);
         client.stop();
+        // `clarinetOnSave: false`: a save runs nothing.
+        let mut client = Client::with(
+            dir.path(),
+            Path::new(NO_CLARINET),
+            &[],
+            json!({"clarinetOnSave": false}),
+        );
+        client.notify("textDocument/didOpen", opened(&file, good));
+        assert!(client.diagnostics(&file, |_| true).is_empty());
+        client.notify("textDocument/didSave", document(&file));
+        client.request("textDocument/formatting", formatting(&file));
+        std::thread::sleep(Duration::from_millis(200));
+        client.request("textDocument/formatting", formatting(&file));
+        assert!(client
+            .seen
+            .iter()
+            .all(|n| !n.params.to_string().contains("clarinet")));
+        client.stop();
+    }
+
+    // The sections of docs/warnings.md that a warning links to.
+    #[test]
+    fn the_warnings_link_to_their_page() {
+        let page = include_str!("../docs/warnings.md");
+        for heading in ["## The twenty warnings", "## Lints of Clarinet"] {
+            assert!(page.lines().any(|l| l == heading), "{heading}");
+        }
     }
 
     #[test]

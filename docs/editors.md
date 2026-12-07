@@ -1,10 +1,10 @@
 # Editors
 
-Lucid sources are `.luc` files. VS Code has an [extension](#vs-code), « Lucid for Stacks »; other editors highlight them with the [tree-sitter grammar](#the-tree-sitter-grammar) of the repository, show the diagnostics of the compiler with [`lucidc check`](#diagnostics-and-formatting-in-any-editor), and format them with `lucidc fmt -`.
+Lucid sources are `.luc` files. The compiler is also their [language server](#the-language-server-lucidc-lsp), `lucidc lsp`: VS Code has an [extension](#vs-code), « Lucid for Stacks », its client; [Neovim and Helix](#neovim-and-helix) start it with a few lines of configuration, and highlight Lucid with the [tree-sitter grammar](#the-tree-sitter-grammar) of the repository; another editor can show the diagnostics of [`lucidc check`](#diagnostics-and-formatting-in-any-editor) and format with `lucidc fmt -`.
 
 ## VS Code
 
-The extension « Lucid for Stacks », [editors/vscode](../editors/vscode/README.md), highlights Lucid sources, the ```` ```lucid ```` blocks of Markdown files and the Clarity of a `clarity` block; shows the errors and warnings of `lucidc check` when a source is saved; formats with `lucidc fmt -`; and continues a `///` doc comment when Enter is pressed. Its version is that of `lucidc`, and it needs `lucidc` 0.14 or later and Clarinet 4.2.0, which it runs and does not ship.
+The extension « Lucid for Stacks », [editors/vscode](../editors/vscode/README.md), highlights Lucid sources, the ```` ```lucid ```` blocks of Markdown files and the Clarity of a `clarity` block; continues a `///` doc comment when Enter is pressed; and is the client of the [language server](#the-language-server-lucidc-lsp) (v0.14): it shows the errors and warnings of Lucid while a source is typed, saved or not, and those of Clarinet when it is saved, and formats. Its version is that of `lucidc`, and it needs `lucidc` 0.14 or later, and Clarinet 4.2.0 for the diagnostics of Clarinet, which it runs and does not ship. It ships the client of the Language Server Protocol of VS Code, [vscode-languageclient](https://github.com/microsoft/vscode-languageserver-node) 12.0.0 (MIT), and the nine packages it needs (MIT, ISC, BlueOak-1.0.0), not bundled: they are in its package as npm installs them, with their licences.
 
 It is not on the Visual Studio Marketplace nor on Open VSX. Install the `.vsix` that each run of the [continuous integration](https://github.com/bertho-zero/lucid/actions/workflows/ci.yml) builds (the artifact `lucid-vscode`, a zip that holds it), or build it from the repository, then install it:
 
@@ -14,17 +14,18 @@ npm run package --prefix editors/vscode -- --out "$PWD/lucid-vscode.vsix"
 code --install-extension lucid-vscode.vsix
 ```
 
-**On save**, it runs `lucidc check --message-format json` on the project of the nearest `lucid.json` (in the folder of the file or above it) when that manifest lists the file in `contracts`, or when the file is a module, which has no `contract`; on the file alone otherwise; and for a module outside any project, it checks its syntax only. The diagnostics of a run replace those of the previous run of the same project or file. A warning has its name as code, linked to [Warnings](warnings.md); an error has the stage that refused it (`syntax`, `names`, `types`, `clarinet`…), the `origin` of its JSON, and a name that names nothing the declaration close to it as related information; the warnings about an unused name fade it. *Lucid: Check* runs the check on the current file, and *Lucid: Show Output* shows what ran.
+It starts `lucidc lsp` in the folder of the workspace, with the program that `lucid.path` names, once it has read its version: what the server checks is [below](#the-language-server-lucidc-lsp). A warning has its name as code, linked to [Warnings](warnings.md); an error has the stage that refused it (`syntax`, `names`, `types`, `clarinet`…), the `origin` of its JSON, and a name that names nothing the declaration close to it as related information; the warnings about an unused name fade it. *Lucid: Restart Server* restarts the server, after a new `lucidc` is built for example, and *Lucid: Show Output* shows its messages. The extension of 14a ran `lucidc check` on save and `lucidc fmt -`; it does no more, and has no other way for a `lucidc` older than 0.14.
 
 | Setting | Default | |
 |---|---|---|
 | `lucid.path` | `lucidc` | The compiler: a name looked up in the `PATH`, or a path, absolute or relative to the workspace folder (`${workspaceFolder}/target/release/lucidc` in the repository of Lucid) |
-| `lucid.checkOnSave` | `true` | Run `lucidc check` when a source is saved |
-| `lucid.checkOnOpen` | `false` | Also run it when a source is opened, once for its project |
+| `lucid.clarinetOnSave` | `true` | Run Clarinet when a source is saved (the option `clarinetOnSave` of the server); the diagnostics of Lucid show while it is typed whatever it is |
+
+A change of either setting restarts the server.
 
 The words that Lucid reads by their position are coloured by it: `type` and `state` as keywords where they start a declaration (`state total: uint`), `from` where a path follows it on the line (`from "./Sale.luc"`, `from .coin`), and as names elsewhere (`state.done`, a field `from`), as the compiler reads them since v0.14; the TextMate grammar reads one line at a time, so a `from` whose path is on the next line, which `lucidc fmt` never writes, is coloured as a name. The tree-sitter grammar below reads them by the same positions.
 
-A compiler that cannot be started is reported once, with a button to `lucid.path`. Formatting is *Format Document*; to format on save, `"[lucid]": { "editor.formatOnSave": true }` in the settings. In an untrusted folder, the extension highlights and runs nothing, and `lucid.path` of the workspace is read only once the folder is trusted.
+A compiler that cannot be started is reported once, with a button to `lucid.path`, and so is a `lucidc` older than 0.14, which has no `lucidc lsp`; nothing runs then. Formatting is *Format Document*; to format on save, `"[lucid]": { "editor.formatOnSave": true }` in the settings. In an untrusted folder, the extension highlights and runs nothing, and `lucid.path` of the workspace is read only once the folder is trusted.
 
 ## The language server: `lucidc lsp`
 
@@ -34,9 +35,35 @@ A compiler that cannot be started is reported once, with a button to `lucid.path
 - runs Clarinet when a document is saved, in the background, as `lucidc check` does (about 0.3 s): its errors and its lints stay until the next save, but those whose text is gone; a save that Lucid refuses runs no Clarinet;
 - formats a document, as `lucidc fmt -`.
 
+It reads one option of the client, in the `initializationOptions` of its initialization: `{"clarinetOnSave": false}` runs no Clarinet on save; Clarinet runs when the option is absent or `true`, and the server reads no other option.
+
 A document belongs to the project of the nearest `lucid.json`, from its folder up to the folder of the workspace, when that manifest lists it or when it is a module, a file without `contract`; the whole project is checked, its pin applied as `lucidc build` applies it (another version of `lucidc` refuses the project, its error on `lucid.json`), and a module that no contract imports yet for its syntax. A contract that no manifest lists is checked alone, as `lucidc check FILE.luc`; a module alone, for its syntax only. A file with a syntax error shows its syntax errors only, and the other contracts of its project are checked without it. Clarinet is the program of the `CLARINET` variable, or `clarinet` in the `PATH`. Positions are counted in UTF-16, and the text of a document is sent whole on each change.
 
-The VS Code extension becomes its client, and this page gives the configuration of Neovim and Helix, in step 14b-6; until then, the extension runs `lucidc check` on save, as below.
+### Neovim and Helix
+
+Neither editor has a client to install: each starts `lucidc lsp` for the `.luc` files once told how. The configurations below follow the documentation of each editor (that of Neovim 0.11, the book of Helix); neither editor was at hand when they were written, so they were not tried, and the continuous integration of Lucid does not try them. With them, the diagnostics show as the source is typed, and formatting is that of the server.
+
+**Neovim** 0.11 or later, with its own client, in `init.lua`: `vim.lsp.config()` declares the server, `vim.lsp.enable()` starts it for the buffers of type `lucid`, in the folder of the nearest `lucid.json`. `vim.lsp.buf.format()` formats the buffer.
+
+```lua
+vim.filetype.add({ extension = { luc = 'lucid' } })
+vim.lsp.config('lucidc', {
+  cmd = { 'lucidc', 'lsp' },
+  filetypes = { 'lucid' },
+  root_markers = { 'lucid.json', '.git' },
+  init_options = { clarinetOnSave = true },
+})
+vim.lsp.enable('lucidc')
+```
+
+**Helix**: in `languages.toml`, the server under `[language-server.lucidc]`, its option in `config`, which Helix sends as the `initializationOptions`, and its name in the `language-servers` of the language `lucid`, given with its grammar [below](#the-tree-sitter-grammar). `:format` formats with the server: the language sets no `formatter`, which would take precedence over it.
+
+```toml
+[language-server.lucidc]
+command = "lucidc"
+args = ["lsp"]
+config = { clarinetOnSave = true }
+```
 
 ## Diagnostics and formatting in any editor
 
@@ -74,7 +101,7 @@ vim.api.nvim_create_autocmd('FileType', {
 })
 ```
 
-**Helix**: in `languages.toml`, the language and its grammar, with `lucidc fmt -` as its formatter; then `hx --grammar fetch` and `hx --grammar build`, and the files of `editors/tree-sitter-lucid/queries/` copied into `~/.config/helix/runtime/queries/lucid/`. `rev` is a commit of the repository.
+**Helix**: in `languages.toml`, the language, with the [language server](#neovim-and-helix), and its grammar; then `hx --grammar fetch` and `hx --grammar build`, and the files of `editors/tree-sitter-lucid/queries/` copied into `~/.config/helix/runtime/queries/lucid/`. `rev` is a commit of the repository.
 
 ```toml
 [[language]]
@@ -85,7 +112,7 @@ roots = ["lucid.json"]
 comment-tokens = "//"
 block-comment-tokens = { start = "/*", end = "*/" }
 indent = { tab-width = 4, unit = "    " }
-formatter = { command = "lucidc", args = ["fmt", "-"] }
+language-servers = ["lucidc"]
 
 [[grammar]]
 name = "lucid"

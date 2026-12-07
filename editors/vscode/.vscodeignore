@@ -1,9 +1,21 @@
 # The package holds the manifest, the sources, the grammars, the language configuration, the
-# README and the LICENSE; not the tests nor the tooling.
-**
-!package.json
-!README.md
-!LICENSE
-!language-configuration.json
-!src/**
-!syntaxes/**
+# README, the LICENSE, and the runtime dependency that vsce adds from node_modules
+# (vscode-languageclient and what it needs, their licences included), as Node requires it: not
+# their type declarations, TypeScript sources, source maps, minified copies, ES module and
+# browser builds. Not the tests nor the tooling. The list names what to leave out: with `**`
+# then `!node_modules/**`, vsce kept the files of node_modules that later lines left out.
+.gitignore
+.vscode-test/**
+jsconfig.json
+package-lock.json
+scripts/**
+test/**
+e2e/**
+node_modules/**/*.ts
+node_modules/**/*.map
+node_modules/**/*.min.js
+node_modules/**/README.md
+node_modules/**/eslint.config.js
+node_modules/**/lib/browser/**
+node_modules/**/lib/esm/**
+node_modules/**/dist/esm/**

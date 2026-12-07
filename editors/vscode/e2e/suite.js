@@ -1,0 +1,67 @@
+// @ts-check
+// Run in the VS Code that e2e/run.js starts: a Lucid file opened, the diagnostic of the real
+// `lucidc lsp` while it is typed, not saved, then formatting, then two restarts asked at once.
+'use strict';
+
+const vscode = require('vscode');
+const assert = require('node:assert/strict');
+const {join} = require('node:path');
+const {servers} = require('./servers.js');
+
+/**
+ * The first value of `probe` that is truthy, within 30 s.
+ * @template T
+ * @param {string} what
+ * @param {() => T} probe
+ * @returns {Promise<NonNullable<T>>}
+ */
+async function until(what, probe) {
+  for (const start = Date.now(); Date.now() - start < 30_000; ) {
+    const value = probe();
+    if (value) return /** @type {NonNullable<T>} */ (value);
+    await new Promise(wake => setTimeout(wake, 50));
+  }
+  throw new Error(`no ${what} within 30 s`);
+}
+
+async function run() {
+  const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
+  const uri = vscode.Uri.file(join(folder, 'Typo.luc'));
+  const document = await vscode.workspace.openTextDocument(uri);
+  const editor = await vscode.window.showTextDocument(document);
+  assert.equal(document.languageId, 'lucid');
+
+  // An unknown name, from the server.
+  const error = await until('error', () => vscode.languages.getDiagnostics(uri).find(d => d.source === 'lucidc'));
+  assert.deepEqual([error.code, error.severity, error.range.start.line, error.range.start.character], ['names', vscode.DiagnosticSeverity.Error, 3, 15]);
+  assert.match(error.message, /^unknown value `totl`; close name: state variable `total`/);
+
+  // Typed, not saved: the name fixed, a binding that nothing reads, its warning.
+  const line = document.lineAt(3);
+  await editor.edit(edit => edit.replace(line.range, '        let unused = 1;\n        return total;'));
+  const warning = await until('warning', () => {
+    const found = vscode.languages.getDiagnostics(uri);
+    return found.length === 1 && found[0].code !== 'names' ? found[0] : undefined;
+  });
+  assert.equal(document.isDirty, true);
+  assert.equal(warning.severity, vscode.DiagnosticSeverity.Warning);
+  assert.deepEqual(warning.tags, [vscode.DiagnosticTag.Unnecessary]);
+  const code = /** @type {{value: string, target: vscode.Uri}} */ (warning.code);
+  assert.equal(code.value, 'unused-binding');
+  assert.match(code.target.toString(true), /docs\/warnings\.md#the-twenty-warnings$/);
+
+  // Formatting, by the server.
+  await editor.edit(edit => edit.replace(new vscode.Range(0, 0, document.lineCount, 0), 'contract Typo{state total:uint=0;}\n'));
+  await vscode.commands.executeCommand('editor.action.formatDocument');
+  assert.equal(document.getText(), 'contract Typo {\n    state total: uint = 0;\n}\n');
+
+  // Two restarts asked at once: one server after them, which checks the text again.
+  await editor.edit(edit => edit.replace(new vscode.Range(0, 0, document.lineCount, 0), 'contract Typo {\n    readonly fn f(): uint {\n        return totl;\n    }\n}\n'));
+  await until('error', () => vscode.languages.getDiagnostics(uri).find(d => d.code === 'names'));
+  await Promise.all([vscode.commands.executeCommand('lucid.restart'), vscode.commands.executeCommand('lucid.restart')]);
+  await until('error after the restarts', () => vscode.languages.getDiagnostics(uri).find(d => d.code === 'names'));
+  if (process.platform === 'linux') assert.equal(servers(folder).length, 1);
+  await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+}
+
+module.exports = {run};

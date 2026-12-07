@@ -1,2 +1,4 @@
 # Written by `vscode:prepublish` (scripts/licence.mjs) before `vsce package`.
 /LICENSE
+# The VS Code that `npm run test:e2e` downloads.
+/.vscode-test/

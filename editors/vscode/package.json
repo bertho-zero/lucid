@@ -1,7 +1,7 @@
 {
   "name": "lucid",
   "displayName": "Lucid for Stacks",
-  "description": "Lucid, a language for Stacks smart contracts that compiles to readable Clarity: highlighting, the diagnostics of lucidc on save, formatting with lucidc fmt",
+  "description": "Lucid, a language for Stacks smart contracts that compiles to readable Clarity: highlighting, and the language server of lucidc: its errors and warnings while you type, those of Clarinet on save, formatting",
   "version": "0.14.0-dev",
   "publisher": "unpublished",
   "license": "MIT OR Apache-2.0",
@@ -15,7 +15,7 @@
     "url": "https://github.com/bertho-zero/lucid/issues"
   },
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.91.0"
   },
   "categories": [
     "Programming Languages",
@@ -40,7 +40,7 @@
     },
     "virtualWorkspaces": {
       "supported": "limited",
-      "description": "lucidc reads the sources on disk: in a virtual folder, Lucid sources are only highlighted."
+      "description": "The language server reads the sources on disk: in a virtual folder, Lucid sources are only highlighted."
     }
   },
   "contributes": {
@@ -79,8 +79,8 @@
     ],
     "commands": [
       {
-        "command": "lucid.check",
-        "title": "Check",
+        "command": "lucid.restart",
+        "title": "Restart Server",
         "category": "Lucid"
       },
       {
@@ -98,15 +98,10 @@
           "scope": "machine-overridable",
           "markdownDescription": "The `lucidc` compiler: a name looked up in the `PATH`, or a path, absolute or relative to the workspace folder; `${workspaceFolder}` stands for that folder."
         },
-        "lucid.checkOnSave": {
+        "lucid.clarinetOnSave": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Run `lucidc check` when a `.luc` file is saved, and show its errors and warnings."
-        },
-        "lucid.checkOnOpen": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Also run `lucidc check` when a `.luc` file is opened, once for its project."
+          "markdownDescription": "Run Clarinet when a `.luc` file is saved, as `lucidc check` does, and show its errors and lints until the next save. The errors and warnings of Lucid show while you type, whatever this setting."
         }
       }
     },
@@ -120,12 +115,17 @@
   "scripts": {
     "test": "node --test test/ && npm run test:grammar && tsc -p jsconfig.json",
     "test:grammar": "vscode-tmgrammar-test --grammar syntaxes/lucid.tmLanguage.json \"test/grammar/*.luc\"",
+    "test:e2e": "node e2e/run.js",
     "vscode:prepublish": "node scripts/licence.mjs",
-    "package": "vsce package --no-dependencies"
+    "package": "vsce package"
+  },
+  "dependencies": {
+    "vscode-languageclient": "12.0.0"
   },
   "devDependencies": {
     "@types/node": "24.19.4",
-    "@types/vscode": "1.90.0",
+    "@types/vscode": "1.91.0",
+    "@vscode/test-electron": "3.1.0",
     "@vscode/vsce": "4.1.1",
     "typescript": "5.9.3",
     "vscode-oniguruma": "1.7.0",
