@@ -14,7 +14,7 @@ Lucid is small and verified end to end: every change is checked against Clarinet
 
 ```bash
 cargo build --release --locked      # produces target/release/lucidc
-npm ci --prefix tests               # once: Clarinet SDK 4.2.0 and @stacks/transactions
+npm ci --prefix tests               # once: Clarinet SDK 4.2.0, @stacks/transactions, @noble/secp256k1
 npm ci --prefix editors/tree-sitter-lucid   # once: the tree-sitter CLI, pinned
 npm ci --ignore-scripts --prefix editors/vscode   # once: the tooling of the VS Code extension
 ```

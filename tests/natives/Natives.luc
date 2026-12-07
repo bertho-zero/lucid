@@ -1,6 +1,7 @@
 // The primitives of Clarity that v0.14 writes in Lucid (group B): hashes, conversions, integers,
-// principals, `r.ok()` / `r.err()`, the bitwise operators and `**`. Run next to reference.clar,
-// the same program written by hand in Clarity (tests/natives.mjs).
+// principals, `r.ok()` / `r.err()`, the bitwise operators and `**`, the roots of the signatures,
+// of Bitcoin and of principals. Run next to reference.clar, the same program written by hand in
+// Clarity (tests/natives.mjs).
 contract Natives {
     const ERR_OK = err(100u);
 
@@ -165,5 +166,56 @@ contract Natives {
     }
     public fn chained(a: uint, b: uint, c: uint): Result<uint, uint> {
         return ok(traced(1, a) | traced(2, b) | traced(3, c));
+    }
+
+    // Signatures, Bitcoin, the code of a contract, principals (v0.14, step B3): roots.
+    readonly fn k1_verify(digest: Buff<32>, sig: Buff<65>, key: Buff<33>): bool {
+        return secp256k1.verify(digest, sig, key);
+    }
+    readonly fn k1_recover(digest: Buff<32>, sig: Buff<65>): Result<Buff<33>, uint> {
+        return secp256k1.recover(digest, sig);
+    }
+    readonly fn k1_decompress(key: Buff<33>): Result<Buff<65>, uint> {
+        return secp256k1.decompress(key);
+    }
+    readonly fn r1_verify(digest: Buff<32>, sig: Buff<64>, key: Buff<33>): bool {
+        return secp256r1.verify(digest, sig, key);
+    }
+    readonly fn ed_verify(message: Buff<64>, sig: Buff<64>, key: Buff<32>): bool {
+        return ed25519.verify(message, sig, key);
+    }
+    readonly fn output(
+        raw: Buff<2048>,
+        vout: uint,
+    ): Result<{ amount: uint, script: Buff<1024>, txid: Buff<32> }, uint> {
+        return bitcoin.tx_output(raw, vout);
+    }
+    readonly fn proven(
+        leaf: Buff<32>,
+        merkle_root: Buff<32>,
+        index: uint,
+        count: uint,
+        siblings: List<Buff<32>, 24>,
+    ): bool {
+        return bitcoin.verify_merkle_proof(leaf, merkle_root, index, count, siblings);
+    }
+    readonly fn code_hash(p: principal): Result<Buff<32>, uint> {
+        return contract.hash(p);
+    }
+    readonly fn built(
+        version: Buff<1>,
+        bytes: Buff<20>,
+    ): Result<principal, { `error_code`: uint, value: principal? }> {
+        return principal.construct(version, bytes);
+    }
+    readonly fn built_contract(
+        version: Buff<1>,
+        bytes: Buff<20>,
+        name: Ascii<40>,
+    ): Result<principal, { `error_code`: uint, value: principal? }> {
+        return principal.construct(version, bytes, name);
+    }
+    readonly fn owner_of_key(key: Buff<33>): Result<principal, uint> {
+        return principal.of(key);
     }
 }

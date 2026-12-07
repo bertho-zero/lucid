@@ -15,7 +15,7 @@ It follows the productions of the [specification](../../SPEC.md#3-core-grammar).
 | [test/repository.mjs](test/repository.mjs) | Every `.luc` of the repository against the parser of `lucidc` |
 | [test/parsed-refusals.txt](test/parsed-refusals.txt) | The files that `lucidc` refuses for a rule that the grammar leaves to it |
 | [test/precedence.txt](test/precedence.txt), [test/precedence.mjs](test/precedence.mjs) | How the operators group, the same table for the parser of `lucidc` and for the grammar |
-| [test/consistency.mjs](test/consistency.mjs) | The version of `Cargo.toml`; the reserved words of `lucidc` in the grammar, and each word of the grammar highlighted |
+| [test/consistency.mjs](test/consistency.mjs) | The version of `Cargo.toml`; the reserved words of `lucidc` in the grammar, each word of the grammar highlighted, and the roots of `lucidc` (`ROOTS`, src/ast.rs) highlighted before a member |
 
 ## Testing
 

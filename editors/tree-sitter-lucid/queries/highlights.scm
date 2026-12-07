@@ -48,10 +48,11 @@
 "max_supply" @property
 
 ; The context roots before a member: `tx.sender`, `block.height`, `stx.transfer(…)`,
-; `contract.caller`, `chain.id`.
+; `contract.caller`, `chain.id`; since v0.14, `secp256k1.verify(…)`, `bitcoin.tx_output(…)`,
+; `principal.of(…)`… The list is `ROOTS` of src/ast.rs (test/consistency.mjs).
 (member_expression
   object: (identifier) @variable.builtin
-  (#any-of? @variable.builtin "tx" "contract" "stx" "block" "chain"))
+  (#any-of? @variable.builtin "tx" "contract" "stx" "block" "chain" "secp256k1" "secp256r1" "ed25519" "bitcoin" "principal"))
 
 ; Calls.
 (call_expression

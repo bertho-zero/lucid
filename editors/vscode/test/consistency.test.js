@@ -2,7 +2,8 @@
 // - its version, that of lucidc (Cargo.toml), in package.json and package-lock.json;
 // - its keywords: each reserved word of lucidc (RESERVED, src/names.rs) and each word of the
 //   tree-sitter grammar is coloured as a word of the language by the TextMate grammar, in a line
-//   where the language uses it.
+//   where the language uses it;
+// - its roots: each root of lucidc (ROOTS, src/ast.rs) is coloured as a root before a member.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -81,6 +82,45 @@ const lines = {
 // The scopes of a word of the language.
 const words = /^(keyword|storage|support\.type|support\.function|constant\.language|entity\.name\.function\.attribute|variable\.other\.property)\b/;
 
+// The TextMate grammar, loaded once.
+let loaded;
+async function loadedGrammar() {
+  if (loaded) return loaded;
+  await oniguruma.loadWASM(readFileSync(require.resolve('vscode-oniguruma/release/onig.wasm')).buffer);
+  const registry = new textmate.Registry({
+    onigLib: Promise.resolve({createOnigScanner: p => new oniguruma.OnigScanner(p), createOnigString: s => new oniguruma.OnigString(s)}),
+    loadGrammar: async scope => {
+      if (scope !== 'source.lucid') return null;
+      const path = join(here, 'syntaxes', 'lucid.tmLanguage.json');
+      return textmate.parseRawGrammar(read(path), path);
+    },
+  });
+  loaded = await registry.loadGrammar('source.lucid');
+  assert.ok(loaded);
+  return loaded;
+}
+
+test('every root of lucidc is coloured as a root before a member', async () => {
+  const ast = read(join(root, 'src', 'ast.rs'));
+  const start = ast.indexOf('pub const ROOTS');
+  const roots = [...ast.slice(start, ast.indexOf('];', start)).matchAll(/"([^"]+)"/g)].map(m => m[1]);
+  assert.ok(roots.length >= 10, `ROOTS read from src/ast.rs: ${roots.length} roots`);
+  const tm = await loadedGrammar();
+  const uncoloured = [];
+  for (const word of roots) {
+    const line = `        let x = ${word}.member(1);`;
+    const at = line.indexOf(word);
+    const {tokens} = tm.tokenizeLine(line, textmate.INITIAL);
+    const token = tokens.find(t => t.startIndex <= at && at < t.endIndex);
+    if (!token?.scopes.includes('variable.language.root.lucid')) uncoloured.push(`${word}: ${token?.scopes.join(' ')}`);
+  }
+  assert.deepEqual(uncoloured, [], 'roots of lucidc that the TextMate grammar does not colour as roots');
+  // `principal` is a type everywhere else.
+  const {tokens} = tm.tokenizeLine('    readonly fn f(p: principal): principal? {', textmate.INITIAL);
+  const types = tokens.filter(t => t.scopes.some(s => s.startsWith('support.type')));
+  assert.equal(types.length, 2, 'principal stays a type in a signature');
+});
+
 test('every word of lucidc and of the tree-sitter grammar is coloured as one', async () => {
   // The reserved words of lucidc.
   const names = read(join(root, 'src', 'names.rs'));
@@ -98,17 +138,7 @@ test('every word of lucidc and of the tree-sitter grammar is coloured as one', a
   const all = [...new Set([...reserved, ...grammarWords])].sort();
   assert.deepEqual(all.filter(w => !(w in lines)), [], 'words without a line in test/consistency.test.js: add one');
 
-  await oniguruma.loadWASM(readFileSync(require.resolve('vscode-oniguruma/release/onig.wasm')).buffer);
-  const registry = new textmate.Registry({
-    onigLib: Promise.resolve({createOnigScanner: p => new oniguruma.OnigScanner(p), createOnigString: s => new oniguruma.OnigString(s)}),
-    loadGrammar: async scope => {
-      if (scope !== 'source.lucid') return null;
-      const path = join(here, 'syntaxes', 'lucid.tmLanguage.json');
-      return textmate.parseRawGrammar(read(path), path);
-    },
-  });
-  const grammar = await registry.loadGrammar('source.lucid');
-  assert.ok(grammar);
+  const grammar = await loadedGrammar();
   const uncoloured = [];
   for (const word of all) {
     const line = lines[word];

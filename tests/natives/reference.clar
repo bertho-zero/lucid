@@ -129,3 +129,36 @@
 
 (define-public (chained (a uint) (b uint) (c uint))
   (ok (bit-or (traced u1 a) (traced u2 b) (traced u3 c))))
+
+(define-read-only (k1-verify (digest (buff 32)) (sig (buff 65)) (key (buff 33)))
+  (secp256k1-verify digest sig key))
+
+(define-read-only (k1-recover (digest (buff 32)) (sig (buff 65)))
+  (secp256k1-recover? digest sig))
+
+(define-read-only (k1-decompress (key (buff 33)))
+  (secp256k1-decompress? key))
+
+(define-read-only (r1-verify (digest (buff 32)) (sig (buff 64)) (key (buff 33)))
+  (secp256r1-verify digest sig key))
+
+(define-read-only (ed-verify (message (buff 64)) (sig (buff 64)) (key (buff 32)))
+  (ed25519-verify message sig key))
+
+(define-read-only (output (raw (buff 2048)) (vout uint))
+  (get-bitcoin-tx-output? raw vout))
+
+(define-read-only (proven (leaf (buff 32)) (merkle-root (buff 32)) (index uint) (count uint) (siblings (list 24 (buff 32))))
+  (verify-merkle-proof leaf merkle-root index count siblings))
+
+(define-read-only (code-hash (p principal))
+  (contract-hash? p))
+
+(define-read-only (built (version (buff 1)) (bytes (buff 20)))
+  (principal-construct? version bytes))
+
+(define-read-only (built-contract (version (buff 1)) (bytes (buff 20)) (name (string-ascii 40)))
+  (principal-construct? version bytes name))
+
+(define-read-only (owner-of-key (key (buff 33)))
+  (principal-of? key))

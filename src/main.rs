@@ -2712,6 +2712,54 @@ mod tests {
         .is_ok());
     }
     #[test]
+    fn roots_of_v014_lower_to_one_primitive() {
+        let code = compact(
+            "readonly fn f(d: Buff<32>, s: Buff<65>, k: Buff<33>, m: Buff<8>, r: Buff<64>, e: Buff<32>, raw: Buff<300>, p: principal): bool {
+                 return secp256k1.verify(d, s, k)
+                     && secp256k1.recover(d, s).is_ok()
+                     && secp256k1.decompress(k).is_ok()
+                     && secp256r1.verify(d, r, k)
+                     && ed25519.verify(m, r, e)
+                     && bitcoin.tx_output(raw, 0).is_ok()
+                     && bitcoin.verify_merkle_proof(d, d, 0, 1, [])
+                     && contract.hash(p).is_ok()
+                     && principal.construct(0x1a, k.slice(0, 20)!.as_max_len(20)!).is_ok()
+                     && principal.construct(0x1a, 0x0000000000000000000000000000000000000000, \"vault\").is_ok()
+                     && principal.of(k).is_ok();
+             }",
+        );
+        for expected in [
+            "(secp256k1-verify d s k)",
+            "(is-ok (secp256k1-recover? d s))",
+            "(is-ok (secp256k1-decompress? k))",
+            "(secp256r1-verify d r k)",
+            "(ed25519-verify m r e)",
+            "(is-ok (get-bitcoin-tx-output? raw u0))",
+            "(verify-merkle-proof d d u0 u1 (list))",
+            "(is-ok (contract-hash? p))",
+            "(principal-construct? 0x1a (unwrap-panic (as-max-len? (unwrap-panic (slice? k u0 u20)) u20)))",
+            "(principal-construct? 0x1a 0x0000000000000000000000000000000000000000 \"vault\")",
+            "(is-ok (principal-of? k))",
+        ] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+        refused(&[
+            ("readonly fn f(d: Buff<32>): bool { return secp256k1.sign(d); }", "sign(d)",
+             "`secp256k1.sign` does not exist; available: secp256k1.verify(message_hash, signature, public_key), secp256k1.recover(message_hash, signature), secp256k1.decompress(public_key)"),
+            ("readonly fn f(d: Buff<32>, s: Buff<65>): bool { return secp256k1.verify(d, s); }", "verify(d, s)",
+             "`secp256k1.verify` expects 3 arguments (message_hash, signature, public_key), found 2"),
+            ("readonly fn f(v: Buff<1>): bool { return principal.construct(v).is_ok(); }", "construct(v)",
+             "`principal.construct` expects 2 or 3 arguments (version, hash_bytes[, name]), found 1"),
+            ("readonly fn f(): bool { return ed25519.verify; }", "verify;", "`ed25519.verify` is a function: call it with (message, signature, public_key)"),
+            ("readonly fn f(): bool { return principal; }", "principal", "expected a context field after `principal`: principal.construct(version, hash_bytes[, name]), principal.of(public_key)"),
+            ("readonly fn f(secp256r1: uint): uint { return secp256r1; }", "secp256r1: uint",
+             "`secp256r1` is a reserved root of Lucid (secp256r1.verify(message_hash, signature, public_key)), not a name. To publish `secp256r1`, write @name(\"secp256r1\") before the parameter"),
+            ("readonly fn bitcoin(): uint { return 1u; }", "bitcoin()", "`bitcoin` is a reserved root of Lucid"),
+        ]);
+        // A tuple field may bear the name of a root.
+        assert!(compile("readonly fn f(t: { bitcoin: uint, ed25519: uint }): uint { return t.bitcoin + t.ed25519; }").is_ok());
+    }
+    #[test]
     fn the_standard_library_is_written_one_way() {
         // Roots, methods of values, tokens and maps, allocations: one snake_case spelling.
         refused(&[

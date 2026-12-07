@@ -38,6 +38,10 @@ contract Expressions {
 //                                  ^^ keyword.operator.arithmetic.lucid
 //                                       ^^ keyword.operator.bitwise.lucid
 //                                            ^^ keyword.operator.logical.lucid
+        let m = bitcoin.tx_output(a, 0).is_ok() && principal.of(b).is_ok() && ed25519.verify(a, b, c);
+//              ^^^^^^^ variable.language.root.lucid
+//                                                 ^^^^^^^^^ variable.language.root.lucid
+//                                                                            ^^^^^^^ variable.language.root.lucid
         let c = xs.map(double).len() + clarity::bit_and(1, 2) + clarity::`+`(1, 2) + .other.read();
 //                 ^^^ entity.name.function.member.lucid
 //                             ^^^ entity.name.function.member.lucid

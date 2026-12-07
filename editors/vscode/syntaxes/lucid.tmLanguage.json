@@ -466,7 +466,7 @@
       "patterns": [
         {
           "name": "variable.language.root.lucid",
-          "match": "(?<![.\\w`])\\b(?:tx|block|stx|chain|contract)\\b(?=\\s*\\.)"
+          "match": "(?<![.\\w`])\\b(?:tx|block|stx|chain|contract|secp256k1|secp256r1|ed25519|bitcoin|principal)\\b(?=\\s*\\.)"
         },
         {
           "name": "keyword.control.conditional.lucid",

@@ -12,7 +12,7 @@ decode, value encoded, bound of an encoding, private function made readonly, con
 name called through a constant, and the same mutations through type aliases (step 12e); since
 v0.14, base and fields of a spread written last, the hashes, conversions, integers and principals
 written as value methods and `r.ok()` / `r.err()`, the bitwise operators, `**` and their
-compound assignments…) and compares two verdicts: the one of the type checker alone,
+compound assignments, the members of the roots of the signatures, of Bitcoin and of principals…) and compares two verdicts: the one of the type checker alone,
 and the one of Clarinet, with the type checker silent (LUCID_TYPER=off). A program that the type
 checker refuses and Clarinet accepts is a false positive: the script shows it and exits with an
 error. A mutation that the compiler refuses for its syntax, its imports or its form, by a stage
@@ -170,6 +170,12 @@ MUT = [
  (r'(\w+) (&|\||\^) ', lambda m: f'{m.group(1)} {m.group(2)} true {m.group(2)} '), (r'(\w+) (&|\||\^) ', lambda m: f'{m.group(1)} {m.group(2)} -1 {m.group(2)} '),
  (r' ([&|^]|<<|>>)= ', lambda m: ' += '), (r' \+= ', lambda m: ' |= '), (r' -= ', lambda m: ' <<= '), (r' [|&^]= (\w+)', lambda m: f' <<= -{m.group(1)}'),
  (r' \+ ', lambda m: ' | '), (r' - ', lambda m: ' ^ '), (r' \* ', lambda m: ' ** '), (r' && ', lambda m: ' & '), (r' \|\| ', lambda m: ' | '),
+ # The roots of v0.14: a member for another, its arguments swapped or of another type.
+ (r'secp256k1\.verify', lambda m: 'secp256r1.verify'), (r'secp256r1\.verify', lambda m: 'ed25519.verify'), (r'ed25519\.verify', lambda m: 'secp256k1.verify'),
+ (r'secp256k1\.recover', lambda m: 'secp256k1.verify'), (r'secp256k1\.decompress', lambda m: 'principal.of'), (r'principal\.of', lambda m: 'secp256k1.decompress'),
+ (r'contract\.hash\((\w+)\)', lambda m: 'contract.hash(1u)'), (r'bitcoin\.tx_output\((\w+), (\w+)\)', lambda m: f'bitcoin.tx_output({m.group(2)}, {m.group(1)})'),
+ (r'principal\.construct\((\w+), (\w+)', lambda m: f'principal.construct({m.group(2)}, {m.group(1)}'), (r'verify_merkle_proof\((\w+), ', lambda m: 'verify_merkle_proof(0x00, '),
+ (r'bitcoin\.verify_merkle_proof\(', lambda m: 'bitcoin.tx_output('), (r'(secp256k1|secp256r1|ed25519)\.verify\((\w+), ', lambda m: f'{m.group(1)}.verify(1u, '),
  (r'nft\((\w+), \[(\d+)u', lambda m: f'nft({m.group(1)}, [{m.group(2)}'),
  # Storage (v0.11): map entry, compound assignment, spread, supply cap of a token.
  (r'(\w+)\[([^\]]+)\] = ', lambda m: f'{m.group(1)}[{m.group(2)}] += '),

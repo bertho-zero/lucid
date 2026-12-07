@@ -41,6 +41,10 @@ contract Expressions {
         //                     ^ operator
         //                          ^ operator
         //                               ^ operator
+        // The roots of v0.14: signatures, Bitcoin, `principal` before a member.
+        let i = secp256k1.verify(a, b, c) && principal.of(d).is_ok();
+        //      ^ variable.builtin
+        //                                   ^ variable.builtin
         let c = xs.map(double).len() + clarity::bit_and(1, 2) + .other.read();
         //         ^ function.method.call
         //                                      ^ function.builtin

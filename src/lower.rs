@@ -333,6 +333,57 @@ pub const CONTEXT_CALLS: &[(&str, &str, &str, &str)] = &[
     ("stx", "balance_of", "stx-get-balance", "who"),
     ("stx", "account", "stx-account", "who"),
     ("contract", "of", "contract-of", "target"),
+    // v0.14 (group B): the code hash of a contract, the signatures, Bitcoin, principals.
+    ("contract", "hash", "contract-hash?", "principal"),
+    (
+        "secp256k1",
+        "verify",
+        "secp256k1-verify",
+        "message_hash, signature, public_key",
+    ),
+    (
+        "secp256k1",
+        "recover",
+        "secp256k1-recover?",
+        "message_hash, signature",
+    ),
+    (
+        "secp256k1",
+        "decompress",
+        "secp256k1-decompress?",
+        "public_key",
+    ),
+    (
+        "secp256r1",
+        "verify",
+        "secp256r1-verify",
+        "message_hash, signature, public_key",
+    ),
+    (
+        "ed25519",
+        "verify",
+        "ed25519-verify",
+        "message, signature, public_key",
+    ),
+    (
+        "bitcoin",
+        "tx_output",
+        "get-bitcoin-tx-output?",
+        "tx_bytes, vout",
+    ),
+    (
+        "bitcoin",
+        "verify_merkle_proof",
+        "verify-merkle-proof",
+        "leaf_hash, root_hash, tx_index, tx_count, sibling_hashes",
+    ),
+    (
+        "principal",
+        "construct",
+        "principal-construct?",
+        "version, hash_bytes[, name]",
+    ),
+    ("principal", "of", "principal-of?", "public_key"),
 ];
 // Blocks read at a height (v0.12): `block.info(height).time` is `(get-stacks-block-info? time
 // height)`. Lucid spelling of the family, Clarity function, parameter. `block.info(height)`
@@ -636,6 +687,18 @@ fn token_name(text: &str) -> bool {
 }
 fn arity(parameters: &str) -> usize {
     parameters.split(", ").filter(|p| !p.is_empty()).count()
+}
+// The number of arguments a function takes, from its parameters: at least those before `[`,
+// at most all of them (`version, hash_bytes[, name]`).
+fn arities(parameters: &str) -> (usize, usize) {
+    match parameters.split_once('[') {
+        Some((required, optional)) => {
+            let required = arity(required);
+            let optional = arity(optional.trim_start_matches(", ").trim_end_matches(']'));
+            (required, required + optional)
+        }
+        None => (arity(parameters), arity(parameters)),
+    }
 }
 fn plural(count: usize) -> String {
     format!("{count} argument{}", if count == 1 { "" } else { "s" })
@@ -3081,12 +3144,17 @@ impl<'a> Lower<'a> {
         };
         let written = format!("{root}.{}", row.1);
         self.available(at, row.2, Some(&written))?;
-        if args.len() != arity(row.3) {
+        let (least, most) = arities(row.3);
+        if !(least..=most).contains(&args.len()) {
+            let expected = if least == most {
+                plural(least)
+            } else {
+                format!("{least} or {}", plural(most))
+            };
             return fail_on(
                 &method,
                 format!(
-                    "`{written}` expects {} ({}), found {}",
-                    plural(arity(row.3)),
+                    "`{written}` expects {expected} ({}), found {}",
                     row.3,
                     args.len()
                 ),

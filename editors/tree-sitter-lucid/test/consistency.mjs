@@ -1,7 +1,8 @@
 // What the grammar must keep in step with the compiler (v0.14, step 14a-2):
 // - its version, that of lucidc (Cargo.toml), in package.json, package-lock.json and tree-sitter.json;
 // - its keywords: each reserved word of lucidc (RESERVED, src/names.rs) is a word of the grammar,
-//   and each word of the grammar is highlighted (queries/highlights.scm).
+//   and each word of the grammar is highlighted (queries/highlights.scm);
+// - its roots: the roots of lucidc (ROOTS, src/ast.rs) are those highlighted before a member.
 // Usage: node test/consistency.mjs
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -58,4 +59,15 @@ const captured = {
 const unhighlighted = [...words].filter(w => !quoted.has(w) && !(captured[w] && highlights.includes(captured[w])));
 assert.deepEqual(unhighlighted.sort(), [], 'words of the grammar that queries/highlights.scm does not highlight');
 
-console.log(`consistency: version ${cargo} · ${lucid.length} reserved words of lucidc in the grammar (but ${retired.join(', ')}) · ${words.size} words of the grammar, each highlighted`);
+// The roots of lucidc (ROOTS, src/ast.rs), highlighted as roots before a member: the `#any-of?` of
+// queries/highlights.scm names exactly them.
+const ast = read(join(root, 'src', 'ast.rs'));
+const rootsAt = ast.indexOf('pub const ROOTS');
+const roots = [...ast.slice(rootsAt, ast.indexOf('];', rootsAt)).matchAll(/"([^"]+)"/g)].map(m => m[1]);
+assert.ok(roots.length >= 10, `ROOTS read from src/ast.rs: ${roots.length} roots`);
+const builtin = /#any-of\? @variable\.builtin((?: "[^"]+")+)\)/.exec(highlights);
+assert.ok(builtin, 'queries/highlights.scm: the `#any-of?` of the roots');
+const highlighted = [...builtin[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
+assert.deepEqual([...highlighted].sort(), [...roots].sort(), 'the roots of queries/highlights.scm are ROOTS of src/ast.rs');
+
+console.log(`consistency: version ${cargo} · ${lucid.length} reserved words of lucidc in the grammar (but ${retired.join(', ')}) · ${words.size} words of the grammar, each highlighted · ${roots.length} roots highlighted`);

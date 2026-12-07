@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import * as secp from '@noble/secp256k1';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -10,7 +11,8 @@ import { Cl, cvToString } from '@stacks/transactions';
 
 // The primitives that v0.14 writes in Lucid (group B): hashes, conversions, integers,
 // principals and `r.ok()` / `r.err()` as value methods (step B1), the bitwise operators and `**`
-// (step B2).
+// (step B2), the roots of the signatures, of Bitcoin and of principals, and `contract.hash`
+// (step B3), against real signatures and Bitcoin transactions.
 //   1. natives/Natives.luc is compiled (without warning) and its Clarity checked form by form:
 //      one primitive per form, the receiver first;
 //   2. it is run in simnet next to natives/reference.clar, the same program written by hand:
@@ -82,6 +84,18 @@ function checkShape(code) {
     '(var-set flags (xor (var-get flags) u1))',
     '(var-set flags (bit-shift-left (var-get flags) u2))',
     '(ok (bit-or (traced u1 a) (traced u2 b) (traced u3 c)))',
+    // The roots: one call each, the arguments in the order written.
+    '(secp256k1-verify digest sig key)',
+    '(secp256k1-recover? digest sig)',
+    '(secp256k1-decompress? key)',
+    '(secp256r1-verify digest sig key)',
+    '(ed25519-verify message sig key)',
+    '(get-bitcoin-tx-output? raw vout)',
+    '(verify-merkle-proof leaf merkle-root index count siblings)',
+    '(contract-hash? p)',
+    '(principal-construct? version bytes)',
+    '(principal-construct? version bytes name)',
+    '(principal-of? key)',
   ]) assert.ok(compact.includes(expected), 'expected Clarity: ' + expected);
   assert.doesNotMatch(readFileSync(join(folder, 'Natives.luc'), 'utf8'), /clarity\s*[<{:]/);
 }
@@ -95,7 +109,36 @@ function checkInterface(sim) {
   return lucid.functions.length;
 }
 
-function checkBehaviour(sim) {
+// Signatures made here, for the primitives that check them: secp256k1 (r, s and the recovery
+// id, a compressed key), P-256 (r and s over the SHA-256 of the message) and Ed25519.
+async function vectors() {
+  const sha = b => createHash('sha256').update(b).digest();
+  const message = Buffer.from('lucid');
+  const digest = sha(message);
+  const priv = sha(Buffer.from('lucid natives k1'));
+  const [compact, recovery] = await secp.sign(digest, priv, { recovered: true, der: false });
+  const k1 = {
+    digest,
+    sig: Buffer.concat([Buffer.from(compact), Buffer.from([recovery])]),
+    key: Buffer.from(secp.getPublicKey(priv, true)),
+    full: Buffer.from(secp.getPublicKey(priv, false)),
+  };
+  const p256 = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const point = p256.publicKey.export({ format: 'jwk' });
+  const y = Buffer.from(point.y, 'base64url');
+  const r1 = {
+    sig: sign('sha256', message, { key: p256.privateKey, dsaEncoding: 'ieee-p1363' }),
+    key: Buffer.concat([Buffer.from([y[31] % 2 ? 3 : 2]), Buffer.from(point.x, 'base64url')]),
+  };
+  const ed25519 = generateKeyPairSync('ed25519');
+  const ed = {
+    sig: sign(null, message, ed25519.privateKey),
+    key: Buffer.from(ed25519.publicKey.export({ format: 'jwk' }).x, 'base64url'),
+  };
+  return { message, sha, k1, r1, ed };
+}
+
+function checkBehaviour(sim, { message, sha, k1, r1, ed }) {
   const alice = sim.getAccounts().get('wallet_1');
   const contract = sim.deployer + '.natives';
   const mainnet = 'SP3X6QWWETNBZWGBK6DRGTR1KX50S74D3433WDGJY';
@@ -229,6 +272,65 @@ function checkBehaviour(sim) {
   call('mix', [Cl.uint(5)], '(ok u8)');
   // A chain of `|`: its operands printed in the order written.
   assert.deepEqual(call('chained', [Cl.uint(1), Cl.uint(2), Cl.uint(4)], '(ok u7)').printed, ['u1', 'u2', 'u3']);
+
+  // secp256k1: a signature, the key it recovers, a decompressed key; the failures.
+  const hex = b => '0x' + Buffer.from(b).toString('hex');
+  const zeros = n => Buffer.alloc(n);
+  read('k1_verify', [Cl.buffer(k1.digest), Cl.buffer(k1.sig), Cl.buffer(k1.key)], 'true');
+  read('k1_verify', [Cl.buffer(sha(Buffer.from('other'))), Cl.buffer(k1.sig), Cl.buffer(k1.key)], 'false');
+  read('k1_verify', [Cl.buffer(k1.digest), Cl.buffer(k1.sig.subarray(0, 64)), Cl.buffer(k1.key)], 'true');
+  read('k1_recover', [Cl.buffer(k1.digest), Cl.buffer(k1.sig)], '(ok ' + hex(k1.key) + ')');
+  // A signature from which no key can be recovered (err u1), a recovery id out of 0 to 3 (err u2).
+  const unrecoverable = Buffer.concat([zeros(64), Buffer.from([0])]);
+  read('k1_recover', [Cl.buffer(k1.digest), Cl.buffer(unrecoverable)], '(err u1)');
+  read('k1_recover', [Cl.buffer(k1.digest), Cl.buffer(Buffer.concat([k1.sig.subarray(0, 64), Buffer.from([7])]))], '(err u2)');
+  read('k1_decompress', [Cl.buffer(k1.key)], '(ok ' + hex(k1.full) + ')');
+  read('k1_decompress', [Cl.buffer(zeros(33))], '(err u1)');
+  // P-256 over the digest of the message, and Ed25519 over the message itself.
+  read('r1_verify', [Cl.buffer(sha(message)), Cl.buffer(r1.sig), Cl.buffer(r1.key)], 'true');
+  read('r1_verify', [Cl.buffer(sha(Buffer.from('other'))), Cl.buffer(r1.sig), Cl.buffer(r1.key)], 'false');
+  read('ed_verify', [Cl.buffer(message), Cl.buffer(ed.sig), Cl.buffer(ed.key)], 'true');
+  read('ed_verify', [Cl.buffer(Buffer.from('other')), Cl.buffer(ed.sig), Cl.buffer(ed.key)], 'false');
+
+  // Bitcoin: the coinbase of the genesis block, its only output and its txid; a merkle proof.
+  const genesis = Buffer.from('01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff4d04ffff001d0104455468652054696d65732030332f4a616e2f32303039204368616e63656c6c6f72206f6e206272696e6b206f66207365636f6e64206261696c6f757420666f722062616e6b73ffffffff0100f2052a01000000434104678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac00000000', 'hex');
+  const txid = '0x3ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a';
+  read('output', [Cl.buffer(genesis), Cl.uint(0)],
+    '(ok (tuple (amount u5000000000) (script 0x4104678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac) (txid ' + txid + ')))');
+  read('output', [Cl.bufferFromHex('00'), Cl.uint(0)], '(err u1)');
+  read('output', [Cl.buffer(genesis), Cl.uint(1)], '(err u2)');
+  // An output whose script holds 1,025 bytes, over the cap of 1,024.
+  const large = Buffer.concat([
+    Buffer.from('01000000' + '01' + '00'.repeat(32) + 'ffffffff' + '00' + 'ffffffff' + '01' + '00'.repeat(8) + 'fd0104', 'hex'),
+    zeros(1025), zeros(4)]);
+  read('output', [Cl.buffer(large), Cl.uint(0)], '(err u3)');
+  const leaf = Buffer.from(txid.slice(2), 'hex');
+  const none = Cl.list([]);
+  read('proven', [Cl.buffer(leaf), Cl.buffer(leaf), Cl.uint(0), Cl.uint(1), none], 'true');
+  read('proven', [Cl.buffer(leaf), Cl.buffer(leaf), Cl.uint(1), Cl.uint(1), none], 'false');
+  const other = sha(Buffer.from('second'));
+  const root = sha(sha(Buffer.concat([leaf, other])));
+  read('proven', [Cl.buffer(leaf), Cl.buffer(root), Cl.uint(0), Cl.uint(2), Cl.list([Cl.buffer(other)])], 'true');
+  read('proven', [Cl.buffer(other), Cl.buffer(root), Cl.uint(1), Cl.uint(2), Cl.list([Cl.buffer(leaf)])], 'true');
+  read('proven', [Cl.buffer(other), Cl.buffer(root), Cl.uint(0), Cl.uint(2), Cl.list([Cl.buffer(leaf)])], 'false');
+
+  // The code hash of a contract; a standard principal, a contract that does not exist.
+  read('code_hash', [Cl.principal(contract)], /^\(ok 0x[0-9a-f]{64}\)$/);
+  read('code_hash', [Cl.principal(alice)], '(err u1)');
+  read('code_hash', [Cl.principal(sim.deployer + '.absent')], '(err u2)');
+
+  // Principals: built from a version and a hash, of the network or not, with a name; the
+  // principal of a public key.
+  const parts = read('parts', [Cl.principal(alice)], /^\(ok /).result;
+  const bytes = Buffer.from(/hash-bytes 0x([0-9a-f]{40})/.exec(parts)[1], 'hex');
+  read('built', [Cl.bufferFromHex('1a'), Cl.buffer(bytes)], '(ok ' + alice + ')');
+  read('built', [Cl.bufferFromHex('16'), Cl.buffer(bytes)], /^\(err \(tuple \(error_code u0\) \(value \(some SP[0-9A-Z]+\)\)\)\)$/);
+  read('built', [Cl.bufferFromHex('20'), Cl.buffer(bytes)], '(err (tuple (error_code u1) (value none)))');
+  read('built', [Cl.bufferFromHex('1a'), Cl.buffer(bytes.subarray(0, 19))], '(err (tuple (error_code u1) (value none)))');
+  read('built_contract', [Cl.bufferFromHex('1a'), Cl.buffer(bytes), Cl.stringAscii('vault')], '(ok ' + alice + '.vault)');
+  read('built_contract', [Cl.bufferFromHex('1a'), Cl.buffer(bytes), Cl.stringAscii('')], /^\(err \(tuple \(error_code u2\)/);
+  read('owner_of_key', [Cl.buffer(k1.key)], /^\(ok ST[0-9A-Z]+\)$/);
+  read('owner_of_key', [Cl.buffer(zeros(33))], '(err u1)');
   return { steps, aborts };
 }
 
@@ -283,6 +385,20 @@ const rejections = [
   ['readonly fn f(x: int, n: uint): int { return x ** n; }', 'n; }', '`**` expects operands of the same type: int on one side, uint here; convert with `n.to_int()`'],
   ['const MAX = 2 ** 127;', '2 ** 127', '`2 ** 127` overflows an int (at most 2^127 - 1): Clarity aborts the transaction (the deployment, in a constant); for a uint, annotate the declaration (`: uint`) or write the suffix `u`'],
   ['state s: int = 0; public fn f(n: int): Result<bool, uint> { s <<= n; return ok(true); }', 'n; return', 'shift amount of `s <<= …`: expected uint, found int'],
+  // The roots: the arguments of each member, its arity, its members, a root as a name.
+  ['readonly fn f(d: Buff<32>, s: Buff<66>, k: Buff<33>): bool { return secp256k1.verify(d, s, k); }', 's, k);',
+    'argument of `secp256k1.verify`: expected Buff<65>, found Buff<66>; the maximum length of the value (66) exceeds the declared bound (65)'],
+  ['readonly fn f(d: Buff<32>, s: Buff<65>): bool { return secp256k1.verify(d, s); }', 'verify(d, s)',
+    '`secp256k1.verify` expects 3 arguments (message_hash, signature, public_key), found 2'],
+  ['readonly fn f(d: Buff<32>): bool { return secp256k1.sign(d); }', 'sign(d)',
+    '`secp256k1.sign` does not exist; available: secp256k1.verify(message_hash, signature, public_key), secp256k1.recover(message_hash, signature), secp256k1.decompress(public_key)'],
+  ['readonly fn f(v: Buff<1>): bool { return principal.construct(v).is_ok(); }', 'construct(v)',
+    '`principal.construct` expects 2 or 3 arguments (version, hash_bytes[, name]), found 1'],
+  ['readonly fn f(n: uint): bool { return contract.hash(n).is_ok(); }', 'n).is_ok', 'argument of `contract.hash`: expected principal, found uint'],
+  ['readonly fn f(raw: Buff<4>): uint { return bitcoin.tx_output(raw, -1).is_ok(); }', '-1)', 'argument of `bitcoin.tx_output`: expected uint, found int'],
+  ['readonly fn f(bitcoin: uint): uint { return bitcoin; }', 'bitcoin: uint',
+    '`bitcoin` is a reserved root of Lucid (bitcoin.tx_output(tx_bytes, vout), bitcoin.verify_merkle_proof(leaf_hash, root_hash, tx_index, tx_count, sibling_hashes)), not a name. To publish `bitcoin`, write @name("bitcoin") before the parameter'],
+  ['readonly fn f(): uint { let ed25519 = 1u; return ed25519; }', 'ed25519 = 1u', '`ed25519` is a reserved root of Lucid (ed25519.verify(message, signature, public_key)); rename the binding'],
 ];
 function checkRejections() {
   const file = join(temporary, 'Rejected.luc');
@@ -302,9 +418,9 @@ try {
   const { sim, code } = await start();
   checkShape(code);
   const functions = checkInterface(sim);
-  const { steps, aborts } = checkBehaviour(sim);
+  const { steps, aborts } = checkBehaviour(sim, await vectors());
   checkRejections();
-  console.log(`natives: hashes, conversions, integers, principals, r.ok(), r.err(), the bitwise operators and ** run in Clarity 7 · ${steps} steps identical to the ` +
+  console.log(`natives: hashes, conversions, integers, principals, r.ok(), r.err(), the bitwise operators, **, the signatures, Bitcoin and principals run in Clarity 7 · ${steps} steps identical to the ` +
     `reference written in Clarity (including ${aborts} VM aborts), ${functions} functions with the same interface · ${rejections.length} refusals at their position`);
 } finally {
   rmSync(temporary, { recursive: true, force: true });

@@ -1,6 +1,6 @@
-# Standard library: STX, context, blocks, encoding, lists, value methods, conversions and operators
+# Standard library: STX, context, blocks, encoding, lists, value methods, conversions, operators, signatures and Bitcoin
 
-Added in v0.8. The common primitives of Clarity are written in Lucid, without a `clarity` block or `clarity::`. Since v0.12, so are the blocks read at a height and the consensus encoding: no active primitive of Clarity 7 needs a `clarity` block any more. Since v0.14, the hashes, the conversions, the integer square root and logarithm and the principals are value methods ([Hashes, conversions, integers and principals](#hashes-conversions-integers-and-principals)), and so are `r.ok()` and `r.err()`, which read either side of a `Result` ([The value or the error of a Result](#the-value-or-the-error-of-a-result-rok-and-rerr)); the bitwise primitives and `pow` are operators ([Bitwise operators and powers](#bitwise-operators-and-powers)).
+Added in v0.8. The common primitives of Clarity are written in Lucid, without a `clarity` block or `clarity::`. Since v0.12, so are the blocks read at a height and the consensus encoding: no active primitive of Clarity 7 needs a `clarity` block any more. Since v0.14, the hashes, the conversions, the integer square root and logarithm and the principals are value methods ([Hashes, conversions, integers and principals](#hashes-conversions-integers-and-principals)), and so are `r.ok()` and `r.err()`, which read either side of a `Result` ([The value or the error of a Result](#the-value-or-the-error-of-a-result-rok-and-rerr)); the bitwise primitives and `pow` are operators ([Bitwise operators and powers](#bitwise-operators-and-powers)); the signatures, Bitcoin, the hash of a contract and the construction of a principal are members of roots ([Signatures, Bitcoin and principals](#signatures-bitcoin-and-principals)).
 
 ```lucid
 contract Tips {
@@ -57,6 +57,7 @@ The "Clarity" column gives the first Clarity version that has the primitive. All
 | `contract.self` | `current-contract` | 4 | `principal` of the contract |
 | `contract.caller` | `contract-caller` | 1 | `principal` |
 | `contract.of(t)` | `(contract-of t)` | 1 | `principal`; `t` is a `Trait<I>` parameter |
+| `contract.hash(p)` | `(contract-hash? p)` | 4 | `Result<Buff<32>, uint>`, the hash of the code of the contract (v0.14; [Signatures, Bitcoin and principals](#signatures-bitcoin-and-principals)) |
 | `block.height` | `stacks-block-height` | 3 | `uint` |
 | `block.time` | `stacks-block-time` | 4 | `uint`, seconds |
 | `block.burn_height` | `burn-block-height` | 1 | `uint` |
@@ -71,7 +72,7 @@ Members have a single spelling, in snake_case, like the methods of tokens: `bloc
 
 Blocks read at a height (`block.info(h).time`…) are described in [Blocks read at a height](#blocks-read-at-a-height).
 
-`tx`, `contract`, `stx`, `block` and `chain` are reserved as roots: a declaration, a parameter, a binding or a contract imported by name with that name is refused at the position of the name (see the [collision table](naming.md#collisions-detected-before-clarinet)). Tuple fields are not affected (`entry.block`, `{ stx: 1u }`). To publish such a name, write `@name("block") state block_count: uint = 0;`, or for a parameter `@name("tx") raw_tx: Buff<1024>`, which the message gives since v0.14 (`` `tx` is a reserved root of Lucid (tx.sender, tx.sponsor), not a name. To publish `tx`, write @name("tx") before the parameter, which takes a Lucid name: for example `@name("tx") tx_value` ``); unlike `state` and `from`, a root stays reserved, since `tx.sender` would otherwise be ambiguous; `` `block` `` between backticks designates an ordinary name, distinct from the root, for example one defined in a `clarity` block. **Migration**: rename functions, variables and bindings named `stx`, `block` or `chain`.
+`tx`, `contract`, `stx`, `block` and `chain`, and since v0.14 `secp256k1`, `secp256r1`, `ed25519` and `bitcoin` ([Signatures, Bitcoin and principals](#signatures-bitcoin-and-principals)), are reserved as roots: a declaration, a parameter, a binding or a contract imported by name with that name is refused at the position of the name (see the [collision table](naming.md#collisions-detected-before-clarinet)). Tuple fields are not affected (`entry.block`, `{ stx: 1u }`). To publish such a name, write `@name("block") state block_count: uint = 0;`, or for a parameter `@name("tx") raw_tx: Buff<1024>`, which the message gives since v0.14 (`` `tx` is a reserved root of Lucid (tx.sender, tx.sponsor), not a name. To publish `tx`, write @name("tx") before the parameter, which takes a Lucid name: for example `@name("tx") tx_value` ``); unlike `state` and `from`, a root stays reserved, since `tx.sender` would otherwise be ambiguous; `` `block` `` between backticks designates an ordinary name, distinct from the root, for example one defined in a `clarity` block. **Migration**: rename functions, variables and bindings named `stx`, `block` or `chain`.
 
 ## Blocks read at a height
 
@@ -573,6 +574,89 @@ What to know:
 - **On booleans**, the logical operators: `&` on two bools is refused with `&&`, `|` with `||`, `^` with `!=`; `!x` on an integer gives `~x`, its bitwise not.
 - **Inert.** The bitwise operators cannot fail: with inert operands, they are inert, so `o ?? (flags | 1)` gives `default-to`, and a chain of `&`, `|` or `^` is one call whatever its operands, evaluated in the order written. `**`, which can abort, is not.
 - `map`, `filter` and `fold` take a native function by its name: `xs.fold(clarity::bit_or, 0)`, `xs.fold(clarity::pow, 1)` ([Lists](lists.md)).
+
+## Signatures, Bitcoin and principals
+
+Added in v0.14. The primitives that check a signature, read a Bitcoin transaction, hash the code of a contract or build a principal are members of a root, their arguments in the order Clarity takes them:
+
+```lucid
+contract Claims {
+    const ERR_SIGNATURE = err(100);
+    const ERR_OUTPUT = err(101);
+    const ERR_CODE = err(102);
+
+    map claimed: Map<principal, uint>;
+
+    // A claim signed by a key: the principal of that key receives it.
+    public fn claim(amount: uint, signature: Buff<65>, key: Buff<33>): Result<principal, uint> {
+        let signed = to_consensus_buff({ amount: amount, contract: contract.self })
+            ?? return ERR_SIGNATURE;
+        let digest = signed.sha256();
+        require(secp256k1.verify(digest, signature, key), ERR_SIGNATURE);
+        let owner = principal.of(key) ?? return ERR_SIGNATURE;
+        claimed[owner] = amount;
+        return ok(owner);
+    }
+
+    readonly fn claimed_by(who: principal): uint {
+        return claimed[who] ?? 0;
+    }
+
+    // The amount of the first output of a Bitcoin transaction, and its txid.
+    readonly fn first_output(tx_bytes: Buff<4096>): Result<{ amount: uint, txid: Buff<32> }, uint> {
+        let output = bitcoin.tx_output(tx_bytes, 0) ?? return ERR_OUTPUT;
+        return ok({ amount: output.amount, txid: output.txid });
+    }
+
+    // Whether a contract runs the code that was reviewed.
+    readonly fn reviewed(target: principal, expected: Buff<32>): Result<bool, uint> {
+        let code = contract.hash(target) ?? return ERR_CODE;
+        return ok(code == expected);
+    }
+}
+```
+
+```clarity
+(define-public (claim (amount uint) (signature (buff 65)) (key (buff 33)))
+  (let ((signed (unwrap! (to-consensus-buff? { amount: amount, contract: current-contract }) ERR_SIGNATURE))
+        (digest (sha256 signed)))
+    (asserts! (secp256k1-verify digest signature key) ERR_SIGNATURE)
+    (let ((owner (unwrap! (principal-of? key) ERR_SIGNATURE)))
+      (map-set claimed owner amount)
+      (ok owner))))
+
+(define-read-only (claimed-by (who principal))
+  (default-to u0 (map-get? claimed who)))
+
+(define-read-only (first-output (tx-bytes (buff 4096)))
+  (let ((output (unwrap! (get-bitcoin-tx-output? tx-bytes u0) ERR_OUTPUT)))
+    (ok { amount: (get amount output), txid: (get txid output) })))
+
+(define-read-only (reviewed (target principal) (expected (buff 32)))
+  (let ((code (unwrap! (contract-hash? target) ERR_CODE)))
+    (ok (is-eq code expected))))
+```
+
+| Lucid form | Generated Clarity | Clarity | Result |
+|---|---|---:|---|
+| `secp256k1.verify(hash, signature, key)` | `(secp256k1-verify hash signature key)` | 1 | `bool`; `hash` a `Buff<32>`, `signature` 64 or 65 bytes (r, s and the recovery id), `key` a compressed key of 33 bytes |
+| `secp256k1.recover(hash, signature)` | `(secp256k1-recover? hash signature)` | 1 | `Result<Buff<33>, uint>`: the key that signed; `err(1)` when no key can be recovered, `err(2)` for a malformed signature (a recovery id above 3) |
+| `secp256k1.decompress(key)` | `(secp256k1-decompress? key)` | 6 | `Result<Buff<65>, uint>`, the uncompressed key; `err(1)` for an invalid key |
+| `secp256r1.verify(hash, signature, key)` | `(secp256r1-verify hash signature key)` | 4 | `bool`; the NIST P-256 curve of passkeys, `signature` the 64 bytes of r and s, over `hash`, which is the digest itself |
+| `ed25519.verify(message, signature, key)` | `(ed25519-verify message signature key)` | 6 | `bool`; `message` up to 1 MiB, `signature` 64 bytes, `key` 32 bytes |
+| `bitcoin.tx_output(tx_bytes, vout)` | `(get-bitcoin-tx-output? tx_bytes vout)` | 6 | `Result<{ amount: uint, script: Buff<1024>, txid: Buff<32> }, uint>`: the output `vout` of a serialized transaction and its txid, in internal byte order; `err(1)` not a transaction, `err(2)` no such output, `err(3)` a script over 1,024 bytes |
+| `bitcoin.verify_merkle_proof(leaf, root, index, count, siblings)` | `(verify-merkle-proof leaf root index count siblings)` | 6 | `bool`: whether `leaf` is the transaction `index` of the `count` of a block whose merkle root is `root`; `siblings` a `List<Buff<32>, 24>` |
+| `contract.hash(p)` | `(contract-hash? p)` | 4 | `Result<Buff<32>, uint>`, the SHA-512/256 of the code of the contract; `err(1)` for a standard principal, `err(2)` for a contract that does not exist |
+| `principal.construct(version, bytes)`, `principal.construct(version, bytes, name)` | `(principal-construct? version bytes)`, `(principal-construct? version bytes name)` | 2 | `Result<principal, E>`, a standard or a contract principal; the error `E` is a tuple of an `error_code` (`0`: a version of another network, the principal in its `value`; `1`: a bad version or hash; `2`: a bad name) and a `value: principal?` |
+| `principal.of(key)` | `(principal-of? key)` | 1 | `Result<principal, uint>`, the principal of a public key on the network; `err(1)` for an invalid key |
+
+What to know:
+
+- **`secp256r1.verify` takes the digest**, as `secp256k1.verify` does: a P-256 signature made over a message by WebAuthn or a hardware key is checked against `message.sha256()`. `ed25519.verify` takes the message itself.
+- **Byte order.** The `txid` of `bitcoin.tx_output` is in internal order, the raw double SHA-256, ready for `bitcoin.verify_merkle_proof`; block explorers show it reversed.
+- **`principal.construct` has a field that Lucid cannot spell**: Clarity names it `error_code`, with an underscore, which Lucid writes between backticks in a type (`{ `` `error_code` ``: uint, value: principal? }`) and in a read (`` e.`error_code` ``).
+- **`principal.of` and `contract.of` are parallel in spelling only**: the first returns a `Result` and depends on the network, the second a plain principal.
+- **The roots are reserved.** `secp256k1`, `secp256r1`, `ed25519` and `bitcoin` cannot name a declaration, a parameter or a binding (`@name("bitcoin")` publishes such a name), and `principal` stays a type everywhere but before `.construct` and `.of`. A tuple field may bear these names.
 
 ## List literals
 

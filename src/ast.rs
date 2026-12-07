@@ -12,9 +12,22 @@ pub struct Error {
     pub end: Option<At>,
     pub message: String,
 }
-// Context roots: `tx.sender`, `contract.self`, `stx.transfer(…)`, `block.height`, `chain.id`.
-// Written without backticks, these words are never an ordinary name.
-pub const ROOTS: &[&str] = &["tx", "contract", "stx", "block", "chain"];
+// Context roots: `tx.sender`, `contract.self`, `stx.transfer(…)`, `block.height`, `chain.id`;
+// since v0.14 (group B), the roots of the signatures, of Bitcoin, and `principal`, a type
+// everywhere else, before `.construct(…)` and `.of(…)`. Written without backticks, these words
+// are never an ordinary name. The editor grammars highlight them, and their tests read this list.
+pub const ROOTS: &[&str] = &[
+    "tx",
+    "contract",
+    "stx",
+    "block",
+    "chain",
+    "secp256k1",
+    "secp256r1",
+    "ed25519",
+    "bitcoin",
+    "principal",
+];
 // Free functions of the standard library (v0.12): `from_consensus_buff<T>(buffer)` and
 // `to_consensus_buff(value)`. Reserved like the roots: never the name of a declaration, a
 // parameter or a binding.

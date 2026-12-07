@@ -4355,7 +4355,13 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let failure = types::tuple(vec![
-                    types::field("error_code", Ty::Uint),
+                    // Clarity names this field `error_code`, which Lucid writes between
+                    // backticks (`error_code` would publish `error-code`).
+                    Field {
+                        name: "error_code".to_owned(),
+                        shown: "`error_code`".to_owned(),
+                        ty: Ty::Uint,
+                    },
                     types::field("value", optional(Ty::Principal)),
                 ]);
                 response(Ty::Principal, failure)
@@ -5642,7 +5648,7 @@ mod tests {
             ("clarity::secp256k1_verify(h, sig, k)", "bool"),
             ("clarity::`contract-hash?`(.token)", "Result<Buff<32>, uint>"),
             ("clarity::`principal-destruct?`(tx.sender)", "Result<{ hash_bytes: Buff<20>, name: Ascii<40>?, version: Buff<1> }, { hash_bytes: Buff<20>, name: Ascii<40>?, version: Buff<1> }>"),
-            ("clarity::`principal-construct?`(0x1a, clarity::hash160(k))", "Result<principal, { error_code: uint, value: principal? }>"),
+            ("clarity::`principal-construct?`(0x1a, clarity::hash160(k))", "Result<principal, { `error_code`: uint, value: principal? }>"),
             ("clarity::stx_account(tx.sender).locked", "uint"),
             ("clarity::`tx-sponsor?`", "principal?"),
             ("clarity::stacks_block_height + clarity::chain_id", "uint"),
@@ -5754,6 +5760,42 @@ mod tests {
         accepted(&[
             "private fn g(): Result<uint, uint> { return err(1u); } readonly fn f(): uint { return g().err()!; }",
             "private fn g(): Result<uint, uint> { return err(1u); } readonly fn f(): Result<uint, uint> { let e = g().err() ?? return err(7u); return ok(e); }",
+        ]);
+    }
+    #[test]
+    fn roots_of_v014_take_the_signature_of_their_primitive() {
+        let d = "state h: Buff<32> = 0x; state k: Buff<33> = 0x; state sig: Buff<65> = 0x; \
+                 state r: Buff<64> = 0x; state e: Buff<32> = 0x;";
+        for (expr, expected) in [
+            ("secp256k1.verify(h, sig, k)", "bool"),
+            ("secp256k1.recover(h, sig)", "Result<Buff<33>, uint>"),
+            ("secp256k1.decompress(k)", "Result<Buff<65>, uint>"),
+            ("secp256r1.verify(h, r, k)", "bool"),
+            ("ed25519.verify(0x01, r, e)", "bool"),
+            (
+                "bitcoin.tx_output(0x00, 0)",
+                "Result<{ amount: uint, script: Buff<1024>, txid: Buff<32> }, uint>",
+            ),
+            ("bitcoin.verify_merkle_proof(h, h, 0, 1, [h])", "bool"),
+            ("contract.hash(.token)", "Result<Buff<32>, uint>"),
+            (
+                "principal.construct(0x1a, 0x00)",
+                "Result<principal, { `error_code`: uint, value: principal? }>",
+            ),
+            (
+                "principal.construct(0x1a, 0x00, \"a\")",
+                "Result<principal, { `error_code`: uint, value: principal? }>",
+            ),
+            ("principal.of(k)", "Result<principal, uint>"),
+        ] {
+            assert_eq!(ty_in(d, expr), expected, "{expr}");
+        }
+        refused(&[
+            ("readonly fn f(d: Buff<32>, s: Buff<66>, k: Buff<33>): bool { return secp256k1.verify(d, s, k); }", "s", "argument of `secp256k1.verify`: expected Buff<65>, found Buff<66>"),
+            ("readonly fn f(d: Buff<32>, s: Buff<65>, k: Buff<33>): bool { return secp256r1.verify(d, s, k); }", "s", "argument of `secp256r1.verify`: expected Buff<64>, found Buff<65>"),
+            ("readonly fn f(n: uint): bool { return contract.hash(n).is_ok(); }", "n", "argument of `contract.hash`: expected principal, found uint"),
+            ("readonly fn f(raw: Buff<4>): bool { return bitcoin.tx_output(raw, -1).is_ok(); }", "-1", "argument of `bitcoin.tx_output`: expected uint, found int"),
+            ("readonly fn f(n: Ascii<41>): bool { return principal.construct(0x1a, 0x00, n).is_ok(); }", "n", "expected Ascii<40>, found Ascii<41>"),
         ]);
     }
     #[test]
