@@ -24,6 +24,7 @@ The manifest of the examples:
 
 ```json
 {
+  "lucidc": "0.13.0",
   "epoch": "4.1",
   "out_dir": "examples/clarity",
   "contracts": [
@@ -70,12 +71,12 @@ The text file `build/<epoch>/CURRENT` holds the name of the active folder. The c
 <path>/examples/clarity/token.clar:5:38: error: differs from the Clarity compiled from <path>/examples/Token.luc
  5 | (define-constant ZERO_AMOUNT (err u102))
    |                                      ^^^
-lucidc: error: 1 published file is not the Clarity compiled now: `lucidc build` rewrites it; the manifest pins no compiler: pin this one, `"lucidc": "0.13.0-dev"`, so that the published Clarity can always be rebuilt byte for byte
+lucidc: error: 1 published file is not the Clarity compiled now: `lucidc build` rewrites it
 ```
 
 `lucidc build` names the files by their absolute path, `<path>` being the folder of the manifest. Without `out_dir`, `--check` has nothing to compare and is refused. It is the step of a continuous integration that keeps the committed Clarity equal to its sources; the one of Lucid runs it on the examples ([Annotations in GitHub Actions](#annotations-in-github-actions)). For a single contract, `lucidc FILE.luc -o OUTPUT.clar --check` compares in the same way with `OUTPUT.clar`, without writing it.
 
-**The compiler pinned.** Another version of `lucidc` may write other Clarity for the same sources (0.13 rewrites the Clarity of 0.12, and the patch release 0.10.1 changed it too), and only the compiler decides it: Clarinet validates and lints, it writes nothing. To rebuild the published Clarity byte for byte, a project names the exact version that builds it, `"lucidc": "0.13.0"`: any other version refuses the manifest before reading a source, `` lucidc: error: <path>/lucid.json: this project pins lucidc 0.13.0, and this is lucidc 0.14.0: another version may produce other Clarity. Build it with lucidc 0.13.0, or change the pin and review the differences with `lucidc build --check` ``. The value is a version, `MAJOR.MINOR.PATCH` with an optional pre-release; a range (`^0.13`, `~0.13.0`) is refused. A build between two releases is a pre-release, `0.13.0-dev` for the development of 0.13, which no project pinned to a release accepts. `lucidc build` does not ask for a pin; `--check` suggests one when it finds a difference in a project without it.
+**The compiler pinned.** Another version of `lucidc` may write other Clarity for the same sources (0.13 rewrites the Clarity of 0.12, and the patch release 0.10.1 changed it too), and only the compiler decides it: Clarinet validates and lints, it writes nothing. To rebuild the published Clarity byte for byte, a project names the exact version that builds it, `"lucidc": "0.13.0"`: any other version refuses the manifest before reading a source, `` lucidc: error: <path>/lucid.json: this project pins lucidc 0.13.0, and this is lucidc 0.14.0: another version may produce other Clarity. Build it with lucidc 0.13.0, or change the pin and review the differences with `lucidc build --check` ``. The value is a version, `MAJOR.MINOR.PATCH` with an optional pre-release; a range (`^0.13`, `~0.13.0`) is refused. A build between two releases is a pre-release, `0.14.0-dev` for the development of 0.14, which no project pinned to a release accepts. `lucidc build` does not ask for a pin; `--check` suggests one when it finds a difference in a project without it, at the end of the count: `` …rewrites it; the manifest pins no compiler: pin this one, `"lucidc": "0.13.0"`, so that the published Clarity can always be rebuilt byte for byte ``. The manifest of the examples pins 0.13.0.
 
 ## Formatting the sources: `lucidc fmt`
 

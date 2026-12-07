@@ -92,7 +92,7 @@ fn parse_manifest(text: &str) -> Result<Manifest, String> {
 // The version of this compiler, as `lucidc --version` prints it.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 // The `lucidc` field of a manifest: an exact version, `MAJOR.MINOR.PATCH` with an optional
-// pre-release (`0.13.0-dev`), which must be this one.
+// pre-release (`0.14.0-dev`, a build between two releases), which must be this one.
 // `format`: for `lucidc fmt`, whose layout may change between versions as the Clarity may.
 fn pinned(version: &str, format: bool) -> Result<(), String> {
     let (core, pre) = version.split_once('-').unwrap_or((version, ""));
@@ -519,7 +519,8 @@ mod tests {
         // The version of this compiler, exactly; any other is refused, and so is a range.
         assert_eq!(pinned(VERSION, false), Ok(()));
         assert_eq!(pinned(VERSION, true), Ok(()));
-        for other in ["0.12.0", "0.13.0", "1.0.0", "0.13.0-rc.1", "0.13.0-dev2"] {
+        // The development build of a version is not that version.
+        for other in ["0.12.0", "0.13.0-dev", "0.13.1", "1.0.0", "0.13.0-rc.1"] {
             let refused = pinned(other, false).unwrap_err();
             assert!(
                 refused.starts_with(&format!(

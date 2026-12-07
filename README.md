@@ -10,7 +10,7 @@ The compiler, `lucidc`, is written in Rust. It checks names and types itself, gi
 
 - **The published contract stays readable.** Lucid adds no runtime and no function you did not write: `require(c, ERR)` is `(asserts! c ERR)`, `m[k] = v;` is `(map-set m k v)`, `x?` is `(try! x)`. A name has one spelling in each language, `last_id` ↔ `last-id`, in both directions.
 - **Errors before deployment, in Lucid terms.** The type checker answers before Clarinet, in one or two milliseconds, at the position of the faulty expression, and never refuses a program that Clarinet accepts. Nineteen warnings flag constructs that compile but often hide a defect (`x!` that aborts without an error code, `tx.sender` inside `as contract`, an ignored `insert`, the time of the current block, always `none`, a token transfer from a sender that nothing checks…), and the lints that Clarinet finds in the produced Clarity are relayed.
-- **Measured, not claimed.** Of the 148 entries active in Clarity 7, 105 have a dedicated Lucid form, 43 a qualified form `clarity::name(…)`, and none needs an embedded `clarity` block any more (4 in 0.11.0). Every form is compiled and executed in simnet; the [coverage matrix](docs/coverage-matrix.html) shows the examples. Eight real contracts (DeFi lending, NFT collection, DAO, multisig, treasury, BNS resolver…) were ported and are compared in simnet with their originals: results, events, balances and ABI.
+- **Measured, not claimed.** Of the 148 entries active in Clarity 7, 106 have a dedicated Lucid form, 42 a qualified form `clarity::name(…)`, and none needs an embedded `clarity` block any more (4 in 0.11.0). Every form is compiled and executed in simnet; the [coverage matrix](docs/coverage-matrix.html) shows the examples. Eight real contracts (DeFi lending, NFT collection, DAO, multisig, treasury, BNS resolver…) were ported and are compared in simnet with their originals: results, events, balances and ABI.
 
 ## Example
 
@@ -133,9 +133,9 @@ manifest=$(./target/release/lucidc build) &&
 
 ## Project status
 
-Lucid 0.12.0 targets Clarity 7 at epoch 4.1, its only target. Clarity 7 is active on testnet and activates on mainnet at Bitcoin block 979,500 (SIP-046), expected around December 9, 2026. A Lucid contract can still call contracts deployed in earlier Clarity versions.
+Lucid 0.13.0 targets Clarity 7 at epoch 4.1, its only target. Clarity 7 is active on testnet and activates on mainnet at Bitcoin block 979,500 (SIP-046), expected around December 9, 2026. A Lucid contract can still call contracts deployed in earlier Clarity versions.
 
-The language is before 1.0 and still changes in breaking ways: a removed form is refused with a message that gives the new one, and [docs/migration.md](docs/migration.md) lists the changes. The [changelog](CHANGELOG.md) records each version with its measurements, the last one 0.12.0 (unified imports, Lucid forms for the last four block-only primitives, effect analysis of `readonly` functions, depth checks of the produced Clarity, type aliases, the warning `unchecked-sender`, the lints of Clarinet relayed, documentation snippets compiled by the tests); the [roadmap](PLAN.md) gives the next version, v0.13: source maps, a formatter, a language server and the question of comments in the published Clarity.
+The language is before 1.0 and still changes in breaking ways: a removed form is refused with a message that gives the new one, and [docs/migration.md](docs/migration.md) lists the changes. The [changelog](CHANGELOG.md) records each version with its measurements, the last one 0.13.0 (a published Clarity that reads like hand-written Clarity, every diagnostic with its range and as JSON, the lints of Clarinet placed at the Lucid source, the published Clarity checked and the compiler pinned, the formatter `lucidc fmt`, `///` doc comments checked by the compiler and published on request); the [roadmap](PLAN.md) gives the next version, v0.14: a language server, a tree-sitter grammar and a VS Code extension.
 
 ## Documentation
 

@@ -1,4 +1,5 @@
 {
+  "lucidc": "0.13.0",
   "epoch": "4.1",
   "out_dir": "examples/clarity",
   "contracts": [
