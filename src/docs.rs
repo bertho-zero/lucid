@@ -4,9 +4,11 @@
 // summary; two tags, `@param name text` and `@error ERR_NAME text`, come last, and `[name]`
 // links to a Lucid name. This file reads the comments and checks them: `unused-doc` for a doc
 // comment that documents nothing, `doc-tag` for a tag or a text that Lucid does not read as the
-// writer meant, `doc-reference` for a tag or a link that names nothing. Nothing here changes the
-// Clarity.
+// writer meant, `doc-reference` for a tag or a link that names nothing, `doc-errors` for an
+// `@error` list that differs from the errors the function returns (exits.rs). Nothing here
+// changes the Clarity.
 use crate::ast::{At, DeclKind, Module, Name, Origin, Type};
+use crate::exits::ErrorSet;
 use crate::lexer::Lexer;
 use crate::names;
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const UNUSED_DOC: &str = "unused-doc";
 pub const DOC_TAG: &str = "doc-tag";
 pub const DOC_REFERENCE: &str = "doc-reference";
+pub const DOC_ERRORS: &str = "doc-errors";
 
 // A line of a doc comment: its `///`, and its text, after `///` and one space, without the end
 // of the line and the spaces before it. `text` is `src[text_at..text_at + text.len()]`.
@@ -418,6 +421,8 @@ pub struct Subject<'a> {
     pub kind: Documented,
     pub owner: Option<&'a Name>,
     pub params: &'a [(Name, Type)],
+    // For a function, the error constants it returns, which its `@error` list must give.
+    pub errors: Option<&'a ErrorSet>,
 }
 impl<'a> Subject<'a> {
     pub fn of(kind: Documented) -> Self {
@@ -425,6 +430,7 @@ impl<'a> Subject<'a> {
             kind,
             owner: None,
             params: &[],
+            errors: None,
         }
     }
     pub fn function(kind: Documented, owner: &'a Name, params: &'a [(Name, Type)]) -> Self {
@@ -432,6 +438,7 @@ impl<'a> Subject<'a> {
             kind,
             owner: Some(owner),
             params,
+            errors: None,
         }
     }
     // `transfer`, or the method `price`.
@@ -558,6 +565,10 @@ impl Scope {
             constants,
             renamed,
         }
+    }
+    // Whether `name` is a constant, and an error constant (`None`: no constant).
+    pub fn error(&self, name: &str) -> Option<bool> {
+        self.constants.get(name).copied()
     }
     // A name written in its file's spelling or in its Clarity spelling: the name to write
     // instead, and why.
@@ -835,8 +846,79 @@ fn foreign(word: &str) -> Option<String> {
     };
     Some(format!("{written} is not a Lucid doc tag: {advice}"))
 }
-// The `doc-tag` and `doc-reference` warnings of the doc comment of `subject`, whose names are
-// looked up in `scope`.
+// `doc-errors`: once the doc of a function lists an `@error`, its list gives each error constant
+// that the function returns (`set`), and, when the set is complete, no other.
+fn error_list(
+    reading: &Reading,
+    subject: &Subject,
+    set: &ErrorSet,
+    scope: &Scope,
+    src: &str,
+) -> Vec<Finding> {
+    let listed: Vec<&Tag> = reading.tags.iter().filter(|t| t.word == "error").collect();
+    let Some(last) = listed.last() else {
+        return vec![];
+    };
+    let owner = subject.owner();
+    let named: BTreeSet<&str> = listed
+        .iter()
+        .filter_map(|t| t.name.as_ref())
+        .map(|(_, n)| n.as_str())
+        .collect();
+    let mut out = vec![];
+    for (constant, exit) in &set.constants {
+        if named.contains(constant.as_str()) {
+            continue;
+        }
+        let line = src[..exit.at].matches('\n').count() + 1;
+        let start = src[..exit.at].rfind('\n').map_or(0, |i| i + 1);
+        let text = src[start..line_end(src, start)].trim();
+        let shown = if text.chars().count() <= 60 {
+            format!(" ({})", names::code(text))
+        } else {
+            String::new()
+        };
+        let through = exit
+            .through
+            .as_ref()
+            .map_or_else(String::new, |g| format!(" through `{g}`"));
+        out.push(Finding {
+            name: DOC_ERRORS,
+            at: last.at,
+            end: last.end,
+            message: format!(
+                "the doc of {owner} lists its errors but not `{constant}`, which {owner} \
+                 returns{through} at line {line}{shown}: add `@error {constant}`"
+            ),
+        });
+    }
+    if set.complete {
+        let mut seen = BTreeSet::new();
+        for tag in &listed {
+            let Some((at, name)) = &tag.name else {
+                continue;
+            };
+            if scope.error(name) != Some(true)
+                || set.constants.contains_key(name)
+                || !seen.insert(name)
+            {
+                continue;
+            }
+            out.push(Finding {
+                name: DOC_ERRORS,
+                at: *at,
+                end: at + name.len(),
+                message: format!(
+                    "`@error {name}`: {owner} never returns it, neither directly nor through \
+                     the functions of the contract it calls; remove the line"
+                ),
+            });
+        }
+    }
+    out
+}
+// The `doc-tag`, `doc-reference` and `doc-errors` warnings of the doc comment of `subject`,
+// whose names are looked up in `scope`.
 pub fn check(doc: &Doc, subject: &Subject, scope: &Scope, src: &str) -> Vec<Finding> {
     let kind = subject.kind;
     let reading = doc.read();
@@ -922,6 +1004,9 @@ pub fn check(doc: &Doc, subject: &Subject, scope: &Scope, src: &str) -> Vec<Find
     }
     for l in &reading.links {
         out.extend(link(l, &src[l.at..l.end], subject, scope));
+    }
+    if let (Documented::Function, Some(set)) = (kind, subject.errors) {
+        out.extend(error_list(&reading, subject, set, scope, src));
     }
     if let Some(i) = reading.after_tags {
         let line = &doc.lines[i];

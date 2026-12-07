@@ -6,6 +6,7 @@
 // known to resolve, with the rules of lower.rs.
 use crate::ast::*;
 use crate::docs::{self, Documented, Scope, Subject};
+use crate::exits::ErrorSet;
 use crate::lower::{block_family, Deep, Family};
 use crate::names;
 use crate::typer::{Diagnostic, FoldOrder, Severity, Typed};
@@ -31,6 +32,7 @@ pub const UNCHECKED_SENDER: &str = "unchecked-sender";
 pub const UNUSED_DOC: &str = docs::UNUSED_DOC;
 pub const DOC_TAG: &str = docs::DOC_TAG;
 pub const DOC_REFERENCE: &str = docs::DOC_REFERENCE;
+pub const DOC_ERRORS: &str = docs::DOC_ERRORS;
 // Warnings that no longer exist: `@allow` and the `allow` of the manifest refuse their name,
 // with why.
 pub const RETIRED: &[(&str, &str)] = &[(
@@ -181,6 +183,10 @@ pub const WARNINGS: &[(&str, &str)] = &[
         DOC_REFERENCE,
         "doc comment whose @param, @error or [link] names nothing",
     ),
+    (
+        DOC_ERRORS,
+        "@error list of a function that differs from the error constants it returns",
+    ),
     (UNUSED_ALLOW, "@allow(name) that silences no warning"),
 ];
 // The names a parameter of an accumulator, or of an item, usually has: a function given to
@@ -320,8 +326,10 @@ struct Lint<'a> {
     // The comments of the file that document nothing (docs.rs), and whether each one is
     // reported: by the innermost statement, function or contract that holds it.
     strays: Vec<(&'a Stray, bool)>,
-    // The names that the doc comments of the file can name.
+    // The names that the doc comments of the file can name, and the error constants that each
+    // function returns, computed when a doc comment lists one (exits.rs).
     scope: Scope,
+    errors: BTreeMap<String, ErrorSet>,
     // Whether the walk is in a function, for the message of `unused-doc`.
     function: bool,
     out: Vec<Diagnostic>,
@@ -342,11 +350,22 @@ pub fn lint<'a>(module: &'a Module, typed: &'a Typed, deep: &[Deep]) -> Vec<Diag
         source: &module.source,
         strays: module.strays.iter().map(|s| (s, false)).collect(),
         scope: Scope::of(module),
+        errors: BTreeMap::new(),
         function: false,
         out: vec![],
     };
     for d in &module.decls {
         l.collect(d);
+    }
+    let listed = module.decls.iter().any(|d| {
+        matches!(d.kind, DeclKind::Fn(..))
+            && d.doc
+                .as_ref()
+                .is_some_and(|doc| doc.read().tags.iter().any(|t| t.word == "error"))
+    });
+    if listed {
+        let scope = &l.scope;
+        l.errors = crate::exits::sets(module, typed, &|name| scope.error(name));
     }
     l.open(&module.allow);
     if let Some(doc) = &module.doc {
@@ -449,7 +468,12 @@ impl<'a> Lint<'a> {
     // `doc-tag`: the doc comment of a declaration, and those of its fields or methods.
     fn docs(&mut self, d: &Decl) {
         if let (DeclKind::Fn(_, n, params, ..), Some(doc)) = (&d.kind, &d.doc) {
-            return self.doc(doc, &Subject::function(Documented::Function, n, params));
+            let errors = std::mem::take(&mut self.errors);
+            let mut subject = Subject::function(Documented::Function, n, params);
+            subject.errors = errors.get(&n.text);
+            self.doc(doc, &subject);
+            self.errors = errors;
+            return;
         }
         let kind = match &d.kind {
             DeclKind::Const(_, _, value) => Documented::Constant {
@@ -3451,10 +3475,71 @@ mod tests {
         );
     }
     #[test]
+    fn an_error_list_is_checked_against_the_errors_returned() {
+        let found = |src: &str| -> Vec<(&'static str, String, String)> {
+            let module = Parser::parse(src).unwrap_or_else(|e| panic!("{src}: {e}"));
+            let typed = typer::check(&module, None);
+            assert!(
+                typed.errors.is_empty(),
+                "{src}: {}",
+                typed.errors[0].message
+            );
+            lint(&module, &typed, &[])
+                .into_iter()
+                .map(|d| match d.severity {
+                    Severity::Warning(name) => (name, src[d.at..d.end].to_owned(), d.message),
+                    Severity::Error => panic!("{src}: {}", d.message),
+                })
+                .collect()
+        };
+        let src = "contract C {\n\
+            const ERR_A = err(1);\nconst ERR_B = err(2);\nconst ERR_C = err(3);\n\
+            /// @error ERR_A\n\
+            private fn check(c: bool): Result<bool, uint> {\nrequire(c, ERR_A);\nreturn ok(true); }\n\
+            /// Lists one error of three, and one it never returns.\n///\n\
+            /// @error ERR_B\n/// @error ERR_C\n\
+            public fn f(c: bool, n: uint): Result<bool, uint> {\nrequire(n > 0, ERR_B);\n\
+            check(c)?;\nreturn ok(true); }\n\
+            /// Open: a response rebuilt; nothing is said of what it does not find.\n///\n\
+            /// @error ERR_C\n\
+            public fn g(r: Result<bool, uint>): Result<bool, uint> {\n\
+            return match r { ok(v) => ok(v), err(e) => err(e) }; }\n\
+            /// No `@error`: not checked.\n\
+            public fn h(): Result<bool, uint> { return ERR_C; }\n\
+            /// @error ERR_A\n@allow(doc-errors)\n\
+            public fn k(): Result<bool, uint> { return ERR_C; } }";
+        let warned = found(src);
+        let shown: Vec<(&str, &str)> = warned.iter().map(|(n, at, _)| (*n, at.as_str())).collect();
+        assert_eq!(shown, [(DOC_ERRORS, "@error"), (DOC_ERRORS, "ERR_C"),]);
+        assert_eq!(
+            warned[0].2,
+            "the doc of `f` lists its errors but not `ERR_A`, which `f` returns through `check` \
+             at line 15 (`check(c)?;`): add `@error ERR_A`"
+        );
+        assert_eq!(
+            warned[1].2,
+            "`@error ERR_C`: `f` never returns it, neither directly nor through the functions \
+             of the contract it calls; remove the line"
+        );
+        // A constant that the doc misses, returned directly.
+        let missing = found(
+            "contract C {\nconst ERR_A = err(1);\nconst ERR_B = err(2);\n\
+             /// @error ERR_A\npublic fn f(n: uint): Result<bool, uint> {\n\
+             require(n > 0, ERR_A);\nlet m = n - 1;\nrequire(m > 0, ERR_B);\nreturn ok(true); } }",
+        );
+        assert_eq!(
+            missing.iter().map(|w| w.2.as_str()).collect::<Vec<_>>(),
+            [
+                "the doc of `f` lists its errors but not `ERR_B`, which `f` returns at line 8 \
+              (`require(m > 0, ERR_B);`): add `@error ERR_B`"
+            ]
+        );
+    }
+    #[test]
     fn every_warning_is_documented_once() {
         let names: BTreeSet<&str> = WARNINGS.iter().map(|w| w.0).collect();
         assert_eq!(names.len(), WARNINGS.len());
-        assert_eq!(names.len(), 18);
+        assert_eq!(names.len(), 19);
         // A retired warning is no longer one, and its name is refused with the reason.
         for (retired, why) in RETIRED {
             assert!(!names.contains(retired), "{retired}");

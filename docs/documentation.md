@@ -1,6 +1,6 @@
 # Documenting a contract: doc comments
 
-A comment that starts with three slashes, `///`, documents the declaration that follows it: it is a doc comment (since v0.13). Its text is Markdown, as in Rust: the first paragraph is the summary, the paragraphs after it are the details, `[name]` links to a declaration, and two tags, `@param` and `@error`, come last. The compiler attaches each doc comment to its declaration and checks it with three warnings: `unused-doc` where it documents nothing, `doc-tag` for its form, `doc-reference` for the names its tags and links give. It does not copy doc comments into the produced Clarity, which is the same, byte for byte, with or without them.
+A comment that starts with three slashes, `///`, documents the declaration that follows it: it is a doc comment (since v0.13). Its text is Markdown, as in Rust: the first paragraph is the summary, the paragraphs after it are the details, `[name]` links to a declaration, and two tags, `@param` and `@error`, come last. The compiler attaches each doc comment to its declaration and checks it with four warnings: `unused-doc` where it documents nothing, `doc-tag` for its form, `doc-reference` for the names its tags and links give, `doc-errors` for the list of the errors of a function, which it compares with the errors the function returns. It does not copy doc comments into the produced Clarity, which is the same, byte for byte, with or without them.
 
 ```lucid
 /// A vault that holds STX for its depositors.
@@ -91,9 +91,20 @@ The text is Markdown (CommonMark):
 
 An error is described once, by the doc of its constant; `@error` without text refers to that reason, and its text, when present, says when the function returns it (`@error ERR_ZERO The amount is zero.`). The constant of an `@error` has the value `err(…)`, or is the name of such a constant (`const ERR_NONE = ERR_ZERO;`); it is declared in the contract, imported, or defined by a `clarity` block (`(define-constant ERR_X (err u1))`).
 
+## The errors a function returns
+
+The compiler computes the error constants that each function can return:
+
+- the error of `require(c, ERR_X)` and of `x ?? return ERR_X`, `return ERR_X`, and `ERR_X` as the value of the function or of a branch of that value (`if c { ERR_X } else { ok(v) }`, an arm of a `match`), wherever they stand in the function (in a branch, a statement `match`, the body of an asset block);
+- the errors of a function of the contract whose response it propagates or returns: `check(…)?`, `return check(…)`, `xs.fold(step, …)` returned or followed by `?`. `check(…) ?? return ERR_Y` returns `ERR_Y`, not the errors of `check`.
+
+A constant counts under its own name: `const ERR_NONE = ERR_ZERO;` returned is `ERR_NONE`. The errors of native operations (`ft-transfer?` returns `err u1` to `err u3`) and of other contracts are no constants of the contract, and are left out. An exit whose error no constant names (a response rebuilt by a `match`, `err(e)`, a binding that holds a response, an `err(7)` written in place, a `clarity` block) leaves the set open: the function may return constants that the compiler does not see.
+
+Writing the list is a choice: once the doc of a function lists one `@error`, the list must give every error constant that the function returns, and, when the set is not open, no other (`doc-errors`, below). A function without `@error` is not checked.
+
 ## Warnings
 
-Three warnings check doc comments. Like the other warnings ([Warnings](warnings.md)), they change nothing in the Clarity, `--deny-warnings` makes them blocking, and `@allow(unused-doc)`, `@allow(doc-tag)` or `@allow(doc-reference)` silences them where the warnings of a declaration are silenced: before a function for its doc and its body, before a statement for that statement, before `contract` for the whole contract; in a file without `contract`, the `allow` field of `lucid.json` only.
+Four warnings check doc comments. Like the other warnings ([Warnings](warnings.md)), they change nothing in the Clarity, `--deny-warnings` makes them blocking, and `@allow(unused-doc)`, `@allow(doc-tag)`, `@allow(doc-reference)` or `@allow(doc-errors)` silences them where the warnings of a declaration are silenced: before a function for its doc and its body, before a statement for that statement, before `contract` for the whole contract; in a file without `contract`, the `allow` field of `lucid.json` only.
 
 **`unused-doc`: a doc comment that documents nothing.** Inside a function, before a statement or at the end of a block, write `//`:
 
@@ -212,3 +223,50 @@ Vault.luc:9:16: warning[doc-reference]: `@error ERR_EMPTY` names no constant of 
 | `[name]` that names nothing | The closest name; `\[name\]` for brackets, `` `name` `` for code |
 | `[get-balance]`, the Clarity spelling of a name | The Lucid name, `[get_balance]` |
 | `[Quote.prise]`, a member that the struct or the interface does not have; `[tx.sender]`, a member of something else | Its fields or methods, and the closest one; `` `tx.sender` `` for code |
+
+**`doc-errors`: the list of the errors of a function, against the errors it returns.** A constant that the function returns and the list leaves out is reported at the last `@error`, with the line where the function returns it, directly or through another function; a constant of the list that the function never returns is reported at its name, unless the set is open:
+
+```lucid
+contract Vault {
+    /// The vault is paused.
+    const ERR_PAUSED = err(100);
+    /// The caller has no deposit.
+    const ERR_NO_DEPOSIT = err(101);
+    /// The caller is not the owner.
+    const ERR_OWNER_ONLY = err(102);
+    const OWNER = tx.sender;
+
+    state paused: bool = false;
+    map deposits: Map<principal, uint>;
+
+    /// Pauses or resumes the vault.
+    ///
+    /// @param on Whether to pause.
+    /// @error ERR_OWNER_ONLY
+    public fn pause(on: bool): Result<bool, uint> {
+        require(tx.sender == OWNER, ERR_OWNER_ONLY);
+        paused = on;
+        return ok(true);
+    }
+
+    /// Clears the deposit of the caller and returns its amount.
+    ///
+    /// @error ERR_NO_DEPOSIT The caller has no deposit.
+    /// @error ERR_OWNER_ONLY
+    public fn withdraw(): Result<uint, uint> {
+        require(!paused, ERR_PAUSED);
+        let amount = deposits[tx.sender] ?? return ERR_NO_DEPOSIT;
+        deposits[tx.sender] = 0;
+        return ok(amount);
+    }
+}
+```
+
+```text
+Vault.luc:26:9: warning[doc-errors]: the doc of `withdraw` lists its errors but not `ERR_PAUSED`, which `withdraw` returns at line 28 (`require(!paused, ERR_PAUSED);`): add `@error ERR_PAUSED`
+ 26 |     /// @error ERR_OWNER_ONLY
+    |         ^^^^^^
+Vault.luc:26:16: warning[doc-errors]: `@error ERR_OWNER_ONLY`: `withdraw` never returns it, neither directly nor through the functions of the contract it calls; remove the line
+ 26 |     /// @error ERR_OWNER_ONLY
+    |                ^^^^^^^^^^^^^^
+```

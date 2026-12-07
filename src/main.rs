@@ -2,6 +2,7 @@ mod ast;
 mod clarity;
 mod diagnostics;
 mod docs;
+mod exits;
 mod fmt;
 mod lexer;
 mod lint;

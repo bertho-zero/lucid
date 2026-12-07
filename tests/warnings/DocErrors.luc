@@ -1,0 +1,99 @@
+// doc-errors: the `@error` list of a function that differs from the error constants it returns:
+// a constant that the function returns and the list leaves out, directly (`require`,
+// `?? return`, `return`, a branch of its value) or through a function of the contract whose
+// response it propagates or returns; a constant of the list that it never returns, when every
+// error it returns is named by a constant. A function without `@error`, the errors of native
+// operations, and a response rebuilt by a `match` (which leaves the list unchecked for what it
+// does not find) are not reported.
+// warning 49:9 [doc-errors] the doc of `withdraw` lists its errors but not `ERR_PAUSED`, which `withdraw` returns at line 51 (`require(!paused, ERR_PAUSED);`): add `@error ERR_PAUSED`
+// warning 49:9 [doc-errors] the doc of `withdraw` lists its errors but not `ERR_ZERO`, which `withdraw` returns at line 54 (`return ERR_ZERO;`): add `@error ERR_ZERO`
+// warning 49:16 [doc-errors] `@error ERR_OWNER_ONLY`: `withdraw` never returns it, neither directly nor through the functions of the contract it calls; remove the line
+// warning 63:9 [doc-errors] the doc of `mint` lists its errors but not `ERR_OWNER_ONLY`, which `mint` returns through `mint_checked` at line 65: add `@error ERR_OWNER_ONLY`
+
+/// A vault of a fungible token.
+contract DocErrors {
+    /// The caller is not the owner.
+    const ERR_OWNER_ONLY = err(100);
+    /// The vault is paused.
+    const ERR_PAUSED = err(101);
+    /// The holder has no balance.
+    const ERR_NO_BALANCE = err(102);
+    /// The amount is zero.
+    const ERR_ZERO = err(103);
+    const OWNER = tx.sender;
+
+    state paused: bool = false;
+    map balances: Map<principal, uint>;
+    fungible coin: Token;
+
+    /// Pauses or resumes the vault.
+    ///
+    /// @param on Whether to pause.
+    /// @error ERR_OWNER_ONLY The caller is not the owner.
+    public fn pause(on: bool): Result<bool, uint> {
+        check_owner()?;
+        paused = on;
+        return ok(true);
+    }
+
+    /// Fails unless the caller is the owner.
+    private fn check_owner(): Result<bool, uint> {
+        require(tx.sender == OWNER, ERR_OWNER_ONLY);
+        return ok(true);
+    }
+
+    /// Withdraws `amount` of the caller's balance.
+    ///
+    /// @param amount The amount.
+    /// @error ERR_NO_BALANCE The caller has nothing.
+    /// @error ERR_OWNER_ONLY Never: stale.
+    public fn withdraw(amount: uint): Result<bool, uint> {
+        require(!paused, ERR_PAUSED);
+        let held = balances[tx.sender] ?? return ERR_NO_BALANCE;
+        if amount == 0 {
+            return ERR_ZERO;
+        }
+        balances[tx.sender] = held - amount;
+        return coin.mint(amount, tx.sender);
+    }
+
+    /// Mints `amount` for the owner.
+    ///
+    /// @param amount The amount.
+    /// @error ERR_ZERO The amount is zero.
+    public fn mint(amount: uint): Result<bool, uint> {
+        return if amount == 0 { ERR_ZERO } else { mint_checked(amount) };
+    }
+
+    /// Mints, the owner checked.
+    private fn mint_checked(amount: uint): Result<bool, uint> {
+        check_owner()?;
+        return coin.mint(amount, OWNER);
+    }
+
+    /// Forwards a result: its errors are not named by constants.
+    ///
+    /// @param r The result.
+    /// @error ERR_PAUSED Listed, and not reported: the set is open.
+    public fn forward(r: Result<bool, uint>): Result<bool, uint> {
+        return match r {
+            ok(v) => ok(v),
+            err(e) => err(e),
+        };
+    }
+
+    /// Without `@error`: not checked.
+    public fn resume(): Result<bool, uint> {
+        check_owner()?;
+        paused = false;
+        return ok(true);
+    }
+
+    /// Checked, and silenced.
+    ///
+    /// @error ERR_ZERO
+    @allow(doc-errors)
+    readonly fn balance_of(who: principal): Result<uint, uint> {
+        return ok(balances[who] ?? 0);
+    }
+}
