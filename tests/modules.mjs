@@ -20,8 +20,8 @@ import { Cl } from '@stacks/transactions';
 //      its Lucid dependency given with --dep NAME=File.luc.
 //   2. What involves several files: the recompilation after a library changed, the outputs
 //      that would overwrite an input, errors in a library, cycles, `unused-import` in a library
-//      (`@allow`, `allow` of the manifest, --deny-warnings), the refusals of --dep and of the
-//      manifest for a Lucid dependency.
+//      (`@allow`, `allow` of the manifest, --deny-warnings) and the warnings of its doc comments
+//      (`allow`), the refusals of --dep and of the manifest for a Lucid dependency.
 //   3. modules/invalid/*.luc: one refused form per file, the old forms included. The line
 //      `// expected LINE:COLUMN: error: message` gives the required diagnostic: the compiler
 //      answers before Clarinet (the given binary does not exist), with this diagnostic only.
@@ -256,6 +256,21 @@ try {
   }));
   assert.equal(spawnSync(compiler, [...buildArgs, '--deny-warnings', '--clarinet', clarinet], options).stderr, '');
   write('types/Sale.luc', sale);
+  // Doc comments in a library (v0.13): `doc-tag` and `unused-doc` reported in the library, at
+  // their position, silenced by the `allow` of the manifest, a library having no `contract`.
+  write('types/Sale.luc', sale + '/// @notice An offer.\nconst DOCUMENTED = 1u;\n/// Nothing follows.\n');
+  const documented = spawnSync(compiler, [...buildArgs, '--clarinet', clarinet], options);
+  assert.equal(documented.status, 0, documented.stderr);
+  assert.deepEqual(documented.stderr.split('\n').filter(l => /warning\[/.test(l)).map(l => l.replace(/^.*types\/Sale\.luc:/, '')), [
+    '7:5: warning[doc-tag]: `@notice` is not a Lucid doc tag: the first paragraph of a doc comment is its summary; remove `@notice`',
+    '9:1: warning[unused-doc]: this doc comment documents nothing: a `///` comment goes just before the declaration it documents',
+  ], documented.stderr);
+  write('lucid.json', JSON.stringify({
+    contracts: [{ name: 'shop', source: 'shop.luc' }, { name: 'echo', source: 'echo.luc' }, { name: 'coin', source: 'coin.luc' }],
+    dependencies: [{ name: 'traits', source: 'traits.clar' }], allow: ['unused-doc', 'doc-tag'],
+  }));
+  assert.equal(spawnSync(compiler, [...buildArgs, '--deny-warnings', '--clarinet', clarinet], options).stderr, '');
+  write('types/Sale.luc', sale);
 
   // A Lucid dependency: compiled with the contract by --dep, under a local name only; in a
   // project, it is a contract of `contracts`.
@@ -272,7 +287,7 @@ try {
   const refused = checkRefusals();
   console.log(`Modules · structs and constants shared and copied in order, contracts imported by name (read-only call ` +
     `from a readonly function, ==, trait argument), traits implemented, --dep File.luc, recompilation, cycles, ` +
-    `unused imports of a library · ${refused} forms refused at the exact position (modules/invalid)`);
+    `unused imports and doc comments of a library · ${refused} forms refused at the exact position (modules/invalid)`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

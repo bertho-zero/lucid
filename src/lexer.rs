@@ -15,6 +15,9 @@ pub struct Token {
     pub kind: Kind,
     pub text: String,
     pub at: At,
+    // Where the spaces and comments before the token start: `gap..at` holds nothing else. The
+    // parser reads the doc comments there (docs.rs).
+    pub gap: At,
 }
 #[derive(Clone)]
 pub struct Lexer<'a> {
@@ -104,6 +107,7 @@ impl<'a> Lexer<'a> {
         )
     }
     pub fn next(&mut self) -> Result<Token> {
+        let gap = self.pos;
         loop {
             self.eat_while(space);
             if self.rest().starts_with("//") {
@@ -144,6 +148,7 @@ impl<'a> Lexer<'a> {
                     at,
                     kind: Kind::Quoted,
                     text: name.to_owned(),
+                    gap,
                 });
             }
             Some(b'\'') => {
@@ -188,7 +193,29 @@ impl<'a> Lexer<'a> {
             at,
             kind,
             text: self.src[at..self.pos].into(),
+            gap,
         })
+    }
+    // The comments between two tokens, in `from..to`, which holds only spaces and comments (the
+    // `gap` of a token): the start and the end of each one, the line break after a `//` comment
+    // excluded.
+    pub fn comments(src: &str, from: At, to: At) -> Vec<(At, At)> {
+        let mut lexer = Lexer { src, pos: from };
+        let mut out = vec![];
+        loop {
+            lexer.eat_while(space);
+            let at = lexer.pos;
+            if at >= to {
+                break;
+            }
+            if lexer.rest().starts_with("//") {
+                lexer.line();
+            } else if !lexer.rest().starts_with("/*") || lexer.block_comment().is_err() {
+                break;
+            }
+            out.push((at, lexer.pos.min(to)));
+        }
+        out
     }
     // The end of the token that starts at `at`: the range a diagnostic gets when its producer
     // gives only a start (a name, a keyword, a literal, a symbol). One character when no token

@@ -361,9 +361,15 @@ impl Modules {
         let imported = self.imports(path, &source, &module);
         self.loading.pop();
         let mut imported = imported?;
+        // A contract file reports the warnings of its doc comments when it is compiled.
+        let documented = if module.library {
+            crate::docs::library(&module)
+        } else {
+            vec![]
+        };
         let exports = Self::exports(path, canonical, &source, module, &mut imported)?;
         if exports.1 {
-            self.unused(path, &source, &imported, &exports.2);
+            self.unused(path, &source, &imported, &exports.2, documented);
         }
         let exports = Rc::new(exports.0);
         self.loaded.insert(canonical.to_owned(), exports.clone());
@@ -488,10 +494,24 @@ impl Modules {
     // `unused-import` in a library: an imported name that none of its structs and constants
     // reads. `@allow(unused-import)` before the import, or the `allow` of the manifest,
     // silences it; an `@allow` before an import that silences nothing is `unused-allow`.
-    fn unused(&mut self, path: &Path, source: &str, imported: &Imported, imports: &[Import]) {
+    // Also the warnings of the doc comments of the library (`documented`), which only the `allow`
+    // of the manifest silences: a library has no `contract` to write `@allow` before.
+    fn unused(
+        &mut self,
+        path: &Path,
+        source: &str,
+        imported: &Imported,
+        imports: &[Import],
+        documented: Vec<crate::docs::Finding>,
+    ) {
         use crate::lint::{UNUSED_ALLOW, UNUSED_IMPORT};
         let manifest = |name: &str| self.allow.iter().any(|a| a == name);
         let mut out = vec![];
+        for f in documented {
+            if !manifest(f.name) {
+                out.push((f.at, f.end, f.name, f.message));
+            }
+        }
         for (index, import) in imports.iter().enumerate() {
             let mut silenced = vec![false; import.allow.len()];
             for item in imported

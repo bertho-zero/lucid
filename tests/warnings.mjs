@@ -29,7 +29,7 @@ const temporary = mkdtempSync(join(tmpdir(), 'lucid-warnings-'));
 const run = (args, cwd) => spawnSync(compiler, [...args, '--clarinet', clarinet], {encoding: 'utf8', cwd});
 const NAMES = ['unwrap-panic', 'sender-in-as-contract', 'all-assets-unsafe', 'unused-binding', 'unused-private',
   'allocation-id-type', 'unchecked-responses', 'unchecked-insert', 'fold-order', 'unreadable-height', 'height-domain',
-  'deep-nesting', 'unused-import', 'unchecked-sender', 'unused-allow'];
+  'deep-nesting', 'unused-import', 'unchecked-sender', 'unused-doc', 'doc-tag', 'unused-allow'];
 const dependencies = source => source.split('\n').filter(l => l.startsWith('// --dep ')).flatMap(l => {
   const [name, path] = l.slice(9).trim().split('=');
   return ['--dep', name + '=' + join(here, 'warnings', path)];
@@ -163,14 +163,14 @@ try {
     assert.equal(refused.status, 1, wrong);
     assert.match(refused.stderr, new RegExp(`^lucidc: error: \\S*lucid\\.json: unknown warning \`${wrong}\` in \`allow\``), wrong);
     assert.match(refused.stderr, close, wrong);
-    assert.match(refused.stderr, /; warnings: unwrap-panic, .*, unchecked-responses, unchecked-insert, fold-order, unreadable-height, height-domain, deep-nesting, unused-import, unchecked-sender, unused-allow$/m, wrong);
+    assert.match(refused.stderr, /; warnings: unwrap-panic, .*, unchecked-responses, unchecked-insert, fold-order, unreadable-height, height-domain, deep-nesting, unused-import, unchecked-sender, unused-doc, doc-tag, unused-allow$/m, wrong);
     assert.ok(!existsSync(join(project, 'build/4.1/CURRENT')), wrong);
   }
 
   // Errors of @allow, and silence when the program is refused.
   const cases = [
     ['@allow(unwrap_panic)\ncontract Sample { readonly fn f(): uint { return 1; } }',
-      /:1:8: error: unknown warning `unwrap_panic` in `@allow\(…\)`; warnings: unwrap-panic, sender-in-as-contract, all-assets-unsafe, unused-binding, unused-private, allocation-id-type, unchecked-responses, unchecked-insert, fold-order, unreadable-height, height-domain, deep-nesting, unused-import, unchecked-sender, unused-allow/],
+      /:1:8: error: unknown warning `unwrap_panic` in `@allow\(…\)`; warnings: unwrap-panic, sender-in-as-contract, all-assets-unsafe, unused-binding, unused-private, allocation-id-type, unchecked-responses, unchecked-insert, fold-order, unreadable-height, height-domain, deep-nesting, unused-import, unchecked-sender, unused-doc, doc-tag, unused-allow/],
     // non-camel-case no longer exists since v0.11: a name is written in snake_case, a capital is an error.
     ['@allow(non-camel-case)\ncontract Sample { readonly fn f(): uint { return 1; } }',
       /:1:8: error: unknown warning `non-camel-case` in `@allow\(…\)` \(removed in 0\.11: names are written in snake_case\); warnings: unwrap-panic, /],

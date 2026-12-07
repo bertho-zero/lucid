@@ -1,3 +1,4 @@
+pub use crate::docs::{Doc, Stray};
 use std::fmt;
 use std::rc::Rc;
 pub type At = usize;
@@ -196,6 +197,11 @@ pub struct Module {
     // `@allow(name, …)` before `contract`, and the `allow` of the manifest: warnings silenced in
     // the whole contract, its imports included.
     pub allow: Vec<Allow>,
+    // The doc comment before `contract` (v0.13, docs.rs).
+    pub doc: Option<Doc>,
+    // The doc comments that document nothing, and the comments that look like doc comments
+    // (`/** */` before a declaration, `//!` at the top), in the order of the file.
+    pub strays: Vec<Stray>,
 }
 impl Module {
     // Where the declarations imported from files are inserted: after those of the header and
@@ -270,18 +276,27 @@ impl Allow {
 }
 pub struct Decl {
     pub at: At,
+    // Offset just after its last token, for a declaration of the source; `at` otherwise.
+    pub end: At,
     pub kind: DeclKind,
     // `@allow(name, …)` before a function: warnings silenced in this function.
     pub allow: Vec<Allow>,
     pub origin: Origin,
+    // Its doc comment (v0.13, docs.rs), and those of its members: the fields of a struct, the
+    // methods of an interface, in their order (empty for another declaration).
+    pub doc: Option<Doc>,
+    pub members: Vec<Option<Doc>>,
 }
 impl Decl {
     pub fn new(at: At, kind: DeclKind, origin: Origin) -> Self {
         Self {
             at,
+            end: at,
             kind,
             allow: vec![],
             origin,
+            doc: None,
+            members: vec![],
         }
     }
 }

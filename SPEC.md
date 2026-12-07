@@ -80,21 +80,25 @@ import     = { allow } "import" ( "{" items "}" "from" string
                                 | "{" items "}" "from" contractPath ) ";" ;
 items      = item { "," item } [ "," ] ;
 item       = pathName [ "as" name ] ;
-contract   = { "@" "abi" "(" "kebab" ")" | allow } "contract" name
+contract   = [ doc ] { "@" "abi" "(" "kebab" ")" | allow } "contract" name
              [ "implements" implemented { "," implemented } ] "{" { decl } "}" ;
 implemented = name | traitPath ;
-shared     = "struct" name "{" fields "}" | alias | [ published ] "const" name [ ":" type ] "=" expr ";" ;
+shared     = [ doc ] ( "struct" name "{" members "}" | alias
+                     | [ published ] "const" name [ ":" type ] "=" expr ";" ) ;
 alias      = "type" name "=" type ";" ;
-decl       = { attribute } visibility "fn" name "(" [ params ] ")" ":" type block
-           | [ published ] "const" name [ ":" type ] "=" expr ";"
-           | [ published ] "state" name ":" type "=" expr ";"
-           | [ published ] "map" name ":" "Map" "<" type "," type ">" ";"
-           | "struct" name "{" fields "}"
-           | alias
-           | [ published ] "fungible" name ":" "Token" [ "(" "max_supply" ":" expr [ "," ] ")" ] ";"
-           | [ published ] "nonfungible" name ":" "Token" "<" type ">" ";"
-           | "interface" name "{" { "fn" name "(" [ fields ] ")" ":" type ";" } "}"
+decl       = [ doc ] ( { attribute } visibility "fn" name "(" [ params ] ")" ":" type block
+                     | [ published ] "const" name [ ":" type ] "=" expr ";"
+                     | [ published ] "state" name ":" type "=" expr ";"
+                     | [ published ] "map" name ":" "Map" "<" type "," type ">" ";"
+                     | "struct" name "{" members "}"
+                     | alias
+                     | [ published ] "fungible" name ":" "Token"
+                       [ "(" "max_supply" ":" expr [ "," ] ")" ] ";"
+                     | [ published ] "nonfungible" name ":" "Token" "<" type ">" ";"
+                     | "interface" name "{" { [ doc ] "fn" name "(" [ fields ] ")" ":" type ";" } "}" )
            | "clarity" nativeForms ;
+members    = [ doc ] name ":" type { "," [ doc ] name ":" type } [ "," ] ;
+doc        = docLine { docLine } ;
 visibility = "public" | "private" | "readonly" ;
 attribute  = allow | published ;
 params     = [ published ] name ":" type { "," [ published ] name ":" type } [ "," ] ;
@@ -158,6 +162,7 @@ pathName     = quotedName | letter { letter | digit | "_" | "-" } ;
 - Integer literals are decimal. The `u` suffix denotes `uint`. Without a suffix, the literal is an `int`, except where its context requires a `uint` (since v0.9, [Typing rules](#typing-rules-v09), literal inference). An underscore is allowed only between two digits. For the bound of a type, `bound` is a decimal natural number without a suffix. Values are checked against the 128-bit range of their type, including the signed lower bound. Conversions between integers are explicit.
 - The other literals of the core are `true`, `false`, `none`, Clarity buffers `0x…` in hexadecimal pairs, ASCII strings `"…"`, UTF-8 strings `u"…"` and Clarity principals prefixed by an apostrophe. Escape rules and limits are those of the target. An address followed by `.name` forms a contract principal. In a sequence of nested types, each `>` closes one generic.
 - Lucid comments start with `//` and run to the end of the line, or start with `/*` and end at the matching `*/`. Since v0.12, block comments nest, as in Rust: a `/*` inside a block comment opens another one, which its own `*/` closes, so a comment can hold code that already contains one. Inside a block comment, `//` and `"` are plain text; a string or a name between backticks holds `/*`, `*/` and `//` as characters. An unterminated block comment is reported at its first `/*`, the outermost one left open; a `*/` outside a comment is refused, unless a `*` or a `/` follows it: `*/*` and `*//` read as `*` followed by a comment. Spaces and line breaks separate tokens. Simple statements and declarations end with `;`. Compound operators are recognised first, including `...`, `+=`, `-=`, `*=`, `/=` and `%=` (v0.11). In a type annotation, juxtaposed optional suffixes build nested optionals.
+- Since v0.13 (step 13d), a line comment of exactly three slashes, `///`, at the start of its line after spaces, is a doc line (`docLine`): its text is what follows `///`, without one space, up to the end of the line. The doc lines before a declaration form its doc comment (`doc`); blank lines and `//` comments may separate them, and they may also stand among or after the attributes of the declaration. A doc comment documents the contract, a function, a constant, a variable, a map, a token, a struct and each of its fields (`members`), a type alias, an interface and each of its methods. Its text is Markdown: the first paragraph is the summary, and the tags `@param name text` and `@error ERR_NAME text` come last, each at the start of a line and up to a blank line or the next tag. Elsewhere (before an import, a parameter, a field of a tuple type, a `clarity` block or a statement, at the end of a block, of the contract or of the file, after code on the same line), `///` is an ordinary comment, reported by the warning `unused-doc`. `////`, `//!` and `/** … */` are ordinary comments; `/** … */` before a declaration and `//!` at the top of the file are reported by `doc-tag`. A doc comment changes nothing in the produced Clarity. See [Documenting a contract](docs/documentation.md).
 - `nativeForms` contains, between braces, a sequence of top-level forms **read by the Clarity parser**. `nativeExpr` contains, between braces, exactly one Clarity expression. Strings, Clarity `;;` comments and tuples in these blocks must be recognised before the closing of the host block. Text interpolation between the two languages would introduce ambiguities and is excluded.
 - Since v0.8, `return e;` always exits the enclosing function. Since v0.11 (step 11c), a block occupies one of three positions. It is **terminal** when its value is the result of the function: the body, a branch of an `if` or a `match` that is itself the value of a terminal block, the block of a guard. It is a **statement** block when its value is ignored: a branch of an `if`, an `if let` or a `match` used as a statement. It is a **value** block when its value is read: a branch of an `if` or a `match` whose value goes to a `let`, an assignment, an argument, an operand, a condition, and the body of an asset block (`scopeBody`). Any statement (`stmt`) can be written in any block. `return e;` can end a terminal block or a statement block; at the end of a value block, the compiler rejects it, pointing at the keyword and naming what reads the value, because Clarity has no "never" value. The form `x ?? return e` is not subject to this rule.
 - Since v0.11, `ifChain` and `matching` have two uses, decided by the way their branches end. *Value*: each branch ends with a value, or with `return` if the construct is terminal, and `else` is mandatory. *Statement*: each branch is a statement block (its last statement followed by `;`, or empty) or ends with `return`; `else` is optional, and so is a `;` after it. A branch that ends with `return` suits both; mixing a value branch and a statement branch is an error. An `if` or a `match` in expression position (argument, operand, value of a `let`…) is a value; at the head of a statement, it is a statement if its branches are, an expression otherwise. In a `match` used as a statement, a branch can be a single statement: `require(c, e)`, an assignment, `return e`, a statement `if` or `match`, or an expression whose value is ignored. A `match` whose branches are values, used as a statement, is followed by `;`. An `else if` chain has at most 64 conditions.
@@ -354,6 +359,8 @@ A diagnostic has a severity: error or warning. It is written on the error output
 | `deep-nesting` (v0.12) | A function whose produced Clarity holds a value nested deeper than the simnet of Clarinet 4.2.0 deploys a function body: more than 41 lists around a name, a number, a bool or `none`, 40 around a buffer or a standard principal, 39 around a string or a contract principal, the `define` at 1 and a tuple `{ … }` counting two. Computed on the Clarity produced, after S1 gives way to the flat form (section 5); silenced by an `@allow` before the function or `contract`. Beyond 132 lists, or 134 levels as the parser of Clarity counts them (a tuple `{ … }` two), the compiler refuses the contract, as Clarity does. |
 | `unchecked-sender` (v0.12) | In a public function, `t.transfer(q, s, r)` or `t.burn(q, s)` on a token `t` of the contract (`ft-transfer?`, `nft-transfer?`, `ft-burn?`, `nft-burn?`, which do not check their sender) where `s` is a parameter, a `let` bound to one, or the binder of an `if let` or a `match` on one; or such a parameter given, at a position that reaches a sender that way, to a private function, or as the sequence or initial value of `map`, `filter` or `fold` with one. Unless a guard that dominates the operation names the parameter (or a binding of it) and the caller (`tx.sender`, `contract.caller`, outside `as contract`; a binding of one of them; a call of a function of the contract whose body reads one): the condition of `require`, of an `if` around the operation, of a statement `if` one of whose branches returns, the subject of an `if let` or a `match` around it, the operand of `?`, `?? return` or `!` in an earlier statement other than an asset operation. A guard in the private function covers its sinks; an `@allow(unchecked-sender)` there trusts its callers. |
 | `unused-import` (v0.12) | A name imported that the file never uses: a struct or a type alias (no type names it), a constant (the source never reads it), a contract imported by name (the source never reads its name), a trait alias (no type, `implements` or `clarity` block names it). In a file without `contract`, its own structs, type aliases and constants are its uses; reported when a contract imports the file, once per build. |
+| `unused-doc` (v0.13) | A doc comment (`///` lines) that documents no declaration: before an import, a parameter, a field of a tuple type, a `clarity` block or a statement, at the end of a block, of the contract or of the file, after code on the same line. Silenced by the `@allow` in force where it stands: a statement, a function, the contract; in a file without `contract`, by the `allow` of the manifest. |
+| `doc-tag` (v0.13) | In a doc comment, a line that starts with an `@` tag other than `@param` and `@error` (the message gives the Lucid form of the tags of NatSpec and of the Clarity conventions); `@param` outside the doc of a function or of an interface method, `@error` outside the doc of a function; `:`, `;`, `-` or `\|` after the name of a tag; a paragraph after the tags; a heading `# Errors` (doc of a function), `# Parameters` or `# Arguments` (doc of a function or a method), outside a fenced block of code; `/** … */` before a declaration; `//!` at the top of a file. Silenced like `unused-doc`, the doc of a function by the `@allow` of the function. |
 | `unused-allow` (v0.11) | A name of an `@allow(…)` written in the source that silences no warning where it is written; the closest of the `@allow` that name a warning silences it. The `allow` field of the manifest is not concerned. |
 
 ```ebnf
@@ -363,8 +370,8 @@ warning   = "unwrap-panic" | "sender-in-as-contract" | "all-assets-unsafe"
           | "allocation-id-type" | "unchecked-responses"
           | "unchecked-insert" | "fold-order"
           | "unreadable-height" | "height-domain" | "deep-nesting"
-          | "unused-import" | "unchecked-sender" | "unused-allow"
-          | "clarinet:" lint ;
+          | "unused-import" | "unchecked-sender" | "unused-doc" | "doc-tag"
+          | "unused-allow" | "clarinet:" lint ;
 lint      = "at_block" | "error_const" | "noop" | "renamed_builtin"
           | "unnecessary_as_max_len" | "unnecessary_tuple" | "unused_const"
           | "unused_data_var" | "unused_map" | "unused_token" | "unused_trait" ;

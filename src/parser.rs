@@ -1,4 +1,5 @@
 use crate::ast::*;
+use crate::docs::{self, Comment, DocLine, StrayKind};
 use crate::lexer::{Kind, Lexer, Token};
 use std::collections::BTreeMap;
 
@@ -140,24 +141,25 @@ pub struct Parser<'a> {
     // The contracts imported by name (`import coin from .clarity_coin`): a use of the name is
     // the contract literal. Whether the source reads it.
     contracts: Vec<(String, ContractRef, bool)>,
+    // The doc comments read in the gaps before the tokens and not yet attached to a declaration
+    // (docs.rs), each line with the number of its gap; the `/**` comments read likewise; how many
+    // gaps were read; the comments that document nothing, once known.
+    docs: Vec<(usize, DocLine)>,
+    blocks: Vec<(At, At)>,
+    gaps: usize,
+    strays: Vec<Stray>,
 }
 impl<'a> Parser<'a> {
     // A source file (v0.12): its imports, at the top, then a `contract`, or the structs and
     // constants of a library.
     pub fn parse(src: &'a str) -> Result<Module> {
-        let mut lex = Lexer::new(src);
-        let t = lex.next()?;
-        let mut p = Self {
-            lex,
-            t,
-            depth: 0,
-            end: 0,
-            contracts: vec![],
-        };
+        let mut p = Self::new(src)?;
         let mut imports = vec![];
         let mut decls = vec![];
-        let (attributes, abi, attributes_at) = loop {
+        let (attributes, abi, attributes_at, from) = loop {
             let attributes_at = p.t.at;
+            // Where the doc comment of what follows may start.
+            let from = p.t.gap;
             let mut attributes = Attributes::default();
             let mut abi = None;
             while p.is("@") {
@@ -174,8 +176,9 @@ impl<'a> Parser<'a> {
                 }
             }
             if !p.is("import") {
-                break (attributes, abi, attributes_at);
+                break (attributes, abi, attributes_at, from);
             }
+            p.refuse_doc(from, StrayKind::Import);
             if let Some(at) = abi {
                 return fail(at, "`@abi(kebab)` is written before `contract`");
             }
@@ -189,7 +192,9 @@ impl<'a> Parser<'a> {
         if p.is("module") {
             return fail(p.t.at, Self::module_form(&p));
         }
+        let mut doc = None;
         let (name, library, allow) = if p.is("contract") {
+            doc = p.take_doc(from);
             if let Some((at, ..)) = attributes.name {
                 return fail(
                     at,
@@ -212,12 +217,13 @@ impl<'a> Parser<'a> {
             p.expect("{")?;
             while !p.take("}")? {
                 let at = p.t.at;
+                let from = p.t.gap;
                 let mut attributes = Attributes::default();
                 while p.is("@") {
                     p.attribute(&mut attributes)?;
                 }
                 p.misplaced(&name)?;
-                decls.push(p.declaration(at, attributes)?);
+                decls.push(p.declaration(at, from, attributes)?);
             }
             if p.t.kind != Kind::End {
                 return fail(p.t.at, "text after the end of the contract");
@@ -240,13 +246,15 @@ impl<'a> Parser<'a> {
             }
             let mut attributes = attributes;
             let mut at = attributes_at;
+            let mut from = from;
             while p.t.kind != Kind::End {
                 while p.is("@") {
                     p.attribute(&mut attributes)?;
                 }
                 p.library_misplaced()?;
-                decls.push(p.declaration(at, std::mem::take(&mut attributes))?);
+                decls.push(p.declaration(at, from, std::mem::take(&mut attributes))?);
                 at = p.t.at;
+                from = p.t.gap;
             }
             (Name::new(0, "", false), true, vec![])
         };
@@ -258,6 +266,7 @@ impl<'a> Parser<'a> {
                     .any(|(text, _, used)| *used && *text == binding.text);
             }
         }
+        let strays = p.strays();
         Ok(Module {
             name,
             library,
@@ -266,12 +275,127 @@ impl<'a> Parser<'a> {
             imports,
             resolved: false,
             allow,
+            doc,
+            strays,
         })
     }
+    fn new(src: &'a str) -> Result<Self> {
+        let mut lex = Lexer::new(src);
+        let t = lex.next()?;
+        let mut p = Self {
+            lex,
+            t,
+            depth: 0,
+            end: 0,
+            contracts: vec![],
+            docs: vec![],
+            blocks: vec![],
+            gaps: 0,
+            strays: vec![],
+        };
+        p.gap(p.t.gap, p.t.at);
+        Ok(p)
+    }
+    // The next token, once the doc comments before it are read.
+    fn next_token(&mut self) -> Result<Token> {
+        let t = self.lex.next()?;
+        self.gap(t.gap, t.at);
+        Ok(t)
+    }
+    // Reads the comments of the gap `from..to` before a token: the `///` lines wait for the
+    // declaration that takes them (`take_doc`); `//!` counts at the top of the file only.
+    fn gap(&mut self, from: At, to: At) {
+        let gap = self.gaps;
+        self.gaps += 1;
+        let mut inner = false;
+        for (at, end, comment) in docs::comments(self.lex.src, from, to) {
+            let stray = |kind| Stray {
+                at,
+                end: (at + 3).min(end),
+                kind,
+                scope: at,
+            };
+            match comment {
+                Comment::Doc(line) => self.docs.push((gap, line)),
+                Comment::Trailing => {
+                    let mut trailing = stray(StrayKind::Trailing);
+                    trailing.end = docs::line_end(self.lex.src, at);
+                    self.strays.push(trailing);
+                }
+                Comment::Block => self.blocks.push((at, end)),
+                Comment::Inner if gap == 0 && !inner => {
+                    inner = true;
+                    self.strays.push(stray(StrayKind::Inner));
+                }
+                Comment::Inner | Comment::Plain => {}
+            }
+        }
+    }
+    // The doc comment of the declaration whose first token (an attribute, or its keyword) has
+    // its gap at `from`: the `///` lines read since, up to the current token, its keyword. A
+    // `/**` comment among them is reported (`doc-tag`), under the `@allow` of the declaration.
+    fn take_doc(&mut self, from: At) -> Option<Doc> {
+        let first = self.docs.partition_point(|(_, l)| l.at < from);
+        let lines: Vec<DocLine> = self.docs.drain(first..).map(|(_, l)| l).collect();
+        let first = self.blocks.partition_point(|b| b.0 < from);
+        let scope = self.t.at;
+        for (at, end) in self.blocks.drain(first..).collect::<Vec<_>>() {
+            self.strays.push(Stray {
+                at,
+                end: (at + 3).min(end),
+                kind: StrayKind::Block,
+                scope,
+            });
+        }
+        (!lines.is_empty()).then_some(Doc { lines })
+    }
+    // The `///` lines read since `from`, before something that takes no doc comment (`kind`): a
+    // comment that documents nothing for each gap.
+    fn refuse_doc(&mut self, from: At, kind: StrayKind) {
+        let first = self.docs.partition_point(|(_, l)| l.at < from);
+        let lines: Vec<(usize, DocLine)> = self.docs.drain(first..).collect();
+        let first = self.blocks.partition_point(|b| b.0 < from);
+        self.blocks.truncate(first);
+        self.strays.extend(Self::grouped(self.lex.src, lines, kind));
+    }
+    // One stray per gap of `lines`, at its first line.
+    fn grouped(src: &str, lines: Vec<(usize, DocLine)>, kind: StrayKind) -> Vec<Stray> {
+        let mut out: Vec<Stray> = vec![];
+        let mut last = None;
+        for (gap, line) in lines {
+            if last != Some(gap) {
+                out.push(Stray {
+                    at: line.at,
+                    end: docs::line_end(src, line.at),
+                    kind,
+                    scope: line.at,
+                });
+            }
+            last = Some(gap);
+        }
+        out
+    }
+    // The comments that document nothing, once the file is read: those refused, and the `///`
+    // lines that no declaration took.
+    fn strays(&mut self) -> Vec<Stray> {
+        let lines = std::mem::take(&mut self.docs);
+        let mut out = std::mem::take(&mut self.strays);
+        out.extend(Self::grouped(self.lex.src, lines, StrayKind::Nothing));
+        out.sort_by_key(|s| s.at);
+        out
+    }
     // A declaration of a contract or of a library, after its attributes.
-    // `at`: where its attributes start.
-    fn declaration(&mut self, at: At, attributes: Attributes) -> Result<Decl> {
+    // `at`: where its attributes start; `from`: where its doc comment may start.
+    fn declaration(&mut self, at: At, from: At, attributes: Attributes) -> Result<Decl> {
+        let doc = if self.is("clarity") {
+            self.refuse_doc(from, StrayKind::Clarity);
+            None
+        } else {
+            self.take_doc(from)
+        };
         let mut decl = self.decl()?;
+        decl.doc = doc;
+        decl.end = self.end;
         if !attributes.allow.is_empty() && !matches!(decl.kind, DeclKind::Fn(..)) {
             return fail(
                 at,
@@ -699,15 +823,7 @@ impl<'a> Parser<'a> {
     }
     // A typing of the registry: a type, or `(A | B, C) -> T` for a function.
     pub fn typing(src: &'a str) -> Result<(Option<Vec<Vec<Type>>>, Type)> {
-        let mut lex = Lexer::new(src);
-        let t = lex.next()?;
-        let mut p = Self {
-            lex,
-            t,
-            depth: 0,
-            end: 0,
-            contracts: vec![],
-        };
+        let mut p = Self::new(src)?;
         let params = if p.take("(")? {
             let mut params = vec![];
             while !p.take(")")? {
@@ -1027,7 +1143,7 @@ impl<'a> Parser<'a> {
     fn bump(&mut self) -> Result<Token> {
         // The lexer stands just after the current token.
         self.end = self.lex.pos;
-        let next = self.lex.next()?;
+        let next = self.next_token()?;
         Ok(std::mem::replace(&mut self.t, next))
     }
     fn is(&self, s: &str) -> bool {
@@ -1089,7 +1205,7 @@ impl<'a> Parser<'a> {
         }
         let text = self.lex.segment(at).to_owned();
         self.end = self.lex.pos;
-        self.t = self.lex.next()?;
+        self.t = self.next_token()?;
         if text.ends_with('-') {
             return fail(at, format!("invalid contract or trait name `{text}`"));
         }
@@ -1149,7 +1265,7 @@ impl<'a> Parser<'a> {
         }
         let out = self.lex.native_forms(self.t.at)?;
         self.end = self.lex.pos;
-        self.t = self.lex.next()?;
+        self.t = self.next_token()?;
         Ok(out)
     }
     fn decl(&mut self) -> Result<Decl> {
@@ -1159,6 +1275,8 @@ impl<'a> Parser<'a> {
             return fail(at, "expected a declaration");
         }
         let tag = self.bump()?.text;
+        // The doc comments of the fields of a struct, of the methods of an interface.
+        let mut members = vec![];
         let kind = match tag.as_str() {
             "clarity" => Native(self.native()?),
             "interface" => {
@@ -1166,6 +1284,8 @@ impl<'a> Parser<'a> {
                 self.expect("{")?;
                 let mut fns = vec![];
                 while !self.take("}")? {
+                    let from = self.t.gap;
+                    members.push(self.take_doc(from));
                     self.expect("fn")?;
                     let f = self.declared(Place::Method)?;
                     let p = self.params("method")?;
@@ -1191,7 +1311,10 @@ impl<'a> Parser<'a> {
             "struct" => {
                 let n = self.declared(Place::Type("struct"))?.text;
                 self.expect("{")?;
-                Struct(n, self.fields("}", Place::Field)?.into())
+                Struct(
+                    n,
+                    self.fields("}", Place::Field, Some(&mut members))?.into(),
+                )
             }
             // `type Memo = Buff<34>?;`: a synonym, expanded wherever the name stands for a type.
             "type" => {
@@ -1269,7 +1392,9 @@ impl<'a> Parser<'a> {
             }
             _ => return fail(at, format!("unknown declaration `{tag}`")),
         };
-        Ok(Decl::new(at, kind, Origin::Source))
+        let mut decl = Decl::new(at, kind, Origin::Source);
+        decl.members = members;
+        Ok(decl)
     }
     // The supply cap of a fungible token, after `Token`: `Token(max_supply: 1_000_000)`, or nothing.
     // The cap is not an initial supply: the supply starts at 0, and a mint beyond the cap aborts
@@ -1375,15 +1500,23 @@ impl<'a> Parser<'a> {
         if self.take(")")? {
             Ok(vec![])
         } else {
-            self.fields(")", Place::Parameter(visibility))
+            self.fields(")", Place::Parameter(visibility), None)
         }
     }
     // The fields of a struct or a tuple type, or the parameters of a function or of a method,
-    // up to `end`, a trailing comma allowed (since v0.13 for parameters).
-    fn fields(&mut self, end: &str, place: Place) -> Result<Params> {
+    // up to `end`, a trailing comma allowed (since v0.13 for parameters). `docs`: where the doc
+    // comments of the fields of a struct go; the fields of a tuple type and the parameters take
+    // none.
+    fn fields(
+        &mut self,
+        end: &str,
+        place: Place,
+        mut docs: Option<&mut Vec<Option<Doc>>>,
+    ) -> Result<Params> {
         let mut out = vec![];
         let mut seen = BTreeMap::new();
         loop {
+            let from = self.t.gap;
             let mut attributes = Attributes::default();
             while self.is("@") {
                 self.attribute(&mut attributes)?;
@@ -1405,6 +1538,11 @@ impl<'a> Parser<'a> {
                     "`@allow(…)` is written before a function, before a statement, before an \
                      import, or before `contract` for the whole contract",
                 );
+            }
+            match docs.as_deref_mut() {
+                Some(docs) => docs.push(self.take_doc(from)),
+                None if place == Place::Field => self.refuse_doc(from, StrayKind::TupleField),
+                None => self.refuse_doc(from, StrayKind::Parameter),
             }
             let mut n = self.declared(place)?;
             if let Some(name) = attributes.name {
@@ -1459,7 +1597,7 @@ impl<'a> Parser<'a> {
             return fail(self.t.at, "types nested too deeply");
         }
         let mut t = if self.take("{")? {
-            Type::Tuple(self.fields("}", Place::Field)?.into())
+            Type::Tuple(self.fields("}", Place::Field, None)?.into())
         } else {
             if !matches!(self.t.kind, Kind::Word | Kind::Quoted) {
                 return fail(self.t.at, "expected a type");

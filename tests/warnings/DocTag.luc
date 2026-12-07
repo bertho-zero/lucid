@@ -1,0 +1,86 @@
+// doc-tag: a doc comment whose tags or text Lucid does not read as the writer meant: a tag of
+// another convention (NatSpec, the Clarity habits), `@param` or `@error` where they do not
+// apply, a separator after the name, prose after the tags, a `# Errors` heading, `/** */`
+// before a declaration, `//!` at the top of the file. `@param` and `@error` in the doc of a
+// function, prose and fenced code are read as written.
+// warning 21:1 [doc-tag] `//!` is an ordinary comment in Lucid: document the contract with `///` lines just before `contract`
+// warning 24:5 [doc-tag] `@title` is not a Lucid doc tag: describe the contract in the prose of the doc comment before `contract`; remove `@title`
+// warning 28:9 [doc-tag] `@error` is written in the doc of a function, for an error it returns; the doc of an error constant is the reason of the error, in prose
+// warning 31:5 [doc-tag] `/** … */` is an ordinary comment in Lucid: a doc comment is written with `///` at the start of each line
+// warning 35:9 [doc-tag] `@param` documents a parameter of a function or of an interface method; a map has none: say it in the prose
+// warning 40:9 [doc-tag] `@notice` is not a Lucid doc tag: the first paragraph of a doc comment is its summary; remove `@notice`
+// warning 41:9 [doc-tag] `@dev` is not a Lucid doc tag: the paragraphs after the first one are the details; remove `@dev`
+// warning 42:22 [doc-tag] `@param amount:`: write `@param amount text`, the name then the text, without `:`
+// warning 43:23 [doc-tag] `@param holder -`: write `@param holder text`, the name then the text, without `-`
+// warning 44:9 [doc-tag] `@returns` is not a Lucid doc tag: say what the function returns in its summary ("Returns …"); the type is in the signature, and errors are written `@error ERR_NAME text`
+// warning 45:9 [doc-tag] `@throws` is not a Lucid doc tag: write `@error ERR_NAME text`, one line per error constant that the function returns
+// warning 47:9 [doc-tag] this paragraph follows the tags: the tags come last in a doc comment, after the summary and the details; move it before the first tag
+// warning 60:9 [doc-tag] the compiler does not read a section `# Errors`: write one `@error ERR_NAME text` line per entry instead, which it checks against the error constants that the function returns
+// warning 83:13 [doc-tag] `@error` is written in the doc of a function of the contract, whose errors the compiler computes; an interface method has no body: say in the prose what an implementation returns
+
+//! The contract of a vault.
+/// A vault.
+///
+/// @title Vault
+contract DocTag {
+    /// The caller is not the owner.
+    ///
+    /// @error ERR_OWNER_ONLY When the caller is not the owner.
+    const ERR_OWNER_ONLY = err(100);
+
+    /** The owner. */
+    const OWNER = tx.sender;
+
+    /// The deposits.
+    /// @param holder The key.
+    map deposits: Map<principal, uint>;
+
+    /// Records a deposit.
+    ///
+    /// @notice Deposits.
+    /// @dev Writes the map.
+    /// @param amount: The amount.
+    /// @param holder - The holder.
+    /// @returns (response bool uint)
+    /// @throws ERR_OWNER_ONLY
+    ///
+    /// Prose after the tags.
+    public fn deposit(amount: uint, holder: principal): Result<bool, uint> {
+        require(tx.sender == OWNER, ERR_OWNER_ONLY);
+        deposits[holder] = amount;
+        return ok(true);
+    }
+
+    /// The deposit of `holder`.
+    ///
+    /// ```
+    /// @param inside a fence is code
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// None.
+    ///
+    /// @param holder The holder.
+    readonly fn deposit_of(holder: principal): uint {
+        return deposits[holder] ?? 0;
+    }
+
+    /// The balance of `holder`.
+    ///
+    /// @param holder The holder.
+    /// @custom:security-contact someone
+    @allow(doc-tag)
+    readonly fn balance_of(holder: principal): uint {
+        return deposits[holder] ?? 0;
+    }
+
+    /// A source of prices.
+    interface source {
+        /// The price of `id`.
+        ///
+        /// @param id The asset.
+        /// @error ERR_OWNER_ONLY Never.
+        fn price(id: uint): Result<uint, uint>;
+    }
+}

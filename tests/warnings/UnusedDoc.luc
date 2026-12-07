@@ -1,0 +1,73 @@
+// unused-doc: a `///` comment that documents no declaration: in a function body, at the end of a
+// block, after code on the same line, before a parameter, a field of a tuple type, an import or a
+// `clarity` block, at the end of the contract. A doc comment before a declaration, a field of a
+// struct or a method of an interface documents it.
+// --dep oracle=shared/oracle.clar
+// warning 15:1 [unused-doc] an import takes no doc comment: an imported declaration keeps the doc of its own file; to document the contract, write the doc just before `contract`
+// warning 33:9 [unused-doc] a parameter takes no doc comment: document it in the doc of the function, with `@param name text`
+// warning 36:9 [unused-doc] this doc comment documents nothing: a `///` comment documents a declaration; inside a function, write `//`
+// warning 37:39 [unused-doc] a doc comment stands on its own lines, just before the declaration it documents; after code, write `//`
+// warning 44:9 [unused-doc] this doc comment documents nothing: a `///` comment documents a declaration; inside a function, write `//`
+// warning 48:9 [unused-doc] a field of a tuple type takes no doc comment: declare a `struct`, whose fields take one, or describe the field in the doc of the declaration
+// warning 67:5 [unused-doc] a `clarity` block takes no doc comment: write `//`
+// warning 72:5 [unused-doc] this doc comment documents nothing: a `///` comment goes just before the declaration it documents
+
+/// The oracle, which the contract reads.
+import oracle from .oracle;
+
+/// A vault: deposits by holder.
+contract UnusedDoc {
+    /// What a holder deposited, in µSTX.
+    map balances: Map<principal, uint>;
+
+    /// A deposit.
+    struct Deposit {
+        /// The amount.
+        amount: uint,
+        /// The holder.
+        holder: principal,
+    }
+
+    /// Records a deposit of `amount` for the caller.
+    public fn deposit(
+        /// The amount: a parameter takes no doc comment.
+        amount: uint,
+    ): Result<bool, uint> {
+        /// Inside a body.
+        balances[tx.sender] = amount; /// After code.
+        @allow(unused-doc)
+        if amount > 100 {
+            /// Silenced by the `@allow` of the statement.
+            print(amount);
+        }
+        return ok(true);
+        /// At the end of the body.
+    }
+
+    readonly fn last(holder: principal): {
+        /// A field of a tuple type.
+        amount: uint, holder: principal } {
+        return { amount: balances[holder] ?? 0, holder: holder };
+    }
+
+    readonly fn record(holder: principal): Deposit {
+        return { amount: balances[holder] ?? 0, holder: holder };
+    }
+
+    readonly fn price(): Result<uint, uint> {
+        return oracle.price(1);
+    }
+
+    /// A source of prices.
+    interface source {
+        /// The price of `id`.
+        fn price(id: uint): Result<uint, uint>;
+    }
+
+    /// A raw function.
+    clarity {
+        (define-read-only (raw) u1)
+    }
+
+    /// The end of the contract.
+}

@@ -5,6 +5,7 @@
 // The pass runs on a contract that was lowered and typed without error: every name is
 // known to resolve, with the rules of lower.rs.
 use crate::ast::*;
+use crate::docs::{self, Documented};
 use crate::lower::{block_family, Deep, Family};
 use crate::names;
 use crate::typer::{Diagnostic, FoldOrder, Severity, Typed};
@@ -27,6 +28,8 @@ pub const HEIGHT_DOMAIN: &str = "height-domain";
 pub const DEEP_NESTING: &str = "deep-nesting";
 pub const UNUSED_IMPORT: &str = "unused-import";
 pub const UNCHECKED_SENDER: &str = "unchecked-sender";
+pub const UNUSED_DOC: &str = docs::UNUSED_DOC;
+pub const DOC_TAG: &str = docs::DOC_TAG;
 // Warnings that no longer exist: `@allow` and the `allow` of the manifest refuse their name,
 // with why.
 pub const RETIRED: &[(&str, &str)] = &[(
@@ -167,6 +170,12 @@ pub const WARNINGS: &[(&str, &str)] = &[
         "a token transfer or burn from a parameter of a public function that nothing compares \
          with the caller",
     ),
+    (UNUSED_DOC, "/// doc comment that documents no declaration"),
+    (
+        DOC_TAG,
+        "doc comment whose tag or text Lucid does not read as written: an unknown tag, prose \
+         after the tags, /** */, //!",
+    ),
     (UNUSED_ALLOW, "@allow(name) that silences no warning"),
 ];
 // The names a parameter of an accumulator, or of an item, usually has: a function given to
@@ -303,6 +312,11 @@ struct Lint<'a> {
     types: BTreeSet<String>,
     // The text of the contract: a warning quotes the source as written.
     source: &'a str,
+    // The comments of the file that document nothing (docs.rs), and whether each one is
+    // reported: by the innermost statement, function or contract that holds it.
+    strays: Vec<(&'a Stray, bool)>,
+    // Whether the walk is in a function, for the message of `unused-doc`.
+    function: bool,
     out: Vec<Diagnostic>,
 }
 
@@ -319,19 +333,28 @@ pub fn lint<'a>(module: &'a Module, typed: &'a Typed, deep: &[Deep]) -> Vec<Diag
         maps: BTreeSet::new(),
         types: BTreeSet::new(),
         source: &module.source,
+        strays: module.strays.iter().map(|s| (s, false)).collect(),
+        function: false,
         out: vec![],
     };
     for d in &module.decls {
         l.collect(d);
     }
     l.open(&module.allow);
+    if let Some(doc) = &module.doc {
+        l.doc(doc, Documented::Contract);
+    }
     let mut functions = vec![];
     for d in &module.decls {
         let mark = l.open(&d.allow);
         functions.push(l.allowed[mark..].to_vec());
         // What the imports bring is checked in its own file.
         if matches!(d.origin, Origin::Source | Origin::Header(_)) {
+            l.function = matches!(d.kind, DeclKind::Fn(..));
             l.declaration(d);
+            l.docs(d);
+            l.strays_within(d.at, d.end);
+            l.function = false;
         }
         for nested in deep {
             l.deep(d, nested);
@@ -357,6 +380,7 @@ pub fn lint<'a>(module: &'a Module, typed: &'a Typed, deep: &[Deep]) -> Vec<Diag
             l.close(mark);
         }
     }
+    l.strays_within(0, module.source.len());
     l.unchecked_senders(module);
     l.unused_imports(module);
     l.unused_allows();
@@ -413,6 +437,53 @@ impl<'a> Lint<'a> {
                 crate::clarity::PUBLISHED_DEPTH
             ),
         );
+    }
+    // `doc-tag`: the doc comment of a declaration, and those of its fields or methods.
+    fn docs(&mut self, d: &Decl) {
+        let kind = match &d.kind {
+            DeclKind::Fn(..) => Documented::Function,
+            DeclKind::Const(_, _, value) => Documented::Constant {
+                error: docs::is_err(value),
+            },
+            DeclKind::State(..) => Documented::State,
+            DeclKind::Map(..) => Documented::Map,
+            DeclKind::Ft(..) | DeclKind::Nft(..) => Documented::Token,
+            DeclKind::Struct(..) => Documented::Struct,
+            DeclKind::Alias(..) => Documented::Alias,
+            DeclKind::Interface(..) => Documented::Interface,
+            _ => return,
+        };
+        if let Some(doc) = &d.doc {
+            self.doc(doc, kind);
+        }
+        let member = match kind {
+            Documented::Struct => Documented::Field,
+            _ => Documented::Method,
+        };
+        for doc in d.members.iter().flatten() {
+            self.doc(doc, member);
+        }
+    }
+    fn doc(&mut self, doc: &Doc, kind: Documented) {
+        for f in docs::check(doc, kind) {
+            self.warn(f.name, f.at, f.end, f.message);
+        }
+    }
+    // `unused-doc` and `doc-tag` for the comments of `at..end` that document nothing, under the
+    // `@allow` in force; those of a statement inside it were reported with the statement.
+    fn strays_within(&mut self, at: At, end: At) {
+        if self.strays.iter().all(|(_, reported)| *reported) {
+            return;
+        }
+        for i in 0..self.strays.len() {
+            let (stray, reported) = self.strays[i];
+            if reported || stray.scope < at || stray.scope > end {
+                continue;
+            }
+            self.strays[i].1 = true;
+            let f = docs::stray(stray, self.function, true);
+            self.warn(f.name, f.at, f.end, f.message);
+        }
     }
     fn warn(&mut self, name: &'static str, at: At, end: At, message: String) {
         let allowed = std::mem::take(&mut self.allowed);
@@ -771,10 +842,15 @@ impl<'a> Lint<'a> {
                     self.unchecked_insert(e, &locals);
                 }
             }
+            if self.strays.iter().any(|(_, reported)| !reported) {
+                let (at, end) = statement_span(s);
+                self.strays_within(at, end);
+            }
             self.close(mark);
         }
         let mark = self.open(b.allowed(b.stmts.len()));
         self.expr(&b.tail, &locals);
+        self.strays_within(b.tail.at, b.tail.end);
         self.close(mark);
     }
     // `xs.map(pay);` where `pay` gives a response: Clarity refuses a response left in a
@@ -2437,18 +2513,12 @@ fn condition_end(cond: &Cond) -> At {
 }
 // Where a block stands: from its first statement to its end (the closing brace of a block of
 // instructions, where the parser puts its `true`).
+// Each statement is measured once: a nested `if` measures its blocks, so that measuring a
+// statement twice would cost twice at each level of nesting.
 fn block_span(b: &Block) -> Option<(At, At)> {
-    let start = b
-        .stmts
-        .first()
-        .map_or(b.tail.at, |s| statement_span(s).0)
-        .min(b.tail.at);
-    let end = b
-        .stmts
-        .iter()
-        .map(|s| statement_span(s).1)
-        .chain([b.tail.end])
-        .max()?;
+    let spans: Vec<(At, At)> = b.stmts.iter().map(statement_span).collect();
+    let start = spans.first().map_or(b.tail.at, |s| s.0).min(b.tail.at);
+    let end = spans.iter().map(|s| s.1).chain([b.tail.end]).max()?;
     Some((start, end))
 }
 // The blocks that a statement holds, not those nested deeper in them.
@@ -3126,10 +3196,143 @@ mod tests {
             ));
     }
     #[test]
+    fn a_doc_comment_that_documents_nothing_is_reported() {
+        warned(
+            UNUSED_DOC,
+            &[
+                // In a body, at its end, after code, before a parameter or a field of a tuple
+                // type, before a `clarity` block, at the end of the contract.
+                (
+                    "readonly fn f(a: uint): uint {\n/// a\nlet b = a; /// c\nreturn b;\n/// d\n}",
+                    &["/// a", "/// c", "/// d"],
+                ),
+                (
+                    "readonly fn f(\n/// a\na: uint): { b: uint } { return {\n/// b\nb: a }; }",
+                    &["/// a", "/// b"],
+                ),
+                (
+                    "map m: Map<{\n/// a\na: uint }, uint>;\n/// b\nclarity { }",
+                    &["/// a", "/// b"],
+                ),
+                ("const A = 1u;\n/// a\n", &["/// a"]),
+            ],
+        );
+        // The doc comments of declarations, of fields and of methods document them.
+        silent(&[
+            "\n/// a\nconst A = 1u;\n/// b\nstruct S {\n/// c\na: uint }\n/// d\ntype T = uint;\n\
+             /// e\ninterface i {\n/// f\nfn m(): Result<bool, uint>; }\n\
+             /// g\n@allow(unwrap-panic)\n/// h\nreadonly fn f(o: uint?): uint { return o!; }",
+        ]);
+        // Silenced by the `@allow` in force where it stands: a statement, a function, the
+        // contract.
+        silent(&[
+            "readonly fn f(a: uint): uint { @allow(unused-doc) if a > 1 {\n/// a\nprint(a); } return a; }",
+            "@allow(unused-doc) readonly fn f(\n/// a\na: uint): uint {\n/// b\nreturn a; }",
+        ]);
+        assert_eq!(
+            warnings_of(
+                "/// a\nimport { x as X } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.t;\n\
+                         @allow(unused-doc, unused-import) contract C {\n/// b\n}"
+            ),
+            []
+        );
+        // At the depth of 64 nested `if`s, each statement is measured once (the walk would take
+        // 2^64 steps otherwise).
+        let deep = format!(
+            "public fn f(n: uint): Result<bool, uint> {{ {}\n/// a\nprint(n); {} return ok(true); }}",
+            "if n > 1 { ".repeat(64),
+            "} ".repeat(64)
+        );
+        assert_eq!(warnings(&deep), [(UNUSED_DOC, "/// a".to_owned())]);
+        assert_eq!(
+            warnings(
+                "readonly fn f(a: uint): uint { @allow(unused-doc) let b = a;\n/// a\nreturn b; }"
+            ),
+            [
+                (UNUSED_ALLOW, "unused-doc".to_owned()),
+                (UNUSED_DOC, "/// a".to_owned())
+            ]
+        );
+    }
+    #[test]
+    fn the_tags_and_the_form_of_a_doc_comment_are_checked() {
+        let messages = |src: &str| -> Vec<(&'static str, String, String)> {
+            let module = Parser::parse(src).unwrap_or_else(|e| panic!("{src}: {e}"));
+            let typed = typer::check(&module, None);
+            lint(&module, &typed, &[])
+                .into_iter()
+                .map(|d| match d.severity {
+                    Severity::Warning(name) => (name, src[d.at..d.end].to_owned(), d.message),
+                    Severity::Error => panic!("{src}: {}", d.message),
+                })
+                .collect()
+        };
+        let found = messages(
+            "/// The contract.\n/// @author me\ncontract C {\n\
+             /// The reason.\n/// @error ERR_X\nconst ERR_X = err(1);\n\
+             /// @param a nothing\nstate s: uint = 0;\n\
+             /// Gets.\n/// @notice old\n/// @dev more\n/// @parm a The a.\n/// @param b: The b.\n\
+             /// @return the b\n/// @throws ERR_X\n///\n/// Prose after.\n\
+             readonly fn f(a: uint, b: uint): uint { return a + b; }\n\
+             /// Errors are listed.\n///\n/// # Errors\n/// ## Parameters\n\
+             readonly fn g(): uint { return 1; }\n\
+             /** Old. */\nconst B = 1u;\n\
+             interface i {\n/// @error ERR_X x\n/// @name(\"x\")\nfn m(): Result<bool, uint>; } }",
+        );
+        let shown: Vec<(&str, &str)> = found.iter().map(|(n, at, _)| (*n, at.as_str())).collect();
+        assert_eq!(
+            shown,
+            [
+                (DOC_TAG, "@author"),
+                (DOC_TAG, "@error"),
+                (DOC_TAG, "@param"),
+                (DOC_TAG, "@notice"),
+                (DOC_TAG, "@dev"),
+                (DOC_TAG, "@parm"),
+                (DOC_TAG, ":"),
+                (DOC_TAG, "@return"),
+                (DOC_TAG, "@throws"),
+                (DOC_TAG, "Prose after."),
+                (DOC_TAG, "# Errors"),
+                (DOC_TAG, "## Parameters"),
+                (DOC_TAG, "/**"),
+                (DOC_TAG, "@error"),
+                (DOC_TAG, "@name"),
+            ]
+        );
+        let message = |at: &str| -> &str { &found.iter().find(|(_, a, _)| a == at).unwrap().2 };
+        assert_eq!(
+            message("@parm"),
+            "`@parm` is not a Lucid doc tag: Lucid has two, `@param name text` and `@error \
+             ERR_NAME text`; did you mean `@param`?"
+        );
+        assert_eq!(
+            message(":"),
+            "`@param b:`: write `@param b text`, the name then the text, without `:`"
+        );
+        assert_eq!(
+            message("@notice"),
+            "`@notice` is not a Lucid doc tag: the first paragraph of a doc comment is its \
+             summary; remove `@notice`"
+        );
+        // Silenced before the function, or before `contract`.
+        let quiet = messages(
+            "@allow(doc-tag) contract C {\n/// @notice x\nconst A = 1u;\n\
+             @allow(doc-tag)\n/// @dev\nreadonly fn f(): uint { return A; } }",
+        );
+        assert_eq!(
+            quiet
+                .iter()
+                .map(|(n, at, _)| (*n, at.as_str()))
+                .collect::<Vec<_>>(),
+            []
+        );
+    }
+    #[test]
     fn every_warning_is_documented_once() {
         let names: BTreeSet<&str> = WARNINGS.iter().map(|w| w.0).collect();
         assert_eq!(names.len(), WARNINGS.len());
-        assert_eq!(names.len(), 15);
+        assert_eq!(names.len(), 17);
         // A retired warning is no longer one, and its name is refused with the reason.
         for (retired, why) in RETIRED {
             assert!(!names.contains(retired), "{retired}");
