@@ -1,6 +1,8 @@
 use crate::{
-    clarity::Document, diagnostics::Location, lint::Relayed, Contract, Diagnostic, Failure,
-    Severity,
+    clarity::Document,
+    diagnostics::{Location, Stage},
+    lint::Relayed,
+    Contract, Diagnostic, Failure, Severity,
 };
 use serde_json::Value;
 use std::{
@@ -130,13 +132,13 @@ fn check(
         .args(["check", "--output", "json"])
         .current_dir(dir)
         .output()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| Stage::Clarinet.fail(e.to_string()))?;
     let report: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
-        format!(
+        Stage::Clarinet.fail(format!(
             "Clarinet ({kind}): {} {}",
             String::from_utf8_lossy(&output.stderr),
             String::from_utf8_lossy(&output.stdout)
-        )
+        ))
     })?;
     if output.status.success() && report["success"] == true {
         let mut lints = Lints::new();
@@ -201,7 +203,15 @@ fn check(
                         _ => crate::lexer::Lexer::token_end(&c.source, at),
                     };
                     let message = format!("{kind}: {message}");
-                    Diagnostic::at(&c.path, &c.source, (at, end), Severity::Error, message)
+                    let range = (at, end);
+                    Diagnostic::at(
+                        &c.path,
+                        &c.source,
+                        range,
+                        Severity::Error,
+                        Stage::Clarinet,
+                        message,
+                    )
                 } else {
                     // A Clarity dependency, at Clarinet's range in the file it checked, a copy of
                     // the dependency; Clarinet's end column is the last one of the range.
@@ -210,6 +220,7 @@ fn check(
                     let location = Location::lines(dependency, &checked, (line, col), end);
                     Diagnostic {
                         severity: Severity::Error,
+                        origin: Stage::Clarinet,
                         message: message.to_owned(),
                         location: Some(location),
                     }
@@ -221,7 +232,7 @@ fn check(
     if !messages.is_empty() {
         return Err(Failure(messages));
     }
-    Err(format!("validation failed ({kind}): {report}").into())
+    Err(Stage::Clarinet.fail(format!("validation failed ({kind}): {report}")))
 }
 
 // The `[linter]` section of the Clarinet.toml of a build: the lints of the contracts written in
@@ -241,37 +252,43 @@ fn linter(contracts: &[Contract]) -> String {
     out
 }
 // Only real generated contracts are left in this private workspace on success. Gives the
-// workspace, and the lints of Clarinet on each Lucid contract.
+// workspace, and the lints of Clarinet on each Lucid contract. `setup`: where the contracts and
+// the dependencies are given, the command line or the manifest, for the errors of their names
+// and of the files of the dependencies.
 pub fn validate(
     tool: &Path,
     epoch: &str,
     contracts: &[Contract],
     deps: &[(String, PathBuf)],
     work: &Path,
+    setup: Stage,
 ) -> std::result::Result<(PathBuf, Lints), Failure> {
+    let clarinet = |e: String| Stage::Clarinet.fail(e);
     let tool = if tool.components().count() > 1 {
-        fs::canonicalize(tool).map_err(|e| format!("{}: {e}", tool.display()))?
+        fs::canonicalize(tool).map_err(|e| clarinet(format!("{}: {e}", tool.display())))?
     } else {
         tool.to_owned()
     };
     let version = Command::new(&tool)
         .arg("--version")
         .output()
-        .map_err(|e| format!("Clarinet required ({e}); use --clarinet PATH"))?;
+        .map_err(|e| clarinet(format!("Clarinet required ({e}); use --clarinet PATH")))?;
     if !version.status.success()
         || String::from_utf8_lossy(&version.stdout).trim() != "clarinet 4.2.0"
     {
-        return Err("this edition of the compiler targets Clarinet 4.2.0".into());
+        return Err(clarinet(
+            "this edition of the compiler targets Clarinet 4.2.0".into(),
+        ));
     }
     let scaffold = Command::new(&tool)
         .args(["new", "workspace"])
         .current_dir(work)
         .output()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| clarinet(e.to_string()))?;
     if !scaffold.status.success() {
-        return Err(String::from_utf8_lossy(&scaffold.stderr)
-            .into_owned()
-            .into());
+        return Err(clarinet(
+            String::from_utf8_lossy(&scaffold.stderr).into_owned(),
+        ));
     }
     let dir = work.join("workspace");
     let mut names = BTreeSet::new();
@@ -279,30 +296,30 @@ pub fn validate(
         String::from("[project]\nname = \"lucid-project\"\ncache_dir = \"./.cache\"\n");
     for c in contracts {
         if !valid_name(&c.name) {
-            return Err(format!("invalid deployment name `{}`", c.name).into());
+            return Err(setup.fail(format!("invalid deployment name `{}`", c.name)));
         }
         if !names.insert(&c.name) {
-            return Err(format!("duplicate contract `{}`", c.name).into());
+            return Err(setup.fail(format!("duplicate contract `{}`", c.name)));
         }
         local_contract(&mut manifest, &c.name, epoch, None);
     }
     for (id, path) in deps {
         if !names.insert(id) {
-            return Err(format!("duplicate dependency `{id}`").into());
+            return Err(setup.fail(format!("duplicate dependency `{id}`")));
         }
-        dependency(&dir, &mut manifest, id, path, epoch)?;
+        dependency(&dir, &mut manifest, id, path, epoch).map_err(|e| setup.fail(e))?;
     }
     manifest.push_str(&linter(contracts));
-    fs::write(dir.join("Clarinet.toml"), manifest).map_err(|e| e.to_string())?;
-    write_contracts(&dir, contracts, false)?;
+    fs::write(dir.join("Clarinet.toml"), manifest).map_err(|e| clarinet(e.to_string()))?;
+    write_contracts(&dir, contracts, false).map_err(clarinet)?;
     let lints = check(&dir, &tool, contracts, deps, false)?;
     if contracts
         .iter()
         .any(|c| c.built.program.text != c.built.probe.text)
     {
-        write_contracts(&dir, contracts, true)?;
+        write_contracts(&dir, contracts, true).map_err(clarinet)?;
         check(&dir, &tool, contracts, deps, true)?;
-        write_contracts(&dir, contracts, false)?;
+        write_contracts(&dir, contracts, false).map_err(clarinet)?;
     }
     Ok((dir, lints))
 }

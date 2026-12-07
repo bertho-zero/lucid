@@ -9,12 +9,16 @@
 //      with its byte offsets, it is empty only at the end of the file and never starts with a
 //      space, and the excerpt under the first line shows the line of its start with the range
 //      underlined up to the end of that line; the error of `// expected LINE:COLUMN` starts
-//      there.
-//   2. The warning files (tests/warnings), with Clarinet: the same.
+//      there. Each diagnostic has an `origin`, one of the stages of `lucidc`: those of
+//      tests/typing/invalid come from the type checker, the others from the syntax, the
+//      imports or the lowering.
+//   2. The warning files (tests/warnings), with Clarinet: the same; a warning comes from `lint`,
+//      or from `clarinet` for a relayed lint.
 //   3. Errors without a position (`file` and `range` null), the refusal of --deny-warnings after
 //      the warnings, an error in a Clarity dependency at Clarinet's range, an error of the
 //      generated contract at its Lucid range (the source map), a project built with `lucidc build`, an
-//      unknown format, and the Clarity on the standard output, identical in both formats.
+//      unknown format, and the Clarity on the standard output, identical in both formats; the
+//      origin of one diagnostic of each stage (but `format`, a fault of the formatter).
 //   4. The problem matcher of the continuous integration (.github/lucidc-problem-matcher.json)
 //      reads every human diagnostic of the suite as its JSON says.
 import assert from 'node:assert/strict';
@@ -49,6 +53,10 @@ const dependencies = file => readFileSync(file, 'utf8').split('\n').filter(l => 
 // Every human diagnostic of the suite, with its JSON, for the problem matcher.
 const seen = [];
 const counts = {diagnostics: 0, located: 0, wide: 0};
+// The stages of `lucidc` that a diagnostic comes from (`origin`), and how many of each the suite
+// sees: `format`, a fault of the formatter, is never expected.
+const stages = ['cli', 'project', 'syntax', 'imports', 'lowering', 'types', 'lint', 'clarinet', 'check', 'format'];
+const origins = Object.fromEntries(stages.map(s => [s, 0]));
 // The line and the column (characters) of a byte offset, as the compiler counts them.
 function position(bytes, offset) {
   const before = bytes.subarray(0, offset);
@@ -68,10 +76,16 @@ function compare(label, human, json, base = here) {
   assert.equal(all.map(d => d.rendered).join('\n') + (all.length ? '\n' : ''), human.stderr, label + ': rendered texts');
   for (const d of all) {
     counts.diagnostics++;
-    assert.deepEqual(Object.keys(d), ['schema', 'type', 'severity', 'name', 'message', 'file', 'range', 'suggestions', 'related', 'rendered'], label);
+    assert.deepEqual(Object.keys(d), ['schema', 'type', 'severity', 'name', 'origin', 'message', 'file', 'range', 'suggestions', 'related', 'rendered'], label);
     assert.equal(d.schema, 1, label);
     assert.equal(d.type, 'diagnostic', label);
     assert.ok(d.severity === 'error' ? d.name === null : d.severity === 'warning' && typeof d.name === 'string', label);
+    // A warning is Lucid's, or a lint of Clarinet; an error of `lint` is the refusal of
+    // --deny-warnings.
+    assert.ok(stages.includes(d.origin), `${label}: origin ${d.origin}`);
+    if (d.severity === 'warning') assert.equal(d.origin, d.name.startsWith('clarinet:') ? 'clarinet' : 'lint', label);
+    else assert.ok(d.origin !== 'lint' || d.message.startsWith('compilation refused: '), `${label}: origin of ${d.message}`);
+    origins[d.origin]++;
     assert.deepEqual([d.suggestions, d.related], [[], []], label);
     const first = d.rendered.split('\n')[0];
     seen.push({first, d});
@@ -120,6 +134,10 @@ try {
     const own = all.find(d => d.file === file);
     assert.ok(own, `${label}: no diagnostic in the file`);
     assert.deepEqual([own.range.start.line, own.range.start.column], [Number(expected[1]), Number(expected[2])], label);
+    // The type errors, which Clarinet confirms, are in tests/typing/invalid; the other folders
+    // hold forms that the compiler refuses before its type checker reports.
+    const expectedOrigins = label.startsWith('typing/') ? ['types'] : ['syntax', 'imports', 'lowering'];
+    for (const d of all) assert.ok(expectedOrigins.includes(d.origin), `${label}: origin ${d.origin}`);
   });
 
   // 2. The warnings, with Clarinet.
@@ -139,7 +157,9 @@ try {
   const refusal = compare('--deny-warnings', await run([denied, ...deny, ...dependencies(denied)]), await run([denied, ...deny, ...dependencies(denied), '--message-format', 'json']));
   assert.equal(refusal.at(-1).file, null);
   assert.match(refusal.at(-1).message, /^compilation refused: \d+ warnings? with --deny-warnings/);
+  assert.equal(refusal.at(-1).origin, 'lint');
   assert.ok(refusal.slice(0, -1).every(d => d.severity === 'warning'));
+  assert.ok(origins.clarinet > 0, 'relayed lints of Clarinet, `origin` clarinet');
 
   // 3. Errors without a position, Clarinet's errors, a project, the standard output.
   writeFileSync(join(temporary, 'old.json'), '{"contracts": [], "denyWarnings": true}');
@@ -155,10 +175,12 @@ try {
     others++;
     return compare(label, await run(args, options), await run([...args, '--message-format', 'json'], options), temporary);
   };
-  for (const args of [['--bogus'], ['Missing.luc'], ['build', '--manifest', 'old.json'], ['build', '--bogus'], ['a.luc', 'b.luc']]) {
+  for (const [args, origin] of [[['--bogus'], 'cli'], [['Missing.luc'], 'cli'], [['build', '--manifest', 'old.json'], 'project'],
+    [['build', '--bogus'], 'cli'], [['a.luc', 'b.luc'], 'cli'], [['Block.luc', '--clarinet', absent], 'clarinet']]) {
     const all = await pair(args.join(' '), args);
     assert.equal(all.length, 1, args.join(' '));
     assert.equal(all[0].file, null, args.join(' '));
+    assert.equal(all[0].origin, origin, args.join(' '));
   }
   // Read before any other argument: the error of an unknown option comes out in JSON wherever
   // the format is given; a value of --dep is not taken for the option.
@@ -175,14 +197,34 @@ try {
   }
   const [dependency] = await pair('Clarity dependency', ['Uses.luc', '--dep', 'broken=broken.clar', '--clarinet', clarinet]);
   assert.equal(dependency.file, 'broken.clar');
+  assert.equal(dependency.origin, 'clarinet');
   assert.equal(readFileSync(join(temporary, 'broken.clar'), 'utf8').slice(dependency.range.start.offset, dependency.range.end.offset), '(+ u1 1)');
   const [generated] = await pair('generated contract', ['Block.luc', '--clarinet', clarinet]);
   assert.match(generated.message, /^generated contract: /);
+  assert.equal(generated.origin, 'clarinet');
   assert.deepEqual([generated.range.start.line, generated.range.start.column], [5, 41]);
   // The range of the flagged Clarity, through the source map: here the text of a `clarity` block.
   assert.equal(readFileSync(join(temporary, 'Block.luc'), 'utf8').slice(generated.range.start.offset, generated.range.end.offset), '(map is_good a)');
   const project = await pair('build', ['build', '--clarinet', clarinet]);
-  assert.deepEqual(project.map(d => [d.name, d.file]), [['unwrap-panic', join(temporary, 'Warned.luc')]]);
+  assert.deepEqual(project.map(d => [d.name, d.origin, d.file]), [['unwrap-panic', 'lint', join(temporary, 'Warned.luc')]]);
+  // A refusal of each stage that reports before the type checker, the syntax, the imports and the
+  // lowering, without Clarinet; then `fmt --check`, whose differences and count come from
+  // `check`, as the difference of a published file that `--check` compares.
+  writeFileSync(join(temporary, 'Syntax.luc'), 'contract Syntax {\n    readonly fn f(): uint {\n        return 1u +;\n    }\n}\n');
+  writeFileSync(join(temporary, 'Imports.luc'), 'import { Missing } from "./Nowhere.luc";\ncontract Imports {\n}\n');
+  writeFileSync(join(temporary, 'Lowering.luc'), 'contract Lowering {\n    readonly fn f(): uint {\n        return nothing;\n    }\n}\n');
+  writeFileSync(join(temporary, 'Loose.luc'), 'contract Loose{\n    readonly fn f(): uint {\n        return 1u;\n    }\n}\n');
+  writeFileSync(join(temporary, 'loose.clar'), ';; another Clarity\n');
+  for (const [file, origin, message] of [['Syntax.luc', 'syntax', 'expected an expression, found `;`'],
+    ['Imports.luc', 'imports', 'import "./Nowhere.luc": No such file or directory (os error 2)'], ['Lowering.luc', 'lowering', 'unknown value `nothing`']]) {
+    const all = await pair(file, [file, '--clarinet', absent]);
+    assert.deepEqual(all.map(d => [d.origin, d.message]), [[origin, message]], file);
+  }
+  const unformatted = await pair('fmt --check', ['fmt', '--check', 'Loose.luc', 'Syntax.luc']);
+  assert.deepEqual(unformatted.map(d => [d.origin, d.file]), [['check', 'Loose.luc'], ['syntax', 'Syntax.luc'], ['check', null]]);
+  const published = await pair('--check', ['Loose.luc', '-o', 'loose.clar', '--check', '--clarinet', clarinet]);
+  assert.deepEqual(published.map(d => [d.origin, d.file, d.message]), [['check', 'loose.clar', 'differs from the Clarity compiled from Loose.luc']]);
+  for (const stage of stages.filter(s => s !== 'format')) assert.ok(origins[stage] > 0, `no diagnostic of origin ${stage}`);
   const examples = join(root, 'examples');
   const token = await run(['Token.luc', '--clarinet', clarinet], {cwd: examples});
   const tokenJson = await run(['Token.luc', '--clarinet', clarinet, '--message-format', 'json'], {cwd: examples});
@@ -209,7 +251,8 @@ try {
   }
   console.log(`messages: ${invalid.length} refused programs and ${warned.length} with warnings in both formats, ${others + 2} other runs in both formats and 4 errors of the option · ` +
     `${counts.diagnostics} diagnostics as JSON, ${counts.located} with a range (${counts.wide} over more than one token), each ` +
-    `rendered as the human output · problem matcher: ${seen.length} first lines read as their JSON says`);
+    `rendered as the human output · by origin: ${stages.filter(s => origins[s]).map(s => `${s} ${origins[s]}`).join(', ')} · ` +
+    `problem matcher: ${seen.length} first lines read as their JSON says`);
 } finally {
   rmSync(temporary, {recursive: true, force: true});
 }

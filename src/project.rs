@@ -1,3 +1,4 @@
+use crate::diagnostics::Stage;
 use crate::{clarinet_tool, clarity_version, compile, validate, Diagnostic, Failure, Parsed};
 use serde::Deserialize;
 use std::{
@@ -135,7 +136,7 @@ pub fn build(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
     while let Some(arg) = args.next() {
         let mut next = || {
             args.next()
-                .ok_or_else(|| format!("expected a value for {arg}"))
+                .ok_or_else(|| Stage::Cli.fail(format!("expected a value for {arg}")))
         };
         match arg.as_str() {
             "--manifest" => manifest = next()?.into(),
@@ -145,11 +146,12 @@ pub fn build(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
             "--check" => check = true,
             "--doc-comments" => {
                 next()?;
-                return Err("the doc comments of a project are set in lucid.json, \
-                            `\"doc_comments\": \"none\" | \"summary\" | \"full\"`, so that \
-                            `lucidc build --check` compiles the published Clarity again with \
-                            them; `--doc-comments` is for a contract compiled alone"
-                    .into());
+                return Err(Stage::Cli.fail(
+                    "the doc comments of a project are set in lucid.json, \
+                     `\"doc_comments\": \"none\" | \"summary\" | \"full\"`, so that \
+                     `lucidc build --check` compiles the published Clarity again with them; \
+                     `--doc-comments` is for a contract compiled alone",
+                ));
             }
             // Read before the other arguments (main.rs, `message_format`).
             "--message-format" => {
@@ -159,7 +161,7 @@ pub fn build(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
                 println!("{HELP}");
                 return Ok(());
             }
-            _ => return Err(format!("unknown argument for build `{arg}`").into()),
+            _ => return Err(Stage::Cli.fail(format!("unknown argument for build `{arg}`"))),
         }
     }
     if let Some(path) = compile_project(&manifest, epoch, &tool, deny, check)? {
@@ -172,10 +174,12 @@ pub fn build(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
 // the current directory as the manifest path is. The manifest is read as for a build, its pin
 // included: another version of the compiler may format otherwise.
 pub fn sources(path: &Path) -> Result<Vec<PathBuf>, Failure> {
-    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let manifest = parse_manifest(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let refused =
+        |e: &dyn std::fmt::Display| Stage::Project.fail(format!("{}: {e}", path.display()));
+    let text = fs::read_to_string(path).map_err(|e| refused(&e))?;
+    let manifest = parse_manifest(&text).map_err(|e| refused(&e))?;
     if let Some(version) = &manifest.lucidc {
-        pinned(version, true).map_err(|e| format!("{}: {e}", path.display()))?;
+        pinned(version, true).map_err(|e| refused(&e))?;
     }
     let root = path.parent().unwrap_or(Path::new(""));
     Ok(manifest
@@ -196,56 +200,61 @@ fn compile_project(
 ) -> Result<Option<PathBuf>, Failure> {
     let path = path
         .canonicalize()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    let root = path.parent().ok_or("directory of the manifest not found")?;
-    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let manifest = parse_manifest(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        .map_err(|e| Stage::Project.fail(format!("{}: {e}", path.display())))?;
+    let refused =
+        |e: &dyn std::fmt::Display| Stage::Project.fail(format!("{}: {e}", path.display()));
+    let root = path
+        .parent()
+        .ok_or_else(|| Stage::Project.fail("directory of the manifest not found"))?;
+    let text = fs::read_to_string(&path).map_err(|e| refused(&e))?;
+    let manifest = parse_manifest(&text).map_err(|e| refused(&e))?;
     // Before any source is read: another compiler would not give the published Clarity.
     if let Some(version) = &manifest.lucidc {
-        pinned(version, false).map_err(|e| format!("{}: {e}", path.display()))?;
+        pinned(version, false).map_err(|e| refused(&e))?;
     }
     let pinned_here = manifest.lucidc.is_some();
     let out_dir = manifest.out_dir.as_ref().map(|dir| root.join(dir));
     if check && out_dir.is_none() {
-        return Err(format!(
-            "{}: `--check` compares the Clarity with the files of `out_dir`, which this manifest \
-             does not set; add `\"out_dir\": \"contracts\"`, for example, and run `lucidc build`",
-            path.display()
-        )
-        .into());
+        return Err(refused(
+            &"`--check` compares the Clarity with the files of `out_dir`, which this manifest \
+              does not set; add `\"out_dir\": \"contracts\"`, for example, and run `lucidc build`",
+        ));
     }
     if manifest.contracts.is_empty() {
-        return Err("the project must declare at least one contract".into());
+        return Err(Stage::Project.fail("the project must declare at least one contract"));
     }
     for name in &manifest.allow {
-        known_warning(name).map_err(|e| format!("{}: {e}", path.display()))?;
+        known_warning(name).map_err(|e| refused(&e))?;
     }
     let emission = match manifest.doc_comments.as_deref() {
         None => crate::docs::Mode::None,
         Some(mode) => crate::docs::Mode::parse(mode).ok_or_else(|| {
-            format!(
-                "{}: `doc_comments` is \"none\" (the default), \"summary\" or \"full\", not \
-                 `{mode}`",
-                path.display()
-            )
+            refused(&format!(
+                "`doc_comments` is \"none\" (the default), \"summary\" or \"full\", not \
+                 `{mode}`"
+            ))
         })?,
     };
+    // `--epoch` is given on the command line, `epoch` in the manifest.
+    let epoch_stage = if override_epoch.is_some() {
+        Stage::Cli
+    } else {
+        Stage::Project
+    };
     let epoch = override_epoch.unwrap_or(manifest.epoch);
-    let version = clarity_version(&epoch)?;
+    let version = clarity_version(&epoch).map_err(|e| epoch_stage.fail(e))?;
     if let Some(lucid) = manifest
         .dependencies
         .iter()
         .find(|d| d.source.extension().is_some_and(|e| e == "luc"))
     {
-        return Err(format!(
-            "{}: the dependency `{}` is a Lucid source, {}: a contract written in Lucid is \
+        return Err(refused(&format!(
+            "the dependency `{}` is a Lucid source, {}: a contract written in Lucid is \
              declared in `contracts`, which compiles it with the project; `dependencies` \
              gives Clarity sources",
-            path.display(),
             lucid.name,
             lucid.source.display()
-        )
-        .into());
+        )));
     }
     let mut modules = crate::modules::Modules::default();
     modules.allow = manifest.allow.clone();
@@ -253,7 +262,14 @@ fn compile_project(
     let mut parsed = manifest
         .contracts
         .into_iter()
-        .map(|c| Parsed::load(root.join(c.source), Some(c.name), &mut modules))
+        .map(|c| {
+            Parsed::load(
+                root.join(c.source),
+                Some(c.name),
+                &mut modules,
+                Stage::Project,
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     for p in &mut parsed {
         p.module.emission = emission;
@@ -270,11 +286,12 @@ fn compile_project(
         .into_iter()
         .map(|d| (d.name, root.join(d.source)))
         .collect();
-    let mut contracts = compile(parsed, &deps, version)?;
-    let work = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let (checked, lints) = validate::validate(tool, &epoch, &contracts, &deps, work.path())?;
+    let mut contracts = compile(parsed, &deps, version, Stage::Project)?;
+    let work = tempfile::tempdir().map_err(|e| Stage::Project.fail(e.to_string()))?;
+    let (checked, lints) =
+        validate::validate(tool, &epoch, &contracts, &deps, work.path(), Stage::Project)?;
     crate::relay(&mut contracts, &lints);
-    crate::record_for_oracle(&checked, &contracts)?;
+    crate::record_for_oracle(&checked, &contracts).map_err(|e| Stage::Project.fail(e))?;
     crate::report_warnings(
         &contracts,
         &modules.warnings,
@@ -309,7 +326,7 @@ fn compile_project(
                  that the published Clarity can always be rebuilt byte for byte"
             ));
         }
-        differences.push(Diagnostic::error(summary));
+        differences.push(Diagnostic::error(Stage::Check, summary));
         return Err(Failure(differences));
     }
     let destination = root.join("build").join(epoch);
@@ -337,14 +354,15 @@ fn compile_project(
             .canonicalize()
             .is_ok_and(|target| inputs.contains(&target))
         {
-            return Err(
-                format!("the output would overwrite an input: {}", output.display()).into(),
-            );
+            return Err(Stage::Project.fail(format!(
+                "the output would overwrite an input: {}",
+                output.display()
+            )));
         }
     }
-    let generation = publish(&checked, &destination).map_err(Failure::from)?;
+    let generation = publish(&checked, &destination).map_err(|e| Stage::Project.fail(e))?;
     if let Some(dir) = &out_dir {
-        write_published(dir, &contracts).map_err(Failure::from)?;
+        write_published(dir, &contracts).map_err(|e| Stage::Project.fail(e))?;
     }
     Ok(Some(generation))
 }

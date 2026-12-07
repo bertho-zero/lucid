@@ -182,7 +182,7 @@ contract Vault {
 }
 -->
 ```json
-{"schema":1,"type":"diagnostic","severity":"error","name":null,"message":"return type: `balance` is declared to return uint, but this value is of type uint?; the value is optional: handle it with `?? default`, `?? return e`, `!` or `match`","file":"Vault.luc","range":{"start":{"line":5,"column":16,"offset":121},"end":{"line":5,"column":29,"offset":134}},"suggestions":[],"related":[],"rendered":"Vault.luc:5:16: error: return type: `balance` is declared to return uint, but this value is of type uint?; the value is optional: handle it with `?? default`, `?? return e`, `!` or `match`\n 5 |         return balances[who];\n   |                ^^^^^^^^^^^^^"}
+{"schema":1,"type":"diagnostic","severity":"error","name":null,"origin":"types","message":"return type: `balance` is declared to return uint, but this value is of type uint?; the value is optional: handle it with `?? default`, `?? return e`, `!` or `match`","file":"Vault.luc","range":{"start":{"line":5,"column":16,"offset":121},"end":{"line":5,"column":29,"offset":134}},"suggestions":[],"related":[],"rendered":"Vault.luc:5:16: error: return type: `balance` is declared to return uint, but this value is of type uint?; the value is optional: handle it with `?? default`, `?? return e`, `!` or `match`\n 5 |         return balances[who];\n   |                ^^^^^^^^^^^^^"}
 ```
 
 | Field | Content |
@@ -191,6 +191,7 @@ contract Vault {
 | `type` | `"diagnostic"` |
 | `severity` | `"error"` or `"warning"` |
 | `name` | The stable name of a warning (`"unwrap-panic"`, `"clarinet:unused_const"`), the one that `@allow` takes; `null` for an error |
+| `origin` | The stage of `lucidc` that produced the diagnostic (v0.13), one of the ten below; the human format does not show it |
 | `message` | The message, as the human format writes it after `error: ` or `warning[name]: ` |
 | `file` | The path of the file, as the human format writes it; `null` for an error without a position in a source |
 | `range` | `start` and `end`, each with `line` and `column` counted from 1, the column in characters, and `offset`, in bytes of the UTF-8 file from 0; `end` is excluded. A range covers what the diagnostic is about (a name, an expression), or at least the token where it starts; it is empty only at the end of a file. `null` without a position |
@@ -200,8 +201,25 @@ contract Vault {
 An error without a position has neither file nor range:
 
 ```json
-{"schema":1,"type":"diagnostic","severity":"error","name":null,"message":"Missing.luc: No such file or directory (os error 2)","file":null,"range":null,"suggestions":[],"related":[],"rendered":"lucidc: error: Missing.luc: No such file or directory (os error 2)"}
+{"schema":1,"type":"diagnostic","severity":"error","name":null,"origin":"cli","message":"Missing.luc: No such file or directory (os error 2)","file":null,"range":null,"suggestions":[],"related":[],"rendered":"lucidc: error: Missing.luc: No such file or directory (os error 2)"}
 ```
+
+`origin` tells an error of a source from one of the command line or of the manifest, and a refusal of the type checker from one of the syntax or of the lowering:
+
+| `origin` | What produced the diagnostic |
+|---|---|
+| `"cli"` | The command line: an unknown option, a missing value, no input file, the deployment name, a dependency of `--dep`, a file it names that cannot be read or written |
+| `"project"` | The manifest, `lucid.json`: its JSON and its fields, the pin of the compiler, the contracts and the dependencies it lists, the files it names |
+| `"syntax"` | The lexer and the parser: a form that does not parse, a name that breaks the [naming rule](naming.md) where it is declared or read |
+| `"imports"` | The files that a source imports: a file that cannot be found or read, an imported name, the structs, type aliases and constants it shares; a file without `contract` compiled alone |
+| `"lowering"` | The translation into Clarity: a name that names nothing, a form refused, the depth of the Clarity produced, a doc comment that cannot be published |
+| `"types"` | The type checker, the effects of `readonly` functions included |
+| `"lint"` | The warnings of Lucid, and the refusal of `--deny-warnings` |
+| `"clarinet"` | Clarinet: an error in the generated contract or in a Clarity dependency, a relayed lint (`clarinet:<lint>`), a failure to run it (its binary, its version) |
+| `"check"` | `--check` of `lucidc`, `lucidc build` and `lucidc fmt`: a file that is not what `lucidc` would write, and their count |
+| `"format"` | A fault of the formatter, which leaves the file as it is |
+
+A compilation stops at the first stage that refuses it, in the order of the table: the lowering reports its errors before the type checker, since a type error on a misread program would mislead. A program refused for its form thus has errors of `syntax`, `imports` or `lowering`, and none of `types`, which the [mutation trials](testing.md#mutations) read to tell the two kinds of refusal apart. The warnings, of `lint` and of `clarinet`, come once Clarinet has validated the contracts, as in the human format.
 
 Under `--deny-warnings`, the warnings keep their severity, followed by the refusal, an error without a position, as in the human format. The error of a Clarity dependency has the range that Clarinet gives in its `.clar` file; an error that Clarinet finds in the generated contract is placed at the Lucid source that produced the faulty Clarity, its range given by the source map of the generated contract (the expression, the text of a `clarity` block), or the token where it starts.
 

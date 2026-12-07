@@ -14,7 +14,7 @@ mod project;
 mod typer;
 mod types;
 mod validate;
-use diagnostics::{Diagnostic, Failure, Severity};
+use diagnostics::{Diagnostic, Failure, Severity, Stage};
 use std::{
     env, fs,
     io::{self, Write},
@@ -102,21 +102,27 @@ fn clarinet_tool() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| "clarinet".into())
 }
-// An error at a position of a source: `file:line:column: error: message`. Its range is the
-// token at that position.
-fn diagnostic(path: &Path, src: &str, at: usize, message: &str) -> Failure {
+// An error of a stage at a position of a source: `file:line:column: error: message`. Its range
+// is the token at that position.
+fn diagnostic(stage: Stage, path: &Path, src: &str, at: usize, message: &str) -> Failure {
     let end = lexer::Lexer::token_end(src, at);
-    Diagnostic::at(path, src, (at, end), Severity::Error, message).into()
+    Diagnostic::at(path, src, (at, end), Severity::Error, stage, message).into()
 }
 // An error that points at a name or an expression of a source, from its start to its end.
-fn diagnostic_on(path: &Path, src: &str, x: &impl ast::Spanned, message: &str) -> Failure {
-    Diagnostic::at(path, src, x.span(), Severity::Error, message).into()
+fn diagnostic_on(
+    stage: Stage,
+    path: &Path,
+    src: &str,
+    x: &impl ast::Spanned,
+    message: &str,
+) -> Failure {
+    Diagnostic::at(path, src, x.span(), Severity::Error, stage, message).into()
 }
 // An error of the parser or of the lowering, at its range, or at the token where it starts.
-fn failure(path: &Path, src: &str, e: &ast::Error) -> Failure {
+fn failure(stage: Stage, path: &Path, src: &str, e: &ast::Error) -> Failure {
     match e.end {
-        Some(end) => Diagnostic::at(path, src, (e.at, end), Severity::Error, &e.message),
-        None => return diagnostic(path, src, e.at, &e.message),
+        Some(end) => Diagnostic::at(path, src, (e.at, end), Severity::Error, stage, &e.message),
+        None => return diagnostic(stage, path, src, e.at, &e.message),
     }
     .into()
 }
@@ -128,13 +134,21 @@ fn published(path: &Path, compiled: &str, source: &Path) -> Option<Diagnostic> {
         Ok(bytes) if bytes == compiled.as_bytes() => return None,
         Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Some(Diagnostic::error(format!(
-                "{}: missing; it is the Clarity compiled from {}",
-                path.display(),
-                source.display()
-            )))
+            return Some(Diagnostic::error(
+                Stage::Check,
+                format!(
+                    "{}: missing; it is the Clarity compiled from {}",
+                    path.display(),
+                    source.display()
+                ),
+            ))
         }
-        Err(e) => return Some(Diagnostic::error(format!("{}: {e}", path.display()))),
+        Err(e) => {
+            return Some(Diagnostic::error(
+                Stage::Check,
+                format!("{}: {e}", path.display()),
+            ))
+        }
     };
     let text = String::from_utf8_lossy(&bytes);
     let mut at = text
@@ -151,6 +165,7 @@ fn published(path: &Path, compiled: &str, source: &Path) -> Option<Diagnostic> {
         &text,
         (at, end),
         Severity::Error,
+        Stage::Check,
         format!(
             "differs from the Clarity compiled from {}",
             source.display()
@@ -167,12 +182,15 @@ struct Parsed {
 }
 impl Parsed {
     // Without an explicit deployment name, `contract ClarityCoin` deploys as `clarity-coin`.
+    // `setup`: where the path comes from, the command line or the manifest.
     fn load(
         path: PathBuf,
         name: Option<String>,
         modules: &mut modules::Modules,
+        setup: Stage,
     ) -> Result<Self, Failure> {
-        let source = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let source = fs::read_to_string(&path)
+            .map_err(|e| setup.fail(format!("{}: {e}", path.display())))?;
         let module = modules.contract(&path, &source)?;
         let name = name.unwrap_or_else(|| names::label(&module.name.text));
         Ok(Self {
@@ -232,19 +250,34 @@ fn report_warnings(
         diagnostics::print(&all);
         return Ok(());
     }
-    let refusal = Diagnostic::error(format!(
-        "compilation refused: {} warning{s} with --deny-warnings; fix them, or silence an \
-         intended warning with `@allow(name)`",
-        all.len(),
-        s = if all.len() > 1 { "s" } else { "" }
-    ));
+    let refusal = Diagnostic::error(
+        Stage::Lint,
+        format!(
+            "compilation refused: {} warning{s} with --deny-warnings; fix them, or silence an \
+             intended warning with `@allow(name)`",
+            all.len(),
+            s = if all.len() > 1 { "s" } else { "" }
+        ),
+    );
     all.push(refusal);
     Err(Failure(all))
 }
 // A type error or a warning of a source, at its range. A warning is introduced by
-// `warning[name]` instead of `error`.
+// `warning[name]` instead of `error`. The only errors kept as a `typer::Diagnostic` are those of
+// the type checker; a warning is Lucid's, or a lint of Clarinet.
 fn located(path: &Path, src: &str, d: &typer::Diagnostic) -> Diagnostic {
-    Diagnostic::at(path, src, (d.at, d.end), d.severity, d.message.clone())
+    let stage = match d.severity {
+        Severity::Error => Stage::Types,
+        Severity::Warning(name) => Stage::of_warning(name),
+    };
+    Diagnostic::at(
+        path,
+        src,
+        (d.at, d.end),
+        d.severity,
+        stage,
+        d.message.clone(),
+    )
 }
 // Checks the types of every contract. A contract that calls another one of the project
 // needs its signatures: that one is checked first.
@@ -328,16 +361,18 @@ fn record_for_oracle(checked: &Path, contracts: &[Contract]) -> Result<(), Strin
     .map_err(|e| e.to_string())
 }
 // Lowers the contracts of one build against each other and against the dependencies.
-// A dependency that cannot be read is reported by the validation, with its path.
+// A dependency that cannot be read is reported by the validation, with its path. `setup`: where
+// the names come from, the command line or the manifest.
 fn compile(
     parsed: Vec<Parsed>,
     deps: &[(String, PathBuf)],
     version: u8,
+    setup: Stage,
 ) -> Result<Vec<Contract>, Failure> {
     let mut known = names::Externals::default();
     for p in &parsed {
         if !validate::valid_name(&p.name) {
-            return Err(format!("invalid deployment name `{}`", p.name).into());
+            return Err(setup.fail(format!("invalid deployment name `{}`", p.name)));
         }
         let interface = names::Interface::from_module(&p.module);
         if known
@@ -345,7 +380,7 @@ fn compile(
             .insert(p.name.clone(), Some(interface))
             .is_some()
         {
-            return Err(format!("duplicate contract `{}`", p.name).into());
+            return Err(setup.fail(format!("duplicate contract `{}`", p.name)));
         }
     }
     for (id, path) in deps {
@@ -353,7 +388,7 @@ fn compile(
             .ok()
             .and_then(|source| names::Interface::from_clarity(&source));
         if known.contracts.insert(id.clone(), interface).is_some() {
-            return Err(format!("duplicate dependency `{id}`").into());
+            return Err(setup.fail(format!("duplicate dependency `{id}`")));
         }
     }
     let typed = check_types(&parsed, &mut known);
@@ -363,7 +398,7 @@ fn compile(
         .map(|(p, typed)| {
             // Names and forms first: a type error on a misread program would mislead.
             let built = lower::lower(&p.source, version, &p.module, Some(&known), &typed)
-                .map_err(|e| failure(&p.path, &p.source, &e))?;
+                .map_err(|e| failure(Stage::Lowering, &p.path, &p.source, &e))?;
             if !typed.errors.is_empty() && typer_reports() {
                 let errors = typed.errors.iter();
                 return Err(Failure(
@@ -409,8 +444,10 @@ fn message_format(args: &[String]) -> Result<(), Failure> {
         if args[i] == "--message-format" {
             let value = args
                 .get(i + 1)
-                .ok_or("expected a value for --message-format")?;
-            diagnostics::set_format(diagnostics::Format::parse(value)?);
+                .ok_or_else(|| Stage::Cli.fail("expected a value for --message-format"))?;
+            diagnostics::set_format(
+                diagnostics::Format::parse(value).map_err(|e| Stage::Cli.fail(e))?,
+            );
         }
         i += if VALUED.contains(&args[i].as_str()) {
             2
@@ -442,7 +479,7 @@ fn run() -> std::result::Result<(), Failure> {
     while let Some(arg) = args.next() {
         let mut value = || {
             args.next()
-                .ok_or_else(|| format!("expected a value for {arg}"))
+                .ok_or_else(|| Stage::Cli.fail(format!("expected a value for {arg}")))
         };
         match arg.as_str() {
             "-h" | "--help" => {
@@ -462,9 +499,9 @@ fn run() -> std::result::Result<(), Failure> {
             "--doc-comments" => {
                 let mode = value()?;
                 emission = docs::Mode::parse(&mode).ok_or_else(|| {
-                    format!(
+                    Stage::Cli.fail(format!(
                         "--doc-comments takes none (the default), summary or full, not `{mode}`"
-                    )
+                    ))
                 })?;
             }
             // Read before the other arguments (`message_format`).
@@ -473,27 +510,30 @@ fn run() -> std::result::Result<(), Failure> {
             }
             "--dep" => {
                 let v = value()?;
-                let (n, p) = v.split_once('=').ok_or("--dep expects NAME=PATH")?;
+                let (n, p) = v
+                    .split_once('=')
+                    .ok_or_else(|| Stage::Cli.fail("--dep expects NAME=PATH"))?;
                 deps.push((n.to_owned(), PathBuf::from(p)))
             }
-            _ if arg.starts_with('-') => return Err(format!("unknown option `{arg}`").into()),
+            _ if arg.starts_with('-') => {
+                return Err(Stage::Cli.fail(format!("unknown option `{arg}`")))
+            }
             _ => {
                 if input.replace(PathBuf::from(arg)).is_some() {
-                    return Err("one source file at a time".into());
+                    return Err(Stage::Cli.fail("one source file at a time"));
                 }
             }
         }
     }
-    let input = input.ok_or_else(|| format!("no input file\n\n{HELP}"))?;
+    let input = input.ok_or_else(|| Stage::Cli.fail(format!("no input file\n\n{HELP}")))?;
     if check && output.is_none() {
-        return Err(
-            "`--check` compares the Clarity with the file of `-o OUTPUT.clar`: give it".into(),
-        );
+        return Err(Stage::Cli
+            .fail("`--check` compares the Clarity with the file of `-o OUTPUT.clar`: give it"));
     }
     let mut modules = modules::Modules::default();
     modules.emission = emission;
-    let version = clarity_version(&epoch)?;
-    let mut parsed = vec![Parsed::load(input.clone(), name, &mut modules)?];
+    let version = clarity_version(&epoch).map_err(|e| Stage::Cli.fail(e))?;
+    let mut parsed = vec![Parsed::load(input.clone(), name, &mut modules, Stage::Cli)?];
     // `--dep NAME=File.luc`: a Lucid contract the input calls, compiled and validated with
     // it, under the deployment name NAME. Only the input is written.
     let (lucid, deps): (Vec<_>, Vec<_>) = deps
@@ -501,28 +541,35 @@ fn run() -> std::result::Result<(), Failure> {
         .partition(|(_, path)| path.extension().is_some_and(|e| e == "luc"));
     for (dependency, path) in &lucid {
         if dependency.contains('.') {
-            return Err(format!(
+            return Err(Stage::Cli.fail(format!(
                 "--dep {dependency}={}: a contract written in Lucid is deployed by this \
                  project, under a local name (`--dep name=File.luc`); a published contract \
                  `ADDRESS.name` is given by its Clarity source (`--dep ADDRESS.name=file.clar`)",
                 path.display()
-            )
-            .into());
+            )));
         }
         parsed.push(Parsed::load(
             path.clone(),
             Some(dependency.clone()),
             &mut modules,
+            Stage::Cli,
         )?);
     }
     for p in &mut parsed {
         p.module.emission = emission;
     }
-    let mut contracts = compile(parsed, &deps, version)?;
-    let work = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let (checked, lints) = validate::validate(&clarinet, &epoch, &contracts, &deps, work.path())?;
+    let mut contracts = compile(parsed, &deps, version, Stage::Cli)?;
+    let work = tempfile::tempdir().map_err(|e| Stage::Cli.fail(e.to_string()))?;
+    let (checked, lints) = validate::validate(
+        &clarinet,
+        &epoch,
+        &contracts,
+        &deps,
+        work.path(),
+        Stage::Cli,
+    )?;
     relay(&mut contracts, &lints);
-    record_for_oracle(&checked, &contracts)?;
+    record_for_oracle(&checked, &contracts).map_err(|e| Stage::Cli.fail(e))?;
     let contract = contracts.into_iter().next().expect("the input");
     report_warnings(std::slice::from_ref(&contract), &modules.warnings, deny)?;
     let deps: Vec<(String, PathBuf)> = deps.into_iter().chain(lucid).collect();
@@ -541,11 +588,10 @@ fn run() -> std::result::Result<(), Failure> {
             let sources = std::iter::once(input).chain(deps.iter().map(|(_, p)| p.clone()));
             for protected in sources.chain(metadata).chain(modules.inputs().cloned()) {
                 if fs::canonicalize(&protected).ok().as_ref() == Some(&target) {
-                    return Err(format!(
+                    return Err(Stage::Cli.fail(format!(
                         "the output would overwrite an input: {}",
                         protected.display()
-                    )
-                    .into());
+                    )));
                 }
             }
         }
@@ -553,15 +599,16 @@ fn run() -> std::result::Result<(), Failure> {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+        let written = |e: &dyn std::fmt::Display| Stage::Cli.fail(e.to_string());
+        let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| written(&e))?;
         tmp.write_all(built.program.text.as_bytes())
-            .map_err(|e| e.to_string())?;
-        tmp.persist(&path).map_err(|e| e.to_string())?;
+            .map_err(|e| written(&e))?;
+        tmp.persist(&path).map_err(|e| written(&e))?;
     } else {
         io::stdout()
             .lock()
             .write_all(built.program.text.as_bytes())
-            .map_err(|e| e.to_string())?
+            .map_err(|e| Stage::Cli.fail(e.to_string()))?
     }
     Ok(())
 }
@@ -3800,20 +3847,29 @@ mod tests {
     fn errors_are_introduced_by_error_and_warnings_by_their_name() {
         // An error at a position of a source, as gcc and clang print it.
         let src = "contract A {\n  x\n}";
-        let error = diagnostic(Path::new("A.luc"), src, 15, "expected a declaration");
+        let error = diagnostic(
+            Stage::Syntax,
+            Path::new("A.luc"),
+            src,
+            15,
+            "expected a declaration",
+        );
         let location = error.0[0].location.as_ref().unwrap();
         assert_eq!((location.start.line, location.start.column), (2, 3));
+        assert_eq!(error.0[0].origin, Stage::Syntax);
         assert_eq!(
-            diagnostic(Path::new("A.luc"), src, 15, "expected a declaration").to_string(),
+            error.to_string(),
             "A.luc:2:3: error: expected a declaration\n 2 |   x\n   |   ^"
         );
         // An error without a position in a source.
         assert_eq!(
-            Failure::from("unknown option `-x`").to_string(),
+            Stage::Cli.fail("unknown option `-x`").to_string(),
             "lucidc: error: unknown option `-x`"
         );
         assert_eq!(
-            Failure::from(format!("{}: invalid manifest", "lucid.json")).to_string(),
+            Stage::Project
+                .fail(format!("{}: invalid manifest", "lucid.json"))
+                .to_string(),
             "lucidc: error: lucid.json: invalid manifest"
         );
         // A warning keeps its name; under --deny-warnings, the refusal is an error without a
@@ -3854,6 +3910,26 @@ mod tests {
                  them, or silence an intended warning with `@allow(name)`",
                 warnings[0]
             )
+        );
+        // Their stage: Lucid's warnings and the refusal, a lint of Clarinet, a type error.
+        let refused = report_warnings(std::slice::from_ref(&contract), &[], true).unwrap_err();
+        let stages: Vec<Stage> = refused.0.iter().map(|d| d.origin).collect();
+        assert_eq!(stages, [Stage::Lint, Stage::Lint]);
+        let w = &contract.warnings[0];
+        let mut relayed = typer::Diagnostic {
+            at: w.at,
+            end: w.end,
+            message: w.message.clone(),
+            severity: Severity::Warning("clarinet:noop"),
+        };
+        assert_eq!(
+            located(Path::new("A.luc"), src, &relayed).origin,
+            Stage::Clarinet
+        );
+        relayed.severity = Severity::Error;
+        assert_eq!(
+            located(Path::new("A.luc"), src, &relayed).origin,
+            Stage::Types
         );
     }
     #[test]

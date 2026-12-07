@@ -12,9 +12,11 @@ decode, value encoded, bound of an encoding, private function made readonly, con
 name called through a constant, and the same mutations through type aliases (step 12e)…) and compares two verdicts: the one of the type checker alone,
 and the one of Clarinet, with the type checker silent (LUCID_TYPER=off). A program that the type
 checker refuses and Clarinet accepts is a false positive: the script shows it and exits with an
-error. A mutation that the compiler refuses before its type checker, for its syntax, its names,
-its imports or its form (the refusal stays with LUCID_TYPER=off), is counted apart, "refused for
-their form": it says nothing of the type checker.
+error. A mutation that the compiler refuses for its syntax, its imports or its form, by a stage
+that reports before the type checker, is counted apart, "refused for their form": it says
+nothing of the type checker. The stage is the `origin` of the diagnostic, in its JSON form
+(`--message-format json`, since v0.13): `types` for the type checker, `syntax`, `imports` or
+`lowering` for a refusal for the form.
 
 The sources write their literals without suffix: each mutation moves what the inference must
 decide (a literal that becomes a uint through its context, or stays an int). One trial in four
@@ -28,6 +30,7 @@ only the sources whose path contains TEXT (--only=List for the lists). Outside o
 (about twenty seconds): npm run test:mutations --prefix tests.
 """
 import concurrent.futures
+import json
 import os
 import random
 import re
@@ -235,26 +238,32 @@ for i in range(N):
     jobs.append((file, args, f'{os.path.basename(path)}:{line} {text[m.start():m.end()]!r} -> {replacement(m)!r}'))
 
 
+# The stages that report a refusal for the form: they run before the type checker, or report
+# before it (the lowering, so that a type error on a misread program does not mislead).
+FORM = {'syntax', 'imports', 'lowering'}
+
+
 def verdict(job):
     file, args, what = job
     absent = os.path.join(work, 'clarinet-absent')
     # Without Clarinet, a program that every stage of the compiler accepts fails on the missing
-    # binary only: it reached the validation.
-    def before_clarinet(typer):
-        env = {k: v for k, v in os.environ.items() if k != 'LUCID_TYPER'}
-        if not typer:
-            env['LUCID_TYPER'] = 'off'
-        run = subprocess.run([L, file, *args, '--clarinet', absent, '-o', file + '.clar'],
-                             capture_output=True, text=True, env=env)
-        return run.stderr.split('\n')[0], run.returncode != 0 and absent not in run.stderr
-    first, stopped = before_clarinet(True)
-    # A refusal before Clarinet comes from the type checker if and only if it goes away when the
-    # type checker is silent (LUCID_TYPER=off): the syntax, the names, the imports and the
-    # lowering still refuse the program then. The diagnostic itself does not say which stage
-    # produced it (its JSON form has no such field), and since 13b-1c every one shows the line of
-    # its source, which this script used to take for the mark of the type checker.
-    refused = stopped and not before_clarinet(False)[1]
-    if stopped and not refused:
+    # binary only: it reached the validation, and its error comes from the stage `clarinet`.
+    env = {k: v for k, v in os.environ.items() if k != 'LUCID_TYPER'}
+    run = subprocess.run([L, file, *args, '--clarinet', absent, '-o', file + '.clar',
+                          '--message-format', 'json'], capture_output=True, text=True, env=env)
+    errors = [d for d in map(json.loads, run.stderr.splitlines()) if d['severity'] == 'error']
+    stages = {d['origin'] for d in errors}
+    # Fail closed: a refusal, by one stage, that the script knows.
+    assert run.returncode != 0 and len(stages) == 1, (what, run.returncode, run.stderr[:300])
+    [stage] = stages
+    first = errors[0]['rendered'].split('\n')[0]
+    if stage == 'clarinet':
+        assert absent in errors[0]['message'], (what, first)
+        refused = False
+    elif stage == 'types':
+        refused = True
+    else:
+        assert stage in FORM, (what, stage, first)
         return what, 'form', first, ''
     oracle = subprocess.run([L, file, *args, '-o', file + '.clar'], capture_output=True, text=True,
                             env={**os.environ, 'LUCID_TYPER': 'off'})

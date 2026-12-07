@@ -3,6 +3,7 @@
 // A file without `contract` (a library) holds only these; a contract file shares them too.
 // Functions, state, maps, tokens and traits are never imported from a file: they belong to a
 // deployed contract, imported by its name (`import coin from .clarity_coin;`, parser.rs).
+use crate::diagnostics::Stage;
 use crate::docs::{self, Mode};
 use crate::{ast::*, diagnostic, diagnostic_on, failure, parser::Parser, Failure};
 use std::collections::{BTreeMap, BTreeSet};
@@ -101,10 +102,12 @@ impl Modules {
 
     // A contract file, with the structs and the constants of the files it imports.
     pub fn contract(&mut self, path: &Path, source: &str) -> FileResult<Module> {
-        let mut module = Parser::parse(source).map_err(|e| failure(path, source, &e))?;
+        let mut module =
+            Parser::parse(source).map_err(|e| failure(Stage::Syntax, path, source, &e))?;
         if module.library {
             let at = source.len() - source.trim_start().len();
             return Err(diagnostic(
+                Stage::Imports,
                 path,
                 source,
                 at,
@@ -214,11 +217,18 @@ impl Modules {
             };
             let written = format!("\"{file}\"");
             let requested = joined(path.parent().unwrap_or(Path::new("")), file);
-            let resolved = requested
-                .canonicalize()
-                .map_err(|e| diagnostic(path, source, *at, &format!("import {written}: {e}")))?;
+            let resolved = requested.canonicalize().map_err(|e| {
+                diagnostic(
+                    Stage::Imports,
+                    path,
+                    source,
+                    *at,
+                    &format!("import {written}: {e}"),
+                )
+            })?;
             if let Some(first) = files.insert(resolved.clone(), import.at) {
                 return Err(diagnostic(
+                    Stage::Imports,
                     path,
                     source,
                     import.at,
@@ -237,6 +247,7 @@ impl Modules {
                     .collect();
                 chain.push(requested.display().to_string());
                 return Err(diagnostic(
+                    Stage::Imports,
                     path,
                     source,
                     *at,
@@ -244,14 +255,28 @@ impl Modules {
                 ));
             }
             if self.loading.len() >= 160 {
-                return Err(diagnostic(path, source, *at, "imports nested too deeply"));
+                return Err(diagnostic(
+                    Stage::Imports,
+                    path,
+                    source,
+                    *at,
+                    "imports nested too deeply",
+                ));
             }
             let exports = self.load(&resolved, &requested)?;
             let mut seen = BTreeSet::new();
             for item in &import.items {
                 let name = &item.name.text;
                 let local = item.local();
-                let fail = |message: String| Err(diagnostic_on(path, source, &item.name, &message));
+                let fail = |message: String| {
+                    Err(diagnostic_on(
+                        Stage::Imports,
+                        path,
+                        source,
+                        &item.name,
+                        &message,
+                    ))
+                };
                 if !seen.insert(name) {
                     return fail(format!(
                         "duplicate import: `{name}` is already imported from {written}"
@@ -261,6 +286,7 @@ impl Modules {
                     // Reported at the second of the two, which a contract import may be.
                     let (at, first) = (local.at.max(other), local.at.min(other));
                     return Err(diagnostic(
+                        Stage::Imports,
                         path,
                         source,
                         at,
@@ -274,12 +300,13 @@ impl Modules {
                 // The form of a local name given with `as`: that of what it names.
                 let alias = |problem: Option<String>| match (&item.alias, problem) {
                     (Some(alias), Some(problem)) => {
-                        Err(diagnostic_on(path, source, alias, &problem))
+                        Err(diagnostic_on(Stage::Imports, path, source, alias, &problem))
                     }
                     _ => Ok(()),
                 };
                 if let Some(alias) = item.alias.as_ref().filter(|a| a.exact) {
                     return Err(diagnostic_on(
+                        Stage::Imports,
                         path,
                         source,
                         alias,
@@ -370,8 +397,10 @@ impl Modules {
         if let Some(exports) = self.loaded.get(canonical) {
             return Ok(exports.clone());
         }
-        let source = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let module = Parser::parse(&source).map_err(|e| failure(path, &source, &e))?;
+        let source = fs::read_to_string(path)
+            .map_err(|e| Stage::Imports.fail(format!("{}: {e}", path.display())))?;
+        let module =
+            Parser::parse(&source).map_err(|e| failure(Stage::Syntax, path, &source, &e))?;
         self.loading.push((canonical.to_owned(), path.to_owned()));
         let imported = self.imports(path, &source, &module);
         self.loading.pop();
@@ -400,7 +429,7 @@ impl Modules {
         module: Module,
         imported: &mut Imported,
     ) -> FileResult<(Exports, bool, Vec<Import>)> {
-        let failure = |e: Error| failure(path, source, &e);
+        let failure = |e: Error| failure(Stage::Imports, path, source, &e);
         let line = |at: At| source[..at.min(source.len())].matches('\n').count() + 1;
         let library = module.library;
         let mut structs = vec![];
@@ -422,6 +451,7 @@ impl Modules {
                 DeclKind::Const(name, annotation, value) => {
                     if let Some(item) = imported.items.iter().find(|i| i.local == name.text) {
                         return Err(diagnostic_on(
+                            Stage::Imports,
                             path,
                             source,
                             &name,
@@ -840,6 +870,7 @@ impl Copy<'_> {
                 _ => format!("constant {}", shared.shown()),
             };
             return Err(diagnostic(
+                Stage::Imports,
                 self.path,
                 self.source,
                 at,
@@ -867,7 +898,13 @@ impl Copy<'_> {
             if let Err((at, _, message)) =
                 docs::published(doc, self.emission, &|n| Some(n.to_owned()))
             {
-                return Err(diagnostic(&shared.shown, &shared.text, at, &message));
+                return Err(diagnostic(
+                    Stage::Lowering,
+                    &shared.shown,
+                    &shared.text,
+                    at,
+                    &message,
+                ));
             }
         }
         decl.doc = shared.doc.clone();

@@ -2,7 +2,7 @@
 // sources of a project; `--check` writes nothing and reports each file that is not formatted.
 use super::{format, Error};
 use crate::ast::Module;
-use crate::diagnostics::{Diagnostic, Failure, Severity};
+use crate::diagnostics::{Diagnostic, Failure, Severity, Stage};
 use crate::parser::Parser;
 use std::{
     collections::HashSet,
@@ -57,11 +57,15 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
         match arg.as_str() {
             "--check" => check = true,
             "--exclude" => {
-                let path = args.next().ok_or("expected a value for --exclude")?;
+                let path = args
+                    .next()
+                    .ok_or_else(|| Stage::Cli.fail("expected a value for --exclude"))?;
                 excluded.push(path);
             }
             "--manifest" => {
-                let path = args.next().ok_or("expected a value for --manifest")?;
+                let path = args
+                    .next()
+                    .ok_or_else(|| Stage::Cli.fail("expected a value for --manifest"))?;
                 manifest = Some(PathBuf::from(path));
             }
             // Read before the other arguments (main.rs, `message_format`).
@@ -74,7 +78,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
             }
             "-" => stdin = true,
             _ if arg.starts_with('-') => {
-                return Err(format!("unknown argument for fmt `{arg}`").into())
+                return Err(Stage::Cli.fail(format!("unknown argument for fmt `{arg}`")))
             }
             _ => files.push(PathBuf::from(arg)),
         }
@@ -82,18 +86,21 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
     let input = match (stdin, files.is_empty(), manifest) {
         (true, true, None) => Input::Stdin,
         (true, ..) => {
-            return Err(
-                "`-` reads standard input: give it alone, without a file or --manifest".into(),
-            )
+            return Err(Stage::Cli
+                .fail("`-` reads standard input: give it alone, without a file or --manifest"))
         }
         (false, false, Some(_)) => {
-            return Err(
-                "--manifest formats the sources of a project: give it without a file".into(),
-            )
+            return Err(Stage::Cli
+                .fail("--manifest formats the sources of a project: give it without a file"))
         }
         (false, false, None) => Input::Files(files),
         (false, true, Some(path)) => Input::Project(path, true),
         (false, true, None) => Input::Project(PathBuf::from("lucid.json"), false),
+    };
+    // Where the files come from: the command line, or the manifest and the imports.
+    let setup = match input {
+        Input::Project(..) => Stage::Project,
+        _ => Stage::Cli,
     };
     let files = match input {
         Input::Stdin => return standard_input(check),
@@ -101,7 +108,8 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
             let mut files = vec![];
             for path in paths {
                 if path.is_dir() {
-                    walk(&path, &mut files).map_err(|e| format!("{}: {e}", path.display()))?;
+                    walk(&path, &mut files)
+                        .map_err(|e| Stage::Cli.fail(format!("{}: {e}", path.display())))?;
                 } else {
                     files.push(path);
                 }
@@ -110,11 +118,10 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
         }
         Input::Project(path, given) => {
             if !given && !path.exists() {
-                return Err(
+                return Err(Stage::Cli.fail(
                     "no file to format: give FILE.luc… or `-`, or run `lucidc fmt` in the \
-                     folder of a project (lucid.json)"
-                        .into(),
-                );
+                     folder of a project (lucid.json)",
+                ));
             }
             project(&path)?
         }
@@ -130,7 +137,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
         let src = match fs::read_to_string(&path) {
             Ok(src) => src,
             Err(e) => {
-                diagnostics.push(Diagnostic::error(format!("{}: {e}", path.display())));
+                diagnostics.push(Diagnostic::error(setup, format!("{}: {e}", path.display())));
                 continue;
             }
         };
@@ -148,15 +155,18 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
             unformatted += 1;
             diagnostics.push(difference(&path, &src, &out));
         } else if let Err(e) = rewrite(&path, &out) {
-            diagnostics.push(Diagnostic::error(format!("{}: {e}", path.display())));
+            diagnostics.push(Diagnostic::error(setup, format!("{}: {e}", path.display())));
         }
     }
     if unformatted > 0 {
-        diagnostics.push(Diagnostic::error(if unformatted == 1 {
-            "1 file is not formatted: `lucidc fmt` rewrites it".to_owned()
-        } else {
-            format!("{unformatted} files are not formatted: `lucidc fmt` rewrites them")
-        }));
+        diagnostics.push(Diagnostic::error(
+            Stage::Check,
+            if unformatted == 1 {
+                "1 file is not formatted: `lucidc fmt` rewrites it".to_owned()
+            } else {
+                format!("{unformatted} files are not formatted: `lucidc fmt` rewrites them")
+            },
+        ));
     }
     if diagnostics.is_empty() {
         Ok(())
@@ -168,13 +178,12 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
 fn formatted(path: &Path, src: &str) -> Result<String, Failure> {
     match format(src) {
         Ok(out) => Ok(out),
-        Err(Error::Refused(e)) => Err(crate::failure(path, src, &e)),
-        Err(Error::Internal(m)) => Err(format!(
+        Err(Error::Refused(e)) => Err(crate::failure(Stage::Syntax, path, src, &e)),
+        Err(Error::Internal(m)) => Err(Stage::Format.fail(format!(
             "{}: the formatter failed ({m}); the file is left as it is. This is a fault of \
              lucidc: please report it with the file",
             path.display()
-        )
-        .into()),
+        ))),
     }
 }
 // A source read on standard input, written formatted on standard output; with `check`, nothing
@@ -183,7 +192,7 @@ fn standard_input(check: bool) -> Result<(), Failure> {
     let mut src = String::new();
     io::stdin()
         .read_to_string(&mut src)
-        .map_err(|e| format!("standard input: {e}"))?;
+        .map_err(|e| Stage::Cli.fail(format!("standard input: {e}")))?;
     let path = Path::new("<stdin>");
     let out = formatted(path, &src)?;
     if check {
@@ -195,7 +204,7 @@ fn standard_input(check: bool) -> Result<(), Failure> {
     io::stdout()
         .lock()
         .write_all(out.as_bytes())
-        .map_err(|e| format!("standard output: {e}").into())
+        .map_err(|e| Stage::Cli.fail(format!("standard output: {e}")))
 }
 // The error of `--check` for a file that is not formatted: at the first line that differs,
 // underlined to its end.
@@ -215,6 +224,7 @@ fn difference(path: &Path, src: &str, out: &str) -> Diagnostic {
         src,
         (start, end),
         Severity::Error,
+        Stage::Check,
         "not formatted from this line on: `lucidc fmt` rewrites it",
     )
 }

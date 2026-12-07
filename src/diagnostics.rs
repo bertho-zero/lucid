@@ -10,7 +10,8 @@
 // `--message-format json` writes each diagnostic as one JSON object per line (JSON Lines), on the
 // error output too: the standard output keeps the Clarity, or the path of the Clarinet.toml of a
 // build. The schema is versioned by its field `schema`; a field may be added without changing
-// it.
+// it. Each diagnostic says there which stage of `lucidc` produced it (`origin`), which the human
+// format does not show.
 use crate::ast::At;
 use serde::Serialize;
 use std::fmt;
@@ -23,6 +24,71 @@ use std::sync::OnceLock;
 pub enum Severity {
     Error,
     Warning(&'static str),
+}
+// The stage of `lucidc` that produced a diagnostic, `origin` in the JSON format: an editor tells
+// the errors of a source from those of the command line or of the manifest, a script the
+// refusals of the type checker from those of the syntax or of the lowering. A compilation stops at
+// the first of these stages that refuses it, in this order: the type checker runs before the
+// lowering, but reports after it (main.rs, `compile`), since a type error on a misread program
+// would mislead. The warnings are reported once Clarinet has validated the contracts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    // The command line: an option, an argument, the deployment name, a dependency given with
+    // `--dep`, a file it names that cannot be read or written.
+    Cli,
+    // The manifest, `lucid.json`, read by `lucidc build` and `lucidc fmt`: its fields, the pin,
+    // the contracts and the dependencies it lists, the files it names.
+    Project,
+    // The lexer and the parser, the spelling of the names that a source declares or reads
+    // included (parser.rs).
+    Syntax,
+    // The files that a source imports (modules.rs): finding and reading them, the names
+    // imported, the structs, type aliases and constants they share.
+    Imports,
+    // The translation into Clarity (lower.rs): a name that names nothing, a form refused, the
+    // depth of the Clarity produced, a doc comment that cannot be published.
+    Lowering,
+    // The type checker (typer.rs), effects of `readonly` functions included.
+    Types,
+    // The warnings of Lucid (lint.rs, docs.rs), and the refusal of `--deny-warnings`.
+    Lint,
+    // Clarinet: an error it finds in the generated contract or in a Clarity dependency, a lint
+    // it reports (`clarinet:<lint>`), a failure to run it.
+    Clarinet,
+    // `--check`: a published or a source file that is not what `lucidc` would write, and the
+    // count of them.
+    Check,
+    // A fault of the formatter, which leaves the source as it is (fmt/mod.rs).
+    Format,
+}
+impl Stage {
+    // Its name in the JSON format.
+    pub fn name(self) -> &'static str {
+        match self {
+            Stage::Cli => "cli",
+            Stage::Project => "project",
+            Stage::Syntax => "syntax",
+            Stage::Imports => "imports",
+            Stage::Lowering => "lowering",
+            Stage::Types => "types",
+            Stage::Lint => "lint",
+            Stage::Clarinet => "clarinet",
+            Stage::Check => "check",
+            Stage::Format => "format",
+        }
+    }
+    // The stage of a warning: Clarinet for a lint that it reports, Lucid's warnings otherwise.
+    pub fn of_warning(name: &str) -> Self {
+        if name.starts_with("clarinet:") {
+            Stage::Clarinet
+        } else {
+            Stage::Lint
+        }
+    }
+    // An error of this stage without a position in a source.
+    pub fn fail(self, message: impl Into<String>) -> Failure {
+        Diagnostic::error(self, message).into()
+    }
 }
 // A place in a text: the line and the column from 1, the column counting characters (Unicode
 // scalar values), and the offset in bytes from 0.
@@ -111,15 +177,17 @@ fn line_of(src: &str, at: usize) -> &str {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diagnostic {
     pub severity: Severity,
+    pub origin: Stage,
     pub message: String,
     // `None`: an error without a position in a source.
     pub location: Option<Location>,
 }
 impl Diagnostic {
     // An error without a position in a source.
-    pub fn error(message: impl Into<String>) -> Self {
+    pub fn error(origin: Stage, message: impl Into<String>) -> Self {
         Self {
             severity: Severity::Error,
+            origin,
             message: message.into(),
             location: None,
         }
@@ -130,10 +198,12 @@ impl Diagnostic {
         src: &str,
         (at, end): (At, At),
         severity: Severity,
+        origin: Stage,
         message: impl Into<String>,
     ) -> Self {
         Self {
             severity,
+            origin,
             message: message.into(),
             location: Some(Location::new(file, src, at, end)),
         }
@@ -179,6 +249,7 @@ struct Json<'a> {
     kind: &'static str,
     severity: &'static str,
     name: Option<&'static str>,
+    origin: &'static str,
     message: &'a str,
     file: Option<String>,
     range: Option<Range>,
@@ -204,6 +275,7 @@ impl Diagnostic {
             kind: "diagnostic",
             severity,
             name,
+            origin: self.origin.name(),
             message: &self.message,
             file: self.location.as_ref().map(|l| l.file.display().to_string()),
             range: self.location.as_ref().map(|l| Range {
@@ -245,16 +317,6 @@ pub struct Failure(pub Vec<Diagnostic>);
 impl From<Diagnostic> for Failure {
     fn from(diagnostic: Diagnostic) -> Self {
         Self(vec![diagnostic])
-    }
-}
-impl From<String> for Failure {
-    fn from(message: String) -> Self {
-        Diagnostic::error(message).into()
-    }
-}
-impl From<&str> for Failure {
-    fn from(message: &str) -> Self {
-        Diagnostic::error(message).into()
     }
 }
 impl fmt::Display for Failure {
@@ -326,27 +388,41 @@ mod tests {
     fn the_human_format_is_the_one_of_gcc() {
         let src = "contract A {\n\tx + 1\n}";
         let file = Path::new("A.luc");
-        let plain = Diagnostic::at(file, src, (14, 15), Severity::Error, "unknown");
+        let plain = Diagnostic::at(
+            file,
+            src,
+            (14, 15),
+            Severity::Error,
+            Stage::Syntax,
+            "unknown",
+        );
         assert_eq!(
             plain.human(),
             "A.luc:2:2: error: unknown\n 2 |  x + 1\n   |  ^"
         );
-        let shown = Diagnostic::at(file, src, (14, 19), Severity::Warning("w"), "sum");
+        let shown = Diagnostic::at(
+            file,
+            src,
+            (14, 19),
+            Severity::Warning("w"),
+            Stage::Lint,
+            "sum",
+        );
         assert_eq!(
             shown.human(),
             "A.luc:2:2: warning[w]: sum\n 2 |  x + 1\n   |  ^^^^^"
         );
         // Over several lines: underlined to the end of the first; an empty range gets one caret.
-        let long = Diagnostic::at(file, src, (14, 21), Severity::Error, "m");
+        let long = Diagnostic::at(file, src, (14, 21), Severity::Error, Stage::Types, "m");
         assert!(long.human().ends_with("\n   |  ^^^^^"), "{}", long.human());
-        let empty = Diagnostic::at(file, src, (16, 10), Severity::Error, "m");
+        let empty = Diagnostic::at(file, src, (16, 10), Severity::Error, Stage::Types, "m");
         assert!(empty.human().ends_with("\n   |    ^"), "{}", empty.human());
         assert_eq!(
-            Failure::from("no input file").to_string(),
+            Stage::Cli.fail("no input file").to_string(),
             "lucidc: error: no input file"
         );
         assert_eq!(
-            Failure(vec![plain, Diagnostic::error("refused")]).to_string(),
+            Failure(vec![plain, Diagnostic::error(Stage::Lint, "refused")]).to_string(),
             "A.luc:2:2: error: unknown\n 2 |  x + 1\n   |  ^\nlucidc: error: refused"
         );
     }
@@ -359,13 +435,15 @@ mod tests {
             src,
             (15, 20),
             Severity::Warning("w-x"),
+            Stage::Lint,
             "a `b`\n\"c\"",
         );
         let line = warning.json();
         assert!(!line.contains('\n'), "{line}");
         assert!(
             line.starts_with(
-                "{\"schema\":1,\"type\":\"diagnostic\",\"severity\":\"warning\",\"name\":\"w-x\","
+                "{\"schema\":1,\"type\":\"diagnostic\",\"severity\":\"warning\",\"name\":\"w-x\",\
+                 \"origin\":\"lint\",\"message\":"
             ),
             "{line}"
         );
@@ -385,9 +463,10 @@ mod tests {
         assert_eq!(value["related"], serde_json::json!([]));
         assert_eq!(value["rendered"], warning.human());
         let error: serde_json::Value =
-            serde_json::from_str(&Diagnostic::error("no input file").json()).unwrap();
+            serde_json::from_str(&Diagnostic::error(Stage::Cli, "no input file").json()).unwrap();
         assert_eq!(error["severity"], "error");
         assert_eq!(error["name"], serde_json::Value::Null);
+        assert_eq!(error["origin"], "cli");
         assert_eq!(error["file"], serde_json::Value::Null);
         assert_eq!(error["range"], serde_json::Value::Null);
         assert_eq!(error["rendered"], "lucidc: error: no input file");
@@ -395,5 +474,34 @@ mod tests {
         assert!(Format::parse("github")
             .unwrap_err()
             .contains("`human` or `json`"));
+    }
+    #[test]
+    fn each_stage_has_its_own_name_and_a_lint_of_clarinet_is_of_clarinet() {
+        let stages = [
+            Stage::Cli,
+            Stage::Project,
+            Stage::Syntax,
+            Stage::Imports,
+            Stage::Lowering,
+            Stage::Types,
+            Stage::Lint,
+            Stage::Clarinet,
+            Stage::Check,
+            Stage::Format,
+        ];
+        let names: Vec<&str> = stages.iter().map(|s| s.name()).collect();
+        assert_eq!(
+            names,
+            [
+                "cli", "project", "syntax", "imports", "lowering", "types", "lint", "clarinet",
+                "check", "format"
+            ]
+        );
+        assert_eq!(Stage::of_warning("unwrap-panic"), Stage::Lint);
+        assert_eq!(Stage::of_warning("doc-errors"), Stage::Lint);
+        assert_eq!(Stage::of_warning("clarinet:noop"), Stage::Clarinet);
+        let failure = Stage::Project.fail("lucid.json: invalid");
+        assert_eq!(failure.0[0].origin, Stage::Project);
+        assert_eq!(failure.0[0].severity, Severity::Error);
     }
 }
