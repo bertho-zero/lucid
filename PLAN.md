@@ -139,20 +139,41 @@ Decisions of the study (step 14b-0), approved: D1 the server in the `lucidc` bin
 
 ## v0.15 — contracts without source, adoption (next)
 
-- *Types of the contracts a project calls without their source* (friction E1 of the Esbee port, study of December 7, 2026). One typing core reads Clarinet's contract-interface JSON into typed signatures, results included, which also closes E2 (today a Clarity dependency declared with its source has its parameters typed but not its results). It is fed by (a) a table built into the compiler, generated from the pinned Clarinet SDK and checked by the continuous integration: the 17 contracts that Clarinet resolves without any declaration, the 14 boot contracts (`pox` to `pox-5`, `costs` to `costs-4`, `bns`, `cost-voting`, `signers`, `signers-voting`, `lockup`, at their mainnet and testnet addresses) and the three sBTC contracts Clarinet embeds (`sbtc-token`, `sbtc-registry`, `sbtc-deposit`), with their parameter names; the table holds names and types only, no code (licence position accepted by the maintainer); (b) a dependency declared by its interface alone in `lucid.json`, for any other contract (`sbtc-withdrawal`, `sip-031`, any deployed contract), later filled by `lucidc deps add`. Not (c), asking the SDK at each compilation: the published Clarity would depend on the machine.
-- *Addresses per network.* A contract written once and deployed on mainnet and testnet: today an import names its address in the source (`'SM3VD….sbtc-token`), so deploying on testnet, where sBTC and the SIP traits live at other addresses, means changing the source; Clarinet maps only the boot contracts. A table of addresses per network in `lucid.json` (or beside the import, as CrystalScript's `x.import.json` did in 2023) with a `--network` option, to settle with the typed interfaces above, whose table already knows the mainnet and testnet addresses of the boot contracts.
-- Adoption: `lucidc new`, guides, a web playground (below, [Later](#later)).
+Give Lucid the types of the contracts a project calls without their source, and make it easy to start with: one site with the guide, the guides, the reference and a playground. Decided after a design study with prototypes (step 15a-0, December 7, 2026), approved by the maintainer.
+
+**15a, typed interfaces** (frictions E1 and E2 of the Esbee port). One typing core reads Clarinet's contract-interface JSON into typed signatures, results included. It is fed by a table built into the compiler and by the interface kept beside a Clarity dependency; the compiler never asks the SDK or the network while compiling, so the published Clarity does not depend on the machine.
+
+- *15a-1.* The typing core: Clarinet's type grammar to Lucid types, results typed, an unknown type refused with its file; the `.json` beside a Clarity dependency read as its interface when it holds `functions` (E2), as its metadata otherwise; external types printed in Lucid spelling; a return-type error names the field that differs. The same output on every program and project of the repository.
+- *15a-2.* The table: the 17 contracts that Clarinet resolves without declaration (the 14 boot contracts at their mainnet and testnet addresses, `sbtc-token`, `sbtc-registry`, `sbtc-deposit`), their public and read-only functions with parameter names, tokens and traits, generated from the Clarinet SDK 4.2.0 and compared by the continuous integration; names and types only, no code. A `dependencies` entry for a known id refused. The only step that changes Clarity: two sites of the Esbee staker take the form of the original (E8, −82 bytes, prototype), proven by the method of 13a; the six suffixes of the port removed with the same Clarity; `repro/48` compiles.
+- *15a-3.* The warning `unwrap-panic` silent on `x!` when the error type of `x` is `none` (the abort cannot happen; measured: 7 sites, 5 `@allow` removed), the Clarity unchanged.
+- *15a-4.* The SIP-009, SIP-010 and SIP-013 traits shipped with the compiler (their documents are CC0-1.0) at their mainnet ids, given to Clarinet offline: no `dependencies` entry for them.
+- *15a-5.* The editor from the interfaces: hover in Lucid spelling (ready to copy into a type alias), completion (`pox_5.`: 88 functions), go to definition, signature help.
+- *15a-6.* The language server: a close name for a misspelt call (`helpr(1)`), a running Clarinet stopped by a newer save, the files changed on disk watched.
+
+Decided in the study: the named result types of the Esbee port (`Registration`, `Unstaked`, `RegistrationUpdate`) stay, now checked by Lucid: all six uses are in published signatures, and a type form naming an external result would hide the ABI. A contract that Clarinet does not embed keeps its source in the project, with its interface beside it as Clarinet's JSON (without its source, Clarinet downloads it at every build and fails offline; measured).
+
+**15b, deploying on testnet.** A page of the guide, without a change of the compiler: the sources name the mainnet ids, which the simnet validates; Clarinet remaps the sBTC contracts by itself at a testnet deployment, and two `[remaps]` lines cover the boot address and `sbtc-withdrawal` (measured with Clarinet 4.2.0). Lucid writing the Clarity of each network (`--network`) is for later.
+
+**15c, dependencies fetched.** `lucidc deps add ID [--api URL]`: the source and the interface of a deployed contract from a Stacks node, through `curl` (no TLS stack in `lucidc`), the contracts it calls fetched with it, written to `deps/` with their provenance; `lucidc deps check` fetches them again and compares. The only commands that use the network.
+
+**15d, adoption.**
+
+- *15d-1.* An example DAO, then `lucidc new NAME --template token|nft|marketplace|dao`: the templates are the examples, embedded, built by the suite with `--deny-warnings` and compared with `examples/clarity/`.
+- *15d-2.* One site: `docs/` as the only copy, built by mdBook (pinned by checksum), the reference generated from the compiler (standard library from `primitives.json`, the warnings, `--help`, the known contracts), hosted on GitHub Pages from the release; the checks of the snippets and the links unchanged.
+- *15d-3.* The playground: `lucidc` built for WebAssembly (prototype: 366 KB compressed, 1–2 ms a compilation, the examples byte-identical once their imported files are given), its output marked as not validated by Clarinet, checked against the native compiler in the continuous integration.
+- *15d-4.* Guides: Lucid for Solidity and TypeScript developers, from Clarity to Lucid, auditing the produced Clarity.
+- *15d-5.* A pass on the guide, in the spirit of StxScript's documentation: each page says first what it gives, in a direct tone, neither too much nor too little; the history of versions goes to the changelog; `testing.md` split between running the tests and what was measured.
+- *15d-6.* The README restructured: what, why, three commands, an example, Lucid and Clarity, limits.
+- *15d-7.* The extension prepared for the Visual Studio Marketplace and Open VSX (an icon, the workflow); publishing, with the maintainer's own accounts, is his decision.
 
 ## Later
 
-- `lucidc new --template token|nft|marketplace|dao`: the templates are the examples already tested, compiled with `--deny-warnings` by the suite.
-- `lucidc verify 'SP….token'`: recompile with the pinned compiler and compare, byte for byte, with the deployed contract. A weaker second verdict, reported as such: the same code with different comments or whitespace (equal token streams), which behaves the same but does not cost the same at each call.
-- The SIP traits shipped with the compiler, and `lucidc deps add 'SP….name'`, which fetches a deployed contract with its version and epoch and pins it.
+- `lucidc verify 'SP….token'`: recompile with the pinned compiler and compare, byte for byte, with the deployed contract. A weaker second verdict, reported as such: the same code with different comments or whitespace (equal token streams), which behaves the same but does not cost the same at each call. Cheap once `deps add` fetches (15c).
+- Addresses per network written by Lucid: `"networks"` in `lucid.json`, `--network mainnet|testnet`, each pair refused unless both interfaces are equal, when a deployment without Clarinet or `lucidc verify` on testnet needs it (designed in step 15a-0).
+- A contract called by its interface alone, a stub generated from it, if a project cannot keep a source; type aliases generated from an interface by `deps add`, if forwarded external results become common.
 - Trait conformance checked by Lucid before Clarinet, in Lucid terms, with the exact admission rule of Clarinet.
 - Tests written in Lucid, compiled to the conventions of Rendezvous and clarunit, run by the VM.
 - `lucidc doc`, with an error catalogue built from the `ERR_` constants.
-- Guides: Lucid for Solidity and TypeScript developers, from Clarity to Lucid, auditing the produced Clarity.
-- A web playground, the compiler built for WebAssembly, an output not validated by Clarinet shown as such.
 
 ## Rejected after review
 
