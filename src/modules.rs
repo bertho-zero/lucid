@@ -7,7 +7,6 @@ use crate::diagnostics::Stage;
 use crate::docs::{self, Mode};
 use crate::{ast::*, diagnostic, diagnostic_on, failure, parser::Parser, syntax, Failure};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -93,6 +92,8 @@ pub struct Modules {
     // What the published Clarity holds of the doc comments: the doc of an imported constant is
     // copied with it.
     pub emission: Mode,
+    // Where the sources are read (v0.14): the texts given, the disk otherwise (analysis.rs).
+    pub sources: crate::analysis::Sources,
 }
 
 impl Modules {
@@ -115,7 +116,10 @@ impl Modules {
                  `contract`",
             ));
         }
-        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let canonical = self
+            .sources
+            .canonical(path)
+            .unwrap_or_else(|_| path.to_owned());
         self.loading.push((canonical, path.to_owned()));
         let imported = self.imports(path, source, &module);
         self.loading.pop();
@@ -216,7 +220,7 @@ impl Modules {
             };
             let written = format!("\"{file}\"");
             let requested = joined(path.parent().unwrap_or(Path::new("")), file);
-            let resolved = requested.canonicalize().map_err(|e| {
+            let resolved = self.sources.canonical(&requested).map_err(|e| {
                 diagnostic(
                     Stage::Imports,
                     path,
@@ -396,7 +400,9 @@ impl Modules {
         if let Some(exports) = self.loaded.get(canonical) {
             return Ok(exports.clone());
         }
-        let source = fs::read_to_string(path)
+        let source = self
+            .sources
+            .read(path)
             .map_err(|e| Stage::Imports.fail(format!("{}: {e}", path.display())))?;
         let module = Parser::parse_all(&source).map_err(|e| syntax(path, &source, &e))?;
         self.loading.push((canonical.to_owned(), path.to_owned()));

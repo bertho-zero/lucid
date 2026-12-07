@@ -1,3 +1,4 @@
+mod analysis;
 mod ast;
 mod clarity;
 mod diagnostics;
@@ -256,7 +257,9 @@ impl Parsed {
         modules: &mut modules::Modules,
         setup: Stage,
     ) -> Result<Self, Failure> {
-        let source = fs::read_to_string(&path)
+        let source = modules
+            .sources
+            .read(&path)
             .map_err(|e| setup.fail(format!("{}: {e}", path.display())))?;
         let module = modules.contract(&path, &source)?;
         let name = name.unwrap_or_else(|| names::label(&module.name.text));
@@ -443,94 +446,23 @@ fn record_for_oracle(checked: &Path, contracts: &[Contract]) -> Result<(), Strin
     )
     .map_err(|e| e.to_string())
 }
-// Lowers the contracts of one build against each other and against the dependencies.
-// A dependency that cannot be read is reported by the validation, with its path. `setup`: where
-// the names come from, the command line or the manifest. When a contract is refused, the build
-// fails with every error, then the warnings (v0.14): those of `libraries`, the files without
-// `contract` that the contracts import, and those of the first `reported` contracts (the input of
-// `lucidc FILE.luc`, every contract of a project), as `report_warnings` writes them.
+// Lowers the contracts of one build against each other and against the dependencies
+// (analysis.rs), the sources read through `modules`. A dependency that cannot be read is reported
+// by the validation, with its path. `setup`: where the names come from, the command line or the
+// manifest. When a contract is refused, the build fails with every error, then the warnings
+// (v0.14): those of the files without `contract` that the contracts import, and those of the
+// first `reported` contracts (the input of `lucidc FILE.luc`, every contract of a project), as
+// `report_warnings` writes them.
 fn compile(
     parsed: Vec<Parsed>,
     deps: &[(String, PathBuf)],
     version: u8,
     setup: Stage,
-    libraries: &[Diagnostic],
+    modules: &modules::Modules,
     reported: usize,
 ) -> Result<Vec<Contract>, Failure> {
-    let mut known = names::Externals::default();
-    for p in &parsed {
-        if !validate::valid_name(&p.name) {
-            return Err(setup.fail(format!("invalid deployment name `{}`", p.name)));
-        }
-        let interface = names::Interface::from_module(&p.module);
-        if known
-            .contracts
-            .insert(p.name.clone(), Some(interface))
-            .is_some()
-        {
-            return Err(setup.fail(format!("duplicate contract `{}`", p.name)));
-        }
-    }
-    for (id, path) in deps {
-        let interface = fs::read_to_string(path)
-            .ok()
-            .and_then(|source| names::Interface::from_clarity(&source));
-        if known.contracts.insert(id.clone(), interface).is_some() {
-            return Err(setup.fail(format!("duplicate dependency `{id}`")));
-        }
-    }
-    let typed = check_types(&parsed, &mut known);
-    // Each contract goes through its stages, whatever the others give (v0.14).
-    let mut contracts = vec![];
-    let mut errors = vec![];
-    let mut warned = vec![];
-    for (i, (p, typed)) in parsed.into_iter().zip(typed).enumerate() {
-        let built = lower::lower(&p.source, version, &p.module, Some(&known), &typed);
-        match &built {
-            Err(e) => errors.extend(failure(Stage::Lowering, &p.path, &p.source, e).0),
-            // Names and forms first: a type error on a misread program would mislead, and is
-            // held back while the lowering of the contract fails.
-            Ok(_) if !typed.errors.is_empty() && typer_reports() => {
-                errors.extend(typed.errors.iter().map(|d| located(&p.path, &p.source, d)))
-            }
-            Ok(_) => {}
-        }
-        // The warnings, whatever the errors (v0.14); without the lowered Clarity, but
-        // `deep-nesting`. With a type error left to Clarinet (`LUCID_TYPER=off`), there is nothing
-        // sound to say.
-        let warnings = if typed.errors.is_empty() || typer_reports() {
-            let deep = built.as_ref().ok().map(|b| b.deep.as_slice());
-            lint::lint(&p.module, &typed, deep)
-        } else {
-            vec![]
-        };
-        if i < reported {
-            warned.extend(warnings.iter().map(|d| located(&p.path, &p.source, d)));
-        }
-        if let Ok(built) = built {
-            contracts.push(Contract {
-                warnings,
-                name: p.name,
-                path: p.path,
-                source: p.source,
-                built,
-                interface: typed.interface,
-                module: p.module,
-            });
-        }
-    }
-    if errors.is_empty() {
-        return Ok(contracts);
-    }
-    // The errors, then the warnings, in the order of `report_warnings`: those of the files
-    // without `contract`, then those of each contract.
-    Err(Failure(
-        errors
-            .into_iter()
-            .chain(libraries.iter().cloned())
-            .chain(warned)
-            .collect(),
-    ))
+    let analysed = analysis::analyse(parsed, &[], deps, version, setup, &modules.sources)?;
+    analysis::outcome(analysed, &modules.warnings, reported)
 }
 // The options that take a value, on `lucidc` and `lucidc build`: what follows them is a value.
 const VALUED: &[&str] = &[
@@ -724,7 +656,7 @@ fn compile_file(
     for p in &mut parsed {
         p.module.emission = emission;
     }
-    let mut contracts = compile(parsed, &deps, version, Stage::Cli, &modules.warnings, 1)?;
+    let mut contracts = compile(parsed, &deps, version, Stage::Cli, &modules, 1)?;
     let work = tempfile::tempdir().map_err(|e| Stage::Cli.fail(e.to_string()))?;
     let (checked, lints) = validate::validate(
         &clarinet,
@@ -5012,7 +4944,7 @@ contract Sample {
             source: source.to_owned(),
             module,
         };
-        match crate::compile(vec![parsed], &[], 7, Stage::Cli, &modules.warnings, 1) {
+        match crate::compile(vec![parsed], &[], 7, Stage::Cli, &modules, 1) {
             Ok(contracts) => Ok(modules
                 .warnings
                 .iter()

@@ -318,14 +318,7 @@ fn compile_project(
         .into_iter()
         .map(|d| (d.name, root.join(d.source)))
         .collect();
-    let mut contracts = compile(
-        parsed,
-        &deps,
-        version,
-        Stage::Project,
-        &modules.warnings,
-        usize::MAX,
-    )?;
+    let mut contracts = compile(parsed, &deps, version, Stage::Project, &modules, usize::MAX)?;
     let work = tempfile::tempdir().map_err(|e| Stage::Project.fail(e.to_string()))?;
     let (checked, lints) =
         validate::validate(tool, &epoch, &contracts, &deps, work.path(), Stage::Project)

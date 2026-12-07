@@ -901,7 +901,7 @@ fn front_end(path: &Path, text: &str) -> (bool, Vec<String>) {
         &[],
         7,
         crate::diagnostics::Stage::Cli,
-        &modules.warnings,
+        &modules,
         1,
     ) {
         Ok(contracts) => {

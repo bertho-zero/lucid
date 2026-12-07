@@ -1,0 +1,301 @@
+// One analysis behind `lucidc build`, `lucidc check`, `lucidc FILE.luc` and the language server
+// (v0.14, step 14b-4): the stages of Lucid on the contracts of a build, Clarinet apart, with the
+// result of each contract; the commands print these results in their order (main.rs, `compile`).
+// The sources are read through `Sources`: the texts that an editor holds open, the disk otherwise.
+use crate::diagnostics::{Diagnostic, Failure, Stage};
+use crate::{ast, check_types, failure, lint, located, lower, names, typer, typer_reports};
+use crate::{validate, Contract, Parsed};
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+
+// The sources of a build: the text given for a file, which an editor holds and has perhaps not
+// saved, or else the file on disk. A file is known by its canonical path, or by its absolute
+// path when it is not on disk.
+#[derive(Default)]
+pub struct Sources {
+    open: BTreeMap<PathBuf, String>,
+}
+impl Sources {
+    // The text of a file, read in place of the disk.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the language server, step 14b-5")
+    )]
+    pub fn open(&mut self, path: &Path, text: impl Into<String>) {
+        self.open.insert(Self::key(path), text.into());
+    }
+    // The text of a file: the one given, or the one on disk.
+    pub fn read(&self, path: &Path) -> io::Result<String> {
+        match self.open.get(&Self::key(path)) {
+            Some(text) => Ok(text.clone()),
+            None => std::fs::read_to_string(path),
+        }
+    }
+    // The canonical path of a file, which imports compare: a file given and not on disk is its
+    // absolute path.
+    pub fn canonical(&self, path: &Path) -> io::Result<PathBuf> {
+        path.canonicalize().or_else(|e| {
+            let key = Self::key(path);
+            if self.open.contains_key(&key) {
+                Ok(key)
+            } else {
+                Err(e)
+            }
+        })
+    }
+    fn key(path: &Path) -> PathBuf {
+        path.canonicalize()
+            .or_else(|_| std::path::absolute(path))
+            .unwrap_or_else(|_| path.to_owned())
+    }
+}
+
+// What the stages of Lucid give of one contract.
+pub struct Analysed {
+    pub name: String,
+    pub path: PathBuf,
+    pub source: String,
+    pub module: ast::Module,
+    // The types of its expressions, keyed by the address of each node of `module`.
+    pub typed: typer::Typed,
+    // The contract lowered to Clarity; `None` when the names or the lowering refuse it.
+    pub built: Option<lower::Output>,
+    // Its errors: of the names or of the lowering, or else of the type checker, which is held
+    // back while the lowering fails (a type error on a misread program would mislead).
+    pub errors: Vec<Diagnostic>,
+    // Its warnings, computed whatever its errors (v0.14), but `deep-nesting` without `built`.
+    pub warnings: Vec<typer::Diagnostic>,
+}
+
+// The contracts of a build, each through the names, the lowering, the type checker and the
+// warnings, whatever the others give: against each other, against the Clarity dependencies
+// `deps`, and against the contracts of the build that could not be read, `unread`, known by
+// their name only. A deployment name that is invalid or given twice refuses the build (`setup`:
+// where the names come from, the command line or the manifest).
+pub fn analyse(
+    parsed: Vec<Parsed>,
+    unread: &[String],
+    deps: &[(String, PathBuf)],
+    version: u8,
+    setup: Stage,
+    sources: &Sources,
+) -> Result<Vec<Analysed>, Failure> {
+    let mut known = names::Externals::default();
+    for p in &parsed {
+        if !validate::valid_name(&p.name) {
+            return Err(setup.fail(format!("invalid deployment name `{}`", p.name)));
+        }
+        let interface = names::Interface::from_module(&p.module);
+        if known
+            .contracts
+            .insert(p.name.clone(), Some(interface))
+            .is_some()
+        {
+            return Err(setup.fail(format!("duplicate contract `{}`", p.name)));
+        }
+    }
+    for name in unread {
+        known.contracts.entry(name.clone()).or_insert(None);
+    }
+    for (id, path) in deps {
+        let interface = sources
+            .read(path)
+            .ok()
+            .and_then(|source| names::Interface::from_clarity(&source));
+        if known.contracts.insert(id.clone(), interface).is_some() {
+            return Err(setup.fail(format!("duplicate dependency `{id}`")));
+        }
+    }
+    let typed = check_types(&parsed, &mut known);
+    let mut analysed = vec![];
+    for (p, typed) in parsed.into_iter().zip(typed) {
+        let built = lower::lower(&p.source, version, &p.module, Some(&known), &typed);
+        let errors = match &built {
+            Err(e) => failure(Stage::Lowering, &p.path, &p.source, e).0,
+            Ok(_) if typer_reports() => typed
+                .errors
+                .iter()
+                .map(|d| located(&p.path, &p.source, d))
+                .collect(),
+            Ok(_) => vec![],
+        };
+        // With a type error left to Clarinet (`LUCID_TYPER=off`), there is nothing sound to say.
+        let warnings = if typed.errors.is_empty() || typer_reports() {
+            let deep = built.as_ref().ok().map(|b| b.deep.as_slice());
+            lint::lint(&p.module, &typed, deep)
+        } else {
+            vec![]
+        };
+        analysed.push(Analysed {
+            name: p.name,
+            path: p.path,
+            source: p.source,
+            module: p.module,
+            typed,
+            built: built.ok(),
+            errors,
+            warnings,
+        });
+    }
+    Ok(analysed)
+}
+
+// The contracts to validate with Clarinet, when no contract has an error; otherwise every error,
+// then the warnings, in the order of `report_warnings`: those of `libraries`, the files without
+// `contract` that the contracts import, then those of the first `reported` contracts (the input
+// of `lucidc FILE.luc`, every contract of a project).
+pub fn outcome(
+    analysed: Vec<Analysed>,
+    libraries: &[Diagnostic],
+    reported: usize,
+) -> Result<Vec<Contract>, Failure> {
+    if analysed.iter().all(|a| a.errors.is_empty()) {
+        return Ok(analysed
+            .into_iter()
+            .map(|a| Contract {
+                warnings: a.warnings,
+                name: a.name,
+                path: a.path,
+                source: a.source,
+                built: a.built.expect("a contract without error is lowered"),
+                interface: a.typed.interface,
+                module: a.module,
+            })
+            .collect());
+    }
+    let warnings: Vec<Diagnostic> = analysed
+        .iter()
+        .take(reported)
+        .flat_map(|a| a.warnings.iter().map(|d| located(&a.path, &a.source, d)))
+        .collect();
+    Err(Failure(
+        analysed
+            .into_iter()
+            .flat_map(|a| a.errors)
+            .chain(libraries.iter().cloned())
+            .chain(warnings)
+            .collect(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::Modules;
+    use std::fs;
+
+    // A contract read through `modules`, and the analysis of the contracts.
+    fn analysed(
+        modules: &mut Modules,
+        files: &[(&str, &Path)],
+        unread: &[String],
+    ) -> Result<Vec<Analysed>, Failure> {
+        let mut parsed = vec![];
+        for (name, path) in files {
+            parsed.push(Parsed::load(
+                path.to_path_buf(),
+                Some(name.to_string()),
+                modules,
+                Stage::Cli,
+            )?);
+        }
+        analyse(parsed, unread, &[], 7, Stage::Cli, &modules.sources)
+    }
+
+    // The texts given are read in place of the disk: a contract and the module it imports, saved
+    // or not, and a module that is not on disk.
+    #[test]
+    fn the_sources_given_are_read_in_place_of_the_disk() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let vault = dir.path().join("Vault.luc");
+        let shared = dir.path().join("Shared.luc");
+        fs::write(
+            &vault,
+            "import { LIMIT } from \"./Shared.luc\";\ncontract Vault {\n    readonly fn limit(): uint {\n        return LIMIT;\n    }\n}\n",
+        )
+        .unwrap();
+        fs::write(&shared, "const LIMIT = 10u;\n").unwrap();
+        // The disk: no error.
+        let mut modules = Modules::default();
+        let found = analysed(&mut modules, &[("vault", &vault)], &[]).expect("read");
+        assert!(found[0].errors.is_empty() && found[0].built.is_some());
+        // The module given, not saved: its constant is a bool.
+        let mut modules = Modules::default();
+        modules.sources.open(&shared, "const LIMIT = true;\n");
+        let found = analysed(&mut modules, &[("vault", &vault)], &[]).expect("read");
+        assert_eq!(found[0].errors.len(), 1);
+        assert!(found[0].errors[0]
+            .message
+            .contains("but this value is of type bool"));
+        assert!(found[0].built.is_some());
+        // The contract given, which imports a module that exists only as a text given.
+        let mut modules = Modules::default();
+        let fresh = dir.path().join("Fresh.luc");
+        modules.sources.open(
+            &vault,
+            "import { CAP } from \"./Fresh.luc\";\ncontract Vault {\n    readonly fn cap(): uint {\n        return CAP;\n    }\n}\n",
+        );
+        modules.sources.open(&fresh, "const CAP = 3u;\n");
+        let found = analysed(&mut modules, &[("vault", &vault)], &[]).expect("read");
+        assert!(found[0].errors.is_empty(), "{:?}", found[0].errors);
+        assert!(found[0]
+            .built
+            .as_ref()
+            .unwrap()
+            .program
+            .text
+            .contains("CAP u3"));
+        // Without the text given, the module is missing, as on disk.
+        let mut modules = Modules::default();
+        modules.sources.open(
+            &vault,
+            "import { CAP } from \"./Fresh.luc\";\ncontract Vault {\n}\n",
+        );
+        let missing = analysed(&mut modules, &[("vault", &vault)], &[]);
+        assert!(missing.is_err());
+        modules.sources.open(&fresh, "const CAP = 3u;\n");
+        assert_eq!(modules.sources.read(&fresh).unwrap(), "const CAP = 3u;\n");
+        assert_eq!(
+            modules.sources.canonical(&fresh).unwrap(),
+            std::path::absolute(&fresh).unwrap()
+        );
+    }
+
+    // Each contract has its own result, whatever the others give; a contract that could not be
+    // read is known by its name, and a call to it is no unknown contract.
+    #[test]
+    fn each_contract_has_its_result() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let good = dir.path().join("Good.luc");
+        let bad = dir.path().join("Bad.luc");
+        let caller = dir.path().join("Caller.luc");
+        fs::write(
+            &good,
+            "contract Good {\n    readonly fn one(): uint {\n        return 1u;\n    }\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            &bad,
+            "contract Bad {\n    readonly fn two(): uint {\n        return nothing;\n    }\n}\n",
+        )
+        .unwrap();
+        fs::write(&caller, "contract Caller {\n    public fn call(): Result<uint, uint> {\n        return .absent.read();\n    }\n}\n").unwrap();
+        let mut modules = Modules::default();
+        let found = analysed(&mut modules, &[("good", &good), ("bad", &bad)], &[]).expect("read");
+        assert_eq!(found.len(), 2);
+        assert!(found[0].errors.is_empty() && found[0].built.is_some());
+        assert_eq!(found[1].errors[0].origin, Stage::Names);
+        assert!(found[1].built.is_none());
+        // The failure of the build: the errors, in the order of the contracts.
+        let failure = outcome(found, &[], usize::MAX).err().expect("refused");
+        assert_eq!(failure.0.len(), 1);
+        // `absent` could not be read: known by its name only.
+        let mut modules = Modules::default();
+        let unknown = analysed(&mut modules, &[("caller", &caller)], &[]).expect("read");
+        assert!(unknown[0].errors[0].message.contains("unknown contract"));
+        let known =
+            analysed(&mut modules, &[("caller", &caller)], &["absent".into()]).expect("read");
+        assert!(known[0].errors.is_empty(), "{:?}", known[0].errors);
+    }
+}
