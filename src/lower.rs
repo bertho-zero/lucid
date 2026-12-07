@@ -473,7 +473,96 @@ pub const VALUE_METHODS: &[(&str, &str, &str)] = &[
     ("element_at", "element-at?", "index"),
     ("slice", "slice?", "from, to"),
     ("replace_at", "replace-at?", "index, item"),
+    // v0.14 (group B): hashes, conversions, integers and principals.
+    ("sha256", "sha256", ""),
+    ("hash160", "hash160", ""),
+    ("keccak256", "keccak256", ""),
+    ("sha512", "sha512", ""),
+    ("sha512_256", "sha512/256", ""),
+    ("to_uint_le", "buff-to-uint-le", ""),
+    ("to_uint_be", "buff-to-uint-be", ""),
+    ("to_int_le", "buff-to-int-le", ""),
+    ("to_int_be", "buff-to-int-be", ""),
+    ("to_int", "to-int", ""),
+    ("to_uint", "to-uint", ""),
+    // On a number; on any other value, `to-ascii?` (`ascii`).
+    ("to_ascii", "int-to-ascii", ""),
+    ("to_utf8", "int-to-utf8", ""),
+    ("parse_int", "string-to-int?", ""),
+    ("parse_uint", "string-to-uint?", ""),
+    ("sqrt", "sqrti", ""),
+    ("log2", "log2", ""),
+    ("is_standard", "is-standard", ""),
+    ("destruct", "principal-destruct?", ""),
 ];
+// `r.ok()` and `r.err()` (v0.14): the value or the error of a Result, as an optional. They
+// lower according to their use: `(unwrap-err-panic r)` for `r.err()!`, `(unwrap-err! r e)` for
+// `r.err() ?? return e`, a `match` otherwise.
+pub const SIDE_METHODS: &[(&str, &str, &str)] = &[("ok", "match", ""), ("err", "match", "")];
+// `x.to_ascii()`: `int-to-ascii` on an int or a uint (`5u` gives "5"), `to-ascii?` on any other
+// value, whose text it builds (`u5` would give "u5"). One name, as the operation means the
+// same: the text of the value.
+pub fn ascii(receiver: &Ty) -> Option<&'static str> {
+    match receiver.shape().0 {
+        Ty::Int | Ty::Uint => Some("int-to-ascii"),
+        Ty::Unknown => None,
+        _ => Some("to-ascii?"),
+    }
+}
+// `ok` or `err` after a value, without backticks: the methods `r.ok()` and `r.err()`, whatever
+// the receiver (no function of a contract can be named so). `Some(true)` for `err`.
+fn side_method(base: &Expr, method: &Name) -> Option<bool> {
+    if method.exact || matches!(base.kind, ExprKind::Namespace(_)) {
+        return None;
+    }
+    match method.text.as_str() {
+        "ok" => Some(false),
+        "err" => Some(true),
+        _ => None,
+    }
+}
+// `r.ok()` or `r.err()` as written: the Result, and whether its error is read.
+pub fn side_call(e: &Expr) -> Option<(&Expr, bool)> {
+    let ExprKind::Call(target, args) = &e.kind else {
+        return None;
+    };
+    let ExprKind::Member(base, method) = &target.kind else {
+        return None;
+    };
+    if !args.is_empty() {
+        return None;
+    }
+    side_method(base, method).map(|err| (base.as_ref(), err))
+}
+// Whether a value method applies to a receiver of type `ty`, for the list that a diagnostic
+// gives; `None` when the type is not known.
+fn applies(method: &str, ty: &Ty) -> Option<bool> {
+    use Ty::*;
+    let shape = ty.shape().0;
+    let sequence = matches!(shape, List(..) | Buff(_) | Ascii(_) | Utf8(_));
+    let number = matches!(shape, Int | Uint);
+    Some(match shape {
+        Unknown | No => return None,
+        _ => match method {
+            "is_some" | "is_none" => matches!(shape, Optional(_)),
+            "is_ok" | "is_err" | "ok" | "err" => matches!(shape, Response(..)),
+            "append" => matches!(shape, List(..)),
+            "sha256" | "hash160" | "keccak256" | "sha512" | "sha512_256" => {
+                number || matches!(shape, Buff(_))
+            }
+            "to_uint_le" | "to_uint_be" | "to_int_le" | "to_int_be" => matches!(shape, Buff(_)),
+            "to_int" => matches!(shape, Uint),
+            "to_uint" => matches!(shape, Int),
+            "to_ascii" => {
+                number || matches!(shape, Bool | Principal | Contract(_) | Buff(_) | Utf8(_))
+            }
+            "to_utf8" | "sqrt" | "log2" => number,
+            "parse_int" | "parse_uint" => matches!(shape, Ascii(_) | Utf8(_)),
+            "is_standard" | "destruct" => matches!(shape, Principal | Contract(_)),
+            _ => sequence,
+        },
+    })
+}
 // Methods of a sequence that apply a function of the contract, given by its name:
 // `xs.map(f, ys)` is `(map f xs ys)`, `xs.filter(f)` is `(filter f xs)`, `xs.fold(f, init)`
 // is `(fold f xs init)`. Lucid spelling, Clarity function, parameters.
@@ -493,12 +582,15 @@ pub fn literal_bound(e: &Expr) -> Option<u32> {
         _ => None,
     }
 }
-// Every method of a value, as the diagnostics list them.
-fn value_methods() -> String {
+// The methods of a value, as the diagnostics list them: those that apply to its type when it
+// is known, all of them otherwise.
+fn value_methods(receiver: &Ty) -> String {
     VALUE_METHODS
         .iter()
+        .chain(SIDE_METHODS)
         .chain(SEQUENCE_FUNCTIONS)
         .chain(std::iter::once(&AS_MAX_LEN))
+        .filter(|row| applies(row.0, receiver) != Some(false))
         .map(|row| format!("{}({})", row.0, row.2))
         .collect::<Vec<_>>()
         .join(", ")
@@ -3042,6 +3134,18 @@ impl<'a> Lower<'a> {
                 vec![receiver, atom(bound.at, format!("u{length}"))],
             ));
         }
+        // `r.ok()`, `r.err()` alone (v0.14): the side read, as an optional. Their other uses
+        // (`!`, `?? return`, `?? d`) are lowered where they are written.
+        if let Some(err) = side_method(base, method) {
+            if !args.is_empty() {
+                return fail_on(
+                    &method,
+                    format!("`{method}()` expects 0 arguments, found {}", args.len()),
+                );
+            }
+            self.available(at, "match", Some(&format!("r.{method}()")))?;
+            return Ok(self.side_value(at, err, receiver));
+        }
         let Some(row) = written(method, VALUE_METHODS.iter().map(|row| (row.0, row)), &shown)?
         else {
             let hint = if names::key(&method.text) == "push" {
@@ -3049,17 +3153,40 @@ impl<'a> Lower<'a> {
             } else {
                 ""
             };
+            let ty = self.typed.of(base).clone();
+            let methods = value_methods(&ty);
+            let listed = if ty.is_unknown() || matches!(ty, Ty::No) {
+                format!("on a value{hint}; value methods: {methods}")
+            } else if methods.is_empty() {
+                format!("on a value of type {ty}{hint}; no value method applies to this type")
+            } else {
+                format!("on a value of type {ty}{hint}; its value methods: {methods}")
+            };
             return fail_on(
                 &method,
                 format!(
-                    "unknown method `{method}` on a value{hint}; value methods: \
-                     {}. A contract call is written on a Trait<I> parameter, on a `.contract` \
-                     literal or on a constant that holds one",
-                    value_methods()
+                    "unknown method `{method}` {listed}. A contract call is written on a \
+                     Trait<I> parameter, on a `.contract` literal or on a constant that holds one"
                 ),
             );
         };
-        self.available(at, row.1, Some(&format!("x.{}({})", row.0, row.2)))?;
+        // `x.to_ascii()`: the type of the receiver chooses between `int-to-ascii` and
+        // `to-ascii?`; Clarity would refuse a guess.
+        let clarity = if row.0 == "to_ascii" {
+            let Some(clarity) = ascii(self.typed.of(base)) else {
+                return fail_on(
+                    &base,
+                    "`.to_ascii()`: the type of this value is not known to the compiler (result \
+                     of a function of a Clarity dependency or of a clarity block), which writes \
+                     int-to-ascii for an int or a uint and to-ascii? for any other value. Write \
+                     `clarity::int_to_ascii(…)` or clarity::`to-ascii?`(…)",
+                );
+            };
+            clarity
+        } else {
+            row.1
+        };
+        self.available(at, clarity, Some(&format!("x.{}({})", row.0, row.2)))?;
         if args.len() != arity(row.2) {
             return fail_on(
                 &method,
@@ -3086,7 +3213,53 @@ impl<'a> Lower<'a> {
             let a = forms.pop().unwrap();
             return Ok(Self::join(at, "concat", a, b));
         }
-        Ok(app(at, row.1, forms))
+        Ok(app(at, clarity, forms))
+    }
+    // `r.ok()` is `(match r v (some v) w none)`, `r.err()` is `(match r w none e (some e))`:
+    // the side read as an optional, the other side as `none`.
+    fn side_value(&mut self, at: At, err: bool, subject: Form) -> Form {
+        let (read, other) = self.side_names(err);
+        let some = app(at, "some", vec![atom(at, &read)]);
+        let mut arms = vec![atom(at, read), some, atom(at, other), atom(at, "none")];
+        if err {
+            arms.rotate_left(2);
+        }
+        app(at, "match", [vec![subject], arms].concat())
+    }
+    // The binders of the side read and of the other side, numbered in the order the `match`
+    // writes them: the ok side first.
+    fn side_names(&mut self, err: bool) -> (String, String) {
+        if err {
+            let other = self.fresh("unused");
+            (self.fresh("err"), other)
+        } else {
+            let read = self.fresh("ok");
+            (read, self.fresh("unused"))
+        }
+    }
+    // `r.ok() ?? d` is `(match r v v w d)`, `r.err() ?? d` is `(match r w d e e)`: `d` evaluated
+    // only on the other side, whatever it is.
+    fn side_default(&mut self, at: At, err: bool, subject: Form, default: Form) -> Form {
+        let (read, other) = self.side_names(err);
+        let mut arms = vec![atom(at, &read), atom(at, read), atom(at, other), default];
+        if err {
+            arms.rotate_left(2);
+        }
+        app(at, "match", [vec![subject], arms].concat())
+    }
+    // `r.ok()!` and `r.ok() ?? return e` say what `r!` and `r ?? return e` already say, on the
+    // Result itself: refused with the shorter form. `op` is `!` or `?? return`, `rest` what
+    // follows it.
+    fn side_refused(&self, x: &Expr, r: &Expr, op: &str, rest: &str) -> Result<Form> {
+        let r = self.written(r);
+        let space = if op == "!" { "" } else { " " };
+        fail_on(
+            &x,
+            format!(
+                "`{r}.ok(){space}{op}{rest}` is `{r}{space}{op}{rest}`: `{op}` already reads the \
+                 value of a Result. Write `{r}{space}{op}{rest}`"
+            ),
+        )
     }
     // `(op (op a b…) c)` as `(op a b… c)` when the left operand is a call of `op` with two
     // operands or more; `(op a c)` otherwise.
@@ -3338,10 +3511,19 @@ impl<'a> Lower<'a> {
                 let value = self.reading("the value of `?`", |l| l.expr(x, locals))?;
                 app(at, "try!", vec![value])
             }
-            Force(x) => {
-                let value = self.reading("the value of `!`", |l| l.expr(x, locals))?;
-                app(at, "unwrap-panic", vec![value])
-            }
+            // `r.err()!` (v0.14): the error of a Result, the transaction aborted on `ok(…)`.
+            Force(x) => match side_call(x) {
+                Some((r, false)) => self.side_refused(x, r, "!", "")?,
+                Some((r, true)) => {
+                    self.available(at, "unwrap-err-panic", Some("r.err()!"))?;
+                    let value = self.reading("the value of `!`", |l| l.expr(r, locals))?;
+                    app(at, "unwrap-err-panic", vec![value])
+                }
+                None => {
+                    let value = self.reading("the value of `!`", |l| l.expr(x, locals))?;
+                    app(at, "unwrap-panic", vec![value])
+                }
+            },
             List(items) => {
                 let mut out = vec![];
                 for x in items {
@@ -3353,6 +3535,36 @@ impl<'a> Lower<'a> {
             // It is a native function: the VM evaluates the exit value before it looks at the
             // subject. It only receives an exit value whose evaluation cannot be observed; any
             // other one is evaluated behind `asserts!`, for `none` or `err(…)` only.
+            // `r.err() ?? return e` (v0.14): `unwrap-err!`, under the same rule.
+            Unwrap(x, exit) if side_call(x).is_some() => {
+                let (r, err) = side_call(x).unwrap();
+                if !err {
+                    let rest = format!(" {}", self.written(exit));
+                    return self.side_refused(x, r, "?? return", &rest);
+                }
+                self.available(at, "unwrap-err!", Some("r.err() ?? return e"))?;
+                let subject = self.reading("the value of `?? return`", |l| l.expr(r, locals))?;
+                let value =
+                    self.reading("the exit value of `?? return`", |l| l.exit(exit, locals))?;
+                if self.inert(exit, locals) {
+                    app(at, "unwrap-err!", vec![subject, value])
+                } else {
+                    let v = self.fresh("x");
+                    app(
+                        at,
+                        "let",
+                        vec![
+                            list(at, vec![list(at, vec![atom(at, &v), subject])]),
+                            app(
+                                at,
+                                "asserts!",
+                                vec![app(at, "is-err", vec![atom(at, &v)]), value],
+                            ),
+                            app(at, "unwrap-err-panic", vec![atom(at, v)]),
+                        ],
+                    )
+                }
+            }
             Unwrap(x, exit) => {
                 let subject = self.reading("the value of `?? return`", |l| l.expr(x, locals))?;
                 let value =
@@ -3370,6 +3582,14 @@ impl<'a> Lower<'a> {
                     v = self.annotated(at, Some(&Type::Named("int".into())), v)?
                 }
                 app(at, if op == "!" { "not" } else { "-" }, vec![v])
+            }
+            // `r.ok() ?? d`, `r.err() ?? d` (v0.14): one `match`.
+            Binary(op, x, y) if op == "??" && side_call(x).is_some() => {
+                let (r, err) = side_call(x).unwrap();
+                let what = "an operand of `??`";
+                let subject = self.reading(what, |l| l.expr(r, locals))?;
+                let default = self.reading(what, |l| l.expr(y, locals))?;
+                self.side_default(at, err, subject, default)
             }
             Binary(op, x, y) => {
                 let what = format!("an operand of `{op}`");
@@ -3740,6 +3960,10 @@ impl<'a> Lower<'a> {
                             );
                         }
                     }
+                }
+                // `r.ok()`, `r.err()`: never a call of a contract (Clarity reserves the names).
+                if side_method(base, method).is_some() {
+                    return self.value_method(at, base, method, args, locals);
                 }
                 let receiver = match &base.kind {
                     Name(n) => self.resolve(n, locals)?,

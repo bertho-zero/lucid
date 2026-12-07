@@ -115,6 +115,11 @@ Make Lucid comfortable to write in an editor, on the diagnostics, the source map
 - The formatter, layouts found with E13 and left as they were (each changes formatted text that has no parenthesis): a comment between an operator and its operand prints the operator alone on its line; a comment after `=` moves to the first line break of the value; a comment that ends the last argument of a call hugged by it moves after `);`, and that argument is indented one level too far when the call is an operand of a chain; a call that breaks in the condition of an `if` gives `)` then `{` on its own line, where a parenthesis gives `) {`; an own-line comment before the first operand of a bare condition or value goes to the indentation of the statement.
 - `lucidc verify` ([later](#later)) and its weaker verdict, the same code with other comments or whitespace, reported as such.
 
+## v0.15 — contracts without source, adoption
+
+- *Types of the contracts a project calls without their source* (friction E1 of the Esbee port, study of December 7, 2026). One typing core reads Clarinet's contract-interface JSON into typed signatures, results included, which also closes E2 (today a Clarity dependency declared with its source has its parameters typed but not its results). It is fed by (a) a table built into the compiler, generated from the pinned Clarinet SDK and checked by the continuous integration: the 17 contracts that Clarinet resolves without any declaration, the 14 boot contracts (`pox` to `pox-5`, `costs` to `costs-4`, `bns`, `cost-voting`, `signers`, `signers-voting`, `lockup`, at their mainnet and testnet addresses) and the three sBTC contracts Clarinet embeds (`sbtc-token`, `sbtc-registry`, `sbtc-deposit`), with their parameter names; the table holds names and types only, no code (licence position accepted by the maintainer); (b) a dependency declared by its interface alone in `lucid.json`, for any other contract (`sbtc-withdrawal`, `sip-031`, any deployed contract), later filled by `lucidc deps add`. Not (c), asking the SDK at each compilation: the published Clarity would depend on the machine.
+- Adoption: `lucidc new`, guides, a web playground (below, [Later](#later)).
+
 ## Later
 
 - `lucidc new --template token|nft|marketplace|dao`: the templates are the examples already tested, compiled with `--deny-warnings` by the suite.

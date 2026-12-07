@@ -1,0 +1,127 @@
+// The primitives of Clarity that v0.14 writes as value methods (group B): hashes, conversions,
+// integers, principals, and `r.ok()` / `r.err()`. Run next to reference.clar, the same
+// program written by hand in Clarity (tests/natives.mjs).
+contract Natives {
+    const ERR_OK = err(100u);
+
+    // Hashes: a buffer, or an integer as its 16-byte little-endian form.
+    readonly fn digests(
+        b: Buff<64>,
+    ): { a: Buff<32>, b: Buff<20>, c: Buff<32>, d: Buff<64>, e: Buff<32> } {
+        return {
+            a: b.sha256(),
+            b: b.hash160(),
+            c: b.keccak256(),
+            d: b.sha512(),
+            e: b.sha512_256(),
+        };
+    }
+    readonly fn digest_uint(n: uint): Buff<32> {
+        return n.sha256();
+    }
+    readonly fn digest_int(i: int): Buff<32> {
+        return i.sha256();
+    }
+    readonly fn double_sha(b: Buff<64>): Buff<32> {
+        return b.sha256().sha256();
+    }
+
+    // Buffers to integers, at most 16 bytes.
+    readonly fn from_bytes(b: Buff<16>): { le: uint, be: uint, ile: int, ibe: int } {
+        return { le: b.to_uint_le(), be: b.to_uint_be(), ile: b.to_int_le(), ibe: b.to_int_be() };
+    }
+
+    // uint and int: Clarity aborts out of range.
+    readonly fn signed(n: uint): int {
+        return n.to_int();
+    }
+    readonly fn unsigned(i: int): uint {
+        return i.to_uint();
+    }
+
+    // The text of a value: the digits of a number, `to-ascii?` for any other value.
+    readonly fn digits(n: uint, i: int): { a: Ascii<40>, b: Ascii<40>, c: Utf8<40>, d: Utf8<40> } {
+        return { a: n.to_ascii(), b: i.to_ascii(), c: n.to_utf8(), d: i.to_utf8() };
+    }
+    readonly fn text_of_bool(f: bool): Result<Ascii<5>, uint> {
+        return f.to_ascii();
+    }
+    readonly fn text_of_principal(p: principal): Result<Ascii<170>, uint> {
+        return p.to_ascii();
+    }
+    readonly fn text_of_bytes(b: Buff<8>): Result<Ascii<18>, uint> {
+        return b.to_ascii();
+    }
+    readonly fn text_of_utf8(u: Utf8<8>): Result<Ascii<8>, uint> {
+        return u.to_ascii();
+    }
+
+    // Strings to numbers: none when the text is not one.
+    readonly fn parsed(s: Ascii<12>, u: Utf8<12>): { a: int?, b: uint?, c: int?, d: uint? } {
+        return { a: s.parse_int(), b: s.parse_uint(), c: u.parse_int(), d: u.parse_uint() };
+    }
+
+    // Integer square root and logarithm, the floor; Clarity aborts below their domain.
+    readonly fn root(n: uint): uint {
+        return n.sqrt();
+    }
+    readonly fn root_int(i: int): int {
+        return i.sqrt();
+    }
+    readonly fn logarithm(n: uint): uint {
+        return n.log2();
+    }
+    readonly fn logarithm_int(i: int): int {
+        return i.log2();
+    }
+
+    // Principals.
+    readonly fn standard(p: principal): bool {
+        return p.is_standard();
+    }
+    readonly fn parts(p: principal): Result<{
+        hash_bytes: Buff<20>,
+        name: Ascii<40>?,
+        version: Buff<1>,
+    }, { hash_bytes: Buff<20>, name: Ascii<40>?, version: Buff<1> }> {
+        return p.destruct();
+    }
+
+    // `r.ok()` and `r.err()`.
+    private fn outcome(n: uint): Result<uint, uint> {
+        if n > 9u {
+            return err(n);
+        }
+        return ok(n);
+    }
+    private fn refusal(n: uint): Result<uint, uint> {
+        print({ refused: n });
+        return err(n);
+    }
+    readonly fn value_of(n: uint): uint? {
+        return outcome(n).ok();
+    }
+    readonly fn error_of(n: uint): uint? {
+        return outcome(n).err();
+    }
+    readonly fn value_or(n: uint, d: uint): uint {
+        return outcome(n).ok() ?? d;
+    }
+    readonly fn error_or(n: uint, d: uint): uint {
+        return outcome(n).err() ?? d;
+    }
+    @allow(unwrap-panic)
+    readonly fn error_forced(n: uint): uint {
+        return outcome(n).err()!;
+    }
+    readonly fn error_or_exit(n: uint): Result<uint, uint> {
+        let e = outcome(n).err() ?? return ERR_OK;
+        return ok(e + 1u);
+    }
+    // The exit value is evaluated only on ok(…): its event shows it.
+    public fn error_or_refusal(n: uint): Result<uint, uint> {
+        let e = outcome(n).err() ?? return refusal(n);
+        print({ error: e });
+        return ok(e);
+    }
+}

@@ -116,7 +116,7 @@ contract Vault {
 Vault.luc:7:16: error: return type: `f` is declared to return Result<uint, uint>, but this value is of type uint?; a response is written `ok(…)` or `err(…)`
  7 |         return some(b);
    |                ^^^^^^^
-Vault.luc:10:20: error: `+` expects operands of the same type: uint on one side, int here; convert with `clarity::to_uint(…)`
+Vault.luc:10:20: error: `+` expects operands of the same type: uint on one side, int here; convert with `step.to_uint()`
  10 |         return a + step;
     |                    ^^^^
 Vault.luc:13:17: error: `?` on an optional value makes the function return none, but `withdraw` is declared to return Result<uint, uint>. Choose the exit value with `?? return err(…)`, give a default with `?? default`, or force with `!`
@@ -230,6 +230,8 @@ The type checker applies the rules of the Clarity type checker (stacks-core, `ad
 | `xs.map(f, …)`, `xs.filter(f)`, `xs.fold(f, initial)` | Number of parameters of `f`, element type of each sequence, `bool` returned for `filter`, initial value and result against the accumulator for `fold`; the result has the type that Clarity infers (see [Lists](lists.md)); since v0.11, `fold` parameters in the order of a `reduce` give a single error |
 | `xs.as_max_len(n)`, `xs[i]`, `xs.slice(a, b)`, `xs.replace_at(i, x)` | Receiver that is a sequence, `uint` indexes, element of the sequence's type; the result is optional |
 | `clarity::name(…)` | Signature from the registry (`typing` in [primitives.json](../src/primitives.json)) or the generic rule of stacks-core |
+| `x.sha256()`, `b.to_uint_le()`, `n.to_ascii()`, `s.parse_int()`, `n.sqrt()`, `p.is_standard()`… (v0.14) | The receiver has the type the primitive takes, refused in the terms of the method (`` `.to_int()` applies to a uint, found int ``); the result has the type of the primitive. `x.to_ascii()` is `int-to-ascii` on a number, `to-ascii?` on another value |
+| `r.ok()`, `r.err()` (v0.14) | `r` is a `Result`; the side read is the type of the optional. Written as a `match` (alone, `?? d`), both types of `r` must be known; under `!` and `?? return`, only its error type |
 | `as contract`, `restrict assets` | Owner, allocations, body that does not end with a response; the block is a `Result<T, uint>` |
 | `m[k] = v;`, `x op= e;` (v0.11) | Key admitted by `K`, value by `V`; numeric variable and a value of its type for `op=` |
 | `readonly fn` (v0.12) | Nothing that Clarity counts as a write, followed through the functions it calls (see [Read-only functions](#read-only-functions-what-clarity-counts-as-a-write)) |

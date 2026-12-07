@@ -10,7 +10,8 @@ statement block, return changed into an if whose two branches return, pattern of
 removed, match branch changed; since v0.12, family, height and property of a block read, type to
 decode, value encoded, bound of an encoding, private function made readonly, contract imported by
 name called through a constant, and the same mutations through type aliases (step 12e); since
-v0.14, base and fields of a spread written last…) and compares two verdicts: the one of the type checker alone,
+v0.14, base and fields of a spread written last, the hashes, conversions, integers and principals
+written as value methods and `r.ok()` / `r.err()`…) and compares two verdicts: the one of the type checker alone,
 and the one of Clarinet, with the type checker silent (LUCID_TYPER=off). A program that the type
 checker refuses and Clarinet accepts is a false positive: the script shows it and exits with an
 error. A mutation that the compiler refuses for its syntax, its imports or its form, by a stage
@@ -61,6 +62,7 @@ SRC = [
     (T + '/typing/valid/Aliases.luc', []),
     (T + '/blocks/Blocks.luc', []),
     (T + '/lists/Lists.luc', []),
+    (T + '/natives/Natives.luc', []),
     (T + '/storage/Storage.luc', []),
     (T + '/control/Control.luc', []),
     (T + '/flow/Flow.luc', []),
@@ -145,6 +147,19 @@ MUT = [
  (r'\b(\w+)\[(\w+)\]', lambda m: f'[1, 2][{m.group(2)}]'), (r'\b(\w+)\[(\w+)\]', lambda m: f'{m.group(1)}.len()[{m.group(2)}]'),
  (r'\.element_at\((\w+)\)', lambda m: f'[{m.group(1)}]'), (r'\.slice\(', lambda m: '.replace_at('), (r'\.replace_at\(', lambda m: '.slice('),
  (r'\.len\(\)', lambda m: '[0]'), (r'List<(\w+), (\d+)>', lambda m: f'List<{m.group(1)}, {int(m.group(2)) + 1}>'), (r'List<(\w+), (\d+)>(?!\?)', lambda m: m.group(0) + '?'),
+ # Value methods of v0.14 (group B): the method, its receiver, `r.ok()` and `r.err()`.
+ (r'\.sha256\(\)', lambda m: '.hash160()'), (r'\.hash160\(\)', lambda m: '.sha512()'), (r'\.sha512_256\(\)', lambda m: '.keccak256()'),
+ (r'\.to_int\(\)', lambda m: '.to_uint()'), (r'\.to_uint\(\)', lambda m: '.to_int()'), (r'\.to_uint_le\(\)', lambda m: '.to_int_le()'),
+ (r'\.to_int_be\(\)', lambda m: '.to_uint_be()'), (r'\.to_ascii\(\)', lambda m: '.to_utf8()'), (r'\.to_utf8\(\)', lambda m: '.to_ascii()'),
+ (r'\.parse_int\(\)', lambda m: '.parse_uint()'), (r'\.parse_uint\(\)', lambda m: '.to_uint()'), (r'\.sqrt\(\)', lambda m: '.log2()'),
+ (r'\.is_standard\(\)', lambda m: '.destruct()'), (r'\.destruct\(\)', lambda m: '.is_standard()'),
+ (r'(\w+)\.(sha256|hash160|to_ascii|to_int|sqrt|is_standard|parse_int)\(\)', lambda m: f'"ab".{m.group(2)}()'),
+ (r'(\w+)\.(sha256|to_uint_le|to_ascii|to_uint|log2|destruct|parse_uint)\(\)', lambda m: f'tx.sender.{m.group(2)}()'),
+ (r'(\w+)\.(sha256|to_uint_le|to_ascii|to_utf8|sqrt|to_int)\(\)', lambda m: f'0x0102.{m.group(2)}()'),
+ (r'(\w+)\.(to_ascii|to_utf8|sqrt|to_uint|sha512)\(\)', lambda m: f'-1.{m.group(2)}()'),
+ (r'\.ok\(\)', lambda m: '.err()'), (r'\.err\(\)', lambda m: '.ok()'), (r'\.err\(\)!', lambda m: '.err()'), (r'\.err\(\)!', lambda m: '!'),
+ (r'\.err\(\) \?\? return', lambda m: ' ?? return'), (r'\.(ok|err)\(\) \?\? (\w+)', lambda m: f'.{m.group(1)}() ?? none'),
+ (r'(\w+\(\w*\))\.(ok|err)\(\)', lambda m: f'ok({m.group(1)}).{m.group(2)}()'), (r'(\w+\(\w*\))\.(ok|err)\(\)', lambda m: f'some({m.group(1)}).{m.group(2)}()'),
  (r'nft\((\w+), \[(\d+)u', lambda m: f'nft({m.group(1)}, [{m.group(2)}'),
  # Storage (v0.11): map entry, compound assignment, spread, supply cap of a token.
  (r'(\w+)\[([^\]]+)\] = ', lambda m: f'{m.group(1)}[{m.group(2)}] += '),

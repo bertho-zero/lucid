@@ -504,6 +504,9 @@ struct Checker<'a> {
     // While a native function is tried on the items of a sequence, its diagnostics are
     // counted instead of being reported: one message about the whole application replaces them.
     muted: Option<usize>,
+    // `r.err()` written under `!` or `?? return` (v0.14): it lowers to `unwrap-err-panic` or
+    // `unwrap-err!`, which need only the error type of `r`, where a `match` needs both.
+    relaxed: Option<usize>,
     out: Typed,
     missing: BTreeSet<String>,
     // The text of the contract: a diagnostic quotes an expression as the source writes it.
@@ -686,6 +689,7 @@ impl<'a> Checker<'a> {
             bodies: HashMap::new(),
             writing: HashMap::new(),
             muted: None,
+            relaxed: None,
             out: Typed {
                 uints,
                 ..Typed::default()
@@ -1057,7 +1061,10 @@ impl<'a> Checker<'a> {
                 Some(text) => {
                     format!("; a literal without suffix is an int here: write `{text}u`")
                 }
-                None => "; convert with `clarity::to_uint(…)`".to_owned(),
+                None => match e {
+                    Some(e) => format!("; convert with `{}`", self.taken(e, "to_uint", "")),
+                    None => "; convert with `.to_uint()`".to_owned(),
+                },
             },
             (Int, Uint) => match text {
                 Some(text) if text.starts_with('u') => format!(
@@ -1071,7 +1078,10 @@ impl<'a> Checker<'a> {
                      two uses"
                         .to_owned()
                 }
-                _ => "; convert with `clarity::to_int(…)`".to_owned(),
+                _ => match e {
+                    Some(e) => format!("; convert with `{}`", self.taken(e, "to_int", "")),
+                    None => "; convert with `.to_int()`".to_owned(),
+                },
             },
             (Response(..), have) if !matches!(have, Response(..)) => {
                 "; a response is written `ok(…)` or `err(…)`".to_owned()
@@ -2040,10 +2050,12 @@ impl<'a> Checker<'a> {
                 value
             }
             Force(x) => {
+                self.relax(x);
                 let found = self.expr(x, scope);
                 self.opened(e, x, &found, "!", false).0
             }
             Unwrap(x, exit) => {
+                self.relax(x);
                 let found = self.expr(x, scope);
                 let value = self.opened(e, x, &found, "?? return", false).0;
                 let thrown = self.expr(exit, scope);
@@ -2063,11 +2075,12 @@ impl<'a> Checker<'a> {
                 } else {
                     if !admits(&Ty::Int, &found) {
                         let hint = match found.shape().0 {
-                            Ty::Uint => {
-                                "; a uint cannot be negated: convert with \
-                                         `clarity::to_int(…)`, or subtract `0u - x`"
-                            }
-                            _ => "",
+                            Ty::Uint => format!(
+                                "; a uint cannot be negated: convert with `-{}`, or subtract \
+                                 `0u - x`",
+                                self.taken(x, "to_int", "")
+                            ),
+                            _ => String::new(),
                         };
                         self.error(x, format!("unary `-` expects an int, found {found}{hint}"));
                         return Ty::Unknown;
@@ -2534,8 +2547,11 @@ impl<'a> Checker<'a> {
         match shape {
             Ty::Response(value, error) => {
                 if !loose && matches!(**value, Ty::No) {
-                    let advice = "; extract the error with `clarity::unwrap_err_panic(…)`";
-                    undetermined(self, "`err(…)`", "its ok value", "ok(…)", advice);
+                    let advice = format!(
+                        "; extract the error with `{}`",
+                        self.taken(subject, "err", "!")
+                    );
+                    undetermined(self, "`err(…)`", "its ok value", "ok(…)", &advice);
                     unknown
                 } else if !loose && matches!(**error, Ty::No) {
                     let advice = "; extract the value with `!`";
@@ -2827,6 +2843,178 @@ impl<'a> Checker<'a> {
             _ => Ty::Unknown,
         }
     }
+    // `r.ok()` or `r.err()` under `!` or `?? return`: only the error type of `r` is needed.
+    fn relax(&mut self, x: &Expr) {
+        if let Some((_, true)) = crate::lower::side_call(x) {
+            self.relaxed = Some(x as *const Expr as usize);
+        }
+    }
+    // `r.ok()` and `r.err()` (v0.14): the value or the error of a Result, as an optional. Their
+    // `match` needs both types of `r`, except under `!` and `?? return` (`relaxed`).
+    fn side(&mut self, e: &Expr, base: &Expr, err: bool, found: &Ty, args: &[Expr]) -> Ty {
+        let method = if err { "err" } else { "ok" };
+        let label = format!("`.{method}()`");
+        let relaxed = self.relaxed == Some(e as *const Expr as usize);
+        if !args.is_empty() {
+            return Ty::Unknown;
+        }
+        match found.shape() {
+            (Ty::Response(value, error), loose) => {
+                let (read, other) = if err { (error, value) } else { (value, error) };
+                let (always, never, absent) = if err {
+                    ("`ok(…)`", "`err(…)`", "error")
+                } else {
+                    ("`err(…)`", "`ok(…)`", "value")
+                };
+                if !loose && matches!(**read, Ty::No) {
+                    self.error(
+                        base,
+                        format!(
+                            "{label} on a value of type {found}: it is always {always}, there \
+                             is no {absent} to read"
+                        ),
+                    );
+                    return Ty::Unknown;
+                }
+                if !loose && !relaxed && matches!(**other, Ty::No) {
+                    let (side, advice) = if err {
+                        (
+                            "value",
+                            format!("extract the error with `{}`", self.taken(base, "err", "!")),
+                        )
+                    } else {
+                        ("error", "extract the value with `!`".to_owned())
+                    };
+                    self.error(
+                        base,
+                        format!(
+                            "{label} on a value of type {found}: it is always {never}, the type \
+                             of its {side} is undetermined and Clarity cannot type the `match` \
+                             that {label} is written with; {advice}"
+                        ),
+                    );
+                    return Ty::Unknown;
+                }
+                optional(found.part((**read).clone()))
+            }
+            (other, _) if definite(other) => {
+                let hint = match other {
+                    Ty::Optional(_) => "; an optional value is read with `??`, `?`, `!` or `match`",
+                    _ => "",
+                };
+                self.error(
+                    base,
+                    format!("{label} applies to a Result, found {found}{hint}"),
+                );
+                Ty::Unknown
+            }
+            _ => Ty::Unknown,
+        }
+    }
+    // `x.method()` written on the expression `e`, then `rest`: in parentheses when its last
+    // operation is not a postfix one; without the expression when it is long.
+    fn taken(&self, e: &Expr, method: &str, rest: &str) -> String {
+        use ExprKind::*;
+        let text = self.written(e);
+        if text.len() > 40 {
+            return format!(".{method}(){rest}");
+        }
+        let postfix = matches!(
+            e.kind,
+            Name(_)
+                | Path(_)
+                | Intrinsic(_)
+                | Member(..)
+                | Index(..)
+                | Call(..)
+                | Try(_)
+                | Force(_)
+                | List(_)
+                | Tuple(_)
+        ) || matches!(&e.kind, Literal(l) if !l.starts_with('-'));
+        if postfix {
+            format!("{text}.{method}(){rest}")
+        } else {
+            format!("({text}).{method}(){rest}")
+        }
+    }
+    // The receiver of a value method of v0.14 that hashes, converts or reads it, refused in the
+    // terms of the method (`… applies to …`) rather than as an argument of the primitive.
+    fn receiver(&mut self, base: &Expr, label: &str, method: &str, name: &str, found: &Ty) -> bool {
+        use Ty::*;
+        let (accepted, what): (Vec<Ty>, &str) = match name {
+            "sha256" | "hash160" | "keccak256" | "sha512" | "sha512/256" => (
+                vec![Buff(1_048_576), Uint, Int],
+                "a buffer, an int or a uint",
+            ),
+            "buff-to-uint-le" | "buff-to-uint-be" | "buff-to-int-le" | "buff-to-int-be" => {
+                (vec![Buff(16)], "a buffer of at most 16 bytes")
+            }
+            "to-int" => (vec![Uint], "a uint"),
+            "to-uint" => (vec![Int], "an int"),
+            "int-to-utf8" | "sqrti" | "log2" => (vec![Int, Uint], "an int or a uint"),
+            "string-to-int?" | "string-to-uint?" => (
+                vec![Ascii(1_048_576), Utf8(262_144)],
+                "a string (Ascii or Utf8)",
+            ),
+            "is-standard" | "principal-destruct?" => (vec![Principal], "a principal"),
+            "to-ascii?" => {
+                let fits = matches!(
+                    found.shape().0,
+                    Bool | Principal | Contract(_) | Buff(_) | Utf8(_)
+                );
+                (
+                    if fits { vec![found.clone()] } else { vec![] },
+                    "an int, a uint, a bool, a principal, a buffer or a Utf8 string",
+                )
+            }
+            _ => return true,
+        };
+        if !definite(found)
+            || accepted.iter().any(|wanted| admits(wanted, found))
+            || accepted.iter().any(|wanted| self.demand(base, wanted))
+        {
+            return true;
+        }
+        let shape = found.shape().0;
+        let hint = match (method, shape) {
+            ("to_int", Int) | ("parse_int", Int) => ": it is already an int".to_owned(),
+            ("to_uint", Uint) | ("parse_uint", Uint) => ": it is already a uint".to_owned(),
+            ("to_int", Ascii(_) | Utf8(_)) => {
+                format!(
+                    "; to read a number from a string: `{}`",
+                    self.taken(base, "parse_int", "")
+                )
+            }
+            ("to_uint", Ascii(_) | Utf8(_)) => {
+                format!(
+                    "; to read a number from a string: `{}`",
+                    self.taken(base, "parse_uint", "")
+                )
+            }
+            ("parse_int", Uint) => {
+                format!("; to convert a uint: `{}`", self.taken(base, "to_int", ""))
+            }
+            ("parse_uint", Int) => {
+                format!("; to convert an int: `{}`", self.taken(base, "to_uint", ""))
+            }
+            ("to_ascii", Ascii(_)) => ": it is already an Ascii string".to_owned(),
+            ("to_utf8", Utf8(_)) => ": it is already a Utf8 string".to_owned(),
+            ("to_uint_le" | "to_uint_be" | "to_int_le" | "to_int_be", Buff(_)) => {
+                self.hint(&Buff(16), found, Some(base))
+            }
+            (_, Principal | Contract(_)) if what.starts_with("a buffer, an int") => format!(
+                "; a principal is hashed through its encoding: `to_consensus_buff({})!.{method}()`",
+                self.written(base)
+            ),
+            _ => String::new(),
+        };
+        self.error(
+            base,
+            format!("{label} applies to {what}, found {found}{hint}"),
+        );
+        false
+    }
     fn method(
         &mut self,
         e: &Expr,
@@ -2928,6 +3116,10 @@ impl<'a> Checker<'a> {
         }
         // The receiver is a value: its type tells a contract call from a value method.
         let receiver = self.expr(base, scope);
+        // `r.ok()`, `r.err()` (v0.14): never a contract call, Clarity reserving the names.
+        if !method.exact && matches!(wanted, "ok" | "err") {
+            return self.side(e, base, wanted == "err", &receiver, args);
+        }
         match receiver.shape().0 {
             Ty::Contract(Some(text)) => {
                 let Some(contract) = self.literals.get(text).cloned() else {
@@ -3029,7 +3221,19 @@ impl<'a> Checker<'a> {
                 let mut all = vec![receiver.clone()];
                 all.extend(found.iter().cloned());
                 let label = format!("`.{}({})`", row.0, row.2);
-                self.native_on(e, &label, row.1, Some(base), args, &all, scope)
+                // `x.to_ascii()`: `int-to-ascii` on a number, `to-ascii?` otherwise.
+                let name = if row.0 == "to_ascii" {
+                    match crate::lower::ascii(&receiver) {
+                        Some(name) => name,
+                        None => return Ty::Unknown,
+                    }
+                } else {
+                    row.1
+                };
+                if !self.receiver(base, &label, row.0, name, &receiver) {
+                    return Ty::Unknown;
+                }
+                self.native_on(e, &label, name, Some(base), args, &all, scope)
             }
         }
     }
@@ -4763,7 +4967,7 @@ mod tests {
             ("readonly fn f(): uint { return -1; }", "-1", "a negative literal cannot be a uint"),
             ("const E = err(-1); public fn f(c: bool): Result<bool, uint> { require(c, E); return ok(true); }", "E", "the error must be of type uint, this one is of type int"),
             // A value that is not only made of literals is not converted.
-            ("readonly fn f(a: uint, b: int): uint { return a + (b + 1); }", "b + 1", "uint on one side, int here; convert with `clarity::to_uint(…)`"),
+            ("readonly fn f(a: uint, b: int): uint { return a + (b + 1); }", "b + 1", "uint on one side, int here; convert with `(b + 1).to_uint()`"),
             ("readonly fn f(a: uint): uint { let x: int = 1; return a + x; }", "x", "uint on one side, int here"),
             ("private fn one(): int { return 1; } readonly fn f(a: uint): uint { return a + one(); }", "one()", "uint on one side, int here"),
             // One literal, one type: an int use and a uint use of the same binding conflict.
@@ -4810,7 +5014,7 @@ mod tests {
             ("readonly fn f(a: uint): uint { return a + -1; }", "-1", "`+` expects operands of the same type: uint on one side, int here; a negative literal cannot be a uint"),
             ("readonly fn f(a: uint): uint { return -1 + a; }", "a", "int on one side, uint here; a negative literal cannot be a uint"),
             ("readonly fn f(a: int): int { return a - 2u; }", "2u", "the suffix `u` makes a uint: write `2`"),
-            ("readonly fn f(a: uint, b: int): uint { return a * b; }", "b", "uint on one side, int here; convert with `clarity::to_uint(…)`"),
+            ("readonly fn f(a: uint, b: int): uint { return a * b; }", "b", "uint on one side, int here; convert with `b.to_uint()`"),
             ("readonly fn f(a: bool): uint { return a + 1u; }", "a", "`+` expects integers (int or uint), found bool"),
             ("readonly fn f(a: uint?): uint { return 1u + a; }", "a", "`+` expects integers (int or uint), found uint?"),
             ("readonly fn f(a: uint): int { return -a; }", "a", "unary `-` expects an int, found uint"),
@@ -5324,7 +5528,7 @@ mod tests {
             // The accumulator of fold: the initial value, then the result of each call.
             ("readonly fn f(): uint { return xs.fold(sum, true); }", "true", "`.fold(f, initial)`: `sum` receives the accumulator in its parameter `acc`, of type uint, but the initial value is of type bool"),
             ("readonly fn f(): uint { return xs.fold(sum, -1); }", "-1", "but the initial value is of type int; a negative literal cannot be a uint"),
-            ("readonly fn f(i: int): uint { return xs.fold(sum, i); }", "i", "but the initial value is of type int; convert with `clarity::to_uint(…)`"),
+            ("readonly fn f(i: int): uint { return xs.fold(sum, i); }", "i", "but the initial value is of type int; convert with `i.to_uint()`"),
             ("readonly fn f(): Buff<8> { return xs.fold(narrow, 0x010203040506070809); }", "0x010203040506070809", "of type Buff<8>, but the initial value is of type Buff<9>; the maximum length of the value (9) exceeds the declared bound (8)"),
             ("private fn grow(n: uint, acc: List<uint, 10>): List<uint, 11> { return acc.append(n); } readonly fn f(): uint { return xs.fold(grow, []).len(); }", "grow",
              "`.fold(f, initial)`: the result of each call is the accumulator of the next one, but `grow` returns List<uint, 11>, which its parameter `acc`, of type List<uint, 10>, does not accept; the maximum length of the value (11) exceeds the declared bound (10). To return to the declared bound: `.as_max_len(10)`"),
@@ -5409,6 +5613,74 @@ mod tests {
             ("readonly fn f(): bool { return clarity::is_eq(1u, 2u, -3); }", "-3", "`clarity::is-eq` compares values of different types: uint and int"),
             ("readonly fn f(): uint { return clarity::unwrap_err_panic(ok(1u)); }", "ok(1u)", "on a response that is always `ok(…)`"),
             ("readonly fn f(): Buff<20> { return clarity::sha256(0x00); }", "clarity::sha256(0x00)", "return type: `f` is declared to return Buff<20>, but this value is of type Buff<32>"),
+        ]);
+    }
+    #[test]
+    fn value_methods_of_v014_take_the_type_of_their_primitive() {
+        let d = "state h: Buff<32> = 0x; state k: Buff<33> = 0x; state s: Ascii<8> = \"\"; \
+                 state u: Utf8<3> = u\"\"; state r: Result<uint, int> = ok(1u); \
+                 state o: Result<{ a: uint }, Buff<2>>? = none;";
+        for (expr, expected) in [
+            ("h.sha256()", "Buff<32>"),
+            ("1u.hash160()", "Buff<20>"),
+            ("(-1).keccak256()", "Buff<32>"),
+            ("k.sha512()", "Buff<64>"),
+            ("h.sha512_256()", "Buff<32>"),
+            ("0x01.to_uint_le() + 0x0102.to_uint_be()", "uint"),
+            ("0x01.to_int_le() + 0x01.to_int_be()", "int"),
+            ("1u.to_int()", "int"),
+            ("7.to_int()", "int"),
+            ("(-1).to_uint()", "uint"),
+            ("1u.to_ascii()", "Ascii<40>"),
+            ("(-1).to_ascii()", "Ascii<40>"),
+            ("true.to_ascii()", "Result<Ascii<5>, uint>"),
+            ("tx.sender.to_ascii()", "Result<Ascii<170>, uint>"),
+            ("0x0011.to_ascii()", "Result<Ascii<6>, uint>"),
+            ("u.to_ascii()", "Result<Ascii<3>, uint>"),
+            ("1.to_utf8()", "Utf8<40>"),
+            ("s.parse_int()", "int?"),
+            ("u.parse_uint()", "uint?"),
+            ("4u.sqrt() + 8u.log2()", "uint"),
+            ("(-4).sqrt()", "int"),
+            ("tx.sender.is_standard()", "bool"),
+            ("contract.caller.destruct()", "Result<{ hash_bytes: Buff<20>, name: Ascii<40>?, version: Buff<1> }, { hash_bytes: Buff<20>, name: Ascii<40>?, version: Buff<1> }>"),
+            // `r.ok()` and `r.err()`: the side read, as an optional.
+            ("r.ok()", "uint?"),
+            ("r.err()", "int?"),
+            ("r.err()!", "int"),
+            ("r.ok() ?? 2u", "uint"),
+            ("r.err() ?? 2", "int"),
+            ("(o ?? err(0x)).ok()", "{ a: uint }?"),
+            ("err(1u).err()!", "uint"),
+        ] {
+            assert_eq!(ty_in(d, expr), expected, "{expr}");
+        }
+        refused(&[
+            ("readonly fn f(p: principal): Buff<32> { return p.sha256(); }", "p", "`.sha256()` applies to a buffer, an int or a uint, found principal; a principal is hashed through its encoding: `to_consensus_buff(p)!.sha256()`"),
+            ("readonly fn f(b: Buff<17>): uint { return b.to_uint_le(); }", "b", "`.to_uint_le()` applies to a buffer of at most 16 bytes, found Buff<17>; the maximum length of the value (17) exceeds the declared bound (16)"),
+            ("readonly fn f(i: int): int { return i.to_int(); }", "i", "`.to_int()` applies to a uint, found int: it is already an int"),
+            ("readonly fn f(s: Ascii<4>): int { return s.to_int(); }", "s", "`.to_int()` applies to a uint, found Ascii<4>; to read a number from a string: `s.parse_int()`"),
+            ("readonly fn f(n: uint): uint { return n.to_uint(); }", "n", "`.to_uint()` applies to an int, found uint: it is already a uint"),
+            ("readonly fn f(n: uint): int? { return n.parse_int(); }", "n", "`.parse_int()` applies to a string (Ascii or Utf8), found uint; to convert a uint: `n.to_int()`"),
+            ("readonly fn f(n: int): uint? { return n.parse_uint(); }", "n", "`.parse_uint()` applies to a string (Ascii or Utf8), found int; to convert an int: `n.to_uint()`"),
+            ("readonly fn f(s: Ascii<4>): Result<Ascii<4>, uint> { return s.to_ascii(); }", "s", "`.to_ascii()` applies to an int, a uint, a bool, a principal, a buffer or a Utf8 string, found Ascii<4>: it is already an Ascii string"),
+            ("readonly fn f(s: Utf8<4>): Utf8<40> { return s.to_utf8(); }", "s", "`.to_utf8()` applies to an int or a uint, found Utf8<4>: it is already a Utf8 string"),
+            ("readonly fn f(b: Buff<2>): uint { return b.sqrt(); }", "b", "`.sqrt()` applies to an int or a uint, found Buff<2>"),
+            ("readonly fn f(b: Buff<2>): bool { return b.is_standard(); }", "b", "`.is_standard()` applies to a principal, found Buff<2>"),
+            ("readonly fn f(n: uint): Buff<2> { return n.sha256(); }", "n.sha256()", "return type: `f` is declared to return Buff<2>, but this value is of type Buff<32>"),
+            // `r.ok()`, `r.err()`: a Result, and the types the lowering needs.
+            ("readonly fn f(o: uint?): uint? { return o.ok(); }", "o", "`.ok()` applies to a Result, found uint?; an optional value is read with `??`, `?`, `!` or `match`"),
+            ("private fn g(): Result<uint, uint> { return ok(1u); } readonly fn f(): uint? { return g().ok(); }", "g()", "`.ok()` on a value of type Result<uint, _>: it is always `ok(…)`, the type of its error is undetermined and Clarity cannot type the `match` that `.ok()` is written with; extract the value with `!`"),
+            ("private fn g(): Result<uint, uint> { return ok(1u); } readonly fn f(): uint { return g().err()!; }", "g()", "`.err()` on a value of type Result<uint, _>: it is always `ok(…)`, there is no error to read"),
+            ("private fn g(): Result<uint, uint> { return err(1u); } readonly fn f(): uint? { return g().err(); }", "g()", "`.err()` on a value of type Result<_, uint>: it is always `err(…)`, the type of its value is undetermined and Clarity cannot type the `match` that `.err()` is written with; extract the error with `g().err()!`"),
+            ("private fn g(): Result<uint, uint> { return err(1u); } readonly fn f(): uint { return g().err() ?? 0u; }", "g()", "Clarity cannot type the `match` that `.err()` is written with"),
+            ("private fn g(): Result<uint, uint> { return err(1u); } readonly fn f(): uint { if let err(e) = g() { return e; } else { return 0u; } }", "g()", "extract the error with `g().err()!`"),
+        ]);
+        // Under `!` and `?? return`, only the error type is needed: `unwrap-err-panic` and
+        // `unwrap-err!` type a response that is always `err(…)`.
+        accepted(&[
+            "private fn g(): Result<uint, uint> { return err(1u); } readonly fn f(): uint { return g().err()!; }",
+            "private fn g(): Result<uint, uint> { return err(1u); } readonly fn f(): Result<uint, uint> { let e = g().err() ?? return err(7u); return ok(e); }",
         ]);
     }
     #[test]

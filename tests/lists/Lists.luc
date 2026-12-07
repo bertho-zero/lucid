@@ -242,7 +242,7 @@ contract Lists {
         return ok(said(1, a).concat(said(2, b)).concat(said(3, c)));
     }
     readonly fn joined_utf8(a: Utf8<2>, n: uint): Utf8<44> {
-        return a.concat(a).concat(clarity::int_to_utf8(n));
+        return a.concat(a).concat(n.to_utf8());
     }
     public fn joined_lists(xs: List<uint, 2>, o: List<uint, 2>?): Result<List<uint, 6>, uint> {
         return ok(xs.concat(xs.map(double)).concat(o ?? return err(9)));

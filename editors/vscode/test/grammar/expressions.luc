@@ -26,6 +26,9 @@ contract Expressions {
 //              ^^^^^ keyword.control.conditional.lucid
 //                                ^^ keyword.operator.lucid
 //                                      ^^^^ constant.language.none.lucid
+        let r = o.err() ?? o.ok()!;
+//                ^^^ entity.name.function.member.lucid
+//                           ^^ entity.name.function.member.lucid
         let c = xs.map(double).len() + clarity::bit_and(1, 2) + clarity::`+`(1, 2) + .other.read();
 //                 ^^^ entity.name.function.member.lucid
 //                             ^^^ entity.name.function.member.lucid

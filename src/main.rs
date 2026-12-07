@@ -2552,6 +2552,78 @@ mod tests {
         }
     }
     #[test]
+    fn value_methods_of_v014_lower_to_one_primitive() {
+        // Hashes, conversions, integers and principals (v0.14, group B): the receiver first.
+        let code = compact(
+            "const ERR_X = err(9u);
+             private fn g(n: uint): Result<uint, uint> { if n > 1u { return ok(n); } return err(n); }
+             private fn exit(): Result<uint, uint> { print(1u); return err(2u); }
+             readonly fn hashes(b: Buff<40>, n: uint): Buff<32> {
+                 let a = b.hash160().sha256();
+                 let c = n.keccak256().concat(b.sha512()).sha512_256();
+                 return c;
+             }
+             readonly fn numbers(b: Buff<16>, s: Ascii<8>, u: Utf8<4>, n: uint, i: int): uint {
+                 let x = b.to_uint_le() + b.to_uint_be() + i.to_uint() + n.sqrt() + n.log2();
+                 let y = b.to_int_le() + b.to_int_be() + n.to_int();
+                 let t = n.to_ascii().concat(i.to_ascii()).len() + n.to_utf8().len();
+                 return x + t + (s.parse_uint() ?? 0u) + (u.parse_int() ?? y).to_uint();
+             }
+             readonly fn texts(p: principal, f: bool, b: Buff<2>, u: Utf8<3>): bool {
+                 return p.is_standard() && p.destruct().is_ok() && p.to_ascii().is_ok() && f.to_ascii().is_ok()
+                     && b.to_ascii().is_ok() && u.to_ascii().is_err();
+             }
+             readonly fn sides(n: uint): Result<uint, uint> {
+                 let a = g(n).err()!;
+                 let b = g(n).err() ?? return ERR_X;
+                 let c = g(n).err() ?? return exit();
+                 let d = (g(n).ok() ?? 1u) + (g(n).err() ?? 2u);
+                 let e = g(n).ok();
+                 let f = g(n).err();
+                 return ok(a + b + c + d + (e ?? 0u) + (f ?? 0u));
+             }",
+        );
+        for expected in [
+            "(sha256 (hash160 b))",
+            "(sha512/256 (concat (keccak256 n) (sha512 b)))",
+            "(+ (+ (+ (+ (buff-to-uint-le b) (buff-to-uint-be b)) (to-uint i)) (sqrti n)) (log2 n))",
+            "(+ (+ (buff-to-int-le b) (buff-to-int-be b)) (to-int n))",
+            "(+ (len (concat (int-to-ascii n) (int-to-ascii i))) (len (int-to-utf8 n)))",
+            "(default-to u0 (string-to-uint? s))",
+            "(to-uint (default-to y (string-to-int? u)))",
+            "(is-standard p)",
+            "(is-ok (principal-destruct? p))",
+            "(is-ok (to-ascii? p))",
+            "(is-ok (to-ascii? f))",
+            "(is-ok (to-ascii? b))",
+            "(is-err (to-ascii? u))",
+            "(a (unwrap-err-panic (g n)))",
+            "(b (unwrap-err! (g n) ERR_X))",
+            "(c (let ((lucid-x-0 (g n))) (asserts! (is-err lucid-x-0) (exit)) (unwrap-err-panic lucid-x-0)))",
+            "(d (+ (match (g n) lucid-ok-1 lucid-ok-1 lucid-unused-2 u1) (match (g n) lucid-unused-3 u2 lucid-err-4 lucid-err-4)))",
+            "(e (match (g n) lucid-ok-5 (some lucid-ok-5) lucid-unused-6 none))",
+            "(f (match (g n) lucid-unused-7 none lucid-err-8 (some lucid-err-8)))",
+        ] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+        refused(&[
+            ("private fn g(): Result<uint, uint> { return err(1u); } readonly fn f(): uint { return g().ok()!; }", "g().ok()",
+             "`g().ok()!` is `g()!`: `!` already reads the value of a Result. Write `g()!`"),
+            ("private fn g(): Result<uint, uint> { return err(1u); } readonly fn f(): Result<uint, uint> { let v = g().ok() ?? return err(2u); return ok(v); }", "g().ok()",
+             "`g().ok() ?? return err(2u)` is `g() ?? return err(2u)`: `?? return` already reads the value of a Result. Write `g() ?? return err(2u)`"),
+            ("readonly fn f(r: Result<uint, uint>): uint? { return r.ok(1u); }", "ok(1u)", "`ok()` expects 0 arguments, found 1"),
+            ("readonly fn f(n: uint): Buff<32> { return n.sha256(1u); }", "sha256(1u)", "`sha256()` expects 0 arguments, found 1"),
+            ("readonly fn f(t: { `ok`: uint }): uint { return t.ok; }", "ok; }", "`.ok` is the method `.ok()` of a Result: a field named `ok` is written between backticks, x.`ok`"),
+            ("clarity { (define-read-only (g) u1) } readonly fn f(): Ascii<40> { return g().to_ascii(); }", "g()",
+             "`.to_ascii()`: the type of this value is not known to the compiler"),
+        ]);
+        // A field named `ok`, between backticks, is still read.
+        assert!(
+            compact("readonly fn f(t: { `ok`: uint }): uint { return t.`ok`; }")
+                .contains("(get ok t)")
+        );
+    }
+    #[test]
     fn the_standard_library_is_written_one_way() {
         // Roots, methods of values, tokens and maps, allocations: one snake_case spelling.
         refused(&[
@@ -2577,12 +2649,19 @@ mod tests {
     }
     #[test]
     fn other_methods_on_a_value_are_refused_at_the_method() {
-        let methods = "value methods: is_some(), is_none(), is_ok(), is_err(), len(), index_of(item), concat(other), append(item), element_at(index), slice(from, to), replace_at(index, item), map(f, …sequences), filter(f), fold(f, initial), as_max_len(bound).";
+        // Since v0.14, the methods that apply to the type of the receiver when it is known.
+        let methods = "its value methods: len(), index_of(item), concat(other), append(item), element_at(index), slice(from, to), replace_at(index, item), map(f, …sequences), filter(f), fold(f, initial), as_max_len(bound).";
+        let all = "on a value; value methods: is_some(), is_none(), is_ok(), is_err(), len(), index_of(item), concat(other), append(item), element_at(index), slice(from, to), replace_at(index, item), sha256(), hash160(), keccak256(), sha512(), sha512_256(), to_uint_le(), to_uint_be(), to_int_le(), to_int_be(), to_int(), to_uint(), to_ascii(), to_utf8(), parse_int(), parse_uint(), sqrt(), log2(), is_standard(), destruct(), ok(), err(), map(f, …sequences), filter(f), fold(f, initial), as_max_len(bound).";
         refused(&[
             ("readonly fn f(xs: List<uint, 4>): List<uint, 5> { return xs.push(1u); }", "push(1u)",
-             "unknown method `push` on a value; a list is not modified: `xs.append(x)` returns a new list;"),
+             "unknown method `push` on a value of type List<uint, 4>; a list is not modified: `xs.append(x)` returns a new list;"),
             ("readonly fn f(xs: List<uint, 4>): uint { return xs.length(); }", "length()", methods),
-            ("readonly fn f(o: uint?): uint { return o.unwrap(); }", "unwrap()", "unknown method `unwrap` on a value;"),
+            ("readonly fn f(o: uint?): uint { return o.unwrap(); }", "unwrap()", "unknown method `unwrap` on a value of type uint?; its value methods: is_some(), is_none()."),
+            ("readonly fn f(n: uint): uint { return n.frob(); }", "frob()", "its value methods: sha256(), hash160(), keccak256(), sha512(), sha512_256(), to_int(), to_ascii(), to_utf8(), sqrt(), log2()."),
+            ("readonly fn f(p: principal): uint { return p.frob(); }", "frob()", "its value methods: to_ascii(), is_standard(), destruct()."),
+            ("readonly fn f(r: Result<uint, int>): uint { return r.frob(); }", "frob()", "its value methods: is_ok(), is_err(), ok(), err()."),
+            ("readonly fn f(t: { a: uint }): uint { return t.frob(); }", "frob()", "on a value of type { a: uint }; no value method applies to this type."),
+            ("clarity { (define-read-only (g) u1) } readonly fn f(): uint { return g().frob(); }", "frob()", all),
             // No silent contract call on a value: a principal, a binding, a state, a constant.
             ("public fn f(token: principal): Result<bool, uint> { return token.transfer(1u); }", "transfer(1u)",
              "A contract call is written on a Trait<I> parameter, on a `.contract` literal or on a constant that holds one"),
@@ -2730,7 +2809,7 @@ mod tests {
             ("readonly fn f(t: { a: uint }): uint? { return t[0]; }", "t", "but this value is of type { a: uint }; a tuple field is read `t.field`"),
             ("readonly fn f(xs: List<List<uint, 2>, 2>): uint? { return xs[0][1]; }", "xs[0]", "but this value is of type List<uint, 2>?; the value is optional: handle the absence first, for example `(xs[0] ?? [])[1]`, or with `?? return e`, `!` or `match`"),
             ("readonly fn f(xs: List<uint, 2>): uint? { return xs[-1]; }", "-1", "index of `xs[i]`: expected uint, found int; a negative literal cannot be a uint"),
-            ("readonly fn f(xs: List<uint, 2>, i: int): uint? { return xs[i]; }", "i]", "index of `xs[i]`: expected uint, found int; convert with `clarity::to_uint(…)`"),
+            ("readonly fn f(xs: List<uint, 2>, i: int): uint? { return xs[i]; }", "i]", "index of `xs[i]`: expected uint, found int; convert with `i.to_uint()`"),
             ("readonly fn f(xs: List<uint, 2>): uint { return xs[0]; }", "xs[0]", "return type: `f` is declared to return uint, but this value is of type uint?; the value is optional"),
             ("map m: Map<uint, uint>; readonly fn f(): uint? { return m[true]; }", "true", "key of map `m`: expected uint, found bool"),
         ]);

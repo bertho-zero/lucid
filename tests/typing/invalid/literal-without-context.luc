@@ -1,5 +1,5 @@
 // Invalid program: the type checker answers before Clarinet, on the faulty expression.
-// expected 7:20: error: `+` expects operands of the same type: uint on one side, int here; convert with `clarity::to_uint(…)`
+// expected 7:20: error: `+` expects operands of the same type: uint on one side, int here; convert with `one().to_uint()`
 
 contract Invalid {
     private fn one(): int { return 1; }

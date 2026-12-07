@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { initSimnet } from '@stacks/clarinet-sdk';
+import { Cl, cvToString } from '@stacks/transactions';
+
+// The primitives that v0.14 writes as value methods (group B): hashes, conversions, integers,
+// principals, and `r.ok()` / `r.err()`.
+//   1. natives/Natives.luc is compiled (without warning) and its Clarity checked form by form:
+//      one primitive per form, the receiver first;
+//   2. it is run in simnet next to natives/reference.clar, the same program written by hand:
+//      same results, same events, same interface, on each outcome of each primitive (its
+//      values, each error code, `none`, the VM aborts);
+//   3. each form is refused in Lucid on a receiver of the wrong type, at the position of the
+//      receiver, with the message that says what to write.
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const binaryPath = value => value.includes('/') ? resolve(value) : value;
+const compiler = binaryPath(process.env.LUCIDC || join(root, 'target', 'release', 'lucidc'));
+const clarinet = binaryPath(process.env.CLARINET || 'clarinet');
+const temporary = mkdtempSync(join(tmpdir(), 'lucid-natives-'));
+const ABORT = Symbol('abort');
+const folder = join(root, 'tests', 'natives');
+const run = (binary, args) =>
+  execFileSync(binary, args, { cwd: temporary, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+async function start() {
+  run(clarinet, ['new', 'natives']);
+  const project = join(temporary, 'natives');
+  const target = join(project, 'contracts', 'natives.clar');
+  run(compiler, [join(folder, 'Natives.luc'), '--clarinet', clarinet, '--deny-warnings', '-o', target]);
+  copyFileSync(join(folder, 'reference.clar'), join(project, 'contracts', 'reference.clar'));
+  const manifest = join(project, 'Clarinet.toml');
+  writeFileSync(manifest, readFileSync(manifest, 'utf8') + ['natives', 'reference'].map(contract =>
+    '\n[contracts.' + contract + ']\npath = "contracts/' + contract + '.clar"\nepoch = "4.1"\n').join(''));
+  const sim = await initSimnet(manifest, true);
+  assert.equal(sim.currentEpoch, '4.1');
+  return { sim, code: readFileSync(target, 'utf8') };
+}
+
+function checkShape(code) {
+  const compact = code.split(/\s+/).join(' ');
+  for (const expected of [
+    '{ a: (sha256 b), b: (hash160 b), c: (keccak256 b), d: (sha512 b), e: (sha512/256 b) }',
+    '(define-read-only (digest-uint (n uint)) (sha256 n))',
+    '(define-read-only (digest-int (i int)) (sha256 i))',
+    '(sha256 (sha256 b))',
+    '{ le: (buff-to-uint-le b), be: (buff-to-uint-be b), ile: (buff-to-int-le b), ibe: (buff-to-int-be b) }',
+    '(define-read-only (signed (n uint)) (to-int n))',
+    '(define-read-only (unsigned (i int)) (to-uint i))',
+    '{ a: (int-to-ascii n), b: (int-to-ascii i), c: (int-to-utf8 n), d: (int-to-utf8 i) }',
+    '(define-read-only (text-of-bool (f bool)) (to-ascii? f))',
+    '(define-read-only (text-of-principal (p principal)) (to-ascii? p))',
+    '(define-read-only (text-of-bytes (b (buff 8))) (to-ascii? b))',
+    '(define-read-only (text-of-utf8 (u (string-utf8 8))) (to-ascii? u))',
+    '{ a: (string-to-int? s), b: (string-to-uint? s), c: (string-to-int? u), d: (string-to-uint? u) }',
+    '(define-read-only (root (n uint)) (sqrti n))',
+    '(define-read-only (logarithm (n uint)) (log2 n))',
+    '(define-read-only (standard (p principal)) (is-standard p))',
+    '(define-read-only (parts (p principal)) (principal-destruct? p))',
+    // `r.ok()`, `r.err()`: a `match` as a value or with a default, the primitives of the error
+    // side under `!` and `?? return`, the exit value of the latter behind `asserts!` when it
+    // is not inert.
+    '(match (outcome n) lucid-ok-0 (some lucid-ok-0) lucid-unused-1 none)',
+    '(match (outcome n) lucid-unused-2 none lucid-err-3 (some lucid-err-3))',
+    '(match (outcome n) lucid-ok-4 lucid-ok-4 lucid-unused-5 d)',
+    '(match (outcome n) lucid-unused-6 d lucid-err-7 lucid-err-7)',
+    '(define-read-only (error-forced (n uint)) (unwrap-err-panic (outcome n)))',
+    '(unwrap-err! (outcome n) ERR_OK)',
+    '(let ((lucid-x-8 (outcome n))) (asserts! (is-err lucid-x-8) (refusal n)) (unwrap-err-panic lucid-x-8))',
+  ]) assert.ok(compact.includes(expected), 'expected Clarity: ' + expected);
+  assert.doesNotMatch(readFileSync(join(folder, 'Natives.luc'), 'utf8'), /clarity\s*[<{:]/);
+}
+
+// Same interface as the program written by hand.
+function checkInterface(sim) {
+  const of = name => sim.getContractsInterfaces().get(sim.deployer + '.' + name);
+  const lucid = of('natives'), reference = of('reference');
+  const byName = list => [...list].sort((a, b) => (a.name < b.name ? -1 : 1));
+  assert.deepEqual(byName(lucid.functions), byName(reference.functions));
+  return lucid.functions.length;
+}
+
+function checkBehaviour(sim) {
+  const alice = sim.getAccounts().get('wallet_1');
+  const contract = sim.deployer + '.natives';
+  const mainnet = 'SP3X6QWWETNBZWGBK6DRGTR1KX50S74D3433WDGJY';
+  const kebab = name => name.replace(/_/g, '-');
+  let steps = 0, aborts = 0;
+  const play = (kind, name, args, expected) => {
+    const outcomes = ['reference', 'natives'].map(target => {
+      try {
+        const receipt = kind === 'read'
+          ? sim.callReadOnlyFn(target, kebab(name), args, alice)
+          : sim.callPublicFn(target, kebab(name), args, alice);
+        const printed = receipt.events.filter(e => e.event === 'print_event').map(e => cvToString(e.data.value));
+        return { result: cvToString(receipt.result), printed };
+      } catch (error) {
+        return { abort: String(error.message ?? error).split('\n')[0] };
+      }
+    });
+    const [reference, lucid] = outcomes;
+    steps += 1;
+    // An abort of the VM: the transaction stops on both sides, without a result.
+    if (expected === ABORT) {
+      aborts += 1;
+      assert.notEqual(lucid.abort, undefined, name + ' does not abort: ' + lucid.result);
+      assert.notEqual(reference.abort, undefined, name + ' (reference) does not abort: ' + reference.result);
+      return lucid;
+    }
+    assert.equal(lucid.abort, undefined, name + ': ' + lucid.abort);
+    if (expected instanceof RegExp) assert.match(lucid.result, expected, name);
+    else assert.equal(lucid.result, expected, name + '(' + args.map(cvToString).join(', ') + ')');
+    assert.deepEqual(lucid, reference, name + ': differs from the reference');
+    return lucid;
+  };
+  const read = (name, args, expected) => play('read', name, args, expected);
+  const call = (name, args, expected) => play('call', name, args, expected);
+  const sha256 = bytes => '0x' + createHash('sha256').update(bytes).digest('hex');
+  const le16 = n => { const b = Buffer.alloc(16); let v = BigInt.asUintN(128, BigInt(n)); for (let i = 0; i < 16; i++) { b[i] = Number(v & 255n); v >>= 8n; } return b; };
+
+  // Hashes: of a buffer; of an integer, its 16-byte little-endian form, `1` and `1u` alike.
+  const hello = Buffer.from('hello');
+  const digests = read('digests', [Cl.buffer(hello)], /^\(tuple /).result;
+  assert.ok(digests.includes('(a ' + sha256(hello) + ')'), digests);
+  assert.ok(digests.includes('(e 0x'), digests);
+  read('digests', [Cl.bufferFromHex('')], /^\(tuple /);
+  read('digest_uint', [Cl.uint(1)], sha256(le16(1)));
+  read('digest_int', [Cl.int(1)], sha256(le16(1)));
+  read('digest_int', [Cl.int(-1)], sha256(le16(-1)));
+  read('double_sha', [Cl.buffer(hello)], sha256(Buffer.from(sha256(hello).slice(2), 'hex')));
+
+  // Buffers to integers: empty, two bytes, sixteen bytes of 0xff (-1 as an int).
+  read('from_bytes', [Cl.bufferFromHex('')], '(tuple (be u0) (ibe 0) (ile 0) (le u0))');
+  read('from_bytes', [Cl.bufferFromHex('0102')], '(tuple (be u258) (ibe 258) (ile 513) (le u513))');
+  read('from_bytes', [Cl.bufferFromHex('ff'.repeat(16))],
+    '(tuple (be u340282366920938463463374607431768211455) (ibe -1) (ile -1) (le u340282366920938463463374607431768211455))');
+
+  // uint and int: the VM aborts out of range.
+  read('signed', [Cl.uint(5)], '5');
+  read('signed', [Cl.uint(2n ** 127n - 1n)], '170141183460469231731687303715884105727');
+  read('signed', [Cl.uint(2n ** 127n)], ABORT);
+  read('unsigned', [Cl.int(0)], 'u0');
+  read('unsigned', [Cl.int(-1)], ABORT);
+
+  // The text of a value: the digits of a number (never `u5`), `to-ascii?` for the others.
+  read('digits', [Cl.uint(5), Cl.int(-5)], '(tuple (a "5") (b "-5") (c u"5") (d u"-5"))');
+  read('text_of_bool', [Cl.bool(true)], '(ok "true")');
+  read('text_of_principal', [Cl.principal(alice)], '(ok "' + alice + '")');
+  read('text_of_principal', [Cl.principal(contract)], '(ok "' + contract + '")');
+  read('text_of_bytes', [Cl.buffer(hello)], '(ok "0x68656c6c6f")');
+  read('text_of_utf8', [Cl.stringUtf8('abc')], '(ok "abc")');
+  read('text_of_utf8', [Cl.stringUtf8('é')], '(err u1)');
+
+  // Strings to numbers: none when the text is not one.
+  read('parsed', [Cl.stringAscii('-12'), Cl.stringUtf8('42')], '(tuple (a (some -12)) (b none) (c (some 42)) (d (some u42)))');
+  read('parsed', [Cl.stringAscii('x1'), Cl.stringUtf8('')], '(tuple (a none) (b none) (c none) (d none))');
+
+  // Square root and logarithm: the floor; aborts below their domain.
+  read('root', [Cl.uint(0)], 'u0');
+  read('root', [Cl.uint(11)], 'u3');
+  read('root_int', [Cl.int(1000000)], '1000');
+  read('root_int', [Cl.int(-1)], ABORT);
+  read('logarithm', [Cl.uint(8)], 'u3');
+  read('logarithm', [Cl.uint(1000)], 'u9');
+  read('logarithm', [Cl.uint(0)], ABORT);
+  read('logarithm_int', [Cl.int(-8)], ABORT);
+
+  // Principals: the network of the simnet is a testnet.
+  read('standard', [Cl.principal(alice)], 'true');
+  read('standard', [Cl.principal(contract)], 'true');
+  read('standard', [Cl.principal(mainnet)], 'false');
+  read('parts', [Cl.principal(alice)], /^\(ok \(tuple \(hash-bytes 0x[0-9a-f]{40}\) \(name none\) \(version 0x1a\)\)\)$/);
+  read('parts', [Cl.principal(contract)], /^\(ok \(tuple \(hash-bytes 0x[0-9a-f]{40}\) \(name \(some "natives"\)\) \(version 0x1a\)\)\)$/);
+  read('parts', [Cl.principal(mainnet)], '(err (tuple (hash-bytes 0xfa6bf38ed557fe417333710d6033e9419391a320) (name none) (version 0x16)))');
+
+  // r.ok(), r.err(): either side; a default for the other; `!` aborts on ok(…).
+  read('value_of', [Cl.uint(3)], '(some u3)');
+  read('value_of', [Cl.uint(12)], 'none');
+  read('error_of', [Cl.uint(3)], 'none');
+  read('error_of', [Cl.uint(12)], '(some u12)');
+  read('value_or', [Cl.uint(3), Cl.uint(7)], 'u3');
+  read('value_or', [Cl.uint(12), Cl.uint(7)], 'u7');
+  read('error_or', [Cl.uint(3), Cl.uint(7)], 'u7');
+  read('error_or', [Cl.uint(12), Cl.uint(7)], 'u12');
+  read('error_forced', [Cl.uint(12)], 'u12');
+  read('error_forced', [Cl.uint(3)], ABORT);
+  read('error_or_exit', [Cl.uint(12)], '(ok u13)');
+  read('error_or_exit', [Cl.uint(3)], '(err u100)');
+  // `?? return` evaluates its exit value only on ok(…): no `refused` event on err(…).
+  assert.deepEqual(call('error_or_refusal', [Cl.uint(12)], '(ok u12)').printed, ['(tuple (error u12))']);
+  call('error_or_refusal', [Cl.uint(3)], '(err u3)');
+  return { steps, aborts };
+}
+
+// Contract body, text the diagnostic must point at, message.
+const rejections = [
+  ['readonly fn f(p: principal): Buff<32> { return p.sha256(); }', 'p.sha256',
+    '`.sha256()` applies to a buffer, an int or a uint, found principal; a principal is hashed through its encoding: `to_consensus_buff(p)!.sha256()`'],
+  ['readonly fn f(s: Ascii<4>): Buff<20> { return s.hash160(); }', 's.hash160', '`.hash160()` applies to a buffer, an int or a uint, found Ascii<4>'],
+  ['readonly fn f(b: Buff<32>): uint { return b.to_uint_le(); }', 'b.to_uint_le',
+    '`.to_uint_le()` applies to a buffer of at most 16 bytes, found Buff<32>; the maximum length of the value (32) exceeds the declared bound (16). To return to the declared bound: `.as_max_len(16)`'],
+  ['readonly fn f(n: uint): int { return n.to_int_be(); }', 'n.to_int_be', '`.to_int_be()` applies to a buffer of at most 16 bytes, found uint'],
+  ['readonly fn f(i: int): int { return i.to_int(); }', 'i.to_int', '`.to_int()` applies to a uint, found int: it is already an int'],
+  ['readonly fn f(s: Ascii<8>): int { return s.to_int(); }', 's.to_int', '`.to_int()` applies to a uint, found Ascii<8>; to read a number from a string: `s.parse_int()`'],
+  ['readonly fn f(n: uint): uint { return n.to_uint(); }', 'n.to_uint', '`.to_uint()` applies to an int, found uint: it is already a uint'],
+  ['readonly fn f(n: int): uint? { return n.parse_uint(); }', 'n.parse_uint', '`.parse_uint()` applies to a string (Ascii or Utf8), found int; to convert an int: `n.to_uint()`'],
+  ['readonly fn f(s: Ascii<4>): Result<Ascii<4>, uint> { return s.to_ascii(); }', 's.to_ascii',
+    '`.to_ascii()` applies to an int, a uint, a bool, a principal, a buffer or a Utf8 string, found Ascii<4>: it is already an Ascii string'],
+  ['readonly fn f(x: List<uint, 2>): Result<Ascii<9>, uint> { return x.to_ascii(); }', 'x.to_ascii',
+    '`.to_ascii()` applies to an int, a uint, a bool, a principal, a buffer or a Utf8 string, found List<uint, 2>'],
+  ['readonly fn f(s: Utf8<4>): Utf8<40> { return s.to_utf8(); }', 's.to_utf8', '`.to_utf8()` applies to an int or a uint, found Utf8<4>: it is already a Utf8 string'],
+  ['readonly fn f(b: Buff<2>): uint { return b.sqrt(); }', 'b.sqrt', '`.sqrt()` applies to an int or a uint, found Buff<2>'],
+  ['readonly fn f(flag: bool): bool { return flag.log2(); }', 'flag.log2', '`.log2()` applies to an int or a uint, found bool'],
+  ['readonly fn f(b: Buff<20>): bool { return b.is_standard(); }', 'b.is_standard', '`.is_standard()` applies to a principal, found Buff<20>'],
+  ['readonly fn f(n: uint): bool { return n.destruct().is_ok(); }', 'n.destruct', '`.destruct()` applies to a principal, found uint'],
+  // The type of a receiver that the compiler does not know: no guess between two primitives.
+  ['clarity { (define-read-only (g) u1) } readonly fn f(): Ascii<40> { return g().to_ascii(); }', 'g().to_ascii',
+    '`.to_ascii()`: the type of this value is not known to the compiler'],
+  // r.ok(), r.err(): a Result, the types the `match` needs, the shorter forms.
+  ['readonly fn f(o: uint?): uint? { return o.ok(); }', 'o.ok', '`.ok()` applies to a Result, found uint?; an optional value is read with `??`, `?`, `!` or `match`'],
+  ['private fn g(): Result<uint, uint> { return ok(1u); } readonly fn f(): uint? { return g().ok(); }', 'g().ok',
+    '`.ok()` on a value of type Result<uint, _>: it is always `ok(…)`, the type of its error is undetermined and Clarity cannot type the `match` that `.ok()` is written with; extract the value with `!`'],
+  ['private fn g(): Result<uint, uint> { return err(1u); } readonly fn f(): uint { return g().err() ?? 0u; }', 'g().err',
+    'it is always `err(…)`, the type of its value is undetermined and Clarity cannot type the `match` that `.err()` is written with; extract the error with `g().err()!`'],
+  ['private fn g(): Result<uint, uint> { return ok(1u); } readonly fn f(): uint { return g().err()!; }', 'g().err',
+    '`.err()` on a value of type Result<uint, _>: it is always `ok(…)`, there is no error to read'],
+  ['private fn g(): Result<uint, uint> { return err(1u); } readonly fn f(): uint { return g().ok()!; }', 'g().ok()!',
+    '`g().ok()!` is `g()!`: `!` already reads the value of a Result. Write `g()!`'],
+  ['private fn g(): Result<uint, uint> { return err(1u); } readonly fn f(): Result<uint, uint> { let v = g().ok() ?? return err(2u); return ok(v); }', 'g().ok() ??',
+    '`g().ok() ?? return err(2u)` is `g() ?? return err(2u)`: `?? return` already reads the value of a Result. Write `g() ?? return err(2u)`'],
+  ['readonly fn f(r: Result<uint, uint>): uint? { return r.ok(1u); }', 'ok(1u)', '`ok()` expects 0 arguments, found 1'],
+  ['readonly fn f(t: { `ok`: uint }): uint { return t.ok; }', 'ok; }', '`.ok` is the method `.ok()` of a Result: a field named `ok` is written between backticks, x.`ok`'],
+];
+function checkRejections() {
+  const file = join(temporary, 'Rejected.luc');
+  const prefix = 'contract Rejected { ';
+  for (const [body, anchor, message] of rejections) {
+    writeFileSync(file, prefix + body + ' }\n');
+    const result = spawnSync(compiler, [file, '--clarinet', clarinet], { encoding: 'utf8' });
+    assert.notEqual(result.status, 0, body);
+    assert.equal(result.stdout, '', body);
+    assert.ok(result.stderr.includes(message), body + ' → ' + result.stderr);
+    const column = prefix.length + body.lastIndexOf(anchor) + 1;
+    assert.ok(result.stderr.includes('Rejected.luc:1:' + column + ': error: '), body + ' → ' + result.stderr);
+  }
+}
+
+try {
+  const { sim, code } = await start();
+  checkShape(code);
+  const functions = checkInterface(sim);
+  const { steps, aborts } = checkBehaviour(sim);
+  checkRejections();
+  console.log(`natives: hashes, conversions, integers, principals, r.ok() and r.err() run in Clarity 7 · ${steps} steps identical to the ` +
+    `reference written in Clarity (including ${aborts} VM aborts), ${functions} functions with the same interface · ${rejections.length} refusals at their position`);
+} finally {
+  rmSync(temporary, { recursive: true, force: true });
+}

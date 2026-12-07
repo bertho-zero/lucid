@@ -135,7 +135,7 @@ contract Blocks {
     // field added to the tuple is dropped by the decoding: two different buffers give the same
     // order (corpus/BACKLOG.md, D1).
     public fn fill(payload: Buff<300>): Result<uint, uint> {
-        let digest = clarity::sha256(payload);
+        let digest = payload.sha256();
         require(filled[digest].is_none(), ERR_REPLAY);
         let order = from_consensus_buff<Order>(payload) ?? return ERR_BAD_PAYLOAD;
         require(block.height <= order.expiry, ERR_EXPIRED);

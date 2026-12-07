@@ -1,5 +1,5 @@
 // Invalid program: the type checker answers before Clarinet, on the faulty expression.
-// expected 6:25: error: bound of `.slice(from, to)`: expected uint, found int; convert with `clarity::to_uint(…)`
+// expected 6:25: error: bound of `.slice(from, to)`: expected uint, found int; convert with `start.to_uint()`
 
 contract Invalid {
     readonly fn f(xs: List<uint, 3>, start: int): List<uint, 3>? {

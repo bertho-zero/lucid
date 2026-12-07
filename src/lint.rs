@@ -1026,15 +1026,23 @@ impl<'a> Lint<'a> {
             Unary(_, x) | Try(x) => self.expr(x, locals),
             Force(x) => {
                 self.expr(x, locals);
+                // `r.err()!` (v0.14) aborts on the other side.
+                let (written, absent, instead) = match crate::lower::side_call(x) {
+                    Some((_, true)) => ("`.err()!`", "ok(…)", "`.err() ?? return e` or `match`"),
+                    _ => (
+                        "`!`",
+                        "none or err(…)",
+                        "`?? return err(…)`, `?` or `match`",
+                    ),
+                };
                 self.warn(
                     UNWRAP_PANIC,
                     e.at,
                     e.end,
                     format!(
-                        "`!` aborts the transaction without an error code if the value is none \
-                         or err(…): the caller will not know why. Prefer \
-                         `?? return err(…)`, `?` or `match`; if the failure is impossible, \
-                         say so with `@allow({UNWRAP_PANIC})`"
+                        "{written} aborts the transaction without an error code if the value is \
+                         {absent}: the caller will not know why. Prefer {instead}; if the \
+                         failure is impossible, say so with `@allow({UNWRAP_PANIC})`"
                     ),
                 );
             }
@@ -2801,10 +2809,24 @@ mod tests {
                 ("readonly fn f(o: uint?): uint { return o!; }", &["o!"]),
                 ("map m: Map<uint, uint>; readonly fn f(): uint { return m[1]! + m[2]!; }", &["m[1]!", "m[2]!"]),
                 ("fungible coin: Token; public fn f(): Result<bool, uint> { return ok(coin.mint(1, tx.sender)!); }", &["coin.mint(1, tx.sender)!"]),
+                // `r.err()!` (v0.14) aborts on `ok(…)`.
+                ("readonly fn f(r: Result<uint, uint>): uint { return r.err()!; }", &["r.err()!"]),
             ],
+        );
+        let src =
+            "contract Example { readonly fn f(r: Result<uint, uint>): uint { return r.err()!; } }";
+        let module = Parser::parse(src).unwrap();
+        let typed = typer::check(&module, None);
+        let message = &lint(&module, &typed, &[])[0].message;
+        assert!(
+            message.starts_with(
+                "`.err()!` aborts the transaction without an error code if the value is ok(…)"
+            ),
+            "{message}"
         );
         silent(&[
             "readonly fn f(o: uint?): uint { return o ?? 0; }",
+            "readonly fn f(r: Result<uint, uint>): uint { return r.err() ?? 0; }",
             "readonly fn f(o: uint?): uint? { return some(o? + 1); }",
             "readonly fn f(o: uint?): Result<uint, uint> { return ok(o ?? return err(1)); }",
             "readonly fn f(o: uint?): bool { return !o.is_some(); }",

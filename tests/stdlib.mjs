@@ -203,7 +203,7 @@ function checkRejections() {
     ['readonly fn f(): uint { return block.number; }', 'number;', '`block.number` does not exist; available: block.height, block.time, block.burn_height, block.tenure_height'],
     ['public fn f(to: principal): Result<bool, uint> { return stx.transfer(1u, to); }', 'transfer(1u', '`stx.transfer` expects 3 arguments (amount, sender, recipient), found 2'],
     ['readonly fn f(p: principal): principal { return contract.of(p); }', 'p); }', '`contract.of` expects the name of a parameter of type Trait<I>'],
-    ['readonly fn f(xs: List<uint, 4>): List<uint, 5> { return xs.push(1u); }', 'push(1u)', 'unknown method `push` on a value; a list is not modified: `xs.append(x)` returns a new list;'],
+    ['readonly fn f(xs: List<uint, 4>): List<uint, 5> { return xs.push(1u); }', 'push(1u)', 'unknown method `push` on a value of type List<uint, 4>; a list is not modified: `xs.append(x)` returns a new list;'],
     ['public fn f(token: principal): Result<bool, uint> { return token.transfer(1u); }', 'transfer(1u)', 'A contract call is written on a Trait<I> parameter, on a `.contract` literal or on a constant that holds one'],
     ['readonly fn f(x: uint?, y: uint): bool { return x!==y; }', '!==y', '`!==` is ambiguous: write `x! == y` or `(x!) == y`'],
     ['private fn inc(n: uint): uint { return n + 1u; } readonly fn f(xs: List<uint, 3>): List<uint, 3> { return clarity::map(inc, xs); }', 'clarity::map', '`map` requires its Clarity syntactic position (special form with an argument that is not an evaluated expression: use the Lucid form `sequence.map(f, …sequences)` or a clarity<T> { (map …) } block)'],

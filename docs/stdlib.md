@@ -1,6 +1,6 @@
-# Standard library: STX, context, blocks, encoding, lists and value methods
+# Standard library: STX, context, blocks, encoding, lists, value methods and conversions
 
-Added in v0.8. The common primitives of Clarity are written in Lucid, without a `clarity` block or `clarity::`. Since v0.12, so are the blocks read at a height and the consensus encoding: no active primitive of Clarity 7 needs a `clarity` block any more.
+Added in v0.8. The common primitives of Clarity are written in Lucid, without a `clarity` block or `clarity::`. Since v0.12, so are the blocks read at a height and the consensus encoding: no active primitive of Clarity 7 needs a `clarity` block any more. Since v0.14, the hashes, the conversions, the integer square root and logarithm and the principals are value methods ([Hashes, conversions, integers and principals](#hashes-conversions-integers-and-principals)), and so are `r.ok()` and `r.err()`, which read either side of a `Result` ([The value or the error of a Result](#the-value-or-the-error-of-a-result-rok-and-rerr)).
 
 ```lucid
 contract Tips {
@@ -187,7 +187,7 @@ contract SignedOrder {
 
     // The signature covers the bytes received; the replay guard, the nonce of the order.
     public fn fill(payload: Buff<300>, signature: Buff<65>): Result<uint, uint> {
-        require(clarity::secp256k1_verify(clarity::sha256(payload), signature, SIGNER), ERR_BAD_SIGNATURE);
+        require(clarity::secp256k1_verify(payload.sha256(), signature, SIGNER), ERR_BAD_SIGNATURE);
         let order = from_consensus_buff<Order>(payload) ?? return ERR_BAD_PAYLOAD;
         require(block.height <= order.expiry, ERR_EXPIRED);
         require(filled[order.nonce].is_none(), ERR_REPLAY);
@@ -224,7 +224,7 @@ Unlike a type argument of TypeScript, `T` acts at run time: it is the schema tha
 
 **Decoding is exact, with one exception.** Remaining bytes after the value, a missing field, a list, a string or a buffer longer than its bound, another type: `none`. A contract principal whose name is longer than 40 characters gives `none` since Stacks 4.1. **A field that the type does not have is dropped silently**: a buffer that encodes `{ user, amount, expiry, nonce, memo }` decodes into an `Order`, without `memo`. Two different buffers can therefore give the same value ([corpus/BACKLOG.md](../corpus/BACKLOG.md), D1):
 
-- verify a signature on the bytes received (`clarity::sha256(payload)`), never on a re-encoding of the decoded value, which is not what was signed;
+- verify a signature on the bytes received (`payload.sha256()`), never on a re-encoding of the decoded value, which is not what was signed;
 - do not key a replay guard on the bytes alone: a second buffer, with an extra field, passes it with the same content. Key it on what identifies the value once decoded (a nonce, as above), or on its canonical encoding, `to_consensus_buff(order)`. In [tests/blocks.mjs](../tests/blocks.mjs), the same order is filled twice through a guard on the hash of the bytes.
 
 **A trait is not decoded.** `from_consensus_buff<Trait<I>>(b)` is refused by the compiler, and so is a type that holds a `Trait<I>`, in a list, a tuple, an optional, a `Result` or a struct. Clarity accepts the type, but returns `none` for every value that holds a contract (checked in simnet: a contract that implements the trait, one that does not, a standard principal, an unknown contract, and the same inside an optional, a tuple, a list and a `Result`; only `none`, `[]` and `err(…)` decode, as they hold no contract):
@@ -308,7 +308,7 @@ A chain of `concat` is one call, `concat` being variadic in Clarity 7, whatever 
 
 ```lucid
 readonly fn label(name: Ascii<8>, id: uint): Ascii<52> {
-    return "nft-".concat(name).concat(clarity::int_to_ascii(id));
+    return "nft-".concat(name).concat(id.to_ascii());
 }
 ```
 
@@ -319,7 +319,7 @@ readonly fn label(name: Ascii<8>, id: uint): Ascii<52> {
 
 Since v0.9, the type of the receiver decides. A token and a map, which are names and not values, keep their own methods (`coin.balance_of(who)`, `ledger.set(k, v)`). A value of type `Trait<I>` receives the methods of its trait, whether it is a parameter, a binding `let same = token;` or the content of a `match` on a `Trait<I>?`. A contract literal, a contract imported by name (`import ledger from .ledger;`, then `ledger.credit()`, v0.12), or a constant whose value is a contract literal (`const LEDGER = .ledger;`, then `const SAME = LEDGER;`) receives the functions of that contract. Any other value receives the value methods. The receiver can be any expression: `market[id].is_none()`, `proposal.approvals.len()`, `"abc".len()`, `source().is_ok()`. The type checker then checks the type of the receiver, at its position: `` `.is_some()` applies to an optional value (T?), found uint ``.
 
-Any other method on a value is refused by the compiler, at the position of the method:
+Any other method on a value is refused by the compiler, at the position of the method, with the methods that apply to the type of the value when the compiler knows it (since v0.14):
 
 <!-- lucid program Vault.luc
 contract Vault {
@@ -329,12 +329,167 @@ contract Vault {
 }
 -->
 ```text
-Vault.luc:3:22: error: unknown method `transfer` on a value; value methods: is_some(), is_none(), is_ok(), is_err(), len(), index_of(item), concat(other), append(item), element_at(index), slice(from, to), replace_at(index, item), map(f, …sequences), filter(f), fold(f, initial), as_max_len(bound). A contract call is written on a Trait<I> parameter, on a `.contract` literal or on a constant that holds one
+Vault.luc:3:22: error: unknown method `transfer` on a value of type principal; its value methods: to_ascii(), is_standard(), destruct(). A contract call is written on a Trait<I> parameter, on a `.contract` literal or on a constant that holds one
  3 |         return token.transfer(1, tx.sender, to);
    |                      ^^^^^^^^
 ```
 
 There is no `push`: a Clarity list cannot be modified, and `xs.append(x)` returns a list whose bound is `N + 1`. To store it in a variable with bound `N`, bring it back to that bound with `as_max_len`: `approvals = approvals.append(tx.sender).as_max_len(20) ?? return ERR_FULL;` (see [Bounding a list](lists.md#bounding-a-list-as_max_len)).
+
+## Hashes, conversions, integers and principals
+
+Added in v0.14. Each primitive below is a method of the value it reads, which Clarity takes as its first argument: `x.m()` is `(f x)`, one call, as the table writes it. Before v0.14 they were written `clarity::sha256(x)`, `` clarity::`string-to-uint?`(s) ``, which stays accepted.
+
+```lucid
+contract Ids {
+    const ERR_NOT_A_NUMBER = err(100);
+
+    // The URI of a token: its id as decimal digits.
+    readonly fn token_uri(id: uint): Ascii<64> {
+        return "ipfs://meta/".concat(id.to_ascii()).concat(".json");
+    }
+
+    // An id typed by a user, as text.
+    readonly fn parse_id(text: Ascii<20>): Result<uint, uint> {
+        return ok(text.parse_uint() ?? return ERR_NOT_A_NUMBER);
+    }
+
+    // A commitment: the hash of a 4-byte big-endian id and a salt.
+    readonly fn commitment(id: Buff<4>, salt: Buff<32>): Buff<32> {
+        return id.concat(salt).sha256();
+    }
+    readonly fn id_of(id: Buff<4>): uint {
+        return id.to_uint_be();
+    }
+
+    // Quadratic voting: the weight of a stake is its square root.
+    readonly fn weight(stake: uint): uint {
+        return stake.sqrt();
+    }
+
+    // Only principals of this network can spend: a mainnet address on a testnet cannot.
+    readonly fn can_spend(who: principal): bool {
+        return who.is_standard();
+    }
+}
+```
+
+```clarity
+(define-read-only (token-uri (id uint))
+  (concat "ipfs://meta/" (int-to-ascii id) ".json"))
+
+(define-read-only (parse-id (text (string-ascii 20)))
+  (ok (unwrap! (string-to-uint? text) ERR_NOT_A_NUMBER)))
+
+(define-read-only (commitment (id (buff 4)) (salt (buff 32)))
+  (sha256 (concat id salt)))
+
+(define-read-only (id-of (id (buff 4)))
+  (buff-to-uint-be id))
+
+(define-read-only (weight (stake uint))
+  (sqrti stake))
+
+(define-read-only (can-spend (who principal))
+  (is-standard who))
+```
+
+| Lucid form | Generated Clarity | Clarity | Receiver → result |
+|---|---|---:|---|
+| `x.sha256()`, `x.keccak256()`, `x.sha512_256()` | `(sha256 x)`, `(keccak256 x)`, `(sha512/256 x)` | 1 | a buffer, an int or a uint → `Buff<32>` |
+| `x.hash160()` | `(hash160 x)`: RIPEMD-160 of SHA-256 | 1 | → `Buff<20>` |
+| `x.sha512()` | `(sha512 x)` | 1 | → `Buff<64>` |
+| `b.to_uint_le()`, `b.to_uint_be()` | `(buff-to-uint-le b)`, `(buff-to-uint-be b)` | 2 | a buffer of at most 16 bytes → `uint` |
+| `b.to_int_le()`, `b.to_int_be()` | `(buff-to-int-le b)`, `(buff-to-int-be b)` | 2 | a buffer of at most 16 bytes → `int`, two's complement |
+| `u.to_int()` | `(to-int u)` | 1 | `uint` → `int`; **aborts** at 2^127 or more |
+| `i.to_uint()` | `(to-uint i)` | 1 | `int` → `uint`; **aborts** below 0 |
+| `n.to_ascii()` | `(int-to-ascii n)` | 2 | an int or a uint → `Ascii<40>`, its decimal digits (`5u` gives `"5"`) |
+| `x.to_ascii()` | `(to-ascii? x)` | 4 | a bool, a principal, a buffer or a Utf8 string → `Result<Ascii<N>, uint>`; `err(1u)` for a Utf8 string that is not ASCII |
+| `n.to_utf8()` | `(int-to-utf8 n)` | 2 | an int or a uint → `Utf8<40>` |
+| `s.parse_int()`, `s.parse_uint()` | `(string-to-int? s)`, `(string-to-uint? s)` | 2 | an Ascii or Utf8 string → `int?`, `uint?`: `none` when it is not a number |
+| `n.sqrt()` | `(sqrti n)` | 1 | an int or a uint → the same type, the floor of the square root; **aborts** on a negative |
+| `n.log2()` | `(log2 n)` | 1 | an int or a uint → the same type, the floor; **aborts** below 1 |
+| `p.is_standard()` | `(is-standard p)` | 2 | `principal` → `bool` |
+| `p.destruct()` | `(principal-destruct? p)` | 2 | `principal` → `Result<{ hash_bytes: Buff<20>, name: Ascii<40>?, version: Buff<1> }, …>` |
+
+**One name, or two.** A method has one name when the operation means the same thing whatever the receiver, and two when it does not. `x.to_ascii()` is the text of the value: on a number it is `int-to-ascii`, its digits, which cannot fail; on any other value it is `to-ascii?`, a `Result`, since a Utf8 string may not be ASCII. The result type therefore follows the receiver: `Ascii<40>` for a number, `Result<Ascii<N>, uint>` otherwise. Lucid never writes `to-ascii?` on a number, which gives the Clarity literal, `"u5"` for `5u`, a mistake found on mainnet (`(unwrap! (to-ascii? proposal-id) (err u200))` gives `"u3"`). When the compiler does not know the type of the receiver (a function of a Clarity dependency or of a `clarity` block), `to_ascii` is refused, with the two qualified forms. `to_int` and `parse_int` are two names: the first converts a uint and aborts out of range, the second reads a string and gives `none`.
+
+What to know:
+
+- **Hashing an integer hashes its 16 bytes, little-endian.** `1.sha256()` and `1u.sha256()` are the same digest, the SHA-256 of `0x01000000000000000000000000000000`. It is not Solidity's `abi.encodePacked`, which encodes a uint256 on 32 bytes, big-endian. A principal is hashed through its encoding: `to_consensus_buff(p)!.sha256()`.
+- **`to_ascii` on a buffer writes its hex.** `0x68656c6c6f.to_ascii()` is `ok("0x68656c6c6f")`, not `"hello"`. A principal gives its address (`"ST1PQ…"`, with `.name` for a contract), a bool `"true"` or `"false"`.
+- **`is_standard` tests the network, not the kind of principal.** It is true when the principal can spend on this network (SP or SM on mainnet, ST or SN on a testnet), a contract principal included. `p.destruct()` gives its parts in `ok(…)` on this network, and the same tuple in `err(…)` on another; since Stacks 4.1 it aborts on a contract name longer than 40 characters.
+- **The aborts are runtime errors.** `to_int`, `to_uint`, `sqrt` and `log2` stop the transaction outside their domain, as arithmetic does. Check the value first when the input comes from a user.
+- On a `Trait<I>`, a contract literal or a constant that holds one, a method is a call of that contract: write `contract.of(t).is_standard()`, or bind the principal first.
+
+The receiver must have the type the primitive takes, and the compiler says what to write otherwise:
+
+<!-- lucid program Vault.luc
+contract Vault {
+    readonly fn amount(text: Ascii<12>): uint {
+        return text.to_uint();
+    }
+}
+-->
+```text
+Vault.luc:3:16: error: `.to_uint()` applies to an int, found Ascii<12>; to read a number from a string: `text.parse_uint()`
+ 3 |         return text.to_uint();
+   |                ^^^^
+```
+
+## The value or the error of a Result: `r.ok()` and `r.err()`
+
+Added in v0.14. `r.ok()` is the value of a `Result` as an optional, `some` for `ok(…)` and `none` for `err(…)`; `r.err()` is its error. With `!`, `??` and `?? return`, they read the error side of a `Result`, which `r!`, `r?` and `r ?? return e` do not:
+
+```lucid
+contract Escrow {
+    const ERR_PAID = err(200);
+
+    private fn settle(id: uint): Result<uint, uint> {
+        if id == 0 {
+            return err(404);
+        }
+        return ok(id * 10);
+    }
+
+    // The error code of a settlement, if it failed.
+    readonly fn failure(id: uint): uint? {
+        return settle(id).err();
+    }
+
+    // The amount settled, or 0.
+    readonly fn amount(id: uint): uint {
+        return settle(id).ok() ?? 0;
+    }
+
+    // Refund only what failed: the error code, or leave with ERR_PAID.
+    readonly fn refund_code(id: uint): Result<uint, uint> {
+        let code = settle(id).err() ?? return ERR_PAID;
+        return ok(code);
+    }
+}
+```
+
+```clarity
+(define-read-only (failure (id uint))
+  (match (settle id) lucid-unused-0 none lucid-err-1 (some lucid-err-1)))
+
+(define-read-only (amount (id uint))
+  (match (settle id) lucid-ok-2 lucid-ok-2 lucid-unused-3 u0))
+
+(define-read-only (refund-code (id uint))
+  (let ((code (unwrap-err! (settle id) ERR_PAID)))
+    (ok code)))
+```
+
+| Lucid form | Generated Clarity | What the type of `r` needs |
+|---|---|---|
+| `r.err()!` | `(unwrap-err-panic r)`: the error, the transaction aborted on `ok(…)` | its error type |
+| `r.err() ?? return e` | `(unwrap-err! r e)`; for an exit value with an effect, `(let ((v r)) (asserts! (is-err v) e) (unwrap-err-panic v))`, as `x ?? return e` | its error type |
+| `r.ok() ?? d`, `r.err() ?? d` | `(match r v v w d)`, `(match r w d e e)`: `d` evaluated only for the other side | both types |
+| `r.ok()`, `r.err()` elsewhere | `(match r v (some v) w none)`, `(match r w none e (some e))` | both types |
+
+`r.ok()!` and `r.ok() ?? return e` are refused with what they mean, `r!` and `r ?? return e`, which read the value of a `Result` already. A `match` on a response is typed by Clarity only when both its types are known: a private function that only returns `ok(…)` has an undetermined error type, whatever its annotation, and `.ok()` on it is refused with the form to write (`` `.ok()` on a value of type Result<uint, _>: it is always `ok(…)`, the type of its error is undetermined and Clarity cannot type the `match` that `.ok()` is written with; extract the value with `!` ``). `unwrap-err-panic` and `unwrap-err!` need only the error type: `r.err()!` and `r.err() ?? return e` work on a function that only returns `err(…)`. `ok` and `err` are words of Lucid: after a dot they are these methods only, and a field named `ok` is written `` t.`ok` ``.
 
 ## List literals
 
@@ -347,7 +502,7 @@ A trailing comma is allowed. The empty list is accepted: like `none`, it takes i
 
 ## `clarity::` for any function with evaluated arguments
 
-`clarity::name(args…)` emits `(name args…)`. The form is accepted when the registry [primitives.json](../src/primitives.json) classifies the function as `"args": "evaluated"`: each argument is an ordinary expression, evaluated once, in order, before the operation. The previous criterion was the dispatch mode of the engine (`Native`). It excluded 24 functions that stacks-core lists among its "special" functions although they evaluate all their arguments: `stx-transfer?`, `stx-transfer-memo?`, `stx-burn?`, `stx-get-balance`, `stx-account`, `list`, `concat`, `append`, `slice?`, `replace-at?`, `print`, `<`, `<=`, `>`, `>=`, `is-standard`, `principal-of?`, `principal-construct?`, `principal-destruct?`, `contract-hash?`, `secp256k1-recover?`, `secp256k1-verify`, `secp256r1-verify` and `to-ascii?`. The classification was established by reading the implementation and the typing rule of each function at the registry's commit, then checked by running each one through `clarity::` on both targets of the time.
+`clarity::name(args…)` emits `(name args…)`. Since v0.14, most of the primitives it served have a Lucid form ([Hashes, conversions, integers and principals](#hashes-conversions-integers-and-principals)); it stays accepted, and it names a native function for `map`, `filter` and `fold` ([Lists](lists.md)), which a method cannot. The form is accepted when the registry [primitives.json](../src/primitives.json) classifies the function as `"args": "evaluated"`: each argument is an ordinary expression, evaluated once, in order, before the operation. The previous criterion was the dispatch mode of the engine (`Native`). It excluded 24 functions that stacks-core lists among its "special" functions although they evaluate all their arguments: `stx-transfer?`, `stx-transfer-memo?`, `stx-burn?`, `stx-get-balance`, `stx-account`, `list`, `concat`, `append`, `slice?`, `replace-at?`, `print`, `<`, `<=`, `>`, `>=`, `is-standard`, `principal-of?`, `principal-construct?`, `principal-destruct?`, `contract-hash?`, `secp256k1-recover?`, `secp256k1-verify`, `secp256r1-verify` and `to-ascii?`. The classification was established by reading the implementation and the typing rule of each function at the registry's commit, then checked by running each one through `clarity::` on both targets of the time.
 
 ```lucid
 readonly fn digest(a: { x: uint, y: uint }, b: { y: uint, z: uint }, text: Ascii<8>): Ascii<8>? {

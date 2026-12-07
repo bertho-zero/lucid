@@ -137,7 +137,7 @@ compiles:
  3 |         return a!==b;
    |                 ^^
 ## 25-method-on-value.luc
-25-method-on-value.luc:3:22: error: unknown method `transfer` on a value; value methods: is_some(), is_none(), is_ok(), is_err(), len(), index_of(item), concat(other), append(item), element_at(index), slice(from, to), replace_at(index, item), map(f, …sequences), filter(f), fold(f, initial), as_max_len(bound). A contract call is written on a Trait<I> parameter, on a `.contract` literal or on a constant that holds one
+25-method-on-value.luc:3:22: error: unknown method `transfer` on a value of type principal; its value methods: to_ascii(), is_standard(), destruct(). A contract call is written on a Trait<I> parameter, on a `.contract` literal or on a constant that holds one
  3 |         return token.transfer(1u, tx.sender, to);
    |                      ^^^^^^^^
 ## 26-reserved-root.luc

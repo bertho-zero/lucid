@@ -28,6 +28,10 @@ contract Expressions {
         //      ^ keyword.conditional
         //                ^ constructor
         //                      ^ operator
+        // `r.ok()` and `r.err()` are methods, not the constructors `ok` and `err` (v0.14).
+        let g = r.err() ?? r.ok()!;
+        //        ^ function.method.call
+        //                   ^ function.method.call
         let c = xs.map(double).len() + clarity::bit_and(1, 2) + .other.read();
         //         ^ function.method.call
         //                                      ^ function.builtin

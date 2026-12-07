@@ -141,7 +141,7 @@ const rejections = [
   // Since v0.11, an assignment in a readonly function is refused in Lucid, on the statement.
   ['readonly-write','state x: uint=0u; readonly fn f(): bool { x=1u; return true; }',/:2:43: error: `x = …` writes a state variable, but `f` is declared readonly: a readonly function writes nothing/],
   ['unchecked','public fn f(): Result<bool,uint> { err(2u); return ok(true); }',/:2:36: error: ignored response: this statement returns a Result<_, uint>/],
-  ['mixed','readonly fn f(n: int): uint { return 1u+n; }',/:2:41: error: `\+` expects operands of the same type: uint on one side, int here; convert with `clarity::to_uint/],
+  ['mixed','readonly fn f(n: int): uint { return 1u+n; }',/:2:41: error: `\+` expects operands of the same type: uint on one side, int here; convert with `n.to_uint\(\)`/],
   ['negative-uint','readonly fn f(): uint { return 1u+-1; }',/:2:35: error: `\+` expects operands of the same type: uint on one side, int here; a negative literal cannot be a uint/],
   ['retired','readonly fn f(): uint { return clarity<uint> { block-height }; }',/block-height/i],
   ['return-type','readonly fn f(): uint { return true; }',/:2:32: error: return type: `f` is declared to return uint, but this value is of type bool/],

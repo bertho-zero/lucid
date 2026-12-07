@@ -2800,9 +2800,25 @@ impl<'a> Parser<'a> {
                 self.expect("]")?;
                 ExprKind::Index(Box::new(e), Box::new(k))
             } else if self.take(".")? {
-                // `map` declares a storage; after a dot it is the method of a sequence.
+                // `map` declares a storage; after a dot it is the method of a sequence. `ok` and
+                // `err` build a response; after a dot and before `(` they are the methods of a
+                // Result, `r.ok()` and `r.err()` (v0.14). A field of that name is written
+                // between backticks.
                 let n = if self.is("map") {
                     let token = self.bump()?;
+                    Name::new(token.at, token.text, false)
+                } else if self.is("ok") || self.is("err") {
+                    let token = self.bump()?;
+                    if !self.is("(") {
+                        return fail(
+                            token.at,
+                            format!(
+                                "`.{0}` is the method `.{0}()` of a Result: a field named \
+                                 `{0}` is written between backticks, x.`{0}`",
+                                token.text
+                            ),
+                        );
+                    }
                     Name::new(token.at, token.text, false)
                 } else {
                     self.name()?

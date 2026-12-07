@@ -1,5 +1,5 @@
 // A tenure is read at a uint height, not an int.
-// expected 6:34: error: argument `height` of `block.tenure_info(height)`: expected uint, found int; convert with `clarity::to_uint(…)`
+// expected 6:34: error: argument `height` of `block.tenure_info(height)`: expected uint, found int; convert with `h.to_uint()`
 
 contract Invalid {
     readonly fn f(h: int): Buff<32>? {
