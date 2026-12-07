@@ -15,6 +15,7 @@ mod modules;
 mod names;
 mod parser;
 mod project;
+mod semantic;
 mod typer;
 mod types;
 mod validate;

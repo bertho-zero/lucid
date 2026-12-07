@@ -7,6 +7,7 @@
 - **Formatting**, the one layout of Lucid, as `lucidc fmt`: *Format Document*, and on save if you ask for it (below).
 - **Navigation**: the hover of a name (its declaration, its type, its doc comment; a primitive of Clarity with a link to the guide of Lucid), *Go to Definition* across the files, the contracts of the project and its Clarity dependencies, and the outline of a source.
 - **Completion**: after `.`, the members of a root, the fields and the methods of a value by its type, the functions of a contract with their signatures; elsewhere, the names in scope and the keywords of the place.
+- **Semantic highlighting**: each name coloured by what it is, a parameter, a constant, a function, a struct, a contract, a primitive of Clarity, on top of the TextMate grammar.
 - **Editing**: comments (`//`, `/* */`), brackets, indentation, and `///` doc comments continued when you press Enter.
 
 The extension runs the compiler; it does not ship it. Its version is that of `lucidc`, and it needs `lucidc` 0.14 or later, with [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) in the `PATH` for the diagnostics of Clarinet, as `lucidc` does ([Building a project](https://github.com/bertho-zero/lucid/blob/main/docs/project.md)).

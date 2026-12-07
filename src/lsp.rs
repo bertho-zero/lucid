@@ -12,7 +12,8 @@ use crate::analysis::{self, Sources};
 use crate::complete::{self, Context, Receiver as Before};
 use crate::diagnostics::{Diagnostic as Found, Severity, Stage};
 use crate::index::{self, Deployed, Index, Target};
-use crate::{lint, lower, modules::Modules, parser::Parser, project, validate, Contract, Parsed};
+use crate::{lint, lower, modules::Modules, parser::Parser, project, semantic, validate};
+use crate::{Contract, Parsed};
 use crossbeam_channel::{select, unbounded, Receiver, Sender};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types as lsp;
@@ -125,6 +126,23 @@ pub fn run(connection: &Connection, tool: PathBuf) -> Result<(), String> {
             trigger_characters: Some(vec![".".to_owned()]),
             ..Default::default()
         }),
+        semantic_tokens_provider: Some(
+            lsp::SemanticTokensOptions {
+                legend: lsp::SemanticTokensLegend {
+                    token_types: semantic::TYPES
+                        .iter()
+                        .map(|t| lsp::SemanticTokenType::new(t))
+                        .collect(),
+                    token_modifiers: semantic::MODIFIERS
+                        .iter()
+                        .map(|m| lsp::SemanticTokenModifier::new(m))
+                        .collect(),
+                },
+                full: Some(lsp::SemanticTokensFullOptions::Bool(true)),
+                ..Default::default()
+            }
+            .into(),
+        ),
         ..Default::default()
     };
     let result = serde_json::json!({
@@ -309,6 +327,28 @@ impl Server {
                         server
                             .completion(&p.text_document_position)
                             .map(lsp::CompletionResponse::Array)
+                    })
+                }
+                "textDocument/semanticTokens/full" => {
+                    self.answer(request, |server, p: lsp::SemanticTokensParams| {
+                        let path = path_of(&p.text_document.uri)?;
+                        let (text, index) = server.view(&path)?;
+                        let data = semantic::tokens(&index, &text)
+                            .into_iter()
+                            .map(|[delta_line, delta_start, length, token_type, modifiers]| {
+                                lsp::SemanticToken {
+                                    delta_line,
+                                    delta_start,
+                                    length,
+                                    token_type,
+                                    token_modifiers_bitset: modifiers,
+                                }
+                            })
+                            .collect();
+                        Some(lsp::SemanticTokensResult::Tokens(lsp::SemanticTokens {
+                            result_id: None,
+                            data,
+                        }))
                     })
                 }
                 "textDocument/documentSymbol" => {
@@ -1661,6 +1701,13 @@ mod tests {
                 "definitionProvider": true,
                 "documentSymbolProvider": true,
                 "completionProvider": {"triggerCharacters": ["."]},
+                "semanticTokensProvider": {
+                    "legend": {
+                        "tokenTypes": semantic::TYPES,
+                        "tokenModifiers": semantic::MODIFIERS,
+                    },
+                    "full": true,
+                },
             })
         );
         assert_eq!(result["serverInfo"]["name"], "lucidc");
@@ -2246,6 +2293,116 @@ mod tests {
             client.request("textDocument/completion", elsewhere),
             Value::Null
         );
+        client.stop();
+    }
+
+    // Semantic tokens (v0.14, step 14b-9): the delta encoding decoded, and the type and the
+    // modifiers of a few names of each kind; then while the file has a syntax error.
+    #[test]
+    fn semantic_tokens_say_what_each_name_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, text).unwrap();
+            path
+        };
+        write(
+            "lucid.json",
+            r#"{"contracts": [{"name": "vault", "source": "Vault.luc"}, {"name": "coin", "source": "Coin.luc"}]}"#,
+        );
+        write(
+            "Coin.luc",
+            "contract Coin {\n    readonly fn supply(): uint { return 1; }\n}\n",
+        );
+        let text = "import coin from .coin;\n\ncontract Vault {\n    \
+                    struct Quote { amount: uint, buyer: principal }\n    type Amount = uint;\n    \
+                    interface source {\n        fn price(): Result<uint, uint>;\n    }\n    \
+                    const LIMIT: Amount = 10u;\n    state total: uint = 0;\n    \
+                    map quotes: Map<uint, Quote>;\n\n    \
+                    public fn deposit(amount: uint, feed: Trait<source>): Result<bool, uint> {\n        \
+                    let doubled = amount * 2;\n        \
+                    quotes[1] = { amount: doubled, buyer: tx.sender };\n        \
+                    total = total + LIMIT + coin.supply();\n        \
+                    stx.transfer(amount, tx.sender, contract.self)?;\n        \
+                    return ok(quotes[1].is_some());\n    }\n}\n";
+        let vault = write("Vault.luc", text);
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
+        client.notify("textDocument/didOpen", opened(&vault, text));
+        client.diagnostics(&vault, |_| true);
+        let tokens = |client: &mut Client| -> Vec<(u32, u32, u32, u32, u32)> {
+            let found = client.request("textDocument/semanticTokens/full", document(&vault));
+            let data: Vec<u32> = serde_json::from_value(found["data"].clone()).unwrap();
+            let rows: Vec<[u32; 5]> = data
+                .chunks(5)
+                .map(|c| [c[0], c[1], c[2], c[3], c[4]])
+                .collect();
+            crate::semantic::tests::decoded(&rows)
+        };
+        // The type and the modifiers of the token at the `nth` occurrence of `needle`.
+        let kind = |all: &[(u32, u32, u32, u32, u32)], text: &str, needle: &str, nth: usize| {
+            let offset = text.match_indices(needle).nth(nth).expect(needle).0;
+            let at = position(text, offset);
+            let found = all.iter().find(|t| t.0 == at.line && t.1 == at.character);
+            found.map(|&(_, _, length, t, m)| {
+                assert_eq!(length as usize, needle.len());
+                let modifiers: Vec<&str> = (0..semantic::MODIFIERS.len())
+                    .filter(|i| m & (1 << i) != 0)
+                    .map(|i| semantic::MODIFIERS[i])
+                    .collect();
+                format!("{} {}", semantic::TYPES[t as usize], modifiers.join(" "))
+                    .trim_end()
+                    .to_owned()
+            })
+        };
+        let all = tokens(&mut client);
+        let expected = [
+            ("coin", 0, Some("namespace")),
+            ("Quote", 0, Some("struct declaration")),
+            ("Quote", 1, Some("struct")),
+            ("Amount", 0, Some("type declaration")),
+            ("Amount", 1, Some("type")),
+            ("source", 0, Some("interface declaration")),
+            ("source", 1, Some("interface")),
+            ("LIMIT", 0, Some("variable declaration readonly")),
+            ("LIMIT", 1, Some("variable readonly")),
+            ("total", 0, Some("variable declaration")),
+            ("total", 1, Some("variable")),
+            ("quotes", 1, Some("variable")),
+            ("deposit", 0, Some("function declaration")),
+            ("amount", 1, Some("parameter declaration")),
+            ("amount", 2, Some("parameter")),
+            ("doubled", 0, Some("variable declaration")),
+            ("doubled", 1, Some("variable")),
+            ("coin", 1, Some("namespace")),
+            ("supply", 0, Some("function")),
+            ("sender", 0, Some("property defaultLibrary")),
+            ("transfer", 0, Some("function defaultLibrary")),
+            ("is_some", 0, Some("method defaultLibrary")),
+            // Left to the TextMate grammar: a root, a word of the language, a field, a type of
+            // Clarity.
+            ("tx", 0, None),
+            ("ok", 0, None),
+            ("let", 0, None),
+            ("amount", 3, None),
+            ("uint", 0, None),
+        ];
+        for (needle, nth, wanted) in expected {
+            assert_eq!(
+                kind(&all, text, needle, nth).as_deref(),
+                wanted,
+                "{needle} {nth}"
+            );
+        }
+        // A syntax error in the function: the declarations before it still have their tokens.
+        let broken = text.replace("return ok(", "return ok((");
+        client.notify("textDocument/didChange", changed(&vault, 2, &broken));
+        client.diagnostics(&vault, |d| !d.is_empty());
+        let all = tokens(&mut client);
+        assert_eq!(
+            kind(&all, &broken, "LIMIT", 0).as_deref(),
+            Some("variable declaration readonly")
+        );
+        assert_eq!(kind(&all, &broken, "deposit", 0), None);
         client.stop();
     }
 }

@@ -1,7 +1,7 @@
 // @ts-check
 // Run in the VS Code that e2e/run.js starts: a Lucid file opened, the diagnostic of the real
-// `lucidc lsp` while it is typed, not saved, a hover, a definition and a completion, then
-// formatting, then two restarts asked at once.
+// `lucidc lsp` while it is typed, not saved, a hover, a definition, a completion and the semantic
+// tokens, then formatting, then two restarts asked at once.
 'use strict';
 
 const vscode = require('vscode');
@@ -66,6 +66,18 @@ async function run() {
   const completed = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, new vscode.Position(4, 15));
   const labels = completed.items.map(i => (typeof i.label === 'string' ? i.label : i.label.label));
   assert.ok(labels.includes('total') && labels.includes('unused'), labels.join(' '));
+  // The semantic tokens (step 14b-9): `total`, read on line 4, is a variable.
+  /** @type {vscode.SemanticTokensLegend} */
+  const legend = await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokensLegend', uri);
+  /** @type {vscode.SemanticTokens} */
+  const semantic = await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', uri);
+  const rows = [];
+  for (let i = 0, line = 0, column = 0; i < semantic.data.length; i += 5) {
+    line += semantic.data[i];
+    column = semantic.data[i] ? semantic.data[i + 1] : column + semantic.data[i + 1];
+    rows.push([line, column, legend.tokenTypes[semantic.data[i + 3]]].join(' '));
+  }
+  assert.ok(rows.includes('4 15 variable'), rows.join(', '));
 
   // Formatting, by the server.
   await editor.edit(edit => edit.replace(new vscode.Range(0, 0, document.lineCount, 0), 'contract Typo{state total:uint=0;}\n'));
