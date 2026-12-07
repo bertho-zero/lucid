@@ -1,0 +1,183 @@
+=======================================
+Bindings, guards, assignments and exits
+=======================================
+
+contract Statements {
+    state count: uint = 0;
+    map seen: Map<principal, bool>;
+    public fn run(by: uint): Result<uint, uint> {
+        let before: uint = count;
+        require(by > 0, err(1u),);
+        count += by;
+        seen[tx.sender] = true;
+        @allow(unchecked-insert)
+        seen.insert(tx.sender, true);
+        return ok(before);
+    }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (state_declaration
+        name: (identifier)
+        type: (primitive_type)
+        value: (integer))
+      (map_declaration
+        name: (identifier)
+        key: (primitive_type)
+        value: (primitive_type))
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (primitive_type)))
+        return_type: (result_type
+          ok: (primitive_type)
+          err: (primitive_type))
+        body: (block
+          (let_declaration
+            name: (identifier)
+            type: (primitive_type)
+            value: (identifier))
+          (require_statement
+            (require_expression
+              condition: (binary_expression
+                left: (identifier)
+                right: (integer))
+              error: (call_expression
+                function: (identifier)
+                arguments: (arguments
+                  (integer)))))
+          (assignment_statement
+            place: (identifier)
+            value: (identifier))
+          (assignment_statement
+            place: (index_expression
+              object: (identifier)
+              index: (member_expression
+                object: (identifier)
+                member: (identifier)))
+            value: (boolean))
+          (expression_statement
+            (attribute
+              (lint_name))
+            (call_expression
+              function: (member_expression
+                object: (identifier)
+                member: (identifier))
+              arguments: (arguments
+                (member_expression
+                  object: (identifier)
+                  member: (identifier))
+                (boolean))))
+          (return_statement
+            value: (call_expression
+              function: (identifier)
+              arguments: (arguments
+                (identifier)))))))))
+
+=============================================
+if and match as statements, and a final value
+=============================================
+
+contract Branches {
+    state n: uint = 0;
+    public fn f(o: uint?, r: Result<uint, uint>): Result<uint, uint> {
+        if n > 10 {
+            n = 0;
+        } else if let some(v) = o {
+            n = v;
+        }
+        match r {
+            ok(v) => n = v,
+            err(e) => return err(e),
+        }
+        if let err(e) = r { return err(e); };
+        ok(n)
+    }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (state_declaration
+        name: (identifier)
+        type: (primitive_type)
+        value: (integer))
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (optional_type
+              type: (primitive_type)))
+          (parameter
+            name: (identifier)
+            type: (result_type
+              ok: (primitive_type)
+              err: (primitive_type))))
+        return_type: (result_type
+          ok: (primitive_type)
+          err: (primitive_type))
+        body: (block
+          (expression_statement
+            (if_expression
+              condition: (binary_expression
+                left: (identifier)
+                right: (integer))
+              consequence: (block
+                (assignment_statement
+                  place: (identifier)
+                  value: (integer)))
+              alternative: (else_clause
+                (if_expression
+                  condition: (let_condition
+                    (pattern
+                      binding: (identifier))
+                    value: (identifier))
+                  consequence: (block
+                    (assignment_statement
+                      place: (identifier)
+                      value: (identifier)))))))
+          (expression_statement
+            (match_expression
+              value: (identifier)
+              (match_arm
+                pattern: (pattern
+                  binding: (identifier))
+                value: (arm_assignment
+                  place: (identifier)
+                  value: (identifier)))
+              (match_arm
+                pattern: (pattern
+                  binding: (identifier))
+                value: (call_expression
+                  function: (identifier)
+                  arguments: (arguments
+                    (identifier))))))
+          (expression_statement
+            (if_expression
+              condition: (let_condition
+                (pattern
+                  binding: (identifier))
+                value: (identifier))
+              consequence: (block
+                (return_statement
+                  value: (call_expression
+                    function: (identifier)
+                    arguments: (arguments
+                      (identifier)))))))
+          value: (call_expression
+            function: (identifier)
+            arguments: (arguments
+              (identifier))))))))

@@ -1,0 +1,78 @@
+import { sip-010-trait as Sip010 } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;
+// <- keyword
+//       ^ type
+//                     ^ keyword
+//                        ^ type
+//                                 ^ keyword
+//                                      ^ constant
+//                                                                                 ^ module
+/// A token.
+// <- comment.documentation
+@allow(unwrap-panic, clarinet:unused_const)
+// <- attribute
+//^ attribute
+//     ^ string.special
+//                   ^ string.special
+contract Token implements Sip010 {
+// <- keyword
+//       ^ type
+//             ^ keyword
+//                        ^ type
+    const ERR_OWNER = err(100u);
+    // <- keyword
+    //    ^ constant
+    //                ^ constructor
+    //                    ^ number
+    @name("Total-Supply")
+    // <- attribute
+    //    ^ string
+    state total_supply: uint = 0;
+    // <- keyword
+    //                  ^ type.builtin
+    map balances: Map<principal, uint>;
+    // <- keyword
+    //            ^ type.builtin
+    //                ^ type.builtin
+    fungible coin: Token(max_supply: 1_000u);
+    // <- keyword
+    //             ^ type.builtin
+    //                   ^ property
+    nonfungible art: Token<uint>;
+    // <- keyword
+    struct Entry { owner: principal }
+    // <- keyword
+    //     ^ type
+    //             ^ property
+    type Memo = Buff<34>?;
+    // <- keyword
+    //   ^ type
+    //          ^ type.builtin
+    //                  ^ operator
+    interface feed {
+    // <- keyword
+    //        ^ type
+        fn price(asset: principal): Result<uint, uint>;
+        // <- keyword.function
+        // ^ function.method
+        //       ^ variable.parameter
+    }
+    public fn transfer(amount: uint, to: principal): Result<bool, uint> {
+    // <- keyword.modifier
+    //     ^ keyword.function
+    //        ^ function
+    //                 ^ variable.parameter
+    //                         ^ type.builtin
+        return ok(true);
+        // <- keyword.return
+        //     ^ constructor
+        //        ^ boolean
+    }
+    clarity {
+    // <- keyword
+        (define-read-only (raw) "x") ;; Clarity
+        // <- punctuation.bracket
+        //^ function.builtin
+        //                      ^ string
+        //                           ^ comment
+    }
+}

@@ -8,12 +8,14 @@ Lucid is small and verified end to end: every change is checked against Clarinet
 - [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) in the `PATH` (the suites check the version; `CLARINET=/path/to/clarinet` or `--clarinet PATH` selects another binary).
 - Node.js 24 or later, for the test suites (`tests/`).
 - Python 3.12 or later, for `verify.py`, the mutation trials and the corpus measurements.
+- A C compiler (`cc`), for the tests of the tree-sitter grammar, which build its parser.
 
 ## Build
 
 ```bash
 cargo build --release --locked      # produces target/release/lucidc
 npm ci --prefix tests               # once: Clarinet SDK 4.2.0 and @stacks/transactions
+npm ci --prefix editors/tree-sitter-lucid   # once: the tree-sitter CLI, pinned
 ```
 
 The suites use `target/release/lucidc`: rebuild it before running them.
@@ -30,15 +32,16 @@ cargo clippy --locked --all-targets -- -D warnings
 npm test --prefix tests
 python3 verify.py
 target/release/lucidc fmt --check examples corpus tests --exclude corpus/repro --exclude 'tests/*/invalid'
+npm test --prefix editors/tree-sitter-lucid
 ```
 
 The Lucid sources of the repository are formatted by `lucidc fmt` ([Formatting](docs/formatting.md)): run `lucidc fmt` with the same folders and exclusions before committing. The programs that the compiler refuses on purpose (`tests/*/invalid/`) and the reproductions (`corpus/repro/`) are left out: their text is the test, down to the positions of their diagnostics, and the output of the reproductions is recorded. `npm test --prefix tests` runs, in order: the link checker of the documentation, the documentation snippets (`docs`), every simnet suite (conformance, marketplace, project, modules, aliases, control, flow, depth, naming, stdlib, lists, storage, blocks, assets), the coverage matrix check, the type checker suites (`typing`, `warnings`), the diagnostics as JSON (`messages`), the formatter (`format`), doc comments in the published Clarity (`emission`), the mutation trials and the corpus. The whole run is wrapped by the concordance oracle, which compares the types inferred by the compiler with the interface Clarinet returns for every contract compiled along the way. A single suite runs with `npm run test:<name> --prefix tests` (for example `test:flow`, `test:blocks`, `test:corpus`, `test:links`, `test:docs`). [docs/testing.md](docs/testing.md) describes what each suite verifies.
 
-`target/release/lucidc build --check` checks the six contracts of `examples/clarity/` alone, in a few seconds. After the run, the tree must be unchanged: the marketplace suite compares the six contracts it compiles with `examples/clarity/`, and the corpus suite recompiles the eight ports in place, so `git status --short` must show nothing new under `examples/clarity/` and `corpus/`.
+`npm test --prefix editors/tree-sitter-lucid` generates the parser of the tree-sitter grammar again from its `grammar.js`, runs its corpus and highlight tests, and checks every `.luc` of the repository against the parser of `lucidc`: a file that `lucidc` accepts parses without error, and one that it refuses gives an error or is listed with its reason in `editors/tree-sitter-lucid/test/parsed-refusals.txt` ([its README](editors/tree-sitter-lucid/README.md#testing)). `target/release/lucidc build --check` checks the six contracts of `examples/clarity/` alone, in a few seconds. After the run, the tree must be unchanged: the marketplace suite compares the six contracts it compiles with `examples/clarity/`, and the corpus suite recompiles the eight ports in place, so `git status --short` must show nothing new under `examples/clarity/` and `corpus/`.
 
 ## Continuous integration
 
-[.github/workflows/ci.yml](.github/workflows/ci.yml) runs the commands above on each push to `main` and each pull request, on Ubuntu 24.04, with the Rust of `rust-toolchain.toml`, Node.js 24, the Python 3.12 of the runner and Clarinet 4.2.0 downloaded from its release and checked against its SHA-256. After the build, it checks that the published Clarity of the examples, [examples/clarity/](examples/clarity/), is the Clarity compiled now (`lucidc build --check --deny-warnings`, which writes nothing), and that the sources are formatted (`lucidc fmt --check`, as above), with a problem matcher, [.github/lucidc-problem-matcher.json](.github/lucidc-problem-matcher.json), which turns each diagnostic of that step into an annotation of the run ([Annotations in GitHub Actions](docs/project.md#annotations-in-github-actions)). It then fails if the tree changed: `git status --porcelain` must print nothing. The 2,000 mutation trials are not part of it.
+[.github/workflows/ci.yml](.github/workflows/ci.yml) runs the commands above on each push to `main` and each pull request, on Ubuntu 24.04, with the Rust of `rust-toolchain.toml`, Node.js 24, the Python 3.12 of the runner and Clarinet 4.2.0 downloaded from its release and checked against its SHA-256. After the build, it checks that the published Clarity of the examples, [examples/clarity/](examples/clarity/), is the Clarity compiled now (`lucidc build --check --deny-warnings`, which writes nothing), and that the sources are formatted (`lucidc fmt --check`, as above), with a problem matcher, [.github/lucidc-problem-matcher.json](.github/lucidc-problem-matcher.json), which turns each diagnostic of that step into an annotation of the run ([Annotations in GitHub Actions](docs/project.md#annotations-in-github-actions)). It tests the tree-sitter grammar with the tree-sitter CLI that its `package-lock.json` pins, whose binary it checks against its SHA-256. It then fails if the tree changed: `git status --porcelain` must print nothing, so the committed parser of the grammar is the one of its `grammar.js`. The 2,000 mutation trials are not part of it.
 
 ## Invariants
 
@@ -46,10 +49,12 @@ The Lucid sources of the repository are formatted by `lucidc fmt` ([Formatting](
 - **Concordance oracle: 0 mismatches.** The types inferred by the type checker agree with Clarinet's interface for every compiled contract.
 - **Mutations: 0 false positives.** The type checker never refuses a program that Clarinet accepts. `npm test` runs 300 trials (seed 1); a change to the type checker or to the language is also checked with the 2,000 trials recorded in the changelog, `python3 -I tests/typing/mutations.py 2000 2026`, which must report no false positive.
 - **Fail closed.** When the compiler cannot establish that a form is correct (an undetermined type, an ambiguous name, a construct whose Clarity would differ from what it seems to say), it refuses it with a message that says what to write, rather than guessing. A check that cannot run fails; it is not skipped.
+- **The grammar follows the parser.** A change of the syntax (`src/lexer.rs`, `src/parser.rs`) changes [editors/tree-sitter-lucid/grammar.js](editors/tree-sitter-lucid/grammar.js) and its tests in the same step, with the generated parser; `test/parsed-refusals.txt` stays exact, and a reserved word of `src/names.rs` is a word of the grammar, highlighted.
 - **Real output in the documentation.** Every diagnostic or Clarity excerpt shown in the documentation is the actual output of the current compiler. Regenerate it when a message changes. Since v0.12, `tests/docs.mjs` checks it for the Lucid programs of README.md, SPEC.md and docs/ and the output shown next to them: write a program as ```` ```lucid ```` (or `lucid error`, `lucid fragment`, `lucid file=PATH`), see [Documentation snippets](docs/testing.md#documentation-snippets). A diagnostic whose program the page does not show gets it in an HTML comment, `<!-- lucid program F.luc` … `-->`, invisible on GitHub and compiled by the suite.
 
 ## Generated files
 
+- The parser of the tree-sitter grammar, `editors/tree-sitter-lucid/src/` but `scanner.c`, is generated from its `grammar.js` by `npm run generate --prefix editors/tree-sitter-lucid` (and by its `npm test`): commit it with the grammar.
 - The coverage matrix, [docs/coverage-matrix.html](docs/coverage-matrix.html), is checked by `npm test`. When the registry or the coverage cases change, regenerate it with `node tests/coverage.mjs --write` and commit it.
 - The outputs of the reproductions, `corpus/repro/outputs-v0.8.txt`, are checked by `corpus/repro/replay.sh --check`; `corpus/repro/replay.sh` rewrites them when a change is intended.
 - The corpus measurements are printed by `corpus/check.sh`; the `corpus/metrics-before-*.txt` files are dated snapshots and are not rewritten.

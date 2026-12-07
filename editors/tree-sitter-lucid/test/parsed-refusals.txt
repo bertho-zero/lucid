@@ -1,0 +1,60 @@
+# The files that lucidc refuses and that this grammar parses without error (test/repository.mjs):
+# the grammar accepts a superset of Lucid, and leaves these rules to lucidc. The list is exact: a
+# file that lucidc accepts, or that has an error here, is not listed.
+
+# names: a duplicate, an unknown alias (3)
+tests/modules/invalid/implements-duplicate.luc
+tests/modules/invalid/implements-unknown-alias.luc
+tests/modules/invalid/import-duplicate-contract.luc
+
+# naming: the spelling of a name, or @name (34)
+corpus/repro/04-kebab-without-backticks.luc
+corpus/repro/18-exact-name-converted-reference.luc
+corpus/repro/19-principal-parameter.luc
+corpus/repro/20-tolerant-reference.luc
+corpus/repro/21-digits.luc
+tests/aliases/invalid/keyword.luc
+tests/aliases/invalid/lowercase.luc
+tests/blocks/invalid/property-backticks.luc
+tests/flow/invalid/name-before-statement.luc
+tests/modules/invalid/import-binding-case.luc
+tests/modules/invalid/import-trait-alias-case.luc
+tests/modules/invalid/import-trait-without-alias.luc
+tests/naming/invalid/acronym.luc
+tests/naming/invalid/backticks-binding.luc
+tests/naming/invalid/backticks-clarity.luc
+tests/naming/invalid/backticks-declaration.luc
+tests/naming/invalid/backticks-reference.luc
+tests/naming/invalid/capital-field.luc
+tests/naming/invalid/capitals.luc
+tests/naming/invalid/constant-form.luc
+tests/naming/invalid/ignored-declaration.luc
+tests/naming/invalid/ignored-public-parameter.luc
+tests/naming/invalid/ignored-readonly-parameter.luc
+tests/naming/invalid/label.luc
+tests/naming/invalid/lucid-keyword.luc
+tests/naming/invalid/name-field.luc
+tests/naming/invalid/name-invalid.luc
+tests/naming/invalid/name-redundant.luc
+tests/naming/invalid/reference-binding.luc
+tests/naming/invalid/reference-camel-case.luc
+tests/naming/invalid/reference-function.luc
+tests/naming/invalid/reference-parameter.luc
+tests/naming/invalid/trailing-underscore.luc
+tests/naming/invalid/type-name.luc
+
+# placement and form: what an import, a file or a form may hold (1)
+tests/modules/invalid/import-contract-in-library.luc
+
+# shape: the branches and the end of a block (11)
+tests/flow/invalid/end-without-value.luc
+tests/flow/invalid/if-let-value-without-else.luc
+tests/flow/invalid/if-without-value.luc
+tests/flow/invalid/match-statement-value.luc
+tests/flow/invalid/match-value-without-semicolon.luc
+tests/flow/invalid/mixed-branches-if-let.luc
+tests/flow/invalid/mixed-branches-if.luc
+tests/flow/invalid/mixed-branches-match.luc
+tests/flow/invalid/unreachable-if.luc
+tests/flow/invalid/unreachable-match.luc
+tests/flow/invalid/unreachable-return.luc

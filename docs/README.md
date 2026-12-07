@@ -24,6 +24,7 @@ The language guide describes Lucid 0.12 topic by topic, with the Clarity each fo
 |---|---|
 | [Building a project](project.md) | `lucidc build`, the `lucid.json` manifest, build outputs, compiling a single contract, dependencies, validation by Clarinet, error messages |
 | [Formatting](formatting.md) | `lucidc fmt`: the one layout of Lucid, its rules, `--check` for continuous integration, standard input for an editor |
+| [Editors](editors.md) | The tree-sitter grammar and how an editor uses it, the diagnostics of `lucidc check` and `lucidc fmt -` in any editor |
 | [The examples](examples.md) | The six example contracts, and the cost of the Clarity Coin transfer compared with the Stacks Cookbook |
 | [Selling an NFT for Clarity Coin](../examples/SALE.md) | The marketplace example: listing, buying, rollback, error codes |
 | [Migration notes](migration.md) | From v0.11 to v0.12, from v0.10 to v0.11, and from v0.7 to v0.8 |

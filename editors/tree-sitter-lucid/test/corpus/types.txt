@@ -1,0 +1,73 @@
+====================
+Types
+====================
+
+contract Types {
+    state a: int = 0;
+    state b: Buff<20>? = none;
+    state c: List<{ x: uint, y: Ascii<8> }, 10> = [];
+    state d: Result<Utf8<64>, uint>?? = none;
+    state e: Entry = { owner: tx.sender };
+    readonly fn f(t: Trait<price_feed>, q: `Raw-Type`): bool { true }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (state_declaration
+        name: (identifier)
+        type: (primitive_type)
+        value: (integer))
+      (state_declaration
+        name: (identifier)
+        type: (optional_type
+          type: (sized_type
+            bound: (integer)))
+        value: (none))
+      (state_declaration
+        name: (identifier)
+        type: (list_type
+          element: (tuple_type
+            (field_declaration
+              name: (identifier)
+              type: (primitive_type))
+            (field_declaration
+              name: (identifier)
+              type: (sized_type
+                bound: (integer))))
+          bound: (integer))
+        value: (list_expression))
+      (state_declaration
+        name: (identifier)
+        type: (optional_type
+          type: (result_type
+            ok: (sized_type
+              bound: (integer))
+            err: (primitive_type)))
+        value: (none))
+      (state_declaration
+        name: (identifier)
+        type: (type_identifier)
+        value: (tuple_expression
+          (field_initializer
+            name: (identifier)
+            value: (member_expression
+              object: (identifier)
+              member: (identifier)))))
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (trait_type
+              interface: (identifier)))
+          (parameter
+            name: (identifier)
+            type: (quoted_identifier)))
+        return_type: (primitive_type)
+        body: (block
+          value: (boolean))))))

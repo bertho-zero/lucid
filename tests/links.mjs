@@ -2,23 +2,18 @@
 // existing file or folder, and every #anchor must name a heading (GitHub slug) or an explicit
 // <a id> / <a name> of the target page. External links (http, https, mailto) are not fetched.
 // Usage: node tests/links.mjs        (exit status 1 if a link is broken)
-import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, statSync, existsSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const skip = new Set(['.git', 'node_modules', 'target', 'build', 'sim', '.playwright-mcp']);
 
-function walk(dir, out = []) {
-  for (const name of readdirSync(dir)) {
-    if (skip.has(name)) continue;
-    const path = join(dir, name);
-    const info = statSync(path, { throwIfNoEntry: false });
-    if (!info) continue;
-    if (info.isDirectory()) walk(path, out);
-    else if (name.endsWith('.md')) out.push(path);
-  }
-  return out;
+// The Markdown files of the repository: tracked, or new and not ignored (git ls-files), so that
+// neither a dependency, a build output nor a folder excluded locally (a worktree) is read.
+function markdown() {
+  return execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '*.md'], { cwd: root, encoding: 'utf8' })
+    .split('\0').filter(Boolean).map(f => join(root, f)).filter(f => existsSync(f));
 }
 
 // Markdown text outside fenced code blocks and code spans, line by line.
@@ -74,7 +69,7 @@ function anchors(file) {
   return set;
 }
 
-const files = walk(root).sort();
+const files = [...new Set(markdown())].sort();
 const broken = [];
 let checked = 0, external = 0;
 for (const file of files) {

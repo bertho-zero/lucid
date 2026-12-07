@@ -1,0 +1,36 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "lucid",
+      "camelcase": "Lucid",
+      "title": "Lucid",
+      "scope": "source.lucid",
+      "path": ".",
+      "file-types": ["luc"],
+      "highlights": "queries/highlights.scm",
+      "injections": "queries/injections.scm",
+      "locals": "queries/locals.scm",
+      "tags": "queries/tags.scm",
+      "injection-regex": "^lucid$"
+    }
+  ],
+  "metadata": {
+    "version": "0.14.0-dev",
+    "license": "MIT OR Apache-2.0",
+    "description": "Lucid grammar for tree-sitter",
+    "links": {
+      "repository": "https://github.com/bertho-zero/lucid"
+    }
+  },
+  "bindings": {
+    "c": false,
+    "go": false,
+    "java": false,
+    "node": false,
+    "python": false,
+    "rust": false,
+    "swift": false,
+    "zig": false
+  }
+}

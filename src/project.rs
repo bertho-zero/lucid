@@ -613,7 +613,16 @@ mod tests {
         assert_eq!(pinned(VERSION, false), Ok(()));
         assert_eq!(pinned(VERSION, true), Ok(()));
         // The development build of a version is not that version.
-        for other in ["0.12.0", "0.13.0-dev", "0.13.1", "1.0.0", "0.13.0-rc.1"] {
+        let others = [
+            "0.12.0",
+            "0.13.0",
+            "0.13.0-dev",
+            "0.13.1",
+            "0.14.0",
+            "0.14.0-dev",
+            "1.0.0",
+        ];
+        for other in others.into_iter().filter(|v| *v != VERSION) {
             let refused = pinned(other, false).unwrap_err();
             assert!(
                 refused.starts_with(&format!(

@@ -1,0 +1,37 @@
+====================
+Comments
+====================
+
+//! Not a doc line of a declaration.
+//// Not a doc line.
+/* a /* nested */ comment */
+contract Comments {
+    /// A doc line.
+    ///
+    /// Another paragraph.
+    const X = 1; // trailing
+    /** a block comment */
+    const Y = /* inline */ 2;
+}
+
+---
+
+(source_file
+  (line_comment)
+  (line_comment)
+  (block_comment)
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (doc_comment)
+      (doc_comment)
+      (doc_comment)
+      (constant_declaration
+        name: (identifier)
+        value: (integer))
+      (line_comment)
+      (block_comment)
+      (constant_declaration
+        name: (identifier)
+        (block_comment)
+        value: (integer)))))

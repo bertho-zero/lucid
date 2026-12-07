@@ -18,6 +18,10 @@ env:
   CLARINET_VERSION: 4.2.0
   # SHA-256 of clarinet-linux-x64-glibc.tar.gz, as listed in the checksums.txt of the release.
   CLARINET_SHA256: 464225ed27a3d60dc7d6d6cb0147d4e69e8ff84bac54ec4ae9261dd28a7fd4dd
+  # SHA-256 of the tree-sitter binary that tree-sitter-cli 0.27.2 (editors/tree-sitter-lucid)
+  # downloads and extracts at its installation: the Linux x64 one, from tree-sitter-linux-x64.gz
+  # (sha256:7ed56d152c52437397b9fcaa43cf341f49933cecc1ca291843f0d347c6e2cb3a in the release).
+  TREE_SITTER_SHA256: a658dfc7704d6595a3d2f50eba2590f5919ecd54beedf978ba9888ec914fec1f
 
 jobs:
   verify:
@@ -49,7 +53,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: tests/package-lock.json
+          cache-dependency-path: |
+            tests/package-lock.json
+            editors/tree-sitter-lucid/package-lock.json
 
       - name: Install Clarinet
         run: |
@@ -91,6 +97,17 @@ jobs:
       - run: npm ci --prefix tests
       - run: npm test --prefix tests
       - run: python3 verify.py
+      # The tree-sitter grammar (editors/tree-sitter-lucid). Its CLI, pinned by its package-lock.json,
+      # downloads a binary at its installation: checked against its SHA-256. `npm test` generates
+      # src/ again (the step below fails if the committed parser is not the one of grammar.js),
+      # runs the corpus and highlight tests, then checks every .luc of the repository against the
+      # parser of lucidc.
+      - name: Tree-sitter grammar
+        run: |
+          npm ci --prefix editors/tree-sitter-lucid
+          echo "$TREE_SITTER_SHA256  editors/tree-sitter-lucid/node_modules/tree-sitter-cli/tree-sitter" \
+            | sha256sum --check --strict
+          npm test --prefix editors/tree-sitter-lucid
 
       - name: Tree unchanged
         run: |
@@ -98,6 +115,6 @@ jobs:
           if [ -n "$status" ]; then
             echo "$status"
             git diff --stat
-            echo "::error::the tests changed the tree: examples/clarity/ and the corpus must stay byte-identical"
+            echo "::error::the tests changed the tree: examples/clarity/, the corpus and the generated parser of editors/tree-sitter-lucid must stay byte-identical"
             exit 1
           fi

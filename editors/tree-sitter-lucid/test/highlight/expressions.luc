@@ -1,0 +1,56 @@
+contract Expressions {
+    map seen: Map<principal, bool>;
+    readonly fn f(o: uint?, r: Result<uint, uint>, xs: List<uint, 3>): uint {
+        let a = o ?? return 0;
+        // <- keyword
+        //  ^ variable
+        //        ^ operator
+        //           ^ keyword.return
+        //                  ^ number
+        require(tx.sender == contract.caller, err(1u));
+        // <- keyword.return
+        //      ^ variable.builtin
+        //         ^ property
+        //                   ^ variable.builtin
+        if let some(v) = o {
+        // <- keyword.conditional
+        //  ^ keyword
+        //     ^ constructor
+        //          ^ variable
+            print(v);
+            // <- function.call
+        } else {
+        //^ keyword.conditional
+            print(none);
+            //    ^ constant.builtin
+        }
+        let b = match r { ok(v) => v, err(e) => e };
+        //      ^ keyword.conditional
+        //                ^ constructor
+        //                      ^ operator
+        let c = xs.map(double).len() + clarity::bit_and(1, 2) + .other.read();
+        //         ^ function.method.call
+        //                                      ^ function.builtin
+        //                                                        ^ module
+        let d = from_consensus_buff<uint>(0x0102) ?? u"é";
+        //      ^ function.builtin
+        //                                ^ number
+        //                                           ^ string
+        let e = as contract with stx(1) { 1 }!;
+        //      ^ keyword
+        //         ^ keyword
+        //                  ^ keyword
+        //                       ^ function.builtin
+        let f = restrict assets of tx.sender { 2 }!;
+        //      ^ keyword
+        //               ^ keyword
+        //                      ^ keyword
+        /* a /* nested */ comment */
+        // <- comment
+        a + b + c + d + e + f + `getRawValue`
+        //                      ^ variable
+    }
+    private fn double(x: uint): uint {
+        x * 2
+    }
+}

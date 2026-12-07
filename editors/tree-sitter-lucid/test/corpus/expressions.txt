@@ -1,0 +1,482 @@
+==============================
+Operators and their precedence
+==============================
+
+contract Operators {
+    readonly fn f(a: uint, b: uint, c: bool, o: uint?): bool {
+        !c || a + b * 2 > a - b && a % 2 == 0 && (o ?? 0) != -1
+    }
+    readonly fn g(o: uint?): uint {
+        o ?? return 0
+    }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (primitive_type))
+          (parameter
+            name: (identifier)
+            type: (primitive_type))
+          (parameter
+            name: (identifier)
+            type: (primitive_type))
+          (parameter
+            name: (identifier)
+            type: (optional_type
+              type: (primitive_type))))
+        return_type: (primitive_type)
+        body: (block
+          value: (binary_expression
+            left: (unary_expression
+              operand: (identifier))
+            right: (binary_expression
+              left: (binary_expression
+                left: (binary_expression
+                  left: (binary_expression
+                    left: (identifier)
+                    right: (binary_expression
+                      left: (identifier)
+                      right: (integer)))
+                  right: (binary_expression
+                    left: (identifier)
+                    right: (identifier)))
+                right: (binary_expression
+                  left: (binary_expression
+                    left: (identifier)
+                    right: (integer))
+                  right: (integer)))
+              right: (binary_expression
+                left: (parenthesized_expression
+                  (coalesce_expression
+                    left: (identifier)
+                    right: (integer)))
+                right: (unary_expression
+                  operand: (integer)))))))
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (optional_type
+              type: (primitive_type))))
+        return_type: (primitive_type)
+        body: (block
+          value: (coalesce_expression
+            left: (identifier)
+            right: (integer)))))))
+
+====================
+Postfix operations
+====================
+
+contract Postfix {
+    map m: Map<uint, { f: uint }>;
+    readonly fn f(xs: List<uint, 3>, r: Result<uint, uint>): uint {
+        xs.map(double).fold(add, 0)[1] + m[1]!.f + r? + .other.read(1u,) + block.info(1).time
+    }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (map_declaration
+        name: (identifier)
+        key: (primitive_type)
+        value: (tuple_type
+          (field_declaration
+            name: (identifier)
+            type: (primitive_type))))
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (list_type
+              element: (primitive_type)
+              bound: (integer)))
+          (parameter
+            name: (identifier)
+            type: (result_type
+              ok: (primitive_type)
+              err: (primitive_type))))
+        return_type: (primitive_type)
+        body: (block
+          value: (binary_expression
+            left: (binary_expression
+              left: (binary_expression
+                left: (binary_expression
+                  left: (index_expression
+                    object: (call_expression
+                      function: (member_expression
+                        object: (call_expression
+                          function: (member_expression
+                            object: (identifier)
+                            member: (identifier))
+                          arguments: (arguments
+                            (identifier)))
+                        member: (identifier))
+                      arguments: (arguments
+                        (identifier)
+                        (integer)))
+                    index: (integer))
+                  right: (member_expression
+                    object: (force_expression
+                      value: (index_expression
+                        object: (identifier)
+                        index: (integer)))
+                    member: (identifier)))
+                right: (try_expression
+                  value: (identifier)))
+              right: (call_expression
+                function: (member_expression
+                  object: (contract_path
+                    name: (identifier))
+                  member: (identifier))
+                arguments: (arguments
+                  (integer))))
+            right: (member_expression
+              object: (call_expression
+                function: (member_expression
+                  object: (identifier)
+                  member: (identifier))
+                arguments: (arguments
+                  (integer)))
+              member: (identifier))))))))
+
+====================
+Literals
+====================
+
+contract Literals {
+    readonly fn f(): bool {
+        print([1, 2u, 1_000, -5, 0x00ff, "a\"b", u"\u{e9}", 'SP000000000000000000002Q6VF78, 'SP000000000000000000002Q6VF78.pox-4, true, false, none, `last-id`]);
+        true
+    }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters)
+        return_type: (primitive_type)
+        body: (block
+          (expression_statement
+            (call_expression
+              function: (identifier)
+              arguments: (arguments
+                (list_expression
+                  (integer)
+                  (integer)
+                  (integer)
+                  (unary_expression
+                    operand: (integer))
+                  (buffer)
+                  (string
+                    (string_content)
+                    (escape_sequence)
+                    (string_content))
+                  (string
+                    (escape_sequence)
+                    (string_content))
+                  (principal)
+                  (contract_path
+                    address: (principal)
+                    name: (identifier))
+                  (boolean)
+                  (boolean)
+                  (none)
+                  (quoted_identifier)))))
+          value: (boolean))))))
+
+=========================
+Tuples, spreads and lists
+=========================
+
+contract Tuples {
+    readonly fn f(p: { a: uint, b: uint }): { a: uint, b: uint } {
+        let q = { ...p, b: 2, };
+        let empty = [];
+        { a: q.a, b: 1 }
+    }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (tuple_type
+              (field_declaration
+                name: (identifier)
+                type: (primitive_type))
+              (field_declaration
+                name: (identifier)
+                type: (primitive_type)))))
+        return_type: (tuple_type
+          (field_declaration
+            name: (identifier)
+            type: (primitive_type))
+          (field_declaration
+            name: (identifier)
+            type: (primitive_type)))
+        body: (block
+          (let_declaration
+            name: (identifier)
+            value: (tuple_expression
+              (spread
+                (identifier))
+              (field_initializer
+                name: (identifier)
+                value: (integer))))
+          (let_declaration
+            name: (identifier)
+            value: (list_expression))
+          value: (tuple_expression
+            (field_initializer
+              name: (identifier)
+              value: (member_expression
+                object: (identifier)
+                member: (identifier)))
+            (field_initializer
+              name: (identifier)
+              value: (integer))))))))
+
+==============================
+if, if let and match as values
+==============================
+
+contract Values {
+    readonly fn f(c: bool, o: uint?, r: Result<uint, uint>): uint {
+        let a = if c { 1 } else if let some(v) = o { v } else { 0 };
+        let b = match r { ok(v) => v, err(_e) => { 0 } };
+        a + b
+    }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (primitive_type))
+          (parameter
+            name: (identifier)
+            type: (optional_type
+              type: (primitive_type)))
+          (parameter
+            name: (identifier)
+            type: (result_type
+              ok: (primitive_type)
+              err: (primitive_type))))
+        return_type: (primitive_type)
+        body: (block
+          (let_declaration
+            name: (identifier)
+            value: (if_expression
+              condition: (identifier)
+              consequence: (block
+                value: (integer))
+              alternative: (else_clause
+                (if_expression
+                  condition: (let_condition
+                    (pattern
+                      binding: (identifier))
+                    value: (identifier))
+                  consequence: (block
+                    value: (identifier))
+                  alternative: (else_clause
+                    (block
+                      value: (integer)))))))
+          (let_declaration
+            name: (identifier)
+            value: (match_expression
+              value: (identifier)
+              (match_arm
+                pattern: (pattern
+                  binding: (identifier))
+                value: (identifier))
+              (match_arm
+                pattern: (pattern
+                  binding: (identifier))
+                value: (block
+                  value: (integer)))))
+          value: (binary_expression
+            left: (identifier)
+            right: (identifier)))))))
+
+====================
+Asset blocks
+====================
+
+contract Assets {
+    public fn pay(amount: uint, owner: principal): Result<bool, uint> {
+        let paid = as contract with stx(amount), ft(coin, amount) {
+            stx.transfer(amount, contract.self, tx.sender)?
+        };
+        restrict assets of owner with nft(art, [1u]) { true }?;
+        as contract { true }?;
+        return ok(true);
+    }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (primitive_type))
+          (parameter
+            name: (identifier)
+            type: (primitive_type)))
+        return_type: (result_type
+          ok: (primitive_type)
+          err: (primitive_type))
+        body: (block
+          (let_declaration
+            name: (identifier)
+            value: (asset_block
+              (allowance
+                name: (identifier)
+                arguments: (arguments
+                  (identifier)))
+              (allowance
+                name: (identifier)
+                arguments: (arguments
+                  (identifier)
+                  (identifier)))
+              body: (block
+                value: (try_expression
+                  value: (call_expression
+                    function: (member_expression
+                      object: (identifier)
+                      member: (identifier))
+                    arguments: (arguments
+                      (identifier)
+                      (member_expression
+                        object: (identifier)
+                        member: (identifier))
+                      (member_expression
+                        object: (identifier)
+                        member: (identifier))))))))
+          (expression_statement
+            (try_expression
+              value: (asset_block
+                owner: (identifier)
+                (allowance
+                  name: (identifier)
+                  arguments: (arguments
+                    (identifier)
+                    (list_expression
+                      (integer))))
+                body: (block
+                  value: (boolean)))))
+          (expression_statement
+            (try_expression
+              value: (asset_block
+                body: (block
+                  value: (boolean)))))
+          (return_statement
+            value: (call_expression
+              function: (identifier)
+              arguments: (arguments
+                (boolean)))))))))
+
+==========================
+Clarity forms and decoding
+==========================
+
+contract Native {
+    readonly fn f(b: Buff<16>): uint {
+        let x = clarity::bit_and(1, 2) + clarity::`+`(1, 2);
+        let y = clarity<uint> { (+ u1 u2) };
+        from_consensus_buff<uint>(b,) ?? 0
+    }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (sized_type
+              bound: (integer))))
+        return_type: (primitive_type)
+        body: (block
+          (let_declaration
+            name: (identifier)
+            value: (binary_expression
+              left: (call_expression
+                function: (clarity_reference
+                  name: (identifier))
+                arguments: (arguments
+                  (integer)
+                  (integer)))
+              right: (call_expression
+                function: (clarity_reference
+                  name: (quoted_identifier))
+                arguments: (arguments
+                  (integer)
+                  (integer)))))
+          (let_declaration
+            name: (identifier)
+            value: (clarity_expression
+              type: (primitive_type)
+              body: (clarity_block
+                (clarity_list
+                  (clarity_atom)
+                  (clarity_atom)
+                  (clarity_atom)))))
+          value: (coalesce_expression
+            left: (decode_expression
+              type: (primitive_type)
+              buffer: (identifier))
+            right: (integer)))))))

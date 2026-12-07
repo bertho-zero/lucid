@@ -1,0 +1,120 @@
+====================================================
+A module: imports, a struct, a type alias, constants
+====================================================
+
+import { Quote, ERR_X as ERR_Y, } from "./types/Sale.luc";
+/// A price.
+struct Price { amount: uint, currency: Ascii<3> }
+type Memo = Buff<34>?;
+const LIMIT: uint = 10u;
+
+---
+
+(source_file
+  (import_declaration
+    (import_list
+      (import_item
+        name: (identifier))
+      (import_item
+        name: (identifier)
+        alias: (identifier)))
+    source: (string
+      (string_content)))
+  (doc_comment)
+  (struct_declaration
+    name: (type_identifier)
+    body: (field_declaration_list
+      (field_declaration
+        name: (identifier)
+        type: (primitive_type))
+      (field_declaration
+        name: (identifier)
+        type: (sized_type
+          bound: (integer)))))
+  (type_alias_declaration
+    name: (type_identifier)
+    type: (optional_type
+      type: (sized_type
+        bound: (integer))))
+  (constant_declaration
+    name: (identifier)
+    type: (primitive_type)
+    value: (integer)))
+
+===================================================
+Contract imports: by name, with traits, traits only
+===================================================
+
+@allow(unused-import)
+import coin from .clarity_coin;
+import oracle, { price_source as PriceSource } from .oracle;
+import { sip-010-trait as Sip010 } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;
+contract Market implements Sip010, .traits::reader {
+}
+
+---
+
+(source_file
+  (import_declaration
+    (attribute
+      (lint_name))
+    binding: (identifier)
+    source: (contract_path
+      name: (identifier)))
+  (import_declaration
+    binding: (identifier)
+    (import_list
+      (import_item
+        name: (identifier)
+        alias: (identifier)))
+    source: (contract_path
+      name: (identifier)))
+  (import_declaration
+    (import_list
+      (import_item
+        name: (identifier)
+        alias: (identifier)))
+    source: (contract_path
+      address: (principal)
+      name: (identifier)))
+  (contract_declaration
+    name: (type_identifier)
+    (implements_clause
+      (type_identifier)
+      (trait_path
+        contract: (contract_path
+          name: (identifier))
+        trait: (identifier)))
+    body: (declaration_list)))
+
+====================
+An empty file
+====================
+
+
+
+---
+
+(source_file)
+
+==============================
+Attributes before the contract
+==============================
+
+/// The vault.
+@abi(kebab)
+@allow(unwrap-panic, clarinet:unused_const,)
+contract Vault {
+}
+
+---
+
+(source_file
+  (doc_comment)
+  (contract_declaration
+    (attribute)
+    (attribute
+      (lint_name)
+      (lint_name))
+    name: (type_identifier)
+    body: (declaration_list)))

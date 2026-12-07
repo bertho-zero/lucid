@@ -1,0 +1,188 @@
+====================
+Storage and tokens
+====================
+
+contract Store {
+    @name("Total-Supply")
+    state total_supply: uint = 0u;
+    map balances: Map<principal, { amount: uint, since: uint }>;
+    fungible coin: Token;
+    fungible capped: Token(max_supply: 1_000_000u,);
+    nonfungible art: Token<uint>;
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (state_declaration
+        (attribute
+          published: (string
+            (string_content)))
+        name: (identifier)
+        type: (primitive_type)
+        value: (integer))
+      (map_declaration
+        name: (identifier)
+        key: (primitive_type)
+        value: (tuple_type
+          (field_declaration
+            name: (identifier)
+            type: (primitive_type))
+          (field_declaration
+            name: (identifier)
+            type: (primitive_type))))
+      (fungible_token_declaration
+        name: (identifier))
+      (fungible_token_declaration
+        name: (identifier)
+        max_supply: (integer))
+      (nonfungible_token_declaration
+        name: (identifier)
+        identifier_type: (primitive_type)))))
+
+====================================
+Functions, parameters and attributes
+====================================
+
+contract Functions {
+    @allow(unused-private)
+    private fn helper(_memo: Buff<34>?): bool {
+        true
+    }
+    readonly fn read(@name("token-id") id: uint, who: principal,): Result<uint, uint> {
+        return ok(id);
+    }
+    public fn noop(): Result<bool, uint> {
+        return ok(true);
+    }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (function_declaration
+        (attribute
+          (lint_name))
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (optional_type
+              type: (sized_type
+                bound: (integer)))))
+        return_type: (primitive_type)
+        body: (block
+          value: (boolean)))
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            (attribute
+              published: (string
+                (string_content)))
+            name: (identifier)
+            type: (primitive_type))
+          (parameter
+            name: (identifier)
+            type: (primitive_type)))
+        return_type: (result_type
+          ok: (primitive_type)
+          err: (primitive_type))
+        body: (block
+          (return_statement
+            value: (call_expression
+              function: (identifier)
+              arguments: (arguments
+                (identifier))))))
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters)
+        return_type: (result_type
+          ok: (primitive_type)
+          err: (primitive_type))
+        body: (block
+          (return_statement
+            value: (call_expression
+              function: (identifier)
+              arguments: (arguments
+                (boolean)))))))))
+
+==============================================================
+An interface, a struct with documented fields, a clarity block
+==============================================================
+
+contract Traits {
+    interface price_feed {
+        /// The price.
+        fn get_price(asset: principal): Result<uint, uint>;
+        fn name(): Result<Ascii<32>, uint>;
+    }
+    struct Entry {
+        /// Who.
+        owner: principal,
+        `Raw_Field`: uint,
+    }
+    clarity {
+        (define-read-only (raw (a uint)) { a: a, b: "}" }) ;; a } in a comment
+    }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (interface_declaration
+        name: (identifier)
+        (doc_comment)
+        (method_signature
+          name: (identifier)
+          parameters: (parameters
+            (parameter
+              name: (identifier)
+              type: (primitive_type)))
+          return_type: (result_type
+            ok: (primitive_type)
+            err: (primitive_type)))
+        (method_signature
+          name: (identifier)
+          parameters: (parameters)
+          return_type: (result_type
+            ok: (sized_type
+              bound: (integer))
+            err: (primitive_type))))
+      (struct_declaration
+        name: (type_identifier)
+        body: (field_declaration_list
+          (doc_comment)
+          (field_declaration
+            name: (identifier)
+            type: (primitive_type))
+          (field_declaration
+            name: (quoted_identifier)
+            type: (primitive_type))))
+      (clarity_declaration
+        body: (clarity_block
+          (clarity_list
+            (clarity_atom)
+            (clarity_list
+              (clarity_atom)
+              (clarity_list
+                (clarity_atom)
+                (clarity_atom)))
+            (clarity_tuple
+              (clarity_atom)
+              (clarity_atom)
+              (clarity_atom)
+              (clarity_string)))
+          (clarity_comment))))))

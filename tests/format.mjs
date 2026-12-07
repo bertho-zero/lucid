@@ -20,8 +20,8 @@
 //      (`tests/*/invalid`) and the reproductions (`corpus/repro`).
 //   8. The help, and the errors of the command line.
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
-import {chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync} from 'node:fs';
+import {execFileSync, spawnSync} from 'node:child_process';
+import {chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -185,15 +185,12 @@ try {
   assert.ok(contributing.includes('target/release/lucidc fmt --check ' + repository.map(a => a.includes('*') ? `'${a}'` : a).join(' ')), 'the command of CONTRIBUTING.md');
   r = fmt(['--check', ...repository], {cwd: root});
   check(r, 0, 'the repository is formatted');
-  const sources = [];
-  const walk = dir => {
-    for (const entry of readdirSync(join(root, dir), {withFileTypes: true}).sort((a, b) => a.name < b.name ? -1 : 1)) {
-      const path = dir ? `${dir}/${entry.name}` : entry.name;
-      if (entry.isDirectory() && !entry.name.startsWith('.') && !['node_modules', 'target', 'build'].includes(entry.name)) walk(path);
-      else if (entry.isFile() && entry.name.endsWith('.luc') && !/^tests\/[^/]+\/invalid\//.test(path) && !path.startsWith('corpus/repro/')) sources.push(path);
-    }
-  };
-  walk('');
+  // Every source of the repository, tracked or new and not ignored (git ls-files), but the inputs
+  // of refusals, the reproductions, and the highlight tests of the tree-sitter grammar, whose
+  // comments point at columns of the line above (v0.14).
+  const sources = [...new Set(execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '*.luc'], {cwd: root, encoding: 'utf8'})
+    .split('\0').filter(Boolean))].sort()
+    .filter(path => existsSync(join(root, path)) && !/^tests\/[^/]+\/invalid\//.test(path) && !path.startsWith('corpus/repro/') && !path.startsWith('editors/tree-sitter-lucid/test/'));
   assert.ok(sources.length >= 66, `${sources.length} sources`);
   check(fmt(['--check', ...sources], {cwd: root}), 0, 'every source but the inputs of refusals and the reproductions');
 

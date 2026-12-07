@@ -1,0 +1,102 @@
+=========================
+Contextual words as names
+=========================
+
+contract Words {
+    readonly fn f(as: uint, restrict: uint, assets: uint, of: uint, with: uint, contract: uint): uint {
+        as + restrict + assets + of + with + contract
+    }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (primitive_type))
+          (parameter
+            name: (identifier)
+            type: (primitive_type))
+          (parameter
+            name: (identifier)
+            type: (primitive_type))
+          (parameter
+            name: (identifier)
+            type: (primitive_type))
+          (parameter
+            name: (identifier)
+            type: (primitive_type))
+          (parameter
+            name: (identifier)
+            type: (primitive_type)))
+        return_type: (primitive_type)
+        body: (block
+          value: (binary_expression
+            left: (binary_expression
+              left: (binary_expression
+                left: (binary_expression
+                  left: (binary_expression
+                    left: (identifier)
+                    right: (identifier))
+                  right: (identifier))
+                right: (identifier))
+              right: (identifier))
+            right: (identifier)))))))
+
+===================================================================
+A subtraction after a member, a value if continued, a type before =
+===================================================================
+
+contract Edges {
+    state s: Buff<2>= 0x0000;
+    readonly fn f(x: { b: uint }, c: bool): uint {
+        if c { 1 } else { 2 } + x.b-1
+    }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (state_declaration
+        name: (identifier)
+        type: (sized_type
+          bound: (integer))
+        value: (buffer))
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (tuple_type
+              (field_declaration
+                name: (identifier)
+                type: (primitive_type))))
+          (parameter
+            name: (identifier)
+            type: (primitive_type)))
+        return_type: (primitive_type)
+        body: (block
+          value: (binary_expression
+            left: (binary_expression
+              left: (if_expression
+                condition: (identifier)
+                consequence: (block
+                  value: (integer))
+                alternative: (else_clause
+                  (block
+                    value: (integer))))
+              right: (member_expression
+                object: (identifier)
+                member: (identifier)))
+            right: (integer)))))))
