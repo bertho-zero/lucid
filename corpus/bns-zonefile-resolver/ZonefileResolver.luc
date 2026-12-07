@@ -18,15 +18,27 @@ contract ZonefileResolver {
     // Resolves a name to its zonefile, after checking validity and ownership.
     readonly fn resolve_name(name: Buff<48>, namespace: Buff<20>): Result<Buff<8192>?, uint> {
         let name_resolve = .BNS-V2.can_resolve_name(namespace, name) ?? return ERR_NO_NAME;
-        let current_zonefile = zonefile[{ name: name, namespace: namespace }] ?? return ERR_NO_ZONEFILE_FOUND;
+        let current_zonefile = zonefile[{ name: name, namespace: namespace }]
+            ?? return ERR_NO_ZONEFILE_FOUND;
         // Renewal at 0: managed namespace or namespace without renewal.
-        require(name_resolve.renewal == 0u || block.burn_height <= name_resolve.renewal, ERR_INVALID_PERIOD);
+        require(
+            name_resolve.renewal == 0u || block.burn_height <= name_resolve.renewal,
+            ERR_INVALID_PERIOD,
+        );
         require(!current_zonefile.revoked, ERR_NAME_REVOKED);
         // The zonefile is returned only if its owner is still the owner of the name.
-        return ok(if name_resolve.owner == current_zonefile.owner { current_zonefile.zonefile } else { none });
+        return ok(if name_resolve.owner == current_zonefile.owner {
+            current_zonefile.zonefile
+        } else {
+            none
+        });
     }
 
-    public fn update_zonefile(name: Buff<48>, namespace: Buff<20>, new_zonefile: Buff<8192>?): Result<bool, uint> {
+    public fn update_zonefile(
+        name: Buff<48>,
+        namespace: Buff<20>,
+        new_zonefile: Buff<8192>?,
+    ): Result<bool, uint> {
         let namespace_props = .BNS-V2.get_namespace_properties(namespace)?.properties;
         let name_properties = .BNS-V2.get_bns_info(name, namespace) ?? return ERR_NO_NAME;
         let name_owner = name_properties.owner;
@@ -34,7 +46,10 @@ contract ZonefileResolver {
         let current_zonefile = zonefile[{ name: name, namespace: namespace }];
 
         // Zero lifetime: always valid; otherwise a grace period of 5,000 blocks.
-        require(namespace_props.lifetime == 0u || block.burn_height <= renewal + 5000u, ERR_INVALID_PERIOD);
+        require(
+            namespace_props.lifetime == 0u || block.burn_height <= renewal + 5000u,
+            ERR_INVALID_PERIOD,
+        );
         if let some(c_zonefile) = current_zonefile {
             require(!c_zonefile.revoked, ERR_NAME_REVOKED);
         }
@@ -44,8 +59,17 @@ contract ZonefileResolver {
             none => require(contract.caller == name_owner, ERR_NOT_AUTHORIZED),
         }
 
-        zonefile[{ name: name, namespace: namespace }] = { owner: name_owner, zonefile: new_zonefile, revoked: false };
-        print({ topic: "update-zonefile", name: name, namespace: namespace, new_zonefile: new_zonefile });
+        zonefile[{ name: name, namespace: namespace }] = {
+            owner: name_owner,
+            zonefile: new_zonefile,
+            revoked: false,
+        };
+        print({
+            topic: "update-zonefile",
+            name: name,
+            namespace: namespace,
+            new_zonefile: new_zonefile,
+        });
         return ok(true);
     }
 
@@ -56,10 +80,18 @@ contract ZonefileResolver {
         // Managed namespace: only the manager; otherwise the owner or the import principal.
         match namespace_props.namespace_manager {
             some(manager) => require(contract.caller == manager, ERR_NOT_AUTHORIZED),
-            none => require(contract.caller == name_owner || contract.caller == namespace_props.namespace_import, ERR_NOT_AUTHORIZED),
+            none => require(
+                contract.caller == name_owner
+                    || contract.caller == namespace_props.namespace_import,
+                ERR_NOT_AUTHORIZED,
+            ),
         }
 
-        zonefile[{ name: name, namespace: namespace }] = { owner: name_owner, zonefile: none, revoked: true };
+        zonefile[{ name: name, namespace: namespace }] = {
+            owner: name_owner,
+            zonefile: none,
+            revoked: true,
+        };
         print({ topic: "revoke-name", name: name, namespace: namespace, zonefile: 0x });
         return ok(true);
     }

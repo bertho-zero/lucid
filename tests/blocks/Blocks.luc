@@ -15,31 +15,61 @@ contract Blocks {
     map filled: Map<Buff<32>, bool>;
 
     // Stacks blocks (get-stacks-block-info?), at a Stacks block height.
-    readonly fn stacks_id(h: uint): Buff<32>? { return block.info(h).id_header_hash; }
-    readonly fn stacks_hash(h: uint): Buff<32>? { return block.info(h).header_hash; }
-    readonly fn stacks_time(h: uint): uint? { return block.info(h).time; }
+    readonly fn stacks_id(h: uint): Buff<32>? {
+        return block.info(h).id_header_hash;
+    }
+    readonly fn stacks_hash(h: uint): Buff<32>? {
+        return block.info(h).header_hash;
+    }
+    readonly fn stacks_time(h: uint): uint? {
+        return block.info(h).time;
+    }
 
     // Tenures (get-tenure-info?), at a Stacks block height too.
-    readonly fn tenure_time(h: uint): uint? { return block.tenure_info(h).time; }
-    readonly fn tenure_seed(h: uint): Buff<32>? { return block.tenure_info(h).vrf_seed; }
-    readonly fn tenure_burn_hash(h: uint): Buff<32>? { return block.tenure_info(h).burnchain_header_hash; }
-    readonly fn tenure_miner(h: uint): principal? { return block.tenure_info(h).miner_address; }
+    readonly fn tenure_time(h: uint): uint? {
+        return block.tenure_info(h).time;
+    }
+    readonly fn tenure_seed(h: uint): Buff<32>? {
+        return block.tenure_info(h).vrf_seed;
+    }
+    readonly fn tenure_burn_hash(h: uint): Buff<32>? {
+        return block.tenure_info(h).burnchain_header_hash;
+    }
+    readonly fn tenure_miner(h: uint): principal? {
+        return block.tenure_info(h).miner_address;
+    }
     // Typed and compiled, not run: the simnet stops on this property with an internal error.
-    readonly fn tenure_spend_winner(h: uint): uint? { return block.tenure_info(h).miner_spend_winner; }
-    readonly fn tenure_spend_total(h: uint): uint? { return block.tenure_info(h).miner_spend_total; }
-    readonly fn tenure_reward(h: uint): uint? { return block.tenure_info(h).block_reward; }
+    readonly fn tenure_spend_winner(h: uint): uint? {
+        return block.tenure_info(h).miner_spend_winner;
+    }
+    readonly fn tenure_spend_total(h: uint): uint? {
+        return block.tenure_info(h).miner_spend_total;
+    }
+    readonly fn tenure_reward(h: uint): uint? {
+        return block.tenure_info(h).block_reward;
+    }
 
     // Bitcoin blocks (get-burn-block-info?), at a Bitcoin block height; a field of the tuple is
     // read through the optional.
-    readonly fn burn_hash(bh: uint): Buff<32>? { return block.burn_info(bh).header_hash; }
-    readonly fn burn_pox(bh: uint): { addrs: List<{ hashbytes: Buff<32>, version: Buff<1> }, 2>, payout: uint }? {
+    readonly fn burn_hash(bh: uint): Buff<32>? {
+        return block.burn_info(bh).header_hash;
+    }
+    readonly fn burn_pox(
+        bh: uint,
+    ): { addrs: List<{ hashbytes: Buff<32>, version: Buff<1> }, 2>, payout: uint }? {
         return block.burn_info(bh).pox_addrs;
     }
-    readonly fn burn_payout(bh: uint): uint? { return block.burn_info(bh).pox_addrs.payout; }
+    readonly fn burn_payout(bh: uint): uint? {
+        return block.burn_info(bh).pox_addrs.payout;
+    }
 
     // Heights computed in place: the previous block, the current Bitcoin block.
-    readonly fn previous_time(): uint? { return block.info(block.height - 1).time; }
-    readonly fn current_burn_hash(): Buff<32>? { return block.burn_info(block.burn_height).header_hash; }
+    readonly fn previous_time(): uint? {
+        return block.info(block.height - 1).time;
+    }
+    readonly fn current_burn_hash(): Buff<32>? {
+        return block.burn_info(block.burn_height).header_hash;
+    }
     // The two clocks: the time of the Stacks block, the time of the Bitcoin block of its tenure.
     readonly fn both_times(h: uint): { stacks: uint, tenure: uint }? {
         let stacks = block.info(h).time?;
@@ -67,17 +97,39 @@ contract Blocks {
     }
 
     // Decoding: the type to decode is written once, in Lucid; a struct is its tuple.
-    readonly fn decode_order(payload: Buff<300>): Order? { return from_consensus_buff<Order>(payload); }
-    readonly fn decode_quotes(b: Buff<400>): List<Quote, 2>? { return from_consensus_buff<List<Quote, 2>>(b); }
-    readonly fn decode_words(b: Buff<100>): List<Ascii<4>, 3>? { return from_consensus_buff<List<Ascii<4>, 3>>(b); }
-    readonly fn decode_result(b: Buff<100>): Result<uint, int>? { return from_consensus_buff<Result<uint, int>>(b); }
-    readonly fn decode_optional(b: Buff<100>): principal?? { return from_consensus_buff<principal?>(b); }
-    readonly fn decode_uint(b: Buff<40>): uint? { return from_consensus_buff<uint>(b); }
-    readonly fn decode_int(b: Buff<40>): int? { return from_consensus_buff<int>(b); }
-    readonly fn decode_bool(b: Buff<40>): bool? { return from_consensus_buff<bool>(b); }
-    readonly fn decode_bytes(b: Buff<40>): Buff<4>? { return from_consensus_buff<Buff<4>>(b); }
-    readonly fn decode_text(b: Buff<40>): Utf8<3>? { return from_consensus_buff<Utf8<3>>(b); }
-    readonly fn decode_nested(b: Buff<100>): Nested? { return from_consensus_buff<Nested>(b); }
+    readonly fn decode_order(payload: Buff<300>): Order? {
+        return from_consensus_buff<Order>(payload);
+    }
+    readonly fn decode_quotes(b: Buff<400>): List<Quote, 2>? {
+        return from_consensus_buff<List<Quote, 2>>(b);
+    }
+    readonly fn decode_words(b: Buff<100>): List<Ascii<4>, 3>? {
+        return from_consensus_buff<List<Ascii<4>, 3>>(b);
+    }
+    readonly fn decode_result(b: Buff<100>): Result<uint, int>? {
+        return from_consensus_buff<Result<uint, int>>(b);
+    }
+    readonly fn decode_optional(b: Buff<100>): principal?? {
+        return from_consensus_buff<principal?>(b);
+    }
+    readonly fn decode_uint(b: Buff<40>): uint? {
+        return from_consensus_buff<uint>(b);
+    }
+    readonly fn decode_int(b: Buff<40>): int? {
+        return from_consensus_buff<int>(b);
+    }
+    readonly fn decode_bool(b: Buff<40>): bool? {
+        return from_consensus_buff<bool>(b);
+    }
+    readonly fn decode_bytes(b: Buff<40>): Buff<4>? {
+        return from_consensus_buff<Buff<4>>(b);
+    }
+    readonly fn decode_text(b: Buff<40>): Utf8<3>? {
+        return from_consensus_buff<Utf8<3>>(b);
+    }
+    readonly fn decode_nested(b: Buff<100>): Nested? {
+        return from_consensus_buff<Nested>(b);
+    }
 
     // An order signed as bytes, then decoded; the replay guard is the hash of the bytes. A
     // field added to the tuple is dropped by the decoding: two different buffers give the same
@@ -92,19 +144,50 @@ contract Blocks {
     }
 
     // Encoding: a Buff<N>?, N the largest encoding of a value of the type.
-    readonly fn encode_uint(n: uint): Buff<17>? { return to_consensus_buff(n); }
-    readonly fn encode_int(n: int): Buff<17>? { return to_consensus_buff(n); }
-    readonly fn encode_bool(b: bool): Buff<1>? { return to_consensus_buff(b); }
-    readonly fn encode_principal(p: principal): Buff<151>? { return to_consensus_buff(p); }
-    readonly fn encode_bytes(b: Buff<10>): Buff<15>? { return to_consensus_buff(b); }
-    readonly fn encode_ascii(s: Ascii<5>): Buff<10>? { return to_consensus_buff(s); }
-    readonly fn encode_utf8(s: Utf8<5>): Buff<25>? { return to_consensus_buff(s); }
-    readonly fn encode_list(xs: List<uint, 3>): Buff<56>? { return to_consensus_buff(xs); }
-    readonly fn encode_order(order: Order): Buff<209>? { return to_consensus_buff(order); }
-    readonly fn encode_optional(o: uint?): Buff<18>? { return to_consensus_buff(o); }
-    readonly fn encode_result(r: Result<uint, Ascii<30>>): Buff<36>? { return to_consensus_buff(r); }
-    readonly fn encode_nested(x: List<Nested?, 2>): Buff<67>? { return to_consensus_buff(x); }
-    readonly fn encode_literals(): { absent: Buff<1>?, absents: Buff<7>?, nested: Buff<2>?, text: Buff<8>?, wide: Buff<17>?, done: Buff<18>? } {
+    readonly fn encode_uint(n: uint): Buff<17>? {
+        return to_consensus_buff(n);
+    }
+    readonly fn encode_int(n: int): Buff<17>? {
+        return to_consensus_buff(n);
+    }
+    readonly fn encode_bool(b: bool): Buff<1>? {
+        return to_consensus_buff(b);
+    }
+    readonly fn encode_principal(p: principal): Buff<151>? {
+        return to_consensus_buff(p);
+    }
+    readonly fn encode_bytes(b: Buff<10>): Buff<15>? {
+        return to_consensus_buff(b);
+    }
+    readonly fn encode_ascii(s: Ascii<5>): Buff<10>? {
+        return to_consensus_buff(s);
+    }
+    readonly fn encode_utf8(s: Utf8<5>): Buff<25>? {
+        return to_consensus_buff(s);
+    }
+    readonly fn encode_list(xs: List<uint, 3>): Buff<56>? {
+        return to_consensus_buff(xs);
+    }
+    readonly fn encode_order(order: Order): Buff<209>? {
+        return to_consensus_buff(order);
+    }
+    readonly fn encode_optional(o: uint?): Buff<18>? {
+        return to_consensus_buff(o);
+    }
+    readonly fn encode_result(r: Result<uint, Ascii<30>>): Buff<36>? {
+        return to_consensus_buff(r);
+    }
+    readonly fn encode_nested(x: List<Nested?, 2>): Buff<67>? {
+        return to_consensus_buff(x);
+    }
+    readonly fn encode_literals(): {
+        absent: Buff<1>?,
+        absents: Buff<7>?,
+        nested: Buff<2>?,
+        text: Buff<8>?,
+        wide: Buff<17>?,
+        done: Buff<18>?,
+    } {
         return {
             absent: to_consensus_buff(none),
             absents: to_consensus_buff([none, none]),
@@ -114,7 +197,9 @@ contract Blocks {
             done: to_consensus_buff(ok(1)),
         };
     }
-    readonly fn encode_largest(b: Buff<1048566>): Buff<1048571>? { return to_consensus_buff(b); }
+    readonly fn encode_largest(b: Buff<1048566>): Buff<1048571>? {
+        return to_consensus_buff(b);
+    }
     // Encoded then decoded: the same order.
     readonly fn round_trip(order: Order): bool {
         let bytes = to_consensus_buff(order) ?? return false;

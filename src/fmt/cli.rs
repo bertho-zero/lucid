@@ -1,5 +1,5 @@
-// `lucidc fmt`: formats files in place, standard input, or the sources of a project; `--check`
-// writes nothing and reports each file that is not formatted.
+// `lucidc fmt`: formats files in place, the `.luc` files of folders, standard input, or the
+// sources of a project; `--check` writes nothing and reports each file that is not formatted.
 use super::{format, Error};
 use crate::ast::Module;
 use crate::diagnostics::{Diagnostic, Failure, Severity};
@@ -11,8 +11,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const HELP: &str = "Usage: lucidc fmt [FILE.luc… | -] [--check] [--manifest lucid.json]
-                 [--message-format human|json]
+pub const HELP: &str = "Usage: lucidc fmt [FILE.luc… | FOLDER… | -] [--check] [--exclude PATH]…
+                 [--manifest lucid.json] [--message-format human|json]
 
 Formats Lucid sources in the one layout of Lucid, which has no options: four spaces, 100
 columns, comments and blank lines kept. Only spaces, line breaks and trailing commas change, so
@@ -20,13 +20,17 @@ the compiler reads the same tokens and produces the same Clarity. A file is rewr
 when it changes, and left untouched otherwise; a file that the parser refuses is not
 formatted, and its error is reported.
 
-Without a file, formats the project of the manifest: the sources of its `contracts` and the
-files they import. `-` reads a source on standard input and writes it formatted on standard
-output, for an editor.
+A folder stands for the `.luc` files below it, at any depth, but in hidden folders and in
+`node_modules`. Without a file, formats the project of the manifest: the sources of its
+`contracts` and the files they import. `-` reads a source on standard input and writes it
+formatted on standard output, for an editor.
 
 Options:
   --check          write nothing, and fail if a file is not formatted, at its first line that
                    differs: for continuous integration
+  --exclude PATH   leave out this file or the files of this folder, written as the files
+                   given (relative to the current folder); `*` in it stands for any part of
+                   a name: `tests/*/invalid`. Can be repeated
   --manifest PATH  the manifest of the project to format, without a file (default:
                    lucid.json)
   --message-format FORMAT
@@ -47,10 +51,15 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
     let mut check = false;
     let mut manifest = None;
     let mut files = vec![];
+    let mut excluded = vec![];
     let mut stdin = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--check" => check = true,
+            "--exclude" => {
+                let path = args.next().ok_or("expected a value for --exclude")?;
+                excluded.push(path);
+            }
             "--manifest" => {
                 let path = args.next().ok_or("expected a value for --manifest")?;
                 manifest = Some(PathBuf::from(path));
@@ -88,7 +97,17 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
     };
     let files = match input {
         Input::Stdin => return standard_input(check),
-        Input::Files(files) => files,
+        Input::Files(paths) => {
+            let mut files = vec![];
+            for path in paths {
+                if path.is_dir() {
+                    walk(&path, &mut files).map_err(|e| format!("{}: {e}", path.display()))?;
+                } else {
+                    files.push(path);
+                }
+            }
+            files
+        }
         Input::Project(path, given) => {
             if !given && !path.exists() {
                 return Err(
@@ -100,6 +119,11 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
             project(&path)?
         }
     };
+    let mut seen = HashSet::new();
+    let files = files
+        .into_iter()
+        .filter(|f| !excluded.iter().any(|pattern| excludes(pattern, f)))
+        .filter(|f| seen.insert(identity(f)));
     let mut diagnostics = vec![];
     let mut unformatted = 0;
     for path in files {
@@ -239,7 +263,83 @@ fn imported(path: &Path, module: &Module) -> Vec<PathBuf> {
         })
         .collect()
 }
+// The `.luc` files below a folder, in the order of their names, but those of hidden folders and
+// of `node_modules`. A link to a folder is not followed.
+fn walk(folder: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+    let mut entries = fs::read_dir(folder)?.collect::<io::Result<Vec<_>>>()?;
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            if !name.starts_with('.') && name != "node_modules" {
+                walk(&path, out)?;
+            }
+        } else if name.ends_with(".luc") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+// Whether `--exclude pattern` leaves out `path`: the pattern names it or one of its folders,
+// component by component, `*` standing for any part of a name; `.` components are ignored.
+fn excludes(pattern: &str, path: &Path) -> bool {
+    let parts = |p: &Path| -> Vec<String> {
+        p.components()
+            .filter(|c| !matches!(c, std::path::Component::CurDir))
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect()
+    };
+    let pattern = parts(Path::new(pattern));
+    let path = parts(path);
+    !pattern.is_empty()
+        && pattern.len() <= path.len()
+        && pattern.iter().zip(&path).all(|(p, n)| matches(p, n))
+}
+// Whether `name` matches `pattern`, where `*` stands for any run of characters.
+fn matches(pattern: &str, name: &str) -> bool {
+    match pattern.split_once('*') {
+        None => pattern == name,
+        Some((head, rest)) => {
+            let Some(tail) = name.strip_prefix(head) else {
+                return false;
+            };
+            (0..=tail.len())
+                .filter(|&i| tail.is_char_boundary(i))
+                .any(|i| matches(rest, &tail[i..]))
+        }
+    }
+}
 // A file, whatever the path that names it.
 fn identity(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn an_exclusion_names_a_file_or_a_folder_with_stars_for_parts_of_names() {
+        for (pattern, name, expected) in [
+            ("invalid", "invalid", true),
+            ("*", "anything", true),
+            ("inv*", "invalid", true),
+            ("*lid", "invalid", true),
+            ("in*l*d", "invalid", true),
+            ("in*x", "invalid", false),
+            ("invalid", "invalids", false),
+            ("*é", "café", true),
+        ] {
+            assert_eq!(matches(pattern, name), expected, "{pattern} {name}");
+        }
+        let path = Path::new("tests/typing/invalid/a.luc");
+        assert!(excludes("tests/*/invalid", path));
+        assert!(excludes("./tests/typing", path));
+        assert!(excludes("tests/typing/invalid/a.luc", path));
+        assert!(!excludes("tests/*/valid", path));
+        assert!(!excludes("typing", path));
+        assert!(!excludes("tests/typing/invalid/a.luc/more", path));
+        assert!(!excludes("", path));
+    }
 }

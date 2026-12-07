@@ -6,8 +6,8 @@ import { proposal-script as ProposalScript } from .dao-traits;
 contract DaoMultisig {
     const DEPLOYER = tx.sender;
     const MAX_SIGNERS = 20;
-    const TIMELOCK = 86400;               // 1 day, in seconds
-    const IMPL_UPDATE_TIMELOCK = 604800;  // 7 days, in seconds
+    const TIMELOCK = 86400; // 1 day, in seconds
+    const IMPL_UPDATE_TIMELOCK = 604800; // 7 days, in seconds
 
     const ERR_DAO = err(100001);
     const ERR_SIGNER = err(100002);
@@ -30,7 +30,7 @@ contract DaoMultisig {
     state threshold: uint = 0;
     state signer_count: uint = 0;
     state nonce: uint = 0;
-    state default_expiry_duration: uint = 2592000;  // 30 days, in seconds
+    state default_expiry_duration: uint = 2592000; // 30 days, in seconds
     state pending_impl_update: ImplUpdate? = none;
 
     map signers: Map<principal, bool>;
@@ -56,9 +56,15 @@ contract DaoMultisig {
 
     // -- Reads ----------------------------------------------------------------
 
-    readonly fn get_threshold(): uint { return threshold; }
-    readonly fn get_signer_count(): uint { return signer_count; }
-    readonly fn get_nonce(): uint { return nonce; }
+    readonly fn get_threshold(): uint {
+        return threshold;
+    }
+    readonly fn get_signer_count(): uint {
+        return signer_count;
+    }
+    readonly fn get_nonce(): uint {
+        return nonce;
+    }
 
     readonly fn is_signer(addr: principal): bool {
         return signers[addr] ?? false;
@@ -92,7 +98,8 @@ contract DaoMultisig {
         let count = signer_list.len();
         require(
             DEPLOYER == tx.sender && new_threshold > 0 && new_threshold <= count && threshold == 0,
-            ERR_SANITY_SIGNER);
+            ERR_SANITY_SIGNER,
+        );
 
         signer_list.map(set_signer);
         threshold = new_threshold;
@@ -143,7 +150,11 @@ contract DaoMultisig {
         print({
             action: "dao-set-threshold",
             caller: tx.sender,
-            data: { old_threshold: threshold, new_threshold: new_threshold, signers_count: signer_count },
+            data: {
+                old_threshold: threshold,
+                new_threshold: new_threshold,
+                signers_count: signer_count,
+            },
         });
         threshold = new_threshold;
         return ok(true);
@@ -174,7 +185,11 @@ contract DaoMultisig {
         print({
             action: "dao-schedule-impl-update",
             caller: tx.sender,
-            data: { new_impl: new_impl, scheduled_at: now, executable_at: now + IMPL_UPDATE_TIMELOCK },
+            data: {
+                new_impl: new_impl,
+                scheduled_at: now,
+                executable_at: now + IMPL_UPDATE_TIMELOCK,
+            },
         });
         return ok(true);
     }
@@ -244,9 +259,7 @@ contract DaoMultisig {
 
         // Expiry first.
         require(block.time < proposal.expires_at, ERR_PROPOSAL_EXPIRED);
-        require(
-            !proposal.executed && approvals.index_of(tx.sender).is_none(),
-            ERR_SANITY_PROPOSAL);
+        require(!proposal.executed && approvals.index_of(tx.sender).is_none(), ERR_SANITY_PROPOSAL);
 
         proposals[id] = { ...proposal, approvals: napprovals };
         return ok(true);
@@ -268,7 +281,8 @@ contract DaoMultisig {
                 && contract.of(script) == proposal.script
                 && approvals >= current_threshold
                 && (now >= mature_at || proposal.urgent),
-            ERR_SANITY_PROPOSAL);
+            ERR_SANITY_PROPOSAL,
+        );
 
         proposals[id] = { ...proposal, executed: true };
         return .dao-executor.execute_proposal(script);

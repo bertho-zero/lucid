@@ -252,7 +252,7 @@ try {
   assert.deepEqual(allWarnings(quietRelayed.stderr, relayedAllowed).filter(w => !/\[(unused-import|unused-private|unused-binding|unwrap-panic)\]/.test(w)),
     // The closest `@allow` silences: the one of the function replaces the one of the contract.
     ['26:146 [unused-allow] `@allow(clarinet:noop)` silences no warning where it is written: remove it. An @allow without purpose would later silence, unreviewed, a new warning',
-      '38:27 [unused-allow] `@allow(clarinet:unused_map)` silences no warning where it is written: remove it. An @allow without purpose would later silence, unreviewed, a new warning'],
+      '40:27 [unused-allow] `@allow(clarinet:unused_map)` silences no warning where it is written: remove it. An @allow without purpose would later silence, unreviewed, a new warning'],
     quietRelayed.stderr);
   // Since 13b, a lint placed at an expression is silenced before its statement too (Placed.luc);
   // a lint on a declaration is not, and none before an import. A lint that Lucid does not relay,

@@ -35,15 +35,30 @@ contract Stdlib {
 
     // Context of the transaction, the contract, the block and the chain.
     readonly fn context(): {
-        sender: principal, caller: principal, sponsor: principal?, self: principal,
-        height: uint, time: uint, burn_height: uint, tenure_height: uint,
-        chain_id: uint, mainnet: bool, regtest: bool
+        sender: principal,
+        caller: principal,
+        sponsor: principal?,
+        self: principal,
+        height: uint,
+        time: uint,
+        burn_height: uint,
+        tenure_height: uint,
+        chain_id: uint,
+        mainnet: bool,
+        regtest: bool,
     } {
         return {
-            sender: tx.sender, caller: contract.caller, sponsor: tx.sponsor, self: contract.self,
-            height: block.height, time: block.time, burn_height: block.burn_height,
+            sender: tx.sender,
+            caller: contract.caller,
+            sponsor: tx.sponsor,
+            self: contract.self,
+            height: block.height,
+            time: block.time,
+            burn_height: block.burn_height,
             tenure_height: block.tenure_height,
-            chain_id: chain.id, mainnet: chain.is_mainnet, regtest: chain.is_regtest
+            chain_id: chain.id,
+            mainnet: chain.is_mainnet,
+            regtest: chain.is_regtest,
         };
     }
     public fn target(reader: Trait<Reader>): Result<principal, uint> {
@@ -64,7 +79,7 @@ contract Stdlib {
         return deposits[a]! == deposits[b]!;
     }
     readonly fn differs(a: uint?, b: uint?): bool {
-        return a!=b;
+        return a != b;
     }
     readonly fn forced(r: Result<uint, uint>): uint {
         return r! + 1u;
@@ -75,14 +90,25 @@ contract Stdlib {
     }
 
     // Value methods.
-    readonly fn inspect(o: uint?, r: Result<uint, uint>): { is_some: bool, is_none: bool, is_ok: bool, is_err: bool } {
+    readonly fn inspect(
+        o: uint?,
+        r: Result<uint, uint>,
+    ): { is_some: bool, is_none: bool, is_ok: bool, is_err: bool } {
         return { is_some: o.is_some(), is_none: o.is_none(), is_ok: r.is_ok(), is_err: r.is_err() };
     }
     readonly fn known(who: principal): bool {
         return deposits[who].is_some() && !deposits[who].is_none();
     }
-    readonly fn stats(xs: List<uint, 5>, x: uint): { len: uint, at: uint?, first: uint?, far: uint? } {
-        return { len: xs.len(), at: xs.index_of(x), first: xs.element_at(0u), far: xs.element_at(9u) };
+    readonly fn stats(
+        xs: List<uint, 5>,
+        x: uint,
+    ): { len: uint, at: uint?, first: uint?, far: uint? } {
+        return {
+            len: xs.len(),
+            at: xs.index_of(x),
+            first: xs.element_at(0u),
+            far: xs.element_at(9u),
+        };
     }
     readonly fn joined(a: List<uint, 2>, b: List<uint, 2>, x: uint): List<uint, 5> {
         return a.concat(b).append(x);
@@ -109,14 +135,18 @@ contract Stdlib {
 
     // clarity::: any function whose arguments are evaluated expressions.
     readonly fn qualified(a: { x: uint }, b: { y: uint }, s: Ascii<8>, who: principal): {
-        merged: { x: uint, y: uint }, part: Ascii<8>?, standard: bool, balance: uint, size: uint
+        merged: { x: uint, y: uint },
+        part: Ascii<8>?,
+        standard: bool,
+        balance: uint,
+        size: uint,
     } {
         return {
             merged: clarity::merge(a, b),
             part: clarity::`slice?`(s, 1u, 3u),
             standard: clarity::is_standard(who),
             balance: clarity::stx_get_balance(who),
-            size: clarity::len(clarity::list(1u, 2u, 3u))
+            size: clarity::len(clarity::list(1u, 2u, 3u)),
         };
     }
     public fn qualified_pay(amount: uint, recipient: principal): Result<bool, uint> {

@@ -16,7 +16,11 @@ contract DaoTreasury {
     // tx.sender designates the contract here, deliberately: it is the one issuing the transfer, as in
     // the original (as-contract … tx-sender). contract.self would produce different Clarity.
     @allow(sender-in-as-contract)
-    public fn withdraw(token: Trait<FtTrait>, amount: uint, recipient: principal): Result<bool, uint> {
+    public fn withdraw(
+        token: Trait<FtTrait>,
+        amount: uint,
+        recipient: principal,
+    ): Result<bool, uint> {
         let asset_contract = contract.of(token);
         check_dao_auth()?;
 
@@ -24,7 +28,9 @@ contract DaoTreasury {
         if asset_contract == ZEST_STX_WRAPPER_CONTRACT {
             as contract with stx(amount) { token.transfer(amount, tx.sender, recipient, none)? }
         } else {
-            as contract with ft(asset_contract, "*", amount) { token.transfer(amount, tx.sender, recipient, none)? }
+            as contract with ft(asset_contract, "*", amount) {
+                token.transfer(amount, tx.sender, recipient, none)?
+            }
         }?;
 
         print({

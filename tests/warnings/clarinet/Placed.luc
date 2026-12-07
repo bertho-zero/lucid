@@ -10,10 +10,10 @@
 // warning 20:18 [clarinet:unnecessary_tuple] `{ who: principal }` is a tuple type of a single field: use the type of its field directly
 // warning 22:22 [clarinet:unnecessary_tuple] `{ owner: principal }` is a tuple type of a single field: use the type of its field directly
 // warning 23:25 [clarinet:unused_map] map `entries` is never used
-// warning 34:46 [clarinet:noop] `c && true`: `true` is the identity element for `&&` and has no effect; write `c`
-// warning 35:64 [clarinet:noop] `(+ x u0)`: adding zero has no effect
-// warning 39:16 [clarinet:noop] `y + 0`: adding zero has no effect; write `y`
-// warning 42:16 [unused-allow] `@allow(clarinet:noop)` silences no warning where it is written: remove it. An @allow without purpose would later silence, unreviewed, a new warning
+// warning 37:16 [clarinet:noop] `c && true`: `true` is the identity element for `&&` and has no effect; write `c`
+// warning 40:32 [clarinet:noop] `(+ x u0)`: adding zero has no effect
+// warning 45:16 [clarinet:noop] `y + 0`: adding zero has no effect; write `y`
+// warning 48:16 [unused-allow] `@allow(clarinet:noop)` silences no warning where it is written: remove it. An @allow without purpose would later silence, unreviewed, a new warning
 import { ONE } from "./Single.luc";
 
 contract Placed {
@@ -30,9 +30,15 @@ contract Placed {
     readonly fn held(who: principal): uint? {
         return deposits[{ who: holders[{ owner: who }]?.who }];
     }
-    readonly fn one(): uint { return ONE.a; }
-    readonly fn flag(c: bool): bool { return c && true; }
-    readonly fn native(x: uint): uint { return clarity<uint> { (+ x u0) }; }
+    readonly fn one(): uint {
+        return ONE.a;
+    }
+    readonly fn flag(c: bool): bool {
+        return c && true;
+    }
+    readonly fn native(x: uint): uint {
+        return clarity<uint> { (+ x u0) };
+    }
     readonly fn quiet(x: uint): uint {
         @allow(clarinet:noop)
         let y = x * 1;

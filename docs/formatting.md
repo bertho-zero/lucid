@@ -6,12 +6,14 @@
 
 ```bash
 lucidc fmt examples/Token.luc examples/Collectible.luc   # rewrites the files that change
+lucidc fmt contracts                                     # the .luc files of a folder, at any depth
 lucidc fmt                                               # the project of lucid.json
 lucidc fmt --check                                       # writes nothing, fails if a file would change
 lucidc fmt - < Token.luc                                 # standard input to standard output
 ```
 
 - `lucidc fmt FILE.luc…` rewrites each file that changes in place, all at once (the new text is written beside the file with its permissions, then moved over it; a link is followed, and stays a link), and leaves the others untouched. It prints nothing when all goes well.
+- A folder stands for the `.luc` files below it, at any depth, but those of hidden folders and of `node_modules`. `--exclude PATH` leaves out a file, or the files of a folder, written as on the command line, relative to the current folder; a `*` in it stands for any part of a name, and the option can be repeated: `lucidc fmt --check tests --exclude 'tests/*/invalid'`. It selects files; it changes nothing in the layout.
 - Without a file, it formats the project of `lucid.json` (or of `--manifest PATH`): the sources of its `contracts`, and the files they import, and those that these import. The Clarity dependencies are not touched. A project that pins another version of the compiler (`"lucidc"` in the manifest) is refused, as by `lucidc build`: another version may lay out the sources otherwise.
 - `--check` writes nothing. Each file that is not formatted is an error at the first line that would change, underlined to the end of that line, then the count; the exit status is 1. `--message-format json` gives these errors as JSON, like any diagnostic ([Diagnostics as JSON](project.md#diagnostics-as-json)), and the problem matcher of GitHub Actions reads them ([Annotations](project.md#annotations-in-github-actions)).
 - `-` reads a source on standard input and writes it formatted on standard output, for an editor; with `--check`, the error names `<stdin>`.
@@ -33,6 +35,8 @@ In continuous integration, after the build:
 ```yaml
 - run: target/release/lucidc fmt --check
 ```
+
+The repository of Lucid checks its own sources so, all but the programs that the compiler refuses on purpose and the reproductions, whose text is the test: `lucidc fmt --check examples corpus tests --exclude corpus/repro --exclude 'tests/*/invalid'` ([CONTRIBUTING.md](../CONTRIBUTING.md#verification)).
 
 ## What changes and what stays
 

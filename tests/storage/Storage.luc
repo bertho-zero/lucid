@@ -118,7 +118,9 @@ contract Storage {
     }
     // A literal takes the type of the field it replaces; a nested field is rewritten by a
     // nested spread.
-    public fn set_fee(fee: uint): Result<{ fee: uint, paused: bool, inner: { low: uint, high: uint } }, uint> {
+    public fn set_fee(
+        fee: uint,
+    ): Result<{ fee: uint, paused: bool, inner: { low: uint, high: uint } }, uint> {
         config = { ...config, fee: 5 };
         config = { ...config, fee: config.fee + fee, inner: { ...config.inner, high: 9 } };
         return ok(config);

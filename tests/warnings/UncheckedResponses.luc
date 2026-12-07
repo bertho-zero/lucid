@@ -1,7 +1,7 @@
 // Warning unchecked-responses: a list of responses left in the middle of a block.
-// warning 21:9 [unchecked-responses] this statement returns a list of responses, of type List<Result<bool, uint>, 5>, that nothing handles: an err(…) returned for an element would go unnoticed, without aborting the transaction. Reduce the list with `.fold(f, ok(true))`, where f keeps the first error, then handle the result with `?`; to ignore it on purpose, `let _ = … ;`
-// warning 26:13 [unchecked-responses] this statement returns a list of responses, of type List<Result<bool, uint>, 5>, that nothing handles
-// warning 28:9 [unchecked-responses] this statement returns a list of responses, of type List<Result<bool, uint>, 2>, that nothing handles
+// warning 27:9 [unchecked-responses] this statement returns a list of responses, of type List<Result<bool, uint>, 5>, that nothing handles: an err(…) returned for an element would go unnoticed, without aborting the transaction. Reduce the list with `.fold(f, ok(true))`, where f keeps the first error, then handle the result with `?`; to ignore it on purpose, `let _ = … ;`
+// warning 32:13 [unchecked-responses] this statement returns a list of responses, of type List<Result<bool, uint>, 5>, that nothing handles
+// warning 34:9 [unchecked-responses] this statement returns a list of responses, of type List<Result<bool, uint>, 2>, that nothing handles
 contract UncheckedResponses {
     state total: uint = 0;
 
@@ -12,8 +12,14 @@ contract UncheckedResponses {
         total = total + amount;
         return true;
     }
-    private fn first_error(result: Result<bool, uint>, prior: Result<bool, uint>): Result<bool, uint> {
-        return match prior { ok(_value) => result, err(code) => err(code) };
+    private fn first_error(
+        result: Result<bool, uint>,
+        prior: Result<bool, uint>,
+    ): Result<bool, uint> {
+        return match prior {
+            ok(_value) => result,
+            err(code) => err(code),
+        };
     }
 
     // Positives: map as a statement, in a branch, list literal.

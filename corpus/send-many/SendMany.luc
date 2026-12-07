@@ -7,7 +7,10 @@ contract SendMany {
     }
 
     // Keeps the first error met, otherwise the last result.
-    private fn check_err(result: Result<bool, uint>, prior: Result<bool, uint>): Result<bool, uint> {
+    private fn check_err(
+        result: Result<bool, uint>,
+        prior: Result<bool, uint>,
+    ): Result<bool, uint> {
         return match prior {
             ok(_ok_value) => result,
             err(err_value) => err(err_value),

@@ -29,17 +29,20 @@ contract StxDefi {
 
     // STX outflow from the contract to `recipient`, capped at `amount`.
     private fn pay_out(amount: uint, recipient: principal): Result<bool, uint> {
-        return as contract with stx(amount) {
-            stx.transfer(amount, contract.self, recipient)?
-        };
+        return as contract with stx(amount) { stx.transfer(amount, contract.self, recipient)? };
     }
 
     // The parameter of the original is named `principal`, a Lucid keyword: @name keeps that name.
-    private fn calculate_accrued_interest(@name("principal") loan_principal: uint, start_block: uint): Result<uint, uint> {
+    private fn calculate_accrued_interest(
+        @name("principal") loan_principal: uint,
+        start_block: uint,
+    ): Result<uint, uint> {
         let elapsed_blocks = block.burn_height - start_block;
         let interest = loan_principal * loan_interest_rate * elapsed_blocks / 10000;
         // A loan never opened (block 0) bears no interest.
-        if start_block == 0 { return ok(0); }
+        if start_block == 0 {
+            return ok(0);
+        }
         return ok(interest);
     }
 
@@ -83,12 +86,15 @@ contract StxDefi {
 
     public fn repay(amount: uint): Result<bool, uint> {
         let loan = loan_of(tx.sender);
-        let accrued_interest =
-            calculate_accrued_interest(loan.amount, loan.last_interaction_block) ?? return ERR_NO_INTEREST;
+        let accrued_interest = calculate_accrued_interest(loan.amount, loan.last_interaction_block)
+            ?? return ERR_NO_INTEREST;
         let total_due = loan.amount + accrued_interest;
         require(total_due >= amount, ERR_OVERPAY);
         stx.transfer(amount, tx.sender, contract.self)?;
-        loans[tx.sender] = { amount: total_due - amount, last_interaction_block: block.burn_height };
+        loans[tx.sender] = {
+            amount: total_due - amount,
+            last_interaction_block: block.burn_height,
+        };
         pool_reserve += accrued_interest;
         return ok(true);
     }

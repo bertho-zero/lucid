@@ -21,18 +21,29 @@ contract Conversion {
     fungible vault_share: Token;
 
     // An acronym is written like a word, in lowercase.
-    readonly fn get_nft_by_id(token_id: uint): uint { return token_id + MAX_SUPPLY; }
+    readonly fn get_nft_by_id(token_id: uint): uint {
+        return token_id + MAX_SUPPLY;
+    }
     // A digit stays where it is written: attached to the word, or a word on its own after `_`.
     readonly fn sip010_balance(sip_010_trait: uint, amount1: uint, amount_2: uint): uint {
         return sip_010_trait + amount1 + amount_2;
     }
     // A one-letter word is a word like any other.
-    readonly fn get_pool_v_1_2(get_x_coordinate: uint): uint { return get_x_coordinate; }
-    readonly fn swap_x_for_y(token_x_trait: uint): uint { return token_x_trait; }
-    readonly fn get_token_uri(): uint { return 1; }
+    readonly fn get_pool_v_1_2(get_x_coordinate: uint): uint {
+        return get_x_coordinate;
+    }
+    readonly fn swap_x_for_y(token_x_trait: uint): uint {
+        return token_x_trait;
+    }
+    readonly fn get_token_uri(): uint {
+        return 1;
+    }
     readonly fn read(who: principal): uint {
         let mine = if who == WALLET_1 { 1 } else { 0 };
-        return (account_records[who].total_deposited ?? 0) + (account_records[who].last_seen ?? 0)
-            + last_id + vault_share.balance_of(who) + mine;
+        return (account_records[who].total_deposited ?? 0)
+            + (account_records[who].last_seen ?? 0)
+            + last_id
+            + vault_share.balance_of(who)
+            + mine;
     }
 }

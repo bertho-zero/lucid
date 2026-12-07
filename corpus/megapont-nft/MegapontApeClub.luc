@@ -111,7 +111,11 @@ contract MegapontApeClub implements .nft-trait::nft-trait {
         return market[id];
     }
 
-    public fn list_in_ustx(id: uint, price: uint, comm: Trait<CommissionTrait>): Result<bool, uint> {
+    public fn list_in_ustx(
+        id: uint,
+        price: uint,
+        comm: Trait<CommissionTrait>,
+    ): Result<bool, uint> {
         let listing = { price: price, commission: contract.of(comm) };
         require(is_sender_owner(id), ERR_NOT_AUTHORIZED);
         market[id] = listing;

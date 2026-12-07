@@ -14,19 +14,37 @@ contract Lists {
 
     // --- Applied functions: private, readonly, public.
 
-    private fn double(n: uint): uint { return n * 2; }
-    readonly fn is_even(n: uint): bool { return n % 2 == 0; }
-    private fn add(n: uint, acc: uint): uint { return n + acc; }
-    private fn scale(n: uint, factor: uint, offset: uint): uint { return n * factor + offset; }
+    private fn double(n: uint): uint {
+        return n * 2;
+    }
+    readonly fn is_even(n: uint): bool {
+        return n % 2 == 0;
+    }
+    private fn add(n: uint, acc: uint): uint {
+        return n + acc;
+    }
+    private fn scale(n: uint, factor: uint, offset: uint): uint {
+        return n * factor + offset;
+    }
     private fn tally(n: uint, acc: Stats): Stats {
-        return { count: acc.count + 1, sum: acc.sum + n, max: if n > acc.max { n } else { acc.max } };
+        return {
+            count: acc.count + 1,
+            sum: acc.sum + n,
+            max: if n > acc.max { n } else { acc.max },
+        };
     }
     private fn send_stx(payment: Payment): Result<bool, uint> {
         return stx.transfer(payment.ustx, tx.sender, payment.to);
     }
     // Keeps the first error met, otherwise the last result.
-    private fn check_err(result: Result<bool, uint>, prior: Result<bool, uint>): Result<bool, uint> {
-        return match prior { ok(_value) => result, err(code) => err(code) };
+    private fn check_err(
+        result: Result<bool, uint>,
+        prior: Result<bool, uint>,
+    ): Result<bool, uint> {
+        return match prior {
+            ok(_value) => result,
+            err(code) => err(code),
+        };
     }
     // Effects in the applied function: one write and one event per element, in order.
     private fn record(n: uint): uint {
@@ -38,9 +56,15 @@ contract Lists {
         require(n > 0, ERR_ZERO);
         return ok(n * 10);
     }
-    private fn is_vowel(c: Ascii<1>): bool { return "aeiou".index_of(c).is_some(); }
-    private fn rank(c: Ascii<1>): uint { return "abcdefgh".index_of(c) ?? 99; }
-    private fn not_zero(byte: Buff<1>): bool { return byte != 0x00; }
+    private fn is_vowel(c: Ascii<1>): bool {
+        return "aeiou".index_of(c).is_some();
+    }
+    private fn rank(c: Ascii<1>): uint {
+        return "abcdefgh".index_of(c) ?? 99;
+    }
+    private fn not_zero(byte: Buff<1>): bool {
+        return byte != 0x00;
+    }
     private fn tag(n: uint, byte: Buff<1>, c: Ascii<1>): { n: uint, byte: Buff<1>, c: Ascii<1> } {
         return { n: n, byte: byte, c: c };
     }
@@ -52,40 +76,84 @@ contract Lists {
 
     // --- map: unary, n-ary (length of the shortest sequence), mixed sequences.
 
-    readonly fn doubled(xs: List<uint, 5>): List<uint, 5> { return xs.map(double); }
-    readonly fn scaled(xs: List<uint, 5>, factors: List<uint, 3>, offsets: List<uint, 4>): List<uint, 3> {
+    readonly fn doubled(xs: List<uint, 5>): List<uint, 5> {
+        return xs.map(double);
+    }
+    readonly fn scaled(
+        xs: List<uint, 5>,
+        factors: List<uint, 3>,
+        offsets: List<uint, 4>,
+    ): List<uint, 3> {
         return xs.map(scale, factors, offsets);
     }
-    readonly fn tagged(xs: List<uint, 5>, bytes: Buff<4>, text: Ascii<8>): List<{ n: uint, byte: Buff<1>, c: Ascii<1> }, 4> {
+    readonly fn tagged(
+        xs: List<uint, 5>,
+        bytes: Buff<4>,
+        text: Ascii<8>,
+    ): List<{ n: uint, byte: Buff<1>, c: Ascii<1> }, 4> {
         return xs.map(tag, bytes, text);
     }
-    readonly fn ranks(text: Ascii<8>): List<uint, 8> { return text.map(rank); }
-    readonly fn pair_sums(xs: List<uint, 5>, ys: List<uint, 5>): List<uint, 5> { return xs.map(clarity::`+`, ys); }
-    readonly fn signed(xs: List<uint, 5>): List<int, 5> { return xs.map(clarity::to_int); }
-    readonly fn digests(items: List<Buff<4>, 2>): List<Buff<32>, 2> { return items.map(clarity::sha256); }
-    public fn record_all(xs: List<uint, 5>): Result<List<uint, 5>, uint> { return ok(xs.map(record)); }
+    readonly fn ranks(text: Ascii<8>): List<uint, 8> {
+        return text.map(rank);
+    }
+    readonly fn pair_sums(xs: List<uint, 5>, ys: List<uint, 5>): List<uint, 5> {
+        return xs.map(clarity::`+`, ys);
+    }
+    readonly fn signed(xs: List<uint, 5>): List<int, 5> {
+        return xs.map(clarity::to_int);
+    }
+    readonly fn digests(items: List<Buff<4>, 2>): List<Buff<32>, 2> {
+        return items.map(clarity::sha256);
+    }
+    public fn record_all(xs: List<uint, 5>): Result<List<uint, 5>, uint> {
+        return ok(xs.map(record));
+    }
     // An applied public function returns a list of responses.
-    public fn guard_all(xs: List<uint, 5>): Result<List<Result<uint, uint>, 5>, uint> { return ok(xs.map(guarded)); }
+    public fn guard_all(xs: List<uint, 5>): Result<List<Result<uint, uint>, 5>, uint> {
+        return ok(xs.map(guarded));
+    }
 
     // --- filter: same type as the sequence.
 
-    readonly fn evens(xs: List<uint, 5>): List<uint, 5> { return xs.filter(is_even); }
-    readonly fn vowels(text: Ascii<8>): Ascii<8> { return text.filter(is_vowel); }
-    readonly fn non_zero(bytes: Buff<4>): Buff<4> { return bytes.filter(not_zero); }
-    readonly fn even_doubles(xs: List<uint, 5>): uint { return xs.filter(is_even).map(double).fold(add, 0); }
+    readonly fn evens(xs: List<uint, 5>): List<uint, 5> {
+        return xs.filter(is_even);
+    }
+    readonly fn vowels(text: Ascii<8>): Ascii<8> {
+        return text.filter(is_vowel);
+    }
+    readonly fn non_zero(bytes: Buff<4>): Buff<4> {
+        return bytes.filter(not_zero);
+    }
+    readonly fn even_doubles(xs: List<uint, 5>): uint {
+        return xs.filter(is_even).map(double).fold(add, 0);
+    }
 
     // --- fold: f(element, accumulator), integer, tuple, response, list accumulator.
 
-    readonly fn total(xs: List<uint, 5>): uint { return xs.fold(add, 0); }
-    readonly fn total_native(xs: List<uint, 5>): uint { return xs.fold(clarity::`+`, 0); }
-    readonly fn many(xs: List<uint, 200>): uint { return xs.fold(add, 0); }
+    readonly fn total(xs: List<uint, 5>): uint {
+        return xs.fold(add, 0);
+    }
+    readonly fn total_native(xs: List<uint, 5>): uint {
+        return xs.fold(clarity::`+`, 0);
+    }
+    readonly fn many(xs: List<uint, 200>): uint {
+        return xs.fold(add, 0);
+    }
     // The element comes first: 100 - 1 would fail in the other order, here 3 - (2 - (1 - 0)).
     // This is the order the suite checks: the fold-order warning is expected.
     @allow(fold-order)
-    readonly fn alternate(xs: List<uint, 5>): int { return xs.map(clarity::to_int).fold(clarity::`-`, 0); }
-    readonly fn stats(xs: List<uint, 5>): Stats { return xs.fold(tally, { count: 0, sum: 0, max: 0 }); }
-    readonly fn reversed(xs: List<uint, 5>): List<uint, 5> { return xs.fold(prepend, []); }
-    readonly fn all_even(xs: List<uint, 5>): bool { return xs.map(is_even).fold(clarity::and, true); }
+    readonly fn alternate(xs: List<uint, 5>): int {
+        return xs.map(clarity::to_int).fold(clarity::`-`, 0);
+    }
+    readonly fn stats(xs: List<uint, 5>): Stats {
+        return xs.fold(tally, { count: 0, sum: 0, max: 0 });
+    }
+    readonly fn reversed(xs: List<uint, 5>): List<uint, 5> {
+        return xs.fold(prepend, []);
+    }
+    readonly fn all_even(xs: List<uint, 5>): bool {
+        return xs.map(is_even).fold(clarity::and, true);
+    }
     public fn send_many(recipients: List<Payment, 4>): Result<bool, uint> {
         return recipients.map(send_stx).fold(check_err, ok(true));
     }
@@ -105,24 +173,52 @@ contract Lists {
         journal = [];
         return ok(true);
     }
-    readonly fn entries(): List<uint, 5> { return journal; }
-    readonly fn capped(xs: List<uint, 5>): List<uint, 3>? { return xs.as_max_len(3); }
-    readonly fn capped_or_empty(xs: List<uint, 5>): List<uint, 3> { return xs.as_max_len(3) ?? []; }
+    readonly fn entries(): List<uint, 5> {
+        return journal;
+    }
+    readonly fn capped(xs: List<uint, 5>): List<uint, 3>? {
+        return xs.as_max_len(3);
+    }
+    readonly fn capped_or_empty(xs: List<uint, 5>): List<uint, 3> {
+        return xs.as_max_len(3) ?? [];
+    }
     // A bound above the length of the list, on purpose: Clarinet says it is unnecessary.
     @allow(clarinet:unnecessary_as_max_len)
-    readonly fn widened(xs: List<uint, 5>): List<uint, 9>? { return xs.as_max_len(9); }
-    readonly fn short_text(text: Ascii<8>): Ascii<3>? { return text.as_max_len(3); }
+    readonly fn widened(xs: List<uint, 5>): List<uint, 9>? {
+        return xs.as_max_len(9);
+    }
+    readonly fn short_text(text: Ascii<8>): Ascii<3>? {
+        return text.as_max_len(3);
+    }
 
     // --- Brackets on a sequence: none beyond its length. On a map: its read.
 
     map scores: Map<uint, uint>;
-    public fn set_score(id: uint, points: uint): Result<bool, uint> { return ok(scores.set(id, points)); }
-    readonly fn score(id: uint): uint? { return scores[id]; }
-    readonly fn item(xs: List<uint, 5>, i: uint): uint? { return xs[i]; }
-    readonly fn first(xs: List<uint, 5>): uint { return xs[0] ?? 0; }
-    readonly fn prime(i: uint): uint { return PRIMES[i] ?? 0; }
-    readonly fn letter(text: Ascii<8>, i: uint): Ascii<1>? { return text[i]; }
-    readonly fn octet(bytes: Buff<4>, i: uint): Buff<1>? { return bytes[i]; }
-    readonly fn part(xs: List<uint, 5>, start: uint, end: uint): List<uint, 5>? { return xs.slice(start, end); }
-    readonly fn replaced(xs: List<uint, 5>, i: uint, value: uint): List<uint, 5>? { return xs.replace_at(i, value); }
+    public fn set_score(id: uint, points: uint): Result<bool, uint> {
+        return ok(scores.set(id, points));
+    }
+    readonly fn score(id: uint): uint? {
+        return scores[id];
+    }
+    readonly fn item(xs: List<uint, 5>, i: uint): uint? {
+        return xs[i];
+    }
+    readonly fn first(xs: List<uint, 5>): uint {
+        return xs[0] ?? 0;
+    }
+    readonly fn prime(i: uint): uint {
+        return PRIMES[i] ?? 0;
+    }
+    readonly fn letter(text: Ascii<8>, i: uint): Ascii<1>? {
+        return text[i];
+    }
+    readonly fn octet(bytes: Buff<4>, i: uint): Buff<1>? {
+        return bytes[i];
+    }
+    readonly fn part(xs: List<uint, 5>, start: uint, end: uint): List<uint, 5>? {
+        return xs.slice(start, end);
+    }
+    readonly fn replaced(xs: List<uint, 5>, i: uint, value: uint): List<uint, 5>? {
+        return xs.replace_at(i, value);
+    }
 }

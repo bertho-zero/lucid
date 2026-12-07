@@ -7,13 +7,21 @@
 contract Ignored {
     fungible coin: Token;
 
-    private fn record(_memo: Buff<4>, amount: uint): uint { return amount; }
+    private fn record(_memo: Buff<4>, amount: uint): uint {
+        return amount;
+    }
 
     public fn mint(amount: uint, r: Result<uint, uint>): Result<bool, uint> {
         let _total = coin.mint(amount, tx.sender);
         let total = record(0x, amount);
-        let present = match some(total) { some(_) => true, none => false };
-        let decided = match r { ok(_value) => true, err(code) => code == 0 };
+        let present = match some(total) {
+            some(_) => true,
+            none => false,
+        };
+        let decided = match r {
+            ok(_value) => true,
+            err(code) => code == 0,
+        };
         return ok(present && decided);
     }
 }

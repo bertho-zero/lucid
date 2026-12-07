@@ -13,31 +13,75 @@ contract Lengths {
     private fn take(text: Ascii<8>, data: Buff<4>, items: List<Buff<2>, 3>): uint {
         return text.len() + data.len() + items.len();
     }
-    readonly fn name(): Ascii<32> { return NAME; }
-    readonly fn wide(): Utf8<32> { return WIDE; }
-    readonly fn escaped(): Ascii<8> { return ESCAPED; }
+    readonly fn name(): Ascii<32> {
+        return NAME;
+    }
+    readonly fn wide(): Utf8<32> {
+        return WIDE;
+    }
+    readonly fn escaped(): Ascii<8> {
+        return ESCAPED;
+    }
     readonly fn calls(): uint {
         return take("abc", 0x01, []) + take(NAME, HASH, [0x01, 0x0203]) + take("", 0x, [0x]);
     }
-    readonly fn concatenated(): Ascii<16> { return NAME.concat("-v9"); }
-    readonly fn joined(data: Buff<4>): Buff<8> { return data.concat(HASH); }
-    readonly fn appended(items: List<uint, 3>): List<uint, 4> { return items.append(1u); }
-    readonly fn twice(items: List<uint, 3>): List<uint, 6> { return items.concat(items); }
-    readonly fn first(items: List<Ascii<4>, 3>): Ascii<4>? { return items.element_at(0u); }
-    readonly fn letter(text: Ascii<8>): Ascii<1>? { return text.element_at(0u); }
-    readonly fn byte(data: Buff<8>): Buff<1>? { return data.element_at(1u); }
-    readonly fn found(text: Ascii<8>): uint? { return text.index_of("a"); }
-    readonly fn position(items: List<Ascii<4>, 3>): uint? { return items.index_of("ab"); }
-    readonly fn ordered(): bool { return "a" < "bcd" && 0x00 <= 0x0011 && u"a" > u"" && NAME == "other"; }
-    readonly fn mixed(flag: bool): Buff<4> { return if flag { 0x01 } else { 0x010203 }; }
-    readonly fn nested(): List<List<Ascii<3>, 2>, 2> { return [["a"], ["abc", ""]]; }
-    readonly fn sliced(text: Ascii<8>): Ascii<8>? { return clarity::`slice?`(text, 0u, 2u); }
-    readonly fn replaced(items: List<uint, 3>): List<uint, 3>? { return clarity::`replace-at?`(items, 0u, 9u); }
-    readonly fn printed(n: uint): Ascii<40> { return clarity::int_to_ascii(n); }
-    readonly fn hashed(data: Buff<64>): Buff<20> { return clarity::hash160(data); }
-    readonly fn digest(n: uint): Buff<32> { return clarity::sha256(n); }
-    readonly fn serialized(n: uint): Buff<32>? { return clarity::`to-consensus-buff?`(n); }
-    readonly fn spelled(flag: bool): Result<Ascii<5>, uint> { return clarity::`to-ascii?`(flag); }
+    readonly fn concatenated(): Ascii<16> {
+        return NAME.concat("-v9");
+    }
+    readonly fn joined(data: Buff<4>): Buff<8> {
+        return data.concat(HASH);
+    }
+    readonly fn appended(items: List<uint, 3>): List<uint, 4> {
+        return items.append(1u);
+    }
+    readonly fn twice(items: List<uint, 3>): List<uint, 6> {
+        return items.concat(items);
+    }
+    readonly fn first(items: List<Ascii<4>, 3>): Ascii<4>? {
+        return items.element_at(0u);
+    }
+    readonly fn letter(text: Ascii<8>): Ascii<1>? {
+        return text.element_at(0u);
+    }
+    readonly fn byte(data: Buff<8>): Buff<1>? {
+        return data.element_at(1u);
+    }
+    readonly fn found(text: Ascii<8>): uint? {
+        return text.index_of("a");
+    }
+    readonly fn position(items: List<Ascii<4>, 3>): uint? {
+        return items.index_of("ab");
+    }
+    readonly fn ordered(): bool {
+        return "a" < "bcd" && 0x00 <= 0x0011 && u"a" > u"" && NAME == "other";
+    }
+    readonly fn mixed(flag: bool): Buff<4> {
+        return if flag { 0x01 } else { 0x010203 };
+    }
+    readonly fn nested(): List<List<Ascii<3>, 2>, 2> {
+        return [["a"], ["abc", ""]];
+    }
+    readonly fn sliced(text: Ascii<8>): Ascii<8>? {
+        return clarity::`slice?`(text, 0u, 2u);
+    }
+    readonly fn replaced(items: List<uint, 3>): List<uint, 3>? {
+        return clarity::`replace-at?`(items, 0u, 9u);
+    }
+    readonly fn printed(n: uint): Ascii<40> {
+        return clarity::int_to_ascii(n);
+    }
+    readonly fn hashed(data: Buff<64>): Buff<20> {
+        return clarity::hash160(data);
+    }
+    readonly fn digest(n: uint): Buff<32> {
+        return clarity::sha256(n);
+    }
+    readonly fn serialized(n: uint): Buff<32>? {
+        return clarity::`to-consensus-buff?`(n);
+    }
+    readonly fn spelled(flag: bool): Result<Ascii<5>, uint> {
+        return clarity::`to-ascii?`(flag);
+    }
 
     public fn rename(next: Ascii<8>): Result<bool, uint> {
         label = next;

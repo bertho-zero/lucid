@@ -26,7 +26,9 @@ contract Aliases {
     public fn read(feed: Trait<Reader>, id: uint): Result<uint, uint> {
         return feed.read(id);
     }
-    readonly fn first(entries: List<{ owner: principal, memo: Buff<34>? }, 3>): { owner: principal, memo: Buff<34>? }? {
+    readonly fn first(
+        entries: List<{ owner: principal, memo: Buff<34>? }, 3>,
+    ): { owner: principal, memo: Buff<34>? }? {
         return entries[0];
     }
     readonly fn total(ledger: List<Payment, 4>): uint {
@@ -41,13 +43,23 @@ contract Aliases {
     readonly fn native(): Buff<34>? {
         return clarity<Buff<34>?> { none };
     }
-    readonly fn uri(): Ascii<256> { return base_uri; }
+    readonly fn uri(): Ascii<256> {
+        return base_uri;
+    }
     public fn set_uri(next: Ascii<256>): Result<bool, uint> {
         base_uri = next;
         return ok(true);
     }
-    public fn award(entry: { owner: principal, memo: Buff<34>? }): Result<bool, uint> { return badge.mint(entry, tx.sender); }
-    readonly fn limit(): uint { return LIMIT; }
-    readonly fn empty(): Buff<34>? { return EMPTY; }
-    readonly fn receipt(who: principal): Receipt? { return receipts[who]; }
+    public fn award(entry: { owner: principal, memo: Buff<34>? }): Result<bool, uint> {
+        return badge.mint(entry, tx.sender);
+    }
+    readonly fn limit(): uint {
+        return LIMIT;
+    }
+    readonly fn empty(): Buff<34>? {
+        return EMPTY;
+    }
+    readonly fn receipt(who: principal): Receipt? {
+        return receipts[who];
+    }
 }

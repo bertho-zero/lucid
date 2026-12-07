@@ -50,13 +50,23 @@ contract Aliases {
     readonly fn native(): Memo {
         return clarity<Memo> { none };
     }
-    readonly fn uri(): Uri { return base_uri; }
+    readonly fn uri(): Uri {
+        return base_uri;
+    }
     public fn set_uri(next: Uri): Result<bool, uint> {
         base_uri = next;
         return ok(true);
     }
-    public fn award(entry: Entry): Result<bool, uint> { return badge.mint(entry, tx.sender); }
-    readonly fn limit(): Units { return LIMIT; }
-    readonly fn empty(): Memo { return EMPTY; }
-    readonly fn receipt(who: Owner): Receipt? { return receipts[who]; }
+    public fn award(entry: Entry): Result<bool, uint> {
+        return badge.mint(entry, tx.sender);
+    }
+    readonly fn limit(): Units {
+        return LIMIT;
+    }
+    readonly fn empty(): Memo {
+        return EMPTY;
+    }
+    readonly fn receipt(who: Owner): Receipt? {
+        return receipts[who];
+    }
 }

@@ -12,7 +12,12 @@
 // clarity: (map-set Ledger_V2 id { ownerId: (getOwner id) })
 // The declarations exist for their published names: Clarinet's unused lints and the single-field
 // tuple of `ledger` are not the subject here.
-@allow(clarinet:unused_data_var, clarinet:unused_map, clarinet:unused_token, clarinet:unnecessary_tuple)
+@allow(
+    clarinet:unused_data_var,
+    clarinet:unused_map,
+    clarinet:unused_token,
+    clarinet:unnecessary_tuple,
+)
 contract Name {
     @name("ERR-NOT-FOUND") const ERR_NOT_FOUND = err(404);
     @name("lastId") state last_id: uint = 0;
@@ -21,16 +26,22 @@ contract Name {
     @name("Megapont-Ape-Club") nonfungible megapont_ape_club: Token<uint>;
 
     // A parameter named with a Lucid keyword: `principal`, as in corpus/stx-defi.
-    private fn calculate_accrued_interest(@name("principal") loan_principal: uint, start_block: uint): uint {
+    private fn calculate_accrued_interest(
+        @name("principal") loan_principal: uint,
+        start_block: uint,
+    ): uint {
         return loan_principal * start_block;
     }
     // @name and @allow combine, in any order.
-    @allow(unwrap-panic) @name("getOwner")
-    readonly fn owner_of(id: uint): principal {
+    @allow(unwrap-panic)
+    @name("getOwner") readonly fn owner_of(id: uint): principal {
         return megapont_ape_club.owner_of(id)!;
     }
     public fn give(id: uint, recipient: principal): Result<uint, uint> {
-        require((megapont_ape_club.owner_of(id) ?? return ERR_NOT_FOUND) == contract.self, ERR_NOT_FOUND);
+        require(
+            (megapont_ape_club.owner_of(id) ?? return ERR_NOT_FOUND) == contract.self,
+            ERR_NOT_FOUND,
+        );
         let accrued = as contract with nft(megapont_ape_club, [id]), ft(wrapped_coin, 1) {
             megapont_ape_club.transfer(id, contract.self, recipient)?;
             wrapped_coin.transfer(1, contract.self, recipient)?;

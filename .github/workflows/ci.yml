@@ -70,14 +70,18 @@ jobs:
       - run: cargo build --release --locked
       # The published Clarity of the examples (examples/clarity, the `out_dir` of lucid.json) is the
       # Clarity this commit compiles: `lucidc build --check` writes nothing and fails on a
-      # difference. Its diagnostics become annotations of the run: the problem matcher reads the
-      # human format, and is registered for this step only, as the suites below print refused
-      # programs on purpose.
-      - name: Published Clarity checked, diagnostics as annotations
+      # difference. The Lucid sources are formatted: `lucidc fmt --check` on those of the
+      # examples, of the corpus and of the tests, but the inputs of refusals and reproductions,
+      # whose text is the test (CONTRIBUTING.md). Their diagnostics become annotations of the
+      # run: the problem matcher reads the human format, and is registered for this step only, as
+      # the suites below print refused programs on purpose.
+      - name: Published Clarity and formatting checked, diagnostics as annotations
         run: |
           echo "::add-matcher::.github/lucidc-problem-matcher.json"
           code=0
           target/release/lucidc build --check --deny-warnings || code=$?
+          target/release/lucidc fmt --check examples corpus tests \
+            --exclude corpus/repro --exclude 'tests/*/invalid' || code=$?
           echo "::remove-matcher owner=lucidc::"
           echo "::remove-matcher owner=lucidc-global::"
           exit "$code"

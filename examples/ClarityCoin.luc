@@ -18,17 +18,30 @@ contract ClarityCoin implements Sip010 {
         return ok(clarity_coin.total_supply());
     }
 
-    readonly fn get_name(): Result<Ascii<32>, uint> { return ok(TOKEN_NAME); }
-    readonly fn get_symbol(): Result<Ascii<32>, uint> { return ok(TOKEN_SYMBOL); }
-    readonly fn get_decimals(): Result<uint, uint> { return ok(TOKEN_DECIMALS); }
-    readonly fn get_token_uri(): Result<Utf8<256>?, uint> { return ok(some(TOKEN_URI)); }
+    readonly fn get_name(): Result<Ascii<32>, uint> {
+        return ok(TOKEN_NAME);
+    }
+    readonly fn get_symbol(): Result<Ascii<32>, uint> {
+        return ok(TOKEN_SYMBOL);
+    }
+    readonly fn get_decimals(): Result<uint, uint> {
+        return ok(TOKEN_DECIMALS);
+    }
+    readonly fn get_token_uri(): Result<Utf8<256>?, uint> {
+        return ok(some(TOKEN_URI));
+    }
 
     public fn mint(amount: uint, recipient: principal): Result<bool, uint> {
         require(tx.sender == CONTRACT_OWNER, ERR_OWNER_ONLY);
         return clarity_coin.mint(amount, recipient);
     }
 
-    public fn transfer(amount: uint, sender: principal, recipient: principal, memo: Buff<34>?): Result<bool, uint> {
+    public fn transfer(
+        amount: uint,
+        sender: principal,
+        recipient: principal,
+        memo: Buff<34>?,
+    ): Result<bool, uint> {
         require(tx.sender == sender || contract.caller == sender, ERR_NOT_TOKEN_OWNER);
         clarity_coin.transfer(amount, sender, recipient)?;
         match memo {

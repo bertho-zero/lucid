@@ -3,7 +3,7 @@
 // warning 20:16 [unused-binding] `value` is never read
 // warning 21:17 [unused-binding] `code` is never read
 // warning 25:21 [unused-binding] `found` is never read
-// warning 30:18 [unused-binding] `inner` is never read
+// warning 32:18 [unused-binding] `inner` is never read
 // Clarinet lints that are not the subject of this file: the map is only read.
 @allow(clarinet:unused_map)
 contract UnusedBinding {
@@ -22,7 +22,9 @@ contract UnusedBinding {
         };
     }
     public fn noted(who: principal): Result<bool, uint> {
-        if let some(found) = balances[who] { print("connu"); }
+        if let some(found) = balances[who] {
+            print("connu");
+        }
         return ok(true);
     }
     readonly fn present(o: uint?): bool {
@@ -43,7 +45,9 @@ contract UnusedBinding {
     public fn ignored(r: Result<uint, uint>, who: principal): Result<bool, uint> {
         let _minted = coin.mint(1, who);
         let _ = coin.mint(2, who);
-        if let some(_) = balances[who] { print("connu"); }
+        if let some(_) = balances[who] {
+            print("connu");
+        }
         return ok(match r {
             ok(_value) => true,
             err(_) => false,

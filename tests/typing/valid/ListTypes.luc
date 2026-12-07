@@ -9,114 +9,303 @@ contract ListTypes {
     state b: Buff<4> = 0x;
     state total: uint = 0;
 
-    private fn double(n: uint): uint { return n * 2; }
-    readonly fn is_big(n: uint): bool { return n > 10; }
-    public fn checked(n: uint): Result<uint, uint> { return if n > 0 { ok(n) } else { err(1) }; }
-    public fn sure(n: uint): Result<uint, uint> { return ok(n); }
-    private fn code(c: Ascii<1>): uint { return "abc".index_of(c) ?? 0; }
-    private fn is_a(c: Ascii<1>): bool { return c == "a"; }
-    private fn is_zero(byte: Buff<1>): bool { return byte == 0x00; }
-    private fn wide(bytes: Buff<4>): uint { return bytes.len(); }
-    private fn pair(n: uint, byte: Buff<1>): { n: uint, byte: Buff<1> } { return { n: n, byte: byte }; }
-    private fn sum(n: uint, acc: uint): uint { return n + acc; }
-    private fn latest(n: uint, _acc: uint?): uint? { return some(n); }
-    private fn never(_n: uint, _acc: uint?): uint? { return none; }
-    private fn okay(_n: uint, _acc: Result<bool, uint>): Result<bool, uint> { return ok(true); }
+    private fn double(n: uint): uint {
+        return n * 2;
+    }
+    readonly fn is_big(n: uint): bool {
+        return n > 10;
+    }
+    public fn checked(n: uint): Result<uint, uint> {
+        return if n > 0 { ok(n) } else { err(1) };
+    }
+    public fn sure(n: uint): Result<uint, uint> {
+        return ok(n);
+    }
+    private fn code(c: Ascii<1>): uint {
+        return "abc".index_of(c) ?? 0;
+    }
+    private fn is_a(c: Ascii<1>): bool {
+        return c == "a";
+    }
+    private fn is_zero(byte: Buff<1>): bool {
+        return byte == 0x00;
+    }
+    private fn wide(bytes: Buff<4>): uint {
+        return bytes.len();
+    }
+    private fn pair(n: uint, byte: Buff<1>): { n: uint, byte: Buff<1> } {
+        return { n: n, byte: byte };
+    }
+    private fn sum(n: uint, acc: uint): uint {
+        return n + acc;
+    }
+    private fn latest(n: uint, _acc: uint?): uint? {
+        return some(n);
+    }
+    private fn never(_n: uint, _acc: uint?): uint? {
+        return none;
+    }
+    private fn okay(_n: uint, _acc: Result<bool, uint>): Result<bool, uint> {
+        return ok(true);
+    }
     @allow(unwrap-panic)
-    private fn push(n: uint, acc: List<uint, 10>): List<uint, 10> { return acc.append(n).as_max_len(10)!; }
-    private fn narrow(_n: uint, _acc: Buff<8>): Buff<8> { return 0x01; }
-    private fn present(o: uint?): bool { return o.is_some(); }
-    private fn count(l: List<uint, 2>): uint { return l.len(); }
-    private fn record(n: uint): bool { total = total + n; return true; }
-    private fn positive(n: int): bool { return n > 0; }
+    private fn push(n: uint, acc: List<uint, 10>): List<uint, 10> {
+        return acc.append(n).as_max_len(10)!;
+    }
+    private fn narrow(_n: uint, _acc: Buff<8>): Buff<8> {
+        return 0x01;
+    }
+    private fn present(o: uint?): bool {
+        return o.is_some();
+    }
+    private fn count(l: List<uint, 2>): uint {
+        return l.len();
+    }
+    private fn record(n: uint): bool {
+        total = total + n;
+        return true;
+    }
+    private fn positive(n: int): bool {
+        return n > 0;
+    }
     clarity {
         (define-private (native-double (n uint)) (* n u2))
         (define-public (native-public (n uint)) (ok n))
     }
 
     // map: a list of the results, of the length of the shortest sequence.
-    readonly fn map1(): List<uint, 3> { return xs.map(double); }
-    readonly fn map2(): List<bool, 3> { return xs.map(is_big); }
-    readonly fn map3(): List<Result<uint, uint>, 3> { return xs.map(checked); }
-    readonly fn map4(): List<Result<uint, uint>, 3> { return xs.map(sure); }
-    readonly fn map5(): List<uint, 8> { return s.map(code); }
-    readonly fn map6(): List<bool, 4> { return b.map(is_zero); }
-    readonly fn map7(): List<uint, 4> { return b.map(wide); }
-    readonly fn map8(): List<{ n: uint, byte: Buff<1> }, 3> { return xs.map(pair, b); }
-    readonly fn map9(): List<{ n: uint, byte: Buff<1> }, 3> { return xs.map(pair, 0x0102); }
-    readonly fn map10(): List<{ n: uint, byte: Buff<1> }, 3> { return [1].map(pair, b); }
-    readonly fn map11(): List<bool, 3> { return xs.map(double).map(is_big); }
-    readonly fn map12(): List<bool, 2> { return [none, some(1)].map(present); }
-    readonly fn map13(): List<bool, 2> { return [none, none].map(present); }
-    readonly fn map14(): List<uint, 2> { return [[], [1]].map(count); }
-    readonly fn map15(): List<uint, 3> { return xs.map(clarity::`+`, [1, 2]); }
-    readonly fn map16(): List<uint, 3> { return xs.map(clarity::`+`); }
-    readonly fn map17(): List<bool, 3> { return xs.map(clarity::`>`, xs); }
-    readonly fn map18(): List<int, 3> { return xs.map(clarity::to_int); }
-    readonly fn map19(): List<bool, 2> { return [true, false].map(clarity::not); }
-    readonly fn map20(): List<Buff<32>, 2> { return [0x01, 0x0203].map(clarity::sha256); }
-    readonly fn map21(): List<uint, 3> { return xs.map(native_double); }
-    readonly fn map22(): List<Result<uint, uint>, 3> { return xs.map(native_public); }
-    readonly fn map23(): List<uint, 5> { return clarity<List<uint, 5>> { (list u1) }.map(double); }
-    readonly fn map24(): List<uint, 3> { return [1, 2, 3].map(double); }
-    readonly fn map25(ys: List<uint, 0>): List<uint, 0> { return ys.map(double); }
-    readonly fn map26(): List<uint, 3> { return xs.map(clarity::`*`, [2, 2, 2, 2], xs); }
-    readonly fn map27(): List<Ascii<40>, 3> { return xs.map(clarity::int_to_ascii); }
-    public fn map28(): Result<List<bool, 3>, uint> { return ok(xs.map(record)); }
+    readonly fn map1(): List<uint, 3> {
+        return xs.map(double);
+    }
+    readonly fn map2(): List<bool, 3> {
+        return xs.map(is_big);
+    }
+    readonly fn map3(): List<Result<uint, uint>, 3> {
+        return xs.map(checked);
+    }
+    readonly fn map4(): List<Result<uint, uint>, 3> {
+        return xs.map(sure);
+    }
+    readonly fn map5(): List<uint, 8> {
+        return s.map(code);
+    }
+    readonly fn map6(): List<bool, 4> {
+        return b.map(is_zero);
+    }
+    readonly fn map7(): List<uint, 4> {
+        return b.map(wide);
+    }
+    readonly fn map8(): List<{ n: uint, byte: Buff<1> }, 3> {
+        return xs.map(pair, b);
+    }
+    readonly fn map9(): List<{ n: uint, byte: Buff<1> }, 3> {
+        return xs.map(pair, 0x0102);
+    }
+    readonly fn map10(): List<{ n: uint, byte: Buff<1> }, 3> {
+        return [1].map(pair, b);
+    }
+    readonly fn map11(): List<bool, 3> {
+        return xs.map(double).map(is_big);
+    }
+    readonly fn map12(): List<bool, 2> {
+        return [none, some(1)].map(present);
+    }
+    readonly fn map13(): List<bool, 2> {
+        return [none, none].map(present);
+    }
+    readonly fn map14(): List<uint, 2> {
+        return [[], [1]].map(count);
+    }
+    readonly fn map15(): List<uint, 3> {
+        return xs.map(clarity::`+`, [1, 2]);
+    }
+    readonly fn map16(): List<uint, 3> {
+        return xs.map(clarity::`+`);
+    }
+    readonly fn map17(): List<bool, 3> {
+        return xs.map(clarity::`>`, xs);
+    }
+    readonly fn map18(): List<int, 3> {
+        return xs.map(clarity::to_int);
+    }
+    readonly fn map19(): List<bool, 2> {
+        return [true, false].map(clarity::not);
+    }
+    readonly fn map20(): List<Buff<32>, 2> {
+        return [0x01, 0x0203].map(clarity::sha256);
+    }
+    readonly fn map21(): List<uint, 3> {
+        return xs.map(native_double);
+    }
+    readonly fn map22(): List<Result<uint, uint>, 3> {
+        return xs.map(native_public);
+    }
+    readonly fn map23(): List<uint, 5> {
+        return clarity<List<uint, 5>> { (list u1) }.map(double);
+    }
+    readonly fn map24(): List<uint, 3> {
+        return [1, 2, 3].map(double);
+    }
+    readonly fn map25(ys: List<uint, 0>): List<uint, 0> {
+        return ys.map(double);
+    }
+    readonly fn map26(): List<uint, 3> {
+        return xs.map(clarity::`*`, [2, 2, 2, 2], xs);
+    }
+    readonly fn map27(): List<Ascii<40>, 3> {
+        return xs.map(clarity::int_to_ascii);
+    }
+    public fn map28(): Result<List<bool, 3>, uint> {
+        return ok(xs.map(record));
+    }
 
     // filter: the type of the sequence.
-    readonly fn filter1(): List<uint, 3> { return xs.filter(is_big); }
-    readonly fn filter2(): Ascii<8> { return s.filter(is_a); }
-    readonly fn filter3(): Buff<4> { return b.filter(is_zero); }
-    readonly fn filter4(): List<bool, 2> { return [true, false].filter(clarity::not); }
-    readonly fn filter5(): List<uint, 3> { return xs.filter(is_big).map(double); }
-    readonly fn filter6(): List<int, 2> { return [1, -2].filter(positive); }
-    readonly fn filter7(ys: List<Buff<1>, 6>): List<Buff<1>, 6> { return ys.filter(is_zero); }
+    readonly fn filter1(): List<uint, 3> {
+        return xs.filter(is_big);
+    }
+    readonly fn filter2(): Ascii<8> {
+        return s.filter(is_a);
+    }
+    readonly fn filter3(): Buff<4> {
+        return b.filter(is_zero);
+    }
+    readonly fn filter4(): List<bool, 2> {
+        return [true, false].filter(clarity::not);
+    }
+    readonly fn filter5(): List<uint, 3> {
+        return xs.filter(is_big).map(double);
+    }
+    readonly fn filter6(): List<int, 2> {
+        return [1, -2].filter(positive);
+    }
+    readonly fn filter7(ys: List<Buff<1>, 6>): List<Buff<1>, 6> {
+        return ys.filter(is_zero);
+    }
 
     // fold: the smallest type that admits the initial value and the result of the function.
-    readonly fn fold1(): uint { return xs.fold(sum, 0); }
-    readonly fn fold2(): uint { return xs.fold(sum, total); }
-    readonly fn fold3(): uint { return s.map(code).fold(sum, 0); }
-    readonly fn fold4(): uint? { return xs.fold(latest, none); }
-    readonly fn fold5(): uint? { return xs.fold(never, some(9)); }
-    readonly fn fold6(): uint? { return xs.fold(never, none); }
-    readonly fn fold7(): Result<bool, uint> { return xs.fold(okay, err(4)); }
-    readonly fn fold8(): Result<bool, uint> { return xs.fold(okay, ok(false)); }
-    readonly fn fold9(): List<uint, 10> { return xs.fold(push, []); }
-    readonly fn fold10(): Buff<8> { return xs.fold(narrow, 0x0102030405); }
-    readonly fn fold11(): Buff<8> { return xs.fold(narrow, 0x); }
-    readonly fn fold12(): uint { return xs.fold(clarity::`+`, 0); }
+    readonly fn fold1(): uint {
+        return xs.fold(sum, 0);
+    }
+    readonly fn fold2(): uint {
+        return xs.fold(sum, total);
+    }
+    readonly fn fold3(): uint {
+        return s.map(code).fold(sum, 0);
+    }
+    readonly fn fold4(): uint? {
+        return xs.fold(latest, none);
+    }
+    readonly fn fold5(): uint? {
+        return xs.fold(never, some(9));
+    }
+    readonly fn fold6(): uint? {
+        return xs.fold(never, none);
+    }
+    readonly fn fold7(): Result<bool, uint> {
+        return xs.fold(okay, err(4));
+    }
+    readonly fn fold8(): Result<bool, uint> {
+        return xs.fold(okay, ok(false));
+    }
+    readonly fn fold9(): List<uint, 10> {
+        return xs.fold(push, []);
+    }
+    readonly fn fold10(): Buff<8> {
+        return xs.fold(narrow, 0x0102030405);
+    }
+    readonly fn fold11(): Buff<8> {
+        return xs.fold(narrow, 0x);
+    }
+    readonly fn fold12(): uint {
+        return xs.fold(clarity::`+`, 0);
+    }
     // The order of Clarity, element then accumulator, is intended here.
     @allow(fold-order)
-    readonly fn fold13(): uint { return xs.fold(clarity::`-`, 100); }
-    readonly fn fold14(): int { return [1, 2].fold(clarity::`*`, 1); }
-    readonly fn fold15(): bool { return [true].fold(clarity::and, true); }
-    readonly fn fold16(): bool { return [true].fold(clarity::or, false); }
-    readonly fn fold17(): uint { let seed = 0; let items = [1, 2]; return items.fold(sum, seed); }
-    readonly fn fold18(): uint { return b.fold(weigh, 0); }
-    private fn weigh(byte: Buff<1>, acc: uint): uint { return acc + clarity::buff_to_uint_be(byte); }
+    readonly fn fold13(): uint {
+        return xs.fold(clarity::`-`, 100);
+    }
+    readonly fn fold14(): int {
+        return [1, 2].fold(clarity::`*`, 1);
+    }
+    readonly fn fold15(): bool {
+        return [true].fold(clarity::and, true);
+    }
+    readonly fn fold16(): bool {
+        return [true].fold(clarity::or, false);
+    }
+    readonly fn fold17(): uint {
+        let seed = 0;
+        let items = [1, 2];
+        return items.fold(sum, seed);
+    }
+    readonly fn fold18(): uint {
+        return b.fold(weigh, 0);
+    }
+    private fn weigh(byte: Buff<1>, acc: uint): uint {
+        return acc + clarity::buff_to_uint_be(byte);
+    }
 
     // as_max_len: the same sequence under the given bound, optional.
-    readonly fn bound1(): List<uint, 2>? { return xs.as_max_len(2); }
-    readonly fn bound2(): List<uint, 20>? { return xs.as_max_len(20u); }
-    readonly fn bound3(): List<uint, 3>? { return xs.append(1).as_max_len(3); }
-    readonly fn bound4(): Ascii<3>? { return s.as_max_len(3); }
-    readonly fn bound5(): Buff<0>? { return b.as_max_len(0); }
-    readonly fn bound6(): Utf8<9>? { return u"ab".as_max_len(9); }
-    readonly fn bound7(): List<uint, 0>? { return [].as_max_len(0); }
-    readonly fn bound8(): List<uint, 2>? { return clarity<List<uint, 5>> { (list u1) }.as_max_len(2); }
-    readonly fn bound9(): List<uint, 4>? { return [].as_max_len(4); }
+    readonly fn bound1(): List<uint, 2>? {
+        return xs.as_max_len(2);
+    }
+    readonly fn bound2(): List<uint, 20>? {
+        return xs.as_max_len(20u);
+    }
+    readonly fn bound3(): List<uint, 3>? {
+        return xs.append(1).as_max_len(3);
+    }
+    readonly fn bound4(): Ascii<3>? {
+        return s.as_max_len(3);
+    }
+    readonly fn bound5(): Buff<0>? {
+        return b.as_max_len(0);
+    }
+    readonly fn bound6(): Utf8<9>? {
+        return u"ab".as_max_len(9);
+    }
+    readonly fn bound7(): List<uint, 0>? {
+        return [].as_max_len(0);
+    }
+    readonly fn bound8(): List<uint, 2>? {
+        return clarity<List<uint, 5>> { (list u1) }.as_max_len(2);
+    }
+    readonly fn bound9(): List<uint, 4>? {
+        return [].as_max_len(4);
+    }
 
     // Brackets on a value: an element of the sequence, optional.
-    readonly fn item1(): uint? { return xs[0]; }
-    readonly fn item2(): Ascii<1>? { return s[0]; }
-    readonly fn item3(): Buff<1>? { return b[total]; }
-    readonly fn item4(): uint? { return [][0]; }
-    readonly fn item5(): List<uint, 1>? { return [[1], []][0]; }
-    readonly fn item6(): uint? { return xs.map(double)[0]; }
-    readonly fn item7(): uint { return xs[1] ?? [7, 8][0] ?? 0; }
-    readonly fn slice1(): List<uint, 3>? { return xs.slice(0, 1); }
-    readonly fn slice2(): Ascii<8>? { return s.slice(0, 1); }
-    readonly fn replace1(): List<uint, 3>? { return xs.replace_at(0, 1); }
-    readonly fn replace2(): Ascii<8>? { return s.replace_at(0, "z"); }
+    readonly fn item1(): uint? {
+        return xs[0];
+    }
+    readonly fn item2(): Ascii<1>? {
+        return s[0];
+    }
+    readonly fn item3(): Buff<1>? {
+        return b[total];
+    }
+    readonly fn item4(): uint? {
+        return [][0];
+    }
+    readonly fn item5(): List<uint, 1>? {
+        return [[1], []][0];
+    }
+    readonly fn item6(): uint? {
+        return xs.map(double)[0];
+    }
+    readonly fn item7(): uint {
+        return xs[1] ?? [7, 8][0] ?? 0;
+    }
+    readonly fn slice1(): List<uint, 3>? {
+        return xs.slice(0, 1);
+    }
+    readonly fn slice2(): Ascii<8>? {
+        return s.slice(0, 1);
+    }
+    readonly fn replace1(): List<uint, 3>? {
+        return xs.replace_at(0, 1);
+    }
+    readonly fn replace2(): Ascii<8>? {
+        return s.replace_at(0, "z");
+    }
 }

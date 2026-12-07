@@ -17,7 +17,9 @@ contract Traits {
     private fn quote(feed: Trait<price_feed>, asset: uint): Result<uint, uint> {
         require(allowed(feed), NOT_FOUND);
         let price = feed.get_price(asset)?;
-        if price == 0u { return TOO_LOW; }
+        if price == 0u {
+            return TOO_LOW;
+        }
         return ok(price);
     }
     public fn priced(feed: Trait<price_feed>, asset: uint): Result<uint, uint> {

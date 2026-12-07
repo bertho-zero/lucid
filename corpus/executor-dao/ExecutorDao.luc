@@ -40,7 +40,9 @@ contract ExecutorDao {
         return extensions.set(item.extension, item.enabled);
     }
 
-    public fn set_extensions(extension_list: List<ExtensionSwitch, 200>): Result<List<bool, 200>, uint> {
+    public fn set_extensions(
+        extension_list: List<ExtensionSwitch, 200>,
+    ): Result<List<bool, 200>, uint> {
         is_self_or_extension()?;
         return ok(extension_list.map(set_extensions_iter));
     }
@@ -58,7 +60,8 @@ contract ExecutorDao {
         is_self_or_extension()?;
         require(
             executed_proposals.insert(contract.of(proposal), block.height),
-            ERR_ALREADY_EXECUTED);
+            ERR_ALREADY_EXECUTED,
+        );
         print({ event: "execute", proposal: proposal });
         return as contract with all_assets_unsafe { proposal.execute(sender)? };
     }
@@ -76,7 +79,10 @@ contract ExecutorDao {
     // --- Extension callbacks
 
     @allow(all-assets-unsafe)
-    public fn request_extension_callback(extension: Trait<ExtensionTrait>, memo: Buff<34>): Result<bool, uint> {
+    public fn request_extension_callback(
+        extension: Trait<ExtensionTrait>,
+        memo: Buff<34>,
+    ): Result<bool, uint> {
         let sender = tx.sender;
         require(is_extension(contract.caller), ERR_INVALID_EXTENSION);
         require(contract.caller == contract.of(extension), ERR_INVALID_EXTENSION);

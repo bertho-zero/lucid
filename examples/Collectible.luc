@@ -16,10 +16,18 @@ contract Collectible implements NftTrait {
     map listings: Map<uint, Quote>;
     state last_revision: uint = 0;
 
-    readonly fn get_last_token_id(): Result<uint, uint> { return ok(last_id); }
-    readonly fn get_owner(id: uint): Result<principal?, uint> { return ok(artwork.owner_of(id)); }
-    readonly fn get_token_uri(id: uint): Result<Ascii<256>?, uint> { return ok(none); }
-    readonly fn get_listing(id: uint): Quote? { return listings[id]; }
+    readonly fn get_last_token_id(): Result<uint, uint> {
+        return ok(last_id);
+    }
+    readonly fn get_owner(id: uint): Result<principal?, uint> {
+        return ok(artwork.owner_of(id));
+    }
+    readonly fn get_token_uri(id: uint): Result<Ascii<256>?, uint> {
+        return ok(none);
+    }
+    readonly fn get_listing(id: uint): Quote? {
+        return listings[id];
+    }
 
     public fn mint(): Result<uint, uint> {
         let next = last_id + 1;

@@ -15,11 +15,18 @@ import oracle from .oracle;
 import { price_source as Source } from .traits;
 import feeds, { price_source as Feed } from .feeds;
 import { price_source as Block } from .sources;
-@allow(unused-import) import { price_source as Kept } from .kept;
+@allow(unused-import)
+import { price_source as Kept } from .kept;
 
 contract UnusedImport implements Feed {
-    public fn price(id: uint): Result<uint, uint> { return ok(id + PRICE); }
-    readonly fn sum(p: Pair): uint { return p.a + p.b; }
-    readonly fn fed(id: uint): Result<uint, uint> { return feeds.price(id); }
+    public fn price(id: uint): Result<uint, uint> {
+        return ok(id + PRICE);
+    }
+    readonly fn sum(p: Pair): uint {
+        return p.a + p.b;
+    }
+    readonly fn fed(id: uint): Result<uint, uint> {
+        return feeds.price(id);
+    }
     clarity { (define-public (via (s <Block>)) (contract-call? s price u1)) }
 }

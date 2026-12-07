@@ -25,7 +25,7 @@ const HELP: &str = "Lucid → Clarity
 Usage: lucidc INPUT.luc [OPTIONS]
        lucidc build [--manifest lucid.json] [--epoch 4.1] [--clarinet PATH] [--deny-warnings]
                     [--message-format human|json]
-       lucidc fmt [FILE.luc… | -] [--check] [--manifest lucid.json]
+       lucidc fmt [FILE.luc… | FOLDER… | -] [--check] [--exclude PATH]… [--manifest lucid.json]
        lucidc --help | --version
 
 Compiles one contract, has Clarinet validate the Clarity produced, then writes it.

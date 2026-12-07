@@ -13,13 +13,18 @@ contract StorageTypes {
     state count: uint = 0;
 
     // Replaced fields: the type stays that of the base, literals included.
-    readonly fn emptied(e: Entry): Entry { return { ...e, amount: 0 }; }
+    readonly fn emptied(e: Entry): Entry {
+        return { ...e, amount: 0 };
+    }
     // A field of another type: merge replaces it, the type of the result follows.
     readonly fn relabelled(e: Entry): { amount: uint, owner: principal, memo: Ascii<10> } {
         return { ...e, memo: "relabelled" };
     }
     // An added field, and a spread of a spread.
-    readonly fn tagged(e: Entry, n: int): { amount: uint, owner: principal, memo: Ascii<4>, tag: int, extra: List<int, 2> } {
+    readonly fn tagged(
+        e: Entry,
+        n: int,
+    ): { amount: uint, owner: principal, memo: Ascii<4>, tag: int, extra: List<int, 2> } {
         return { ...{ ...e, tag: n }, amount: e.amount + 1, extra: [1, 2] };
     }
     readonly fn signed_offset(e: Entry): { amount: int, owner: principal, memo: Ascii<4> } {
@@ -37,5 +42,7 @@ contract StorageTypes {
         offset -= 3;
         return ok({ ...entry, amount: amount });
     }
-    readonly fn flag_of(id: uint): bool?? { return flags[id]; }
+    readonly fn flag_of(id: uint): bool?? {
+        return flags[id];
+    }
 }

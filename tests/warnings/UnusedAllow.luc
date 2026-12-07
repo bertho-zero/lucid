@@ -4,9 +4,9 @@
 // The `// warning LINE:COLUMN [name] message` lines give the required warnings,
 // and only them: the rest of the file is a negative case.
 // warning 17:12 [unused-allow] `@allow(unwrap-panic)` silences no warning where it is written: remove it
-// warning 21:16 [unused-allow] `@allow(unwrap-panic)` silences no warning where it is written
-// warning 25:26 [unused-allow] `@allow(unused-binding)` silences no warning where it is written
-// warning 29:12 [unused-allow] `@allow(unwrap-panic)` silences no warning where it is written
+// warning 23:16 [unused-allow] `@allow(unwrap-panic)` silences no warning where it is written
+// warning 27:26 [unused-allow] `@allow(unused-binding)` silences no warning where it is written
+// warning 31:12 [unused-allow] `@allow(unwrap-panic)` silences no warning where it is written
 // Clarinet lints that are not the subject of this file: the map is only read.
 @allow(clarinet:unused_map)
 contract UnusedAllow {
@@ -15,7 +15,9 @@ contract UnusedAllow {
     // Positives: nothing to silence in the function, in the statement, for one of the two names, and
     // a function @allow that a statement one replaces (the closest one silences).
     @allow(unwrap-panic)
-    readonly fn safe(who: principal): uint { return balances[who] ?? 0; }
+    readonly fn safe(who: principal): uint {
+        return balances[who] ?? 0;
+    }
 
     readonly fn read(who: principal): uint {
         @allow(unwrap-panic)
@@ -36,7 +38,9 @@ contract UnusedAllow {
     // Negatives: each @allow silences a warning of the function, of the statement or
     // of a block of the statement.
     @allow(unwrap-panic)
-    readonly fn assumed(who: principal): uint { return balances[who]!; }
+    readonly fn assumed(who: principal): uint {
+        return balances[who]!;
+    }
     readonly fn local(who: principal, c: bool): uint {
         @allow(unwrap-panic)
         if c {

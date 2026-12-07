@@ -13,7 +13,12 @@
 //   5. Without a file: the project of lucid.json (or of --manifest), its contracts and the files
 //      they import, transitively, its Clarity dependencies untouched; a pin of another version
 //      refused; outside a project, an error that says what to give.
-//   6. The help, and the errors of the command line.
+//   6. Folders: the `.luc` files below them, but in hidden folders and `node_modules`;
+//      `--exclude` with a path or a pattern.
+//   7. The repository: its sources are formatted, as CONTRIBUTING.md checks them, and the folders
+//      and exclusions of that command select every `.luc` file but the inputs of refusals
+//      (`tests/*/invalid`) and the reproductions (`corpus/repro`).
+//   8. The help, and the errors of the command line.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync} from 'node:fs';
@@ -152,22 +157,63 @@ try {
   check(r, 1, 'fmt outside a project');
   assert.equal(r.stderr, 'lucidc: error: no file to format: give FILE.luc… or `-`, or run `lucidc fmt` in the folder of a project (lucid.json)\n');
 
-  // 6. The help and the command line.
+  // 6. Folders and exclusions.
+  write('tree/A.luc', COUNTER);
+  write('tree/sub/B.luc', COUNTER);
+  write('tree/sub/invalid/C.luc', COUNTER);
+  write('tree/other/invalid/D.luc', COUNTER);
+  write('tree/.hidden/E.luc', COUNTER);
+  write('tree/node_modules/F.luc', COUNTER);
+  write('tree/notes.txt', 'not a source\n');
+  r = fmt(['--check', 'tree', '--exclude', 'tree/*/invalid', '--exclude', './tree/sub/B.luc']);
+  check(r, 1, 'fmt --check on a folder');
+  assert.deepEqual(r.stderr.split('\n').filter(l => / error: /.test(l)).map(l => l.split(':')[0]), ['tree/A.luc', 'lucidc']);
+  check(fmt(['tree', '--exclude', 'tree/*/inv*']), 0, 'fmt on a folder');
+  assert.equal(read('tree/A.luc'), FORMATTED);
+  assert.equal(read('tree/sub/B.luc'), FORMATTED);
+  for (const untouched of ['tree/sub/invalid/C.luc', 'tree/other/invalid/D.luc', 'tree/.hidden/E.luc', 'tree/node_modules/F.luc']) {
+    assert.equal(read(untouched), COUNTER, untouched);
+  }
+  assert.equal(read('tree/notes.txt'), 'not a source\n');
+  r = fmt(['--check', 'tree', '--exclude', 'tree']);
+  check(r, 0, 'fmt --check on an excluded folder');
+
+  // 7. The repository, as CONTRIBUTING.md checks it; then every source that its folders and
+  // exclusions should select, named one by one.
+  const repository = ['examples', 'corpus', 'tests', '--exclude', 'corpus/repro', '--exclude', 'tests/*/invalid'];
+  const contributing = readFileSync(join(root, 'CONTRIBUTING.md'), 'utf8');
+  assert.ok(contributing.includes('target/release/lucidc fmt --check ' + repository.map(a => a.includes('*') ? `'${a}'` : a).join(' ')), 'the command of CONTRIBUTING.md');
+  r = fmt(['--check', ...repository], {cwd: root});
+  check(r, 0, 'the repository is formatted');
+  const sources = [];
+  const walk = dir => {
+    for (const entry of readdirSync(join(root, dir), {withFileTypes: true}).sort((a, b) => a.name < b.name ? -1 : 1)) {
+      const path = dir ? `${dir}/${entry.name}` : entry.name;
+      if (entry.isDirectory() && !entry.name.startsWith('.') && !['node_modules', 'target', 'build'].includes(entry.name)) walk(path);
+      else if (entry.isFile() && entry.name.endsWith('.luc') && !/^tests\/[^/]+\/invalid\//.test(path) && !path.startsWith('corpus/repro/')) sources.push(path);
+    }
+  };
+  walk('');
+  assert.ok(sources.length >= 66, `${sources.length} sources`);
+  check(fmt(['--check', ...sources], {cwd: root}), 0, 'every source but the inputs of refusals and the reproductions');
+
+  // 8. The help and the command line.
   r = fmt(['--help']);
   check(r, 0, 'fmt --help');
-  assert.ok(r.stdout.startsWith('Usage: lucidc fmt [FILE.luc… | -] [--check]'), r.stdout);
-  assert.ok(spawnSync(compiler, ['--help'], {encoding: 'utf8'}).stdout.includes('lucidc fmt [FILE.luc… | -] [--check] [--manifest lucid.json]'));
+  assert.ok(r.stdout.startsWith('Usage: lucidc fmt [FILE.luc… | FOLDER… | -] [--check] [--exclude PATH]…'), r.stdout);
+  assert.ok(spawnSync(compiler, ['--help'], {encoding: 'utf8'}).stdout.includes('lucidc fmt [FILE.luc… | FOLDER… | -] [--check] [--exclude PATH]… [--manifest lucid.json]'));
   for (const [args, message] of [
     [['--bogus'], 'unknown argument for fmt `--bogus`'],
     [['-', 'Counter.luc'], '`-` reads standard input: give it alone, without a file or --manifest'],
     [['--manifest', 'lucid.json', 'Counter.luc'], '--manifest formats the sources of a project: give it without a file'],
     [['--manifest'], 'expected a value for --manifest'],
+    [['--exclude'], 'expected a value for --exclude'],
   ]) {
     r = fmt(args);
     check(r, 1, `fmt ${args.join(' ')}`);
     assert.equal(r.stderr, `lucidc: error: ${message}\n`);
   }
-  console.log(`format: ${runs} runs of lucidc fmt: files rewritten in place (permissions, links, nothing left behind), --check in both formats and as docs/formatting.md shows it, refused files, standard input, projects and their imports, a pin, the command line`);
+  console.log(`format: ${runs} runs of lucidc fmt: files rewritten in place (permissions, links, nothing left behind), --check in both formats and as docs/formatting.md shows it, refused files, standard input, projects and their imports, a pin, folders and exclusions, the command line · the ${sources.length} sources of the repository formatted`);
 } finally {
   rmSync(temporary, {recursive: true, force: true});
 }

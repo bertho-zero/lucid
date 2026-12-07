@@ -17,8 +17,12 @@ contract Externals {
     readonly fn quoted(id: uint): uint {
         return .traits.get_quote(id).unit_price + .traits.get_quote(id).last_update;
     }
-    readonly fn raw(): uint { return .traits.`getRawValue`().`Raw_Field`; }
-    readonly fn price(id: uint): Result<uint, uint> { return .BNS-V2.get_price(id); }
+    readonly fn raw(): uint {
+        return .traits.`getRawValue`().`Raw_Field`;
+    }
+    readonly fn price(id: uint): Result<uint, uint> {
+        return .BNS-V2.get_price(id);
+    }
     public fn balance(token: Trait<Fungible>, who: principal): Result<uint, uint> {
         return token.get_balance(who);
     }

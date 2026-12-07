@@ -13,9 +13,13 @@ contract NamingVault {
         fn get_price(asset_id: uint): Result<uint, uint>;
     }
 
-    readonly fn get_last_deposit_id(): uint { return last_deposit_id; }
+    readonly fn get_last_deposit_id(): uint {
+        return last_deposit_id;
+    }
 
-    readonly fn get_account_record(account_owner: principal): { total_deposited: uint, last_deposit_id: uint }? {
+    readonly fn get_account_record(
+        account_owner: principal,
+    ): { total_deposited: uint, last_deposit_id: uint }? {
         return account_records[account_owner];
     }
 
@@ -23,11 +27,17 @@ contract NamingVault {
         return vault_share.balance_of(account_owner);
     }
 
-    public fn deposit_for(account_owner: principal, deposit_amount: uint): Result<{ new_total: uint, deposit_id: uint }, uint> {
+    public fn deposit_for(
+        account_owner: principal,
+        deposit_amount: uint,
+    ): Result<{ new_total: uint, deposit_id: uint }, uint> {
         let next_id = last_deposit_id + 1u;
         let new_total = (account_records[account_owner].total_deposited ?? 0u) + deposit_amount;
         vault_share.mint(deposit_amount, account_owner)?;
-        account_records.set(account_owner, { total_deposited: new_total, last_deposit_id: next_id });
+        account_records.set(account_owner, {
+            total_deposited: new_total,
+            last_deposit_id: next_id,
+        });
         last_deposit_id = next_id;
         match some(next_id) {
             some(to_print) => print(to_print),
@@ -48,5 +58,7 @@ contract NamingVault {
     }
 
     // The principal of the contract itself, under its deployment name.
-    readonly fn is_self(who: principal): bool { return who == .naming_vault; }
+    readonly fn is_self(who: principal): bool {
+        return who == .naming_vault;
+    }
 }

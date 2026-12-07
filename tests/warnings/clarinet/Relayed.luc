@@ -13,12 +13,12 @@
 // warning 32:11 [clarinet:unused_data_var] state variable `fixed` is never assigned: a `const` would do
 // warning 33:9 [clarinet:unused_map] map `unread` is never used
 // warning 34:14 [clarinet:unused_token] fungible token `idle` is never minted
-// warning 37:51 [clarinet:noop] `x + 0`: adding zero has no effect; write `x`
-// warning 38:67 [clarinet:unnecessary_as_max_len] `xs.as_max_len(5)` is unnecessary: `xs` already has a maximum length of 3, within 5; use it directly
-// warning 39:41 [clarinet:unnecessary_tuple] `{ a: 1u }` is a tuple of a single field: use its value directly
-// warning 42:16 [unused-private] private function `hidden` is called nowhere in the contract; remove it, or keep it with `@allow(unused-private)`
-// warning 46:13 [unused-binding] `spare` is never read; to ignore the value on purpose, write `_spare` or `_`
-// warning 47:22 [unwrap-panic] `!` aborts the transaction without an error code if the value is none or err(…): the caller will not know why. Prefer `?? return err(…)`, `?` or `match`; if the failure is impossible, say so with `@allow(unwrap-panic)`
+// warning 40:16 [clarinet:noop] `x + 0`: adding zero has no effect; write `x`
+// warning 43:16 [clarinet:unnecessary_as_max_len] `xs.as_max_len(5)` is unnecessary: `xs` already has a maximum length of 3, within 5; use it directly
+// warning 46:16 [clarinet:unnecessary_tuple] `{ a: 1u }` is a tuple of a single field: use its value directly
+// warning 54:16 [unused-private] private function `hidden` is called nowhere in the contract; remove it, or keep it with `@allow(unused-private)`
+// warning 60:13 [unused-binding] `spare` is never read; to ignore the value on purpose, write `_spare` or `_`
+// warning 61:22 [unwrap-panic] `!` aborts the transaction without an error code if the value is none or err(…): the caller will not know why. Prefer `?? return err(…)`, `?` or `match`; if the failure is impossible, say so with `@allow(unwrap-panic)`
 // --dep traits=traits.clar
 import { LIMIT, SPARE } from "./Shared.luc";
 import { reader as Reader } from .traits;
@@ -33,13 +33,27 @@ contract Relayed {
     map unread: Map<uint, uint>;
     fungible idle: Token;
 
-    readonly fn limit(): uint { return LIMIT + fixed; }
-    readonly fn plus_zero(x: uint): uint { return x + 0; }
-    readonly fn widen(xs: List<uint, 3>): List<uint, 5>? { return xs.as_max_len(5); }
-    readonly fn single(): uint { return { a: 1u }.a; }
-    readonly fn errors(c: bool): Result<bool, uint> { return if c { ERR_FIRST } else { ERR_AGAIN }; }
-    readonly fn plain(): uint { return ERR_PLAIN; }
-    private fn hidden(r: Trait<Reader>): bool { return true; }
+    readonly fn limit(): uint {
+        return LIMIT + fixed;
+    }
+    readonly fn plus_zero(x: uint): uint {
+        return x + 0;
+    }
+    readonly fn widen(xs: List<uint, 3>): List<uint, 5>? {
+        return xs.as_max_len(5);
+    }
+    readonly fn single(): uint {
+        return { a: 1u }.a;
+    }
+    readonly fn errors(c: bool): Result<bool, uint> {
+        return if c { ERR_FIRST } else { ERR_AGAIN };
+    }
+    readonly fn plain(): uint {
+        return ERR_PLAIN;
+    }
+    private fn hidden(r: Trait<Reader>): bool {
+        return true;
+    }
 
     // Reported by Lucid only.
     readonly fn duplicates(o: uint?, x: int, a: uint, b: uint, c: uint): int {
@@ -47,5 +61,7 @@ contract Relayed {
         let forced = o!;
         return -x + clarity::to_int(a + b + c * forced);
     }
-    public fn quiet(): Result<bool, uint> { return ok(true); }
+    public fn quiet(): Result<bool, uint> {
+        return ok(true);
+    }
 }

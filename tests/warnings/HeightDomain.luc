@@ -1,27 +1,45 @@
 // Warning height-domain: a height of another kind than the one a family takes.
-// warning 9:62 [height-domain] `block.tenure_height` is a tenure count, but `block.tenure_info(height)` takes a Stacks block height, such as `block.height - 1`. The two differ on mainnet, where a tenure holds several blocks
-// warning 10:58 [height-domain] `block.burn_height - 1` is a Bitcoin block height, but `block.info(height)` takes a Stacks block height, such as `block.height - 1`. For a Bitcoin block, read `block.burn_info(burn_height)`
-// warning 11:60 [height-domain] `block.height - 1` is a Stacks block height, but `block.burn_info(burn_height)` takes a Bitcoin block height, such as `block.burn_height`. For the Bitcoin block of a Stacks block, read `block.tenure_info(height).burnchain_header_hash`
-// warning 12:67 [height-domain] `block.tenure_height` is a tenure count, but `block.burn_info(burn_height)` takes a Bitcoin block height, such as `block.burn_height`
-// warning 15:34 [height-domain] `tenure`, bound to `block.tenure_height - 1`, is a tenure count, but `block.tenure_info(height)` takes a Stacks block height, such as `block.height - 1`. The two differ on mainnet, where a tenure holds several blocks
+// warning 10:34 [height-domain] `block.tenure_height` is a tenure count, but `block.tenure_info(height)` takes a Stacks block height, such as `block.height - 1`. The two differ on mainnet, where a tenure holds several blocks
+// warning 13:27 [height-domain] `block.burn_height - 1` is a Bitcoin block height, but `block.info(height)` takes a Stacks block height, such as `block.height - 1`. For a Bitcoin block, read `block.burn_info(burn_height)`
+// warning 16:32 [height-domain] `block.height - 1` is a Stacks block height, but `block.burn_info(burn_height)` takes a Bitcoin block height, such as `block.burn_height`. For the Bitcoin block of a Stacks block, read `block.tenure_info(height).burnchain_header_hash`
+// warning 19:32 [height-domain] `block.tenure_height` is a tenure count, but `block.burn_info(burn_height)` takes a Bitcoin block height, such as `block.burn_height`
+// warning 23:34 [height-domain] `tenure`, bound to `block.tenure_height - 1`, is a tenure count, but `block.tenure_info(height)` takes a Stacks block height, such as `block.height - 1`. The two differ on mainnet, where a tenure holds several blocks
 contract HeightDomain {
     // Positives: a tenure count, a Bitcoin height, a Stacks height, through a binding.
-    readonly fn seed(): Buff<32>? { return block.tenure_info(block.tenure_height).vrf_seed; }
-    readonly fn stacks_time(): uint? { return block.info(block.burn_height - 1).time; }
-    readonly fn burn(): Buff<32>? { return block.burn_info(block.height - 1).header_hash; }
-    readonly fn burn_tenure(): Buff<32>? { return block.burn_info(block.tenure_height).header_hash; }
+    readonly fn seed(): Buff<32>? {
+        return block.tenure_info(block.tenure_height).vrf_seed;
+    }
+    readonly fn stacks_time(): uint? {
+        return block.info(block.burn_height - 1).time;
+    }
+    readonly fn burn(): Buff<32>? {
+        return block.burn_info(block.height - 1).header_hash;
+    }
+    readonly fn burn_tenure(): Buff<32>? {
+        return block.burn_info(block.tenure_height).header_hash;
+    }
     readonly fn bound(): uint? {
         let tenure = block.tenure_height - 1;
         return block.tenure_info(tenure).time;
     }
 
     // Negatives: the right kind, a parameter, a computed height whose kind is not stated.
-    readonly fn right(): uint? { return block.tenure_info(block.height - 1).time; }
-    readonly fn right_burn(): Buff<32>? { return block.burn_info(block.burn_height).header_hash; }
-    readonly fn given(h: uint): uint? { return block.info(h).time; }
-    readonly fn computed(start: uint): uint? { return block.info(block.burn_height - start + 10).time; }
+    readonly fn right(): uint? {
+        return block.tenure_info(block.height - 1).time;
+    }
+    readonly fn right_burn(): Buff<32>? {
+        return block.burn_info(block.burn_height).header_hash;
+    }
+    readonly fn given(h: uint): uint? {
+        return block.info(h).time;
+    }
+    readonly fn computed(start: uint): uint? {
+        return block.info(block.burn_height - start + 10).time;
+    }
 
     // Local suppression.
     @allow(height-domain)
-    readonly fn converted(): uint? { return block.tenure_info(block.tenure_height).time; }
+    readonly fn converted(): uint? {
+        return block.tenure_info(block.tenure_height).time;
+    }
 }

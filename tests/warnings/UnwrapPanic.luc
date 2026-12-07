@@ -25,7 +25,10 @@ contract UnwrapPanic {
     public fn chosen(who: principal): Result<uint, uint> {
         let balance = balances[who] ?? return err(404);
         coin.mint(balance, who)?;
-        return ok(match balances[who] { some(b) => b, none => 0 });
+        return ok(match balances[who] {
+            some(b) => b,
+            none => 0,
+        });
     }
     readonly fn negated(who: principal): bool {
         return !balances[who].is_some();

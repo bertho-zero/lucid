@@ -11,9 +11,16 @@ contract Flow {
     state count: uint = 0;
     map ledger: Map<uint, uint>;
 
-    readonly fn snapshot(): { log: uint, count: uint } { return { log: log, count: count }; }
-    public fn put(k: uint, v: uint): Result<bool, uint> { ledger[k] = v; return ok(true); }
-    public fn fund(amount: uint): Result<bool, uint> { return stx.transfer(amount, tx.sender, contract.self); }
+    readonly fn snapshot(): { log: uint, count: uint } {
+        return { log: log, count: count };
+    }
+    public fn put(k: uint, v: uint): Result<bool, uint> {
+        ledger[k] = v;
+        return ok(true);
+    }
+    public fn fund(amount: uint): Result<bool, uint> {
+        return stx.transfer(amount, tx.sender, contract.self);
+    }
     public fn reset(): Result<bool, uint> {
         log = 0;
         count = 0;
@@ -25,8 +32,12 @@ contract Flow {
     public fn nested(a: uint): Result<uint, uint> {
         log = 1;
         if a > 1 {
-            if a > 5 { return err(a); }
-            if a == 4 { return ok(40); }
+            if a > 5 {
+                return err(a);
+            }
+            if a == 4 {
+                return ok(40);
+            }
             count += a;
         }
         log = 2;
@@ -86,8 +97,14 @@ contract Flow {
 
     // if let ok(v) and if let err(e): the other side of the response gets a fresh binder.
     public fn settle(r: Result<uint, uint>): Result<uint, uint> {
-        if let ok(v) = r { log = v; } else { log = 0; }
-        if let err(e) = r { return err(e + 1000); }
+        if let ok(v) = r {
+            log = v;
+        } else {
+            log = 0;
+        }
+        if let err(e) = r {
+            return err(e + 1000);
+        }
         return ok(log);
     }
 
@@ -116,7 +133,9 @@ contract Flow {
         }
         match o {
             some(v) => print(v),
-            none => { log = 5; },
+            none => {
+                log = 5;
+            },
         }
         return ok(log);
     }
@@ -126,10 +145,14 @@ contract Flow {
         log = 3;
         match o {
             some(v) => {
-                if v > 10 { return err(v); }
+                if v > 10 {
+                    return err(v);
+                }
                 return ok(v);
             },
-            none => { return ok(0); },
+            none => {
+                return ok(0);
+            },
         }
     }
 
@@ -140,7 +163,9 @@ contract Flow {
                 log = v;
                 return ok(v);
             },
-            err(_) => { count += 1; },
+            err(_) => {
+                count += 1;
+            },
         }
         return ok(count);
     }
@@ -148,7 +173,11 @@ contract Flow {
     // Guard followed by an else if of statements, then S1 with else.
     public fn branch(c: bool, d: bool): Result<uint, uint> {
         log = 5;
-        if c { return err(1); } else if d { count += 10; }
+        if c {
+            return err(1);
+        } else if d {
+            count += 10;
+        }
         if !d {
             log = 6;
             return ok(6);
@@ -161,7 +190,9 @@ contract Flow {
     // General form outside a terminal block: (if c (begin A true) (begin B (asserts! false e))).
     public fn otherwise(a: uint, c: bool): Result<uint, uint> {
         if c {
-            if a > 3 { count += a; } else {
+            if a > 3 {
+                count += a;
+            } else {
                 log = a;
                 return err(a);
             }
@@ -174,7 +205,13 @@ contract Flow {
     public fn pick(a: uint, c: bool): Result<uint, uint> {
         if c {
             count += 1;
-            if a == 0 { return ok(100); } else if a == 1 { return err(101); } else { return ok(102); }
+            if a == 0 {
+                return ok(100);
+            } else if a == 1 {
+                return err(101);
+            } else {
+                return ok(102);
+            }
         }
         log = a;
         return ok(a);
@@ -183,7 +220,9 @@ contract Flow {
     // Guards in the body of as contract (A2, repro 30): err exit, exit after a write.
     public fn pay_out(amount: uint, to: principal): Result<bool, uint> {
         return as contract with stx(amount) {
-            if amount == 0 { return ERR_LOW; }
+            if amount == 0 {
+                return ERR_LOW;
+            }
             if amount > 1000 {
                 log = amount;
                 return ERR_HIGH;
@@ -204,17 +243,133 @@ contract Flow {
             amount
         };
         log = 1;
-        return match paid { ok(v) => ok(v), err(i) => ok(1000 + i) };
+        return match paid {
+            ok(v) => ok(v),
+            err(i) => ok(1000 + i),
+        };
     }
 
     // Depth: forty chained guards, flattened into asserts!; fifteen nested ifs (the
     // simnet no longer deploys a contract beyond eighteen, "Failed to deserialize vm.Value").
     public fn ladder(a: uint): Result<uint, uint> {
-        if a == 1 { return ok(1); } else if a == 2 { return ok(2); } else if a == 3 { return ok(3); } else if a == 4 { return ok(4); } else if a == 5 { return ok(5); } else if a == 6 { return ok(6); } else if a == 7 { return ok(7); } else if a == 8 { return ok(8); } else if a == 9 { return ok(9); } else if a == 10 { return ok(10); } else if a == 11 { return ok(11); } else if a == 12 { return ok(12); } else if a == 13 { return ok(13); } else if a == 14 { return ok(14); } else if a == 15 { return ok(15); } else if a == 16 { return ok(16); } else if a == 17 { return ok(17); } else if a == 18 { return ok(18); } else if a == 19 { return ok(19); } else if a == 20 { return ok(20); } else if a == 21 { return ok(21); } else if a == 22 { return ok(22); } else if a == 23 { return ok(23); } else if a == 24 { return ok(24); } else if a == 25 { return ok(25); } else if a == 26 { return ok(26); } else if a == 27 { return ok(27); } else if a == 28 { return ok(28); } else if a == 29 { return ok(29); } else if a == 30 { return ok(30); } else if a == 31 { return ok(31); } else if a == 32 { return ok(32); } else if a == 33 { return ok(33); } else if a == 34 { return ok(34); } else if a == 35 { return ok(35); } else if a == 36 { return ok(36); } else if a == 37 { return ok(37); } else if a == 38 { return ok(38); } else if a == 39 { return ok(39); } else if a == 40 { return ok(40); }
+        if a == 1 {
+            return ok(1);
+        } else if a == 2 {
+            return ok(2);
+        } else if a == 3 {
+            return ok(3);
+        } else if a == 4 {
+            return ok(4);
+        } else if a == 5 {
+            return ok(5);
+        } else if a == 6 {
+            return ok(6);
+        } else if a == 7 {
+            return ok(7);
+        } else if a == 8 {
+            return ok(8);
+        } else if a == 9 {
+            return ok(9);
+        } else if a == 10 {
+            return ok(10);
+        } else if a == 11 {
+            return ok(11);
+        } else if a == 12 {
+            return ok(12);
+        } else if a == 13 {
+            return ok(13);
+        } else if a == 14 {
+            return ok(14);
+        } else if a == 15 {
+            return ok(15);
+        } else if a == 16 {
+            return ok(16);
+        } else if a == 17 {
+            return ok(17);
+        } else if a == 18 {
+            return ok(18);
+        } else if a == 19 {
+            return ok(19);
+        } else if a == 20 {
+            return ok(20);
+        } else if a == 21 {
+            return ok(21);
+        } else if a == 22 {
+            return ok(22);
+        } else if a == 23 {
+            return ok(23);
+        } else if a == 24 {
+            return ok(24);
+        } else if a == 25 {
+            return ok(25);
+        } else if a == 26 {
+            return ok(26);
+        } else if a == 27 {
+            return ok(27);
+        } else if a == 28 {
+            return ok(28);
+        } else if a == 29 {
+            return ok(29);
+        } else if a == 30 {
+            return ok(30);
+        } else if a == 31 {
+            return ok(31);
+        } else if a == 32 {
+            return ok(32);
+        } else if a == 33 {
+            return ok(33);
+        } else if a == 34 {
+            return ok(34);
+        } else if a == 35 {
+            return ok(35);
+        } else if a == 36 {
+            return ok(36);
+        } else if a == 37 {
+            return ok(37);
+        } else if a == 38 {
+            return ok(38);
+        } else if a == 39 {
+            return ok(39);
+        } else if a == 40 {
+            return ok(40);
+        }
         return ok(0);
     }
     public fn nest(a: uint): Result<uint, uint> {
-        if a > 0 { if a > 1 { if a > 2 { if a > 3 { if a > 4 { if a > 5 { if a > 6 { if a > 7 { if a > 8 { if a > 9 { if a > 10 { if a > 11 { if a > 12 { if a > 13 { if a > 14 { if a > 15 { return err(a); } count += 1; } } } } } } } } } } } } } } } 
+        if a > 0 {
+            if a > 1 {
+                if a > 2 {
+                    if a > 3 {
+                        if a > 4 {
+                            if a > 5 {
+                                if a > 6 {
+                                    if a > 7 {
+                                        if a > 8 {
+                                            if a > 9 {
+                                                if a > 10 {
+                                                    if a > 11 {
+                                                        if a > 12 {
+                                                            if a > 13 {
+                                                                if a > 14 {
+                                                                    if a > 15 {
+                                                                        return err(a);
+                                                                    }
+                                                                    count += 1;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         return ok(a);
     }
 
