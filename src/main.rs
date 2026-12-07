@@ -1,6 +1,9 @@
 mod ast;
 mod clarity;
 mod diagnostics;
+// Used by `lucidc fmt` from step 13c-2; until then by its tests only.
+#[cfg_attr(not(test), allow(dead_code))]
+mod fmt;
 mod lexer;
 mod lint;
 mod lower;
