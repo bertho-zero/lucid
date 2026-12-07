@@ -1195,9 +1195,11 @@ contract BondStaker {
         // The last shares out remove the denominator: a pot `sync-rewards` would
         // still credit to this epoch must be recognised first; dust does not.
         require(
-            !(shares_left == 0
+            !(
+                shares_left == 0
                 && get_reward_epoch() == some(epoch)
-                && get_recognizable_rewards() > 0),
+                && get_recognizable_rewards() > 0
+            ),
             ERR_REWARDS_PENDING,
         );
         // Future rewards split by what remains; `credit-offset` keeps the credit.

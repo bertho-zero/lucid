@@ -32,6 +32,11 @@ pub enum Doc {
     // A comment that ends its line, printed before the next line break. No text may follow it
     // on its line: a group that would put some there breaks.
     LineSuffix(String),
+    // After a group (named by its id) that a closing bracket may end: a space when the group
+    // stays on one line, or when it breaks and the current line is that bracket, at the
+    // indentation of the line that opened it, with room for what follows; a line break
+    // otherwise. The `{` after a condition written between parentheses: `) {`.
+    AfterClose(usize),
 }
 #[derive(Clone, Debug)]
 pub struct Group {
@@ -97,7 +102,7 @@ pub fn flat(d: Doc) -> Doc {
         Doc::Group(g) => flat(g.contents),
         Doc::Concat(parts) => concat(parts.into_iter().map(flat).collect()),
         Doc::Indent(d) => indent(flat(*d)),
-        Doc::Line => text(" "),
+        Doc::Line | Doc::AfterClose(_) => text(" "),
         Doc::SoftLine => Doc::Nil,
         Doc::IfBreak(_, f, _) => flat(*f),
         other => other,
@@ -108,7 +113,7 @@ pub fn flat_width(d: &Doc) -> Option<usize> {
     Some(match d {
         Doc::Nil | Doc::SoftLine => 0,
         Doc::Text(s) => width(s),
-        Doc::Line => 1,
+        Doc::Line | Doc::AfterClose(_) => 1,
         Doc::Verbatim(s) if !s.contains('\n') => width(s),
         Doc::Concat(parts) => parts.iter().map(flat_width).sum::<Option<usize>>()?,
         Doc::Indent(d) => flat_width(d)?,
@@ -130,7 +135,38 @@ pub fn will_break(d: &Doc) -> bool {
         Doc::Group(g) => g.broken || will_break(&g.contents),
         // The broken layout only counts once its group breaks.
         Doc::IfBreak(_, flat, _) => will_break(flat),
-        Doc::Nil | Doc::Text(_) | Doc::Line | Doc::SoftLine | Doc::LineSuffix(_) => false,
+        Doc::Nil
+        | Doc::Text(_)
+        | Doc::Line
+        | Doc::SoftLine
+        | Doc::LineSuffix(_)
+        | Doc::AfterClose(_) => false,
+    }
+}
+// Whether the document holds a comment that ends its line: text after it goes to the next line.
+pub fn ends_a_line(d: &Doc) -> bool {
+    match d {
+        Doc::LineSuffix(_) => true,
+        Doc::Concat(parts) => parts.iter().any(ends_a_line),
+        Doc::Indent(d) => ends_a_line(d),
+        Doc::Group(g) => ends_a_line(&g.contents) || g.states.iter().any(ends_a_line),
+        Doc::IfBreak(b, f, _) => ends_a_line(b) || ends_a_line(f),
+        _ => false,
+    }
+}
+// Whether the last thing the document prints is a comment that ends its line.
+pub fn ends_with_comment(d: &Doc) -> bool {
+    match d {
+        Doc::LineSuffix(_) => true,
+        Doc::Concat(parts) => parts
+            .iter()
+            .rev()
+            .find(|p| !matches!(p, Doc::Nil))
+            .is_some_and(ends_with_comment),
+        Doc::Indent(d) => ends_with_comment(d),
+        Doc::Group(g) => ends_with_comment(&g.contents),
+        Doc::IfBreak(b, f, _) => ends_with_comment(b) || ends_with_comment(f),
+        _ => false,
     }
 }
 // Marks broken every group that holds a forced line break. A group with other layouts is not
@@ -155,7 +191,12 @@ fn propagate(d: &mut Doc) -> bool {
             propagate(b);
             propagate(flat)
         }
-        Doc::Nil | Doc::Text(_) | Doc::Line | Doc::SoftLine | Doc::LineSuffix(_) => false,
+        Doc::Nil
+        | Doc::Text(_)
+        | Doc::Line
+        | Doc::SoftLine
+        | Doc::LineSuffix(_)
+        | Doc::AfterClose(_) => false,
     }
 }
 
@@ -175,6 +216,7 @@ pub fn print(mut doc: Doc) -> String {
         column: 0,
         suffixes: vec![],
         modes: HashMap::new(),
+        starts: HashMap::new(),
     };
     p.run(&doc);
     p.out
@@ -186,6 +228,8 @@ struct Printer {
     suffixes: Vec<String>,
     // How each group with an id was printed.
     modes: HashMap<usize, Mode>,
+    // Where each group with an id starts in `out`.
+    starts: HashMap<usize, usize>,
 }
 type Command<'d> = (usize, Mode, &'d Doc);
 impl Printer {
@@ -203,6 +247,15 @@ impl Printer {
     fn fresh(&self) -> bool {
         let line = self.out.rsplit('\n').next().unwrap_or("");
         line.bytes().all(|b| b == b' ')
+    }
+    // Whether the group `id` broke over lines and the current line, its last one, stands at the
+    // indentation `indent`: a closing bracket, at that of the line that opened it.
+    fn closes(&self, id: usize, indent: usize) -> bool {
+        let line = self.out.rsplit('\n').next().unwrap_or("");
+        let start = self.starts.get(&id).copied().unwrap_or(self.out.len());
+        self.modes.get(&id) == Some(&Mode::Break)
+            && self.out[start..].contains('\n')
+            && line.len() - line.trim_start_matches(' ').len() == indent
     }
     fn flush(&mut self) {
         for s in std::mem::take(&mut self.suffixes) {
@@ -247,8 +300,22 @@ impl Printer {
                     };
                     if let Some(id) = g.id {
                         self.modes.insert(id, chosen.1);
+                        self.starts.insert(id, self.out.len());
                     }
                     commands.push(chosen);
+                }
+                Doc::AfterClose(id) => {
+                    let space = text(" ");
+                    let broke = self.modes.get(id) == Some(&Mode::Break);
+                    let follows =
+                        self.closes(*id, ind) && self.fits((ind, Mode::Flat, &space), &commands);
+                    if !broke || follows {
+                        self.out.push(' ');
+                        self.column += 1;
+                    } else {
+                        self.flush();
+                        self.newline(ind);
+                    }
                 }
                 Doc::Line | Doc::SoftLine if mode == Mode::Flat => {
                     if matches!(d, Doc::Line) {
@@ -329,6 +396,11 @@ impl Printer {
                     };
                     stack.push((mode, if m == Mode::Break { b } else { f }));
                 }
+                // As a line break once its group broke, as a space before.
+                Doc::AfterClose(id) => match self.modes.get(id) {
+                    Some(Mode::Break) => return true,
+                    _ => left -= 1,
+                },
                 Doc::LineSuffix(_) => suffix = true,
             }
         }

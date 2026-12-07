@@ -308,9 +308,14 @@ contract BondBridge {
 
     /// Whether `claim-btc-address` takes the shape: p2pkh, p2sh-p2wpkh, p2wpkh.
     readonly fn is_provable_address(address: Address): bool {
-        // p2pkh (0x00), p2sh-p2wpkh (0x02), p2wpkh (0x04)
-        return (address.version == 0x00 || address.version == 0x02 || address.version == 0x04)
-            && address.hashbytes.len() == 20;
+        return (
+            // p2pkh
+            address.version == 0x00
+            // p2sh-p2wpkh
+            || address.version == 0x02
+            // p2wpkh
+            || address.version == 0x04
+        ) && address.hashbytes.len() == 20;
     }
 
     /// Whether `hashbytes` derives from `public-key` under the address version;

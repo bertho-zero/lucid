@@ -211,6 +211,48 @@ contract Vault {
 }
 ```
 
+**Parentheses.** A parenthesis stays on one line when it fits. When it does not, or when it holds a comment on its own line or at the end of a line, it breaks like the arguments of a call: its content one level deeper, `)` on its own line at the indentation of the line that opened it; a chain of operators that is all it holds keeps its operators at the indentation of its first operand. After a parenthesis that a comment breaks, an operator follows `)`; so does the `{` of an `if` or a `match` whose condition starts with a parenthesis that breaks: `) && size == 20`, `) {`. The index of `a[i]` breaks the same way. A tuple, a list, an `if`, a `match` or an asset block between parentheses breaks alone, as the last argument of a call: `(match x {` … `})`.
+
+```lucid unformatted
+readonly fn is_provable(version: Buff<1>, size: uint): bool {
+    return (
+        // p2pkh
+        version == 0x00
+        // p2sh-p2wpkh
+        || version == 0x02
+        // p2wpkh
+        || version == 0x04) && size == 20;
+}
+readonly fn keyhash_size(version: Buff<1>): uint {
+    if (version == 0x00 // p2pkh
+        || version == 0x04 // p2wpkh
+    ) { return 20; }
+    return 32;
+}
+```
+
+```lucid
+readonly fn is_provable(version: Buff<1>, size: uint): bool {
+    return (
+        // p2pkh
+        version == 0x00
+        // p2sh-p2wpkh
+        || version == 0x02
+        // p2wpkh
+        || version == 0x04
+    ) && size == 20;
+}
+readonly fn keyhash_size(version: Buff<1>): uint {
+    if (
+        version == 0x00 // p2pkh
+        || version == 0x04 // p2wpkh
+    ) {
+        return 20;
+    }
+    return 32;
+}
+```
+
 **Types** stay on one line, but the fields of a `struct` or of the tuple of a `type` alias, and a return type that does not fit on the line `): Type {` once the parameters are broken: those break one field per line.
 
 ```lucid unformatted
@@ -232,7 +274,7 @@ readonly fn price_of(asset: principal): Result<{ price: uint, decimals: uint }, 
 }
 ```
 
-**Comments.** A comment on its own line stays on its own line, at the indentation of the code that follows it; before a `}`, at that of the code before it. A comment at the end of a line stays at the end of that line, after one space: aligned comments are not kept aligned. A block comment on the line of a token, before it, stays before it (`/* why */ x`). A `//` comment ends its line, so the list or the expression that holds one breaks there. `///` comments are kept like the others, on their own line before what they document.
+**Comments.** A comment on its own line stays on its own line, at the indentation of the code that follows it; before a `}`, at that of the code before it. A comment at the end of a line stays at the end of that line, after one space: aligned comments are not kept aligned. A block comment on the line of a token, before it, stays before it (`/* why */ x`). A `//` comment ends its line, so the list, the parenthesis or the expression that holds one breaks there. `///` comments are kept like the others, on their own line before what they document.
 
 ```lucid unformatted
 contract Fees {

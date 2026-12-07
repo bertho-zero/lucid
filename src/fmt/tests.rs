@@ -454,6 +454,178 @@ fn comments_in_awkward_places() {
 }
 
 #[test]
+fn a_parenthesis_that_spans_lines_holds_its_content_one_level_deeper() {
+    // v0.14, E13. A parenthesis that does not fit, or that holds a comment on its own line or at
+    // the end of a line, breaks as the arguments of a call: its content one level deeper, a chain
+    // there with its operators at the indentation of its first operand, `)` on its own line; a
+    // glued block comment does not break it. After a parenthesis that a comment breaks, an
+    // operator follows `)`; so does the `{` of a condition that starts with a parenthesis
+    // (`) {`). An index breaks the same way; a `match` between parentheses breaks alone, unless
+    // a comment ends it, which would then stand after `)`; a chain that holds an `if` broken by
+    // its statements breaks before its operators, as it did.
+    check(
+        r#"contract Parens {
+    readonly fn shape(version: Buff<1>, size: uint, o: uint?): bool {
+        // E13: a comment before each operand.
+        let provable = (
+            // p2pkh
+            version == 0x00
+            // p2wpkh
+            || version == 0x04) && size == 20;
+        // Nested, a comment before the first operand of each.
+        let nested = (
+            // either
+            (
+                // the first
+                version == 0x00 || version == 0x04)
+            && size == 20) || size == 32;
+        // A comment after the last operand, before `)`.
+        let after = (version == 0x00 || version == 0x04
+            // no other version
+        ) && size == 20;
+        // A comment at the end of an operand line.
+        let trailing = (version == 0x00 // p2pkh
+            || version == 0x04 // p2wpkh
+        ) && size == 20;
+        // Short enough for one line without its comment, broken by it.
+        let short = (
+            // only one
+            size) + 1;
+        // Glued block comments do not break it.
+        let glued = (/* the */ size /* only */) + 1;
+        // Long: broken by its width alone, its operators at the indentation of the first.
+        let long = (version == 0x00000000000000000000 || version == 0x04000000000000000000000000 || version == 0x05) && size == 20;
+        // A comment that ends the line of `(`.
+        let open = ( // either
+            version == 0x00 || version == 0x04) && size == 20;
+        // The condition of an `if`, the subject of a `match`: `) {`.
+        if (
+            // p2pkh
+            version == 0x00
+            // p2wpkh
+            || version == 0x04) {
+            return size == 20;
+        }
+        require((
+            // p2pkh
+            version == 0x00
+            // p2wpkh
+            || version == 0x04) && size == 20, ERR_SHAPE);
+        let n = match (o // the amount
+        ) { some(v) => v, none => 0 };
+        // An index; a `match` between parentheses breaks alone, unless a comment ends it.
+        let i = sizes[ // the version
+            version];
+        let m = (match o { some(v) => v, none => 0 }) + n;
+        let c = (match o { some(v) => v, none => 0 } // the amount
+        ) + n;
+        let s = size + (if version == 0x00 { print(size); 20 } else { 32 });
+        if (version == 0x00) { return true; }
+        return provable && nested;
+    }
+}
+"#,
+        r#"contract Parens {
+    readonly fn shape(version: Buff<1>, size: uint, o: uint?): bool {
+        // E13: a comment before each operand.
+        let provable = (
+            // p2pkh
+            version == 0x00
+            // p2wpkh
+            || version == 0x04
+        ) && size == 20;
+        // Nested, a comment before the first operand of each.
+        let nested = (
+            // either
+            (
+                // the first
+                version == 0x00 || version == 0x04
+            ) && size == 20
+        ) || size == 32;
+        // A comment after the last operand, before `)`.
+        let after = (
+            version == 0x00 || version == 0x04
+            // no other version
+        ) && size == 20;
+        // A comment at the end of an operand line.
+        let trailing = (
+            version == 0x00 // p2pkh
+            || version == 0x04 // p2wpkh
+        ) && size == 20;
+        // Short enough for one line without its comment, broken by it.
+        let short = (
+            // only one
+            size
+        ) + 1;
+        // Glued block comments do not break it.
+        let glued = (/* the */ size /* only */) + 1;
+        // Long: broken by its width alone, its operators at the indentation of the first.
+        let long = (
+            version == 0x00000000000000000000
+            || version == 0x04000000000000000000000000
+            || version == 0x05
+        )
+            && size == 20;
+        // A comment that ends the line of `(`.
+        let open = ( // either
+            version == 0x00 || version == 0x04
+        ) && size == 20;
+        // The condition of an `if`, the subject of a `match`: `) {`.
+        if (
+            // p2pkh
+            version == 0x00
+            // p2wpkh
+            || version == 0x04
+        ) {
+            return size == 20;
+        }
+        require(
+            (
+                // p2pkh
+                version == 0x00
+                // p2wpkh
+                || version == 0x04
+            ) && size == 20,
+            ERR_SHAPE,
+        );
+        let n = match (
+            o // the amount
+        ) {
+            some(v) => v,
+            none => 0,
+        };
+        // An index; a `match` between parentheses breaks alone, unless a comment ends it.
+        let i = sizes[ // the version
+            version
+        ];
+        let m = (match o {
+            some(v) => v,
+            none => 0,
+        }) + n;
+        let c = (
+            match o {
+                some(v) => v,
+                none => 0,
+            } // the amount
+        ) + n;
+        let s = size
+            + (if version == 0x00 {
+                print(size);
+                20
+            } else {
+                32
+            });
+        if (version == 0x00) {
+            return true;
+        }
+        return provable && nested;
+    }
+}
+"#,
+    );
+}
+
+#[test]
 fn imports_attributes_and_lists() {
     // An import of several items and a long `@allow` break like a list; an import of one item
     // stays on its line; a long list breaks one item per line; an operator after a `match`

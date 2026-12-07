@@ -182,6 +182,11 @@ enum E {
 }
 impl E {
     fn doc(self) -> Doc {
+        self.doc_in(true)
+    }
+    // `indented`: a chain that breaks indents its continuation one level; not when it is all a
+    // bracket holds, its operators then at the indentation of its first operand.
+    fn doc_in(self, indented: bool) -> Doc {
         match self {
             E::Leaf(d, _) => d,
             E::Infix { first, rest, .. } => {
@@ -189,12 +194,17 @@ impl E {
                 for (op, e) in rest {
                     tail.extend([Doc::Line, op, text(" "), e.doc()]);
                 }
+                let tail = if indented {
+                    indent(concat(tail))
+                } else {
+                    concat(tail)
+                };
                 let first = first.doc();
                 if will_break(&first) {
                     // `} ?? return e`: the operators follow a block that breaks.
-                    concat(vec![first, group(indent(concat(tail)))])
+                    concat(vec![first, group(tail)])
                 } else {
-                    group(concat(vec![first, indent(concat(tail))]))
+                    group(concat(vec![first, tail]))
                 }
             }
         }
@@ -797,15 +807,7 @@ impl<'a> Reader<'a> {
         match written {
             Some(c) => {
                 let Tok { lead, trail, .. } = c;
-                let carrier = Tok {
-                    kind: Kind::Symbol,
-                    text: String::new(),
-                    at: 0,
-                    end: 0,
-                    lead,
-                    trail: vec![],
-                };
-                body.extend([self.leaf(carrier), comma]);
+                body.extend([self.leaf(carrier(lead)), comma]);
                 body.extend(trail.into_iter().map(Doc::LineSuffix));
             }
             None => body.push(comma),
@@ -927,12 +929,18 @@ impl<'a> Reader<'a> {
         Ok(if assigns { Some(self.word()?) } else { None })
     }
     // The condition of an `if` or the subject of a `match`, then the `{` that follows it, on its
-    // own line when the condition breaks.
-    fn head(&mut self, test: Doc) -> Doc {
+    // own line when the condition breaks. `parens`: the condition starts with a parenthesis;
+    // `{` follows it on the line of its closing parenthesis when that line ends the condition,
+    // `) {`, since the body then stands below that line, not below the condition.
+    fn head(&mut self, test: Doc, parens: bool) -> Doc {
         let id = self.id();
         concat(vec![
             group_id(test, id),
-            if_break(Doc::HardLine, text(" "), Some(id)),
+            if parens {
+                Doc::AfterClose(id)
+            } else {
+                if_break(Doc::HardLine, text(" "), Some(id))
+            },
         ])
     }
     // An `if` chain or a `match`, from its first word; `statement`: at the start of a statement,
@@ -946,15 +954,18 @@ impl<'a> Reader<'a> {
         let mut complete = false;
         loop {
             parts.extend([self.word()?, text(" ")]);
-            let test = if self.is("let") {
+            let (test, parens) = if self.is("let") {
                 let mut p = vec![self.word()?, text(" "), self.word()?];
                 p.extend([self.sym("(")?, self.word()?, self.sym(")")?]);
-                p.extend([text(" "), self.sym("=")?, text(" "), self.expr(0)?.doc()]);
-                concat(p)
+                p.extend([text(" "), self.sym("=")?, text(" ")]);
+                let parens = self.is("(");
+                p.push(self.expr(0)?.doc());
+                (concat(p), parens)
             } else {
-                self.expr(0)?.doc()
+                let parens = self.is("(");
+                (self.expr(0)?.doc(), parens)
             };
-            parts.push(self.head(test));
+            parts.push(self.head(test, parens));
             blocks.push((parts.len(), self.block()?));
             parts.push(Doc::Nil);
             if !self.is("else") {
@@ -991,8 +1002,9 @@ impl<'a> Reader<'a> {
     // `match x { p => …, q => … }`: one arm per line, each followed by a comma.
     fn matching(&mut self, statement: bool) -> Result<Cond> {
         let mut parts = vec![self.word()?, text(" ")];
+        let parens = self.is("(");
         let subject = self.expr(0)?.doc();
-        parts.push(self.head(subject));
+        parts.push(self.head(subject, parens));
         let open = self.sym("{")?;
         let mut arms = vec![];
         let mut ends = vec![];
@@ -1109,10 +1121,7 @@ impl<'a> Reader<'a> {
             }
             E::Leaf(concat(p), false)
         } else if self.is("(") {
-            let open = self.word()?;
-            let inner = self.expr(0)?.doc();
-            let close = self.sym(")")?;
-            E::Leaf(concat(vec![open, inner, close]), false)
+            E::Leaf(self.bracket(")")?, false)
         } else if self.is("[") {
             let open = self.bump()?;
             let list = self.list(open, "]", |r| r.expr(0))?;
@@ -1156,12 +1165,73 @@ impl<'a> Reader<'a> {
         let list = self.list(open, ")", |r| r.expr(0))?;
         Ok(self.layout(list, Doc::SoftLine, true))
     }
+    // `(e)`, or `[e]` after a value, from the current token, its opening bracket.
+    fn bracket(&mut self, close: &str) -> Result<Doc> {
+        let mut open = self.bump()?;
+        let inner = self.expr(0)?;
+        let close_lead = self.take_lead();
+        let close = self.expect(close)?;
+        // The comments before the opening bracket stand before it, outside its group: they do
+        // not break it.
+        let before = self.leaf(carrier(std::mem::take(&mut open.lead)));
+        Ok(concat(vec![
+            before,
+            self.enclose(open, inner, close_lead, close),
+        ]))
+    }
+    // A bracket and what it holds: on one line when it fits, otherwise its content one level
+    // deeper and the closing bracket on its own line, as the arguments of a call. A comment that
+    // stands on its own line or ends a line inside breaks it, wherever it stands (v0.14, E13).
+    // A tuple, a list, an `if`, a `match` or an asset block may break alone, `(match x {` …
+    // `})`, as the last argument of a call.
+    fn enclose(&self, open: Tok, inner: E, close_lead: Lead, close: Tok) -> Doc {
+        let hugs = inner.hugs();
+        let inner = inner.doc_in(false);
+        let quiet = open.trail.is_empty() && close_lead.comments.is_empty();
+        let forced = !open.trail.is_empty()
+            || close_lead.comments.iter().any(|c| !c.glued)
+            || will_break(&inner)
+            || ends_a_line(&inner);
+        let open = self.leaf(open);
+        let close = self.leaf(close);
+        // Before the closing bracket, a comment on its line follows the content; the others
+        // stand on their own lines, at the indentation of the content.
+        let mut body = vec![Doc::SoftLine, inner.clone()];
+        for c in &close_lead.comments {
+            body.extend([
+                if c.glued { text(" ") } else { Doc::HardLine },
+                comment(&c.text),
+            ]);
+        }
+        let all = concat(vec![
+            open.clone(),
+            indent(concat(body)),
+            Doc::SoftLine,
+            close.clone(),
+        ]);
+        // A comment that ends the content would end up after the closing bracket.
+        if hugs && quiet && !ends_with_comment(&inner) {
+            if will_break(&inner) {
+                // Broken whatever the width: without other layouts, so that the groups around
+                // it break too (`1` / `+ (if c {` … `})`).
+                return concat(vec![open, inner, close]);
+            }
+            let flat = concat(vec![open.clone(), inner.clone(), close.clone()]);
+            let hugged = concat(vec![open, broken(inner), close]);
+            return conditional(vec![flat, hugged, all]);
+        }
+        if forced {
+            broken(group(all))
+        } else {
+            group(all)
+        }
+    }
     fn postfix(&mut self, mut e: E) -> Result<E> {
         loop {
             let after = if self.is("(") {
                 self.call_args()?
             } else if self.is("[") {
-                concat(vec![self.word()?, self.expr(0)?.doc(), self.sym("]")?])
+                self.bracket("]")?
             } else if self.is(".") {
                 concat(vec![self.word()?, self.word()?])
             } else if self.is("?") || self.is("!") {
@@ -1203,6 +1273,18 @@ impl<'a> Reader<'a> {
             lines(b)
         });
         Ok(concat(p))
+    }
+}
+// A token without text, to print the comments before another one apart from it: before a
+// trailing comma that may be dropped, before a bracket, outside its group.
+fn carrier(lead: Lead) -> Tok {
+    Tok {
+        kind: Kind::Symbol,
+        text: String::new(),
+        at: 0,
+        end: 0,
+        lead,
+        trail: vec![],
     }
 }
 fn comment(s: &str) -> Doc {
