@@ -4254,4 +4254,61 @@ contract Sample {
             "{error}"
         );
     }
+    #[test]
+    fn a_list_closed_by_a_bracket_may_end_with_a_comma() {
+        // Since v0.13 (13c-0b): arguments, parameters of a function or of a method, `require`,
+        // `from_consensus_buff` and `@allow`, as lists, tuples, fields, imports, allowance
+        // arguments and `match` arms already did. The Clarity is that of the list without it.
+        let with = "interface feed { fn price(asset: uint, at: uint,): Result<uint, uint>; }
+            private fn add(a: uint, b: uint,): uint { return a + b; }
+            @allow(unwrap-panic,)
+            public fn f(x: uint?, source: Trait<feed>,): Result<uint, uint> {
+                require(add(1, 2,) > 0, err(1),);
+                let y = x!;
+                let d = from_consensus_buff<uint>(to_consensus_buff(y,)!,) ?? 0;
+                match source.price(y, d,) {
+                    ok(p) => require(p > 0, err(2),),
+                    err(e) => require(e > 0, err(3),),
+                }
+                return ok(add(y + d, [1, 2,].len(),));
+            }";
+        let without = with.replace(",)", ")");
+        assert_ne!(with, without);
+        assert_eq!(compact(with), compact(&without));
+        // An empty item is still refused, and so is a comma after the arguments of a type,
+        // whose number is fixed; an extra item is reported at its comma, as before.
+        for (body, at, message) in [
+            (
+                "private fn g(a: uint): uint { return a; } readonly fn f(): uint { return g(,); }",
+                ",);",
+                "expected an expression, found `,`",
+            ),
+            (
+                "private fn g(a: uint): uint { return a; } readonly fn f(): uint { return g(1,,); }",
+                ",); }",
+                "expected an expression, found `,`",
+            ),
+            ("readonly fn f(,): uint { return 1; }", ",)", "expected an identifier"),
+            ("map m: Map<uint, uint,>;", ",>", "expected `>`, found `,`"),
+            (
+                "readonly fn f(): bool { require(true, err(1), err(2)); return true; }",
+                ", err(2)",
+                "expected `)`, found `,`",
+            ),
+            (
+                "readonly fn f(b: Buff<8>): uint? { return from_consensus_buff<uint>(b, b); }",
+                ", b)",
+                "`from_consensus_buff<T>(buffer)` takes one argument, the buffer to decode",
+            ),
+            (
+                "@allow(,) readonly fn f(): uint { return 1; }",
+                ",)",
+                "expected a warning name in `@allow(…)`",
+            ),
+        ] {
+            let (found, rest) = failure(&crate::ast::example(body), None);
+            assert_eq!(found, message, "{body}");
+            assert!(rest.starts_with(at), "{body}: {rest}");
+        }
+    }
 }

@@ -830,7 +830,8 @@ impl<'a> Parser<'a> {
                 name,
                 at: Some((at, self.end)),
             });
-            if !self.take(",")? {
+            // A trailing comma is allowed (v0.13).
+            if !self.take(",")? || self.is(")") {
                 break;
             }
         }
@@ -1190,7 +1191,7 @@ impl<'a> Parser<'a> {
             "struct" => {
                 let n = self.declared(Place::Type("struct"))?.text;
                 self.expect("{")?;
-                Struct(n, self.fields("}", true, Place::Field)?.into())
+                Struct(n, self.fields("}", Place::Field)?.into())
             }
             // `type Memo = Buff<34>?;`: a synonym, expanded wherever the name stands for a type.
             "type" => {
@@ -1374,10 +1375,12 @@ impl<'a> Parser<'a> {
         if self.take(")")? {
             Ok(vec![])
         } else {
-            self.fields(")", false, Place::Parameter(visibility))
+            self.fields(")", Place::Parameter(visibility))
         }
     }
-    fn fields(&mut self, end: &str, trailing: bool, place: Place) -> Result<Params> {
+    // The fields of a struct or a tuple type, or the parameters of a function or of a method,
+    // up to `end`, a trailing comma allowed (since v0.13 for parameters).
+    fn fields(&mut self, end: &str, place: Place) -> Result<Params> {
         let mut out = vec![];
         let mut seen = BTreeMap::new();
         loop {
@@ -1414,11 +1417,19 @@ impl<'a> Parser<'a> {
                 break;
             }
             self.expect(",")?;
-            if trailing && self.take(end)? {
+            if self.take(end)? {
                 break;
             }
         }
         Ok(out)
+    }
+    // The comma that ends a list of a fixed number of items, `require(c, e,)`: taken only when
+    // `close` follows, so that an extra item is still reported at its comma.
+    fn trailing_comma(&mut self, close: &str) -> Result<()> {
+        if self.is(",") && self.lex.clone().next()?.text == close {
+            self.bump()?;
+        }
+        Ok(())
     }
     fn close_type(&mut self) -> Result<()> {
         if self.is(">=") {
@@ -1448,7 +1459,7 @@ impl<'a> Parser<'a> {
             return fail(self.t.at, "types nested too deeply");
         }
         let mut t = if self.take("{")? {
-            Type::Tuple(self.fields("}", true, Place::Field)?.into())
+            Type::Tuple(self.fields("}", Place::Field)?.into())
         } else {
             if !matches!(self.t.kind, Kind::Word | Kind::Quoted) {
                 return fail(self.t.at, "expected a type");
@@ -1701,6 +1712,7 @@ impl<'a> Parser<'a> {
         let c = self.expr(0)?;
         self.expect(",")?;
         let e = self.expr(0)?;
+        self.trailing_comma(")")?;
         self.expect(")")?;
         Ok(Stmt::Require(at, c, e))
     }
@@ -2194,6 +2206,7 @@ impl<'a> Parser<'a> {
                 return fail(self.t.at, DECODE_ARGUMENT);
             }
             let buffer = self.expr(0)?;
+            self.trailing_comma(")")?;
             if !self.is(")") {
                 return fail(self.t.at, DECODE_ARGUMENT);
             }
@@ -2557,7 +2570,11 @@ impl<'a> Parser<'a> {
                         if self.take(")")? {
                             break;
                         }
-                        self.expect(",")?
+                        self.expect(",")?;
+                        // A trailing comma is allowed (v0.13).
+                        if self.take(")")? {
+                            break;
+                        }
                     }
                 }
                 ExprKind::Call(Box::new(e), a)

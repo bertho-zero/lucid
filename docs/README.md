@@ -13,7 +13,7 @@ The language guide describes Lucid 0.12 topic by topic, with the Clarity each fo
 | [Reporting errors](errors.md) | Error constants, `require`, `?? return` and when its exit value is evaluated |
 | [Lists](lists.md) | `map`, `filter`, `fold`, `as_max_len`, indexing with brackets, typing rules and pitfalls |
 | [Asset outflows](assets.md) | `as contract`, `restrict assets`, allowances and `burn` |
-| [Contracts, imports and traits](contracts.md) | The `contract` block, comments, imports (the structs, type aliases and constants of a file, a contract and its traits by name), calling other contracts, traits |
+| [Contracts, imports and traits](contracts.md) | The `contract` block, comments, commas, imports (the structs, type aliases and constants of a file, a contract and its traits by name), calling other contracts, traits |
 | [Standard library](stdlib.md) | Reference: STX, context roots (`stx`, `contract`, `block`, `chain`, `tx`), blocks read at a height, consensus encoding, value methods, list literals, `clarity::` |
 | [Warnings](warnings.md) | The fifteen warnings, the lints of Clarinet that Lucid relays, `--deny-warnings`, `@allow(…)` and the `allow` field of the manifest |
 

@@ -65,6 +65,49 @@ Vault.luc:2:5: error: unterminated comment: comments nest, and the `/*` at line 
    |     ^
 ```
 
+### Commas
+
+A list that a parenthesis, a bracket or a brace closes can end with a comma, so that a list written one item per line ends like its other lines: the arguments of a call, the parameters of a function or of an interface method, `require(c, e,)`, `@allow(a, b,)`, list and tuple literals, struct fields, import items, the arguments of an allowance and the arms of a `match` (since v0.13 for the arguments, the parameters, `require`, `from_consensus_buff` and `@allow`). The comma changes nothing in the Clarity:
+
+```lucid
+contract Escrow {
+    const ERR_ZERO = err(100);
+
+    struct Deposit { beneficiary: principal, amount: uint, release_height: uint }
+    map deposits: Map<principal, Deposit>;
+
+    public fn deposit_for_release(
+        beneficiary: principal,
+        amount: uint,
+        release_height: uint,
+    ): Result<bool, uint> {
+        require(amount > 0, ERR_ZERO);
+        stx.transfer(amount, tx.sender, contract.self)?;
+        deposits[tx.sender] = {
+            beneficiary: beneficiary,
+            amount: amount,
+            release_height: release_height,
+        };
+        return ok(true);
+    }
+
+    readonly fn deposit_of(owner: principal): Deposit? {
+        return deposits[owner];
+    }
+}
+```
+
+```clarity
+(define-public (deposit-for-release (beneficiary principal) (amount uint) (release-height uint))
+  (begin
+    (asserts! (> amount u0) ERR_ZERO)
+    (try! (stx-transfer? amount tx-sender current-contract))
+    (map-set deposits tx-sender { beneficiary: beneficiary, amount: amount, release-height: release-height })
+    (ok true)))
+```
+
+A list that no bracket closes takes no final comma (`implements A, B`, the allowances after `with`), nor do the arguments of a type between angle brackets, whose number is fixed (`Map<K, V>`, `Result<T, E>`); an empty item, `f(,)` or `f(a,,)`, is refused.
+
 ## Imports
 
 Since v0.12, a single import mechanism, in the manner of TypeScript, at the top of the file, before `contract`:

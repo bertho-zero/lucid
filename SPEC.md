@@ -93,11 +93,11 @@ decl       = { attribute } visibility "fn" name "(" [ params ] ")" ":" type bloc
            | alias
            | [ published ] "fungible" name ":" "Token" [ "(" "max_supply" ":" expr [ "," ] ")" ] ";"
            | [ published ] "nonfungible" name ":" "Token" "<" type ">" ";"
-           | "interface" name "{" { "fn" name "(" [ typed ] ")" ":" type ";" } "}"
+           | "interface" name "{" { "fn" name "(" [ fields ] ")" ":" type ";" } "}"
            | "clarity" nativeForms ;
 visibility = "public" | "private" | "readonly" ;
 attribute  = allow | published ;
-params     = [ published ] name ":" type { "," [ published ] name ":" type } ;
+params     = [ published ] name ":" type { "," [ published ] name ":" type } [ "," ] ;
 published  = "@" "name" "(" string ")" ;
 typed      = name ":" type { "," name ":" type } ;
 fields     = typed [ "," ] ;
@@ -108,15 +108,15 @@ baseType   = "int" | "uint" | "bool" | "principal" | name
            | "Trait" "<" name ">" | "{" fields "}" ;
 block      = "{" { stmt } [ { allow } ( "return" expr ";" | expr ) ] "}" ;
 stmt       = { allow } ( "let" name [ ":" type ] "=" expr ";"
-           | place assign expr ";" | "require" "(" expr "," expr ")" ";" | expr ";"
+           | place assign expr ";" | "require" "(" expr "," expr [ "," ] ")" ";" | expr ";"
            | ifChain [ ";" ] | matching [ ";" ] ) ;
-allow      = "@" "allow" "(" warning { "," warning } ")" ;
+allow      = "@" "allow" "(" warning { "," warning } [ "," ] ")" ;
 warning    = letter { letter | "-" } | "clarinet" ":" letter { letter | "_" } ;
 ifChain    = "if" test block { "else" "if" test block } [ "else" block ] ;
 test       = expr | "let" pattern "=" expr ;
 pattern    = ( "some" | "ok" | "err" ) "(" name ")" ;
 matching   = "match" expr "{" arm "," arm [ "," ] "}" ;
-arm        = ( pattern | "none" ) "=>" ( block | "return" expr | "require" "(" expr "," expr ")"
+arm        = ( pattern | "none" ) "=>" ( block | "return" expr | "require" "(" expr "," expr [ "," ] ")"
            | place assign expr | ifChain | matching | expr ) ;
 place      = postfix ;
 assign     = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
@@ -131,7 +131,7 @@ product    = unary { ( "*" | "/" | "%" ) unary } ;
 unary      = ( "!" | "-" ) unary | postfix ;
 postfix    = primary { "(" [ args ] ")" | "." member | "[" expr "]" | "?" | "!" } ;
 member     = name | "map" ;
-args       = expr { "," expr } ;
+args       = expr { "," expr } [ "," ] ;
 primary    = literal | name | "(" expr ")" | root | contractPath
            | "{" name ":" expr { "," name ":" expr } [ "," ] "}"
            | "{" "..." expr "," name ":" expr { "," name ":" expr } [ "," ] "}"
@@ -140,9 +140,9 @@ primary    = literal | name | "(" expr ")" | root | contractPath
            | "as" "contract" [ "with" allowances ] scopeBody
            | "restrict" "assets" "of" expr [ "with" allowances ] scopeBody
            | "clarity" "::" ( quotedName | name ) | "clarity" "<" type ">" nativeExpr
-           | "from_consensus_buff" "<" type ">" "(" expr ")" ;
+           | "from_consensus_buff" "<" type ">" "(" expr [ "," ] ")" ;
 allowances = allowance { "," allowance } ;
-allowance  = name [ "(" [ args [ "," ] ] ")" ] ;
+allowance  = name [ "(" [ args ] ")" ] ;
 scopeBody  = block ;
 root       = "tx" | "contract" | "stx" | "block" | "chain" ;
 contractPath = "." pathName | principalLiteral "." pathName ;
@@ -168,6 +168,7 @@ pathName     = quotedName | letter { letter | digit | "_" | "-" } ;
 - Since v0.12, `block.info(h).p`, `block.tenure_info(h).p` and `block.burn_info(bh).p` read the property `p` of a block at a height (`postfix` reads them; no production is added). The call `block.info(h)` must be followed by a property: alone, even bound by `let` or given as an argument, it is refused, because Clarity reads one property at a time. A property is written in snake_case, as the Clarity name with each `-` written `_`; a field of its tuple can follow (`block.burn_info(bh).pox_addrs.payout`). `from_consensus_buff<T>(b)` decodes the buffer `b` into a `T`: the type is written between angle brackets, and the buffer is the only argument; without `<`, the form is refused with the spelling to write. `from_consensus_buff` and `to_consensus_buff` are functions of the standard library, reserved like the roots: a declaration, a parameter or a binding with one of these names is refused, and `to_consensus_buff` used without a call is refused too (see **Blocks read at a height** and **Consensus encoding** under [Standard library](#standard-library)).
 - Since v0.8, the `!` suffix forces an optional or a response (`unwrap-panic`). Since compound operators are recognised first, `x!=y` reads `x != y`. The forced value is compared with `x! == y` or `(x!) == y`, and the sequence `!==` is rejected as ambiguous.
 - Since v0.8, `[a, b, c]` is a list literal, trailing comma allowed. `[]` is the empty list, whose type comes from the context, like that of `none`. After the name of a map, `[k]` reads it; since v0.10, after any other expression, `[i]` reads an element of a sequence (see **Lists** under [Standard library](#standard-library), and [docs/lists.md](docs/lists.md)).
+- Since v0.13 (step 13c), every list that a parenthesis, a bracket or a brace closes can end with a comma: the arguments of a call (`f(a, b,)`), the parameters of a function or of an interface method, `require(c, e,)`, `from_consensus_buff<T>(b,)` and `@allow(a, b,)`, as list and tuple literals, struct fields and tuple types, import items, the arguments of an allowance, `Token(max_supply: e,)` and the arms of a `match` already could. A list that no bracket closes takes none (`implements A, B` before `{`, the allowances after `with`), nor do the arguments of a type between angle brackets (`Map<K, V>`, `Result<T, E>`, `List<T, N>`), whose number is fixed; an empty item (`f(,)`, `f(a,,)`) is refused. The formatter writes this comma when it breaks a list over several lines.
 - Since v0.10, `map` is accepted as a method name after a dot (`member`): `xs.map(f)`. It stays reserved everywhere else. In `xs.map(f, …)`, `xs.filter(f)` and `xs.fold(f, initial)`, the argument `f` is not an evaluated expression: it is the name of a function of the contract, or `clarity::name` for a native function. In `xs.as_max_len(n)`, `n` is an integer literal. An arrow `=>` in an argument list, and a statement that starts with `for` or `while` followed by a name or a parenthesis, are refused with a dedicated message: Lucid has neither anonymous functions nor loops; `for` and `while` remain ordinary names.
 - Since v0.11 (step 11b), an assignment has a target (`place`) read as an expression, which the compiler classifies: a `state` variable accepts `=` and, if it is of type `int` or `uint`, `+=`, `-=`, `*=`, `/=` and `%=`; an entry `m[k]` of a declared map (in Lucid or in a `clarity` block) accepts `=` only. Any other target is refused with a message that gives the rewrite: a parameter or a binding is immutable, a constant is fixed at deployment, a list element is replaced with `xs = xs.replace_at(i, v) ?? return e;`, a field with a spread (`s = { ...s, f: x };`, or `let e = m[k] ?? return …; m[k] = { ...e, f: x };` for a map entry), and `m[k] op= e` with `m[k] = (m[k] ?? 0) op e;`. An assignment is refused in a `readonly` function.
 - Since v0.11, `{ ...base, field: value, … }` completes the tuple `base`: a single spread, at the head, followed by at least one field; `{ ...b }` is refused (`` `{ ...b }` changes nothing: write `b` ``). The supply cap of a fungible token is named: `Token(max_supply: e)`; the `Token = e` form of earlier versions is refused (the supply cap is not an initial supply), as are `Token(e)`, another parameter, `Token<…>` on a fungible token and a cap on a non-fungible token.
