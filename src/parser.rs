@@ -152,6 +152,8 @@ pub struct Parser<'a> {
     // the next declaration (`recover`); the errors kept, in the order found.
     recovering: bool,
     errors: Vec<Error>,
+    // The type names written (v0.14, step 14b-7): `Module::types`.
+    types: Vec<Name>,
 }
 // The words that start a declaration and nothing else: a line that starts with one of them is
 // where the parser resumes after an error (`recover`). `state`, `map` and `type` are also names:
@@ -180,6 +182,23 @@ impl<'a> Parser<'a> {
     // the others follow in the order of the text, never two at the same position.
     pub fn parse_all(src: &'a str) -> std::result::Result<Module, Vec<Error>> {
         Self::read(src, true)
+    }
+    // What `parse_all` reads of a source that has syntax errors (v0.14, step 14b-7): the module
+    // with the declarations that parsed, when its header did, and the errors. The language server
+    // answers from it while a file does not parse.
+    pub fn parse_partial(src: &'a str) -> (Option<Module>, Vec<Error>) {
+        let mut p = match Self::new(src) {
+            Ok(p) => p,
+            Err(e) => return (None, vec![e]),
+        };
+        p.recovering = true;
+        match Self::file(&mut p, src) {
+            Ok(module) => (Some(module), p.errors),
+            Err(e) => {
+                p.keep(e);
+                (None, p.errors)
+            }
+        }
     }
     fn read(src: &'a str, recovering: bool) -> std::result::Result<Module, Vec<Error>> {
         let mut p = Self::new(src).map_err(|e| vec![e])?;
@@ -324,6 +343,7 @@ impl<'a> Parser<'a> {
             doc,
             strays,
             emission: crate::docs::Mode::None,
+            types: std::mem::take(&mut p.types),
         })
     }
     fn new(src: &'a str) -> Result<Self> {
@@ -341,6 +361,7 @@ impl<'a> Parser<'a> {
             strays: vec![],
             recovering: false,
             errors: vec![],
+            types: vec![],
         };
         p.gap(p.t.gap, p.t.at);
         Ok(p)
@@ -1779,6 +1800,7 @@ impl<'a> Parser<'a> {
             let token = self.bump()?;
             let n = token.text;
             if token.kind == Kind::Quoted {
+                self.types.push(Name::new(token.at, n.clone(), true));
                 Type::Alias(n)
             } else {
                 match n.as_str() {
@@ -1791,6 +1813,7 @@ impl<'a> Parser<'a> {
                     "Trait" => {
                         self.expect("<")?;
                         let a = self.reference()?;
+                        self.types.push(a.clone());
                         self.close_type()?;
                         Type::Trait(a)
                     }
@@ -1806,7 +1829,10 @@ impl<'a> Parser<'a> {
                         self.close_type()?;
                         Type::Form(n, vec![a, b])
                     }
-                    _ => Type::Named(n),
+                    _ => {
+                        self.types.push(Name::new(token.at, n.clone(), false));
+                        Type::Named(n)
+                    }
                 }
             }
         };

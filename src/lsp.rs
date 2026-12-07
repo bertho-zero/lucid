@@ -10,13 +10,18 @@
 // otherwise the file alone. Positions are in UTF-16, the text is sent whole.
 use crate::analysis::{self, Sources};
 use crate::diagnostics::{Diagnostic as Found, Severity, Stage};
+use crate::index::{self, Deployed, Index, Target};
 use crate::{lint, lower, modules::Modules, parser::Parser, project, validate, Contract, Parsed};
 use crossbeam_channel::{select, unbounded, Receiver, Sender};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types as lsp;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::str::FromStr;
+
+// The guide of the standard library, which the hover of a primitive links to.
+const STDLIB: &str = "https://github.com/bertho-zero/lucid/blob/main/docs/stdlib.md";
 
 // The page of the warnings, whose sections a warning links to (a Rust test checks them).
 const WARNINGS: &str = "https://github.com/bertho-zero/lucid/blob/main/docs/warnings.md";
@@ -112,6 +117,9 @@ pub fn run(connection: &Connection, tool: PathBuf) -> Result<(), String> {
             },
         )),
         document_formatting_provider: Some(lsp::OneOf::Left(true)),
+        hover_provider: Some(lsp::HoverProviderCapability::Simple(true)),
+        definition_provider: Some(lsp::OneOf::Left(true)),
+        document_symbol_provider: Some(lsp::OneOf::Left(true)),
         ..Default::default()
     };
     let result = serde_json::json!({
@@ -151,6 +159,8 @@ pub fn run(connection: &Connection, tool: PathBuf) -> Result<(), String> {
         jobs: Some(jobs),
         clarinet_on_save,
         shutdown: false,
+        indexes: BTreeMap::new(),
+        places: BTreeMap::new(),
     };
     let served = server.serve(connection, &results);
     // The thread of Clarinet ends with its queue, after the run it may be doing.
@@ -180,6 +190,12 @@ struct Server {
     // Whether a save runs Clarinet (the option `clarinetOnSave` of the client).
     clarinet_on_save: bool,
     shutdown: bool,
+    // The index of the names of each contract of the last analysis of its scope, with the text
+    // it read (v0.14, step 14b-7): the hover and the go to definition answer from it while the
+    // text is the same; from the file read alone otherwise.
+    indexes: BTreeMap<PathBuf, (Scope, String, Rc<Index>)>,
+    // Where the contracts and the dependencies of each scope are, by their names.
+    places: BTreeMap<Scope, BTreeMap<String, PathBuf>>,
 }
 
 impl Server {
@@ -272,6 +288,22 @@ impl Server {
                 "shutdown" => {
                     self.shutdown = true;
                     Response::new_ok(request.id, ())
+                }
+                "textDocument/hover" => self.answer(request, |server, p: lsp::HoverParams| {
+                    server.hover(&p.text_document_position_params)
+                }),
+                "textDocument/definition" => {
+                    self.answer(request, |server, p: lsp::GotoDefinitionParams| {
+                        server
+                            .definition(&p.text_document_position_params)
+                            .map(lsp::GotoDefinitionResponse::Scalar)
+                    })
+                }
+                "textDocument/documentSymbol" => {
+                    self.answer(request, |server, p: lsp::DocumentSymbolParams| {
+                        path_of(&p.text_document.uri)
+                            .map(|path| lsp::DocumentSymbolResponse::Nested(server.symbols(&path)))
+                    })
                 }
                 "textDocument/formatting" => {
                     match params::<lsp::DocumentFormattingParams>(request.params) {
@@ -369,6 +401,8 @@ impl Server {
                 let old = self.lucid.remove(&scope).unwrap_or_default();
                 let clarinet = self.clarinet.remove(&scope).unwrap_or_default();
                 self.pending.remove(&scope);
+                self.indexes.retain(|_, (s, ..)| *s != scope);
+                self.places.remove(&scope);
                 for file in old.keys().chain(clarinet.keys()) {
                     self.publish(file)?;
                 }
@@ -381,8 +415,15 @@ impl Server {
                 .filter(|(_, s)| **s == scope)
                 .map(|(path, _)| path.clone())
                 .collect();
-            let (found, accepted) = analyse(&scope, &sources, &documents);
-            let fresh = self.convert(&scope, found, &sources, &BTreeMap::new());
+            let analysis = analyse(&scope, &sources, &documents);
+            let accepted = analysis.accepted;
+            self.indexes.retain(|_, (s, ..)| *s != scope);
+            for (path, text, index) in analysis.indexes {
+                self.indexes
+                    .insert(path, (scope.clone(), text, Rc::new(index)));
+            }
+            self.places.insert(scope.clone(), analysis.places);
+            let fresh = self.convert(&scope, analysis.found, &sources, &BTreeMap::new());
             let old = self.lucid.insert(scope.clone(), fresh).unwrap_or_default();
             let mut files: BTreeSet<PathBuf> = old.into_keys().collect();
             files.extend(self.lucid[&scope].keys().cloned());
@@ -612,6 +653,328 @@ impl Server {
     fn send(&self, message: Message) -> Result<(), String> {
         self.sender.send(message).map_err(|e| e.to_string())
     }
+
+    // The answer to a request whose parameters read as `P`: its result, `null` when there is
+    // none; an error when they do not read.
+    fn answer<P, R>(&self, request: Request, f: impl FnOnce(&Self, P) -> Option<R>) -> Response
+    where
+        P: serde::de::DeserializeOwned,
+        R: serde::Serialize,
+    {
+        match params::<P>(request.params) {
+            Ok(p) => Response::new_ok(request.id, f(self, p)),
+            Err(e) => Response::new_err(request.id, ErrorCode::InvalidParams as i32, e),
+        }
+    }
+
+    // The text of a file: the document open, or the file on disk.
+    fn text(&self, path: &Path) -> Option<String> {
+        self.open
+            .get(path)
+            .cloned()
+            .or_else(|| std::fs::read_to_string(path).ok())
+    }
+    // The index of a file and the text it reads: that of the last analysis of its scope while
+    // the text is the same; otherwise that of the file alone, without the types, as far as it
+    // parses (v0.14, step 14b-7).
+    fn view(&self, path: &Path) -> Option<(String, Rc<Index>)> {
+        let text = self.text(path)?;
+        if let Some((_, analysed, index)) = self.indexes.get(path) {
+            if *analysed == text {
+                return Some((text, index.clone()));
+            }
+        }
+        let (module, _) = Parser::parse_partial(&text);
+        let index = index::index(&module?, None);
+        Some((text, Rc::new(index)))
+    }
+    // The name at a position of a document, and the index and the text it is read in.
+    fn named(
+        &self,
+        at: &lsp::TextDocumentPositionParams,
+    ) -> Option<(PathBuf, String, Rc<Index>, index::Use)> {
+        let path = path_of(&at.text_document.uri)?;
+        let (text, index) = self.view(&path)?;
+        let offset = offset(&text, at.position);
+        let found = index.at(offset)?.clone();
+        Some((path, text, index, found))
+    }
+
+    // The hover of a name: its declaration and its type, then its doc comment; or the entry of
+    // the standard library that it names, with a link to the guide.
+    fn hover(&self, at: &lsp::TextDocumentPositionParams) -> Option<lsp::Hover> {
+        let (path, text, index, found) = self.named(at)?;
+        let value = match &found.target {
+            Target::Declared(key) => described(index.declaration(*key)?),
+            Target::Std(key) => {
+                let entries = index::stdlib(key);
+                if entries.is_empty() {
+                    return None;
+                }
+                let shown: Vec<String> = entries
+                    .iter()
+                    .map(|e| {
+                        let mut out = format!(
+                            "```lucid\n{}\n```\n",
+                            e["lucid_name"].as_str().unwrap_or("")
+                        );
+                        if let Some(typing) = e["typing"].as_str() {
+                            out.push_str(&format!("`{typing}`  \n"));
+                        }
+                        out.push_str(&format!(
+                            "Clarity: `{}`, since Clarity {}",
+                            e["clarity_name"].as_str().unwrap_or(""),
+                            e["introduced_in"]
+                        ));
+                        out
+                    })
+                    .collect();
+                format!("{}\n\n[Standard library]({STDLIB})", shown.join("\n\n"))
+            }
+            Target::Contract(contract) => format!("```lucid\ncontract {}\n```", written(contract)),
+            // A definition of another contract: its declaration in the index of that contract, or
+            // its `define-…` line in a Clarity dependency.
+            Target::Member(contract, name) => {
+                let file = self.place(&path, contract);
+                let declared = file.as_ref().and_then(|file| {
+                    let (_, _, other) = self.indexes.get(file)?;
+                    other.published(name).map(described)
+                });
+                let defined = || {
+                    let file = file.as_ref()?;
+                    let text = self.text(file)?;
+                    let (at, _) = clarity_definition(&text, name)?;
+                    let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
+                    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+                    Some(format!("```clarity\n{}\n```", text[line..end].trim()))
+                };
+                declared
+                    .or_else(defined)
+                    .unwrap_or_else(|| format!("```lucid\n{}.{name}\n```", written(contract)))
+            }
+            Target::File(path) => format!("```lucid\n\"{path}\"\n```"),
+            Target::Shared(path, name) => format!("```lucid\n{name}\n```\nfrom `{path}`"),
+        };
+        Some(lsp::Hover {
+            contents: lsp::HoverContents::Markup(lsp::MarkupContent {
+                kind: lsp::MarkupKind::Markdown,
+                value,
+            }),
+            range: Some(lsp::Range::new(
+                position(&text, found.at),
+                position(&text, found.end),
+            )),
+        })
+    }
+
+    // Where a name is declared: in the file, in a file it imports, in a contract of the project
+    // or in a Clarity dependency (the `define-…` of the name).
+    fn definition(&self, at: &lsp::TextDocumentPositionParams) -> Option<lsp::Location> {
+        let (path, text, index, found) = self.named(at)?;
+        let target = match &found.target {
+            Target::Declared(key) => {
+                let d = index.declaration(*key)?;
+                match &d.goes {
+                    Some(goes) => goes.clone(),
+                    None => return location(&path, &text, (d.at, d.end)),
+                }
+            }
+            other => other.clone(),
+        };
+        self.reach(&path, &target, 0)
+    }
+    // Where `target`, named in the file `from`, is declared.
+    fn reach(&self, from: &Path, target: &Target, depth: usize) -> Option<lsp::Location> {
+        let folder = from.parent()?;
+        match target {
+            Target::File(path) => {
+                let file = key(&folder.join(path));
+                location(&file, "", (0, 0))
+            }
+            Target::Shared(path, name) => {
+                let file = key(&folder.join(path));
+                let text = self.text(&file)?;
+                let (module, _) = Parser::parse_partial(&text);
+                let module = module?;
+                if let Some(span) = declared_in(&module, name) {
+                    return location(&file, &text, span);
+                }
+                // A name that the file imports in turn.
+                let (path, item) = module.imports.iter().find_map(|i| match &i.from {
+                    crate::ast::Source::File(_, path) => i
+                        .items
+                        .iter()
+                        .find(|item| item.local().text == *name)
+                        .map(|item| (path.clone(), item.name.text.clone())),
+                    _ => None,
+                })?;
+                (depth < 8).then_some(())?;
+                self.reach(&file, &Target::Shared(path, item), depth + 1)
+            }
+            Target::Contract(contract) => {
+                let file = self.place(from, contract)?;
+                let text = self.text(&file)?;
+                let span = match Parser::parse_partial(&text).0 {
+                    Some(module) if !module.library => (module.name.at, module.name.end()),
+                    _ => (0, 0),
+                };
+                location(&file, &text, span)
+            }
+            Target::Member(contract, name) => {
+                let file = self.place(from, contract)?;
+                let text = self.text(&file)?;
+                let span = if file.extension().is_some_and(|e| e == "clar") {
+                    clarity_definition(&text, name)?
+                } else {
+                    declared_in(&Parser::parse_partial(&text).0?, name)?
+                };
+                location(&file, &text, span)
+            }
+            Target::Declared(_) | Target::Std(_) => None,
+        }
+    }
+    // The file of a contract that a source of the scope of `from` names: a contract of its
+    // project, or one of its dependencies.
+    fn place(&self, from: &Path, contract: &Deployed) -> Option<PathBuf> {
+        let scope = self
+            .scopes
+            .get(from)
+            .or_else(|| self.indexes.get(from).map(|(scope, ..)| scope))?;
+        let places = self.places.get(scope)?;
+        let id = match &contract.address {
+            Some(address) => format!("{address}.{}", contract.name),
+            None => contract.name.clone(),
+        };
+        places.get(&id).cloned()
+    }
+
+    // The outline of a document, from what of it parses.
+    fn symbols(&self, path: &Path) -> Vec<lsp::DocumentSymbol> {
+        let Some(text) = self.text(path) else {
+            return vec![];
+        };
+        let Some(module) = Parser::parse_partial(&text).0 else {
+            return vec![];
+        };
+        #[allow(deprecated)]
+        fn convert(text: &str, s: index::Symbol) -> lsp::DocumentSymbol {
+            let kind = match s.kind {
+                "contract" => lsp::SymbolKind::CLASS,
+                "const" => lsp::SymbolKind::CONSTANT,
+                "state" => lsp::SymbolKind::VARIABLE,
+                "map" | "fungible" | "nonfungible" => lsp::SymbolKind::OBJECT,
+                "fn" => lsp::SymbolKind::FUNCTION,
+                "method" => lsp::SymbolKind::METHOD,
+                "interface" => lsp::SymbolKind::INTERFACE,
+                "struct" => lsp::SymbolKind::STRUCT,
+                "field" => lsp::SymbolKind::FIELD,
+                _ => lsp::SymbolKind::TYPE_PARAMETER,
+            };
+            let range = |(at, end): (usize, usize)| {
+                lsp::Range::new(position(text, at), position(text, end))
+            };
+            let children: Vec<lsp::DocumentSymbol> =
+                s.children.into_iter().map(|c| convert(text, c)).collect();
+            lsp::DocumentSymbol {
+                name: s.name,
+                detail: s.detail.or_else(|| Some(s.kind.to_owned())),
+                kind,
+                tags: None,
+                deprecated: None,
+                range: range(s.range),
+                selection_range: range(s.selection),
+                children: (!children.is_empty()).then_some(children),
+            }
+        }
+        index::symbols(&module)
+            .into_iter()
+            .map(|s| convert(&text, s))
+            .collect()
+    }
+}
+
+// A declaration as the hover shows it: what it is, its name and its type, then its doc comment.
+fn described(d: &index::Declared) -> String {
+    let shown = match (&d.ty, d.kind) {
+        (Some(ty), kind) if kind.ends_with(" fn") => format!("{kind} {}{ty}", d.name),
+        (Some(ty), "parameter" | "binding") => format!("({}) {}: {ty}", d.kind, d.name),
+        (None, "parameter" | "binding") => format!("({}) {}", d.kind, d.name),
+        (Some(ty), kind) => format!("{kind} {}: {ty}", d.name),
+        (None, kind) => format!("{kind} {}", d.name),
+    };
+    match &d.doc {
+        Some(doc) => format!("```lucid\n{shown}\n```\n\n{doc}"),
+        None => format!("```lucid\n{shown}\n```"),
+    }
+}
+// A contract as the source writes it.
+fn written(contract: &Deployed) -> String {
+    match &contract.address {
+        Some(address) => format!("'{address}.{}", contract.name),
+        None => format!(".{}", contract.name),
+    }
+}
+// The location of a range of a file.
+fn location(file: &Path, text: &str, (at, end): (usize, usize)) -> Option<lsp::Location> {
+    Some(lsp::Location::new(
+        uri_of(file)?,
+        lsp::Range::new(position(text, at), position(text, end)),
+    ))
+}
+// The name of a declaration of a Lucid file that `name` designates, by its spelling or its
+// Clarity name: a definition, a struct, a type alias, a trait.
+fn declared_in(module: &crate::ast::Module, name: &str) -> Option<(usize, usize)> {
+    use crate::ast::DeclKind::*;
+    module.decls.iter().find_map(|d| match &d.kind {
+        Const(n, ..)
+        | State(n, ..)
+        | Map(n, ..)
+        | Ft(n, _)
+        | Nft(n, _)
+        | Fn(_, n, ..)
+        | Interface(n, _)
+        | Alias(n, _)
+            if n.text == name || n.clarity() == name =>
+        {
+            Some((n.at, n.end()))
+        }
+        Struct(n, _) if n == name => {
+            let from = (d.at + 1).min(module.source.len());
+            let at = module.source[from..].find(name).map_or(d.at, |i| from + i);
+            Some((at, at + name.len()))
+        }
+        _ => None,
+    })
+}
+// The name of `(define-… name …)` or `(define-… (name …) …)` in a Clarity source, outside its
+// comments.
+fn clarity_definition(text: &str, name: &str) -> Option<(usize, usize)> {
+    let mut from = 0;
+    while let Some(i) = text[from..].find("(define-") {
+        let at = from + i;
+        from = at + 1;
+        let line = text[..at].rfind('\n').map_or(0, |j| j + 1);
+        if text[line..at].contains(';') {
+            continue;
+        }
+        let rest = &text[at + 1..];
+        let Some(kind) = rest.find(char::is_whitespace) else {
+            continue;
+        };
+        let mut start = at + 1 + kind;
+        start += text[start..].len() - text[start..].trim_start().len();
+        if text[start..].starts_with('(') {
+            start += 1;
+            start += text[start..].len() - text[start..].trim_start().len();
+        }
+        let end = text[start..]
+            .find(|c: char| c.is_whitespace() || c == ')')
+            .map_or(text.len(), |j| start + j);
+        if &text[start..end] == name {
+            return Some((start, end));
+        }
+    }
+    None
 }
 
 // Every stage of Lucid on a scope: its diagnostics, and when it has no error, the contracts that
@@ -619,21 +982,30 @@ impl Server {
 // syntax errors only, the other contracts of its project knowing it by its name; a module of a
 // project open in the editor (`documents`) that no contract imports yet, its syntax errors.
 type Accepted = (Vec<Contract>, Vec<(String, PathBuf)>, String);
-fn analyse(
-    scope: &Scope,
-    sources: &Sources,
-    documents: &[PathBuf],
-) -> (Vec<Found>, Option<Accepted>) {
+#[derive(Default)]
+struct Analysis {
+    found: Vec<Found>,
+    accepted: Option<Accepted>,
+    // The index of each contract analysed, and the text it read.
+    indexes: Vec<(PathBuf, String, Index)>,
+    // Where the contracts and the dependencies of the scope are, by their names.
+    places: BTreeMap<String, PathBuf>,
+}
+fn analyse(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis {
     let mut modules = Modules::default();
     modules.sources = sources.clone();
     let mut found = vec![];
+    let failed = |found: Vec<Found>| Analysis {
+        found,
+        ..Default::default()
+    };
     let (parsed, unread, deps, version, epoch, setup) = match scope {
         Scope::Module(path) => {
             let text = sources.read(path).unwrap_or_default();
             if let Err(errors) = Parser::parse_all(&text) {
                 found.extend(crate::syntax(path, &text, &errors).0);
             }
-            return (found, None);
+            return failed(found);
         }
         Scope::File(path) => {
             let version = crate::clarity_version(crate::EPOCH).expect("the target");
@@ -646,7 +1018,7 @@ fn analyse(
                     crate::EPOCH.to_owned(),
                     Stage::Cli,
                 ),
-                Err(failure) => return (failure.0, None),
+                Err(failure) => return failed(failure.0),
             }
         }
         Scope::Project(manifest) => {
@@ -654,12 +1026,12 @@ fn analyse(
                 Ok(text) => text,
                 Err(e) => {
                     let message = format!("{}: {e}", manifest.display());
-                    return (vec![Found::error(Stage::Project, message)], None);
+                    return failed(vec![Found::error(Stage::Project, message)]);
                 }
             };
             let setup = match project::setup(manifest, &text, None, false) {
                 Ok(setup) => setup,
-                Err(failure) => return (failure.0, None),
+                Err(failure) => return failed(failure.0),
             };
             let mut parsed = vec![];
             let mut unread = vec![];
@@ -697,14 +1069,30 @@ fn analyse(
             )
         }
     };
+    let mut places: BTreeMap<String, PathBuf> = deps
+        .iter()
+        .map(|(name, path)| (name.clone(), key(path)))
+        .collect();
+    places.extend(parsed.iter().map(|p| (p.name.clone(), key(&p.path))));
     let analysed = match analysis::analyse(parsed, &unread, &deps, version, setup, &modules.sources)
     {
         Ok(analysed) => analysed,
         Err(failure) => {
             found.extend(failure.0);
-            return (found, None);
+            return Analysis {
+                found,
+                places,
+                ..Default::default()
+            };
         }
     };
+    let indexes = analysed
+        .iter()
+        .map(|a| {
+            let index = index::index(&a.module, Some(&a.typed));
+            (key(&a.path), a.source.clone(), index)
+        })
+        .collect();
     for a in &analysed {
         found.extend(a.errors.iter().cloned());
         found.extend(
@@ -719,7 +1107,12 @@ fn analyse(
         .then(|| analysis::outcome(analysed, &[], usize::MAX).ok())
         .flatten()
         .map(|contracts| (contracts, deps, epoch));
-    (found, accepted)
+    Analysis {
+        found,
+        accepted,
+        indexes,
+        places,
+    }
 }
 
 // The thread that runs Clarinet, `tool`, one save after the other; of the saves of a scope that
@@ -831,6 +1224,26 @@ fn position(text: &str, offset: usize) -> lsp::Position {
         before.matches('\n').count() as u32,
         before[start..].encode_utf16().count() as u32,
     )
+}
+// The byte of `text` at a position of LSP, inside the text: the end of its line for a column
+// beyond it, the end of the text for a line beyond it.
+fn offset(text: &str, at: lsp::Position) -> usize {
+    let mut start = 0;
+    for _ in 0..at.line {
+        match text[start..].find('\n') {
+            Some(i) => start += i + 1,
+            None => return text.len(),
+        }
+    }
+    let line = text[start..].split('\n').next().unwrap_or("");
+    let mut units = 0;
+    for (i, c) in line.char_indices() {
+        if units >= at.character as usize {
+            return start + i;
+        }
+        units += c.len_utf16();
+    }
+    start + line.len()
 }
 // Whether a range is still in a text: its end on a line of it, at most at the end of that line.
 fn within(text: &str, range: &lsp::Range) -> bool {
@@ -1029,6 +1442,9 @@ mod tests {
                 "positionEncoding": "utf-16",
                 "textDocumentSync": {"openClose": true, "change": 1, "save": true},
                 "documentFormattingProvider": true,
+                "hoverProvider": true,
+                "definitionProvider": true,
+                "documentSymbolProvider": true,
             })
         );
         assert_eq!(result["serverInfo"]["name"], "lucidc");
@@ -1044,7 +1460,7 @@ mod tests {
         client
             .connection
             .sender
-            .send(Request::new(id.into(), "textDocument/hover".into(), json!({})).into())
+            .send(Request::new(id.into(), "textDocument/rename".into(), json!({})).into())
             .unwrap();
         let Message::Response(refused) = client.next() else {
             panic!("an answer")
@@ -1272,6 +1688,202 @@ mod tests {
         let found = client.diagnostics(&manifest, |d| !d.is_empty());
         assert_eq!(code(&found[0]), "project");
         assert!(found[0].message.contains("0.0.1"), "{}", found[0].message);
+        client.stop();
+    }
+
+    // The position of LSP of the `nth` occurrence of `needle` in `text`, `shift` bytes in.
+    fn at(path: &Path, text: &str, needle: &str, nth: usize, shift: usize) -> Value {
+        let offset = text.match_indices(needle).nth(nth).expect(needle).0 + shift;
+        json!({"textDocument": {"uri": uri_of(&key(path)).unwrap()}, "position": position(text, offset)})
+    }
+    // The file, line and column (from 1) where a location starts.
+    fn place(location: &Value) -> (String, u64, u64) {
+        let file = location["uri"]
+            .as_str()
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap();
+        let start = &location["range"]["start"];
+        let (line, column) = (
+            start["line"].as_u64().unwrap(),
+            start["character"].as_u64().unwrap(),
+        );
+        (file.to_owned(), line + 1, column + 1)
+    }
+
+    // Hover, go to definition and document symbols (v0.14, step 14b-7), in a project: a file
+    // imported, a contract of the project, a Clarity dependency, the standard library; then
+    // while the file has a syntax error.
+    #[test]
+    fn hover_definition_and_symbols_across_the_files_of_a_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            path
+        };
+        write(
+            "lucid.json",
+            r#"{"contracts": [{"name": "vault", "source": "Vault.luc"}, {"name": "coin", "source": "Coin.luc"}],
+                "dependencies": [{"name": "oracle", "source": "oracle.clar"}]}"#,
+        );
+        write(
+            "types/Shared.luc",
+            "/// The highest amount.\nconst LIMIT = 10u;\n",
+        );
+        write(
+            "oracle.clar",
+            ";; An oracle.\n(define-read-only (get-price)\n  (ok u1))\n",
+        );
+        write(
+            "Coin.luc",
+            "contract Coin {\n    readonly fn supply(): uint { return 1; }\n}\n",
+        );
+        let text = "import { LIMIT } from \"./types/Shared.luc\";\nimport coin from .coin;\n\n\
+                    contract Vault {\n    state total: uint = 0;\n\n    /// The limit, doubled.\n    \
+                    readonly fn limit(extra: uint): uint {\n        return LIMIT + extra + total;\n    \
+                    }\n\n    readonly fn supply(): uint {\n        return coin.supply();\n    }\n\n    \
+                    readonly fn price(): Result<uint, uint> {\n        return .oracle.get_price();\n    \
+                    }\n\n    readonly fn known(x: uint?): bool {\n        return x.is_some();\n    \
+                    }\n}\n";
+        let vault = write("Vault.luc", text);
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
+        client.notify("textDocument/didOpen", opened(&vault, text));
+        client.diagnostics(&vault, |_| true);
+        let hover = |client: &mut Client, needle: &str, nth: usize, shift: usize| -> String {
+            let found = client.request("textDocument/hover", at(&vault, text, needle, nth, shift));
+            found["contents"]["value"].as_str().unwrap_or("").to_owned()
+        };
+        assert_eq!(
+            hover(&mut client, "total", 1, 0),
+            "```lucid\nstate total: uint\n```"
+        );
+        assert_eq!(
+            hover(&mut client, "limit", 1, 0),
+            "```lucid\nreadonly fn limit(extra: uint): uint\n```\n\nThe limit, doubled."
+        );
+        assert_eq!(
+            hover(&mut client, "extra", 1, 2),
+            "```lucid\n(parameter) extra: uint\n```"
+        );
+        // An imported constant, with the doc comment of its file.
+        assert_eq!(
+            hover(&mut client, "LIMIT", 1, 0),
+            "```lucid\nconst LIMIT: uint\n```\n\nThe highest amount."
+        );
+        // The function of another contract of the project, and of a Clarity dependency.
+        assert_eq!(
+            hover(&mut client, "supply()", 1, 0),
+            "```lucid\nreadonly fn supply(): uint\n```"
+        );
+        assert_eq!(
+            hover(&mut client, "get_price", 0, 0),
+            "```clarity\n(define-read-only (get-price)\n```"
+        );
+        let std = hover(&mut client, "is_some", 0, 0);
+        assert!(
+            std.starts_with("```lucid\nvalue.is_some()\n```") && std.ends_with("docs/stdlib.md)"),
+            "{std}"
+        );
+        // A word that names nothing, and a position beyond the text.
+        assert_eq!(hover(&mut client, "contract", 0, 2), "");
+        let far = json!({"textDocument": {"uri": uri_of(&key(&vault)).unwrap()}, "position": {"line": 99, "character": 99}});
+        assert_eq!(client.request("textDocument/hover", far), Value::Null);
+
+        let definition = |client: &mut Client, needle: &str, nth: usize| {
+            place(&client.request("textDocument/definition", at(&vault, text, needle, nth, 1)))
+        };
+        let file = |name: &str, line, column| (name.to_owned(), line, column);
+        assert_eq!(
+            definition(&mut client, "total", 1),
+            file("Vault.luc", 5, 11)
+        );
+        assert_eq!(
+            definition(&mut client, "LIMIT", 1),
+            file("Shared.luc", 2, 7)
+        );
+        assert_eq!(
+            definition(&mut client, "./types", 0),
+            file("Shared.luc", 1, 1)
+        );
+        assert_eq!(definition(&mut client, "coin", 2), file("Coin.luc", 1, 10));
+        assert_eq!(
+            definition(&mut client, "supply()", 1),
+            file("Coin.luc", 2, 17)
+        );
+        assert_eq!(
+            definition(&mut client, "get_price", 0),
+            file("oracle.clar", 2, 20)
+        );
+        let none = client.request("textDocument/definition", at(&vault, text, "is_some", 0, 0));
+        assert_eq!(none, Value::Null);
+
+        let symbols = client.request("textDocument/documentSymbol", document(&vault));
+        let names = |list: &Value| -> Vec<String> {
+            list.as_array()
+                .unwrap()
+                .iter()
+                .map(|s| {
+                    format!(
+                        "{} {}",
+                        s["detail"].as_str().unwrap(),
+                        s["name"].as_str().unwrap()
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(names(&symbols), ["contract Vault"]);
+        assert_eq!(
+            names(&symbols[0]["children"]),
+            [
+                "state total",
+                "readonly limit",
+                "readonly supply",
+                "readonly price",
+                "readonly known"
+            ]
+        );
+
+        // A syntax error in the last function: the declarations before it, without the types.
+        let broken = text.replace("return x.is_some();", "return x.is_some(;");
+        client.notify("textDocument/didChange", changed(&vault, 2, &broken));
+        client.diagnostics(&vault, |d| !d.is_empty());
+        let found = client.request("textDocument/hover", at(&vault, &broken, "total", 1, 0));
+        assert_eq!(found["contents"]["value"], "```lucid\nstate total\n```");
+        let found = client.request(
+            "textDocument/definition",
+            at(&vault, &broken, "LIMIT", 1, 0),
+        );
+        assert_eq!(place(&found), file("Shared.luc", 2, 7));
+        let symbols = client.request("textDocument/documentSymbol", document(&vault));
+        assert_eq!(
+            names(&symbols[0]["children"]),
+            [
+                "state total",
+                "readonly limit",
+                "readonly supply",
+                "readonly price"
+            ]
+        );
+        // Parameters that do not read.
+        let refused = client
+            .connection
+            .sender
+            .send(Request::new(99.into(), "textDocument/hover".into(), json!({"x": 1})).into());
+        assert!(refused.is_ok());
+        loop {
+            match client.next() {
+                Message::Response(r) if r.id == 99.into() => {
+                    let code = r.response_result.unwrap_err().code;
+                    assert_eq!(code, ErrorCode::InvalidParams as i32);
+                    break;
+                }
+                Message::Notification(n) => client.seen.push(n),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
         client.stop();
     }
 }

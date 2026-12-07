@@ -62,6 +62,7 @@ test('the real lucidc lsp: a diagnostic while typing, formatting, and the end of
   const init = await connection.sendRequest('initialize', {processId: null, rootUri: pathToFileURL(scratch).href, capabilities: {}, initializationOptions: {clarinetOnSave: false}});
   assert.equal(init.serverInfo.name, 'lucidc');
   assert.equal(init.capabilities.documentFormattingProvider, true);
+  assert.deepEqual([init.capabilities.hoverProvider, init.capabilities.definitionProvider, init.capabilities.documentSymbolProvider], [true, true, true]);
   connection.sendNotification('initialized', {});
 
   // A contract alone, not saved: an unknown name, of the stage `names`, with the declaration

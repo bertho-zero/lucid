@@ -5,6 +5,7 @@ mod diagnostics;
 mod docs;
 mod exits;
 mod fmt;
+mod index;
 mod lexer;
 mod lint;
 mod lower;

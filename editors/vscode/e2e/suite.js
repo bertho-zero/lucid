@@ -1,6 +1,7 @@
 // @ts-check
 // Run in the VS Code that e2e/run.js starts: a Lucid file opened, the diagnostic of the real
-// `lucidc lsp` while it is typed, not saved, then formatting, then two restarts asked at once.
+// `lucidc lsp` while it is typed, not saved, a hover and a definition, then formatting, then two
+// restarts asked at once.
 'use strict';
 
 const vscode = require('vscode');
@@ -49,6 +50,17 @@ async function run() {
   const code = /** @type {{value: string, target: vscode.Uri}} */ (warning.code);
   assert.equal(code.value, 'unused-binding');
   assert.match(code.target.toString(true), /docs\/warnings\.md#the-twenty-warnings$/);
+
+  // The hover of `total` and its definition (v0.14, step 14b-7).
+  const total = new vscode.Position(4, 17);
+  /** @type {vscode.Hover[]} */
+  const hovers = await vscode.commands.executeCommand('vscode.executeHoverProvider', uri, total);
+  const shown = hovers.flatMap(h => h.contents.map(c => (typeof c === 'string' ? c : c.value))).join('\n');
+  assert.match(shown, /state total: uint/);
+  /** @type {(vscode.Location | vscode.LocationLink)[]} */
+  const definitions = await vscode.commands.executeCommand('vscode.executeDefinitionProvider', uri, total);
+  const range = definitions.map(d => ('range' in d ? d.range : d.targetRange))[0];
+  assert.deepEqual([range?.start.line, range?.start.character], [1, 10]);
 
   // Formatting, by the server.
   await editor.edit(edit => edit.replace(new vscode.Range(0, 0, document.lineCount, 0), 'contract Typo{state total:uint=0;}\n'));

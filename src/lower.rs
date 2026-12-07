@@ -753,6 +753,11 @@ pub struct Output {
     pub probe: Document,
     // The function bodies nested beyond what the simnet of Clarinet deploys.
     pub deep: Vec<Deep>,
+    // Each name of the source that the lowering resolved, by its position, and the position of
+    // the declaration it designates (v0.14, step 14b-7): what the tests check the index of the
+    // names (index.rs) against.
+    #[cfg(test)]
+    pub resolved: Vec<(At, At)>,
 }
 // A function body that the simnet of Clarinet 4.2.0 cannot deploy (clarity.rs, SIMNET_DEPTH):
 // the source of its first list too deep, the Clarity name of the function, the depth of that
@@ -803,6 +808,9 @@ struct Lower<'a> {
     // Expanding a struct or a type alias imported from another file, whose fields carry the
     // positions of that file: its forms get no range of their own (the source map).
     foreign: std::cell::Cell<bool>,
+    // The names resolved, and their declarations (`Output::resolved`).
+    #[cfg(test)]
+    resolved: std::cell::RefCell<BTreeSet<(At, At)>>,
 }
 // The trait alias of a value the checker typed `Trait<I>`.
 fn trait_of(ty: &Ty) -> Option<String> {
@@ -878,6 +886,8 @@ pub fn lower(
         flattened: BTreeSet::new(),
         copying: false,
         foreign: std::cell::Cell::new(false),
+        #[cfg(test)]
+        resolved: Default::default(),
     };
     for d in &module.decls {
         l.collect(d)?
@@ -919,6 +929,8 @@ pub fn lower(
         program,
         probe,
         deep,
+        #[cfg(test)]
+        resolved: l.resolved.take().into_iter().collect(),
     })
 }
 impl<'a> Lower<'a> {
@@ -1437,7 +1449,27 @@ impl<'a> Lower<'a> {
     // does not name `total`, and the diagnostic says what to write; a definition of a `clarity`
     // block, which has no spelling, is named by the spelling whose conversion is its name.
     // Between backticks, a name designates a definition without Lucid spelling only.
+    // What `n` designates; in the tests, recorded with its declaration (`Output::resolved`).
     fn resolve(&self, n: &Name, locals: &Locals) -> Result<Option<Target>> {
+        let target = self.designated(n, locals)?;
+        #[cfg(test)]
+        self.record(n, &target);
+        Ok(target)
+    }
+    // A name resolved and its declaration, but in a constant copied from another file, whose
+    // names stand at the import.
+    #[cfg(test)]
+    fn record(&self, n: &Name, target: &Option<Target>) {
+        let declared = match target {
+            Some(Target::Local(local)) => Some(local.at),
+            Some(Target::Global(published, _)) => self.globals.get(published).map(|s| s.at),
+            None => None,
+        };
+        if let (Some(at), false) = (declared, self.copying) {
+            self.resolved.borrow_mut().insert((n.at, at));
+        }
+    }
+    fn designated(&self, n: &Name, locals: &Locals) -> Result<Option<Target>> {
         if n.exact {
             if let Some(local) = locals.values().find(|l| l.published == n.text) {
                 return Err(self.respell(n, local.label(), &local.source, local.at));

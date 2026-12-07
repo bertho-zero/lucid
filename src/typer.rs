@@ -59,6 +59,10 @@ pub struct Typed {
     pub interface: Value,
     // Contracts of the project whose signatures were wanted before they were checked.
     pub missing: Vec<String>,
+    // The type of each definition of the contract, by its Clarity name, as Lucid writes it, for
+    // the hover of the language server (v0.14, step 14b-7): `uint`, `Map<principal, uint>`,
+    // `Token<uint>`, `(amount: uint): Result<bool, uint>` for a function.
+    pub declared: BTreeMap<String, String>,
 }
 // A function given to `fold` that Clarity calls `f(item, accumulator)`, the reverse of a
 // `reduce`, and whose parameters would also accept the reverse order.
@@ -4538,6 +4542,7 @@ impl<'a> Checker<'a> {
         let mut fungible = vec![];
         let mut non_fungible = vec![];
         let mut signatures = Signatures::default();
+        let mut declared = BTreeMap::new();
         let keys: Vec<String> = self.globals.keys().cloned().collect();
         for key in keys {
             let args = |params: &[(String, Ty)]| -> Vec<Value> {
@@ -4547,6 +4552,32 @@ impl<'a> Checker<'a> {
                     .collect()
             };
             let global = self.globals[&key].clone();
+            let shown = |params: &[(String, Ty)], result: &Ty| {
+                let params: Vec<String> = params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+                format!("({}): {result}", params.join(", "))
+            };
+            let ty = match &global {
+                Global::Const(..) => Some(self.constant(&key).to_string()),
+                Global::State(t) => Some(self.ty(t).to_string()),
+                Global::NativeState(t) => Some(t.to_string()),
+                Global::Map(k, v) => Some(format!("Map<{}, {}>", self.ty(k), self.ty(v))),
+                Global::NativeMap(k, v) => Some(format!("Map<{k}, {v}>")),
+                Global::Ft => Some("Token".to_owned()),
+                Global::Nft(t) => Some(format!("Token<{}>", self.ty(t))),
+                Global::NativeNft(t) => Some(format!("Token<{t}>")),
+                Global::Fn(_, _, params, ..) => {
+                    let params: Vec<(String, Ty)> = params
+                        .iter()
+                        .map(|(n, t)| (n.text.clone(), self.ty(t)))
+                        .collect();
+                    Some(shown(&params, &self.function(&key)))
+                }
+                Global::NativeFn(signature, _) => Some(shown(&signature.params, &signature.result)),
+                _ => None,
+            };
+            if let Some(ty) = ty {
+                declared.insert(key.clone(), ty);
+            }
             match &global {
                 Global::Const(..) => {
                     let ty = self.constant(&key);
@@ -4624,6 +4655,7 @@ impl<'a> Checker<'a> {
         let mut out = self.out;
         out.errors.sort_by_key(|d| (d.at, d.end));
         out.signatures = signatures;
+        out.declared = declared;
         out.missing = self.missing.into_iter().collect();
         out.interface = json!({
             "contract": names::label(&module.name.text),

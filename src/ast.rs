@@ -233,6 +233,9 @@ pub struct Module {
     // What the published Clarity holds of the doc comments (`doc_comments` of lucid.json,
     // `--doc-comments`): nothing by default.
     pub emission: crate::docs::Mode,
+    // Each type name written in the file, at its position, a struct or an alias among others
+    // (`uint` too): `Type` keeps no position (v0.14, step 14b-7, the index of the names).
+    pub types: Vec<Name>,
 }
 impl Module {
     // Where the declarations imported from files are inserted: after those of the header and

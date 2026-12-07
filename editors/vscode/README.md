@@ -5,6 +5,7 @@
 - **Highlighting**, also in the ```` ```lucid ```` blocks of Markdown files, and the Clarity of a `clarity { … }` block.
 - **The diagnostics of the compiler while you type**: the errors and warnings of Lucid on the text of the editor, saved or not, at their range, a warning with its name and a link to its documentation, an unused name faded; those of Clarinet when a file is saved.
 - **Formatting**, the one layout of Lucid, as `lucidc fmt`: *Format Document*, and on save if you ask for it (below).
+- **Navigation**: the hover of a name (its declaration, its type, its doc comment; a primitive of Clarity with a link to the guide of Lucid), *Go to Definition* across the files, the contracts of the project and its Clarity dependencies, and the outline of a source.
 - **Editing**: comments (`//`, `/* */`), brackets, indentation, and `///` doc comments continued when you press Enter.
 
 The extension runs the compiler; it does not ship it. Its version is that of `lucidc`, and it needs `lucidc` 0.14 or later, with [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) in the `PATH` for the diagnostics of Clarinet, as `lucidc` does ([Building a project](https://github.com/bertho-zero/lucid/blob/main/docs/project.md)).
