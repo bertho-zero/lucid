@@ -1,0 +1,4 @@
+// A module with an error, imported by two contracts of the project.
+const LIMIT: uint = 10;
+
+const FEE: uint = LIMIT + ;

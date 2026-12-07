@@ -5,7 +5,7 @@
 // deployed contract, imported by its name (`import coin from .clarity_coin;`, parser.rs).
 use crate::diagnostics::Stage;
 use crate::docs::{self, Mode};
-use crate::{ast::*, diagnostic, diagnostic_on, failure, parser::Parser, Failure};
+use crate::{ast::*, diagnostic, diagnostic_on, failure, parser::Parser, syntax, Failure};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -102,8 +102,7 @@ impl Modules {
 
     // A contract file, with the structs and the constants of the files it imports.
     pub fn contract(&mut self, path: &Path, source: &str) -> FileResult<Module> {
-        let mut module =
-            Parser::parse(source).map_err(|e| failure(Stage::Syntax, path, source, &e))?;
+        let mut module = Parser::parse_all(source).map_err(|e| syntax(path, source, &e))?;
         if module.library {
             let at = source.len() - source.trim_start().len();
             return Err(diagnostic(
@@ -399,8 +398,7 @@ impl Modules {
         }
         let source = fs::read_to_string(path)
             .map_err(|e| Stage::Imports.fail(format!("{}: {e}", path.display())))?;
-        let module =
-            Parser::parse(&source).map_err(|e| failure(Stage::Syntax, path, &source, &e))?;
+        let module = Parser::parse_all(&source).map_err(|e| syntax(path, &source, &e))?;
         self.loading.push((canonical.to_owned(), path.to_owned()));
         let imported = self.imports(path, &source, &module);
         self.loading.pop();

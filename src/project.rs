@@ -289,7 +289,8 @@ fn compile_project(
     let mut modules = crate::modules::Modules::default();
     modules.allow = manifest.allow.clone();
     modules.emission = emission;
-    let mut parsed = manifest
+    // Each contract is read even when another fails (v0.14): each one shows its own errors.
+    let loaded = manifest
         .contracts
         .into_iter()
         .map(|c| {
@@ -300,7 +301,8 @@ fn compile_project(
                 Stage::Project,
             )
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect();
+    let mut parsed = crate::gathered(loaded)?;
     for p in &mut parsed {
         p.module.emission = emission;
         // Never reported by `unused-allow`: a setting of the whole project.

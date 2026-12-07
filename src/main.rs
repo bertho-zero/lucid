@@ -145,6 +145,39 @@ fn failure(stage: Stage, path: &Path, src: &str, e: &ast::Error) -> Failure {
     }
     .into()
 }
+// The syntax errors of a source (`Parser::parse_all`), each at its range.
+fn syntax(path: &Path, src: &str, errors: &[ast::Error]) -> Failure {
+    Failure(
+        errors
+            .iter()
+            .flat_map(|e| failure(Stage::Syntax, path, src, e).0)
+            .collect(),
+    )
+}
+// The sources of a build, each read even when another fails, so that each one shows its own
+// errors (v0.14): the parsed sources, or every diagnostic, a module imported by two of them
+// reported once.
+fn gathered(loaded: Vec<Result<Parsed, Failure>>) -> Result<Vec<Parsed>, Failure> {
+    let mut parsed = vec![];
+    let mut diagnostics: Vec<Diagnostic> = vec![];
+    for result in loaded {
+        match result {
+            Ok(p) => parsed.push(p),
+            Err(Failure(found)) => {
+                for d in found {
+                    if !diagnostics.contains(&d) {
+                        diagnostics.push(d);
+                    }
+                }
+            }
+        }
+    }
+    if diagnostics.is_empty() {
+        Ok(parsed)
+    } else {
+        Err(Failure(diagnostics))
+    }
+}
 // A published file compared with the Clarity compiled from `source` (`--check`): `None` when its
 // bytes are those; otherwise an error at its first difference, underlined to the end of that
 // line, or without a position when the file is missing.
@@ -601,28 +634,37 @@ fn compile_file(
     let mut modules = modules::Modules::default();
     modules.emission = emission;
     let version = clarity_version(&epoch).map_err(|e| Stage::Cli.fail(e))?;
-    let mut parsed = vec![Parsed::load(input.clone(), name, &mut modules, Stage::Cli)?];
+    let mut loaded = vec![Parsed::load(input.clone(), name, &mut modules, Stage::Cli)];
     // `--dep NAME=File.luc`: a Lucid contract the input calls, compiled and validated with
-    // it, under the deployment name NAME. Only the input is written.
+    // it, under the deployment name NAME. Only the input is written. Each one is read even when
+    // another fails (v0.14).
     let (lucid, deps): (Vec<_>, Vec<_>) = deps
         .into_iter()
         .partition(|(_, path)| path.extension().is_some_and(|e| e == "luc"));
     for (dependency, path) in &lucid {
         if dependency.contains('.') {
-            return Err(Stage::Cli.fail(format!(
-                "--dep {dependency}={}: a contract written in Lucid is deployed by this \
-                 project, under a local name (`--dep name=File.luc`); a published contract \
-                 `ADDRESS.name` is given by its Clarity source (`--dep ADDRESS.name=file.clar`)",
-                path.display()
-            )));
+            let refusal = Diagnostic::error(
+                Stage::Cli,
+                format!(
+                    "--dep {dependency}={}: a contract written in Lucid is deployed by this \
+                     project, under a local name (`--dep name=File.luc`); a published contract \
+                     `ADDRESS.name` is given by its Clarity source (`--dep \
+                     ADDRESS.name=file.clar`)",
+                    path.display()
+                ),
+            );
+            let mut found = gathered(loaded).err().map_or(vec![], |f| f.0);
+            found.push(refusal);
+            return Err(Failure(found));
         }
-        parsed.push(Parsed::load(
+        loaded.push(Parsed::load(
             path.clone(),
             Some(dependency.clone()),
             &mut modules,
             Stage::Cli,
-        )?);
+        ));
     }
+    let mut parsed = gathered(loaded)?;
     for p in &mut parsed {
         p.module.emission = emission;
     }

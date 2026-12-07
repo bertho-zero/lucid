@@ -1,0 +1,21 @@
+// Two functions that do not parse, and one between them that does: both errors are reported,
+// each where the parser of a file with only that error reports it.
+// expected 9:25: error: expected an expression, found `;`
+// expected 19:9: error: expected `;`, found `return`
+contract TwoFunctions {
+    state total: uint = 0;
+
+    public fn add(n: uint): Result<bool, uint> {
+        total = total + ;
+        return ok(true);
+    }
+
+    readonly fn get_total(): uint {
+        return total;
+    }
+
+    public fn sub(n: uint): Result<bool, uint> {
+        total = total - n
+        return ok(true);
+    }
+}

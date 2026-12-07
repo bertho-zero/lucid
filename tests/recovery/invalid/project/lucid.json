@@ -1,0 +1,7 @@
+{
+  "contracts": [
+    { "name": "alpha", "source": "Alpha.luc" },
+    { "name": "beta", "source": "Beta.luc" },
+    { "name": "gamma", "source": "Gamma.luc" }
+  ]
+}

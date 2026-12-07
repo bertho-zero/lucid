@@ -178,7 +178,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
 fn formatted(path: &Path, src: &str) -> Result<String, Failure> {
     match format(src) {
         Ok(out) => Ok(out),
-        Err(Error::Refused(e)) => Err(crate::failure(Stage::Syntax, path, src, &e)),
+        Err(Error::Refused(errors)) => Err(crate::syntax(path, src, &errors)),
         Err(Error::Internal(m)) => Err(Stage::Format.fail(format!(
             "{}: the formatter failed ({m}); the file is left as it is. This is a fault of \
              lucidc: please report it with the file",

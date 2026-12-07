@@ -1,0 +1,13 @@
+// The first contract of the project: two errors.
+contract Alpha {
+    state count: uint = 0;
+
+    public fn bump(): Result<bool, uint> {
+        count = count + ;
+        return ok(true);
+    }
+
+    readonly fn twice(): uint {
+        return count * 2
+    }
+}

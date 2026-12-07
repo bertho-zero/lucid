@@ -1,0 +1,8 @@
+// A contract that parses, and imports a module that does not.
+import { LIMIT } from "./Shared.luc";
+
+contract Beta {
+    readonly fn limit(): uint {
+        return LIMIT;
+    }
+}

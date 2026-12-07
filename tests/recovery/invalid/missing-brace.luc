@@ -1,0 +1,11 @@
+// A function without its closing brace: the parser resumes at the next declaration.
+// expected 8:5: error: unreachable statement: return ends the block, expected `}`
+// expected 9:20: error: expected an expression, found `;`
+contract MissingBrace {
+    readonly fn first(): uint {
+        return 1;
+
+    readonly fn second(n: uint): uint {
+        return n * ;
+    }
+}

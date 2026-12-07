@@ -1,0 +1,11 @@
+// An error on the `@` that starts a declaration: the parser goes past it to the next one.
+// expected 5:5: error: `@allow(…)` is written before a function, before a statement, before an import, or before `contract` for the whole contract
+// expected 9:22: error: expected an expression, found `;`
+contract Attribute {
+    @allow(unused-binding)
+    const FEE: uint = 5;
+
+    readonly fn fee(): uint {
+        return FEE + ;
+    }
+}

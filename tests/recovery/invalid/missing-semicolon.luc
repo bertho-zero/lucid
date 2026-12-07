@@ -1,0 +1,12 @@
+// A declaration without its `;`: the next declaration starts where the error is.
+// expected 6:5: error: expected `;`, found `state`
+// expected 9:5: error: expected `;`, found `readonly`
+contract MissingSemicolon {
+    const LIMIT: uint = 10
+    state count: uint = 0;
+    map owners: Map<uint, principal>
+
+    readonly fn limit(): uint {
+        return LIMIT;
+    }
+}

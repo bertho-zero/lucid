@@ -8,15 +8,16 @@ pub mod cli;
 mod doc;
 mod syntax;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::ast;
 use crate::parser::Parser;
 
 #[derive(Debug)]
 pub enum Error {
-    // The parser of the compiler refuses the source: its diagnostic.
-    Refused(ast::Error),
+    // The parser of the compiler refuses the source: its errors, the first one that of
+    // `Parser::parse`.
+    Refused(Vec<ast::Error>),
     // The formatted text failed the check of `format`: nothing is written.
     Internal(String),
 }
@@ -26,7 +27,7 @@ pub enum Error {
 // the same comments in the same order, and the parser accepts it. Otherwise the formatter has a
 // fault, reported as such, and the source stays as it is.
 pub fn format(src: &str) -> Result<String, Error> {
-    Parser::parse(src).map_err(Error::Refused)?;
+    Parser::parse_all(src).map_err(Error::Refused)?;
     let mut reader = syntax::Reader::new(src).map_err(internal("read the source"))?;
     let document = reader.file().map_err(internal("read the source"))?;
     let out = doc::print(document);

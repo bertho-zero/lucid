@@ -1,0 +1,8 @@
+// Another contract that imports the same module: its error is reported once.
+import { LIMIT } from "./Shared.luc";
+
+contract Gamma {
+    readonly fn half(): uint {
+        return LIMIT / 2;
+    }
+}

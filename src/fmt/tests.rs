@@ -722,7 +722,8 @@ fn a_source_the_parser_refuses_is_not_formatted() {
     ] {
         let expected = crate::parser::Parser::parse(src).err().expect(src);
         match format(src) {
-            Err(Error::Refused(e)) => {
+            Err(Error::Refused(mut errors)) => {
+                let e = errors.remove(0);
                 assert_eq!((e.at, e.message), (expected.at, expected.message), "{src}")
             }
             other => panic!("{src}: {other:?}"),
@@ -747,7 +748,7 @@ fn the_check_compares_the_tokens_but_the_trailing_commas() {
 // ---- The repository ----
 
 // Every `.luc` of the repository, but those of `node_modules`, `build` and `target`.
-fn sources() -> Vec<PathBuf> {
+pub(crate) fn sources() -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         let mut entries: Vec<_> = std::fs::read_dir(dir)
             .expect("a folder of the repository")
@@ -927,7 +928,8 @@ fn every_source_of_the_repository_is_formatted_without_changing_what_it_means() 
         let name = path.display();
         let out = match format(&src) {
             Ok(out) => out,
-            Err(Error::Refused(e)) => {
+            Err(Error::Refused(mut errors)) => {
+                let e = errors.remove(0);
                 let parsed = crate::parser::Parser::parse(&src).err().expect("refused");
                 assert_eq!((parsed.at, parsed.message), (e.at, e.message), "{name}");
                 refused += 1;

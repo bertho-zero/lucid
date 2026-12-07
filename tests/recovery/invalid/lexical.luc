@@ -1,0 +1,12 @@
+// A lexical error ends the reading of the file: after an unterminated string, nothing is
+// reliable, and the error of `two` is not reported.
+// expected 6:16: error: unterminated string
+contract Lexical {
+    readonly fn one(): Ascii<3> {
+        return "abc;
+    }
+
+    readonly fn two(): uint {
+        return 1 + ;
+    }
+}

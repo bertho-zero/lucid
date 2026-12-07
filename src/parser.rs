@@ -148,12 +148,52 @@ pub struct Parser<'a> {
     blocks: Vec<(At, At)>,
     gaps: usize,
     strays: Vec<Stray>,
+    // `parse_all` (v0.14): after an error in a declaration, the parser keeps it and resumes at
+    // the next declaration (`recover`); the errors kept, in the order found.
+    recovering: bool,
+    errors: Vec<Error>,
 }
+// The words that start a declaration and nothing else: a line that starts with one of them is
+// where the parser resumes after an error (`recover`). `state`, `map` and `type` are also names:
+// they count when a name and `:` or `=` follow them.
+const DECLARATION_WORDS: &[&str] = &[
+    "public",
+    "readonly",
+    "private",
+    "struct",
+    "interface",
+    "fungible",
+    "nonfungible",
+    "clarity",
+    "const",
+];
+const DECLARATION_NAMES: &[&str] = &["state", "map", "type"];
 impl<'a> Parser<'a> {
     // A source file (v0.12): its imports, at the top, then a `contract`, or the structs and
-    // constants of a library.
+    // constants of a library. Stops at the first error.
     pub fn parse(src: &'a str) -> Result<Module> {
-        let mut p = Self::new(src)?;
+        Self::read(src, false).map_err(|mut errors| errors.swap_remove(0))
+    }
+    // A source file, and every syntax error in it (v0.14, step 14b-1): after an error in a
+    // declaration of a contract or of a library, the parser resumes at the next declaration, so
+    // that an error does not hide the rest of the file. The first error is the one of `parse`;
+    // the others follow in the order of the text, never two at the same position.
+    pub fn parse_all(src: &'a str) -> std::result::Result<Module, Vec<Error>> {
+        Self::read(src, true)
+    }
+    fn read(src: &'a str, recovering: bool) -> std::result::Result<Module, Vec<Error>> {
+        let mut p = Self::new(src).map_err(|e| vec![e])?;
+        p.recovering = recovering;
+        match Self::file(&mut p, src) {
+            Ok(module) if p.errors.is_empty() => Ok(module),
+            Ok(_) => Err(p.errors),
+            Err(e) => {
+                p.keep(e);
+                Err(p.errors)
+            }
+        }
+    }
+    fn file(p: &mut Self, src: &'a str) -> Result<Module> {
         let mut imports = vec![];
         let mut decls = vec![];
         let (attributes, abi, attributes_at, from) = loop {
@@ -190,7 +230,7 @@ impl<'a> Parser<'a> {
             imports.push(import);
         };
         if p.is("module") {
-            return fail(p.t.at, Self::module_form(&p));
+            return fail(p.t.at, Self::module_form(p));
         }
         let mut doc = None;
         let (name, library, allow) = if p.is("contract") {
@@ -215,15 +255,21 @@ impl<'a> Parser<'a> {
                 decls.splice(0..0, header);
             }
             p.expect("{")?;
-            while !p.take("}")? {
-                let at = p.t.at;
-                let from = p.t.gap;
-                let mut attributes = Attributes::default();
-                while p.is("@") {
-                    p.attribute(&mut attributes)?;
+            loop {
+                // The end of the text after an error: the brace that closes the contract was
+                // taken by the declaration in error, or is missing with it.
+                if p.t.kind == Kind::End && !p.errors.is_empty() {
+                    break;
                 }
-                p.misplaced(&name)?;
-                decls.push(p.declaration(at, from, attributes)?);
+                if p.take("}")? {
+                    break;
+                }
+                let at = p.t.at;
+                let depth = p.depth;
+                match p.member(&name) {
+                    Ok(decl) => decls.push(decl),
+                    Err(e) => p.recover(e, at, depth)?,
+                }
             }
             if p.t.kind != Kind::End {
                 return fail(p.t.at, "text after the end of the contract");
@@ -248,11 +294,11 @@ impl<'a> Parser<'a> {
             let mut at = attributes_at;
             let mut from = from;
             while p.t.kind != Kind::End {
-                while p.is("@") {
-                    p.attribute(&mut attributes)?;
+                let depth = p.depth;
+                match p.library_member(at, from, std::mem::take(&mut attributes)) {
+                    Ok(decl) => decls.push(decl),
+                    Err(e) => p.recover(e, at, depth)?,
                 }
-                p.library_misplaced()?;
-                decls.push(p.declaration(at, from, std::mem::take(&mut attributes))?);
                 at = p.t.at;
                 from = p.t.gap;
             }
@@ -293,9 +339,128 @@ impl<'a> Parser<'a> {
             blocks: vec![],
             gaps: 0,
             strays: vec![],
+            recovering: false,
+            errors: vec![],
         };
         p.gap(p.t.gap, p.t.at);
         Ok(p)
+    }
+    // A declaration of a contract, with its attributes; `label`: the name of the contract.
+    fn member(&mut self, label: &Name) -> Result<Decl> {
+        let at = self.t.at;
+        let from = self.t.gap;
+        let mut attributes = Attributes::default();
+        while self.is("@") {
+            self.attribute(&mut attributes)?;
+        }
+        self.misplaced(label)?;
+        self.declaration(at, from, attributes)
+    }
+    // A declaration of a library, with `attributes` read before it and its own; `at`: where its
+    // attributes start, `from`: where its doc comment may start.
+    fn library_member(&mut self, at: At, from: At, mut attributes: Attributes) -> Result<Decl> {
+        while self.is("@") {
+            self.attribute(&mut attributes)?;
+        }
+        self.library_misplaced()?;
+        self.declaration(at, from, attributes)
+    }
+    // Keeps an error of `parse_all`, unless one is already kept at its position.
+    fn keep(&mut self, e: Error) {
+        if !self.errors.iter().any(|kept| kept.at == e.at) {
+            self.errors.push(e);
+        }
+    }
+    // After the error `e` in the declaration that starts at `start` (its attributes included):
+    // with `parse`, the error stops the parser; with `parse_all`, it is kept, and the parser
+    // resumes at the first of these points after `start`, read from `start` with the brackets
+    // matched (`(`, `[`, `{`, each closed by its own; a closing bracket without its opening one
+    // is skipped):
+    // - at or after the error, a line that starts with a word that only starts a declaration
+    //   (`DECLARATION_WORDS`, and `DECLARATION_NAMES` before a name and `:` or `=`), or with `@`
+    //   outside any bracket;
+    // - a `}` outside any bracket, at the first column of its line or last in the text: the end
+    //   of the contract;
+    // - the end of the text.
+    // The point is after `start`: each error consumes at least one token, so the number of errors
+    // is bounded by the number of tokens, and the parser ends. A lexical error stops the reading:
+    // the text after it is not reliable (an unterminated string or comment).
+    fn recover(&mut self, e: Error, start: At, depth: usize) -> Result<()> {
+        if !self.recovering {
+            return Err(e);
+        }
+        let error_at = e.at;
+        self.keep(e);
+        self.depth = depth;
+        let src = self.lex.src;
+        let starts_line = |at: At| src[..at].rfind('\n').map_or(0, |i| i + 1);
+        let first_on_line = |at: At| src[starts_line(at)..at].trim().is_empty();
+        let mut lex = Lexer { src, pos: start };
+        let mut open: Vec<u8> = vec![];
+        let resume = loop {
+            let Ok(t) = lex.next() else {
+                break None;
+            };
+            if t.kind == Kind::End {
+                break Some(t.gap);
+            }
+            let after = t.at > start && t.at >= error_at;
+            let word = matches!(t.kind, Kind::Word) && DECLARATION_WORDS.contains(&t.text.as_str());
+            let named =
+                matches!(t.kind, Kind::Word) && DECLARATION_NAMES.contains(&t.text.as_str()) && {
+                    let mut ahead = lex.clone();
+                    matches!(ahead.next(), Ok(n) if matches!(n.kind, Kind::Word))
+                        && matches!(ahead.next(), Ok(n) if n.text == ":" || n.text == "=")
+                };
+            let attribute = t.kind == Kind::Symbol && t.text == "@" && open.is_empty();
+            if after && first_on_line(t.at) && (word || named || attribute) {
+                break Some(t.gap);
+            }
+            if t.kind != Kind::Symbol {
+                continue;
+            }
+            match t.text.as_str() {
+                "(" | "[" | "{" => open.push(t.text.as_bytes()[0]),
+                ")" | "]" | "}" => {
+                    let opening = match t.text.as_str() {
+                        ")" => b'(',
+                        "]" => b'[',
+                        _ => b'{',
+                    };
+                    if let Some(i) = open.iter().rposition(|&o| o == opening) {
+                        open.truncate(i);
+                    } else if t.text == "}"
+                        && t.at > start
+                        && (starts_line(t.at) == t.at || src[t.at + 1..].trim().is_empty())
+                    {
+                        break Some(t.gap);
+                    }
+                }
+                _ => {}
+            }
+        };
+        // The comments read in the declaration in error are read again after the point.
+        self.docs.retain(|(_, line)| line.at < start);
+        self.blocks.retain(|block| block.0 < start);
+        self.strays.retain(|stray| stray.at < start);
+        let Some(resume) = resume else {
+            // A lexical error: nothing more is read.
+            self.lex.pos = src.len();
+            self.t = Token {
+                kind: Kind::End,
+                text: String::new(),
+                at: src.len(),
+                gap: src.len(),
+            };
+            return Ok(());
+        };
+        self.lex.pos = resume;
+        self.t = self.next_token()?;
+        debug_assert!(
+            self.t.at > start || self.t.kind == Kind::End,
+            "recovery must consume a token"
+        );
+        Ok(())
     }
     // The next token, once the doc comments before it are read.
     fn next_token(&mut self) -> Result<Token> {
@@ -2980,5 +3145,188 @@ mod tests {
             count += 1;
         }
         assert!(count > 30, "{count} lines read");
+    }
+
+    // ---- Recovery (v0.14, step 14b-1) ----
+
+    // The errors of `parse_all` on `src`, checked against `parse`: the same first error, never
+    // two errors at one position, no more errors than tokens. Their number.
+    fn recovered(src: &str, label: &str) -> usize {
+        let errors = match (Parser::parse(src), Parser::parse_all(src)) {
+            (Ok(_), Ok(_)) => return 0,
+            (Err(first), Err(errors)) => {
+                let kept = &errors[0];
+                assert_eq!(
+                    (kept.at, kept.end, &kept.message),
+                    (first.at, first.end, &first.message),
+                    "{label}: the first error of parse_all is that of parse"
+                );
+                errors
+            }
+            (one, all) => panic!(
+                "{label}: parse {} and parse_all {}",
+                if one.is_ok() { "accepts" } else { "refuses" },
+                if all.is_ok() { "accepts" } else { "refuses" }
+            ),
+        };
+        let mut positions: Vec<At> = errors.iter().map(|e| e.at).collect();
+        positions.sort_unstable();
+        positions.dedup();
+        assert_eq!(
+            positions.len(),
+            errors.len(),
+            "{label}: two errors at one position"
+        );
+        assert!(
+            errors.len() <= tokens(src).len() + 1,
+            "{label}: more errors than tokens"
+        );
+        errors.len()
+    }
+    // The tokens of `src` up to its end or its first lexical error, each as its range.
+    fn tokens(src: &str) -> Vec<(At, At)> {
+        let mut lex = Lexer::new(src);
+        let mut out = vec![];
+        while let Ok(t) = lex.next() {
+            if t.kind == Kind::End {
+                break;
+            }
+            out.push((t.at, lex.pos));
+        }
+        out
+    }
+    // Each error of `parse_all` as `LINE:COLUMN: message`.
+    fn all_errors(src: &str) -> Vec<String> {
+        let errors = Parser::parse_all(src).err().unwrap_or_default();
+        errors
+            .iter()
+            .map(|e| {
+                let p = crate::diagnostics::Position::of(src, e.at);
+                format!("{}:{}: {}", p.line, p.column, e.message)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn recovery_keeps_the_first_error_of_every_source_of_the_repository() {
+        let (mut accepted, mut refused) = (0, 0);
+        for path in crate::fmt::tests::sources() {
+            let src = std::fs::read_to_string(&path).expect("a source");
+            match recovered(&src, &path.display().to_string()) {
+                0 => accepted += 1,
+                _ => refused += 1,
+            }
+        }
+        assert!(
+            accepted > 400 && refused > 80,
+            "{accepted} accepted, {refused} refused"
+        );
+    }
+
+    // Seeded mutations of every source: a token deleted, a token inserted after another, the
+    // text cut after a token. Whatever the text, `parse_all` ends, and keeps the first error of
+    // `parse`. (The suite tests/recovery.mjs runs the same kinds of texts through `lucidc` under a
+    // limit of time and memory.)
+    #[test]
+    fn recovery_keeps_the_first_error_of_mutated_sources() {
+        let mut seed: u64 = 0x14b1;
+        let mut next = move |bound: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % bound as u64) as usize
+        };
+        const INSERTED: &[&str] = &[")", ";", "{", "}", "=", ".", ",", "@", "\"", "/*", "fn"];
+        let (mut cases, mut several) = (0, 0);
+        for path in crate::fmt::tests::sources() {
+            let src = std::fs::read_to_string(&path).expect("a source");
+            let spans = tokens(&src);
+            if spans.is_empty() {
+                continue;
+            }
+            for kind in 0..4 {
+                let (at, end) = spans[next(spans.len())];
+                let text = match kind {
+                    0 | 1 => format!("{}{}", &src[..at], &src[end..]),
+                    2 => format!(
+                        "{}{}{}",
+                        &src[..end],
+                        INSERTED[next(INSERTED.len())],
+                        &src[end..]
+                    ),
+                    _ => src[..end].to_owned(),
+                };
+                let label = format!("{} (mutation {kind} at {at})", path.display());
+                if recovered(&text, &label) > 1 {
+                    several += 1;
+                }
+                cases += 1;
+            }
+        }
+        assert!(
+            cases > 1500 && several > 0,
+            "{cases} cases, {several} with several errors"
+        );
+    }
+
+    #[test]
+    fn recovery_resumes_at_the_next_declaration() {
+        let cases: &[(&str, &[&str])] = &[
+            // Two functions in error, and one that parses between them.
+            (
+                "contract A {\n    state total: uint = 0;\n    public fn add(n: uint): Result<bool, uint> {\n        total = total + ;\n        return ok(true);\n    }\n    readonly fn get_total(): uint { return total; }\n    public fn sub(n: uint): Result<bool, uint> {\n        total = total - n\n        return ok(true);\n    }\n}\n",
+                &["4:25: expected an expression, found `;`", "10:9: expected `;`, found `return`"],
+            ),
+            // A declaration whose `;` is missing: the next one starts where the error is.
+            (
+                "contract A {\n    state x: uint = 0\n    public fn f(): uint { return ; }\n}\n",
+                &["3:5: expected `;`, found `public`", "3:34: return expects a value: `return e;`. A function always returns a value, for example ok(true) or true"],
+            ),
+            // A function without its closing brace, then another function.
+            (
+                "contract A {\n    public fn f(): uint {\n        return 1;\n\n    public fn g(): uint { return ; }\n}\n",
+                &["5:5: unreachable statement: return ends the block, expected `}`", "5:34: return expects a value: `return e;`. A function always returns a value, for example ok(true) or true"],
+            ),
+            // The error is on the `@` that starts the declaration: the parser goes past it.
+            (
+                "contract A {\n    @allow(unused-import)\n    type Fee = uint;\n    readonly fn f(): uint { return ; }\n}\n",
+                &["2:5: `@allow(…)` is written before a function, before a statement, before an import, or before `contract` for the whole contract", "4:36: return expects a value: `return e;`. A function always returns a value, for example ok(true) or true"],
+            ),
+            // A library.
+            (
+                "const A = ;\nconst B: uint = 1;\nstruct S { x: uint }\nconst C = 2 +;\n",
+                &["1:11: expected an expression, found `;`", "4:14: expected an expression, found `;`"],
+            ),
+            // A lexical error ends the reading: what follows an unterminated string is not
+            // reliable.
+            (
+                "contract A {\n    readonly fn f(): uint { return \"abc; }\n    readonly fn g(): uint { return ; }\n}\n",
+                &["2:36: unterminated string"],
+            ),
+            // The points where the parser resumes start a line: a contract written on one line
+            // gives its first error only.
+            (
+                "contract A { readonly fn f(): uint { return 1 } readonly fn g(): uint { return ; } }\n",
+                &["1:47: expected `;`, found `}`"],
+            ),
+        ];
+        for (src, expected) in cases {
+            assert_eq!(all_errors(src), *expected, "{src}");
+            recovered(src, src);
+        }
+    }
+
+    #[test]
+    fn recovery_keeps_one_error_per_position() {
+        let mut p = Parser::new("contract A { }").expect("a token");
+        let error = |message: &str| Error {
+            at: 3,
+            end: None,
+            message: message.into(),
+        };
+        p.keep(error("first"));
+        p.keep(error("second"));
+        assert_eq!(p.errors.len(), 1);
+        assert_eq!(p.errors[0].message, "first");
     }
 }

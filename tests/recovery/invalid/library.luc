@@ -1,0 +1,12 @@
+// A file without `contract`: its structs and constants that do not parse are all reported,
+// before the refusal to compile a library alone.
+// expected 7:12: error: expected `:`, found `uint`
+// expected 12:27: error: expected an expression, found `;`
+struct Quote {
+    price: uint,
+    amount uint,
+}
+
+const LIMIT: uint = 10;
+
+const FEE: uint = LIMIT * ;

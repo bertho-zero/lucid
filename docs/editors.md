@@ -31,7 +31,7 @@ A compiler that cannot be started is reported once, with a button to `lucid.path
 Two commands of the compiler serve an editor, without writing anything next to the sources:
 
 - **Diagnostics.** `lucidc check --message-format json` checks the project of the `lucid.json` of the current folder (or `--manifest PATH`), and `lucidc check FILE.luc` one contract, as `lucidc build` and `lucidc FILE.luc` compile them, Clarinet included, but writing nothing ([Checking the sources without writing](project.md#checking-the-sources-without-writing-lucidc-check)). Each diagnostic is one JSON object per line on the error output, with its file, its range, its severity and the name of a warning ([Diagnostics as JSON](project.md#diagnostics-as-json)). A check takes about a quarter of a second on the projects of the repository, most of it in Clarinet: run it on save. Without `--message-format json`, each diagnostic starts with `file:line:column: error: message`, or `warning[name]:` for a warning, the form that the error formats of editors and the problem matcher of GitHub Actions read ([Annotations in GitHub Actions](project.md#annotations-in-github-actions)).
-- **Formatting.** `lucidc fmt -` reads a source on standard input and writes it formatted on standard output; a source that does not parse gives its error, and an exit status of 1, and nothing on standard output ([Formatting](formatting.md)).
+- **Formatting.** `lucidc fmt -` reads a source on standard input and writes it formatted on standard output; a source that does not parse gives its errors, and an exit status of 1, and nothing on standard output ([Formatting](formatting.md)).
 
 ## The tree-sitter grammar
 
