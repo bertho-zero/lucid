@@ -260,7 +260,7 @@ pub fn clarity_trait(form: &Sexp) -> Option<(String, Methods)> {
 type Typing = (Option<Vec<Vec<Ty>>>, Ty);
 fn registry() -> HashMap<String, Typing> {
     let registry: Value =
-        serde_json::from_str(include_str!("../primitives.json")).expect("bundled registry");
+        serde_json::from_str(include_str!("primitives.json")).expect("bundled registry");
     let mut out = HashMap::new();
     for row in registry["entries"].as_array().unwrap() {
         let Some(typing) = row["typing"].as_str() else {
@@ -5384,7 +5384,7 @@ mod tests {
             "xor",
         ];
         let table = registry();
-        let json: Value = serde_json::from_str(include_str!("../primitives.json")).unwrap();
+        let json: Value = serde_json::from_str(include_str!("primitives.json")).unwrap();
         for row in json["entries"].as_array().unwrap() {
             let name = row["clarity_name"].as_str().unwrap();
             let typed = table.contains_key(name);

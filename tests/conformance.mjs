@@ -20,7 +20,7 @@ const run = (binary, args, dir = temporary) =>
 const argsFor = (source, epoch, out) => [source, '--epoch', epoch, '--clarinet', clarinet, '-o', out];
 
 function checkRegistry() {
-  const { entries } = JSON.parse(readFileSync(join(root, 'primitives.json')));
+  const { entries } = JSON.parse(readFileSync(join(root, 'src', 'primitives.json')));
   for (let version = 1; version <= 7; version++) {
     const active = entries.filter(row => row.introduced_in <= version && (row.removed_in === null || version < row.removed_in));
     const cliNames = run(clarinet, ['docs','-c',String(version)]).split('## Functions\n')[1]

@@ -355,7 +355,7 @@ pub fn properties(function: &str) -> &'static [Property] {
     static TABLE: OnceLock<BTreeMap<String, Vec<Property>>> = OnceLock::new();
     let table = TABLE.get_or_init(|| {
         let registry: Value =
-            serde_json::from_str(include_str!("../primitives.json")).expect("bundled registry");
+            serde_json::from_str(include_str!("primitives.json")).expect("bundled registry");
         let mut out = BTreeMap::new();
         for row in registry["entries"].as_array().unwrap() {
             let Some(listed) = row["properties"].as_object() else {
@@ -660,7 +660,7 @@ pub fn lower(
         return fail(import.at, "unresolved import of a file");
     }
     let registry: Value =
-        serde_json::from_str(include_str!("../primitives.json")).expect("bundled registry");
+        serde_json::from_str(include_str!("primitives.json")).expect("bundled registry");
     let natives = registry["entries"]
         .as_array()
         .unwrap()

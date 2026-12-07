@@ -229,7 +229,7 @@ The type checker applies the rules of the Clarity type checker (stacks-core, `ad
 | Maps, tokens, `stx.*`, context, value methods, list and tuple literals, fields | Keys, values, identifiers, amounts, receiver, existing field |
 | `xs.map(f, …)`, `xs.filter(f)`, `xs.fold(f, initial)` | Number of parameters of `f`, element type of each sequence, `bool` returned for `filter`, initial value and result against the accumulator for `fold`; the result has the type that Clarity infers (see [Lists](lists.md)); since v0.11, `fold` parameters in the order of a `reduce` give a single error |
 | `xs.as_max_len(n)`, `xs[i]`, `xs.slice(a, b)`, `xs.replace_at(i, x)` | Receiver that is a sequence, `uint` indexes, element of the sequence's type; the result is optional |
-| `clarity::name(…)` | Signature from the registry (`typing` in [primitives.json](../primitives.json)) or the generic rule of stacks-core |
+| `clarity::name(…)` | Signature from the registry (`typing` in [primitives.json](../src/primitives.json)) or the generic rule of stacks-core |
 | `as contract`, `restrict assets` | Owner, allocations, body that does not end with a response; the block is a `Result<T, uint>` |
 | `m[k] = v;`, `x op= e;` (v0.11) | Key admitted by `K`, value by `V`; numeric variable and a value of its type for `op=` |
 | `readonly fn` (v0.12) | Nothing that Clarity counts as a write, followed through the functions it calls (see [Read-only functions](#read-only-functions-what-clarity-counts-as-a-write)) |

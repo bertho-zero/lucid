@@ -20,7 +20,7 @@ const exportProjects=args.length===2 && args[0]==='--examples' && args[1];
 assert.ok(args.length===0 || (args.length===1 && args[0]==='--write') || exportProjects,
   'Usage: node tests/coverage.mjs [--write | --examples NEW_DIRECTORY]');
 const work=mkdtempSync(join(tmpdir(),'lucid-coverage-'));
-const registry=JSON.parse(readFileSync(join(root,'primitives.json'),'utf8'));
+const registry=JSON.parse(readFileSync(join(root,'src','primitives.json'),'utf8'));
 const get=(cmd,args)=>execFileSync(cmd,args,{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
 const byName=new Map(registry.entries.map(r=>[r.clarity_name,r]));
 const samples=new Map();

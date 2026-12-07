@@ -328,7 +328,7 @@ function checkRejections() {
 // unresolved function" if and only if the registry does not mark it `callback`; the compiler
 // then refuses `clarity::name` with its own message, and accepts it otherwise.
 function checkNativeFunctions(sim) {
-  const registry = JSON.parse(readFileSync(join(root, 'primitives.json'), 'utf8'));
+  const registry = JSON.parse(readFileSync(join(root, 'src', 'primitives.json'), 'utf8'));
   const active = registry.entries.filter(r => r.kind === 'function' && r.introduced_in <= 7 && (r.removed_in === null || 7 < r.removed_in));
   const file = join(temporary, 'Native.luc');
   let accepted = 0;

@@ -33,7 +33,7 @@ const temporary = mkdtempSync(join(tmpdir(), 'lucid-blocks-'));
 const folder = join(root, 'tests', 'blocks');
 const run = (binary, args) =>
   execFileSync(binary, args, { cwd: temporary, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-const registry = JSON.parse(readFileSync(join(root, 'primitives.json'), 'utf8'));
+const registry = JSON.parse(readFileSync(join(root, 'src', 'primitives.json'), 'utf8'));
 
 // The property names each function documents: "- `time`: …" or "* The `header-hash` property …".
 function checkRegistry() {

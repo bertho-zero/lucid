@@ -56,7 +56,7 @@ def main():
 
     version = run('--version').stdout.strip()
     required(version == 'clarinet 4.2.0', 'Expected reference version: clarinet 4.2.0. Got: '+version)
-    entries = json.loads((ROOT / 'primitives.json').read_text())['entries']
+    entries = json.loads((ROOT / 'src' / 'primitives.json').read_text())['entries']
     required(len(entries) == len({row['clarity_name'] for row in entries}), 'Duplicate entry')
     for number in range(1, 8):
         listing = run('docs', '-c', str(number)).stdout.split('## Functions\n',1)[1]

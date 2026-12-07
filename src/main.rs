@@ -2887,7 +2887,7 @@ mod tests {
     #[test]
     fn the_registry_classifies_the_arguments_of_every_entry() {
         let registry: serde_json::Value =
-            serde_json::from_str(include_str!("../primitives.json")).unwrap();
+            serde_json::from_str(include_str!("primitives.json")).unwrap();
         let entries = registry["entries"].as_array().unwrap();
         assert_eq!(entries.len(), 153);
         let count = |kind: &str, args: &str| {

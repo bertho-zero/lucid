@@ -96,7 +96,7 @@ Released on 2026-12-07, in four steps, 13a to 13d. **Summary**, from 0.12.0 to 0
 
 Make Lucid comfortable to write in an editor, on the diagnostics, the source maps and the doc comments of v0.13.
 
-- *Language server.* The diagnostics and warnings of the compiler, with their ranges, as the JSON of v0.13 gives them, `suggestions` and `related` filled; types on hover, with the doc comment of the declaration; go to definition; completion of the standard library from [primitives.json](primitives.json); recovery after a syntax error, so that one error does not hide the rest of the file.
+- *Language server.* The diagnostics and warnings of the compiler, with their ranges, as the JSON of v0.13 gives them, `suggestions` and `related` filled; types on hover, with the doc comment of the declaration; go to definition; completion of the standard library from [primitives.json](src/primitives.json); recovery after a syntax error, so that one error does not hide the rest of the file.
 - *A tree-sitter grammar*, for the highlighting and the structure of a source in editors, checked against the parser on every `.luc` of the repository.
 - *A VS Code extension*: the language server, the grammar, and `lucidc fmt` on save.
 
