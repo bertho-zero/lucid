@@ -88,19 +88,32 @@ try {
   writeFileSync(servicePath, 'contract Service { readonly fn read(): uint { return .client.read(); } }');
   rejects(/cycle|circular|dependency/i);
   assert.equal(readActive('4.1'), basename(firstDir));
-  assert.equal(readdirSync(join(project, 'build', '4.1')).length, 2);
+  assert.deepEqual(readdirSync(join(project, 'build', '4.1')).sort(), ['.lock', 'CURRENT', basename(firstDir)]);
 
   writeFileSync(servicePath, 'contract Service { readonly fn read(): uint { return 7u; } }');
   save({contracts: [service]});
+  // The generations (v0.14): a build keeps the active one and the previous one, and removes the
+  // others, those an earlier compiler left included; nothing else in the folder.
+  const generationsDir = join(project, 'build', '4.1');
+  mkdirSync(join(generationsDir, 'gen-leftover0001', 'contracts'), {recursive: true});
+  mkdirSync(join(generationsDir, 'notes'));
+  // Two builds at once: each publishes in turn, and finds its own generation afterwards.
   const simultaneous = await Promise.all([run(compiler, args, opts), run(compiler, args, opts)]);
   const dirs = simultaneous.map(r => dirname(r.stdout.trim()));
-  assert.ok(dirs.some(d => basename(d) === readActive('4.1')));
+  const pointers = ['CURRENT', 'PREVIOUS'].map(p => text(join(generationsDir, p)).trim());
+  assert.deepEqual(dirs.map(d => basename(d)).sort(), [...pointers].sort());
+  assert.deepEqual(readdirSync(generationsDir).sort(), ['.lock', 'CURRENT', 'PREVIOUS', ...pointers.sort(), 'notes'].sort());
   for (const dir of dirs) {
     assert.equal(existsSync(join(dir,'contracts','client.clar')), false);
     assert.deepEqual(readdirSync(join(dir, 'contracts')), ['service.clar']);
     assert.match(readOutput(dir, 'service'), /u7/);
   }
-  assert.equal(readOutput(firstDir, 'service'), original);
+  assert.equal(existsSync(firstDir), false);
+  // Four at once: the last two published are kept.
+  const four = await Promise.all([1, 2, 3, 4].map(() => run(compiler, args, opts)));
+  const kept = ['CURRENT', 'PREVIOUS'].map(p => text(join(generationsDir, p)).trim());
+  assert.ok(kept.every(k => four.some(r => basename(dirname(r.stdout.trim())) === k)), kept.join());
+  assert.deepEqual(readdirSync(generationsDir).filter(n => n.startsWith('gen-')).sort(), kept.sort());
   const marker = join(project, 'build', '4.1', 'CURRENT');
   writeFileSync(marker, 'an existing file\n');
   rejects(/lucidc: error: existing CURRENT file not recognized/);
@@ -205,6 +218,14 @@ try {
   // A build that changes nothing leaves the published files as they are.
   execFileSync(compiler, pubArgs, opts);
   assert.equal(statSync(servicePub).mtimeMs, written);
+  // lucidc check (v0.14): the same validation, and nothing written, nor compared.
+  const checkArgs = ['check', '--manifest', pubManifest, '--clarinet', clarinet];
+  const checkRun = () => spawnSync(compiler, checkArgs, opts);
+  const state = () => [readdirSync(join(pub, 'build', '4.1')).sort().join(), text(join(pub, 'build', '4.1', 'CURRENT')), statSync(servicePub).mtimeMs];
+  const untouched = state();
+  const onlyChecked = checkRun();
+  assert.deepEqual([onlyChecked.status, onlyChecked.stdout, onlyChecked.stderr], [0, '', '']);
+  assert.deepEqual(state(), untouched);
   // An edited file is reported at its first difference, in both formats.
   const publishedText = text(servicePub);
   writeFileSync(servicePub, publishedText.replace('.raw read', '.raw reed'));
@@ -219,6 +240,8 @@ try {
   assert.ok(json[0].file.endsWith('/out/service.clar'), json[0].file);
   assert.equal(json[0].range.start.offset, differs);
   assert.equal(json.at(-1).file, null);
+  // A published file that differs is no matter for lucidc check, which compares nothing.
+  assert.deepEqual([checkRun().status, checkRun().stderr], [0, '']);
   // The version of this compiler pinned: accepted, and the hint is no longer given.
   const version = execFileSync(compiler, ['--version'], opts).trim().replace(/^lucidc /, '');
   savePub({...pubConfig, lucidc: version});
@@ -248,10 +271,18 @@ try {
   checked = pubRun('--check');
   assert.equal(checked.status, 1);
   assert.match(checked.stderr, /warning\[clarinet:unused_const\][^]*\nlucidc: error: compilation refused: 1 warning with --deny-warnings/);
+  // lucidc check gives the diagnostics of lucidc build, which writes nothing either when refused.
+  const deniedBuild = pubRun(), deniedCheck = checkRun();
+  assert.equal(deniedBuild.status, 1);
+  assert.deepEqual([deniedCheck.status, deniedCheck.stdout, deniedCheck.stderr], [1, '', deniedBuild.stderr]);
   writeFileSync(pubService, goodService);
   // Without out_dir, --check has nothing to compare: refused.
   savePub({contracts: [client, service], dependencies: [raw]});
   assert.match(pubRun('--check').stderr, /lucid\.json: `--check` compares the Clarity with the files of `out_dir`, which this manifest does not set/);
+  // lucidc check needs no out_dir.
+  const withoutOut = checkRun();
+  assert.deepEqual([withoutOut.status, withoutOut.stdout, withoutOut.stderr], [0, '', '']);
+  assert.match(spawnSync(compiler, [...checkArgs, '--check'], opts).stderr, /^lucidc: error: `lucidc check` compares nothing: `lucidc build --check` compares the files of `out_dir`/);
   // A published file that would replace an input is refused, and the input is left as it is.
   savePub({contracts: [{name: 'local', source: service.source}], dependencies: [raw], out_dir: '.'});
   const overwrite = pubRun();
@@ -262,6 +293,12 @@ try {
   const singleOut = join(pub, 'single.clar');
   const singleArgs = [pubService, '--contract-name', 'service', '--dep', 'raw=' + join(pub, raw.source), '--clarinet', clarinet];
   const singleRun = (...extra) => spawnSync(compiler, [...singleArgs, ...extra], opts);
+  // lucidc check INPUT.luc: the contract alone, validated, and no Clarity written.
+  const singleChecked0 = spawnSync(compiler, ['check', ...singleArgs], opts);
+  assert.deepEqual([singleChecked0.status, singleChecked0.stdout, singleChecked0.stderr], [0, '', '']);
+  const singleRefused = spawnSync(compiler, ['check', ...singleArgs, '-o', singleOut], opts);
+  assert.deepEqual([singleRefused.status, singleRefused.stderr], [1, 'lucidc: error: `lucidc check` writes nothing: to write the Clarity, `lucidc INPUT.luc -o OUTPUT.clar`\n']);
+  assert.equal(existsSync(singleOut), false);
   assert.match(singleRun('--check').stderr, /^lucidc: error: `--check` compares the Clarity with the file of `-o OUTPUT\.clar`: give it\n$/);
   assert.match(singleRun('-o', singleOut, '--check').stderr, /single\.clar: missing; it is the Clarity compiled from .*service\.luc\n$/);
   assert.equal(existsSync(singleOut), false);
@@ -273,7 +310,7 @@ try {
   assert.equal(singleChecked.status, 1);
   assert.match(singleChecked.stderr, /single\.clar:\d+:1: error: differs from the Clarity compiled from .*service\.luc\n/);
   assert.ok(text(singleOut).endsWith(';; edited\n'));
-  console.log('Project mode · transitive dependencies, epoch 4.1 only, local dependency in Clarity 2, diagnostics, failures and concurrency, out_dir, build --check and the pinned compiler validated');
+  console.log('Project mode · transitive dependencies, epoch 4.1 only, local dependency in Clarity 2, diagnostics, failures and concurrency, generations kept and removed, out_dir, build --check, lucidc check and the pinned compiler validated');
 } finally {
   rmSync(scratch, {recursive: true, force: true});
 }

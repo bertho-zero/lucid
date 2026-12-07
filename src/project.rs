@@ -12,10 +12,11 @@ const HELP: &str = "Usage: lucidc build [--manifest lucid.json] [--epoch 4.1] [-
 
 Compiles and validates every contract of the project. The paths of the manifest are
 relative to its directory. Standard output gives the path of the validated
-Clarinet.toml. build/<epoch>/CURRENT names the active generation; with `\"out_dir\"`
-in the manifest, each contract is also written there as <name>.clar, the files to
-publish. `\"lucidc\": \"VERSION\"` pins the compiler: another version refuses the
-manifest.
+Clarinet.toml. build/<epoch>/CURRENT names the active generation, and PREVIOUS the one
+before it; older generations are removed. With `\"out_dir\"` in the manifest, each
+contract is also written there as <name>.clar, the files to publish. `\"lucidc\":
+\"VERSION\"` pins the compiler: another version refuses the manifest. `lucidc check`
+does the same and writes nothing.
 The only target is epoch 4.1 (Clarity 7). A dependency already deployed with an
 earlier version of Clarity declares it in a .json file beside its .clar.
 
@@ -127,7 +128,24 @@ fn pinned(version: &str, format: bool) -> Result<(), String> {
     Ok(())
 }
 
-pub fn build(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
+// What the command does with a project once it is validated: `lucidc build` publishes a
+// generation (and `--check` compares the files of `out_dir`); `lucidc check` (v0.14) writes
+// nothing.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Command {
+    Build,
+    Check,
+}
+impl Command {
+    fn name(self) -> &'static str {
+        match self {
+            Command::Build => "build",
+            Command::Check => "check",
+        }
+    }
+}
+
+pub fn build(mut args: impl Iterator<Item = String>, command: Command) -> Result<(), Failure> {
     let mut manifest = PathBuf::from("lucid.json");
     let mut epoch = None;
     let mut tool = clarinet_tool();
@@ -143,6 +161,12 @@ pub fn build(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
             "--epoch" => epoch = Some(next()?),
             "--clarinet" => tool = next()?.into(),
             "--deny-warnings" => deny = true,
+            "--check" if command == Command::Check => {
+                return Err(Stage::Cli.fail(
+                    "`lucidc check` compares nothing: `lucidc build --check` compares the files \
+                     of `out_dir` with the Clarity compiled now",
+                ))
+            }
             "--check" => check = true,
             "--doc-comments" => {
                 next()?;
@@ -161,10 +185,14 @@ pub fn build(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
                 println!("{HELP}");
                 return Ok(());
             }
-            _ => return Err(Stage::Cli.fail(format!("unknown argument for build `{arg}`"))),
+            _ => {
+                return Err(
+                    Stage::Cli.fail(format!("unknown argument for {} `{arg}`", command.name()))
+                )
+            }
         }
     }
-    if let Some(path) = compile_project(&manifest, epoch, &tool, deny, check)? {
+    if let Some(path) = compile_project(&manifest, epoch, &tool, deny, check, command)? {
         println!("{}", path.display());
     }
     Ok(())
@@ -190,13 +218,15 @@ pub fn sources(path: &Path) -> Result<Vec<PathBuf>, Failure> {
 }
 
 // Builds the project; with `check`, writes nothing and compares the files of `out_dir` with the
-// Clarity compiled (`None` when they are the same).
+// Clarity compiled (`None` when they are the same); `Command::Check` writes nothing and compares
+// nothing (`None`).
 fn compile_project(
     path: &Path,
     override_epoch: Option<String>,
     tool: &Path,
     deny: bool,
     check: bool,
+    command: Command,
 ) -> Result<Option<PathBuf>, Failure> {
     let path = path
         .canonicalize()
@@ -297,6 +327,9 @@ fn compile_project(
         &modules.warnings,
         deny || manifest.deny_warnings,
     )?;
+    if command == Command::Check {
+        return Ok(None);
+    }
     if check {
         // Nothing is written: each file of `out_dir` is compared with the Clarity compiled now.
         let out_dir = out_dir.expect("checked above");
@@ -421,34 +454,68 @@ pub fn copy_workspace(checked: &Path, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn publish(checked: &Path, destination: &Path) -> Result<PathBuf, String> {
-    fs::create_dir_all(destination).map_err(|e| format!("{}: {e}", destination.display()))?;
-    let pointer = destination.join("CURRENT");
-    // Only replace an absent marker or one in the format written by this command.
-    match fs::symlink_metadata(&pointer) {
+// The name of a generation, as `publish` makes it: `gen-` and 12 letters or digits.
+fn is_generation(name: &str) -> bool {
+    name.strip_prefix("gen-")
+        .is_some_and(|s| s.len() == 12 && s.bytes().all(|c| c.is_ascii_alphanumeric()))
+}
+
+// The generation that `CURRENT` or `PREVIOUS` names, `None` without the file. Only a file in the
+// format this command writes is read, and so replaced.
+fn named_generation(pointer: &Path) -> Result<Option<String>, String> {
+    let label = pointer.file_name().unwrap_or_default().to_string_lossy();
+    match fs::symlink_metadata(pointer) {
         Ok(meta) if meta.is_file() => {
-            let previous =
-                fs::read_to_string(&pointer).map_err(|e| format!("{}: {e}", pointer.display()))?;
-            if !previous
-                .strip_suffix('\n')
-                .and_then(|s| s.strip_prefix("gen-"))
-                .is_some_and(|s| s.len() == 12 && s.bytes().all(|c| c.is_ascii_alphanumeric()))
-            {
-                return Err(format!(
-                    "existing CURRENT file not recognized: {}",
+            let text =
+                fs::read_to_string(pointer).map_err(|e| format!("{}: {e}", pointer.display()))?;
+            match text.strip_suffix('\n').filter(|name| is_generation(name)) {
+                Some(name) => Ok(Some(name.to_owned())),
+                None => Err(format!(
+                    "existing {label} file not recognized: {}",
                     pointer.display()
-                ));
+                )),
             }
         }
-        Ok(_) => {
-            return Err(format!(
-                "CURRENT must be a regular file: {}",
-                pointer.display()
-            ))
-        }
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) => return Err(format!("{}: {e}", pointer.display())),
+        Ok(_) => Err(format!(
+            "{label} must be a regular file: {}",
+            pointer.display()
+        )),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", pointer.display())),
     }
+}
+
+// Writes `name` in `pointer` atomically: beside it, then moved over it.
+fn point(destination: &Path, pointer: &Path, name: &str) -> Result<(), String> {
+    let mut next = tempfile::NamedTempFile::new_in(destination).map_err(|e| e.to_string())?;
+    writeln!(next, "{name}").map_err(|e| e.to_string())?;
+    next.persist(pointer)
+        .map_err(|e| format!("{}: {e}", pointer.display()))?;
+    Ok(())
+}
+
+// Publishes a validated workspace as a new generation of `destination` (`build/<epoch>`), which
+// `CURRENT` then names, and returns its Clarinet.toml. `PREVIOUS` names the generation that was
+// active before; every other generation is removed (v0.14). Builds validate in parallel, but
+// publish one at a time, under an exclusive lock on `destination/.lock` held from the creation of
+// the generation to the removal of the older ones: no build removes a generation that another one
+// is writing. The lock goes with the process, so a build that stops leaves no lock behind, and
+// the folder it was writing is removed by the next build.
+fn publish(checked: &Path, destination: &Path) -> Result<PathBuf, String> {
+    fs::create_dir_all(destination).map_err(|e| format!("{}: {e}", destination.display()))?;
+    let path = destination.join(".lock");
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    lock.lock()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let pointer = destination.join("CURRENT");
+    let before = destination.join("PREVIOUS");
+    let previous = named_generation(&pointer)?;
+    named_generation(&before)?;
     let generation = tempfile::Builder::new()
         .prefix("gen-")
         .rand_bytes(12)
@@ -456,12 +523,38 @@ fn publish(checked: &Path, destination: &Path) -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())?;
     let dir = generation.path();
     copy_workspace(checked, dir)?;
-    let mut next = tempfile::NamedTempFile::new_in(destination).map_err(|e| e.to_string())?;
-    let name = dir.file_name().unwrap().to_string_lossy();
-    writeln!(next, "{name}").map_err(|e| e.to_string())?;
-    next.persist(&pointer)
-        .map_err(|e| format!("{}: {e}", pointer.display()))?;
-    Ok(generation.keep().join("Clarinet.toml"))
+    let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+    match &previous {
+        Some(previous) => point(destination, &before, previous)?,
+        // Without an active generation, there is no previous one.
+        None if before.exists() => {
+            fs::remove_file(&before).map_err(|e| format!("{}: {e}", before.display()))?
+        }
+        None => {}
+    }
+    point(destination, &pointer, &name)?;
+    let kept = generation.keep();
+    prune(destination, &[Some(name), previous]);
+    drop(lock);
+    Ok(kept.join("Clarinet.toml"))
+}
+
+// Removes the generations of `destination` but those of `keep`: the folders that earlier builds
+// published, and the folder of a build that stopped before publishing it. Only folders named as
+// `publish` names them are removed, never a link; one that cannot be removed stays until a later
+// build, as a temporary folder would.
+fn prune(destination: &Path, keep: &[Option<String>]) {
+    let Ok(entries) = fs::read_dir(destination) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let kept = keep.iter().flatten().any(|k| *k == name);
+        // `file_type` does not follow a link.
+        if is_generation(&name) && !kept && entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -577,5 +670,179 @@ mod tests {
             .err()
             .unwrap();
         assert!(broken.starts_with("expected `,` or `}`"), "{broken}");
+    }
+    // A validated workspace, as `validate` leaves it, for `publish`.
+    fn workspace() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Clarinet.toml"), "[project]\n").unwrap();
+        fs::create_dir_all(dir.path().join("contracts")).unwrap();
+        fs::write(
+            dir.path().join("contracts/a.clar"),
+            "(define-constant A u1)\n",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("settings")).unwrap();
+        fs::write(dir.path().join("settings/Devnet.toml"), "").unwrap();
+        dir
+    }
+    // The generation of a path that `publish` returned.
+    fn generation(manifest: &Path) -> String {
+        let dir = manifest.parent().unwrap();
+        dir.file_name().unwrap().to_string_lossy().into_owned()
+    }
+    fn read(destination: &Path, pointer: &str) -> String {
+        fs::read_to_string(destination.join(pointer))
+            .unwrap()
+            .trim_end()
+            .to_owned()
+    }
+    // The generations left in `destination`, sorted.
+    fn generations(destination: &Path) -> Vec<String> {
+        let mut out: Vec<String> = fs::read_dir(destination)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| is_generation(n))
+            .collect();
+        out.sort();
+        out
+    }
+    #[test]
+    fn generation_names_are_those_publish_gives() {
+        assert!(is_generation("gen-aZ09aZ09aZ09"));
+        for other in [
+            "gen-",
+            "gen-aZ09aZ09aZ0",
+            "gen-aZ09aZ09aZ09a",
+            "gen-aZ09aZ09aZ0-",
+            "x-aZ09aZ09aZ09",
+            "CURRENT",
+        ] {
+            assert!(!is_generation(other), "{other}");
+        }
+    }
+    #[test]
+    fn a_build_keeps_the_active_generation_and_the_previous_one() {
+        let checked = workspace();
+        let build = tempfile::tempdir().unwrap();
+        let destination = build.path().join("4.1");
+        // What an earlier compiler left, and what is not a generation of `publish`.
+        let outside = tempfile::tempdir().unwrap();
+        fs::create_dir_all(destination.join("gen-older0000001/contracts")).unwrap();
+        fs::create_dir_all(destination.join("gen-older0000002")).unwrap();
+        fs::create_dir_all(destination.join("notes")).unwrap();
+        fs::write(destination.join("gen-aplainfile12"), "").unwrap();
+        std::os::unix::fs::symlink(outside.path(), destination.join("gen-alinktoadir1")).unwrap();
+        fs::write(outside.path().join("kept"), "").unwrap();
+        fs::write(destination.join("CURRENT"), "gen-older0000002\n").unwrap();
+        let first = generation(&publish(checked.path(), &destination).unwrap());
+        assert_eq!(read(&destination, "CURRENT"), first);
+        assert_eq!(read(&destination, "PREVIOUS"), "gen-older0000002");
+        let mut both = vec![
+            "gen-alinktoadir1".to_owned(),
+            "gen-aplainfile12".to_owned(),
+            first.clone(),
+            "gen-older0000002".to_owned(),
+        ];
+        both.sort();
+        assert_eq!(generations(&destination), both);
+        let second = generation(&publish(checked.path(), &destination).unwrap());
+        let third = publish(checked.path(), &destination).unwrap();
+        assert!(third.is_file());
+        let third = generation(&third);
+        assert_eq!(read(&destination, "CURRENT"), third);
+        assert_eq!(read(&destination, "PREVIOUS"), second);
+        let mut left = vec![
+            "gen-alinktoadir1".to_owned(),
+            "gen-aplainfile12".to_owned(),
+            second,
+            third,
+        ];
+        left.sort();
+        assert_eq!(generations(&destination), left);
+        // A link is never followed nor removed, nor a file, nor another folder.
+        assert!(outside.path().join("kept").exists());
+        assert!(destination.join("notes").is_dir());
+    }
+    #[test]
+    fn pointers_in_another_format_are_refused() {
+        let checked = workspace();
+        let build = tempfile::tempdir().unwrap();
+        let destination = build.path().join("4.1");
+        fs::create_dir_all(destination.join("gen-older0000001")).unwrap();
+        fs::write(destination.join("PREVIOUS"), "something else\n").unwrap();
+        let refused = publish(checked.path(), &destination).unwrap_err();
+        assert!(
+            refused.starts_with("existing PREVIOUS file not recognized: "),
+            "{refused}"
+        );
+        // Nothing was written or removed.
+        assert_eq!(generations(&destination), ["gen-older0000001"]);
+        assert!(!destination.join("CURRENT").exists());
+        // Without an active generation, there is no previous one: PREVIOUS goes.
+        fs::write(destination.join("PREVIOUS"), "gen-older0000001\n").unwrap();
+        let only = generation(&publish(checked.path(), &destination).unwrap());
+        assert!(!destination.join("PREVIOUS").exists());
+        assert_eq!(generations(&destination), [only]);
+    }
+    #[test]
+    fn concurrent_builds_publish_one_at_a_time() {
+        let checked = workspace();
+        let build = tempfile::tempdir().unwrap();
+        let destination = build.path().join("4.1");
+        for threads in [2, 6] {
+            let published: Vec<String> = std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..threads)
+                    .map(|_| scope.spawn(|| publish(checked.path(), &destination).unwrap()))
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| generation(&h.join().unwrap()))
+                    .collect()
+            });
+            let (current, previous) = (
+                read(&destination, "CURRENT"),
+                read(&destination, "PREVIOUS"),
+            );
+            assert!(
+                published.contains(&current)
+                    && published.contains(&previous)
+                    && current != previous
+            );
+            let mut kept = vec![current, previous];
+            kept.sort();
+            // Two builds at once: each finds its own generation, the active one or the previous one.
+            assert_eq!(generations(&destination), kept);
+            if threads == 2 {
+                kept.sort();
+                let mut both = published.clone();
+                both.sort();
+                assert_eq!(both, kept);
+            }
+        }
+    }
+    #[test]
+    fn a_build_waits_for_the_one_that_publishes() {
+        let checked = workspace();
+        let build = tempfile::tempdir().unwrap();
+        let destination = build.path().join("4.1");
+        let first = generation(&publish(checked.path(), &destination).unwrap());
+        // Another build holds the lock, as while it writes its generation: nothing is created or
+        // removed until it lets it go.
+        let held = fs::OpenOptions::new()
+            .write(true)
+            .open(destination.join(".lock"))
+            .unwrap();
+        held.lock().unwrap();
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| publish(checked.path(), &destination).unwrap());
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert!(!waiting.is_finished());
+            assert_eq!(generations(&destination), [first.as_str()]);
+            held.unlock().unwrap();
+            let second = generation(&waiting.join().unwrap());
+            assert_eq!(read(&destination, "CURRENT"), second);
+            assert_eq!(read(&destination, "PREVIOUS"), first);
+        });
     }
 }

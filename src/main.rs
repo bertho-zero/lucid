@@ -27,11 +27,14 @@ const HELP: &str = "Lucid → Clarity
 Usage: lucidc INPUT.luc [OPTIONS]
        lucidc build [--manifest lucid.json] [--epoch 4.1] [--clarinet PATH] [--deny-warnings]
                     [--message-format human|json]
+       lucidc check [INPUT.luc] [OPTIONS]
        lucidc fmt [FILE.luc… | FOLDER… | -] [--check] [--exclude PATH]… [--manifest lucid.json]
        lucidc --help | --version
 
 Compiles one contract, has Clarinet validate the Clarity produced, then writes it.
 `lucidc build` compiles the contracts of a project: see `lucidc build --help`.
+`lucidc check` compiles and validates a contract or a project, and writes nothing: see
+`lucidc check --help`.
 `lucidc fmt` formats Lucid sources: see `lucidc fmt --help`.
 
 Options:
@@ -71,6 +74,22 @@ The lints that Clarinet reports on the Clarity produced are warnings named `clar
 Errors are written `file:line:column: error: message`, or `lucidc: error: message` when
 they have no position in a source; `--message-format json` gives each one with its range,
 its severity and the name of a warning.";
+const CHECK_HELP: &str =
+    "Usage: lucidc check [--manifest lucid.json] [--epoch 4.1] [--clarinet PATH]
+                    [--deny-warnings] [--message-format human|json]
+       lucidc check INPUT.luc [--contract-name NAME] [--dep NAME=PATH]… [--doc-comments MODE]
+                    [--epoch 4.1] [--clarinet PATH] [--deny-warnings]
+                    [--message-format human|json]
+
+Compiles and validates, Clarinet included, and writes nothing: no Clarity, no generation in
+build/, no file of `out_dir`, nothing on standard output. It reports the same errors and
+warnings, with the same exit status, as the command that would write: without INPUT.luc,
+`lucidc build` on the project of lucid.json (its pin, `allow`, `deny_warnings`,
+`doc_comments` and dependencies); with INPUT.luc, `lucidc INPUT.luc` with the same options.
+For an editor, on each save; `lucidc build --check` compares the published Clarity instead.
+
+Options: those of `lucidc build`, but --check; with INPUT.luc, those of `lucidc INPUT.luc`,
+but -o and --check (see `lucidc --help` and `lucidc build --help`).";
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -462,11 +481,48 @@ fn run() -> std::result::Result<(), Failure> {
     message_format(&args)?;
     let mut args = args.into_iter().peekable();
     if args.next_if(|a| a == "build").is_some() {
-        return project::build(args);
+        return project::build(args, project::Command::Build);
+    }
+    if args.next_if(|a| a == "check").is_some() {
+        return check(args.collect());
     }
     if args.next_if(|a| a == "fmt").is_some() {
         return fmt::cli::run(args);
     }
+    compile_file(args, Output::Write)
+}
+// What `lucidc INPUT.luc` does with the contract once validated: it writes its Clarity, to `-o`
+// or to standard output; `lucidc check INPUT.luc` (v0.14) writes nothing.
+#[derive(Clone, Copy, PartialEq)]
+enum Output {
+    Write,
+    Nothing,
+}
+// `lucidc check` (v0.14): the project of lucid.json, or the contract given, compiled and
+// validated as `lucidc build` and `lucidc INPUT.luc` do it, nothing written.
+fn check(args: Vec<String>) -> std::result::Result<(), Failure> {
+    let mut input = false;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "-h" || arg == "--help" {
+            println!("{CHECK_HELP}");
+            return Ok(());
+        }
+        input |= !arg.starts_with('-');
+        i += if VALUED.contains(&arg) { 2 } else { 1 };
+    }
+    if input {
+        compile_file(args.into_iter(), Output::Nothing)
+    } else {
+        project::build(args.into_iter(), project::Command::Check)
+    }
+}
+// `lucidc INPUT.luc`, or `lucidc check INPUT.luc` with `Output::Nothing`.
+fn compile_file(
+    mut args: impl Iterator<Item = String>,
+    out: Output,
+) -> std::result::Result<(), Failure> {
     let mut input = None;
     let mut output = None;
     let mut name = None;
@@ -489,6 +545,18 @@ fn run() -> std::result::Result<(), Failure> {
             "--version" | "-V" => {
                 println!("lucidc {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
+            }
+            "-o" | "--output" if out == Output::Nothing => {
+                return Err(Stage::Cli.fail(format!(
+                    "`lucidc check` writes nothing: to write the Clarity, `lucidc INPUT.luc {arg} \
+                     OUTPUT.clar`"
+                )))
+            }
+            "--check" if out == Output::Nothing => {
+                return Err(Stage::Cli.fail(
+                    "`lucidc check` compares nothing: `lucidc INPUT.luc -o OUTPUT.clar --check` \
+                     compares the Clarity with a published file",
+                ))
             }
             "-o" | "--output" => output = Some(PathBuf::from(value()?)),
             "--contract-name" => name = Some(value()?),
@@ -572,6 +640,9 @@ fn run() -> std::result::Result<(), Failure> {
     record_for_oracle(&checked, &contracts).map_err(|e| Stage::Cli.fail(e))?;
     let contract = contracts.into_iter().next().expect("the input");
     report_warnings(std::slice::from_ref(&contract), &modules.warnings, deny)?;
+    if out == Output::Nothing {
+        return Ok(());
+    }
     let deps: Vec<(String, PathBuf)> = deps.into_iter().chain(lucid).collect();
     let built = contract.built;
     if check {
@@ -616,6 +687,42 @@ fn run() -> std::result::Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // The message of the first diagnostic of a refused command.
+    fn check_refusal(result: std::result::Result<(), Failure>) -> String {
+        result.expect_err("refused").0.remove(0).message
+    }
+    #[test]
+    fn lucidc_check_writes_nothing_and_compares_nothing() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        // A contract alone: -o and --check are refused before anything is read.
+        for option in ["-o", "--output"] {
+            assert_eq!(
+                check_refusal(check(args(&["Missing.luc", option, "out.clar"]))),
+                format!(
+                    "`lucidc check` writes nothing: to write the Clarity, `lucidc INPUT.luc \
+                     {option} OUTPUT.clar`"
+                )
+            );
+        }
+        assert!(check_refusal(check(args(&["Missing.luc", "--check"])))
+            .starts_with("`lucidc check` compares nothing: `lucidc INPUT.luc -o OUTPUT.clar"));
+        // A project: --check is refused, and the options of a contract alone are unknown; the
+        // value of an option is not taken for the input.
+        assert!(check_refusal(check(args(&["--check"])))
+            .starts_with("`lucidc check` compares nothing: `lucidc build --check` compares"));
+        assert_eq!(
+            check_refusal(check(args(&[
+                "--manifest",
+                "x.json",
+                "--contract-name",
+                "x"
+            ]))),
+            "unknown argument for check `--contract-name`"
+        );
+        // Without INPUT.luc, the manifest is read: here it is missing.
+        let missing = check_refusal(check(args(&["--manifest", "/nowhere/lucid.json"])));
+        assert!(missing.starts_with("/nowhere/lucid.json: "), "{missing}");
+    }
     #[test]
     fn clarity_7_is_the_only_target() {
         assert_eq!(clarity_version("4.1"), Ok(7));

@@ -94,11 +94,17 @@ Released on 2026-12-07, in four steps, 13a to 13d. **Summary**, from 0.12.0 to 0
 
 ## v0.14 — editor (next)
 
-Make Lucid comfortable to write in an editor, on the diagnostics, the source maps and the doc comments of v0.13.
+Make Lucid comfortable to write in an editor, on the diagnostics, the source maps and the doc comments of v0.13. In two parts, decided after a design study (step 14a-0): **14a**, the grammars and a minimal VS Code extension that runs the compiler, then **14b**, the language server; adoption (`lucidc new`, guides, a web playground) follows in v0.15.
+
+- *14a-1 — done.* `lucidc check`, which compiles and validates a project or a contract as `lucidc build` and `lucidc FILE.luc` do, Clarinet included, and writes nothing: what an editor runs on each save, since `lucidc build` writes a generation and `out_dir`, and `build --check` needs `out_dir` ([Checking the sources without writing](docs/project.md#checking-the-sources-without-writing-lucidc-check)). With it, `lucidc build` stops accumulating generations: it keeps the active one and the previous one (`PREVIOUS`), and removes the others under a lock, so that no build removes a generation that another is writing ([Build outputs](docs/project.md#build-outputs)). Measured on the projects of the repository: 0.21 to 0.24 s per check with Clarinet, of which the stages of Lucid take 2 to 8 ms, so Clarinet is not skipped on save; a `--no-clarinet`, for diagnostics while typing, belongs to the language server (14b).
+- *14a-2.* A tree-sitter grammar, `editors/tree-sitter-lucid/`: the full grammar of the specification, permissive where `lucidc` refuses for naming or the shape of blocks, with an external scanner for nested comments; queries for highlights, injections, locals, tags and folds; parse and highlight tests; and a check of every `.luc` of the repository against the parser (an accepted file parses without error; a refused one gives an error, or is listed with its reason, the list exact). Its generated parser is committed, and the CI regenerates and compares it.
+- *14a-3.* A VS Code extension, `editors/vscode/` (« Lucid for Stacks », language `lucid`): a hand-written TextMate grammar with its tests and a check of its keywords against the compiler and the tree-sitter grammar, the language configuration (`///` continued on Enter), the diagnostics of `lucidc check --message-format json` on save, formatting with `lucidc fmt -` (format on save left to the user). Plain JavaScript, no runtime dependency; its `.vsix` built by the CI as an artifact. Publishing to the Marketplace and Open VSX is decided later.
+- *14a-4.* Closing of 14a: the extension checked by hand in VS Code, from the `.vsix` of the CI; a page of the guide on editors, written with 14a-2 and 14a-3.
+
+**14b, the language server:**
 
 - *Language server.* The diagnostics and warnings of the compiler, with their ranges, as the JSON of v0.13 gives them, `suggestions` and `related` filled; types on hover, with the doc comment of the declaration; go to definition; completion of the standard library from [primitives.json](src/primitives.json); recovery after a syntax error, so that one error does not hide the rest of the file.
-- *A tree-sitter grammar*, for the highlighting and the structure of a source in editors, checked against the parser on every `.luc` of the repository.
-- *A VS Code extension*: the language server, the grammar, and `lucidc fmt` on save.
+- *The VS Code extension* as its client, with semantic highlighting from the server.
 
 **Open items recorded during v0.13**, to settle in v0.14 or later:
 

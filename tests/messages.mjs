@@ -207,6 +207,9 @@ try {
   assert.equal(readFileSync(join(temporary, 'Block.luc'), 'utf8').slice(generated.range.start.offset, generated.range.end.offset), '(map is_good a)');
   const project = await pair('build', ['build', '--clarinet', clarinet]);
   assert.deepEqual(project.map(d => [d.name, d.origin, d.file]), [['unwrap-panic', 'lint', join(temporary, 'Warned.luc')]]);
+  // lucidc check (v0.14) gives the diagnostics of the command that would write.
+  assert.deepEqual(await pair('check', ['check', '--clarinet', clarinet]), project);
+  assert.deepEqual(await pair('check Block.luc', ['check', 'Block.luc', '--clarinet', clarinet]), [generated]);
   // A refusal of each stage that reports before the type checker, the syntax, the imports and the
   // lowering, without Clarinet; then `fmt --check`, whose differences and count come from
   // `check`, as the difference of a published file that `--check` compares.
@@ -231,6 +234,8 @@ try {
   assert.equal(token.status, 0, token.stderr);
   assert.deepEqual([tokenJson.status, tokenJson.stdout, tokenJson.stderr], [0, token.stdout, ''], 'Token.luc');
   assert.match(token.stdout, /^\(define-/);
+  const tokenChecked = await run(['check', 'Token.luc', '--clarinet', clarinet, '--message-format', 'json'], {cwd: examples});
+  assert.deepEqual([tokenChecked.status, tokenChecked.stdout, tokenChecked.stderr], [0, '', ''], 'check Token.luc');
 
   // 4. The problem matcher reads the human first lines as the JSON says.
   const [located, global] = JSON.parse(readFileSync(join(root, '.github', 'lucidc-problem-matcher.json'), 'utf8')).problemMatcher;
