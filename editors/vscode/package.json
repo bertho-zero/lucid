@@ -113,7 +113,7 @@
     }
   },
   "scripts": {
-    "test": "node --test test/ && npm run test:grammar && tsc -p jsconfig.json",
+    "test": "node --test \"test/*.test.js\" && npm run test:grammar && tsc -p jsconfig.json",
     "test:grammar": "vscode-tmgrammar-test --grammar syntaxes/lucid.tmLanguage.json \"test/grammar/*.luc\"",
     "test:e2e": "node e2e/run.js",
     "vscode:prepublish": "node scripts/licence.mjs",
