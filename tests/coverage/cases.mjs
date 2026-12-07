@@ -20,6 +20,9 @@ const args = {
 function native(name, type, rawArgs, expected, lucid, {args: given, ...opts} = {}) {
   add(name, rawCall(name,rawArgs),expected,{type, qualified:qualified(name,given ?? rawArgs.map(x=>args[x] ?? x)),lucid,...opts});
 }
+// The Lucid arguments of a raw call, for a method or a member of a root (v0.14).
+const lucidArgs = rawArgs => rawArgs.map(x=>args[x] ?? x.replace(/^\(list (.*)\)$/,'[$1]').replace(/^\(list\)$/,'[]'));
+const member = (form, rawArgs) => form + '(' + lucidArgs(rawArgs).join(', ') + ')';
 function direct(name,type,raw,lucid,expected,opts = {}) {
   add(name,raw,expected,{type,lucid,...opts});
 }
@@ -32,24 +35,25 @@ for (const [op,expected] of [['<','false'],['<=','false'],['>','true'],['>=','tr
 direct('and','bool','(and true false)','true && false','false');
 direct('or','bool','(or true false)','true || false','true');
 native('not','bool',['false'],'true','!false');
-for (const [name,values,expected] of [
-  ['bit-and',['u7','u3'],'u3'],['bit-or',['u6','u3'],'u7'],['bit-xor',['u7','u3'],'u4'],
-  ['bit-shift-left',['u3','u1'],'u6'],['bit-shift-right',['u6','u1'],'u3'],
-  ['pow',['u3','u2'],'u9'],['log2',['u5'],'u2'],['sqrti',['u6'],'u2'],
-  ['xor',['u7','u3'],'u4'],
-]) native(name,'uint',values,expected);
-native('bit-not','int',['0'],'-1');
+// The bitwise operators and `**` (v0.14); `^` alone is `xor`, a chain of three `bit-xor`.
+for (const [name,values,expected,lucid] of [
+  ['bit-and',['u7','u3'],'u3','7u & 3u'],['bit-or',['u6','u3'],'u7','6u | 3u'],['bit-xor',['u7','u3','u1'],'u5','7u ^ 3u ^ 1u'],
+  ['bit-shift-left',['u3','u1'],'u6','3u << 1u'],['bit-shift-right',['u6','u1'],'u3','6u >> 1u'],
+  ['pow',['u3','u2'],'u9','3u ** 2u'],['log2',['u5'],'u2','5u.log2()'],['sqrti',['u6'],'u2','6u.sqrt()'],
+  ['xor',['u7','u3'],'u4','7u ^ 3u'],
+]) native(name,'uint',values,expected,lucid);
+native('bit-not','int',['0'],'-1','~0');
 for (const [suffix,type,expected] of [
   ['int-be','int','258'],['int-le','int','513'],['uint-be','uint','u258'],['uint-le','uint','u513'],
-]) native('buff-to-'+suffix,type,['0x0102'],expected);
-native('to-int','int',['u7'],'7');
-native('to-uint','uint',['7'],'u7');
-native('int-to-ascii','Ascii<40>',['u7'],'"7"');
-native('int-to-utf8','Utf8<40>',['u7'],'u"7"');
-native('string-to-int?','int?',['"-7"'],'(some -7)');
-native('string-to-uint?','uint?',['"7"'],'(some u7)');
+]) native('buff-to-'+suffix,type,['0x0102'],expected,'0x0102.to_'+suffix.replace('-','_')+'()');
+native('to-int','int',['u7'],'7','7u.to_int()');
+native('to-uint','uint',['7'],'u7','7.to_uint()');
+native('int-to-ascii','Ascii<40>',['u7'],'"7"','7u.to_ascii()');
+native('int-to-utf8','Utf8<40>',['u7'],'u"7"','7u.to_utf8()');
+native('string-to-int?','int?',['"-7"'],'(some -7)','"-7".parse_int()');
+native('string-to-uint?','uint?',['"7"'],'(some u7)','"7".parse_uint()');
 for (const [name,size] of [['hash160',20],['sha256',32],['sha512',64],['sha512/256',32],['keccak256',32]])
-  native(name,'Buff<'+size+'>',['0x0102'],new RegExp('^0x[0-9a-f]{'+(size*2)+'}$'));
+  native(name,'Buff<'+size+'>',['0x0102'],new RegExp('^0x[0-9a-f]{'+(size*2)+'}$'),'0x0102.'+name.replace('/','_')+'()');
 native('default-to','uint',['u7','(some u3)'],'u3','some(3u) ?? 7u');
 native('is-none','bool',['(some u3)'],'false','some(3u).is_none()');
 native('is-some','bool',['(some u3)'],'true','some(3u).is_some()');
@@ -59,15 +63,16 @@ native('some','uint?',['u3'],'(some u3)','some(3u)');
 native('ok','Result<uint,uint>',['u3'],'(ok u3)','ok(3u)');
 native('err','Result<uint,uint>',['u5'],'(err u5)','err(5u)');
 native('unwrap-panic','uint',['(some u3)'],'u3','some(3u)!');
-native('unwrap-err-panic','uint',['(err u5)'],'u5');
+native('unwrap-err-panic','uint',['(err u5)'],'u5','err(5u).err()!');
 native('unwrap!','uint',['(some u3)','u7'],'u3','some(3u) ?? return 7u');
-native('unwrap-err!','uint',['(err u5)','u7'],'u5');
+native('unwrap-err!','uint',['(err u5)','u7'],'u5','err(5u).err() ?? return 7u');
 add('try!','(some (try! (some u3)))','(some u3)',{type:'uint?',lucid:'some(some(3u)?)',
   qualified:'some('+qualified('try!',['some(3u)'])+')'});
 native('len','uint',['"abc"'],'u3','"abc".len()');
-native('element-at','Ascii<1>?',['"abc"','u1'],'(some "b")');
+// Aliases (alias_of): Lucid writes the form of the name with `?`, which it emits.
+native('element-at','Ascii<1>?',['"abc"','u1'],'(some "b")','"abc"[1u]');
 native('element-at?','Ascii<1>?',['"abc"','u1'],'(some "b")','"abc".element_at(1u)');
-native('index-of','uint?',['"abc"','"c"'],'(some u2)');
+native('index-of','uint?',['"abc"','"c"'],'(some u2)','"abc".index_of("c")');
 native('index-of?','uint?',['"abc"','"c"'],'(some u2)','"abc".index_of("c")');
 native('merge','Merged',['(tuple (a u1))','(tuple (b u2))'],'(tuple (a u1) (b u2))','{ ...{ a: 1u }, b: 2u }');
 const encoded = '0x0100000000000000000000000000000001';
@@ -75,10 +80,13 @@ add('to-consensus-buff?','(is-eq (to-consensus-buff? u1) (some '+encoded+'))','t
   lucid:'to_consensus_buff(1u) == some('+encoded+')',
   qualified:qualified('to-consensus-buff?',['1u'])+' == some('+encoded+')'});
 const zeros = n => '0x'+'00'.repeat(n);
-native('ed25519-verify','bool',['0x01',zeros(64),zeros(32)],'false');
-native('secp256k1-decompress?','Result<Buff<65>,uint>',[zeros(33)],/^\(err u\d+\)$/);
-native('get-bitcoin-tx-output?','Result<Output,uint>',['0x00','u0'],/^\(err u\d+\)$/);
-native('verify-merkle-proof','bool',[zeros(32),zeros(32),'u0','u1','(list)'],'true');
+// The roots of v0.14: the arguments in Clarity's order.
+for (const [name,type,rawArgs,expected,form] of [
+  ['ed25519-verify','bool',['0x01',zeros(64),zeros(32)],'false','ed25519.verify'],
+  ['secp256k1-decompress?','Result<Buff<65>,uint>',[zeros(33)],/^\(err u\d+\)$/,'secp256k1.decompress'],
+  ['get-bitcoin-tx-output?','Result<Output,uint>',['0x00','u0'],/^\(err u\d+\)$/,'bitcoin.tx_output'],
+  ['verify-merkle-proof','bool',[zeros(32),zeros(32),'u0','u1','(list)'],'true','bitcoin.verify_merkle_proof'],
+]) native(name,type,rawArgs,expected,member(form,rawArgs));
 for (const [name,type,expected,lucid] of [
   ['true','bool','true','true'],['false','bool','false','false'],['none','uint?','none','none'],
   ['tx-sender','principal',/^ST/,'tx.sender'],['contract-caller','principal',/^ST/,'contract.caller'],
@@ -123,23 +131,23 @@ export const matchCases=[
 for (const [name,type,rawArgs,expected,lucid] of [
   ['append','List<uint,2>',['(list u1)','u2'],'(list u1 u2)','[1u].append(2u)'],
   ['concat','Ascii<3>',['"a"','"bc"'],'"abc"','"a".concat("bc")'],
-  ['contract-hash?','Result<Buff<32>,uint>',['.service'],/^\(ok 0x[0-9a-f]{64}\)$/],
-  ['is-standard','bool',['tx-sender'],'true'],
+  ['contract-hash?','Result<Buff<32>,uint>',['.service'],/^\(ok 0x[0-9a-f]{64}\)$/,'contract.hash(.service)'],
+  ['is-standard','bool',['tx-sender'],'true','tx.sender.is_standard()'],
   ['list','List<uint,2>',['u1','u2'],'(list u1 u2)','[1u, 2u]'],
-  ['principal-construct?','Result<principal,ConstructError>',['0x1a',zeros(20)],/^\(ok ST/],
-  ['principal-destruct?','Result<Parts,Parts>',['tx-sender'],/^\(ok \(tuple /],
-  ['principal-of?','Result<principal,uint>',['0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'],/^\(ok ST/],
+  ['principal-construct?','Result<principal,ConstructError>',['0x1a',zeros(20)],/^\(ok ST/,'principal.construct(0x1a, '+zeros(20)+')'],
+  ['principal-destruct?','Result<Parts,Parts>',['tx-sender'],/^\(ok \(tuple /,'tx.sender.destruct()'],
+  ['principal-of?','Result<principal,uint>',['0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'],/^\(ok ST/,'principal.of(0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798)'],
   ['replace-at?','Ascii<3>?',['"abc"','u1','"z"'],'(some "azc")','"abc".replace_at(1u, "z")'],
-  ['secp256k1-recover?','Result<Buff<33>,uint>',[zeros(32),zeros(65)],/^\(err u\d+\)$/],
-  ['secp256k1-verify','bool',[zeros(32),zeros(64),zeros(33)],'false'],
-  ['secp256r1-verify','bool',[zeros(32),zeros(64),zeros(33)],'false'],
+  ['secp256k1-recover?','Result<Buff<33>,uint>',[zeros(32),zeros(65)],/^\(err u\d+\)$/,'secp256k1.recover('+zeros(32)+', '+zeros(65)+')'],
+  ['secp256k1-verify','bool',[zeros(32),zeros(64),zeros(33)],'false','secp256k1.verify('+[zeros(32),zeros(64),zeros(33)].join(', ')+')'],
+  ['secp256r1-verify','bool',[zeros(32),zeros(64),zeros(33)],'false','secp256r1.verify('+[zeros(32),zeros(64),zeros(33)].join(', ')+')'],
   ['slice?','Ascii<4>?',['"abcd"','u1','u3'],'(some "bc")','"abcd".slice(1u, 3u)'],
   ['stx-account','Account',['tx-sender'],/^\(tuple /,'stx.account(tx.sender)'],
   ['stx-burn?','Result<bool,uint>',['u1','tx-sender'],'(ok true)','stx.burn(1u, tx.sender)'],
   ['stx-get-balance','uint',['tx-sender'],/^u[1-9]\d*$/,'stx.balance_of(tx.sender)'],
   ['stx-transfer-memo?','Result<bool,uint>',['u1','tx-sender','.service','0x01'],'(ok true)','stx.transfer_memo(1u, tx.sender, .service, 0x01)'],
   ['stx-transfer?','Result<bool,uint>',['u1','tx-sender','.service'],'(ok true)','stx.transfer(1u, tx.sender, .service)'],
-  ['to-ascii?','Result<Ascii<3>,uint>',['u"abc"'],'(ok "abc")'],
+  ['to-ascii?','Result<Ascii<3>,uint>',['u"abc"'],'(ok "abc")','u"abc".to_ascii()'],
 ]) native(name,type,rawArgs,expected,lucid,{args:rawArgs.map(x=>args[x] ?? x.replace(/^\(list (.*)\)$/,'[$1]').replace(/\bu(\d+)\b/g,'$1u'))});
 // A type or a property name occupies an argument (v0.12): the type is written between angle
 // brackets, the property after the call. A block not produced yet reads none.

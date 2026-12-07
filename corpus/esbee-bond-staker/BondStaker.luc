@@ -315,7 +315,7 @@ contract BondStaker {
 
     /// Code hash of a deployed contract, as `trust-signer-manager` takes it.
     readonly fn get_signer_manager_hash(manager: principal): Result<Buff<32>, uint> {
-        return clarity::`contract-hash?`(manager);
+        return contract.hash(manager);
     }
 
     /// Epoch count at which this code hash was trusted, if it is.
@@ -325,7 +325,7 @@ contract BondStaker {
 
     /// Whether `manager` is trusted and usable now.
     readonly fn can_use_signer_manager(manager: principal): bool {
-        return match clarity::`contract-hash?`(manager) {
+        return match contract.hash(manager) {
             ok(code_hash) => match trusted_signers[code_hash] {
                 // Usable once an epoch later than `trusted-at - 1` has opened.
                 some(trusted_at) => epoch_count > trusted_at,
@@ -695,7 +695,7 @@ contract BondStaker {
         require(!initialized, ERR_ALREADY_INITIALIZED);
         require(pox_5.get_signer_info(manager).is_some(), ERR_SIGNER_NOT_REGISTERED);
         // No deposits yet, so the first manager needs no notice.
-        trusted_signers[clarity::`contract-hash?`(manager) ?? return ERR_NOT_A_CONTRACT] = 0;
+        trusted_signers[contract.hash(manager) ?? return ERR_NOT_A_CONTRACT] = 0;
         signer_manager = manager;
         operators[pool_operator] = true;
         initialized = true;

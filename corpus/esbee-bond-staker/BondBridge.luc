@@ -117,7 +117,7 @@ contract BondBridge {
     // At most 8 bytes are read: the bound of 16 always holds.
     @allow(unwrap-panic)
     private fn read_le(@name("tx") raw_tx: Buff<65536>, at: uint, size: uint): uint {
-        return clarity::buff_to_uint_le((raw_tx.slice(at, at + size) ?? 0x00).as_max_len(16)!);
+        return (raw_tx.slice(at, at + size) ?? 0x00).as_max_len(16)!.to_uint_le();
     }
 
     /// Bitcoin varint at `at`: value and the offset just past it.
@@ -194,8 +194,7 @@ contract BondBridge {
             some(input) => if state.error != CHECK_OK {
                 state
             } else {
-                match clarity::`get-bitcoin-tx-output?`(state.parents[position] ?? 0x, input.index)
-                {
+                match bitcoin.tx_output(state.parents[position] ?? 0x, input.index) {
                     ok(output) => if output.txid != input.txid {
                         { ...state, error: CHECK_PARENT }
                     } else if output.script == state.script {
@@ -263,9 +262,7 @@ contract BondBridge {
     @allow(unwrap-panic)
     readonly fn get_address_digest(address: Address, salt: Buff<32>): Buff<32>? {
         return match get_address_script(address) {
-            some(script) => some(
-                clarity::sha256(to_consensus_buff({ script: script, salt: salt })!),
-            ),
+            some(script) => some(to_consensus_buff({ script: script, salt: salt })!.sha256()),
             none => none,
         };
     }
@@ -279,7 +276,7 @@ contract BondBridge {
     // 20 bytes give 40 digits: the bound holds.
     @allow(unwrap-panic)
     private fn hex_byte(byte: Buff<1>, acc: Buff<40>): Buff<40> {
-        let value = clarity::buff_to_uint_be(byte);
+        let value = byte.to_uint_be();
         return acc.concat(hex_digit(value / 16)).concat(hex_digit(value % 16)).as_max_len(40)!;
     }
 
@@ -289,7 +286,7 @@ contract BondBridge {
     @allow(unwrap-panic)
     readonly fn get_address_claim_message(member: principal): Buff<69> {
         return CLAIM_PREFIX.concat(
-            clarity::hash160(to_consensus_buff({ contract: contract.self, member: member })!).fold(
+            to_consensus_buff({ contract: contract.self, member: member })!.hash160().fold(
                 hex_byte,
                 0x,
             ),
@@ -299,11 +296,9 @@ contract BondBridge {
     /// What a wallet's `signmessage` hashes for that message: double sha256 over
     /// prefix, length and message.
     readonly fn get_address_claim_digest(member: principal): Buff<32> {
-        return clarity::sha256(
-            clarity::sha256(
-                BTC_SIGNED_MESSAGE.concat(CLAIM_LENGTH).concat(get_address_claim_message(member)),
-            ),
-        );
+        return BTC_SIGNED_MESSAGE.concat(CLAIM_LENGTH).concat(
+            get_address_claim_message(member),
+        ).sha256().sha256();
     }
 
     /// Whether `claim-btc-address` takes the shape: p2pkh, p2sh-p2wpkh, p2wpkh.
@@ -323,17 +318,13 @@ contract BondBridge {
     private fn address_matches_key(address: Address, public_key: Buff<33>): bool {
         let version = address.version;
         let hash = address.hashbytes;
-        let keyhash = clarity::hash160(public_key);
+        let keyhash = public_key.hash160();
         return if version == 0x00 {
             // p2pkh may hash the compressed or the uncompressed key.
-            hash == keyhash
-                || hash
-                    == clarity::hash160(
-                        clarity::`secp256k1-decompress?`(public_key) ?? return false,
-                    )
+            hash == keyhash || hash == (secp256k1.decompress(public_key) ?? return false).hash160()
         } else if version == 0x02 {
             // p2sh-p2wpkh: hash160 of the key's p2wpkh witness program.
-            hash == clarity::hash160(0x0014.concat(keyhash))
+            hash == 0x0014.concat(keyhash).hash160()
         } else {
             // p2wpkh: compressed key only.
             version == 0x04 && hash == keyhash
@@ -392,7 +383,7 @@ contract BondBridge {
 
     /// txid in display order, as the sBTC registry keys it; either serialization
     readonly fn get_txid(@name("tx") raw_tx: Buff<65536>): Result<Buff<32>, uint> {
-        return match clarity::`get-bitcoin-tx-output?`(raw_tx, 0) {
+        return match bitcoin.tx_output(raw_tx, 0) {
             ok(output) => ok(reverse_32(output.txid)),
             err(_parse_error) => ERR_MALFORMED_TX,
         };
@@ -408,8 +399,7 @@ contract BondBridge {
         require(inputs.len() == parents.len(), ERR_INPUT_COUNT);
         let first = inputs[0] ?? return ERR_INPUT_COUNT;
         let parent = parents[0] ?? return ERR_INPUT_COUNT;
-        let funding = clarity::`get-bitcoin-tx-output?`(parent, first.index)
-            ?? return ERR_MALFORMED_TX;
+        let funding = bitcoin.tx_output(parent, first.index) ?? return ERR_MALFORMED_TX;
         // Refused early so an unrelated parent cannot pick the lookup
         // script; the fold below checks it again.
         require(funding.txid == first.txid, ERR_PARENT_MISMATCH);
@@ -539,7 +529,7 @@ contract BondBridge {
         // The key must rebuild the address before its signature binds it.
         require(address_matches_key(address, public_key), ERR_WRONG_KEY);
         require(
-            clarity::secp256k1_verify(get_address_claim_digest(member), signature, public_key),
+            secp256k1.verify(get_address_claim_digest(member), signature, public_key),
             ERR_BAD_SIGNATURE,
         );
 

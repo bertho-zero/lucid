@@ -59,7 +59,7 @@ contract Relayed {
     readonly fn duplicates(o: uint?, x: int, a: uint, b: uint, c: uint): int {
         let spare = 1;
         let forced = o!;
-        return -x + clarity::to_int(a + b + c * forced);
+        return -x + (a + b + c * forced).to_int();
     }
     public fn quiet(): Result<bool, uint> {
         return ok(true);

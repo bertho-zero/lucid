@@ -682,9 +682,9 @@ The index `128` is the value of `MAX_ALLOWANCES`, which also bounds the length o
 
 **Burning.** `t.burn(q, p)` burns `q` units of the fungible token `t` held by `p`, and `t.burn(id, p)` the NFT `id` held by `p`. Clarity does not require `p` to be `tx-sender`: authorisation is up to the contract. In an asset block, a burn by the watched owner counts as an outflow.
 
-### A primitive without a Lucid shortcut
+### The qualified name of a primitive
 
-A function with evaluated arguments, even with unusual punctuation, can be written this way. This concerns the 81 functions that the registry classifies `"args": "evaluated"`; a name without punctuation is written without backticks, as in `clarity::merge(a, b)` or `clarity::bit_and(a, b)`. Since v0.14, most of them also have a Lucid form in call position (`data.sha512_256()`, [Standard library](#standard-library)). The qualified name stays accepted, and it is how a native function is named for `map`, `filter` or `fold`:
+A function with evaluated arguments, even with unusual punctuation, can be written this way. This concerns the 81 functions that the registry classifies `"args": "evaluated"`; a name without punctuation is written without backticks, as in `clarity::merge(a, b)` or `clarity::bit_and(a, b)`. Since v0.14, every active primitive also has a Lucid form in call position (`data.sha512_256()`, `a & b`, `secp256k1.verify(…)`, [Standard library](#standard-library)), or is the alias of one (`element-at`, `index-of`). The qualified name stays accepted, as the escape hatch, and it is how a native function is named for `map`, `filter` or `fold`:
 
 ```lucid
 readonly fn digests(items: List<Buff<32>, 4>): List<Buff<32>, 4> {
@@ -716,7 +716,7 @@ Since v0.12, `properties` gives, for `get-stacks-block-info?`, `get-tenure-info?
 
 `lucid_name` gives a shortcut or the available native route. `lowering` says whether the Clarity representation is an exact call, an atom or a declaration. `effects` classifies **the operation itself**. For example, `+` can receive an operand that writes to storage, and `fold` can call a function with effects. The analysis must compose the effects of the arguments and callbacks and take lazy branches into account. The `effects` field is not enough to allow a function in a read-only context. The VM decides the validity of the target contract.
 
-The engine also distinguishes the forms that occupy a particular syntactic position. Thus `with-stx` belongs to a list of permissions and `define-trait` to the top level. Their presence in the inventory does not allow an ordinary call. The registry keeps the variants and signatures instead of normalising aliases or removed names. An update of the engine must produce a diff of this registry and rerun the tests associated with the epoch.
+The engine also distinguishes the forms that occupy a particular syntactic position. Thus `with-stx` belongs to a list of permissions and `define-trait` to the top level. Their presence in the inventory does not allow an ordinary call. The registry keeps the variants and signatures instead of normalising aliases or removed names. Since v0.14, `alias_of` marks an entry that is another name of an active entry, the same function of stacks-core (same handler, type rule and cost function): `element-at` and `index-of`, the Clarity 1 names of `element-at?` and `index-of?`. Lucid has no form of its own for them; their `lucid_name` is the form of the entry they name, which emits that entry, and the coverage matrix shows them as aliases. An update of the engine must produce a diff of this registry and rerun the tests associated with the epoch.
 
 [Function table](https://github.com/stacks-network/stacks-core/blob/4.1.0/clarity/src/vm/functions/mod.rs) · [Keywords](https://github.com/stacks-network/stacks-core/blob/4.1.0/clarity/src/vm/variables.rs) · [Declarations](https://github.com/stacks-network/stacks-core/blob/4.1.0/clarity/src/vm/functions/define.rs) · [Versions by epoch](https://github.com/stacks-network/stacks-core/blob/4.1.0/clarity-types/src/version.rs)
 

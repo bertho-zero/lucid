@@ -188,7 +188,7 @@ contract SignedOrder {
 
     // The signature covers the bytes received; the replay guard, the nonce of the order.
     public fn fill(payload: Buff<300>, signature: Buff<65>): Result<uint, uint> {
-        require(clarity::secp256k1_verify(payload.sha256(), signature, SIGNER), ERR_BAD_SIGNATURE);
+        require(secp256k1.verify(payload.sha256(), signature, SIGNER), ERR_BAD_SIGNATURE);
         let order = from_consensus_buff<Order>(payload) ?? return ERR_BAD_PAYLOAD;
         require(block.height <= order.expiry, ERR_EXPIRED);
         require(filled[order.nonce].is_none(), ERR_REPLAY);

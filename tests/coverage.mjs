@@ -62,6 +62,14 @@ function checkInventory(version) {
     assert.ok(variants?.length,'Missing probe: '+r.clarity_name);
     const lucid=variants.some(c=>c.lucid || c.body), qualified=variants.some(c=>c.qualified);
     assert.equal(qualified,qualifiedAllowed(r),'Qualified form: '+r.clarity_name);
+    // An alias (v0.14, `alias_of`): another name of an active entry that has a Lucid form, which
+    // emits the name of that entry.
+    if(r.alias_of) {
+      const target=byName.get(r.alias_of);
+      assert.ok(target && inVersion(target,version) && !target.lucid_name.startsWith('clarity'),'Alias of '+r.alias_of+': '+r.clarity_name);
+      assert.ok(lucid,'Alias without its Lucid form: '+r.clarity_name);
+      continue;
+    }
     const family=r.lucid_name.startsWith('clarity<T>')?'raw':r.lucid_name.startsWith('clarity::')?'qualified':'lucid';
     assert.equal(family,lucid?'lucid':qualified?'qualified':'raw','Registry spelling: '+r.clarity_name);
   }
@@ -91,11 +99,16 @@ function contains(node,name,keyword) {
   if(!Array.isArray(node)) return keyword && node===name;
   return (!keyword && node[0]===name) || node.some(child=>contains(child,name,keyword));
 }
-function checkEmitted(manifest,probes) {
+function checkEmitted(manifest,probes,mode) {
   const contracts=Object.fromEntries(names.map(name=>[name,forms(readFileSync(join(dirname(manifest),'contracts',name+'.clar'),'utf8'))]));
   for(const [name,contract] of declarations) assert.ok(contracts[contract].some(f=>f[0]===name),name);
   const functions=new Map(contracts.probe.filter(f=>f[0]==='define-private').map(f=>[f[1][0],f[2]]));
-  probes.forEach((c,i)=>assert.ok(contains(functions.get('case'+i),c.name,byName.get(c.name).kind==='keyword'),'Emitted case'+i+' omits '+c.name));
+  probes.forEach((c,i)=>{
+    // The Lucid form of an alias emits the entry it is an alias of.
+    const entry=byName.get(c.name);
+    const name=mode==='lucid' && c.lucid && entry.alias_of || c.name;
+    assert.ok(contains(functions.get('case'+i),name,entry.kind==='keyword'),'Emitted case'+i+' omits '+name);
+  });
 }
 function checkQualifiedRejections(active, version, epoch) {
   const path=join(work,'unsupported.luc');
@@ -125,7 +138,7 @@ function writeProject(parent,mode,version,epoch,probes) {
 async function runMode(mode,version,epoch,probes,reference) {
   const input=writeProject(work,mode,version,epoch,probes);
   const manifest=get(compiler,['build','--manifest',input,'--clarinet',clarinet]);
-  checkEmitted(manifest,probes);
+  checkEmitted(manifest,probes,mode);
   const vm=await initSimnet(manifest,true);
   const records=[];
   for(const [i,c] of probes.entries()) {
@@ -135,7 +148,9 @@ async function runMode(mode,version,epoch,probes,reference) {
     checkValue(c,value);
     const record={value, events:receipt.events};
     // Simnet initializes its clock on startup. Its absolute timestamp is environment-dependent.
-    if(reference && (c[mode] || (mode==='lucid' && c.body)) && c.name!=='stacks-block-time')
+    // The code hash of `.service` is that of its code, written in Lucid in the Lucid project.
+    const local=c.name==='stacks-block-time' || (mode==='lucid' && c.name==='contract-hash?');
+    if(reference && (c[mode] || (mode==='lucid' && c.body)) && !local)
       assert.deepEqual(record,reference[i],mode+' · '+c.name);
     records.push(record);
   }

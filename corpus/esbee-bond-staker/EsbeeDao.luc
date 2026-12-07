@@ -95,7 +95,7 @@ contract EsbeeDao {
     /// sqrti of the member's committed shares; 0 for non-members.
     readonly fn get_weight(who: principal): uint {
         return match pool.get_settled_member(who) {
-            some(record) => clarity::sqrti(record.shares),
+            some(record) => record.shares.sqrt(),
             none => 0,
         };
     }
@@ -103,7 +103,7 @@ contract EsbeeDao {
     /// Required turnout; 0 without a live epoch, so proposing requires one.
     readonly fn get_quorum(): uint {
         return match pool.get_live_epoch() {
-            some(live) => clarity::sqrti(live.total_shares) * QUORUM_BIPS / MAX_BIPS,
+            some(live) => live.total_shares.sqrt() * QUORUM_BIPS / MAX_BIPS,
             none => 0,
         };
     }

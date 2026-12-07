@@ -19,6 +19,7 @@
   "typing_convention": "Lucid type of a keyword, or `(parameter, …) -> result` for a function whose signature is fixed; `A | B` lists the types a parameter accepts. Absent: the typing rule of stacks-core (type_rule) is generic and implemented in src/typer.rs, or the checker leaves the entry to Clarinet",
   "callback_convention": "true = a simple native function of the Clarity type checker (TypedNativeFunction::Simple): map, filter and fold accept it by name, written clarity::name in Lucid. Absent: a special form, refused there by Clarity (`use of illegal / unresolved function`). tests/lists.mjs checks every entry against Clarinet",
   "properties_convention": "Properties of a function that reads one property of a block at a given height (get-stacks-block-info?, get-tenure-info?, get-burn-block-info?): Clarity name of each property and the Lucid type of its value; the function returns that type as an optional. Lucid writes the property after the call, each `-` written `_` (block.info(height).time). tests/blocks.mjs checks the names against the Clarinet documentation and runs every property",
+  "alias_convention": "alias_of: the entry is another name of the entry given, the same function of stacks-core (same handler, type rule and cost function on the target): Lucid writes its form, which emits the name given. The Clarity 1 names element-at and index-of, written xs[i] or xs.element_at(i) and xs.index_of(x), which emit element-at? and index-of?",
   "entries": [
     {
       "clarity_name": "*",
@@ -300,7 +301,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L992",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::bit_and(…)",
+      "lucid_name": "a & b",
       "lowering": "apply-exact",
       "callback": true
     },
@@ -317,7 +318,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L998",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::bit_not(…)",
+      "lucid_name": "~a",
       "lowering": "apply-exact",
       "callback": true
     },
@@ -334,7 +335,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L992",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::bit_or(…)",
+      "lucid_name": "a | b",
       "lowering": "apply-exact",
       "callback": true
     },
@@ -351,7 +352,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1001",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::bit_shift_left(…)",
+      "lucid_name": "a << n",
       "lowering": "apply-exact",
       "callback": true
     },
@@ -368,7 +369,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1001",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::bit_shift_right(…)",
+      "lucid_name": "a >> n",
       "lowering": "apply-exact",
       "callback": true
     },
@@ -385,7 +386,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L992",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::bit_xor(…)",
+      "lucid_name": "a ^ b ^ c",
       "lowering": "apply-exact",
       "callback": true
     },
@@ -419,7 +420,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1046",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::buff_to_int_be(…)",
+      "lucid_name": "buffer.to_int_be()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(Buff<16>) -> int"
@@ -437,7 +438,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1046",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::buff_to_int_le(…)",
+      "lucid_name": "buffer.to_int_le()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(Buff<16>) -> int"
@@ -455,7 +456,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1063",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::buff_to_uint_be(…)",
+      "lucid_name": "buffer.to_uint_be()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(Buff<16>) -> uint"
@@ -473,7 +474,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1063",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::buff_to_uint_le(…)",
+      "lucid_name": "buffer.to_uint_le()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(Buff<16>) -> uint"
@@ -575,7 +576,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1344",
       "dispatch": "Special",
       "args": "evaluated",
-      "lucid_name": "clarity::`contract-hash?`(…)",
+      "lucid_name": "contract.hash(principal)",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(principal) -> Result<Buff<32>, uint>"
@@ -778,7 +779,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1374",
       "dispatch": "Native205",
       "args": "evaluated",
-      "lucid_name": "clarity::ed25519_verify(…)",
+      "lucid_name": "ed25519.verify(message, signature, public_key)",
       "lowering": "apply-exact",
       "typing": "(Buff<1048576>, Buff<64>, Buff<32>) -> bool"
     },
@@ -795,7 +796,8 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1294",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::element_at(…)",
+      "lucid_name": "sequence[index], sequence.element_at(index)",
+      "alias_of": "element-at?",
       "lowering": "apply-exact"
     },
     {
@@ -1004,7 +1006,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1373",
       "dispatch": "Native205",
       "args": "evaluated",
-      "lucid_name": "clarity::`get-bitcoin-tx-output?`(…)",
+      "lucid_name": "bitcoin.tx_output(tx_bytes, vout)",
       "lowering": "apply-exact",
       "typing": "(Buff<1048576>, uint) -> Result<{ amount: uint, script: Buff<1024>, txid: Buff<32> }, uint>"
     },
@@ -1103,7 +1105,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1115",
       "dispatch": "Native205",
       "args": "evaluated",
-      "lucid_name": "clarity::hash160(…)",
+      "lucid_name": "value.hash160()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(Buff<1048576> | uint | int) -> Buff<20>"
@@ -1153,7 +1155,8 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1297",
       "dispatch": "Native205",
       "args": "evaluated",
-      "lucid_name": "clarity::index_of(…)",
+      "lucid_name": "sequence.index_of(item)",
+      "alias_of": "index-of?",
       "lowering": "apply-exact"
     },
     {
@@ -1185,7 +1188,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1094",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::int_to_ascii(…)",
+      "lucid_name": "number.to_ascii()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(int | uint) -> Ascii<40>"
@@ -1203,7 +1206,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1099",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::int_to_utf8(…)",
+      "lucid_name": "number.to_utf8()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(int | uint) -> Utf8<40>"
@@ -1336,7 +1339,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1035",
       "dispatch": "Special",
       "args": "evaluated",
-      "lucid_name": "clarity::is_standard(…)",
+      "lucid_name": "who.is_standard()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(principal) -> bool"
@@ -1354,7 +1357,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1147",
       "dispatch": "Native205",
       "args": "evaluated",
-      "lucid_name": "clarity::keccak256(…)",
+      "lucid_name": "value.keccak256()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(Buff<1048576> | uint | int) -> Buff<32>"
@@ -1421,7 +1424,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L998",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::log2(…)",
+      "lucid_name": "number.log2()",
       "lowering": "apply-exact",
       "callback": true
     },
@@ -1699,7 +1702,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1006",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::pow(…)",
+      "lucid_name": "a ** b",
       "lowering": "apply-exact",
       "callback": true
     },
@@ -1716,7 +1719,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1168",
       "dispatch": "Special",
       "args": "evaluated",
-      "lucid_name": "clarity::`principal-construct?`(…)",
+      "lucid_name": "principal.construct(version, hash_bytes[, name])",
       "lowering": "apply-exact"
     },
     {
@@ -1732,7 +1735,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1169",
       "dispatch": "Special",
       "args": "evaluated",
-      "lucid_name": "clarity::`principal-destruct?`(…)",
+      "lucid_name": "who.destruct()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(principal) -> Result<{ hash_bytes: Buff<20>, name: Ascii<40>?, version: Buff<1> }, { hash_bytes: Buff<20>, name: Ascii<40>?, version: Buff<1> }>"
@@ -1750,7 +1753,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1315",
       "dispatch": "Special",
       "args": "evaluated",
-      "lucid_name": "clarity::`principal-of?`(…)",
+      "lucid_name": "principal.of(public_key)",
       "lowering": "apply-exact",
       "typing": "(Buff<33>) -> Result<principal, uint>"
     },
@@ -1815,7 +1818,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1375",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::`secp256k1-decompress?`(…)",
+      "lucid_name": "secp256k1.decompress(public_key)",
       "lowering": "apply-exact",
       "typing": "(Buff<33>) -> Result<Buff<65>, uint>"
     },
@@ -1832,7 +1835,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1155",
       "dispatch": "Special",
       "args": "evaluated",
-      "lucid_name": "clarity::`secp256k1-recover?`(…)",
+      "lucid_name": "secp256k1.recover(message_hash, signature)",
       "lowering": "apply-exact",
       "typing": "(Buff<32>, Buff<65>) -> Result<Buff<33>, uint>"
     },
@@ -1849,7 +1852,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1156",
       "dispatch": "Special",
       "args": "evaluated",
-      "lucid_name": "clarity::secp256k1_verify(…)",
+      "lucid_name": "secp256k1.verify(message_hash, signature, public_key)",
       "lowering": "apply-exact",
       "typing": "(Buff<32>, Buff<65>, Buff<33>) -> bool"
     },
@@ -1866,7 +1869,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1371",
       "dispatch": "Special",
       "args": "evaluated",
-      "lucid_name": "clarity::secp256r1_verify(…)",
+      "lucid_name": "secp256r1.verify(message_hash, signature, public_key)",
       "lowering": "apply-exact",
       "typing": "(Buff<32>, Buff<64>, Buff<33>) -> bool"
     },
@@ -1883,7 +1886,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1123",
       "dispatch": "Native205",
       "args": "evaluated",
-      "lucid_name": "clarity::sha256(…)",
+      "lucid_name": "value.sha256()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(Buff<1048576> | uint | int) -> Buff<32>"
@@ -1901,7 +1904,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1139",
       "dispatch": "Native205",
       "args": "evaluated",
-      "lucid_name": "clarity::sha512(…)",
+      "lucid_name": "value.sha512()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(Buff<1048576> | uint | int) -> Buff<64>"
@@ -1919,7 +1922,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1131",
       "dispatch": "Native205",
       "args": "evaluated",
-      "lucid_name": "clarity::`sha512/256`(…)",
+      "lucid_name": "value.sha512_256()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(Buff<1048576> | uint | int) -> Buff<32>"
@@ -1969,7 +1972,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L998",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::sqrti(…)",
+      "lucid_name": "number.sqrt()",
       "lowering": "apply-exact",
       "callback": true
     },
@@ -2020,7 +2023,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1080",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::`string-to-int?`(…)",
+      "lucid_name": "text.parse_int()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(Ascii<1048576> | Utf8<262144>) -> int?"
@@ -2038,7 +2041,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1087",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::`string-to-uint?`(…)",
+      "lucid_name": "text.parse_uint()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(Ascii<1048576> | Utf8<262144>) -> uint?"
@@ -2178,7 +2181,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1359",
       "dispatch": "Special",
       "args": "evaluated",
-      "lucid_name": "clarity::`to-ascii?`(…)",
+      "lucid_name": "value.to_ascii()",
       "lowering": "apply-exact"
     },
     {
@@ -2210,7 +2213,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1024",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::to_int(…)",
+      "lucid_name": "number.to_int()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(uint) -> int"
@@ -2228,7 +2231,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1013",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::to_uint(…)",
+      "lucid_name": "number.to_uint()",
       "lowering": "apply-exact",
       "callback": true,
       "typing": "(int) -> uint"
@@ -2346,7 +2349,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1326",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::`unwrap-err!`(…)",
+      "lucid_name": "result.err() ?? return thrown",
       "lowering": "apply-exact"
     },
     {
@@ -2362,7 +2365,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1330",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::unwrap_err_panic(…)",
+      "lucid_name": "result.err()!",
       "lowering": "apply-exact"
     },
     {
@@ -2441,7 +2444,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1372",
       "dispatch": "Native205",
       "args": "evaluated",
-      "lucid_name": "clarity::verify_merkle_proof(…)",
+      "lucid_name": "bitcoin.verify_merkle_proof(leaf_hash, root_hash, tx_index, tx_count, sibling_hashes)",
       "lowering": "apply-exact",
       "typing": "(Buff<32>, Buff<32>, uint, uint, List<Buff<32>, 24>) -> bool"
     },
@@ -2570,7 +2573,7 @@
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/natives/mod.rs#L1006",
       "dispatch": "Native",
       "args": "evaluated",
-      "lucid_name": "clarity::xor(…)",
+      "lucid_name": "a ^ b",
       "lowering": "apply-exact",
       "callback": true
     }

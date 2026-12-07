@@ -1193,7 +1193,7 @@ mod tests {
         // private one, and `@name` keeps a root in the ABI.
         let code = compact(
             "public fn transfer(_amount: uint, _memo: Buff<34>?): Result<bool, uint> { return err(1u); } \
-             readonly fn get_txid(@name(\"tx\") raw_tx: Buff<64>, _at: uint): Buff<32> { return clarity::sha256(raw_tx); }",
+             readonly fn get_txid(@name(\"tx\") raw_tx: Buff<64>, _at: uint): Buff<32> { return raw_tx.sha256(); }",
         );
         for expected in [
             "(define-public (transfer (amount_ uint) (memo_ (optional (buff 34)))) (err u1))",
