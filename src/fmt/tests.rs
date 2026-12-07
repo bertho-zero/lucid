@@ -896,7 +896,14 @@ fn front_end(path: &Path, text: &str) -> (bool, Vec<String>) {
         source: text.to_owned(),
         module,
     };
-    match compile(vec![parsed], &[], 7, crate::diagnostics::Stage::Cli) {
+    match compile(
+        vec![parsed],
+        &[],
+        7,
+        crate::diagnostics::Stage::Cli,
+        &modules.warnings,
+        1,
+    ) {
         Ok(contracts) => {
             let c = &contracts[0];
             let mut out = vec![c.built.program.text.clone()];

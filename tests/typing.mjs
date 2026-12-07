@@ -55,8 +55,9 @@ try {
     const typed = await run([file, '--clarinet', join(temporary, 'clarinet-absent'), ...deps]);
     assert.equal(typed.status, 1, name + ': ' + typed.stderr);
     assert.equal(typed.stdout, '', name);
-    const diagnostics = typed.stderr.split('\n').filter(l => l.startsWith(file + ':')).map(l => l.slice(file.length + 1));
-    assert.equal(diagnostics.length, 1, name + ': exactly one diagnostic expected\n' + typed.stderr);
+    // Its error; the warnings, computed whatever the errors since v0.14, follow it.
+    const diagnostics = typed.stderr.split('\n').filter(l => l.startsWith(file + ':')).map(l => l.slice(file.length + 1)).filter(l => /^\d+:\d+: error: /.test(l));
+    assert.equal(diagnostics.length, 1, name + ': exactly one error expected\n' + typed.stderr);
     assert.ok(diagnostics[0].startsWith(expected[0]), `${name}\n  expected: ${expected[0]}\n  found:    ${diagnostics[0]}`);
     assert.doesNotMatch(typed.stderr, /Clarinet|generated contract|Lucid annotation/, name);
     // The diagnostic shows the faulty line and underlines the expression.

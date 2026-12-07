@@ -202,6 +202,27 @@ Counter.luc:11:5: error: expected `;`, found `}`
 
 The first error is the one the parser reports alone, as before v0.14, and no two errors stand at one position. A lexical error (an unterminated string or comment, a character that Lucid does not use) ends the reading of its file, whose text after it is not reliable; and since the parser resumes at the start of a line, a declaration written on the line of an error is not read again. In a build, each source is read even when another one fails: `lucidc build`, `lucidc check` and `lucidc FILE.luc --dep NAME=File.luc` report the errors of the syntax and of the imports of every contract, and those of a module that several contracts import once; the stages after the imports run when every source has been read.
 
+When a compilation fails, the warnings of Lucid follow its errors (v0.14): they are computed whatever the errors, but `deep-nesting`, which needs the Clarity of a contract that the lowering refused, and `--deny-warnings` adds no refusal to a compilation that an error refuses already. A type error is held back while the lowering of the same contract fails: a type error on a misread program would mislead.
+
+```lucid error
+contract Total {
+    state total: uint = 0;
+
+    readonly fn doubled(): uint {
+        let previous = total;
+        return total + "2";
+    }
+}
+```
+```text
+Total.luc:6:24: error: `+` expects integers (int or uint), found Ascii<1>
+ 6 |         return total + "2";
+   |                        ^^^
+Total.luc:5:13: warning[unused-binding]: `previous` is never read; to ignore the value on purpose, write `_previous` or `_`
+ 5 |         let previous = total;
+   |             ^^^^^^^^
+```
+
 An error that has no position in a source (the command line, the manifest, a file that cannot be read, the Clarinet binary, the refusal of `--deny-warnings`) starts with the name of the compiler; its message starts with the path of the file concerned, if there is one, and `lucidc build` names the manifest by its absolute path:
 
 ```text
@@ -263,7 +284,7 @@ An error without a position has neither file nor range:
 | `"check"` | `--check` of `lucidc`, `lucidc build` and `lucidc fmt`: a file that is not what `lucidc` would write, and their count |
 | `"format"` | A fault of the formatter, which leaves the file as it is |
 
-A compilation stops at the first stage that refuses it, in the order of the table (the syntax and the imports of all its sources together, since v0.14): the lowering reports its errors before the type checker, since a type error on a misread program would mislead. A program refused for its form thus has errors of `syntax`, `imports` or `lowering`, and none of `types`, which the [mutation trials](testing.md#mutations) read to tell the two kinds of refusal apart. The warnings, of `lint` and of `clarinet`, come once Clarinet has validated the contracts, as in the human format.
+A compilation stops at the first stage that refuses it, in the order of the table (the syntax and the imports of all its sources together, since v0.14): the lowering reports its errors before the type checker, since a type error on a misread program would mislead. A contract refused for its form thus has errors of `syntax`, `imports` or `lowering`, and none of `types`, which the [mutation trials](testing.md#mutations) read to tell the two kinds of refusal apart; each contract of a build goes through these stages, whatever the others give (v0.14). The warnings of Lucid (`lint`) come once Clarinet has validated the contracts, or after the errors of a refused build, computed whatever the errors since v0.14 (but `deep-nesting`, which needs the Clarity of a contract that the lowering refused, and without the refusal of `--deny-warnings`); those of Clarinet (`clarinet`) once it has validated the contracts; as in the human format.
 
 Under `--deny-warnings`, the warnings keep their severity, followed by the refusal, an error without a position, as in the human format. The error of a Clarity dependency has the range that Clarinet gives in its `.clar` file; an error that Clarinet finds in the generated contract is placed at the Lucid source that produced the faulty Clarity, its range given by the source map of the generated contract (the expression, the text of a `clarity` block), or the token where it starts.
 

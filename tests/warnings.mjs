@@ -167,7 +167,7 @@ try {
     assert.ok(!existsSync(join(project, 'build/4.1/CURRENT')), wrong);
   }
 
-  // Errors of @allow, and silence when the program is refused.
+  // Errors of @allow, and silence when the parser refuses the program.
   const cases = [
     ['@allow(unwrap_panic)\ncontract Sample { readonly fn f(): uint { return 1; } }',
       /:1:8: error: unknown warning `unwrap_panic` in `@allow\(…\)`; warnings: unwrap-panic, sender-in-as-contract, all-assets-unsafe, unused-binding, unused-private, allocation-id-type, unchecked-responses, unchecked-insert, fold-order, unreadable-height, height-domain, deep-nesting, unused-import, unchecked-sender, unused-doc, doc-tag, doc-reference, doc-errors, xor-power, unused-allow/],
@@ -182,9 +182,7 @@ try {
     ['contract Sample { readonly fn f(): uint { @name("x") let y = 1; return y; } }', /`@name\("…"\)` is written before a published declaration .* not before a statement/],
     ['contract Sample { @deny(unwrap-panic) readonly fn f(): uint { return 1; } }', /unknown attribute `@deny`: only `@allow\(…\)` and `@name\("…"\)` exist/],
     ['contract Sample { @allow() readonly fn f(): uint { return 1; } }', /expected a warning name/],
-    // A type error: the type checker diagnostic alone, without warning.
-    ['contract Sample { readonly fn f(o: uint?): bool { let unused = o!; return o; } }', /:1:75: error: return type: `f` is declared to return bool/],
-    // A name error: the diagnostic alone, without warning.
+    // A name error of the parser: the diagnostic alone, without warning.
     ['contract Sample { readonly fn f(o: uint?, last_id: uint): uint { let unused = o!; return lastId; } }', /`lastId`: capital letter in a name/],
   ];
   cases.forEach(([text, diagnostic], i) => {
@@ -195,6 +193,18 @@ try {
     assert.match(attempt.stderr, diagnostic, text);
     assert.doesNotMatch(attempt.stderr, /warning\[/, text);
   });
+  // A type error: the diagnostic of the type checker, then the warnings, computed whatever the
+  // errors since v0.14 (step 14b-2), without the refusal of --deny-warnings.
+  const typed = join(temporary, 'typed.luc');
+  writeFileSync(typed, 'contract Sample { readonly fn f(o: uint?): bool { let unused = o!; return o; } }');
+  for (const deny of [[], ['--deny-warnings']]) {
+    const attempt = run([typed, ...deny]);
+    assert.equal(attempt.status, 1, attempt.stderr);
+    const firsts = attempt.stderr.split('\n').filter(l => l.startsWith(typed + ':')).map(l => l.slice(typed.length + 1));
+    assert.match(firsts[0], /^1:75: error: return type: `f` is declared to return bool/, attempt.stderr);
+    assert.deepEqual(firsts.slice(1).map(l => l.match(/^(\d+:\d+): warning\[([\w-]+)\]/)?.slice(1)), [['1:55', 'unused-binding'], ['1:64', 'unwrap-panic']], attempt.stderr);
+    assert.doesNotMatch(attempt.stderr, /compilation refused/, attempt.stderr);
+  }
   // Several names, several attributes, on the contract, on a function and on a statement;
   // a name that silences nothing is reported by unused-allow.
   const several = join(temporary, 'several.luc');

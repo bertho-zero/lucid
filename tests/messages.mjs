@@ -9,9 +9,10 @@
 //      with its byte offsets, it is empty only at the end of the file and never starts with a
 //      space, and the excerpt under the first line shows the line of its start with the range
 //      underlined up to the end of that line; the error of `// expected LINE:COLUMN` starts
-//      there. Each diagnostic has an `origin`, one of the stages of `lucidc`: those of
+//      there. Each diagnostic has an `origin`, one of the stages of `lucidc`: the errors of
 //      tests/typing/invalid come from the type checker, the others from the syntax, the
-//      imports or the lowering.
+//      imports or the lowering; their warnings, computed whatever the errors since v0.14, come
+//      after the errors.
 //   2. The warning files (tests/warnings), with Clarinet: the same; a warning comes from `lint`,
 //      or from `clarinet` for a relayed lint.
 //   3. Errors without a position (`file` and `range` null), the refusal of --deny-warnings after
@@ -137,7 +138,10 @@ try {
     // The type errors, which Clarinet confirms, are in tests/typing/invalid; the other folders
     // hold forms that the compiler refuses before its type checker reports.
     const expectedOrigins = label.startsWith('typing/') ? ['types'] : ['syntax', 'imports', 'lowering'];
-    for (const d of all) assert.ok(expectedOrigins.includes(d.origin), `${label}: origin ${d.origin}`);
+    // Their warnings, computed whatever the errors since v0.14, come after the errors.
+    const errors = all.filter(d => d.severity === 'error');
+    for (const d of errors) assert.ok(expectedOrigins.includes(d.origin), `${label}: origin ${d.origin}`);
+    assert.deepEqual(all.slice(0, errors.length), errors, `${label}: the errors first`);
   });
 
   // 2. The warnings, with Clarinet.

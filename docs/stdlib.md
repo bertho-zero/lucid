@@ -153,6 +153,9 @@ contract Feed {
 Feed.luc:3:17: error: `block.info(height)` is not a value: Clarity reads one property at a time, and charges each read. Write `block.info(height).time`; properties: header_hash, id_header_hash, time
  3 |         let x = block.info(h);
    |                 ^^^^^
+Feed.luc:3:13: warning[unused-binding]: `x` is never read; to ignore the value on purpose, write `_x` or `_`
+ 3 |         let x = block.info(h);
+   |             ^
 ```
 
 Each property read is one call: two properties of the same block are two calls, and the height is evaluated twice. In epoch 4.1 (`costs-5`), a call of `get-stacks-block-info?` or `get-tenure-info?` costs 6,321 runtime units and one read; a call of `get-burn-block-info?`, 96,479.

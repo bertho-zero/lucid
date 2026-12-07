@@ -337,11 +337,17 @@ struct Lint<'a> {
     errors: BTreeMap<String, ErrorSet>,
     // Whether the walk is in a function, for the message of `unused-doc`.
     function: bool,
+    // Whether the contract was lowered, and `deep-nesting` computed.
+    lowered: bool,
     out: Vec<Diagnostic>,
 }
 
-// `deep`: the function bodies that the simnet of Clarinet cannot deploy (lower.rs).
-pub fn lint<'a>(module: &'a Module, typed: &'a Typed, deep: &[Deep]) -> Vec<Diagnostic> {
+// `deep`: the function bodies that the simnet of Clarinet cannot deploy (lower.rs); `None` when
+// the contract was not lowered (v0.14: a lowering refused, its warnings computed all the same):
+// `deep-nesting` is then not computed, and an `@allow(deep-nesting)` not reported as unused.
+pub fn lint<'a>(module: &'a Module, typed: &'a Typed, deep: Option<&[Deep]>) -> Vec<Diagnostic> {
+    let lowered = deep.is_some();
+    let deep = deep.unwrap_or_default();
     let mut l = Lint {
         typed,
         globals: BTreeMap::new(),
@@ -357,6 +363,7 @@ pub fn lint<'a>(module: &'a Module, typed: &'a Typed, deep: &[Deep]) -> Vec<Diag
         scope: Scope::of(module),
         errors: BTreeMap::new(),
         function: false,
+        lowered,
         out: vec![],
     };
     for d in &module.decls {
@@ -665,6 +672,8 @@ impl<'a> Lint<'a> {
                 !silence.used
                     && silence.allow.at.is_some()
                     && !silence.allow.name.starts_with("clarinet:")
+                    // Without the lowered Clarity, `deep-nesting` is not computed.
+                    && (self.lowered || silence.allow.name != DEEP_NESTING)
             })
             .collect();
         // An `@allow(unused-allow)` may silence the others: it is looked at last.
@@ -2823,7 +2832,7 @@ mod tests {
             typed.errors[0].message
         );
         crate::lower::lower(src, 7, &module, None, &typed).unwrap_or_else(|e| panic!("{src}: {e}"));
-        lint(&module, &typed, &[])
+        lint(&module, &typed, Some(&[]))
             .into_iter()
             .map(|d| match d.severity {
                 Severity::Warning(name) => (name, src[d.at..d.end].to_owned()),
@@ -2863,7 +2872,7 @@ mod tests {
             "contract Example { readonly fn f(r: Result<uint, uint>): uint { return r.err()!; } }";
         let module = Parser::parse(src).unwrap();
         let typed = typer::check(&module, None);
-        let message = &lint(&module, &typed, &[])[0].message;
+        let message = &lint(&module, &typed, Some(&[]))[0].message;
         assert!(
             message.starts_with(
                 "`.err()!` aborts the transaction without an error code if the value is ok(…)"
@@ -3065,7 +3074,7 @@ mod tests {
         .unwrap();
         let typed = typer::check(&module, None);
         assert_eq!(
-            lint(&module, &typed, &[])[0].message,
+            lint(&module, &typed, Some(&[]))[0].message,
             "`m.insert(k + 1, 2)` writes nothing if the key already exists, and its result (false \
              in that case) is ignored. To write in every case: `m[k + 1] = 2;`; to require a \
              new key: `require(m.insert(k + 1, 2), ERR)`; to ignore it on purpose: \
@@ -3217,7 +3226,7 @@ mod tests {
         let mut module = Parser::parse(src).unwrap();
         module.allow.push(Allow::implied(UNWRAP_PANIC));
         let typed = typer::check(&module, None);
-        assert!(lint(&module, &typed, &[]).is_empty());
+        assert!(lint(&module, &typed, Some(&[])).is_empty());
     }
     #[test]
     fn heights_never_readable_are_reported() {
@@ -3354,7 +3363,7 @@ mod tests {
         .unwrap();
         let typed = typer::check(&module, None);
         assert_eq!(
-            lint(&module, &typed, &[])[0].message,
+            lint(&module, &typed, Some(&[]))[0].message,
             "`sender` is a parameter of `give`; `coin.transfer(a, sender, r)` moves tokens out of \
              it without checking that it is the caller. Unlike `stx.transfer`, a token transfer \
              or burn does not require its sender to be `tx.sender`: anyone can call `give` with \
@@ -3554,7 +3563,7 @@ mod tests {
         let messages = |src: &str| -> Vec<(&'static str, String, String)> {
             let module = Parser::parse(src).unwrap_or_else(|e| panic!("{src}: {e}"));
             let typed = typer::check(&module, None);
-            lint(&module, &typed, &[])
+            lint(&module, &typed, Some(&[]))
                 .into_iter()
                 .map(|d| match d.severity {
                     Severity::Warning(name) => (name, src[d.at..d.end].to_owned(), d.message),
@@ -3628,7 +3637,7 @@ mod tests {
         let found = |src: &str| -> Vec<(&'static str, String, String)> {
             let module = Parser::parse(src).unwrap_or_else(|e| panic!("{src}: {e}"));
             let typed = typer::check(&module, None);
-            lint(&module, &typed, &[])
+            lint(&module, &typed, Some(&[]))
                 .into_iter()
                 .filter(|d| d.severity != Severity::Warning(UNUSED_PRIVATE))
                 .map(|d| match d.severity {
@@ -3737,7 +3746,7 @@ mod tests {
                 "{src}: {}",
                 typed.errors[0].message
             );
-            lint(&module, &typed, &[])
+            lint(&module, &typed, Some(&[]))
                 .into_iter()
                 .map(|d| match d.severity {
                     Severity::Warning(name) => (name, src[d.at..d.end].to_owned(), d.message),

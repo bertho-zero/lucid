@@ -314,6 +314,22 @@ fn report_warnings(
     all.push(refusal);
     Err(Failure(all))
 }
+// A build refused by Clarinet: its errors, then the warnings of Lucid (v0.14), as
+// `report_warnings` writes them, never refused by `--deny-warnings`; the lints of Clarinet are
+// known only once it has validated the contracts.
+fn with_warnings(failure: Failure, contracts: &[Contract], libraries: &[Diagnostic]) -> Failure {
+    let warnings = contracts
+        .iter()
+        .flat_map(|c| c.warnings.iter().map(|d| located(&c.path, &c.source, d)));
+    Failure(
+        failure
+            .0
+            .into_iter()
+            .chain(libraries.iter().cloned())
+            .chain(warnings)
+            .collect(),
+    )
+}
 // A type error or a warning of a source, at its range. A warning is introduced by
 // `warning[name]` instead of `error`. The only errors kept as a `typer::Diagnostic` are those of
 // the type checker; a warning is Lucid's, or a lint of Clarinet.
@@ -414,12 +430,17 @@ fn record_for_oracle(checked: &Path, contracts: &[Contract]) -> Result<(), Strin
 }
 // Lowers the contracts of one build against each other and against the dependencies.
 // A dependency that cannot be read is reported by the validation, with its path. `setup`: where
-// the names come from, the command line or the manifest.
+// the names come from, the command line or the manifest. When a contract is refused, the build
+// fails with every error, then the warnings (v0.14): those of `libraries`, the files without
+// `contract` that the contracts import, and those of the first `reported` contracts (the input of
+// `lucidc FILE.luc`, every contract of a project), as `report_warnings` writes them.
 fn compile(
     parsed: Vec<Parsed>,
     deps: &[(String, PathBuf)],
     version: u8,
     setup: Stage,
+    libraries: &[Diagnostic],
+    reported: usize,
 ) -> Result<Vec<Contract>, Failure> {
     let mut known = names::Externals::default();
     for p in &parsed {
@@ -444,27 +465,35 @@ fn compile(
         }
     }
     let typed = check_types(&parsed, &mut known);
-    parsed
-        .into_iter()
-        .zip(typed)
-        .map(|(p, typed)| {
-            // Names and forms first: a type error on a misread program would mislead.
-            let built = lower::lower(&p.source, version, &p.module, Some(&known), &typed)
-                .map_err(|e| failure(Stage::Lowering, &p.path, &p.source, &e))?;
-            if !typed.errors.is_empty() && typer_reports() {
-                let errors = typed.errors.iter();
-                return Err(Failure(
-                    errors.map(|d| located(&p.path, &p.source, d)).collect(),
-                ));
+    // Each contract goes through its stages, whatever the others give (v0.14).
+    let mut contracts = vec![];
+    let mut errors = vec![];
+    let mut warned = vec![];
+    for (i, (p, typed)) in parsed.into_iter().zip(typed).enumerate() {
+        let built = lower::lower(&p.source, version, &p.module, Some(&known), &typed);
+        match &built {
+            Err(e) => errors.extend(failure(Stage::Lowering, &p.path, &p.source, e).0),
+            // Names and forms first: a type error on a misread program would mislead, and is
+            // held back while the lowering of the contract fails.
+            Ok(_) if !typed.errors.is_empty() && typer_reports() => {
+                errors.extend(typed.errors.iter().map(|d| located(&p.path, &p.source, d)))
             }
-            // Warnings are about a contract that compiles: with a type error left to
-            // Clarinet (`LUCID_TYPER=off`), there is nothing sound to say.
-            let warnings = if typed.errors.is_empty() {
-                lint::lint(&p.module, &typed, &built.deep)
-            } else {
-                vec![]
-            };
-            Ok(Contract {
+            Ok(_) => {}
+        }
+        // The warnings, whatever the errors (v0.14); without the lowered Clarity, but
+        // `deep-nesting`. With a type error left to Clarinet (`LUCID_TYPER=off`), there is nothing
+        // sound to say.
+        let warnings = if typed.errors.is_empty() || typer_reports() {
+            let deep = built.as_ref().ok().map(|b| b.deep.as_slice());
+            lint::lint(&p.module, &typed, deep)
+        } else {
+            vec![]
+        };
+        if i < reported {
+            warned.extend(warnings.iter().map(|d| located(&p.path, &p.source, d)));
+        }
+        if let Ok(built) = built {
+            contracts.push(Contract {
                 warnings,
                 name: p.name,
                 path: p.path,
@@ -472,9 +501,21 @@ fn compile(
                 built,
                 interface: typed.interface,
                 module: p.module,
-            })
-        })
-        .collect()
+            });
+        }
+    }
+    if errors.is_empty() {
+        return Ok(contracts);
+    }
+    // The errors, then the warnings, in the order of `report_warnings`: those of the files
+    // without `contract`, then those of each contract.
+    Err(Failure(
+        errors
+            .into_iter()
+            .chain(libraries.iter().cloned())
+            .chain(warned)
+            .collect(),
+    ))
 }
 // The options that take a value, on `lucidc` and `lucidc build`: what follows them is a value.
 const VALUED: &[&str] = &[
@@ -668,7 +709,7 @@ fn compile_file(
     for p in &mut parsed {
         p.module.emission = emission;
     }
-    let mut contracts = compile(parsed, &deps, version, Stage::Cli)?;
+    let mut contracts = compile(parsed, &deps, version, Stage::Cli, &modules.warnings, 1)?;
     let work = tempfile::tempdir().map_err(|e| Stage::Cli.fail(e.to_string()))?;
     let (checked, lints) = validate::validate(
         &clarinet,
@@ -677,7 +718,8 @@ fn compile_file(
         &deps,
         work.path(),
         Stage::Cli,
-    )?;
+    )
+    .map_err(|f| with_warnings(f, &contracts[..1], &modules.warnings))?;
     relay(&mut contracts, &lints);
     record_for_oracle(&checked, &contracts).map_err(|e| Stage::Cli.fail(e))?;
     let contract = contracts.into_iter().next().expect("the input");
@@ -3587,7 +3629,7 @@ mod tests {
             let module = parser::Parser::parse(text).unwrap();
             let typed = typer::check(&module, None);
             let built = lower::lower(text, 7, &module, None, &typed).unwrap();
-            lint::lint(&module, &typed, &built.deep)
+            lint::lint(&module, &typed, Some(&built.deep))
                 .iter()
                 .map(|d| (text[d.at..d.end].to_owned(), d.message.clone()))
                 .collect::<Vec<_>>()
@@ -4372,7 +4414,7 @@ mod tests {
         let src = "contract Sample {\n  readonly fn f(x: uint?): uint {\n    return x!;\n  }\n}\n";
         let module = parser::Parser::parse(src).unwrap();
         let typed = typer::check(&module, None);
-        let found = lint::lint(&module, &typed, &[]);
+        let found = lint::lint(&module, &typed, Some(&[]));
         let warnings: Vec<String> = found
             .iter()
             .map(|d| located(Path::new("A.luc"), src, d).human())
@@ -4670,7 +4712,7 @@ contract Sample {
             .map(|w| w.human().replace(&folder, ""))
             .collect();
         warnings.extend(
-            lint::lint(&module, &typed, &out.deep)
+            lint::lint(&module, &typed, Some(&out.deep))
                 .into_iter()
                 .map(|d| d.message),
         );
@@ -4940,5 +4982,163 @@ contract Sample {
             code.contains("  (match r\n    v\n    (begin\n      (print v)\n      (ok v))\n    e\n    (err e)))"),
             "{code}"
         );
+    }
+
+    // ---- The warnings whatever the errors (v0.14, step 14b-2) ----
+
+    // A source of the repository compiled alone through the stages of Lucid (no Clarinet): its
+    // warnings when it compiles, every diagnostic of the failure otherwise.
+    fn stages(path: &Path, source: &str) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
+        let mut modules = modules::Modules::default();
+        let module = modules.contract(path, source).map_err(|f| f.0)?;
+        let parsed = Parsed {
+            name: names::label(&module.name.text),
+            path: path.to_owned(),
+            source: source.to_owned(),
+            module,
+        };
+        match crate::compile(vec![parsed], &[], 7, Stage::Cli, &modules.warnings, 1) {
+            Ok(contracts) => Ok(modules
+                .warnings
+                .iter()
+                .cloned()
+                .chain(
+                    contracts[0]
+                        .warnings
+                        .iter()
+                        .map(|d| located(path, source, d)),
+                )
+                .collect()),
+            Err(failure) => Err(failure.0),
+        }
+    }
+    // A warning as compared: its name, its place and its message.
+    fn warning(d: &Diagnostic) -> (String, usize, usize, String) {
+        let Severity::Warning(name) = d.severity else {
+            panic!("a warning: {}", d.message)
+        };
+        let l = d.location.as_ref().expect("a warning has a position");
+        (
+            name.to_owned(),
+            l.start.line,
+            l.start.column,
+            d.message.clone(),
+        )
+    }
+
+    // In every source of the repository that compiles alone, each function is given an error in
+    // turn, written after the `{` that ends its first line, so that no line moves: a type error,
+    // or a name that names nothing. The warnings are those of the source without the error,
+    // but `deep-nesting`, which needs the Clarity of a contract that the lowering refused, and
+    // nothing else is reported but the error: a type error is held back while the lowering fails.
+    #[test]
+    fn the_warnings_are_computed_whatever_the_errors() {
+        let header = |line: &str| {
+            let t = line.trim_start();
+            ["public fn ", "readonly fn ", "private fn "]
+                .iter()
+                .any(|k| t.starts_with(k))
+                && line.trim_end().ends_with('{')
+                // A brace after `:`, `<`, `(` or `,` opens a tuple type, not the body.
+                && !line.trim_end()[..line.trim_end().len() - 1]
+                    .trim_end()
+                    .ends_with([':', '<', '(', ','])
+        };
+        let (mut files, mut cases, mut compared, mut deep) = (0, 0, 0, 0);
+        for path in crate::fmt::tests::sources() {
+            let source = fs::read_to_string(&path).expect("a source");
+            let Ok(base) = stages(&path, &source) else {
+                continue;
+            };
+            let lines: Vec<&str> = source.split('\n').collect();
+            let functions: Vec<usize> = (0..lines.len()).filter(|&i| header(lines[i])).collect();
+            if functions.is_empty() {
+                continue;
+            }
+            files += 1;
+            for (at, (inserted, stage, unknown)) in functions.iter().flat_map(|&at| {
+                [
+                    (" let _t: uint = \"x\";", Stage::Types, false),
+                    (" let _n = zz_unknown;", Stage::Lowering, true),
+                ]
+                .map(|variant| (at, variant))
+            }) {
+                cases += 1;
+                let mut changed = lines.clone();
+                let line = format!("{}{inserted}", lines[at].trim_end());
+                changed[at] = &line;
+                let text = changed.join("\n");
+                let label = format!("{} (line {}): {inserted}", path.display(), at + 1);
+                let found = stages(&path, &text).expect_err(&label);
+                let errors: Vec<&Diagnostic> = found
+                    .iter()
+                    .filter(|d| d.severity == Severity::Error)
+                    .collect();
+                assert!(
+                    !errors.is_empty() && errors.iter().all(|d| d.origin == stage),
+                    "{label}: {errors:?}"
+                );
+                // The errors first, then the warnings.
+                assert!(found[..errors.len()]
+                    .iter()
+                    .all(|d| d.severity == Severity::Error));
+                let after: Vec<_> = found[errors.len()..].iter().map(warning).collect();
+                let expected: Vec<_> = base
+                    .iter()
+                    .map(warning)
+                    // The warnings of the line written after are compared by their name.
+                    .filter(|w| !(unknown && w.0 == lint::DEEP_NESTING))
+                    .collect();
+                let same_line = |w: &(String, usize, usize, String)| w.1 == at + 1;
+                let strip = |list: &[(String, usize, usize, String)]| -> Vec<_> {
+                    list.iter()
+                        .map(|w| {
+                            if same_line(w) {
+                                (w.0.clone(), w.1, 0, String::new())
+                            } else {
+                                w.clone()
+                            }
+                        })
+                        .collect()
+                };
+                assert_eq!(strip(&after), strip(&expected), "{label}");
+                compared += expected.len();
+                if unknown {
+                    deep += base.len() - expected.len();
+                }
+            }
+        }
+        assert!(
+            files > 60 && cases > 1000 && compared > 1000 && deep > 0,
+            "{files} files, {cases} cases, {compared} warnings compared, {deep} deep-nesting"
+        );
+    }
+
+    // The refused programs of the repository (`tests/*/invalid`), compiled alone when they need
+    // no dependency: one error each. A type error is not reported next to an error of the lowering
+    // of the same contract, which it would only repeat.
+    #[test]
+    fn a_refused_program_has_one_error() {
+        let mut programs = 0;
+        for path in crate::fmt::tests::sources() {
+            let shown = path.display().to_string();
+            if !shown.contains("/invalid/") {
+                continue;
+            }
+            let source = fs::read_to_string(&path).expect("a source");
+            if source.contains("// --dep ") || shown.contains("/recovery/") {
+                continue;
+            }
+            let Err(found) = stages(&path, &source) else {
+                continue;
+            };
+            let errors: Vec<&Diagnostic> = found
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .collect();
+            assert_eq!(errors.len(), 1, "{shown}: {errors:?}");
+            programs += 1;
+        }
+        assert!(programs > 300, "{programs} programs");
     }
 }

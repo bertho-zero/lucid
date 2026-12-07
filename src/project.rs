@@ -318,10 +318,18 @@ fn compile_project(
         .into_iter()
         .map(|d| (d.name, root.join(d.source)))
         .collect();
-    let mut contracts = compile(parsed, &deps, version, Stage::Project)?;
+    let mut contracts = compile(
+        parsed,
+        &deps,
+        version,
+        Stage::Project,
+        &modules.warnings,
+        usize::MAX,
+    )?;
     let work = tempfile::tempdir().map_err(|e| Stage::Project.fail(e.to_string()))?;
     let (checked, lints) =
-        validate::validate(tool, &epoch, &contracts, &deps, work.path(), Stage::Project)?;
+        validate::validate(tool, &epoch, &contracts, &deps, work.path(), Stage::Project)
+            .map_err(|f| crate::with_warnings(f, &contracts, &modules.warnings))?;
     crate::relay(&mut contracts, &lints);
     crate::record_for_oracle(&checked, &contracts).map_err(|e| Stage::Project.fail(e))?;
     crate::report_warnings(

@@ -277,8 +277,9 @@ function checkRefusals() {
     const result = spawnSync(compiler, [file, '--clarinet', join(temporary, 'clarinet-absent')], { encoding: 'utf8' });
     assert.equal(result.status, 1, name + ': ' + result.stderr);
     assert.equal(result.stdout, '', name);
-    const diagnostics = result.stderr.split('\n').filter(l => l.startsWith(file + ':')).map(l => l.slice(file.length + 1));
-    assert.equal(diagnostics.length, 1, name + ': exactly one diagnostic expected\n' + result.stderr);
+    // Its error; the warnings, computed whatever the errors since v0.14, follow it.
+    const diagnostics = result.stderr.split('\n').filter(l => l.startsWith(file + ':')).map(l => l.slice(file.length + 1)).filter(l => /^\d+:\d+: error: /.test(l));
+    assert.equal(diagnostics.length, 1, name + ': exactly one error expected\n' + result.stderr);
     assert.ok(diagnostics[0].startsWith(expected[0]), `${name}\n  expected: ${expected[0]}\n  found:    ${diagnostics[0]}`);
     assert.doesNotMatch(result.stderr, /clarinet-absent|generated contract|Lucid annotation/, name);
   }

@@ -165,6 +165,9 @@ Market.luc:2:10: error: duplicate import `Quote`: the name is already imported (
 Market.luc:4:19: error: the parameter `service` takes the name of the imported contract `service` (line 1), which a reference could not tell from it: rename the parameter
  4 |     readonly fn f(service: principal): bool { return true; }
    |                   ^^^^^^^
+Market.luc:1:8: warning[unused-import]: `service` is imported and never used; remove it from the import
+ 1 | import service from .service;
+   |        ^^^^^^^
 Market.luc:4:5: error: imports are written at the top of the file, before `contract`
  4 |     import { Quote } from "./types/Sale.luc";
    |     ^^^^^^
@@ -281,6 +284,9 @@ contract Market {
 Market.luc:4:11: error: `BASE` takes the Clarity name `BASE`, already held by the constant `BASE` of `Errors.luc` (line 4), copied because the imported constant `ERR_ZERO_PRICE` uses it; rename the declaration, or import `BASE` under another name with `as`
  4 |     const BASE = 1u;
    |           ^^^^
+Market.luc:1:10: warning[unused-import]: `ERR_ZERO_PRICE` is imported and never used; remove it from the import
+ 1 | import { ERR_ZERO_PRICE } from "./types/Errors.luc";
+   |          ^^^^^^^^^^^^^^
 ```
 
 **The type of a shared constant does not depend on the importer.** Since v0.9, an integer literal written without a suffix is an `int`, unless its context wants a `uint`, and the uses of a constant without annotation are part of that context: `const ERR_X = err(7);` is `(err u7)` in a contract that returns it from a `Result<bool, uint>` function, `(err 7)` in another. Copied into two contracts, the same constant would get two types. An imported constant therefore gives the type of its literals: a `u` suffix (`err(7u)`), or an annotation, which fixes every literal of the value and which no use changes (`const PRICES: Range = { low: 1, … }`). A literal without either is refused at the import, rather than typed by its file alone, where `err(7)` would silently become an `int` error code. Here, two more constants of `types/Errors.luc`, `const OWNER = tx.sender;` (line 8) and `const LOOSE = err(7);` (line 9), are imported:
@@ -364,6 +370,9 @@ contract Consumer {
 Consumer.luc:2:22: error: unknown contract `service`: neither a contract of the project nor a dependency of this name; available names: consumer, traits. A dependency is declared with --dep NAME=file.clar or in `dependencies` of the manifest
  2 | import service from .service;
    |                      ^^^^^^^
+Consumer.luc:1:20: warning[unused-import]: `Reader` is imported and never used; remove it from the import
+ 1 | import { reader as Reader } from .traits;
+   |                    ^^^^^^
 ```
 
 How dependencies are declared, including Clarity contracts already deployed in an earlier version, is described in [Building a project](project.md#dependencies). How a Lucid spelling designates an actual name of another contract (`.clarity_coin` for `.clarity-coin`, backticks for a name with no Lucid spelling such as `` `getRawValue` ``) is described in [Naming](naming.md#contracts-traits-and-external-methods).

@@ -191,6 +191,9 @@ Vault.luc:8:9: error: ignored result: this block returns a Result<T, uint> that 
 Vault.luc:8:39: error: `all_assets_unsafe` allows everything and is used alone: remove the other allocations, or remove `all_assets_unsafe` so that they apply
  8 |         as contract with stx(amount), all_assets_unsafe { stx.transfer(amount, contract.self, to)? }?;
    |                                       ^^^^^^^^^^^^^^^^^
+Vault.luc:8:39: warning[all-assets-unsafe]: `all_assets_unsafe` lets the block move out all the assets of the contract, without limit: the protection of `as contract` is gone. List the allocations (stx(…), ft(…), nft(…)); if this is intended, say so with `@allow(all-assets-unsafe)`
+ 8 |         as contract with stx(amount), all_assets_unsafe { stx.transfer(amount, contract.self, to)? }?;
+   |                                       ^^^^^^^^^^^^^^^^^
 Vault.luc:8:26: error: `stacking(amount)` (`with-stacking`) is unavailable in Clarity 7; since Clarity 6 the allocation is written `staking(amount)` (`with-staking`)
  8 |         as contract with stacking(amount) { stx.transfer(amount, contract.self, to)? }?;
    |                          ^^^^^^^^

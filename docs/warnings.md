@@ -1,6 +1,6 @@
 # Warnings
 
-A warning flags a construct that compiles, that Clarity accepts, and that often hides a defect. It is written to standard error, once Clarinet has validated the contract, in the format of errors: position, message, source line, underlined expression. It is introduced by `warning` and its stable name in brackets, `warning[name]:`, where an error has `error:` (see [Error messages](project.md#error-messages)). The compilation succeeds, and the generated Clarity is the same with or without warnings. Besides its twenty warnings, Lucid relays some of the lints that Clarinet finds in the produced Clarity, named `clarinet:<lint>` ([Lints of Clarinet](#lints-of-clarinet), v0.12).
+A warning flags a construct that compiles, that Clarity accepts, and that often hides a defect. It is written to standard error, once Clarinet has validated the contract, in the format of errors: position, message, source line, underlined expression; when the compilation fails, after its errors (v0.14: the warnings of Lucid are computed whatever the errors, but `deep-nesting`, which needs the Clarity of a contract that the lowering refused). It is introduced by `warning` and its stable name in brackets, `warning[name]:`, where an error has `error:` (see [Error messages](project.md#error-messages)). The compilation succeeds, and the generated Clarity is the same with or without warnings. Besides its twenty warnings, Lucid relays some of the lints that Clarinet finds in the produced Clarity, named `clarinet:<lint>` ([Lints of Clarinet](#lints-of-clarinet), v0.12).
 
 <!-- lucid program Vault.luc
 contract Vault {
@@ -147,7 +147,7 @@ A guard counts when it comes before the operation, on its path: `require(c, e)`,
 
 ## Making warnings blocking
 
-`--deny-warnings`, on `lucidc FILE.luc` as on `lucidc build`, fails the compilation as soon as a warning remains; nothing is written, and the active generation of a project is not replaced. The field `"deny_warnings": true` of `lucid.json` has the same effect for the whole project (`"denyWarnings"` until v0.10, refused since then with the new spelling).
+`--deny-warnings`, on `lucidc FILE.luc` as on `lucidc build`, fails the compilation as soon as a warning remains; nothing is written, and the active generation of a project is not replaced. A compilation that an error already refuses writes its warnings without this refusal. The field `"deny_warnings": true` of `lucid.json` has the same effect for the whole project (`"denyWarnings"` until v0.10, refused since then with the new spelling).
 
 ```text
 $ lucidc Vault.luc -o vault.clar --deny-warnings

@@ -93,6 +93,9 @@ compiles:
 16-lucid-binding-in-block.luc:4:57: error: generated contract: use of unresolved variable 'asset_contract'
  4 |         return clarity<Result<bool, uint>> { (ok (is-eq asset_contract tx-sender)) };
    |                                                         ^^^^^^^^^^^^^^
+16-lucid-binding-in-block.luc:3:13: warning[unused-binding]: `asset_contract` is never read; to ignore the value on purpose, write `_asset_contract` or `_`
+ 3 |         let asset_contract = token;
+   |             ^^^^^^^^^^^^^^
 ## 17-nested-guard.luc
 compiles:
     17-nested-guard.luc:2:11: warning[clarinet:unused_data_var]: state variable `total` is assigned but never read
@@ -144,6 +147,9 @@ compiles:
 26-reserved-root.luc:3:13: error: `block` is a reserved root of Lucid (block.height, block.time, block.burn_height, block.tenure_height, block.info(height).property, block.tenure_info(height).property, block.burn_info(burn_height).property); rename the binding
  3 |         let block = block.height - start;
    |             ^^^^^
+26-reserved-root.luc:3:13: warning[unused-binding]: `block` is never read; to ignore the value on purpose, write `_block` or `_`
+ 3 |         let block = block.height - start;
+   |             ^^^^^
 ## 27-append-bound.luc
 27-append-bound.luc:4:21: error: assignment of `approvals`: the state variable is declared List<principal, 20>, but this value is of type List<principal, 21>; the maximum length of the value (21) exceeds the declared bound (20). `append` returns a list whose bound is the bound of the list plus one. To return to the declared bound: `xs.append(x).as_max_len(20)`, which returns an optional value (none if the list is already full), to handle with `?? return e`, `?? default` or `!`
  4 |         approvals = approvals.append(tx.sender);
@@ -156,6 +162,9 @@ compiles:
 29-response-at-end-of-assets-block.luc:5:13: error: the body of `as contract` cannot end with a response, but it ends with `ok(…)`. Clarity already wraps its value: a body that ends with `v` gives `ok(v)`, of type Result<T, uint>. Write the value alone, or handle the response with `?` or `?? return e`
  5 |             ok(true)
    |             ^^^^^^^^
+29-response-at-end-of-assets-block.luc:4:34: warning[sender-in-as-contract]: in the body of `as contract`, tx.sender is the contract itself, not the caller. For the caller, bind it before the block (`let caller = tx.sender;`); for the contract, write contract.self
+ 4 |             stx.transfer(amount, tx.sender, to)?;
+   |                                  ^^^^^^^^^
 ## 30-return-in-assets-block.luc
 compiles:
     30-return-in-assets-block.luc:5:34: warning[sender-in-as-contract]: in the body of `as contract`, tx.sender is the contract itself, not the caller. For the caller, bind it before the block (`let caller = tx.sender;`); for the contract, write contract.self
@@ -169,6 +178,12 @@ compiles:
 31-unrecognized-response-at-end-of-block.luc:4:13: error: the body of `as contract` cannot end with a response, but it ends with a value of type Result<bool, uint>. Clarity already wraps its value: a body that ends with `v` gives `ok(v)`, of type Result<T, uint>. Write the value alone, or handle the response with `?` or `?? return e`
  4 |             if burn { stx.burn(amount, tx.sender) } else { stx.transfer(amount, tx.sender, to) }
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+31-unrecognized-response-at-end-of-block.luc:4:40: warning[sender-in-as-contract]: in the body of `as contract`, tx.sender is the contract itself, not the caller. For the caller, bind it before the block (`let caller = tx.sender;`); for the contract, write contract.self
+ 4 |             if burn { stx.burn(amount, tx.sender) } else { stx.transfer(amount, tx.sender, to) }
+   |                                        ^^^^^^^^^
+31-unrecognized-response-at-end-of-block.luc:4:81: warning[sender-in-as-contract]: in the body of `as contract`, tx.sender is the contract itself, not the caller. For the caller, bind it before the block (`let caller = tx.sender;`); for the contract, write contract.self
+ 4 |             if burn { stx.burn(amount, tx.sender) } else { stx.transfer(amount, tx.sender, to) }
+   |                                                                                 ^^^^^^^^^
 ## 32-external-token-name.luc
 compiles:
     32-external-token-name.luc:5:36: warning[sender-in-as-contract]: in the body of `as contract`, tx.sender is the contract itself, not the caller. For the caller, bind it before the block (`let caller = tx.sender;`); for the contract, write contract.self
