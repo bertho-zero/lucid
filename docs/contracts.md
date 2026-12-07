@@ -381,6 +381,46 @@ How dependencies are declared, including Clarity contracts already deployed in a
 
 The type checker types the call ([SPEC.md, "Typing rules"](../SPEC.md#typing-rules-v09), **External calls**): a function of a Lucid contract of the same project has the inferred type of its body, the called contract being typed before the caller; for a Clarity dependency, the parameters are read from its declaration, the result of a public function is a response with unknown sides, and that of a read-only function is unknown, unless the interface of the contract is kept beside its source (v0.15, [Dependencies](project.md#dependencies)), which gives the result of each function.
 
+### The contracts that Clarinet provides
+
+The compiler knows the contracts that Clarinet resolves without any declaration (v0.15): the 14 boot contracts, `bns`, `cost-voting`, `costs` to `costs-4`, `lockup`, `pox` to `pox-5`, `signers` and `signers-voting`, at the mainnet boot address `SP000000000000000000002Q6VF78` and at the testnet one `ST000000000000000000002AMW42H`, and the three sBTC contracts that Clarinet embeds, `sbtc-token`, `sbtc-registry` and `sbtc-deposit`, at `SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4`. A source imports them by their identifier, and nothing declares them: their functions, with the parameters and the result of each, their tokens and their traits are known, as those of a contract of the project are. A literal next to a result is typed by it, a misspelt function or a missing argument is refused at its position, and a lone `x?` in a branch takes the form of hand-written Clarity ([Control flow](control-flow.md#what-the-compiler-produces)):
+
+```lucid
+import pox_5 from 'SP000000000000000000002Q6VF78.pox-5;
+import sbtc_token from 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token;
+
+contract Pool {
+    readonly fn bond_spacing(): uint {
+        let first = pox_5.bond_period_to_burn_height(0);
+        let second = pox_5.bond_period_to_burn_height(1);
+        return second - first;
+    }
+
+    public fn deposit(sats: uint): Result<bool, uint> {
+        if sats > 0 {
+            sbtc_token.transfer(sats, tx.sender, contract.self, none)?;
+        }
+        return ok(true);
+    }
+}
+```
+
+```clarity
+(define-read-only (bond-spacing)
+  (let ((first (contract-call? 'SP000000000000000000002Q6VF78.pox-5 bond-period-to-burn-height u0))
+        (second (contract-call? 'SP000000000000000000002Q6VF78.pox-5 bond-period-to-burn-height u1)))
+    (- second first)))
+
+(define-public (deposit (sats uint))
+  (begin
+    (if (> sats u0)
+      (try! (contract-call? 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token transfer sats tx-sender current-contract none))
+      true)
+    (ok true)))
+```
+
+Their interfaces are in [src/contracts.json](../src/contracts.json), generated from the Clarinet SDK that the tests pin (4.2.0) by [tests/contracts.mjs](../tests/contracts.mjs), which the continuous integration runs to compare them: names and types only, no code. Another contract deployed at one of these addresses, such as `sbtc-withdrawal`, is a dependency like any other ([Building a project](project.md#dependencies)); a dependency named after a contract the compiler knows is refused, since Clarinet provides it.
+
 ## Traits
 
 A trait is declared with `interface`, imported from the contract that defines it under an alias, and implemented with `implements` in the header of the contract. The alias is a type name, in PascalCase, emitted as written; like any imported name, it is bound once in the file: a struct or a type alias of that name is refused (`` `Reader` is already the name of the imported trait `Reader` (line 1), which `Trait<Reader>` names; rename the struct ``). A parameter of type `Trait<I>` receives any contract that implements the trait `I`, and a method call on it is a dynamic `contract-call?`.

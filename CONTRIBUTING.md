@@ -30,6 +30,7 @@ cargo build --release --locked
 cargo fmt --check
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
+node tests/contracts.mjs            # src/contracts.json, the contracts the compiler knows, against the Clarinet SDK
 npm test --prefix tests
 python3 verify.py
 target/release/lucidc fmt --check examples corpus tests --exclude corpus/repro --exclude 'tests/*/invalid'

@@ -1337,12 +1337,13 @@ impl<'a> Lower<'a> {
     fn contract(&self, c: &ContractRef, required: bool) -> Result<(String, Option<&'a Interface>)> {
         let n = &c.name;
         let address = c.address.as_deref().map(|a| a.trim_start_matches('\''));
+        // A close name is written with the address of the reference, when it has one.
+        let prefix = c.address.as_deref().unwrap_or("");
+        let written = |real: &str| format!("{prefix}.{}", path_writing(real));
         if !n.exact && !n.text.contains('-') && names::capital(&n.text) {
-            let advice = self.env.map(|env| {
-                names::advice(&n.text, &env.names(address), "contract", |real| {
-                    format!(".{}", path_writing(real))
-                })
-            });
+            let advice = self
+                .env
+                .map(|env| names::advice(&n.text, &env.names(address), "contract", written));
             return fail_on(&n, Self::capital(n, advice));
         }
         let name = match self.env {
@@ -1361,9 +1362,7 @@ impl<'a> Lower<'a> {
                         } else {
                             format!("`{n}` (`{converted}`)")
                         };
-                        let advice = names::advice(&n.text, &known, "contract", |real| {
-                            format!(".{}", path_writing(real))
-                        });
+                        let advice = names::advice(&n.text, &known, "contract", written);
                         if required && address.is_none() {
                             return Err(Self::names_error(
                                 n,
@@ -1391,7 +1390,6 @@ impl<'a> Lower<'a> {
             _ => unresolved(n),
         };
         let interface = self.env.and_then(|env| env.interface(address, &name));
-        let prefix = c.address.as_deref().unwrap_or("");
         Ok((format!("{prefix}.{name}"), interface))
     }
     // Real name behind a spelling, among the names `real` of `owner` ("from the traits of

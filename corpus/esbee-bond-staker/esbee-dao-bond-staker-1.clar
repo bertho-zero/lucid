@@ -459,9 +459,7 @@
                     (- sats custodied)
                     (- custodied sats))) (with-staking ustx) (with-pox)) (let ((registered (try! (contract-call? 'SP000000000000000000002Q6VF78.pox-5 register-for-bond index manager ustx (err sats) none))))
                 (if (< sats custodied)
-                  (begin
-                    (try! (contract-call? 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token transfer (- custodied sats) tx-sender .bond-treasury-1 none))
-                    true)
+                  (try! (contract-call? 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token transfer (- custodied sats) tx-sender .bond-treasury-1 none))
                   true)
                 registered)))))
       (var-set principal-in-transit u0)
@@ -741,9 +739,7 @@
 (define-private (queue-for-next-bond (record { shares: uint, bonded-sats: uint, bonded-ustx: uint, queued-sats: uint, queued-ustx: uint, queued-epoch: uint, released-sats: uint, released-ustx: uint, settled-epoch: uint, reward-index: uint, pending: uint, tail-epoch: (optional uint), tail-shares: uint, tail-index: uint, exit-epoch: (optional uint) }) (depositor principal) (sats uint) (ustx uint))
   (begin
     (if (> sats u0)
-      (begin
-        (try! (contract-call? 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token transfer sats depositor .bond-treasury-1 none))
-        true)
+      (try! (contract-call? 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token transfer sats depositor .bond-treasury-1 none))
       true)
     (if (> ustx u0)
       (try! (stx-transfer? ustx depositor current-contract))

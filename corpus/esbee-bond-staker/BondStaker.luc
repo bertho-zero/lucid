@@ -90,7 +90,7 @@ contract BondStaker {
     // Protocol constants -- these mirror pox-5 and are not deployment knobs
 
     /// Bond term in reward cycles (~6 months).
-    const BOND_LENGTH_CYCLES: uint = 12;
+    const BOND_LENGTH_CYCLES = 12;
 
     /// pox-5 opens a bond every 2 cycles; bond N+6 starts where bond N's term ends.
     const NEXT_BOND_OFFSET = 6;
@@ -252,8 +252,8 @@ contract BondStaker {
     /// The members, by principal.
     map members: Map<principal, Member>;
 
-    // What pox-5 answers, as this contract returns it. pox-5 is a boot contract, not a dependency
-    // that the compiler reads: its results are spelled out here.
+    // What pox-5 answers, as this contract returns it: published, so spelled out here, and
+    // checked by the compiler against the interface of pox-5 that it knows.
 
     /// The registration that pox-5's `register-for-bond` returns.
     type Registration = {
@@ -709,17 +709,17 @@ contract BondStaker {
         let start = pox_5.bond_period_to_burn_height(index);
         let opens = stake_window_start_of(start);
         return pox_5.get_protocol_bond(index).is_some()
-            && (pox_5.get_bond_allowance(index, contract.self) ?? 0u) > 0u
+            && (pox_5.get_bond_allowance(index, contract.self) ?? 0) > 0
             && block.burn_height + BIND_NOTICE <= opens;
     }
 
     /// Earliest period the protocol leaves open, ignoring the members' floor: the
     /// first whose window opens after BIND_NOTICE, no nearer than NEXT_BOND_OFFSET.
     readonly fn earliest_reachable_bond(): uint {
-        let first = pox_5.bond_period_to_burn_height(0u);
-        let second = pox_5.bond_period_to_burn_height(1u);
+        let first = pox_5.bond_period_to_burn_height(0);
+        let second = pox_5.bond_period_to_burn_height(1);
         // Period spacing is constant in pox-5; guarded against zero.
-        let spacing = if second > first { second - first } else { 1u };
+        let spacing = if second > first { second - first } else { 1 };
         // First start height whose window opens after the notice runs out.
         let deadline = block.burn_height + BIND_NOTICE + STAKE_WINDOW + get_prepare_length();
         let by_clock = if deadline <= first { 0 } else { ceil_div(deadline - first, spacing) };

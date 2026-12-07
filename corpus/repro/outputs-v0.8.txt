@@ -289,9 +289,13 @@ compiles:
     (define-public (transfer (amount_ uint) (sender_ principal) (recipient_ principal) (memo_ (optional (buff 34))))
       ERR_NOT_TRANSFERABLE)
 ## 48-boot-contract-literals.luc
-48-boot-contract-literals.luc:5:54: error: generated contract: expecting expression of type 'uint', found 'int'
- 5 |         let first = pox_5.bond_period_to_burn_height(0);
-   |                                                      ^
+compiles:
+    (define-read-only (spacing)
+      (let ((first (contract-call? 'SP000000000000000000002Q6VF78.pox-5 bond-period-to-burn-height u0))
+            (second (contract-call? 'SP000000000000000000002Q6VF78.pox-5 bond-period-to-burn-height u1)))
+        (if (> second first)
+          (- second first)
+          u1)))
 ## 49-statement-if-around-try.luc
 compiles:
     (define-private (pay (n uint))

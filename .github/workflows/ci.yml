@@ -96,6 +96,11 @@ jobs:
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: npm ci --prefix tests
+      # The contracts known to the compiler (src/contracts.json): generated again from the Clarinet
+      # SDK that tests/package-lock.json pins (4.2.0), whose simnet embeds them, without the
+      # network, and compared; a new SDK that changes them fails here until they are regenerated
+      # with `node tests/contracts.mjs --write` and reviewed.
+      - run: node tests/contracts.mjs
       - run: npm test --prefix tests
       - run: python3 verify.py
       # The tree-sitter grammar (editors/tree-sitter-lucid). Its CLI, pinned by its package-lock.json,

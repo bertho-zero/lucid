@@ -35,6 +35,8 @@ The compiler is checked at three levels: Rust unit tests (`cargo test`), the Jav
 | Mutations | `npm run test:mutations --prefix tests` | No false positive of the type checker against Clarinet |
 | Corpus | `npm run test:corpus --prefix tests` | Fourteen real contracts: ports against originals in simnet |
 
+Before them, `node tests/contracts.mjs` (v0.15) generates again the interfaces of the contracts that the compiler knows, from the Clarinet SDK whose simnet embeds them, without the network, and compares them with [src/contracts.json](../src/contracts.json) (`npm run test:contracts --prefix tests`; `--write` writes them).
+
 ## The suites
 
 ### Rust unit tests

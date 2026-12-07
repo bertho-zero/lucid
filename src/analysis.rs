@@ -95,6 +95,13 @@ pub fn analyse(
         known.contracts.entry(name.clone()).or_insert(None);
     }
     for (id, path) in deps {
+        // A contract that Clarinet provides, whose interface the compiler knows (v0.15).
+        if names::is_known(id) {
+            return Err(setup.fail(format!(
+                "`{id}` is known to the compiler, and Clarinet provides it: remove it from the \
+                 dependencies"
+            )));
+        }
         let interface = sources
             .read(path)
             .ok()
@@ -355,6 +362,34 @@ mod tests {
         assert_eq!(
             refused(&interface.replace("\"uint128\"", "\"uint256\"")),
             format!("{file}: unknown type `\"uint256\"` in the result of `get-x`")
+        );
+        // A contract that Clarinet provides is known to the compiler, never a dependency (v0.15).
+        let mut modules = Modules::default();
+        modules.sources.open(&caller, lucid);
+        let parsed = Parsed::load(
+            caller.clone(),
+            Some("d".into()),
+            &mut modules,
+            Stage::Project,
+        )
+        .unwrap();
+        let deps = [(
+            "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token".to_owned(),
+            dep.clone(),
+        )];
+        let failure = analyse(
+            vec![parsed],
+            &[],
+            &deps,
+            7,
+            Stage::Project,
+            &modules.sources,
+        )
+        .err()
+        .unwrap();
+        assert_eq!(
+            (failure.0[0].origin, failure.0[0].message.as_str()),
+            (Stage::Project, "`SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token` is known to the compiler, and Clarinet provides it: remove it from the dependencies")
         );
         assert_eq!(
             refused(&interface.replace("get-x", "get-y")),

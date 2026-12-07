@@ -387,7 +387,7 @@ The ambiguity of v0.8 (`get-owner` and `getOwner` in the same contract) is gone:
 
 **Names unknown at compile time.** When the compiler does not know the set of names, it applies the conversion (or keeps as written a name written with hyphens) and lets Clarinet decide. This is the case for:
 
-- a published contract `'ADDRESS.name` that is not declared as a dependency (boot contracts of the chain, for example), its traits and its methods;
+- a published contract `'ADDRESS.name` that is neither declared as a dependency nor known to the compiler (since v0.15, the boot contracts and the sBTC contracts that Clarinet provides are known: [The contracts that Clarinet provides](contracts.md#the-contracts-that-clarinet-provides)), its traits and its methods;
 - a contract principal used as a plain value, for example `contract.caller == .marketplace`, unless a known contract differs from its conversion only by case or separators: `.bns_v2` is then refused;
 - a trait declared by `use-trait` in a `clarity` block, or a dependency whose file is not readable.
 

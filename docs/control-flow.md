@@ -201,7 +201,7 @@ public fn settle(sats: uint, ustx: uint): Result<bool, uint> {
     (ok true)))
 ```
 
-The type is the one the type checker knows: a call of a contract that the project does not compile from Lucid (a Clarity dependency, a contract that Clarinet embeds, such as the sBTC token) keeps the general form, as does an `if let`, a `match` or an `else if`.
+The type is the one the type checker knows: a call of a Clarity dependency given without its interface keeps the general form, as does an `if let`, a `match` or an `else if`; a contract that Clarinet provides, such as the sBTC token, is known to the compiler since v0.15 ([The contracts that Clarinet provides](contracts.md#the-contracts-that-clarinet-provides)).
 
 ## Depth of the produced Clarity
 

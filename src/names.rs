@@ -623,6 +623,49 @@ impl Interface {
                 .functions
                 .insert(name.to_owned(), signature);
         }
+        // The traits it defines, which the table of the compiler gives in the same grammar
+        // (Clarinet's interface has none): the parameters of a method are unnamed, as in Clarity.
+        let traits = match json.get("traits") {
+            None => &vec![],
+            Some(traits) => traits.as_array().ok_or("`traits` is not a list")?,
+        };
+        for t in traits {
+            let name = t["name"]
+                .as_str()
+                .filter(|n| !n.is_empty())
+                .ok_or("a trait has no `name`")?;
+            let mut methods = crate::typer::Methods::new();
+            for m in t["functions"]
+                .as_array()
+                .ok_or_else(|| format!("the trait `{name}`: `functions` is not a list"))?
+            {
+                let method = m["name"]
+                    .as_str()
+                    .filter(|n| !n.is_empty())
+                    .ok_or_else(|| format!("the trait `{name}`: a method has no `name`"))?;
+                let mut params = vec![];
+                for (i, a) in m["args"]
+                    .as_array()
+                    .ok_or_else(|| format!("`{method}` of `{name}`: `args` is not a list"))?
+                    .iter()
+                    .enumerate()
+                {
+                    let ty = crate::types::from_interface(&a["type"])
+                        .map_err(|e| format!("{e} in `{method}` of the trait `{name}`"))?;
+                    params.push((format!("arg{}", i + 1), ty));
+                }
+                let result = crate::types::from_interface(&m["outputs"]["type"])
+                    .map_err(|e| format!("{e} in `{method}` of the trait `{name}`"))?;
+                methods.insert(
+                    method.to_owned(),
+                    crate::typer::Signature { params, result },
+                );
+            }
+            interface
+                .traits
+                .insert(name.to_owned(), methods.keys().cloned().collect());
+            interface.signatures.traits.insert(name.to_owned(), methods);
+        }
         Ok(interface)
     }
     // A Clarity dependency typed by the interface kept beside its source (v0.15): the results of
@@ -684,31 +727,93 @@ impl Interface {
     }
 }
 
+// The contracts that Clarinet resolves without any declaration, known to the compiler (v0.15):
+// the boot contracts at both boot addresses and the sBTC contracts that Clarinet embeds, by
+// identifier. src/contracts.json holds their interfaces, one contract per line, as
+// tests/contracts.mjs generates them from the Clarinet SDK; the line of a contract is read when
+// a source calls it.
+const KNOWN: &str = include_str!("contracts.json");
+fn known() -> &'static BTreeMap<String, &'static str> {
+    static INDEX: std::sync::OnceLock<BTreeMap<String, &'static str>> = std::sync::OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut boot: Vec<String> = vec![];
+        let mut index = BTreeMap::new();
+        for line in KNOWN.lines() {
+            let Some((key, value)) = line.strip_prefix('"').and_then(|l| l.split_once("\": "))
+            else {
+                continue;
+            };
+            let value = value.strip_suffix(',').unwrap_or(value);
+            match key {
+                "generator" | "contracts" => {}
+                "boot" => boot = serde_json::from_str(value).expect("contracts.json: boot"),
+                id if id.contains('.') => {
+                    index.insert(id.to_owned(), value);
+                }
+                name => {
+                    for address in &boot {
+                        index.insert(format!("{address}.{name}"), value);
+                    }
+                }
+            }
+        }
+        index
+    })
+}
+// Whether the compiler knows the contract `id` (`ADDRESS.name`).
+pub fn is_known(id: &str) -> bool {
+    known().contains_key(id)
+}
+
 // Contracts whose real names are known while compiling: the contracts of the project and
 // the dependencies. Keys are `name` for a contract of the same deployer, `ADDRESS.name`
-// for a published one.
-#[derive(Default, Debug)]
+// for a published one. The contracts known to the compiler come after them, each read once,
+// when asked for.
+#[derive(Debug)]
 pub struct Externals {
     pub contracts: BTreeMap<String, Option<Interface>>,
+    known: BTreeMap<&'static str, std::cell::OnceCell<Interface>>,
+}
+impl Default for Externals {
+    fn default() -> Self {
+        Self {
+            contracts: BTreeMap::new(),
+            known: known()
+                .keys()
+                .map(|id| (id.as_str(), std::cell::OnceCell::new()))
+                .collect(),
+        }
+    }
 }
 impl Externals {
     // Real names of the known contracts deployed at `address` (`None`: same deployer).
     pub fn names(&self, address: Option<&str>) -> Vec<String> {
-        self.contracts
-            .keys()
+        let ids = self.contracts.keys().map(String::as_str);
+        let mut names: Vec<String> = ids
+            .chain(self.known.keys().copied())
             .filter_map(|id| match (id.split_once('.'), address) {
-                (None, None) => Some(id.clone()),
+                (None, None) => Some(id.to_owned()),
                 (Some((a, n)), Some(wanted)) if a == wanted => Some(n.to_owned()),
                 _ => None,
             })
-            .collect()
+            .collect();
+        names.sort();
+        names.dedup();
+        names
     }
     pub fn interface(&self, address: Option<&str>, name: &str) -> Option<&Interface> {
         let id = match address {
             Some(a) => format!("{a}.{name}"),
             None => name.to_owned(),
         };
-        self.contracts.get(&id).and_then(Option::as_ref)
+        if let Some(declared) = self.contracts.get(&id) {
+            return declared.as_ref();
+        }
+        let cell = self.known.get(id.as_str())?;
+        Some(cell.get_or_init(|| {
+            let json = serde_json::from_str(known()[&id]).expect("contracts.json");
+            Interface::from_contract_interface(&json).expect("contracts.json")
+        }))
     }
 }
 
@@ -1256,6 +1361,87 @@ mod tests {
             mismatch(&format!("{stake},{}", balance.replace("\"principal\"", "\"uint128\""))),
             "this interface does not match the source beside it: other parameters for `get-balance`"
         );
+    }
+    // The contracts known to the compiler (v0.15, step 15a-2): the 14 boot contracts at both boot
+    // addresses and the 3 sBTC contracts that Clarinet embeds, read from src/contracts.json when
+    // asked for, each with its functions, results and traits.
+    #[test]
+    fn the_contracts_clarinet_provides_are_known() {
+        let (main, test, sbtc) = (
+            "SP000000000000000000002Q6VF78",
+            "ST000000000000000000002AMW42H",
+            "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4",
+        );
+        let boot = [
+            "bns",
+            "cost-voting",
+            "costs",
+            "costs-2",
+            "costs-3",
+            "costs-4",
+            "lockup",
+            "pox",
+            "pox-2",
+            "pox-3",
+            "pox-4",
+            "pox-5",
+            "signers",
+            "signers-voting",
+        ];
+        let known = Externals::default();
+        for address in [main, test] {
+            assert_eq!(known.names(Some(address)), boot.map(String::from));
+        }
+        assert_eq!(
+            known.names(Some(sbtc)),
+            ["sbtc-deposit", "sbtc-registry", "sbtc-token"].map(String::from)
+        );
+        assert!(known.names(None).is_empty());
+        // Every one is read, and a boot contract has one interface at both addresses.
+        for name in boot {
+            let [a, b] = [main, test].map(|address| known.interface(Some(address), name).unwrap());
+            assert!(!a.functions.is_empty(), "{name}");
+            assert_eq!(a.functions, b.functions, "{name}");
+            assert!(is_known(&format!("{main}.{name}")) && is_known(&format!("{test}.{name}")));
+        }
+        assert!(
+            !is_known(&format!("{main}.sip-031")) && !is_known(&format!("{sbtc}.sbtc-withdrawal"))
+        );
+        let signature = |address, contract, function: &str| {
+            let s = &known
+                .interface(Some(address), contract)
+                .unwrap()
+                .signatures
+                .functions[function];
+            let params: Vec<String> = s.params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+            format!("({}): {}", params.join(", "), s.result)
+        };
+        assert_eq!(
+            signature(sbtc, "sbtc-token", "transfer"),
+            "(amount: uint, sender: principal, recipient: principal, memo: Buff<34>?): Result<bool, uint>"
+        );
+        assert_eq!(
+            signature(sbtc, "sbtc-token", "get-balance"),
+            "(who: principal): Result<uint, _>"
+        );
+        assert_eq!(
+            signature(main, "pox-5", "bond-period-to-burn-height"),
+            "(bond_index: uint): uint"
+        );
+        // The trait of pox-5, which Clarinet's interface does not give.
+        let pox = known.interface(Some(main), "pox-5").unwrap();
+        let methods = &pox.signatures.traits["signer-manager-trait"];
+        assert_eq!(methods["validate-stake!"].params.len(), 7);
+        assert_eq!(
+            methods["validate-stake!"].result.to_string(),
+            "Result<bool, uint>"
+        );
+        assert!(pox.read_only.contains("get-pox-info") && !pox.read_only.contains("stake"));
+        // A contract the build declares comes first; a contract known by its name only stays so.
+        let mut declared = Externals::default();
+        declared.contracts.insert(format!("{main}.pox-5"), None);
+        assert!(declared.interface(Some(main), "pox-5").is_none());
+        assert_eq!(declared.names(Some(main)).len(), boot.len());
     }
     #[test]
     fn hints_prefer_close_names() {

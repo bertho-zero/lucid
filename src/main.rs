@@ -1400,12 +1400,12 @@ mod tests {
     fn names_unknown_while_compiling_get_the_plain_conversion() {
         let known = known();
         let src = "
-            import { oracle_trait as Oracle } from 'SP000000000000000000002Q6VF78.price_oracle;
-            import { ft-trait as Legacy } from 'SP000000000000000000002Q6VF78.Wrapped-Bitcoin;
+            import { oracle_trait as Oracle } from 'SP2C2YFP12AJZB4MABJBAJ55XECVS7E4PMMZ89YZR.price_oracle;
+            import { ft-trait as Legacy } from 'SP2C2YFP12AJZB4MABJBAJ55XECVS7E4PMMZ89YZR.Wrapped-Bitcoin;
             contract Example {
             const PARTNER = .not_deployed_yet;
             public fn f(o: Trait<Oracle>, l: Trait<Legacy>, who: principal): Result<uint, uint> {
-                'SP000000000000000000002Q6VF78.pox4.stack_stx(1u)?;
+                'SP2C2YFP12AJZB4MABJBAJ55XECVS7E4PMMZ89YZR.pox4.stack_stx(1u)?;
                 let same = o;
                 return o.get_price(who);
             }
@@ -1415,20 +1415,80 @@ mod tests {
             let code = lower::compile_with(src, 7, env).unwrap().program.text;
             let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
             for expected in [
-                "(use-trait Oracle 'SP000000000000000000002Q6VF78.price-oracle.oracle-trait)",
-                "(use-trait Legacy 'SP000000000000000000002Q6VF78.Wrapped-Bitcoin.ft-trait)",
+                "(use-trait Oracle 'SP2C2YFP12AJZB4MABJBAJ55XECVS7E4PMMZ89YZR.price-oracle.oracle-trait)",
+                "(use-trait Legacy 'SP2C2YFP12AJZB4MABJBAJ55XECVS7E4PMMZ89YZR.Wrapped-Bitcoin.ft-trait)",
                 "(define-constant PARTNER .not-deployed-yet)",
-                "(contract-call? 'SP000000000000000000002Q6VF78.pox4 stack-stx u1)",
+                "(contract-call? 'SP2C2YFP12AJZB4MABJBAJ55XECVS7E4PMMZ89YZR.pox4 stack-stx u1)",
                 "(contract-call? o get-price who)",
             ] {
                 assert!(code.contains(expected), "{expected}\n{code}");
             }
         }
+        // At the boot address, which holds contracts known to the compiler (v0.15), a name that
+        // folds to one of them is that one or an error; another one is converted as well.
+        let boot = "public fn f(): Result<bool, uint> { 'SP000000000000000000002Q6VF78.pox4.stack_stx(1u)?; return ok(true); }";
+        let e = lower::compile_with(&format!("contract Example {{ {boot} }}"), 7, Some(&known))
+            .err()
+            .unwrap();
+        assert_eq!(e.message, "unknown contract `pox4`: no known contract has this name; close actual name: pox-4; write `'SP000000000000000000002Q6VF78.pox_4`");
+        let other = "public fn f(): Result<bool, uint> { 'SP000000000000000000002Q6VF78.sip_031.claim()?; return ok(true); }";
+        let code = lower::compile_with(&format!("contract Example {{ {other} }}"), 7, Some(&known))
+            .unwrap()
+            .program
+            .text;
+        assert!(code.contains("(contract-call? 'SP000000000000000000002Q6VF78.sip-031 claim)"));
         // Without known contracts a contract of the same deployer is converted as well.
         let code =
             compile("public fn f(): Result<uint, uint> { return .remote_vault.get_total(); }")
                 .unwrap();
         assert!(code.contains("(contract-call? .remote-vault get-total)"));
+    }
+    // The contracts that Clarinet provides are known to the compiler (v0.15, step 15a-2): a call
+    // is checked by Lucid, its result types the literal next to it, and its type gives a lone `?`
+    // the form of hand-written Clarity (E8).
+    #[test]
+    fn calls_to_the_contracts_clarinet_provides_are_checked() {
+        let known = names::Externals::default();
+        let src = |body: &str| {
+            format!(
+                "import pox_5 from 'SP000000000000000000002Q6VF78.pox-5;
+                 import sbtc from 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token;
+                 contract Example {{ {body} }}"
+            )
+        };
+        let compiled = |body: &str| lower::compile_with(&src(body), 7, Some(&known));
+        let refused = |body: &str| compiled(body).err().unwrap().message;
+        assert_eq!(
+            refused("readonly fn f(): uint { return pox_5.bond_period_to_burn_heigth(0); }"),
+            "`bond_period_to_burn_heigth` becomes `bond-period-to-burn-heigth`, absent from the \
+             public and readonly functions of `'SP000000000000000000002Q6VF78.pox-5`; close actual \
+             name: bond-period-to-burn-height; write `bond_period_to_burn_height`"
+        );
+        assert_eq!(
+            refused("public fn f(to: principal): Result<bool, uint> { return sbtc.transfer(1, tx.sender, to); }"),
+            "`'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token.transfer` expects 4 arguments \
+             (amount: uint, sender: principal, recipient: principal, memo: Buff<34>?), found 3"
+        );
+        assert_eq!(
+            refused("readonly fn f(): bool { return pox_5.bond_period_to_burn_height(0); }"),
+            "return type: `f` is declared to return bool, but this value is of type uint"
+        );
+        let code = |body: &str| {
+            let text = compiled(body).unwrap().program.text;
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        assert!(code(
+            "readonly fn f(): uint { return pox_5.bond_period_to_burn_height(0) + 1; }"
+        )
+        .contains(
+            "(+ (contract-call? 'SP000000000000000000002Q6VF78.pox-5 bond-period-to-burn-height u0) u1)"
+        ));
+        assert!(code(
+            "public fn f(to: principal, n: uint): Result<bool, uint> { if n > 0 { sbtc.transfer(n, tx.sender, to, none)?; } return ok(true); }"
+        )
+        .contains(
+            "(if (> n u0) (try! (contract-call? 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token transfer n tx-sender to none)) true)"
+        ));
     }
     #[test]
     fn deployment_names_and_interfaces_come_from_the_source() {

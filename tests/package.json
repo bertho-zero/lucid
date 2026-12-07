@@ -31,7 +31,8 @@
     "test:project": "node project.mjs",
     "test:marketplace": "node marketplace.mjs",
     "test:links": "node links.mjs",
-    "test:docs": "node docs.mjs"
+    "test:docs": "node docs.mjs",
+    "test:contracts": "node contracts.mjs"
   },
   "dependencies": {
     "@noble/secp256k1": "1.7.1",

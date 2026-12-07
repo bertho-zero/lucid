@@ -142,6 +142,12 @@ lucidc: error: <path>/dep.json: this interface does not match the source beside 
 
 A `.json` without `functions` is read as before, for the epoch and the version only.
 
+**The contracts that Clarinet provides** (v0.15), the boot contracts and the sBTC contracts it embeds, are not declared: the compiler knows them ([The contracts that Clarinet provides](contracts.md#the-contracts-that-clarinet-provides)). Declared, one is refused:
+
+```text
+lucidc: error: `SP000000000000000000002Q6VF78.pox-5` is known to the compiler, and Clarinet provides it: remove it from the dependencies
+```
+
 Copies of the two standard traits (SIP-009 and SIP-010) and their metadata are included in [examples/standards](../examples/standards), so that Clarinet can resolve the original identifiers locally. The compiled contracts keep these identifiers.
 
 ## How a build is validated
