@@ -662,15 +662,38 @@ pub fn literal_bound(e: &Expr) -> Option<u32> {
 // The methods of a value, as the diagnostics list them: those that apply to its type when it
 // is known, all of them otherwise.
 fn value_methods(receiver: &Ty) -> String {
+    methods(receiver)
+        .iter()
+        .map(|(name, parameters)| format!("{name}({parameters})"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+// The methods of a value of type `receiver`, and their parameters: those that apply to its type
+// when it is known, all of them otherwise (also the completion of the language server).
+pub fn methods(receiver: &Ty) -> Vec<(&'static str, &'static str)> {
     VALUE_METHODS
         .iter()
         .chain(SIDE_METHODS)
         .chain(SEQUENCE_FUNCTIONS)
         .chain(std::iter::once(&AS_MAX_LEN))
         .filter(|row| applies(row.0, receiver) != Some(false))
-        .map(|row| format!("{}({})", row.0, row.2))
-        .collect::<Vec<_>>()
-        .join(", ")
+        .map(|row| (row.0, row.2))
+        .collect()
+}
+// The methods of a map or a token of the contract (`kind` as the index of the names says it:
+// `map`, `fungible`, `nonfungible`), for the completion of the language server.
+pub fn storage_methods(kind: &str) -> Vec<&'static str> {
+    let role = match kind {
+        "map" => Role::Map,
+        "fungible" => Role::Ft,
+        "nonfungible" => Role::Nft,
+        _ => return vec![],
+    };
+    STORAGE_METHODS
+        .iter()
+        .filter(|row| row.0 == role)
+        .map(|row| row.1)
+        .collect()
 }
 // Allowances of `as contract with …` and `restrict assets of … with …`: Lucid spelling,
 // Clarity form, parameters.

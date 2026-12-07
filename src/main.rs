@@ -1,6 +1,7 @@
 mod analysis;
 mod ast;
 mod clarity;
+mod complete;
 mod diagnostics;
 mod docs;
 mod exits;

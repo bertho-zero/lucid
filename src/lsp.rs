@@ -9,6 +9,7 @@
 // project of the nearest `lucid.json` that lists the file, or that the file, a module, may serve;
 // otherwise the file alone. Positions are in UTF-16, the text is sent whole.
 use crate::analysis::{self, Sources};
+use crate::complete::{self, Context, Receiver as Before};
 use crate::diagnostics::{Diagnostic as Found, Severity, Stage};
 use crate::index::{self, Deployed, Index, Target};
 use crate::{lint, lower, modules::Modules, parser::Parser, project, validate, Contract, Parsed};
@@ -120,6 +121,10 @@ pub fn run(connection: &Connection, tool: PathBuf) -> Result<(), String> {
         hover_provider: Some(lsp::HoverProviderCapability::Simple(true)),
         definition_provider: Some(lsp::OneOf::Left(true)),
         document_symbol_provider: Some(lsp::OneOf::Left(true)),
+        completion_provider: Some(lsp::CompletionOptions {
+            trigger_characters: Some(vec![".".to_owned()]),
+            ..Default::default()
+        }),
         ..Default::default()
     };
     let result = serde_json::json!({
@@ -299,6 +304,13 @@ impl Server {
                             .map(lsp::GotoDefinitionResponse::Scalar)
                     })
                 }
+                "textDocument/completion" => {
+                    self.answer(request, |server, p: lsp::CompletionParams| {
+                        server
+                            .completion(&p.text_document_position)
+                            .map(lsp::CompletionResponse::Array)
+                    })
+                }
                 "textDocument/documentSymbol" => {
                     self.answer(request, |server, p: lsp::DocumentSymbolParams| {
                         path_of(&p.text_document.uri)
@@ -417,7 +429,8 @@ impl Server {
                 .collect();
             let analysis = analyse(&scope, &sources, &documents);
             let accepted = analysis.accepted;
-            self.indexes.retain(|_, (s, ..)| *s != scope);
+            // The index of a file that does not parse now stays, for the completion of a line
+            // being typed.
             for (path, text, index) in analysis.indexes {
                 self.indexes
                     .insert(path, (scope.clone(), text, Rc::new(index)));
@@ -848,6 +861,144 @@ impl Server {
         places.get(&id).cloned()
     }
 
+    // What may be written at a position (v0.14, step 14b-8): after `receiver.`, its members;
+    // otherwise the names in scope and the keywords of the place.
+    fn completion(&self, at: &lsp::TextDocumentPositionParams) -> Option<Vec<lsp::CompletionItem>> {
+        let path = path_of(&at.text_document.uri)?;
+        let text = self.text(&path)?;
+        let library = !text
+            .lines()
+            .any(|line| line.trim_start().starts_with("contract "));
+        let (start, context) = complete::context(&text, offset(&text, at.position), library);
+        let (index, here) = self.memory(&path, &text, start);
+        let items = match context {
+            Context::Nothing => return None,
+            Context::Member(Before::Root(root)) => complete::root_members(&root),
+            Context::Member(Before::Family(family)) => complete::properties(&family),
+            Context::Member(Before::Contract(contract)) => self.functions(&path, &contract),
+            Context::Member(Before::Chain(names)) => self.members(&path, &index, here, &names),
+            Context::Name(place) => {
+                let mut items = vec![];
+                if place != complete::Place::File {
+                    let mut seen = BTreeSet::new();
+                    for d in index.locals(here).chain(index.definitions()) {
+                        if seen.insert(d.name.clone()) {
+                            items.push(named(d));
+                        }
+                    }
+                }
+                items.extend(complete::keywords(place));
+                items
+            }
+        };
+        Some(items.into_iter().map(item).collect())
+    }
+    // The index to complete from, and the position in its text: that of this text; or, while it
+    // does not parse, that of the last analysis, the position carried back over the edit.
+    fn memory(&self, path: &Path, text: &str, at: usize) -> (Rc<Index>, usize) {
+        let analysed = self.indexes.get(path);
+        if let Some((_, _, index)) = analysed.filter(|(_, t, _)| t == text) {
+            return (index.clone(), at);
+        }
+        let (module, errors) = Parser::parse_partial(text);
+        if let (Some((_, before, index)), false) = (analysed, errors.is_empty()) {
+            return (index.clone(), carried(before, text, at));
+        }
+        let index = module.map(|m| index::index(&m, None)).unwrap_or_default();
+        (Rc::new(index), at)
+    }
+    // The members of `name.field.…`: the functions of an imported contract, the methods of a map
+    // or a token, or the fields and the methods of a value by its type.
+    fn members(
+        &self,
+        path: &Path,
+        index: &Index,
+        here: usize,
+        names: &[(String, bool)],
+    ) -> Vec<complete::Item> {
+        let (first, called) = &names[0];
+        let declared = index
+            .locals(here)
+            .find(|d| d.name == *first)
+            .or_else(|| index.definitions().find(|d| d.name == *first));
+        let Some(d) = declared else {
+            return vec![];
+        };
+        // A function is called, and only a function.
+        if *called != d.kind.ends_with(" fn") {
+            return vec![];
+        }
+        if names.len() == 1 {
+            if let Some(Target::Contract(contract)) = &d.goes {
+                return self.functions(path, contract);
+            }
+            if matches!(d.kind, "map" | "fungible" | "nonfungible") {
+                return complete::storage_members(d.kind);
+            }
+        }
+        let mut ty = match &d.value {
+            Some(ty) => ty.clone(),
+            None => return vec![],
+        };
+        for (name, _) in &names[1..] {
+            match complete::field(&ty, name) {
+                Some(field) => ty = field,
+                None => return vec![],
+            }
+        }
+        complete::value_members(&ty)
+    }
+    // The functions that a contract of the project or a Clarity dependency offers to another
+    // contract, with their signatures.
+    fn functions(&self, from: &Path, contract: &Deployed) -> Vec<complete::Item> {
+        let Some(file) = self.place(from, contract) else {
+            return vec![];
+        };
+        let Some(text) = self.text(&file) else {
+            return vec![];
+        };
+        let function = |label: String, detail: String| complete::Item {
+            label,
+            kind: complete::Kind::Function,
+            detail: Some(detail),
+        };
+        if file.extension().is_some_and(|e| e == "clar") {
+            let Some(interface) = crate::names::Interface::from_clarity(&text) else {
+                return vec![];
+            };
+            return interface
+                .signatures
+                .functions
+                .iter()
+                .map(|(name, signature)| {
+                    let params: Vec<String> = signature
+                        .params
+                        .iter()
+                        .map(|(n, t)| format!("{n}: {t}"))
+                        .collect();
+                    let detail = format!("({}): {}", params.join(", "), signature.result);
+                    function(crate::names::writing(name), detail)
+                })
+                .collect();
+        }
+        let index = match self.indexes.get(&file) {
+            Some((_, _, index)) => index.clone(),
+            None => match Parser::parse_partial(&text).0 {
+                Some(module) => Rc::new(index::index(&module, None)),
+                None => return vec![],
+            },
+        };
+        index
+            .declared
+            .values()
+            .filter(|d| matches!(d.kind, "public fn" | "readonly fn"))
+            .map(|d| {
+                let detail = format!("{} {}{}", d.kind, d.name, d.ty.as_deref().unwrap_or(""));
+                function(d.name.clone(), detail)
+            })
+            .collect()
+    }
+
     // The outline of a document, from what of it parses.
     fn symbols(&self, path: &Path) -> Vec<lsp::DocumentSymbol> {
         let Some(text) = self.text(path) else {
@@ -905,6 +1056,70 @@ fn described(d: &index::Declared) -> String {
     match &d.doc {
         Some(doc) => format!("```lucid\n{shown}\n```\n\n{doc}"),
         None => format!("```lucid\n{shown}\n```"),
+    }
+}
+// A name in scope, as the completion proposes it.
+fn named(d: &index::Declared) -> complete::Item {
+    use complete::Kind;
+    let kind = match d.kind {
+        "const" | "clarity" => Kind::Constant,
+        "public fn" | "readonly fn" | "private fn" => Kind::Function,
+        "contract" | "import" => Kind::Module,
+        _ => Kind::Variable,
+    };
+    let detail = match (&d.ty, d.kind) {
+        (Some(ty), kind) if kind.ends_with(" fn") => format!("{kind} {}{ty}", d.name),
+        (Some(ty), kind) => format!("{kind} {}: {ty}", d.name),
+        (None, kind) => format!("{kind} {}", d.name),
+    };
+    complete::Item {
+        label: d.name.clone(),
+        kind,
+        detail: Some(detail),
+    }
+}
+// An item of the completion, as the protocol gives it.
+fn item(i: complete::Item) -> lsp::CompletionItem {
+    use complete::Kind;
+    let kind = match i.kind {
+        Kind::Keyword => lsp::CompletionItemKind::KEYWORD,
+        Kind::Module => lsp::CompletionItemKind::MODULE,
+        Kind::Function => lsp::CompletionItemKind::FUNCTION,
+        Kind::Method => lsp::CompletionItemKind::METHOD,
+        Kind::Field => lsp::CompletionItemKind::FIELD,
+        Kind::Property => lsp::CompletionItemKind::PROPERTY,
+        Kind::Variable => lsp::CompletionItemKind::VARIABLE,
+        Kind::Constant => lsp::CompletionItemKind::CONSTANT,
+    };
+    lsp::CompletionItem {
+        label: i.label,
+        kind: Some(kind),
+        detail: i.detail,
+        ..Default::default()
+    }
+}
+// Where the byte `at` of `after` was in `before`: the same before the edit that turned one into
+// the other, shifted after it, and at its start inside it.
+fn carried(before: &str, after: &str, at: usize) -> usize {
+    let prefix = before
+        .char_indices()
+        .zip(after.chars())
+        .find(|((_, a), b)| a != b)
+        .map_or(before.len().min(after.len()), |((i, _), _)| i);
+    let room = before.len().min(after.len()) - prefix;
+    let suffix = before
+        .bytes()
+        .rev()
+        .zip(after.bytes().rev())
+        .take(room)
+        .take_while(|(a, b)| a == b)
+        .count();
+    if at <= prefix {
+        at
+    } else if at >= after.len() - suffix {
+        (at + before.len()).saturating_sub(after.len())
+    } else {
+        prefix
     }
 }
 // A contract as the source writes it.
@@ -1445,6 +1660,7 @@ mod tests {
                 "hoverProvider": true,
                 "definitionProvider": true,
                 "documentSymbolProvider": true,
+                "completionProvider": {"triggerCharacters": ["."]},
             })
         );
         assert_eq!(result["serverInfo"]["name"], "lucidc");
@@ -1884,6 +2100,152 @@ mod tests {
                 other => panic!("unexpected {other:?}"),
             }
         }
+        client.stop();
+    }
+
+    // Completion (v0.14, step 14b-8) in a project: the members of a root, the fields of a struct,
+    // the functions of a contract of the project and of a Clarity dependency, the names in scope
+    // and the keywords of the place; then, as a line is typed and does not parse, the methods of a
+    // value by its type, those of a map, and the names in scope, from the last analysis.
+    #[test]
+    fn completion_proposes_what_the_position_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            path
+        };
+        write(
+            "lucid.json",
+            r#"{"contracts": [{"name": "vault", "source": "Vault.luc"}, {"name": "coin", "source": "Coin.luc"}],
+                "dependencies": [{"name": "oracle", "source": "oracle.clar"}]}"#,
+        );
+        write("types/Shared.luc", "const LIMIT = 10u;\n");
+        write(
+            "oracle.clar",
+            "(define-read-only (get-price (pair uint))\n  (ok pair))\n",
+        );
+        write(
+            "Coin.luc",
+            "contract Coin {\n    readonly fn supply(): uint { return 1; }\n    \
+             private fn hidden(): uint { return 2; }\n}\n",
+        );
+        let text = "import { LIMIT } from \"./types/Shared.luc\";\nimport coin from .coin;\n\n\
+                    contract Vault {\n    struct Quote { amount: uint, buyer: principal }\n\n    \
+                    state total: uint = 0;\n    map quotes: Map<uint, Quote>;\n\n    \
+                    readonly fn limit(extra: uint, quote: Quote): uint {\n        \
+                    let doubled = extra * 2;\n        if extra > 1 {\n            \
+                    let inner = 1;\n            return inner;\n        }\n        \
+                    return LIMIT + doubled + total + quote.amount;\n    }\n\n    \
+                    readonly fn who(): principal {\n        return tx.sender;\n    }\n\n    \
+                    readonly fn supply(): uint {\n        return coin.supply();\n    }\n\n    \
+                    readonly fn price(): Result<uint, uint> {\n        \
+                    return .oracle.get_price(1);\n    }\n\n    \
+                    private fn first(): Quote {\n        return { amount: 1, buyer: tx.sender };\n    \
+                    }\n\n    readonly fn buyer(): principal {\n        return first().buyer;\n    }\n}\n";
+        let vault = write("Vault.luc", text);
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
+        client.notify("textDocument/didOpen", opened(&vault, text));
+        let found = client.diagnostics(&vault, |_| true);
+        assert!(found.is_empty(), "{found:?}");
+        // The labels proposed at the `nth` occurrence of `needle`, `shift` bytes in, and the detail
+        // of one of them.
+        let complete = |client: &mut Client, text: &str, needle: &str, nth: usize, shift: usize| {
+            let found = client.request(
+                "textDocument/completion",
+                at(&vault, text, needle, nth, shift),
+            );
+            let items = found.as_array().cloned().unwrap_or_default();
+            items
+                .iter()
+                .map(|i| {
+                    let detail = i["detail"].as_str().unwrap_or("");
+                    (i["label"].as_str().unwrap().to_owned(), detail.to_owned())
+                })
+                .collect::<Vec<_>>()
+        };
+        let labels =
+            |items: &[(String, String)]| items.iter().map(|i| i.0.clone()).collect::<Vec<_>>();
+        let detail = |items: &[(String, String)], label: &str| {
+            items.iter().find(|i| i.0 == label).map(|i| i.1.clone())
+        };
+
+        // A root, a struct, another contract, a Clarity dependency: their members, no keyword.
+        let found = complete(&mut client, text, "tx.", 0, 3);
+        assert_eq!(labels(&found), ["sender", "sponsor"]);
+        let found = complete(&mut client, text, "quote.amount", 0, 6);
+        assert_eq!(labels(&found), ["amount", "buyer"]);
+        assert_eq!(detail(&found, "buyer").as_deref(), Some("principal"));
+        let found = complete(&mut client, text, "coin.supply", 0, 5);
+        assert_eq!(labels(&found), ["supply"]);
+        assert_eq!(
+            detail(&found, "supply").as_deref(),
+            Some("readonly fn supply(): uint")
+        );
+        let found = complete(&mut client, text, "first().buyer", 0, 8);
+        assert_eq!(labels(&found), ["amount", "buyer"]);
+        let found = complete(&mut client, text, ".oracle.", 0, 8);
+        assert_eq!(labels(&found), ["get_price"]);
+        let price = detail(&found, "get_price").unwrap();
+        assert!(price.starts_with("(pair: uint): "), "{price}");
+
+        // The names in scope in a function, but a binding of a block closed before; the keywords
+        // of a statement and the roots.
+        let found = labels(&complete(&mut client, text, "LIMIT + doubled", 0, 0));
+        for name in [
+            "extra", "quote", "doubled", "total", "quotes", "LIMIT", "limit", "coin", "let",
+            "return", "tx", "stx",
+        ] {
+            assert!(found.contains(&name.to_owned()), "{name}: {found:?}");
+        }
+        for name in ["inner", "public", "Quote"] {
+            assert!(!found.contains(&name.to_owned()), "{name}: {found:?}");
+        }
+        // In the contract, the words of a declaration.
+        let found = labels(&complete(&mut client, text, "state total", 0, 0));
+        assert!(found.contains(&"public".to_owned()) && !found.contains(&"let".to_owned()));
+        // In a comment, nothing.
+        let commented = text.replace("return tx.sender;", "return tx.sender; // tx.");
+        client.notify("textDocument/didChange", changed(&vault, 2, &commented));
+        assert!(complete(&mut client, &commented, "// tx.", 0, 6).is_empty());
+
+        // A line being typed, which does not parse: the last analysis answers.
+        let typing = |line: &str| {
+            text.replace(
+                "        return LIMIT",
+                &format!("        {line}\n        return LIMIT"),
+            )
+        };
+        let typed = typing("let t = total.");
+        client.notify("textDocument/didChange", changed(&vault, 3, &typed));
+        let found = labels(&complete(&mut client, &typed, "total.", 0, 6));
+        assert!(
+            found.contains(&"to_int".to_owned()) && !found.contains(&"is_some".to_owned()),
+            "{found:?}"
+        );
+        let typed = typing("quotes.");
+        client.notify("textDocument/didChange", changed(&vault, 4, &typed));
+        assert_eq!(
+            labels(&complete(&mut client, &typed, "quotes.", 0, 7)),
+            ["set", "insert", "delete"]
+        );
+        let typed = typing("let t = dou");
+        client.notify("textDocument/didChange", changed(&vault, 5, &typed));
+        let found = labels(&complete(&mut client, &typed, "let t = dou", 0, 11));
+        assert!(
+            found.contains(&"doubled".to_owned()) && found.contains(&"extra".to_owned()),
+            "{found:?}"
+        );
+        assert!(!found.contains(&"inner".to_owned()), "{found:?}");
+        // A position beyond the text, and a file the server does not know.
+        let far = json!({"textDocument": {"uri": uri_of(&key(&vault)).unwrap()}, "position": {"line": 999, "character": 9}});
+        assert!(client.request("textDocument/completion", far).is_array());
+        let elsewhere = json!({"textDocument": {"uri": "file:///nowhere/X.luc"}, "position": {"line": 0, "character": 0}});
+        assert_eq!(
+            client.request("textDocument/completion", elsewhere),
+            Value::Null
+        );
         client.stop();
     }
 }

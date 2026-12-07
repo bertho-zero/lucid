@@ -63,6 +63,10 @@ pub struct Typed {
     // the hover of the language server (v0.14, step 14b-7): `uint`, `Map<principal, uint>`,
     // `Token<uint>`, `(amount: uint): Result<bool, uint>` for a function.
     pub declared: BTreeMap<String, String>,
+    // The type of each constant and state variable, and the result of each function, by its
+    // Clarity name: the members that the completion of the language server proposes after it
+    // (v0.14, step 14b-8).
+    pub values: BTreeMap<String, Ty>,
 }
 // A function given to `fold` that Clarity calls `f(item, accumulator)`, the reverse of a
 // `reduce`, and whose parameters would also accept the reverse order.
@@ -4543,6 +4547,7 @@ impl<'a> Checker<'a> {
         let mut non_fungible = vec![];
         let mut signatures = Signatures::default();
         let mut declared = BTreeMap::new();
+        let mut values = BTreeMap::new();
         let keys: Vec<String> = self.globals.keys().cloned().collect();
         for key in keys {
             let args = |params: &[(String, Ty)]| -> Vec<Value> {
@@ -4556,6 +4561,17 @@ impl<'a> Checker<'a> {
                 let params: Vec<String> = params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
                 format!("({}): {result}", params.join(", "))
             };
+            let value = match &global {
+                Global::Const(..) => Some(self.constant(&key)),
+                Global::State(t) => Some(self.ty(t)),
+                Global::NativeState(t) => Some(t.clone()),
+                Global::Fn(..) => Some(self.function(&key)),
+                Global::NativeFn(signature, _) => Some(signature.result.clone()),
+                _ => None,
+            };
+            if let Some(value) = value {
+                values.insert(key.clone(), value);
+            }
             let ty = match &global {
                 Global::Const(..) => Some(self.constant(&key).to_string()),
                 Global::State(t) => Some(self.ty(t).to_string()),
@@ -4656,6 +4672,7 @@ impl<'a> Checker<'a> {
         out.errors.sort_by_key(|d| (d.at, d.end));
         out.signatures = signatures;
         out.declared = declared;
+        out.values = values;
         out.missing = self.missing.into_iter().collect();
         out.interface = json!({
             "contract": names::label(&module.name.text),

@@ -1,7 +1,7 @@
 // @ts-check
 // Run in the VS Code that e2e/run.js starts: a Lucid file opened, the diagnostic of the real
-// `lucidc lsp` while it is typed, not saved, a hover and a definition, then formatting, then two
-// restarts asked at once.
+// `lucidc lsp` while it is typed, not saved, a hover, a definition and a completion, then
+// formatting, then two restarts asked at once.
 'use strict';
 
 const vscode = require('vscode');
@@ -61,6 +61,11 @@ async function run() {
   const definitions = await vscode.commands.executeCommand('vscode.executeDefinitionProvider', uri, total);
   const range = definitions.map(d => ('range' in d ? d.range : d.targetRange))[0];
   assert.deepEqual([range?.start.line, range?.start.character], [1, 10]);
+  // A completion there (step 14b-8): the names in scope.
+  /** @type {vscode.CompletionList} */
+  const completed = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, new vscode.Position(4, 15));
+  const labels = completed.items.map(i => (typeof i.label === 'string' ? i.label : i.label.label));
+  assert.ok(labels.includes('total') && labels.includes('unused'), labels.join(' '));
 
   // Formatting, by the server.
   await editor.edit(edit => edit.replace(new vscode.Range(0, 0, document.lineCount, 0), 'contract Typo{state total:uint=0;}\n'));

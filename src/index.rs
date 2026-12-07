@@ -10,6 +10,7 @@
 use crate::ast::*;
 use crate::names;
 use crate::typer::Typed;
+use crate::types::Ty;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -78,6 +79,10 @@ pub struct Declared {
     // Where the go to definition leads rather than to the name: the declaration of a name
     // imported from a file, a contract imported by name, a trait of a contract.
     pub goes: Option<Target>,
+    // The type of the value of a constant, a state variable, a parameter or a binding, or of the
+    // result of a function, when the checker gave it: what the completion proposes after it
+    // (v0.14, step 14b-8).
+    pub value: Option<Ty>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -85,6 +90,9 @@ pub struct Index {
     // In the order of the text.
     pub uses: Vec<Use>,
     pub declared: BTreeMap<At, Declared>,
+    // Where each parameter and each binding can be read: from its end, or the end of its `let`,
+    // to the end of its block; by the key of its declaration.
+    pub scopes: Vec<(At, At, At)>,
 }
 impl Index {
     // The innermost name at `offset`, its end included.
@@ -97,6 +105,33 @@ impl Index {
     // The declaration that `at` designates, imported ones followed by the caller.
     pub fn declaration(&self, at: At) -> Option<&Declared> {
         self.declared.get(&at)
+    }
+    // The parameters and the bindings that can be read at `offset`.
+    pub fn locals(&self, offset: At) -> impl Iterator<Item = &Declared> {
+        self.scopes
+            .iter()
+            .filter(move |(from, to, _)| *from <= offset && offset <= *to)
+            .filter_map(|(_, _, key)| self.declared.get(key))
+    }
+    // The definitions of the file that an expression can name: its constants, state variables,
+    // maps, tokens and functions, and those it imports.
+    pub fn definitions(&self) -> impl Iterator<Item = &Declared> {
+        self.declared.values().filter(|d| {
+            matches!(
+                d.kind,
+                "const"
+                    | "state"
+                    | "map"
+                    | "fungible"
+                    | "nonfungible"
+                    | "public fn"
+                    | "readonly fn"
+                    | "private fn"
+                    | "contract"
+                    | "import"
+                    | "clarity"
+            )
+        })
     }
     // The definition of the contract that another contract calls `published`.
     pub fn published(&self, published: &str) -> Option<&Declared> {
@@ -204,6 +239,12 @@ impl Walker<'_> {
             | (DeclKind::Fn(_, n, ..), Some(typed)) => typed.declared.get(&n.clarity()).cloned(),
             _ => None,
         };
+        let value = match (&d.kind, self.typed) {
+            (Const(n, ..) | State(n, ..) | Fn(_, n, ..), Some(typed)) => {
+                typed.values.get(&n.clarity()).cloned()
+            }
+            _ => None,
+        };
         let doc = d.doc.as_ref().map(|doc| {
             doc.lines
                 .iter()
@@ -222,6 +263,7 @@ impl Walker<'_> {
                 ty,
                 doc,
                 goes: None,
+                value,
             },
         );
         if d.origin == Origin::Source && at < end {
@@ -349,6 +391,7 @@ impl Walker<'_> {
                         ty: None,
                         doc: None,
                         goes: Some(Target::Shared(path.clone(), item.name.text.clone())),
+                        value: None,
                     },
                 );
             }
@@ -434,16 +477,19 @@ impl Walker<'_> {
         }
         Some(g.at)
     }
-    // A parameter or a binding: in scope after it, and in the index. `_` binds nothing.
-    fn bind(&mut self, locals: &mut Locals, n: &Name, kind: &'static str) {
+    // A parameter or a binding, read from `from` to `to`: in scope after it, and in the index.
+    // `_` binds nothing.
+    fn bind(&mut self, locals: &mut Locals, n: &Name, kind: &'static str, (from, to): (At, At)) {
         if n.placeholder() {
             return;
         }
         locals.insert(n.key(), (n.text.clone(), n.clarity(), n.at));
-        let ty = self
+        self.out.scopes.push((from, to, n.at));
+        let value = self
             .typed
-            .map(|typed| typed.binding(n).to_string())
-            .filter(|ty| ty != "…");
+            .map(|typed| typed.binding(n).clone())
+            .filter(|ty| !matches!(ty, Ty::Unknown));
+        let ty = value.as_ref().map(Ty::to_string);
         self.out.declared.insert(
             n.at,
             Declared {
@@ -455,9 +501,47 @@ impl Walker<'_> {
                 ty,
                 doc: None,
                 goes: None,
+                value,
             },
         );
         self.push(n.at, n.end(), Target::Declared(n.at));
+    }
+    // Where a block ends: just after its `}`, the first one after what it holds; at the end of
+    // what it holds for an arm written without braces.
+    fn block_end(&self, b: &Block) -> At {
+        let end = b
+            .stmts
+            .iter()
+            .map(|s| self.statement_end(s))
+            .fold(b.tail.end, At::max);
+        let rest = self.src.get(end..).unwrap_or("");
+        let mut chars = rest.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '}' => return end + i + 1,
+                ';' => {}
+                c if c.is_whitespace() => {}
+                '/' if rest[i..].starts_with("//") => {
+                    while chars.next_if(|(_, c)| *c != '\n').is_some() {}
+                }
+                _ => break,
+            }
+        }
+        end
+    }
+    fn statement_end(&self, s: &Stmt) -> At {
+        match s {
+            Stmt::Let(_, _, _, e) | Stmt::Eval(e) | Stmt::Store(_, _, _, e) => e.end,
+            Stmt::Require(_, _, thrown) => thrown.end,
+            Stmt::If(cond) => self.cond_end(cond),
+        }
+    }
+    fn cond_end(&self, c: &Cond) -> At {
+        match &c.otherwise {
+            Some(Else::If(next)) => self.cond_end(next),
+            Some(Else::Block(b)) => self.block_end(b),
+            None => self.block_end(&c.then),
+        }
     }
     // The body of a declaration of the source.
     fn body(&mut self, d: &Decl) {
@@ -468,7 +552,7 @@ impl Walker<'_> {
             Fn(_, _, params, _, body) => {
                 let mut locals = Locals::new();
                 for (n, _) in params {
-                    self.bind(&mut locals, n, "parameter");
+                    self.bind(&mut locals, n, "parameter", (n.end(), d.end));
                 }
                 self.block(body, &locals);
             }
@@ -477,11 +561,12 @@ impl Walker<'_> {
     }
     fn block(&mut self, b: &Block, locals: &Locals) {
         let mut locals = locals.clone();
+        let end = self.block_end(b);
         for s in &b.stmts {
             match s {
                 Stmt::Let(_, n, _, e) => {
                     self.expr(e, &locals);
-                    self.bind(&mut locals, n, "binding");
+                    self.bind(&mut locals, n, "binding", (e.end, end));
                 }
                 Stmt::Store(_, place, _, value) => {
                     self.expr(place, &locals);
@@ -508,9 +593,15 @@ impl Walker<'_> {
                 ..
             } => {
                 self.expr(subject, locals);
-                self.bind(&mut first, binding, "binding");
+                let then = (binding.end(), self.block_end(&c.then));
+                self.bind(&mut first, binding, "binding", then);
                 if let Some(other) = other {
-                    self.bind(&mut second, other, "binding");
+                    let to = match &c.otherwise {
+                        Some(Else::Block(b)) => self.block_end(b),
+                        Some(Else::If(next)) => self.cond_end(next),
+                        None => other.end(),
+                    };
+                    self.bind(&mut second, other, "binding", (other.end(), to));
                 }
             }
         }
@@ -523,7 +614,8 @@ impl Walker<'_> {
     }
     fn arm(&mut self, arm: &BoundArm, locals: &Locals) {
         let mut locals = locals.clone();
-        self.bind(&mut locals, &arm.name, "binding");
+        let scope = (arm.name.end(), self.block_end(&arm.body));
+        self.bind(&mut locals, &arm.name, "binding", scope);
         self.block(&arm.body, &locals);
     }
     // A name read: its declaration, or the standard library when it names a function there.
