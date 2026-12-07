@@ -12,7 +12,9 @@ decode, value encoded, bound of an encoding, private function made readonly, con
 name called through a constant, and the same mutations through type aliases (step 12e)…) and compares two verdicts: the one of the type checker alone,
 and the one of Clarinet, with the type checker silent (LUCID_TYPER=off). A program that the type
 checker refuses and Clarinet accepts is a false positive: the script shows it and exits with an
-error.
+error. A mutation that the compiler refuses before its type checker, for its syntax, its names,
+its imports or its form (the refusal stays with LUCID_TYPER=off), is counted apart, "refused for
+their form": it says nothing of the type checker.
 
 The sources write their literals without suffix: each mutation moves what the inference must
 decide (a literal that becomes a uint through its context, or stays an int). One trial in four
@@ -236,12 +238,23 @@ for i in range(N):
 def verdict(job):
     file, args, what = job
     absent = os.path.join(work, 'clarinet-absent')
-    typed = subprocess.run([L, file, *args, '--clarinet', absent, '-o', file + '.clar'], capture_output=True, text=True)
-    first = typed.stderr.split('\n')[0]
-    # A type checker diagnostic shows the source line; without Clarinet, a well-typed program
-    # fails on the missing binary; any other failure comes from the syntax or the names.
-    refused = typed.returncode != 0 and ' | ' in typed.stderr
-    if typed.returncode != 0 and not refused and absent not in typed.stderr:
+    # Without Clarinet, a program that every stage of the compiler accepts fails on the missing
+    # binary only: it reached the validation.
+    def before_clarinet(typer):
+        env = {k: v for k, v in os.environ.items() if k != 'LUCID_TYPER'}
+        if not typer:
+            env['LUCID_TYPER'] = 'off'
+        run = subprocess.run([L, file, *args, '--clarinet', absent, '-o', file + '.clar'],
+                             capture_output=True, text=True, env=env)
+        return run.stderr.split('\n')[0], run.returncode != 0 and absent not in run.stderr
+    first, stopped = before_clarinet(True)
+    # A refusal before Clarinet comes from the type checker if and only if it goes away when the
+    # type checker is silent (LUCID_TYPER=off): the syntax, the names, the imports and the
+    # lowering still refuse the program then. The diagnostic itself does not say which stage
+    # produced it (its JSON form has no such field), and since 13b-1c every one shows the line of
+    # its source, which this script used to take for the mark of the type checker.
+    refused = stopped and not before_clarinet(False)[1]
+    if stopped and not refused:
         return what, 'form', first, ''
     oracle = subprocess.run([L, file, *args, '-o', file + '.clar'], capture_output=True, text=True,
                             env={**os.environ, 'LUCID_TYPER': 'off'})
