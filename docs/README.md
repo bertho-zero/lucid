@@ -14,9 +14,9 @@ The language guide describes Lucid 0.12 topic by topic, with the Clarity each fo
 | [Lists](lists.md) | `map`, `filter`, `fold`, `as_max_len`, indexing with brackets, typing rules and pitfalls |
 | [Asset outflows](assets.md) | `as contract`, `restrict assets`, allowances and `burn` |
 | [Contracts, imports and traits](contracts.md) | The `contract` block, comments, commas, imports (the structs, type aliases and constants of a file, a contract and its traits by name), calling other contracts, traits |
-| [Documenting a contract](documentation.md) | Doc comments: `///` before a declaration, Markdown, the summary, the tags `@param` and `@error`, the warnings `unused-doc` and `doc-tag` |
+| [Documenting a contract](documentation.md) | Doc comments: `///` before a declaration, Markdown, the summary, `[name]` links, the tags `@param` and `@error`, the warnings `unused-doc`, `doc-tag` and `doc-reference` |
 | [Standard library](stdlib.md) | Reference: STX, context roots (`stx`, `contract`, `block`, `chain`, `tx`), blocks read at a height, consensus encoding, value methods, list literals, `clarity::` |
-| [Warnings](warnings.md) | The seventeen warnings, the lints of Clarinet that Lucid relays, `--deny-warnings`, `@allow(…)` and the `allow` field of the manifest |
+| [Warnings](warnings.md) | The eighteen warnings, the lints of Clarinet that Lucid relays, `--deny-warnings`, `@allow(…)` and the `allow` field of the manifest |
 
 ## Using the compiler
 

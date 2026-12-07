@@ -1,4 +1,4 @@
-// A library for UnusedImport.luc: structs and constants.
+// A library for UnusedImport.luc and DocReference.luc: structs and constants.
 struct Quote { seller: principal, price: uint }
 struct Pair { a: uint, b: uint }
 const PRICE = 10u;

@@ -1,15 +1,19 @@
 // Doc comments (v0.13, step 13d). A `///` line before a declaration documents it: the parser
 // attaches the lines to the declaration (`Decl::doc`, `Module::doc` for the contract), and keeps
 // what documents nothing (`Module::strays`). The text is Markdown: its first paragraph is the
-// summary; two tags, `@param name text` and `@error ERR_NAME text`, come last. This file reads
-// the comments and checks their form: `unused-doc` for a doc comment that documents nothing,
-// `doc-tag` for a tag or a text that Lucid does not read as the writer meant. Nothing here
-// changes the Clarity.
-use crate::ast::At;
+// summary; two tags, `@param name text` and `@error ERR_NAME text`, come last, and `[name]`
+// links to a Lucid name. This file reads the comments and checks them: `unused-doc` for a doc
+// comment that documents nothing, `doc-tag` for a tag or a text that Lucid does not read as the
+// writer meant, `doc-reference` for a tag or a link that names nothing. Nothing here changes the
+// Clarity.
+use crate::ast::{At, DeclKind, Module, Name, Origin, Type};
 use crate::lexer::Lexer;
+use crate::names;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const UNUSED_DOC: &str = "unused-doc";
 pub const DOC_TAG: &str = "doc-tag";
+pub const DOC_REFERENCE: &str = "doc-reference";
 
 // A line of a doc comment: its `///`, and its text, after `///` and one space, without the end
 // of the line and the spaces before it. `text` is `src[text_at..text_at + text.len()]`.
@@ -137,10 +141,19 @@ pub struct Tag {
     // The text after the name, with the lines that continue it, joined by line breaks.
     pub text: String,
 }
-// A doc comment read: its tags, and what stands out of place.
+// A link of a doc comment, `[name]` or ``[`name`]``: the name, without the backticks, and the
+// range of the brackets.
+#[derive(Clone, Debug)]
+pub struct Link {
+    pub at: At,
+    pub end: At,
+    pub name: String,
+}
+// A doc comment read: its tags, its links, and what stands out of place.
 #[derive(Debug, Default)]
 pub struct Reading {
     pub tags: Vec<Tag>,
+    pub links: Vec<Link>,
     // The first line of prose after the tags, which `doc-tag` reports.
     pub after_tags: Option<usize>,
     // The headings `# Errors`, `# Parameters`, `# Arguments` written in the prose: the line,
@@ -174,6 +187,9 @@ impl Doc {
             if text.is_empty() {
                 open = false;
                 continue;
+            }
+            if fence(text).is_none() {
+                links(line, &mut reading.links);
             }
             let at = line.text_at + indent;
             let tag = text
@@ -250,6 +266,94 @@ impl Doc {
         reading
     }
 }
+// The links of a line: `[name]` or ``[`name`]``, outside code spans, where `name` is a name,
+// possibly followed by `.member`. Not a link: `[text](url)`, `[text][ref]`, `[ref]: url`, a `[`
+// after a name or a bracket (indexing, `xs[i]`), `\[`, the box of a task `- [x]`, and brackets
+// around anything else (`[1, 2]`).
+fn links(line: &DocLine, out: &mut Vec<Link>) {
+    let text = line.text.as_str();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += 1 + text[i + 1..].chars().next().map_or(0, char::len_utf8);
+                continue;
+            }
+            b'`' => {
+                let n = bytes[i..].iter().take_while(|b| **b == b'`').count();
+                let mut j = i + n;
+                let mut close = None;
+                while j < bytes.len() {
+                    let m = bytes[j..].iter().take_while(|b| **b == b'`').count();
+                    if m == n {
+                        close = Some(j + m);
+                        break;
+                    }
+                    j += m.max(1);
+                }
+                i = close.unwrap_or(i + n);
+                continue;
+            }
+            b'[' => {
+                let indexing = text[..i]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | ')' | ']'));
+                let Some(close) = text[i + 1..].find(']') else {
+                    break;
+                };
+                let j = i + 1 + close;
+                let inner = &text[i + 1..j];
+                let after = text[j + 1..].chars().next();
+                let prefix = text[..i].trim();
+                let task = matches!(inner, "x" | "X")
+                    && (matches!(prefix, "-" | "*" | "+")
+                        || prefix.strip_suffix(['.', ')']).is_some_and(|n| {
+                            !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+                        }));
+                if !indexing
+                    && !task
+                    && !inner.contains('[')
+                    && !matches!(after, Some('(' | '[' | ':'))
+                {
+                    let quoted = inner.strip_prefix('`').and_then(|x| x.strip_suffix('`'));
+                    let name = quoted.unwrap_or(inner);
+                    if link_name(name, quoted.is_some()) {
+                        out.push(Link {
+                            at: line.text_at + i,
+                            end: line.text_at + j + 1,
+                            name: name.to_owned(),
+                        });
+                    }
+                }
+                i = j + 1;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+}
+// What a link can name: a name, then `.member` or not, in Lucid letters (with `-`, so that the
+// Clarity spelling of a name is read, for its warning); between backticks, a Clarity name too.
+fn link_name(name: &str, quoted: bool) -> bool {
+    let part = |p: &str| {
+        p.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && p.chars().all(|c| {
+                c.is_ascii_alphanumeric()
+                    || c == '_'
+                    || c == '-'
+                    || (quoted && "!?+*/=<>".contains(c))
+            })
+    };
+    match name.split_once('.') {
+        Some((base, member)) => part(base) && part(member),
+        None => part(name),
+    }
+}
 // `# Errors`, `## Parameters`, `# Arguments:`: a heading that a tag replaces. The word as
 // written.
 fn heading(text: &str) -> Option<String> {
@@ -308,6 +412,172 @@ impl Documented {
         }
     }
 }
+// What a doc comment documents: its kind, and for a function or an interface method, its name
+// and its parameters, which `@param` and the links name.
+pub struct Subject<'a> {
+    pub kind: Documented,
+    pub owner: Option<&'a Name>,
+    pub params: &'a [(Name, Type)],
+}
+impl<'a> Subject<'a> {
+    pub fn of(kind: Documented) -> Self {
+        Self {
+            kind,
+            owner: None,
+            params: &[],
+        }
+    }
+    pub fn function(kind: Documented, owner: &'a Name, params: &'a [(Name, Type)]) -> Self {
+        Self {
+            kind,
+            owner: Some(owner),
+            params,
+        }
+    }
+    // `transfer`, or the method `price`.
+    fn owner(&self) -> String {
+        let name = self.owner.map_or_else(String::new, |n| format!("`{n}`"));
+        match self.kind {
+            Documented::Method => format!("the method {name}"),
+            _ => name,
+        }
+    }
+}
+// The names that the doc comments of a file can name: its declarations, the names it imports,
+// the contract, by their Lucid spelling, with the Clarity name each publishes; the members of
+// its structs and interfaces; and its constants, with whether each is an error.
+pub struct Scope {
+    names: Vec<(String, String)>,
+    members: BTreeMap<String, (&'static str, Vec<String>)>,
+    constants: BTreeMap<String, bool>,
+    // The names imported under another name (`ERR_X as ERR_SALE`): the name in its file, and
+    // the name here.
+    renamed: BTreeMap<String, String>,
+}
+impl Scope {
+    pub fn of(module: &Module) -> Self {
+        let mut names: Vec<(String, String)> = vec![];
+        let mut members = BTreeMap::new();
+        let mut values = BTreeMap::new();
+        let mut constants = BTreeMap::new();
+        let mut add = |n: &Name| names.push((n.text.clone(), n.clarity()));
+        if !module.library {
+            add(&module.name);
+        }
+        for d in &module.decls {
+            if matches!(d.origin, Origin::Hidden { .. }) {
+                continue;
+            }
+            match &d.kind {
+                DeclKind::Const(n, _, value) => {
+                    add(n);
+                    values.insert(n.text.clone(), value);
+                }
+                DeclKind::State(n, ..)
+                | DeclKind::Map(n, ..)
+                | DeclKind::Ft(n, _)
+                | DeclKind::Nft(n, _)
+                | DeclKind::Fn(_, n, ..)
+                | DeclKind::Alias(n, _)
+                | DeclKind::Use(n, _)
+                | DeclKind::Contract(n, _) => add(n),
+                DeclKind::Struct(n, fields) => {
+                    add(&Name::new(d.at, n.clone(), false));
+                    let fields = fields.iter().map(|(f, _)| f.text.clone()).collect();
+                    members.insert(n.clone(), ("field", fields));
+                }
+                DeclKind::Interface(n, methods) => {
+                    add(n);
+                    let methods = methods.iter().map(|(m, ..)| m.text.clone()).collect();
+                    members.insert(n.text.clone(), ("method", methods));
+                }
+                DeclKind::Implements(_) => {}
+                // A definition of a `clarity` block, by its Clarity name.
+                DeclKind::Native(forms) => {
+                    for f in forms {
+                        let Some(arg) = f.items.get(1) else { continue };
+                        let name = match f.head() {
+                            "define-public" | "define-private" | "define-read-only" => {
+                                match arg.items.first() {
+                                    Some(n) => n.text.clone(),
+                                    None => continue,
+                                }
+                            }
+                            head if head.starts_with("define-") => arg.text.clone(),
+                            _ => continue,
+                        };
+                        if f.head() == "define-constant" {
+                            let error = f.items.get(2).is_some_and(|v| v.head() == "err");
+                            constants.insert(name.clone(), error);
+                        }
+                        add(&Name::new(f.at, name, true));
+                    }
+                }
+            }
+        }
+        let renamed = module
+            .imports
+            .iter()
+            .flat_map(|i| &i.items)
+            .filter_map(|i| Some((i.name.text.clone(), i.alias.as_ref()?.text.clone())))
+            .collect();
+        // The names of the imports, for a file whose imports are not read (a library).
+        for import in &module.imports {
+            for n in import
+                .binding
+                .iter()
+                .chain(import.items.iter().map(|i| i.local()))
+            {
+                if !names.iter().any(|(lucid, _)| *lucid == n.text) {
+                    names.push((n.text.clone(), n.text.clone()));
+                }
+            }
+        }
+        // A constant whose value is `err(…)`, or the name of such a constant.
+        for name in values.keys() {
+            let mut current = name;
+            let mut error = false;
+            for _ in 0..values.len() {
+                let value: &crate::ast::Expr = values[current];
+                if is_err(value) {
+                    error = true;
+                    break;
+                }
+                match &value.kind {
+                    crate::ast::ExprKind::Name(n) if !n.exact && values.contains_key(&n.text) => {
+                        current = &n.text;
+                    }
+                    _ => break,
+                }
+            }
+            constants.insert(name.clone(), error);
+        }
+        Self {
+            names,
+            members,
+            constants,
+            renamed,
+        }
+    }
+    // A name written in its file's spelling or in its Clarity spelling: the name to write
+    // instead, and why.
+    fn spelled(&self, written: &str) -> Option<(String, String)> {
+        if let Some(local) = self.renamed.get(written) {
+            return Some((
+                local.clone(),
+                format!("`{written}` is imported under the name `{local}`: write `{local}`"),
+            ));
+        }
+        let (lucid, _) = self
+            .names
+            .iter()
+            .find(|(lucid, clarity)| clarity == written && lucid != written)?;
+        Some((
+            lucid.clone(),
+            format!("write the Lucid name, `{lucid}`; `{written}` is its Clarity name"),
+        ))
+    }
+}
 // A warning found in a doc comment: its name, its range and its message.
 pub struct Finding {
     pub name: &'static str,
@@ -322,6 +592,202 @@ fn finding(at: At, end: At, message: String) -> Finding {
         end,
         message,
     }
+}
+fn reference(at: At, end: At, message: String) -> Finding {
+    Finding {
+        name: DOC_REFERENCE,
+        at,
+        end,
+        message,
+    }
+}
+// `a`, `b` and `c`.
+fn listed(items: &[String]) -> String {
+    let quoted: Vec<String> = items.iter().map(|i| names::code(i)).collect();
+    match quoted.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    }
+}
+// `; did you mean `x`?`, for the closest of `real` to `wanted`, if one is close.
+fn close(wanted: &str, real: &[String]) -> String {
+    match names::nearest(wanted, real).first() {
+        Some(n) => format!("; did you mean {}?", names::code(n)),
+        None => String::new(),
+    }
+}
+// `doc-reference` for a `@param`: a parameter of the documented function, written once, with a
+// text.
+fn param_tag(tag: &Tag, subject: &Subject, seen: &mut BTreeSet<String>, out: &mut Vec<Finding>) {
+    let Some((at, name)) = &tag.name else {
+        out.push(reference(
+            tag.at,
+            tag.end,
+            "`@param` names no parameter: write `@param name text`, the name as the signature \
+             writes it"
+                .to_owned(),
+        ));
+        return;
+    };
+    let end = at + name.len();
+    let params = subject.params;
+    if params.iter().any(|(p, _)| p.text == *name) {
+        if !seen.insert(name.clone()) {
+            out.push(reference(
+                *at,
+                end,
+                format!(
+                    "`@param {name}` is written twice in the doc of {}: one line per parameter",
+                    subject.owner()
+                ),
+            ));
+        } else if tag.text.is_empty() {
+            out.push(reference(
+                *at,
+                end,
+                format!(
+                    "`@param {name}` has no text: say what the parameter is, or remove the line"
+                ),
+            ));
+        }
+        return;
+    }
+    let message = if let Some((p, _)) = params
+        .iter()
+        .find(|(p, _)| p.clarity() == *name || p.key() == *name)
+    {
+        format!(
+            "`@param {name}`: write the parameter as the signature does, `{p}`; `{name}` is its \
+             Clarity name"
+        )
+    } else if params.is_empty() {
+        format!(
+            "`@param {name}` names no parameter: {} has none",
+            subject.owner()
+        )
+    } else {
+        let all: Vec<String> = params.iter().map(|(p, _)| p.text.clone()).collect();
+        format!(
+            "`@param {name}` names no parameter of {}: {} {}{}",
+            subject.owner(),
+            if all.len() == 1 {
+                "its parameter is"
+            } else {
+                "its parameters are"
+            },
+            listed(&all),
+            close(name, &all)
+        )
+    };
+    out.push(reference(*at, end, message));
+}
+// `doc-reference` for an `@error`: an error constant, written once.
+fn error_tag(tag: &Tag, scope: &Scope, seen: &mut BTreeSet<String>, out: &mut Vec<Finding>) {
+    let Some((at, name)) = &tag.name else {
+        out.push(reference(
+            tag.at,
+            tag.end,
+            "`@error` names no error constant: write `@error ERR_NAME text`".to_owned(),
+        ));
+        return;
+    };
+    let end = at + name.len();
+    let message = match scope.constants.get(name) {
+        Some(true) if seen.insert(name.clone()) => return,
+        Some(true) => format!("`@error {name}` is written twice: one line per error"),
+        Some(false) => format!(
+            "`@error {name}` names a constant that is not an error: an `@error` names a constant \
+             whose value is `err(…)`"
+        ),
+        None => {
+            let errors: Vec<String> = scope
+                .constants
+                .iter()
+                .filter(|(_, error)| **error)
+                .map(|(n, _)| n.clone())
+                .collect();
+            match scope
+                .spelled(name)
+                .filter(|(lucid, _)| scope.constants.contains_key(lucid))
+            {
+                Some((_, hint)) => format!("`@error {name}`: {hint}"),
+                None => format!(
+                    "`@error {name}` names no constant of the contract{}",
+                    match close(name, &errors).as_str() {
+                        "" if errors.is_empty() => "; an `@error` names a constant whose value \
+                                                    is `err(…)`, declared in the contract or \
+                                                    imported, and the contract has none"
+                            .to_owned(),
+                        "" if errors.len() <= 8 => {
+                            format!("; its error constants are {}", listed(&errors))
+                        }
+                        "" => "; an `@error` names a constant whose value is `err(…)`, declared \
+                               in the contract or imported"
+                            .to_owned(),
+                        close => close.to_owned(),
+                    }
+                ),
+            }
+        }
+    };
+    out.push(reference(*at, end, message));
+}
+// `doc-reference` for a link: a name of the file, a parameter of the documented function, a
+// field of a struct or a method of an interface.
+fn link(link: &Link, written: &str, subject: &Subject, scope: &Scope) -> Option<Finding> {
+    let shown = names::code(written);
+    let name = link.name.as_str();
+    let message = if let Some((base, member)) = name.split_once('.') {
+        match scope.members.get(base) {
+            Some((_, all)) if all.iter().any(|m| m == member) => return None,
+            Some((what, all)) => format!(
+                "{shown} links to nothing: `{base}` has no {what} `{member}`; its {what}s are \
+                 {}{}",
+                listed(all),
+                close(member, all)
+            ),
+            None => format!(
+                "{shown} links to nothing: `{base}` is not a struct or an interface of the \
+                 contract; code is written {}",
+                names::code(&format!("`{name}`"))
+            ),
+        }
+    } else {
+        let params = subject
+            .params
+            .iter()
+            .map(|(p, _)| (p.text.clone(), p.clarity()));
+        let all: Vec<(String, String)> = params.chain(scope.names.iter().cloned()).collect();
+        if all.iter().any(|(lucid, _)| lucid == name) {
+            return None;
+        }
+        let param = subject
+            .params
+            .iter()
+            .find(|(p, _)| p.clarity() == name || p.key() == name);
+        let hint = match param {
+            Some((p, _)) => Some(format!(
+                "write the Lucid name, `{p}`; `{name}` is its Clarity name"
+            )),
+            None => scope.spelled(name).map(|(_, hint)| hint),
+        };
+        match hint {
+            Some(hint) => format!("{shown}: {hint}"),
+            None => {
+                let lucid: Vec<String> = all.into_iter().map(|(l, _)| l).collect();
+                let close = close(name, &lucid);
+                format!(
+                    "{shown} links to nothing: no declaration, import or parameter is named \
+                     `{name}`{close}{} Brackets without a link are written `\\[{name}\\]`, \
+                     and code {}",
+                    if close.is_empty() { "." } else { "" },
+                    names::code(&format!("`{name}`"))
+                )
+            }
+        }
+    };
+    Some(reference(link.at, link.end, message))
 }
 // The tags of other conventions, and what Lucid writes instead (`doc-tag`).
 fn foreign(word: &str) -> Option<String> {
@@ -369,11 +835,15 @@ fn foreign(word: &str) -> Option<String> {
     };
     Some(format!("{written} is not a Lucid doc tag: {advice}"))
 }
-// The `doc-tag` warnings of the doc comment of a declaration of kind `kind`.
-pub fn check(doc: &Doc, kind: Documented) -> Vec<Finding> {
+// The `doc-tag` and `doc-reference` warnings of the doc comment of `subject`, whose names are
+// looked up in `scope`.
+pub fn check(doc: &Doc, subject: &Subject, scope: &Scope, src: &str) -> Vec<Finding> {
+    let kind = subject.kind;
     let reading = doc.read();
     let mut out = vec![];
     let tagged = matches!(kind, Documented::Function | Documented::Method);
+    let mut params = BTreeSet::new();
+    let mut errors = BTreeSet::new();
     for tag in &reading.tags {
         let written = format!("`@{}`", tag.word);
         match tag.word.as_str() {
@@ -407,6 +877,11 @@ pub fn check(doc: &Doc, kind: Documented) -> Vec<Finding> {
                 },
             )),
             "param" | "error" => {
+                if tag.word == "param" {
+                    param_tag(tag, subject, &mut params, &mut out);
+                } else {
+                    error_tag(tag, scope, &mut errors, &mut out);
+                }
                 if let (Some((_, name)), Some((at, c))) = (&tag.name, tag.separator) {
                     out.push(finding(
                         at,
@@ -444,6 +919,9 @@ pub fn check(doc: &Doc, kind: Documented) -> Vec<Finding> {
                 out.push(finding(tag.at, tag.end, message));
             }
         }
+    }
+    for l in &reading.links {
+        out.extend(link(l, &src[l.at..l.end], subject, scope));
     }
     if let Some(i) = reading.after_tags {
         let line = &doc.lines[i];
@@ -483,8 +961,9 @@ pub fn check(doc: &Doc, kind: Documented) -> Vec<Finding> {
 }
 // The warnings of the doc comments of a library, a file without `contract`: what its
 // declarations hold, and what documents nothing.
-pub fn library(module: &crate::ast::Module) -> Vec<Finding> {
-    use crate::ast::{DeclKind, Origin};
+pub fn library(module: &Module) -> Vec<Finding> {
+    let scope = Scope::of(module);
+    let src = &module.source;
     let mut out = vec![];
     for d in module.decls.iter().filter(|d| d.origin == Origin::Source) {
         let kind = match &d.kind {
@@ -496,10 +975,10 @@ pub fn library(module: &crate::ast::Module) -> Vec<Finding> {
             _ => continue,
         };
         if let Some(doc) = &d.doc {
-            out.extend(check(doc, kind));
+            out.extend(check(doc, &Subject::of(kind), &scope, src));
         }
         for doc in d.members.iter().flatten() {
-            out.extend(check(doc, Documented::Field));
+            out.extend(check(doc, &Subject::of(Documented::Field), &scope, src));
         }
     }
     out.extend(module.strays.iter().map(|s| stray(s, false, false)));
@@ -880,6 +1359,60 @@ mod tests {
         assert_eq!(reading.tags[1].text, "-1 to go down.");
         // An `@` that starts no word is text.
         assert!(doc("@ 1\n@1").read().tags.is_empty());
+    }
+    #[test]
+    fn the_links_of_a_doc_comment_are_read() {
+        let links = |text: &str| -> Vec<(String, String)> {
+            let doc = Doc {
+                lines: text
+                    .lines()
+                    .enumerate()
+                    .map(|(i, t)| DocLine {
+                        at: i * 1000,
+                        text_at: i * 1000,
+                        text: t.to_owned(),
+                    })
+                    .collect(),
+            };
+            doc.read()
+                .links
+                .iter()
+                .map(|l| {
+                    let line = &doc.lines[l.at / 1000].text;
+                    (l.name.clone(), line[l.at % 1000..l.end % 1000].to_owned())
+                })
+                .collect()
+        };
+        let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+            list.iter()
+                .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+                .collect()
+        };
+        assert_eq!(
+            links("See [mint], [`get_balance`], [Quote.price], [`raw-sum`] and [get-balance]."),
+            pairs(&[
+                ("mint", "[mint]"),
+                ("get_balance", "[`get_balance`]"),
+                ("Quote.price", "[Quote.price]"),
+                ("raw-sum", "[`raw-sum`]"),
+                ("get-balance", "[get-balance]"),
+            ])
+        );
+        // Not links: a code span, a link with a URL or a reference, a definition, indexing, an
+        // escaped bracket, a list, the box of a task, a fenced block, a name that starts with a
+        // digit, a quoted name with a space.
+        assert_eq!(
+            links(
+                "`[mint]` [text](https://x.y) [text][ref] balances[who] f(x)[0] \\[mint\\] \
+                 [1, 2] [1a] [`a b`]\n[ref]: https://x.y\n- [x] done\n1. [x] done\n```\n[mint]\n```"
+            ),
+            []
+        );
+        // In the text of a tag, and after a code span on the same line.
+        assert_eq!(
+            links("@param amount See [limit].\n`a` then [b]"),
+            pairs(&[("limit", "[limit]"), ("b", "[b]")])
+        );
     }
     #[test]
     fn doc_comments_change_nothing_in_the_clarity() {

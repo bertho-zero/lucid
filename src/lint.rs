@@ -5,7 +5,7 @@
 // The pass runs on a contract that was lowered and typed without error: every name is
 // known to resolve, with the rules of lower.rs.
 use crate::ast::*;
-use crate::docs::{self, Documented};
+use crate::docs::{self, Documented, Scope, Subject};
 use crate::lower::{block_family, Deep, Family};
 use crate::names;
 use crate::typer::{Diagnostic, FoldOrder, Severity, Typed};
@@ -30,6 +30,7 @@ pub const UNUSED_IMPORT: &str = "unused-import";
 pub const UNCHECKED_SENDER: &str = "unchecked-sender";
 pub const UNUSED_DOC: &str = docs::UNUSED_DOC;
 pub const DOC_TAG: &str = docs::DOC_TAG;
+pub const DOC_REFERENCE: &str = docs::DOC_REFERENCE;
 // Warnings that no longer exist: `@allow` and the `allow` of the manifest refuse their name,
 // with why.
 pub const RETIRED: &[(&str, &str)] = &[(
@@ -176,6 +177,10 @@ pub const WARNINGS: &[(&str, &str)] = &[
         "doc comment whose tag or text Lucid does not read as written: an unknown tag, prose \
          after the tags, /** */, //!",
     ),
+    (
+        DOC_REFERENCE,
+        "doc comment whose @param, @error or [link] names nothing",
+    ),
     (UNUSED_ALLOW, "@allow(name) that silences no warning"),
 ];
 // The names a parameter of an accumulator, or of an item, usually has: a function given to
@@ -315,6 +320,8 @@ struct Lint<'a> {
     // The comments of the file that document nothing (docs.rs), and whether each one is
     // reported: by the innermost statement, function or contract that holds it.
     strays: Vec<(&'a Stray, bool)>,
+    // The names that the doc comments of the file can name.
+    scope: Scope,
     // Whether the walk is in a function, for the message of `unused-doc`.
     function: bool,
     out: Vec<Diagnostic>,
@@ -334,6 +341,7 @@ pub fn lint<'a>(module: &'a Module, typed: &'a Typed, deep: &[Deep]) -> Vec<Diag
         types: BTreeSet::new(),
         source: &module.source,
         strays: module.strays.iter().map(|s| (s, false)).collect(),
+        scope: Scope::of(module),
         function: false,
         out: vec![],
     };
@@ -342,7 +350,7 @@ pub fn lint<'a>(module: &'a Module, typed: &'a Typed, deep: &[Deep]) -> Vec<Diag
     }
     l.open(&module.allow);
     if let Some(doc) = &module.doc {
-        l.doc(doc, Documented::Contract);
+        l.doc(doc, &Subject::of(Documented::Contract));
     }
     let mut functions = vec![];
     for d in &module.decls {
@@ -440,8 +448,10 @@ impl<'a> Lint<'a> {
     }
     // `doc-tag`: the doc comment of a declaration, and those of its fields or methods.
     fn docs(&mut self, d: &Decl) {
+        if let (DeclKind::Fn(_, n, params, ..), Some(doc)) = (&d.kind, &d.doc) {
+            return self.doc(doc, &Subject::function(Documented::Function, n, params));
+        }
         let kind = match &d.kind {
-            DeclKind::Fn(..) => Documented::Function,
             DeclKind::Const(_, _, value) => Documented::Constant {
                 error: docs::is_err(value),
             },
@@ -454,18 +464,26 @@ impl<'a> Lint<'a> {
             _ => return,
         };
         if let Some(doc) = &d.doc {
-            self.doc(doc, kind);
+            self.doc(doc, &Subject::of(kind));
         }
-        let member = match kind {
-            Documented::Struct => Documented::Field,
-            _ => Documented::Method,
-        };
-        for doc in d.members.iter().flatten() {
-            self.doc(doc, member);
+        if let DeclKind::Interface(_, methods) = &d.kind {
+            for ((n, params, _), doc) in methods.iter().zip(&d.members) {
+                if let Some(doc) = doc {
+                    self.doc(doc, &Subject::function(Documented::Method, n, params));
+                }
+            }
+        }
+        for doc in d
+            .members
+            .iter()
+            .flatten()
+            .filter(|_| kind == Documented::Struct)
+        {
+            self.doc(doc, &Subject::of(Documented::Field));
         }
     }
-    fn doc(&mut self, doc: &Doc, kind: Documented) {
-        for f in docs::check(doc, kind) {
+    fn doc(&mut self, doc: &Doc, subject: &Subject) {
+        for f in docs::check(doc, subject, &self.scope, self.source) {
             self.warn(f.name, f.at, f.end, f.message);
         }
     }
@@ -3329,10 +3347,114 @@ mod tests {
         );
     }
     #[test]
+    fn the_names_of_a_doc_comment_are_resolved() {
+        let found = |src: &str| -> Vec<(&'static str, String, String)> {
+            let module = Parser::parse(src).unwrap_or_else(|e| panic!("{src}: {e}"));
+            let typed = typer::check(&module, None);
+            lint(&module, &typed, &[])
+                .into_iter()
+                .filter(|d| d.severity != Severity::Warning(UNUSED_PRIVATE))
+                .map(|d| match d.severity {
+                    Severity::Warning(name) => (name, src[d.at..d.end].to_owned(), d.message),
+                    Severity::Error => panic!("{src}: {}", d.message),
+                })
+                .collect()
+        };
+        // Everything resolves: the declarations, the contract, a parameter, a field, a method, a
+        // definition of a `clarity` block, an error constant through another constant.
+        let quiet = found(
+            "/// [Coin], [ERR_A], [ERR_B], [mint], [S.a], [feed.price], [`raw-one`], [count].\n\
+             contract Coin {\n\
+             const ERR_A = err(1);\n/// Another name.\nconst ERR_B = ERR_A;\n\
+             state count: uint = 0;\nstruct S { a: uint }\n\
+             interface feed {\n/// [asset]\n/// @param asset The asset.\n\
+             fn price(asset: principal): Result<uint, uint>; }\n\
+             clarity { (define-read-only (raw-one) u1) }\n\
+             /// Mints [amount] of [S]; see [ERR_A].\n///\n/// @param amount The amount.\n\
+             /// @error ERR_A When.\n/// @error ERR_B\n\
+             public fn mint(amount: uint): Result<bool, uint> {\n\
+             require(amount > count, ERR_A);\nrequire(amount > 1, ERR_B);\nreturn ok(true); } }",
+        );
+        assert_eq!(quiet, []);
+        let warned = found(
+            "contract Coin {\nconst ERR_A = err(1);\nconst LIMIT = 5u;\nstruct S { a: uint }\n\
+             /// [mnt], [S.b], [tx.sender], [get-balance], [token-id].\n///\n\
+             /// @param amout x\n/// @param token-id x\n/// @param amount x\n\
+             /// @param amount x\n/// @param token_id\n/// @param\n\
+             /// @error LIMIT\n/// @error ERR_UNKNOWN\n/// @error ERR_A\n/// @error ERR_A\n\
+             public fn mint(amount: uint, token_id: uint): Result<bool, uint> {\n\
+             require(amount > LIMIT + token_id, ERR_A);\nreturn ok(true); }\n\
+             /// @param x Nothing.\nreadonly fn get_balance(): uint { return 1; } }",
+        );
+        let shown: Vec<(&str, &str)> = warned.iter().map(|(n, at, _)| (*n, at.as_str())).collect();
+        assert_eq!(
+            shown,
+            [
+                (DOC_REFERENCE, "[mnt]"),
+                (DOC_REFERENCE, "[S.b]"),
+                (DOC_REFERENCE, "[tx.sender]"),
+                (DOC_REFERENCE, "[get-balance]"),
+                (DOC_REFERENCE, "[token-id]"),
+                (DOC_REFERENCE, "amout"),
+                (DOC_REFERENCE, "token-id"),
+                (DOC_REFERENCE, "amount"),
+                (DOC_REFERENCE, "token_id"),
+                (DOC_REFERENCE, "@param"),
+                (DOC_REFERENCE, "LIMIT"),
+                (DOC_REFERENCE, "ERR_UNKNOWN"),
+                (DOC_REFERENCE, "ERR_A"),
+                (DOC_REFERENCE, "x"),
+            ]
+        );
+        let messages: Vec<&str> = warned.iter().map(|w| w.2.as_str()).collect();
+        assert_eq!(
+            messages[0],
+            "`[mnt]` links to nothing: no declaration, import or parameter is named `mnt`; did \
+             you mean `mint`? Brackets without a link are written `\\[mnt\\]`, and code \
+             `` `mnt` ``"
+        );
+        assert_eq!(
+            messages[1],
+            "`[S.b]` links to nothing: `S` has no field `b`; its fields are `a`; did you mean \
+             `a`?"
+        );
+        assert_eq!(
+            messages[4],
+            "`[token-id]`: write the Lucid name, `token_id`; `token-id` is its Clarity name"
+        );
+        assert_eq!(
+            messages[5],
+            "`@param amout` names no parameter of `mint`: its parameters are `amount` and \
+             `token_id`; did you mean `amount`?"
+        );
+        assert_eq!(
+            messages[10],
+            "`@error LIMIT` names a constant that is not an error: an `@error` names a constant \
+             whose value is `err(…)`"
+        );
+        assert_eq!(
+            messages[11],
+            "`@error ERR_UNKNOWN` names no constant of the contract; its error constants are \
+             `ERR_A`"
+        );
+        assert_eq!(
+            messages[13],
+            "`@param x` names no parameter: `get_balance` has none"
+        );
+        // Silenced before the function.
+        assert_eq!(
+            found(
+                "contract C {\n@allow(doc-reference)\n/// [nothing]\n\
+                 readonly fn f(): uint { return 1; } }"
+            ),
+            []
+        );
+    }
+    #[test]
     fn every_warning_is_documented_once() {
         let names: BTreeSet<&str> = WARNINGS.iter().map(|w| w.0).collect();
         assert_eq!(names.len(), WARNINGS.len());
-        assert_eq!(names.len(), 17);
+        assert_eq!(names.len(), 18);
         // A retired warning is no longer one, and its name is refused with the reason.
         for (retired, why) in RETIRED {
             assert!(!names.contains(retired), "{retired}");

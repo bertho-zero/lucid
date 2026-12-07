@@ -1,6 +1,6 @@
 # Documenting a contract: doc comments
 
-A comment that starts with three slashes, `///`, documents the declaration that follows it: it is a doc comment (since v0.13). Its text is Markdown, as in Rust: the first paragraph is the summary, the paragraphs after it are the details, and two tags, `@param` and `@error`, come last. The compiler attaches each doc comment to its declaration and checks its form with two warnings, `unused-doc` and `doc-tag`; it does not copy doc comments into the produced Clarity, which is the same, byte for byte, with or without them.
+A comment that starts with three slashes, `///`, documents the declaration that follows it: it is a doc comment (since v0.13). Its text is Markdown, as in Rust: the first paragraph is the summary, the paragraphs after it are the details, `[name]` links to a declaration, and two tags, `@param` and `@error`, come last. The compiler attaches each doc comment to its declaration and checks it with three warnings: `unused-doc` where it documents nothing, `doc-tag` for its form, `doc-reference` for the names its tags and links give. It does not copy doc comments into the produced Clarity, which is the same, byte for byte, with or without them.
 
 ```lucid
 /// A vault that holds STX for its depositors.
@@ -20,7 +20,7 @@ contract Vault {
         since: uint,
     }
 
-    /// The deposits, by depositor.
+    /// The deposits, by depositor: a [Deposit] each.
     map deposits: Map<principal, Deposit>;
 
     /// Moves `amount` micro-STX from the caller into the vault.
@@ -38,6 +38,8 @@ contract Vault {
     }
 
     /// Sends `amount` micro-STX of its deposit back to the caller.
+    ///
+    /// The [Deposit.since] height is kept, even when [amount] is the whole deposit.
     ///
     /// @param amount The micro-STX to withdraw.
     /// @error ERR_BALANCE
@@ -77,6 +79,7 @@ The text is Markdown (CommonMark):
 
 - **The summary** is the first paragraph, up to the first blank `///` line or the first tag. Write it as one sentence that says what the declaration does or holds: "Moves …", "Returns …", "The deposits, by depositor.". The doc of an error constant is the reason of the error: "The amount is zero."
 - **The details** are the paragraphs that follow, up to the tags. A fenced block of code (```` ``` ```` or `~~~`) is text: a line in it that starts with `@` or `#` is neither a tag nor a heading.
+- **Links.** `[name]`, or ``[`name`]``, names a declaration of the file (a function, a constant, a variable, a map, a token, a struct, a type alias, an interface, a definition of a `clarity` block by its Clarity name), a name it imports, the contract, a parameter of the documented function or method, or a member, `[Deposit.since]` for the field of a struct and `[feed.price]` for the method of an interface. A name is written in its Lucid spelling, as the declaration writes it, and an imported one by its name in this file. Brackets before a parenthesis or another bracket (`[text](https://…)`, `[text][ref]`), after a name (`balances[who]`), escaped (`\[`), around anything else than a name (`[1, 2]`), the box of a task (`- [x]`) and a code span (`` `xs[0]` ``) are not links.
 - **The tags** come last. A tag starts a line, after spaces, and runs until a blank line or the next tag; the lines that follow it without a blank line continue it. Lucid has two:
 
 ```text
@@ -86,11 +89,11 @@ The text is Markdown (CommonMark):
                               returns, by its name in the contract, then when it does
 ```
 
-An error is described once, by the doc of its constant; `@error` without text refers to that reason, and its text, when present, says when the function returns it (`@error ERR_ZERO The amount is zero.`).
+An error is described once, by the doc of its constant; `@error` without text refers to that reason, and its text, when present, says when the function returns it (`@error ERR_ZERO The amount is zero.`). The constant of an `@error` has the value `err(…)`, or is the name of such a constant (`const ERR_NONE = ERR_ZERO;`); it is declared in the contract, imported, or defined by a `clarity` block (`(define-constant ERR_X (err u1))`).
 
 ## Warnings
 
-Two warnings check doc comments. Like the other warnings ([Warnings](warnings.md)), they change nothing in the Clarity, `--deny-warnings` makes them blocking, and `@allow(unused-doc)` or `@allow(doc-tag)` silences them where the warnings of a declaration are silenced: before a function for its doc and its body, before a statement for that statement, before `contract` for the whole contract; in a file without `contract`, the `allow` field of `lucid.json` only.
+Three warnings check doc comments. Like the other warnings ([Warnings](warnings.md)), they change nothing in the Clarity, `--deny-warnings` makes them blocking, and `@allow(unused-doc)`, `@allow(doc-tag)` or `@allow(doc-reference)` silences them where the warnings of a declaration are silenced: before a function for its doc and its body, before a statement for that statement, before `contract` for the whole contract; in a file without `contract`, the `allow` field of `lucid.json` only.
 
 **`unused-doc`: a doc comment that documents nothing.** Inside a function, before a statement or at the end of a block, write `//`:
 
@@ -160,3 +163,52 @@ Coin.luc:6:9: warning[doc-tag]: `@return` is not a Lucid doc tag: say what the f
 | A paragraph after the tags | The paragraph before the first tag |
 | `# Errors` in the doc of a function, `# Parameters` or `# Arguments` in the doc of a function or a method | One `@error` or `@param` line per entry |
 | `/** … */` before a declaration, `//!` at the top of a file | `///` at the start of each line, before the declaration |
+
+**`doc-reference`: a tag or a link that names nothing.** Each name of a tag or a link is looked up, with the closest names when it names nothing:
+
+```lucid
+contract Vault {
+    const ERR_ZERO = err(100);
+    map balances: Map<principal, uint>;
+
+    /// Adds `amount` to the balance of the caller; see [balance].
+    ///
+    /// @param amout The micro-STX to add.
+    /// @error ERR_ZERO
+    /// @error ERR_EMPTY The amount is zero.
+    public fn deposit(amount: uint): Result<bool, uint> {
+        require(amount > 0, ERR_ZERO);
+        balances[tx.sender] = (balances[tx.sender] ?? 0) + amount;
+        return ok(true);
+    }
+
+    readonly fn balance_of(who: principal): uint {
+        return balances[who] ?? 0;
+    }
+}
+```
+
+```text
+Vault.luc:5:57: warning[doc-reference]: `[balance]` links to nothing: no declaration, import or parameter is named `balance`; did you mean `balances`? Brackets without a link are written `\[balance\]`, and code `` `balance` ``
+ 5 |     /// Adds `amount` to the balance of the caller; see [balance].
+   |                                                         ^^^^^^^^^
+Vault.luc:7:16: warning[doc-reference]: `@param amout` names no parameter of `deposit`: its parameter is `amount`; did you mean `amount`?
+ 7 |     /// @param amout The micro-STX to add.
+   |                ^^^^^
+Vault.luc:9:16: warning[doc-reference]: `@error ERR_EMPTY` names no constant of the contract; its error constants are `ERR_ZERO`
+ 9 |     /// @error ERR_EMPTY The amount is zero.
+   |                ^^^^^^^^^
+```
+
+| Written | What `doc-reference` says |
+|---|---|
+| `@param` with a name that is not a parameter of the function or the method | Its parameters, and the closest one; or that it has none |
+| `@param token-id`, the Clarity spelling of a parameter (or its `@name`) | The Lucid name, `token_id` |
+| `@param amount` twice; `@param amount` without text; `@param` without a name | One line per parameter, with what it is |
+| `@error` with a name that is no constant | The closest error constant, or the list of them when there are few |
+| `@error LIMIT`, a constant whose value is not `err(…)` | An `@error` names an error constant |
+| `@error ERR_OUT_OF_RANGE`, a constant imported `as ERR_RANGE` | The name of the import, `ERR_RANGE` |
+| `@error ERR_X` twice; `@error` without a name | One line per error |
+| `[name]` that names nothing | The closest name; `\[name\]` for brackets, `` `name` `` for code |
+| `[get-balance]`, the Clarity spelling of a name | The Lucid name, `[get_balance]` |
+| `[Quote.prise]`, a member that the struct or the interface does not have; `[tx.sender]`, a member of something else | Its fields or methods, and the closest one; `` `tx.sender` `` for code |

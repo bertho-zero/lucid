@@ -1,0 +1,96 @@
+// doc-reference: a tag or a link of a doc comment that names nothing: `@param` that names no
+// parameter of the function (or its Clarity spelling), twice, without text or without a name;
+// `@error` that names no constant, a constant that is not `err(…)`, an imported constant by its
+// name in its file, twice or without a name; a `[link]` to nothing, to a missing field, to a
+// member of what is neither a struct nor an interface, or in its Clarity spelling. The names of
+// the contract, its imports, the parameters, the fields and methods, a definition of a `clarity`
+// block, and a constant whose value is another error constant resolve.
+// warning 29:25 [doc-reference] `[ERR_LIMIT]` links to nothing: no declaration, import or parameter is named `ERR_LIMIT`. Brackets without a link are written `\[ERR_LIMIT\]`, and code `` `ERR_LIMIT` ``
+// warning 29:38 [doc-reference] `[Quote.prise]` links to nothing: `Quote` has no field `prise`; its fields are `seller` and `price`; did you mean `price`?
+// warning 29:53 [doc-reference] `[tx.sender]` links to nothing: `tx` is not a struct or an interface of the contract; code is written `` `tx.sender` ``
+// warning 29:66 [doc-reference] `[list-quote]`: write the Lucid name, `list_quote`; `list-quote` is its Clarity name
+// warning 30:5 [doc-reference] `[nowhere]` links to nothing: no declaration, import or parameter is named `nowhere`. Brackets without a link are written `\[nowhere\]`, and code `` `nowhere` ``
+// warning 47:16 [doc-reference] `@param qoute` names no parameter of `list_quote`: its parameters are `id` and `quote`; did you mean `quote`?
+// warning 48:16 [doc-reference] `@param quote_id` names no parameter of `list_quote`: its parameters are `id` and `quote`; did you mean `quote`?
+// warning 49:16 [doc-reference] `@param id` is written twice in the doc of `list_quote`: one line per parameter
+// warning 50:16 [doc-reference] `@param quote` has no text: say what the parameter is, or remove the line
+// warning 51:9 [doc-reference] `@param` names no parameter: write `@param name text`, the name as the signature writes it
+// warning 54:16 [doc-reference] `@error LIMIT` names a constant that is not an error: an `@error` names a constant whose value is `err(…)`
+// warning 55:16 [doc-reference] `@error ERR_LIMIT` names no constant of the contract; its error constants are `ERR_NONE`, `ERR_TOO_LATE` and `ERR_ZERO`
+// warning 56:16 [doc-reference] `@error ERR_LATE`: `ERR_LATE` is imported under the name `ERR_TOO_LATE`: write `ERR_TOO_LATE`
+// warning 58:16 [doc-reference] `@error ERR_ZERO` is written twice: one line per error
+// warning 59:9 [doc-reference] `@error` names no error constant: write `@error ERR_NAME text`
+// warning 79:16 [doc-reference] `@param id` names no parameter: `count` has none
+// warning 89:20 [doc-reference] `@param assets` names no parameter of the method `price`: its parameter is `asset`; did you mean `asset`?
+
+import { Quote, ERR_LATE as ERR_TOO_LATE } from "./shared/Quotes.luc";
+
+/// A market of [Quote]s; see [DocReference], [list_quote], [ERR_TOO_LATE] and [Quote.price].
+/// Errors: [ERR_ZERO], [ERR_LIMIT], [Quote.prise], [tx.sender], [list-quote], [`raw-price`],
+/// [nowhere].
+// `ERR_NONE` is another name for `ERR_ZERO`, which Clarinet flags.
+@allow(clarinet:error_const)
+contract DocReference {
+    /// The price is zero.
+    const ERR_ZERO = err(100);
+    /// The same error, under another name.
+    const ERR_NONE = ERR_ZERO;
+    /// The highest price.
+    const LIMIT = 1000u;
+
+    /// The quotes, by identifier.
+    map quotes: Map<uint, Quote>;
+
+    /// Records `quote` under `id`; [quote] is checked first.
+    ///
+    /// @param id The identifier.
+    /// @param qoute The quote.
+    /// @param quote_id The identifier again.
+    /// @param id Twice.
+    /// @param quote
+    /// @param
+    /// @error ERR_ZERO The price is zero.
+    /// @error ERR_NONE
+    /// @error LIMIT The price is too high.
+    /// @error ERR_LIMIT The price is too high.
+    /// @error ERR_LATE Too late.
+    /// @error ERR_TOO_LATE Too late.
+    /// @error ERR_ZERO Again.
+    /// @error
+    public fn list_quote(id: uint, quote: Quote): Result<bool, uint> {
+        require(quote.price > 0, ERR_ZERO);
+        require(quote.price > 1, ERR_NONE);
+        require(quote.price <= LIMIT, ERR_TOO_LATE);
+        quotes[id] = quote;
+        return ok(true);
+    }
+
+    /// The quote of `id`.
+    ///
+    /// @param id The identifier.
+    /// @param quote Not a parameter.
+    @allow(doc-reference)
+    readonly fn quote_of(id: uint): Quote? {
+        return quotes[id];
+    }
+
+    /// The number of quotes.
+    ///
+    /// @param id Not a parameter.
+    readonly fn count(): uint {
+        return 0;
+    }
+
+    /// A source of prices.
+    interface source {
+        /// The price of [asset].
+        ///
+        /// @param asset The asset.
+        /// @param assets The assets.
+        fn price(asset: principal): Result<uint, uint>;
+    }
+
+    clarity {
+        (define-read-only (raw-price) u1)
+    }
+}

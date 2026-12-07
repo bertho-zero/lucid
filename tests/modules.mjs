@@ -256,18 +256,20 @@ try {
   }));
   assert.equal(spawnSync(compiler, [...buildArgs, '--deny-warnings', '--clarinet', clarinet], options).stderr, '');
   write('types/Sale.luc', sale);
-  // Doc comments in a library (v0.13): `doc-tag` and `unused-doc` reported in the library, at
+  // Doc comments in a library (v0.13): `doc-tag`, `doc-reference` (a link resolved among the
+  // declarations and the imports of the library) and `unused-doc` reported in the library, at
   // their position, silenced by the `allow` of the manifest, a library having no `contract`.
-  write('types/Sale.luc', sale + '/// @notice An offer.\nconst DOCUMENTED = 1u;\n/// Nothing follows.\n');
+  write('types/Sale.luc', sale + '/// @notice An [Offer] in [Money], not [Ofer].\nconst DOCUMENTED = 1u;\n/// Nothing follows.\n');
   const documented = spawnSync(compiler, [...buildArgs, '--clarinet', clarinet], options);
   assert.equal(documented.status, 0, documented.stderr);
   assert.deepEqual(documented.stderr.split('\n').filter(l => /warning\[/.test(l)).map(l => l.replace(/^.*types\/Sale\.luc:/, '')), [
     '7:5: warning[doc-tag]: `@notice` is not a Lucid doc tag: the first paragraph of a doc comment is its summary; remove `@notice`',
+    '7:40: warning[doc-reference]: `[Ofer]` links to nothing: no declaration, import or parameter is named `Ofer`; did you mean `Offer`? Brackets without a link are written `\\[Ofer\\]`, and code `` `Ofer` ``',
     '9:1: warning[unused-doc]: this doc comment documents nothing: a `///` comment goes just before the declaration it documents',
   ], documented.stderr);
   write('lucid.json', JSON.stringify({
     contracts: [{ name: 'shop', source: 'shop.luc' }, { name: 'echo', source: 'echo.luc' }, { name: 'coin', source: 'coin.luc' }],
-    dependencies: [{ name: 'traits', source: 'traits.clar' }], allow: ['unused-doc', 'doc-tag'],
+    dependencies: [{ name: 'traits', source: 'traits.clar' }], allow: ['unused-doc', 'doc-tag', 'doc-reference'],
   }));
   assert.equal(spawnSync(compiler, [...buildArgs, '--deny-warnings', '--clarinet', clarinet], options).stderr, '');
   write('types/Sale.luc', sale);
