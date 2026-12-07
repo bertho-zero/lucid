@@ -1,8 +1,6 @@
 mod ast;
 mod clarity;
 mod diagnostics;
-// Used by `lucidc fmt` from step 13c-2; until then by its tests only.
-#[cfg_attr(not(test), allow(dead_code))]
 mod fmt;
 mod lexer;
 mod lint;
@@ -27,10 +25,12 @@ const HELP: &str = "Lucid → Clarity
 Usage: lucidc INPUT.luc [OPTIONS]
        lucidc build [--manifest lucid.json] [--epoch 4.1] [--clarinet PATH] [--deny-warnings]
                     [--message-format human|json]
+       lucidc fmt [FILE.luc… | -] [--check] [--manifest lucid.json]
        lucidc --help | --version
 
 Compiles one contract, has Clarinet validate the Clarity produced, then writes it.
 `lucidc build` compiles the contracts of a project: see `lucidc build --help`.
+`lucidc fmt` formats Lucid sources: see `lucidc fmt --help`.
 
 Options:
   -o, --output OUTPUT.clar  write the checked contract to this file; without -o, it is
@@ -419,6 +419,9 @@ fn run() -> std::result::Result<(), Failure> {
     let mut args = args.into_iter().peekable();
     if args.next_if(|a| a == "build").is_some() {
         return project::build(args);
+    }
+    if args.next_if(|a| a == "fmt").is_some() {
+        return fmt::cli::run(args);
     }
     let mut input = None;
     let mut output = None;

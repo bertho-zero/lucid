@@ -114,7 +114,7 @@ manifest=$(./target/release/lucidc build) &&
 # (ok "CC")
 ```
 
-`lucidc build` prints the path of the `Clarinet.toml` it produced, under `build/4.1/`, and writes the Clarity to publish in the `out_dir` of [lucid.json](lucid.json), `examples/clarity/`; `lucidc build --check` checks it without writing anything. [Building a project](docs/project.md) describes the manifest, dependencies on deployed contracts and the build outputs; the [examples](docs/examples.md) page lists what each example shows.
+`lucidc build` prints the path of the `Clarinet.toml` it produced, under `build/4.1/`, and writes the Clarity to publish in the `out_dir` of [lucid.json](lucid.json), `examples/clarity/`; `lucidc build --check` checks it without writing anything. [Building a project](docs/project.md) describes the manifest, dependencies on deployed contracts and the build outputs; the [examples](docs/examples.md) page lists what each example shows. `lucidc fmt` lays out the sources in the one layout of Lucid, and `lucidc fmt --check` checks it ([Formatting](docs/formatting.md)).
 
 ## Project status
 

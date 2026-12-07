@@ -76,6 +76,10 @@ lucidc: error: 1 published file is not the Clarity compiled now: `lucidc build` 
 
 **The compiler pinned.** Another version of `lucidc` may write other Clarity for the same sources (0.13 rewrites the Clarity of 0.12, and the patch release 0.10.1 changed it too), and only the compiler decides it: Clarinet validates and lints, it writes nothing. To rebuild the published Clarity byte for byte, a project names the exact version that builds it, `"lucidc": "0.13.0"`: any other version refuses the manifest before reading a source, `` lucidc: error: <path>/lucid.json: this project pins lucidc 0.13.0, and this is lucidc 0.14.0: another version may produce other Clarity. Build it with lucidc 0.13.0, or change the pin and review the differences with `lucidc build --check` ``. The value is a version, `MAJOR.MINOR.PATCH` with an optional pre-release; a range (`^0.13`, `~0.13.0`) is refused. A build between two releases is a pre-release, `0.13.0-dev` for the development of 0.13, which no project pinned to a release accepts. `lucidc build` does not ask for a pin; `--check` suggests one when it finds a difference in a project without it.
 
+## Formatting the sources: `lucidc fmt`
+
+`lucidc fmt` lays out the sources of the project, the contracts of `lucid.json` and the files they import, in the one layout of Lucid; `lucidc fmt FILE.luc` formats files, and `lucidc fmt --check` writes nothing and fails if a file would change, for continuous integration. Only spaces, line breaks and trailing commas change: the Clarity is the same. The rules and the options are in [Formatting](formatting.md).
+
 ## Compiling a single contract
 
 On Linux x86-64, install Clarinet 4.2.0 and put it on the `PATH`. First build the compiler with `cargo build --release --locked`; it is produced in `target/release/lucidc`. Then run the following commands from the repository root. [Download Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0)

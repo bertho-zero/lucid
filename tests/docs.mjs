@@ -8,6 +8,11 @@
 //                            without any warning.
 //   ```lucid error           a program that the compiler refuses.
 //   ```lucid fragment        a part of a program (statements, `…`), not compiled.
+//   ```lucid unformatted     a source as someone may write it, not compiled: the ```lucid (or
+//                            ```lucid fragment) block that follows it, at most two lines of text
+//                            between them, is its text formatted by `lucidc fmt -`, exactly; a
+//                            snippet without `contract` is formatted inside
+//                            `contract Snippet { … }`, then taken out of it.
 //   <!-- lucid context: D -->  on the line before a snippet without `contract`: declarations
 //                            that it names and that the page shows elsewhere, written in
 //                            `contract Snippet { D` on the line before the snippet.
@@ -132,7 +137,17 @@ function forms(text) {
   return out;
 }
 
-const counts = {programs: 0, refused: 0, hidden: 0, files: 0, forms: 0, diagnostics: 0, fragments: 0, skipped: {}};
+const counts = {programs: 0, refused: 0, hidden: 0, files: 0, forms: 0, diagnostics: 0, fragments: 0, formatted: 0, skipped: {}};
+// A program that holds its contract or its imports, as opposed to declarations to wrap.
+const whole = text => /^(@\S+\s+)*contract\s/m.test(text) || /^import\s/m.test(text);
+// The text of `contract Snippet { … }` formatted, without its first and last lines and one level
+// of indentation.
+function unwrapped(text) {
+  const lines = text.split('\n');
+  assert.equal(lines.shift(), 'contract Snippet {');
+  assert.deepEqual(lines.splice(-2), ['}', '']);
+  return lines.map(l => l.startsWith('    ') ? l.slice(4) : l).join('\n') + '\n';
+}
 const skip = (why, page, b) => {
   counts.skipped[why] = (counts.skipped[why] ?? 0) + 1;
   if (list) console.log(`${page}:${b.line} skipped: ${why}`);
@@ -184,7 +199,24 @@ try {
         }
         continue;
       }
-      assert.ok(['', 'error'].includes(b.kind), `${where}: unknown kind \`${b.kind}\` (lucid, lucid error, lucid fragment, lucid file=PATH)`);
+      if (b.kind === 'unformatted') {
+        const next = all[index + 1];
+        if (!next || next.info !== 'lucid' || !['', 'fragment'].includes(next.kind) || next.gap > 2) {
+          failures.push(`${where}: a \`lucid unformatted\` block is followed by its text formatted, in a \`lucid\` block`);
+          continue;
+        }
+        const run = spawnSync(compiler, ['fmt', '-'], {input: whole(b.text) ? b.text : `contract Snippet {\n${b.text}}\n`, encoding: 'utf8'});
+        counts.formatted++;
+        if (list) console.log(`${where} unformatted, formatted at line ${next.line}`);
+        if (run.status !== 0) {
+          failures.push(`${where}: \`lucidc fmt\` refuses it:\n${run.stderr}`);
+          continue;
+        }
+        const formatted = whole(b.text) ? run.stdout : unwrapped(run.stdout);
+        if (formatted !== next.text) failures.push(`${where}: the block of line ${next.line} is not its text formatted:\n--- shown:\n${next.text}--- formatted:\n${formatted}`);
+        continue;
+      }
+      assert.ok(['', 'error'].includes(b.kind), `${where}: unknown kind \`${b.kind}\` (lucid, lucid error, lucid fragment, lucid unformatted, lucid file=PATH)`);
       const chained = b.hidden && all[index + 1]?.hidden;
       const shown = chained ? null : output(b, all[index + 1]);
       if (shown) used.add(index + 1);
@@ -201,10 +233,10 @@ try {
       const named = !shown ? null : shown.info === 'text' ? shown.text.match(/^(\S+\.luc):\d+:\d+: /)?.[1]
         : shown.info === 'json' ? shown.text.match(/"file":"([^"\/]+\.luc)"/)?.[1] : null;
       const name = file ?? b.hidden ?? named ?? 'Snippet.luc';
-      const whole = Boolean(b.hidden) || /^(@\S+\s+)*contract\s/m.test(b.text) || /^import\s/m.test(b.text);
-      if (!whole) assert.ok(!named, `${where}: a diagnostic is compared for a whole program only`);
-      assert.ok(!b.context || !whole, `${where}: a context is given to a snippet without \`contract\``);
-      if (!file) writeFileSync(join(workspace, name), whole ? b.text : `contract Snippet { ${b.context}\n${b.text}}\n`);
+      const complete = Boolean(b.hidden) || whole(b.text);
+      if (!complete) assert.ok(!named, `${where}: a diagnostic is compared for a whole program only`);
+      assert.ok(!b.context || !complete, `${where}: a context is given to a snippet without \`contract\``);
+      if (!file) writeFileSync(join(workspace, name), complete ? b.text : `contract Snippet { ${b.context}\n${b.text}}\n`);
       const others = contracts.filter(c => c.path !== name && c.name !== b.without);
       const format = shown?.info === 'json' ? ['--message-format', 'json'] : [];
       const run = spawnSync(compiler, [name, '--clarinet', clarinet, ...format, ...dependencies(b.text, others)], {cwd: workspace, encoding: 'utf8'});
@@ -247,7 +279,7 @@ try {
   console.log(`docs: ${pages.length} pages · ${counts.programs} programs compiled, ${counts.refused} refused as shown, ` +
     `${counts.hidden} not shown (their diagnostics are), ${counts.files} files imported · ` +
     `${counts.forms} Clarity forms and ${counts.diagnostics} diagnostics compared exactly · ` +
-    `${counts.fragments} fragments · not checked: ${skipped}`);
+    `${counts.fragments} fragments · ${counts.formatted} formatted as shown · not checked: ${skipped}`);
 } finally {
   rmSync(temporary, {recursive: true, force: true});
 }

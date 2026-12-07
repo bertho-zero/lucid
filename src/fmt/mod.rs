@@ -4,6 +4,7 @@
 // `syntax.rs` reads the source again, by the grammar of parser.rs, into a document that
 // `doc.rs` lays out in 100 columns. Comments and blank lines are read from the gaps between
 // tokens. The rules are documented in docs/formatting.md.
+pub mod cli;
 mod doc;
 mod syntax;
 #[cfg(test)]

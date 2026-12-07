@@ -87,7 +87,8 @@ fn parse_manifest(text: &str) -> Result<Manifest, String> {
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 // The `lucidc` field of a manifest: an exact version, `MAJOR.MINOR.PATCH` with an optional
 // pre-release (`0.13.0-dev`), which must be this one.
-fn pinned(version: &str) -> Result<(), String> {
+// `format`: for `lucidc fmt`, whose layout may change between versions as the Clarity may.
+fn pinned(version: &str, format: bool) -> Result<(), String> {
     let (core, pre) = version.split_once('-').unwrap_or((version, ""));
     let numbers: Vec<&str> = core.split('.').collect();
     let number = |n: &&str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
@@ -101,6 +102,13 @@ fn pinned(version: &str) -> Result<(), String> {
         return Err(format!(
             "`lucidc` is the exact version of the compiler that builds the project, such as \
              \"{VERSION}\", not `{version}`"
+        ));
+    }
+    if version != VERSION && format {
+        return Err(format!(
+            "this project pins lucidc {version}, and this is lucidc {VERSION}: another version \
+             may lay out its sources otherwise. Format them with lucidc {version}, or change the \
+             pin and review the differences with `lucidc fmt --check`"
         ));
     }
     if version != VERSION {
@@ -147,6 +155,23 @@ pub fn build(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
     Ok(())
 }
 
+// The Lucid sources of the contracts of a project, for `lucidc fmt`, relative to the folder of
+// the current directory as the manifest path is. The manifest is read as for a build, its pin
+// included: another version of the compiler may format otherwise.
+pub fn sources(path: &Path) -> Result<Vec<PathBuf>, Failure> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let manifest = parse_manifest(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Some(version) = &manifest.lucidc {
+        pinned(version, true).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    let root = path.parent().unwrap_or(Path::new(""));
+    Ok(manifest
+        .contracts
+        .into_iter()
+        .map(|c| root.join(c.source))
+        .collect())
+}
+
 // Builds the project; with `check`, writes nothing and compares the files of `out_dir` with the
 // Clarity compiled (`None` when they are the same).
 fn compile_project(
@@ -164,7 +189,7 @@ fn compile_project(
     let manifest = parse_manifest(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     // Before any source is read: another compiler would not give the published Clarity.
     if let Some(version) = &manifest.lucidc {
-        pinned(version).map_err(|e| format!("{}: {e}", path.display()))?;
+        pinned(version, false).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     let pinned_here = manifest.lucidc.is_some();
     let out_dir = manifest.out_dir.as_ref().map(|dir| root.join(dir));
@@ -448,21 +473,26 @@ mod tests {
         let manifest = parse_manifest(r#"{"contracts": []}"#).unwrap();
         assert_eq!((manifest.out_dir, manifest.lucidc), (None, None));
         // The version of this compiler, exactly; any other is refused, and so is a range.
-        assert_eq!(pinned(VERSION), Ok(()));
+        assert_eq!(pinned(VERSION, false), Ok(()));
+        assert_eq!(pinned(VERSION, true), Ok(()));
         for other in ["0.12.0", "0.13.0", "1.0.0", "0.13.0-rc.1", "0.13.0-dev2"] {
-            let refused = pinned(other).unwrap_err();
+            let refused = pinned(other, false).unwrap_err();
             assert!(
                 refused.starts_with(&format!(
                     "this project pins lucidc {other}, and this is lucidc {VERSION}: "
                 )),
                 "{refused}"
             );
+            assert!(refused.contains("`lucidc build --check`"), "{refused}");
+            // `lucidc fmt` honours the pin too: its layout may change with the version.
+            let refused = pinned(other, true).unwrap_err();
+            assert!(refused.contains("`lucidc fmt --check`"), "{refused}");
         }
         for malformed in [
             "", "latest", "0.13", "^0.13.0", "~0.13.0", ">=0.13.0", "0.13.0-", "0.13.x", "v0.13.0",
             "0.13.0 ",
         ] {
-            let refused = pinned(malformed).unwrap_err();
+            let refused = pinned(malformed, false).unwrap_err();
             assert!(
                 refused.starts_with("`lucidc` is the exact version of the compiler"),
                 "{malformed}: {refused}"

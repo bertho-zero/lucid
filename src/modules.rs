@@ -549,7 +549,7 @@ impl Modules {
 }
 
 // `file`, written in an import, from the folder of the importing file: `./` steps are dropped.
-fn joined(folder: &Path, file: &str) -> PathBuf {
+pub fn joined(folder: &Path, file: &str) -> PathBuf {
     let mut out = folder.to_owned();
     for part in Path::new(file).components() {
         match part {
