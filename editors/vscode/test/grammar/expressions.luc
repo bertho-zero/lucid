@@ -1,0 +1,66 @@
+// SYNTAX TEST "source.lucid" "expressions"
+contract Expressions {
+    readonly fn f(o: uint?, xs: List<uint, 3>, type: uint): uint {
+//  ^^^^^^^^ storage.modifier.lucid
+//                              ^^^^ support.type.lucid
+//                       ^ keyword.operator.lucid
+        let a = o ?? return 0;
+//      ^^^ keyword.declaration.lucid
+//                ^^ keyword.operator.coalesce.lucid
+//                   ^^^^^^ keyword.control.return.lucid
+        require(tx.sender != contract.caller, err(1u));
+//      ^^^^^^^ keyword.control.return.lucid
+//              ^^ variable.language.root.lucid
+//                 ^^^^^^ variable.other.property.lucid
+//                        ^^ keyword.operator.comparison.lucid
+//                           ^^^^^^^^ variable.language.root.lucid
+//                                            ^^^ support.function.constructor.lucid
+        if let some(v) = o { print(v); } else if a > 1 && !(a >= 2) { }
+//      ^^ keyword.control.conditional.lucid
+//             ^^^^ support.function.constructor.lucid
+//                           ^^^^^ entity.name.function.call.lucid
+//                                       ^^^^ keyword.control.conditional.lucid
+//                                                     ^^ keyword.operator.logical.lucid
+//                                                            ^^ keyword.operator.comparison.lucid
+        let b = match o { some(v) => v, none => 0 };
+//              ^^^^^ keyword.control.conditional.lucid
+//                                ^^ keyword.operator.lucid
+//                                      ^^^^ constant.language.none.lucid
+        let c = xs.map(double).len() + clarity::bit_and(1, 2) + clarity::`+`(1, 2) + .other.read();
+//                 ^^^ entity.name.function.member.lucid
+//                             ^^^ entity.name.function.member.lucid
+//                                     ^^^^^^^ keyword.other.clarity.lucid
+//                                              ^^^^^^^ support.function.clarity.lucid
+//                                                                       ^^^ support.function.clarity.lucid
+//                                                                                    ^^^^^ entity.name.namespace.contract.lucid
+//                                                                                          ^^^^ entity.name.function.member.lucid
+        let d = from_consensus_buff<uint>(0x0102) ?? u"\u{e9}";
+//              ^^^^^^^^^^^^^^^^^^^ support.function.builtin.lucid
+//                                        ^^^^^^ constant.numeric.buffer.lucid
+//                                                   ^^ string.quoted.double.lucid
+//                                                     ^^ constant.character.escape.lucid
+        let e = as contract with stx(1), ft(coin, 2) { 1 }!;
+//              ^^ keyword.other.asset.lucid
+//                 ^^^^^^^^ keyword.other.asset.lucid
+//                          ^^^^ keyword.other.asset.lucid
+//                               ^^^ entity.name.function.call.lucid
+        let f = restrict assets of tx.sender { 2 }?;
+//              ^^^^^^^^ keyword.other.asset.lucid
+//                       ^^^^^^ keyword.other.asset.lucid
+//                              ^^ keyword.other.asset.lucid
+        let g = clarity<uint> { (+ u1 u2) };
+//              ^^^^^^^ keyword.other.clarity.lucid
+//                      ^^^^ support.type.primitive.lucid
+//                               ^ entity.name.function.clarity
+//                                 ^^ constant.numeric.clarity
+        let h = { ...b, x: [1, 2], y: block.info(1).time };
+//                ^^^ keyword.operator.lucid
+//                                    ^^^^^ variable.language.root.lucid
+//                                          ^^^^ entity.name.function.member.lucid
+//                                                  ^^^^ variable.other.property.lucid
+        a + b * c - d % e + f + g + h + type + `getRawValue`
+//            ^ keyword.operator.arithmetic.lucid
+//                                      ^^^^ variable.other.lucid
+//                                             ^^^^^^^^^^^^^ variable.other.quoted.lucid
+    }
+}

@@ -1,0 +1,23 @@
+// SYNTAX TEST "source.lucid" "comments"
+/// The vault. See [MAX_SUPPLY] and `x ?? 0`.
+// <--- comment.line.documentation.lucid
+//                 ^^^^^^^^^^^^ markup.underline.link.lucid
+//                                  ^^^^^^^^ markup.inline.raw.lucid
+/// @param amount how many
+//  ^^^^^^ storage.type.class.doc.lucid
+//         ^^^^^^ variable.parameter.doc.lucid
+/// @error ERR_OWNER not the owner
+//  ^^^^^^ storage.type.class.doc.lucid
+//         ^^^^^^^^^ variable.other.constant.doc.lucid
+//// an ordinary comment
+// <---- comment.line.double-slash.lucid
+// const X = 1;
+// ^^^^^ comment.line.double-slash.lucid
+/* a /* nested */ comment */ contract Vault {
+//                ^^^^^^^^^^ comment.block.lucid
+//                           ^^^^^^^^ keyword.declaration.contract.lucid
+    const X = /* inline */ 1; // trailing
+//               ^^^^^^ comment.block.lucid
+//                         ^ constant.numeric.integer.lucid
+//                               ^^^^^^^^ comment.line.double-slash.lucid
+}

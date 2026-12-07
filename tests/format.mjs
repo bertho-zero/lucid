@@ -186,11 +186,11 @@ try {
   r = fmt(['--check', ...repository], {cwd: root});
   check(r, 0, 'the repository is formatted');
   // Every source of the repository, tracked or new and not ignored (git ls-files), but the inputs
-  // of refusals, the reproductions, and the highlight tests of the tree-sitter grammar, whose
-  // comments point at columns of the line above (v0.14).
+  // of refusals, the reproductions, and the highlighting tests of the editors (editors/*/test/),
+  // whose comments point at columns of the line above (v0.14).
   const sources = [...new Set(execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '*.luc'], {cwd: root, encoding: 'utf8'})
     .split('\0').filter(Boolean))].sort()
-    .filter(path => existsSync(join(root, path)) && !/^tests\/[^/]+\/invalid\//.test(path) && !path.startsWith('corpus/repro/') && !path.startsWith('editors/tree-sitter-lucid/test/'));
+    .filter(path => existsSync(join(root, path)) && !/^tests\/[^/]+\/invalid\//.test(path) && !path.startsWith('corpus/repro/') && !/^editors\/[^/]+\/test\//.test(path));
   assert.ok(sources.length >= 66, `${sources.length} sources`);
   check(fmt(['--check', ...sources], {cwd: root}), 0, 'every source but the inputs of refusals and the reproductions');
 

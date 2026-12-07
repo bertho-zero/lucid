@@ -1,0 +1,84 @@
+// SYNTAX TEST "source.lucid" "declarations"
+import { Quote, ERR_X as ERR_Y } from "./types/Sale.luc";
+// <------ keyword.other.import.lucid
+//       ^^^^^ entity.name.type.lucid
+//              ^^^^^ variable.other.constant.lucid
+//                    ^^ keyword.other.import.lucid
+//                               ^^^^ keyword.other.import.lucid
+//                                    ^^^^^^^^^^^^^^^^^^ string.quoted.double.lucid
+import coin, { sip-010-trait as Sip010 } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;
+//                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ constant.other.principal.lucid
+//                                                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^ entity.name.namespace.contract.lucid
+//                              ^^^^^^ entity.name.type.lucid
+@allow(unwrap-panic, clarinet:unused_const)
+// <------ meta.attribute.lucid
+//     ^^^^^^^^^^^^ constant.other.warning.lucid
+//                   ^^^^^^^^^^^^^^^^^^^^^ constant.other.warning.lucid
+@abi(kebab)
+//   ^^^^^ entity.name.function.attribute.lucid
+contract Token implements Sip010, .traits::reader {
+// <-------- keyword.declaration.contract.lucid
+//       ^^^^^ entity.name.type.contract.lucid
+//             ^^^^^^^^^^ keyword.other.import.lucid
+//                                 ^^^^^^ entity.name.namespace.contract.lucid
+//                                       ^^ keyword.operator.lucid
+    const MAX_SUPPLY: uint = 1_000_000u;
+//  ^^^^^ keyword.declaration.lucid
+//        ^^^^^^^^^^ variable.other.constant.lucid
+//                    ^^^^ support.type.primitive.lucid
+//                           ^^^^^^^^^^ constant.numeric.integer.lucid
+    @name("Total-Supply")
+//   ^^^^ entity.name.function.attribute.lucid
+//        ^^^^^^^^^^^^^^ string.quoted.double.lucid
+    state total_supply: uint = 0;
+//  ^^^^^ keyword.declaration.lucid
+//        ^^^^^^^^^^^^ variable.other.definition.lucid
+    map balances: Map<principal, { amount: uint }>;
+//  ^^^ keyword.declaration.lucid
+//                ^^^ support.type.lucid
+//                    ^^^^^^^^^ support.type.primitive.lucid
+    fungible coin: Token(max_supply: 1_000u);
+//  ^^^^^^^^ keyword.declaration.lucid
+//                 ^^^^^ support.type.lucid
+//                       ^^^^^^^^^^ variable.other.property.lucid
+    nonfungible art: Token<uint>;
+//  ^^^^^^^^^^^ keyword.declaration.lucid
+    struct Entry { owner: principal, `Raw_Field`: uint }
+//  ^^^^^^ keyword.declaration.struct.lucid
+//         ^^^^^ entity.name.type.lucid
+//                                   ^^^^^^^^^^^ variable.other.quoted.lucid
+    type Memo = Buff<34>?;
+//  ^^^^ keyword.declaration.type.lucid
+//       ^^^^ entity.name.type.lucid
+//              ^^^^ support.type.lucid
+//                   ^^ constant.numeric.integer.lucid
+    interface feed {
+//  ^^^^^^^^^ keyword.declaration.interface.lucid
+//            ^^^^ entity.name.type.interface.lucid
+        fn price(asset: principal): Result<uint, uint>;
+//      ^^ keyword.declaration.function.lucid
+//         ^^^^^ entity.name.function.lucid
+//                                  ^^^^^^ support.type.lucid
+    }
+    public fn transfer(amount: uint, to: principal, t: Trait<feed>): Result<bool, uint> {
+//  ^^^^^^ storage.modifier.lucid
+//         ^^ keyword.declaration.function.lucid
+//            ^^^^^^^^ entity.name.function.lucid
+//                                                     ^^^^^ support.type.lucid
+//                                                                          ^^^^ support.type.primitive.lucid
+        return ok(true);
+//      ^^^^^^ keyword.control.return.lucid
+//             ^^ support.function.constructor.lucid
+//                ^^^^ constant.language.boolean.lucid
+    }
+    clarity {
+//  ^^^^^^^ keyword.other.clarity.lucid
+        (define-read-only (raw) { a: "}" }) ;; Clarity
+//       ^^^^^^^^^^^^^^^^ entity.name.function.clarity
+//                                   ^^^ string.quoted.double.clarity
+//                                          ^^^^^^^^^^ comment.line.semicolon.clarity
+    }
+    const AFTER = none;
+//  ^^^^^ keyword.declaration.lucid
+//                ^^^^ constant.language.none.lucid
+}

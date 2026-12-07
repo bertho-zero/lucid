@@ -1,6 +1,28 @@
 # Editors
 
-Lucid sources are `.luc` files. An editor highlights them with the [tree-sitter grammar](#the-tree-sitter-grammar) of the repository, shows the diagnostics of the compiler with [`lucidc check`](#diagnostics-and-formatting-in-any-editor), and formats them with `lucidc fmt -`.
+Lucid sources are `.luc` files. VS Code has an [extension](#vs-code), « Lucid for Stacks »; other editors highlight them with the [tree-sitter grammar](#the-tree-sitter-grammar) of the repository, show the diagnostics of the compiler with [`lucidc check`](#diagnostics-and-formatting-in-any-editor), and format them with `lucidc fmt -`.
+
+## VS Code
+
+The extension « Lucid for Stacks », [editors/vscode](../editors/vscode/README.md), highlights Lucid sources, the ```` ```lucid ```` blocks of Markdown files and the Clarity of a `clarity` block; shows the errors and warnings of `lucidc check` when a source is saved; formats with `lucidc fmt -`; and continues a `///` doc comment when Enter is pressed. Its version is that of `lucidc`, and it needs `lucidc` 0.14 or later and Clarinet 4.2.0, which it runs and does not ship.
+
+It is not on the Visual Studio Marketplace nor on Open VSX. Install the `.vsix` that each run of the [continuous integration](https://github.com/bertho-zero/lucid/actions/workflows/ci.yml) builds (the artifact `lucid-vscode`, a zip that holds it), or build it from the repository, then install it:
+
+```bash
+npm ci --ignore-scripts --prefix editors/vscode
+npm run package --prefix editors/vscode -- --out "$PWD/lucid-vscode.vsix"
+code --install-extension lucid-vscode.vsix
+```
+
+**On save**, it runs `lucidc check --message-format json` on the project of the nearest `lucid.json` (in the folder of the file or above it) when that manifest lists the file in `contracts`, or when the file is a module, which has no `contract`; on the file alone otherwise; and for a module outside any project, it checks its syntax only. The diagnostics of a run replace those of the previous run of the same project or file. A warning has its name as code, linked to [Warnings](warnings.md); an error has the stage that refused it (`syntax`, `types`, `clarinet`…), the `origin` of its JSON; the warnings about an unused name fade it. *Lucid: Check* runs the check on the current file, and *Lucid: Show Output* shows what ran.
+
+| Setting | Default | |
+|---|---|---|
+| `lucid.path` | `lucidc` | The compiler: a name looked up in the `PATH`, or a path, absolute or relative to the workspace folder (`${workspaceFolder}/target/release/lucidc` in the repository of Lucid) |
+| `lucid.checkOnSave` | `true` | Run `lucidc check` when a source is saved |
+| `lucid.checkOnOpen` | `false` | Also run it when a source is opened, once for its project |
+
+A compiler that cannot be started is reported once, with a button to `lucid.path`. Formatting is *Format Document*; to format on save, `"[lucid]": { "editor.formatOnSave": true }` in the settings. In an untrusted folder, the extension highlights and runs nothing, and `lucid.path` of the workspace is read only once the folder is trusted.
 
 ## Diagnostics and formatting in any editor
 

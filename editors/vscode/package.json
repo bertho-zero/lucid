@@ -1,0 +1,135 @@
+{
+  "name": "lucid",
+  "displayName": "Lucid for Stacks",
+  "description": "Lucid, a language for Stacks smart contracts that compiles to readable Clarity: highlighting, the diagnostics of lucidc on save, formatting with lucidc fmt",
+  "version": "0.14.0-dev",
+  "publisher": "unpublished",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bertho-zero/lucid.git",
+    "directory": "editors/vscode"
+  },
+  "homepage": "https://github.com/bertho-zero/lucid/blob/main/docs/editors.md",
+  "bugs": {
+    "url": "https://github.com/bertho-zero/lucid/issues"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Formatters"
+  ],
+  "keywords": [
+    "lucid",
+    "clarity",
+    "stacks",
+    "smart contracts"
+  ],
+  "main": "./src/extension.js",
+  "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In an untrusted folder, Lucid sources are highlighted, and lucidc is not run.",
+      "restrictedConfigurations": [
+        "lucid.path"
+      ]
+    },
+    "virtualWorkspaces": {
+      "supported": "limited",
+      "description": "lucidc reads the sources on disk: in a virtual folder, Lucid sources are only highlighted."
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "lucid",
+        "aliases": [
+          "Lucid",
+          "lucid"
+        ],
+        "extensions": [
+          ".luc"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "lucid",
+        "scopeName": "source.lucid",
+        "path": "./syntaxes/lucid.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.clarity": "clarity"
+        }
+      },
+      {
+        "scopeName": "markdown.lucid.codeblock",
+        "path": "./syntaxes/markdown-lucid.tmLanguage.json",
+        "injectTo": [
+          "text.html.markdown"
+        ],
+        "embeddedLanguages": {
+          "meta.embedded.block.lucid": "lucid"
+        }
+      }
+    ],
+    "commands": [
+      {
+        "command": "lucid.check",
+        "title": "Check",
+        "category": "Lucid"
+      },
+      {
+        "command": "lucid.showOutput",
+        "title": "Show Output",
+        "category": "Lucid"
+      }
+    ],
+    "configuration": {
+      "title": "Lucid",
+      "properties": {
+        "lucid.path": {
+          "type": "string",
+          "default": "lucidc",
+          "scope": "machine-overridable",
+          "markdownDescription": "The `lucidc` compiler: a name looked up in the `PATH`, or a path, absolute or relative to the workspace folder; `${workspaceFolder}` stands for that folder."
+        },
+        "lucid.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Run `lucidc check` when a `.luc` file is saved, and show its errors and warnings."
+        },
+        "lucid.checkOnOpen": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Also run `lucidc check` when a `.luc` file is opened, once for its project."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[lucid]": {
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test test/ && npm run test:grammar && tsc -p jsconfig.json",
+    "test:grammar": "vscode-tmgrammar-test --grammar syntaxes/lucid.tmLanguage.json \"test/grammar/*.luc\"",
+    "vscode:prepublish": "node scripts/licence.mjs",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "@types/vscode": "1.90.0",
+    "@vscode/vsce": "4.1.1",
+    "typescript": "5.9.3",
+    "vscode-oniguruma": "1.7.0",
+    "vscode-textmate": "7.0.4",
+    "vscode-tmgrammar-test": "0.1.3"
+  }
+}

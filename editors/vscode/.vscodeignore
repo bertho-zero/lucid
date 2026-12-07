@@ -1,0 +1,9 @@
+# The package holds the manifest, the sources, the grammars, the language configuration, the
+# README and the LICENSE; not the tests nor the tooling.
+**
+!package.json
+!README.md
+!LICENSE
+!language-configuration.json
+!src/**
+!syntaxes/**

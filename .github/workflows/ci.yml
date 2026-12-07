@@ -56,6 +56,7 @@ jobs:
           cache-dependency-path: |
             tests/package-lock.json
             editors/tree-sitter-lucid/package-lock.json
+            editors/vscode/package-lock.json
 
       - name: Install Clarinet
         run: |
@@ -108,6 +109,20 @@ jobs:
           echo "$TREE_SITTER_SHA256  editors/tree-sitter-lucid/node_modules/tree-sitter-cli/tree-sitter" \
             | sha256sum --check --strict
           npm test --prefix editors/tree-sitter-lucid
+      # The VS Code extension (editors/vscode). Its tooling, pinned by its package-lock.json, is
+      # installed without running any install script: none of it needs one to test and package.
+      # Its tests run the lucidc built above; the .vsix is an artifact of the run, published
+      # nowhere.
+      - name: VS Code extension
+        run: |
+          npm ci --ignore-scripts --prefix editors/vscode
+          npm test --prefix editors/vscode
+          npm run package --prefix editors/vscode -- --out "$RUNNER_TEMP/lucid-vscode.vsix"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lucid-vscode
+          path: ${{ runner.temp }}/lucid-vscode.vsix
+          if-no-files-found: error
 
       - name: Tree unchanged
         run: |
