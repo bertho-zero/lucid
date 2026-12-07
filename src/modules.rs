@@ -3,6 +3,7 @@
 // A file without `contract` (a library) holds only these; a contract file shares them too.
 // Functions, state, maps, tokens and traits are never imported from a file: they belong to a
 // deployed contract, imported by its name (`import coin from .clarity_coin;`, parser.rs).
+use crate::docs::{self, Mode};
 use crate::{ast::*, diagnostic, diagnostic_on, failure, parser::Parser, Failure};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -42,6 +43,11 @@ struct Shared {
     // An integer literal written without a suffix in a constant without annotation: its type
     // would come from the uses in each importing file. Its text.
     untyped: Option<String>,
+    // Its doc comment, copied with it (v0.13), and its file as the diagnostics name it, with its
+    // text: a line that cannot be published is reported there.
+    doc: Option<Doc>,
+    shown: PathBuf,
+    text: Rc<str>,
 }
 impl Shared {
     fn id(&self) -> (PathBuf, String) {
@@ -83,6 +89,9 @@ pub struct Modules {
     pub warnings: Vec<crate::Diagnostic>,
     // The `allow` of the manifest.
     pub allow: Vec<String>,
+    // What the published Clarity holds of the doc comments: the doc of an imported constant is
+    // copied with it.
+    pub emission: Mode,
 }
 
 impl Modules {
@@ -109,7 +118,7 @@ impl Modules {
         let imported = self.imports(path, source, &module);
         self.loading.pop();
         let imported = imported?;
-        let declarations = Self::declarations(path, source, &imported)?;
+        let declarations = Self::declarations(path, source, &imported, self.emission)?;
         let at = module.preamble();
         module.decls.splice(at..at, declarations);
         module.resolved = true;
@@ -119,7 +128,12 @@ impl Modules {
     // The structs and the constants a contract imports, as its declarations: the structs, then
     // the constants in the order of their dependencies. A constant that an imported constant
     // uses is copied too, under its name, without being in the scope of the source.
-    fn declarations(path: &Path, source: &str, imported: &Imported) -> FileResult<Vec<Decl>> {
+    fn declarations(
+        path: &Path,
+        source: &str,
+        imported: &Imported,
+        emission: Mode,
+    ) -> FileResult<Vec<Decl>> {
         let mut decls = vec![];
         let item = |local: &str| {
             imported
@@ -164,6 +178,7 @@ impl Modules {
         let mut copy = Copy {
             path,
             source,
+            emission,
             named,
             done: BTreeSet::new(),
             decls: &mut decls,
@@ -417,7 +432,7 @@ impl Modules {
                             ),
                         ));
                     }
-                    values.insert(name.text.clone(), (name, annotation, value));
+                    values.insert(name.text.clone(), (name, annotation, value, d.doc));
                 }
                 DeclKind::Fn(_, name, ..) => {
                     others.insert(name.text.clone(), "a function");
@@ -456,6 +471,8 @@ impl Modules {
             source,
             line: &line,
             values,
+            shown: path,
+            text: source.into(),
             imported,
             scope: &mut scope,
             done: BTreeMap::new(),
@@ -596,7 +613,10 @@ struct Constants<'a, 'b> {
     path: &'a Path,
     source: &'a str,
     line: &'a dyn Fn(At) -> usize,
-    values: BTreeMap<String, (Name, Option<Type>, Expr)>,
+    values: BTreeMap<String, (Name, Option<Type>, Expr, Option<Doc>)>,
+    // The file as the diagnostics name it, and its text.
+    shown: &'a Path,
+    text: Rc<str>,
     imported: &'b mut Imported,
     scope: &'b mut Scope,
     done: BTreeMap<String, std::result::Result<Rc<Shared>, String>>,
@@ -617,11 +637,11 @@ impl Constants<'_, '_> {
                     .join(", ")
             ));
         }
-        let Some((n, annotation, value)) = self.values.remove(name) else {
+        let Some((n, annotation, value, doc)) = self.values.remove(name) else {
             return Err(format!("`{name}` is not a constant"));
         };
         self.visiting.push(name.to_owned());
-        let result = self.shared(n, annotation, value);
+        let result = self.shared(n, annotation, value, doc);
         self.visiting.pop();
         self.done.insert(name.to_owned(), result.clone());
         result
@@ -631,6 +651,7 @@ impl Constants<'_, '_> {
         name: Name,
         annotation: Option<Type>,
         value: Expr,
+        doc: Option<Doc>,
     ) -> std::result::Result<Rc<Shared>, String> {
         let mut names = vec![];
         if let Err((at, end, why)) = pure(&value, &mut names) {
@@ -696,6 +717,9 @@ impl Constants<'_, '_> {
             value,
             uses,
             untyped,
+            doc,
+            shown: self.shown.to_owned(),
+            text: self.text.clone(),
         }))
     }
 }
@@ -768,6 +792,7 @@ fn untyped(e: &Expr) -> Option<String> {
 struct Copy<'a> {
     path: &'a Path,
     source: &'a str,
+    emission: Mode,
     // The constants imported by name: their name in the contract and their import. Any other
     // is copied under its own name.
     named: BTreeMap<(PathBuf, String), (String, Origin)>,
@@ -832,11 +857,21 @@ impl Copy<'_> {
             name.published = shared.name.published.clone();
         }
         let value = copy(&shared.value, &rename, at, end);
-        self.decls.push(Decl::new(
+        let mut decl = Decl::new(
             at,
             DeclKind::Const(name, shared.annotation.clone(), value),
             origin,
-        ));
+        );
+        // Its doc comment is published with it: a line that cannot be is reported in its file.
+        if let Some(doc) = &shared.doc {
+            if let Err((at, _, message)) =
+                docs::published(doc, self.emission, &|n| Some(n.to_owned()))
+            {
+                return Err(diagnostic(&shared.shown, &shared.text, at, &message));
+            }
+        }
+        decl.doc = shared.doc.clone();
+        self.decls.push(decl);
         Ok(local)
     }
 }

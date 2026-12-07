@@ -55,6 +55,10 @@ Options:
   --deny-warnings           turn warnings into errors
   --check                   write nothing, and fail if the file of -o differs from the
                             Clarity compiled now, or is missing
+  --doc-comments MODE       what the Clarity holds of the `///` doc comments: none (the
+                            default), summary (the first paragraph of each published
+                            declaration) or full; in a project, `\"doc_comments\"` in
+                            lucid.json
   --message-format FORMAT   human (the default), or json: each diagnostic as one JSON
                             object per line, on standard error
   -h, --help                print this help
@@ -395,6 +399,7 @@ const VALUED: &[&str] = &[
     "--dep",
     "--manifest",
     "--message-format",
+    "--doc-comments",
 ];
 // `--message-format`, read before any other argument, so that every diagnostic of the run, an
 // error of the command line included, is written in that format.
@@ -433,6 +438,7 @@ fn run() -> std::result::Result<(), Failure> {
     let mut clarinet = clarinet_tool();
     let mut deny = false;
     let mut check = false;
+    let mut emission = docs::Mode::None;
     while let Some(arg) = args.next() {
         let mut value = || {
             args.next()
@@ -453,6 +459,14 @@ fn run() -> std::result::Result<(), Failure> {
             "--clarinet" => clarinet = value()?.into(),
             "--deny-warnings" => deny = true,
             "--check" => check = true,
+            "--doc-comments" => {
+                let mode = value()?;
+                emission = docs::Mode::parse(&mode).ok_or_else(|| {
+                    format!(
+                        "--doc-comments takes none (the default), summary or full, not `{mode}`"
+                    )
+                })?;
+            }
             // Read before the other arguments (`message_format`).
             "--message-format" => {
                 value()?;
@@ -477,6 +491,7 @@ fn run() -> std::result::Result<(), Failure> {
         );
     }
     let mut modules = modules::Modules::default();
+    modules.emission = emission;
     let version = clarity_version(&epoch)?;
     let mut parsed = vec![Parsed::load(input.clone(), name, &mut modules)?];
     // `--dep NAME=File.luc`: a Lucid contract the input calls, compiled and validated with
@@ -499,6 +514,9 @@ fn run() -> std::result::Result<(), Failure> {
             Some(dependency.clone()),
             &mut modules,
         )?);
+    }
+    for p in &mut parsed {
+        p.module.emission = emission;
     }
     let mut contracts = compile(parsed, &deps, version)?;
     let work = tempfile::tempdir().map_err(|e| e.to_string())?;

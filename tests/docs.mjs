@@ -28,9 +28,11 @@
 //   <!-- lucid file PATH     a file that the page describes without showing it whole, written
 //   …                        at PATH, in place of the one the page shows, for the snippets
 //   -->                      after it.
+// `doc-comments=MODE` after `lucid` compiles the program with `--doc-comments MODE` (v0.13).
 // The next fenced block, if at most two lines of text separate them, is compared:
 //   ```clarity               each top-level form shown appears, byte for byte, in the Clarity
-//                            produced;
+//                            produced; after a program with `doc-comments=MODE`, the whole block,
+//                            its comments included;
 //   ```text                  when its first line is a diagnostic (`File.luc:LINE:COLUMN: …` or
 //                            `lucidc: error: …`), the error output is exactly that text; the
 //                            program is compiled as File.luc.
@@ -239,7 +241,9 @@ try {
       if (!file) writeFileSync(join(workspace, name), complete ? b.text : `contract Snippet { ${b.context}\n${b.text}}\n`);
       const others = contracts.filter(c => c.path !== name && c.name !== b.without);
       const format = shown?.info === 'json' ? ['--message-format', 'json'] : [];
-      const run = spawnSync(compiler, [name, '--clarinet', clarinet, ...format, ...dependencies(b.text, others)], {cwd: workspace, encoding: 'utf8'});
+      const mode = b.attributes['doc-comments'];
+      const emission = mode ? ['--doc-comments', mode] : [];
+      const run = spawnSync(compiler, [name, '--clarinet', clarinet, ...format, ...emission, ...dependencies(b.text, others)], {cwd: workspace, encoding: 'utf8'});
       const problem = message => failures.push(`${where}: ${message}`);
       if (b.hidden) counts.hidden++;
       if (b.kind === 'error') {
@@ -252,7 +256,10 @@ try {
         if (run.status !== 0) { problem(`does not compile:\n${run.stderr}`); continue; }
       }
       if (list) console.log(`${where} ${b.kind || 'program'} ${name}${shown ? ' + ' + shown.info : ''}`);
-      if (shown && shown.info === 'clarity') {
+      if (shown && shown.info === 'clarity' && mode) {
+        counts.forms++;
+        if (!run.stdout.includes(shown.text)) problem(`the Clarity block (line ${shown.line}) is not in the Clarity produced with --doc-comments ${mode}:\n${shown.text}--- produced:\n${run.stdout}`);
+      } else if (shown && shown.info === 'clarity') {
         for (const form of forms(shown.text)) {
           counts.forms++;
           if (!run.stdout.includes(form)) problem(`this form of the Clarity block (line ${shown.line}) is not in the Clarity produced:\n${form}\n--- produced:\n${run.stdout}`);

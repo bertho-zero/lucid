@@ -202,6 +202,9 @@ pub struct Module {
     // The doc comments that document nothing, and the comments that look like doc comments
     // (`/** */` before a declaration, `//!` at the top), in the order of the file.
     pub strays: Vec<Stray>,
+    // What the published Clarity holds of the doc comments (`doc_comments` of lucid.json,
+    // `--doc-comments`): nothing by default.
+    pub emission: crate::docs::Mode,
 }
 impl Module {
     // Where the declarations imported from files are inserted: after those of the header and

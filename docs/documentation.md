@@ -1,6 +1,6 @@
 # Documenting a contract: doc comments
 
-A comment that starts with three slashes, `///`, documents the declaration that follows it: it is a doc comment (since v0.13). Its text is Markdown, as in Rust: the first paragraph is the summary, the paragraphs after it are the details, `[name]` links to a declaration, and two tags, `@param` and `@error`, come last. The compiler attaches each doc comment to its declaration and checks it with four warnings: `unused-doc` where it documents nothing, `doc-tag` for its form, `doc-reference` for the names its tags and links give, `doc-errors` for the list of the errors of a function, which it compares with the errors the function returns. It does not copy doc comments into the produced Clarity, which is the same, byte for byte, with or without them.
+A comment that starts with three slashes, `///`, documents the declaration that follows it: it is a doc comment (since v0.13). Its text is Markdown, as in Rust: the first paragraph is the summary, the paragraphs after it are the details, `[name]` links to a declaration, and two tags, `@param` and `@error`, come last. The compiler attaches each doc comment to its declaration and checks it with four warnings: `unused-doc` where it documents nothing, `doc-tag` for its form, `doc-reference` for the names its tags and links give, `doc-errors` for the list of the errors of a function, which it compares with the errors the function returns. By default, nothing of them goes into the produced Clarity, which is the same, byte for byte, with or without doc comments; the modes `summary` and `full` publish them as `;;` comments ([Doc comments in the published Clarity](#doc-comments-in-the-published-clarity)).
 
 ```lucid
 /// A vault that holds STX for its depositors.
@@ -101,6 +101,101 @@ The compiler computes the error constants that each function can return:
 A constant counts under its own name: `const ERR_NONE = ERR_ZERO;` returned is `ERR_NONE`. The errors of native operations (`ft-transfer?` returns `err u1` to `err u3`) and of other contracts are no constants of the contract, and are left out. An exit whose error no constant names (a response rebuilt by a `match`, `err(e)`, a binding that holds a response, an `err(7)` written in place, a `clarity` block) leaves the set open: the function may return constants that the compiler does not see.
 
 Writing the list is a choice: once the doc of a function lists one `@error`, the list must give every error constant that the function returns, and, when the set is not open, no other (`doc-errors`, below). A function without `@error` is not checked.
+
+## Doc comments in the published Clarity
+
+What the published Clarity holds of the doc comments is a setting of the project, `"doc_comments"` in [`lucid.json`](project.md#the-manifest-lucidjson), or `--doc-comments` for a contract compiled alone:
+
+| Mode | The Clarity holds |
+|---|---|
+| `none`, the default | No comment: the Clarity is the same, byte for byte, as without doc comments |
+| `summary` | The first paragraph of the doc of the contract and of each declaration that Clarity defines: the functions but the private ones, the constants (those imported from another file with the doc of their file), the variables, the maps, the tokens, the traits and their methods |
+| `full` | Every line of these docs, the tags included, and the docs of the private functions |
+
+`lucidc build --check` compiles with the mode of `lucid.json`, so that the published files are always the Clarity compiled now; `lucidc build` refuses `--doc-comments`. A struct, its fields and a type alias publish nothing: Clarity has no definition for them. Each line becomes `;; text` (`;;` for an empty one) directly above the definition, at its indentation; the doc of the contract stands on the first lines of the file, followed by a blank line:
+
+```lucid doc-comments=full
+/// A counter that only its deployer can raise.
+contract Counter {
+    /// The caller is not the deployer.
+    const ERR_OWNER_ONLY = err(100);
+    const OWNER = tx.sender;
+
+    /// The current value.
+    state count: uint = 0;
+
+    /// Adds `step` to the [count].
+    ///
+    /// @param step How much to add.
+    /// @error ERR_OWNER_ONLY The caller is not [OWNER].
+    public fn raise(step: uint): Result<uint, uint> {
+        require(tx.sender == OWNER, ERR_OWNER_ONLY);
+        count += step;
+        return ok(count);
+    }
+}
+```
+
+```clarity
+;; A counter that only its deployer can raise.
+
+;; The caller is not the deployer.
+(define-constant ERR_OWNER_ONLY (err u100))
+
+(define-constant OWNER tx-sender)
+
+;; The current value.
+(define-data-var count uint u0)
+
+;; Adds `step` to the `count`.
+;;
+;; @param step; How much to add.
+;;
+;; @error ERR_OWNER_ONLY The caller is not `OWNER`.
+(define-public (raise (step uint))
+  (begin
+    (asserts! (is-eq tx-sender OWNER) ERR_OWNER_ONLY)
+    (var-set count (+ (var-get count) step))
+    (ok (var-get count))))
+```
+
+| Lucid | Published Clarity |
+|---|---|
+| A link, `[get_balance]`, `[token_id]`, `[ERR_X]`, `[Quote]`, `[Quote.unit_price]`, `[coin]` | The name it publishes, between backticks: `` `get-balance` ``, `` `token-id` ``, `` `ERR_X` ``, `` `Quote` `` (a type stays as written), `` `Quote.unit-price` ``, `` `.clarity-coin` ``; a link that names nothing stays as written |
+| `@param token_id text` | `@param token-id; text`, the form that Clarigen and the SIP-014 draft read; the lines that continue it are kept, and a blank line follows the parameters when another line comes after them |
+| `@error ERR_X text` | `@error ERR_X text`, under the name that the constant publishes |
+| A method of an interface | Its doc above it, inside `define-trait`, which is then written one method per line |
+| A code span, a fenced block, any other line | As written |
+
+The doc of the contract on the first lines and the `;;` lines directly above each `define-…` are where Clarigen's documentation generator reads them; it shows the `@param` lines as a table of parameters and the other lines as Markdown.
+
+**What cannot be published is an error,** in the modes that publish it, at its position, the doc of an imported constant in its file: a deploy transaction carries printable ASCII only (a tab included), comments included, and two kinds of comments are directives for Clarinet, a line that starts with `#[` (an annotation, `;; #[allow(…)]`, which could silence a lint of the published contract) and a line that holds `@format-ignore` (a directive of its formatter):
+
+```lucid error doc-comments=summary
+/// A vault for µSTX.
+contract Vault {
+    map deposits: Map<principal, uint>;
+
+    public fn deposit(amount: uint): Result<bool, uint> {
+        deposits[tx.sender] = (deposits[tx.sender] ?? 0) + amount;
+        return ok(true);
+    }
+}
+```
+
+```text
+Vault.luc:1:17: error: `µ` cannot be published in the Clarity: a deploy transaction carries printable ASCII only, comments included; write it in ASCII, or publish no doc comments (`doc_comments`: `none`)
+ 1 | /// A vault for µSTX.
+   |                 ^
+```
+
+**What it costs.** Each byte of a published contract, a comment included, costs one runtime unit and one byte of `read_length` at every call that loads the contract, and 11 runtime units and one byte of `write_length` once, at its deployment in the simnet ([The examples](examples.md)). Measured with Clarinet 4.2.0 on the Clarity Coin of the examples documented as in [tests/emission/ClarityCoin.luc](../tests/emission/ClarityCoin.luc), which `tests/emission.mjs` deploys in each mode and runs through the 17 SIP-010 scenarios of [The examples](examples.md#cost-of-the-clarity-coin-transfer): the same results, events and balances in the three modes, and on each call exactly one runtime unit and one byte of `read_length` more per byte of comment:
+
+| Mode | Bytes | Transfer without memo, runtime units | The 17 calls |
+|---|---:|---:|---:|
+| `none` | 1,344 | 3,770 | — |
+| `summary` | 1,743 (+399, +30 %) | 4,169 (+10.6 %) | +6.8 % to +22.5 % |
+| `full` | 2,584 (+1,240, +92 %) | 5,010 (+32.9 %) | +21.0 % to +69.9 % |
 
 ## Warnings
 

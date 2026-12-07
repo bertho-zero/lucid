@@ -35,7 +35,8 @@ Options:
 
 `\"allow\": [\"name\", …]` in the manifest silences warnings in every contract of the
 project, like `@allow(name)` before each `contract`; a lint of Clarinet is named
-`clarinet:<lint>`.";
+`clarinet:<lint>`. `\"doc_comments\": \"summary\"` or `\"full\"` copies the `///` doc
+comments into the published Clarity (default: `\"none\"`).";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,6 +61,10 @@ struct Manifest {
     // the manifest, so that the published Clarity can be rebuilt byte for byte.
     #[serde(default)]
     lucidc: Option<String>,
+    // What the published Clarity holds of the doc comments (v0.13): `none` (the default),
+    // `summary` or `full`.
+    #[serde(default)]
+    doc_comments: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -138,6 +143,14 @@ pub fn build(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
             "--clarinet" => tool = next()?.into(),
             "--deny-warnings" => deny = true,
             "--check" => check = true,
+            "--doc-comments" => {
+                next()?;
+                return Err("the doc comments of a project are set in lucid.json, \
+                            `\"doc_comments\": \"none\" | \"summary\" | \"full\"`, so that \
+                            `lucidc build --check` compiles the published Clarity again with \
+                            them; `--doc-comments` is for a contract compiled alone"
+                    .into());
+            }
             // Read before the other arguments (main.rs, `message_format`).
             "--message-format" => {
                 next()?;
@@ -207,6 +220,16 @@ fn compile_project(
     for name in &manifest.allow {
         known_warning(name).map_err(|e| format!("{}: {e}", path.display()))?;
     }
+    let emission = match manifest.doc_comments.as_deref() {
+        None => crate::docs::Mode::None,
+        Some(mode) => crate::docs::Mode::parse(mode).ok_or_else(|| {
+            format!(
+                "{}: `doc_comments` is \"none\" (the default), \"summary\" or \"full\", not \
+                 `{mode}`",
+                path.display()
+            )
+        })?,
+    };
     let epoch = override_epoch.unwrap_or(manifest.epoch);
     let version = clarity_version(&epoch)?;
     if let Some(lucid) = manifest
@@ -226,12 +249,14 @@ fn compile_project(
     }
     let mut modules = crate::modules::Modules::default();
     modules.allow = manifest.allow.clone();
+    modules.emission = emission;
     let mut parsed = manifest
         .contracts
         .into_iter()
         .map(|c| Parsed::load(root.join(c.source), Some(c.name), &mut modules))
         .collect::<Result<Vec<_>, _>>()?;
     for p in &mut parsed {
+        p.module.emission = emission;
         // Never reported by `unused-allow`: a setting of the whole project.
         p.module.allow.extend(
             manifest

@@ -141,8 +141,21 @@ pub struct Tag {
     // A separator written after the name, `:`, `;`, `-` or `|`, and its position: Lucid writes
     // `@param name text`.
     pub separator: Option<(At, char)>,
-    // The text after the name, with the lines that continue it, joined by line breaks.
+    // The text after the name, with the lines that continue it, joined by line breaks; where it
+    // starts on the line of the tag.
     pub text: String,
+    pub rest: At,
+}
+// What each line of a doc comment is, for its emission.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Line {
+    Blank,
+    Prose,
+    // A line of a fenced block of code, its fences included.
+    Code,
+    // The first line of the tag at this index of `Reading::tags`, and a line that continues it.
+    Tag(usize),
+    More(usize),
 }
 // A link of a doc comment, `[name]` or ``[`name`]``: the name, without the backticks, and the
 // range of the brackets.
@@ -157,6 +170,8 @@ pub struct Link {
 pub struct Reading {
     pub tags: Vec<Tag>,
     pub links: Vec<Link>,
+    // What each line is.
+    pub lines: Vec<Line>,
     // The first line of prose after the tags, which `doc-tag` reports.
     pub after_tags: Option<usize>,
     // The headings `# Errors`, `# Parameters`, `# Arguments` written in the prose: the line,
@@ -185,10 +200,12 @@ impl Doc {
                 }) {
                     fenced = None;
                 }
+                reading.lines.push(Line::Code);
                 continue;
             }
             if text.is_empty() {
                 open = false;
+                reading.lines.push(Line::Blank);
                 continue;
             }
             if fence(text).is_none() {
@@ -211,6 +228,7 @@ impl Doc {
                     name: None,
                     separator: None,
                     text: String::new(),
+                    rest: at + 1 + word_len,
                 };
                 let mut after = &rest[word_len..];
                 if word == "param" || word == "error" {
@@ -246,6 +264,8 @@ impl Doc {
                     }
                 }
                 tag.text = after.trim().to_owned();
+                tag.rest = line.text_at + line.text.len() - after.trim_start().len();
+                reading.lines.push(Line::Tag(reading.tags.len()));
                 reading.tags.push(tag);
                 continue;
             }
@@ -255,6 +275,7 @@ impl Doc {
                     tag.text.push('\n');
                     tag.text.push_str(text);
                 }
+                reading.lines.push(Line::More(reading.tags.len() - 1));
                 continue;
             }
             if !reading.tags.is_empty() {
@@ -262,8 +283,12 @@ impl Doc {
             }
             if let Some(found) = fence(text) {
                 fenced = Some(found);
-            } else if let Some(word) = heading(text) {
-                reading.headings.push((i, word));
+                reading.lines.push(Line::Code);
+            } else {
+                if let Some(word) = heading(text) {
+                    reading.headings.push((i, word));
+                }
+                reading.lines.push(Line::Prose);
             }
         }
         reading
@@ -1147,6 +1172,158 @@ pub fn stray(stray: &Stray, function: bool, contract: bool) -> Finding {
     }
 }
 
+// What the published Clarity holds of the doc comments (v0.13, step 13d-4), from `doc_comments`
+// in lucid.json or `--doc-comments`: nothing (the default), the first paragraph of each
+// published declaration, or every line.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Mode {
+    #[default]
+    None,
+    Summary,
+    Full,
+}
+impl Mode {
+    pub fn parse(text: &str) -> Option<Mode> {
+        match text {
+            "none" => Some(Mode::None),
+            "summary" => Some(Mode::Summary),
+            "full" => Some(Mode::Full),
+            _ => None,
+        }
+    }
+}
+// A doc comment that cannot be published: where, and why.
+pub type Unpublishable = (At, At, String);
+// The lines of `doc` in the published Clarity, without their `;; `: the first paragraph in the
+// mode `summary`, every line in the mode `full`, blank lines at either end left out. A link
+// resolved by `name` (a Lucid name, a member `A.m`, to the name it publishes) becomes that name
+// between backticks; `@param token_id text` becomes `@param token-id; text`, the form of
+// Clarigen and of the SIP-014 draft, followed by a blank line when another line follows the
+// parameters; `@error ERR_X text` gives the published name of the constant. A line that cannot
+// be published is an error: a character outside printable ASCII (a deploy transaction refuses
+// it, even in a comment), or a directive of Clarinet (`#[` at its start, `@format-ignore`).
+pub fn published(
+    doc: &Doc,
+    mode: Mode,
+    name: &dyn Fn(&str) -> Option<String>,
+) -> Result<Vec<String>, Unpublishable> {
+    let reading = doc.read();
+    let kinds = &reading.lines;
+    let mut chosen: Vec<usize> = match mode {
+        Mode::None => return Ok(vec![]),
+        Mode::Full => (0..doc.lines.len()).collect(),
+        // The first paragraph: from the first line that is not blank to a blank line or a tag.
+        Mode::Summary => kinds
+            .iter()
+            .enumerate()
+            .skip_while(|(_, k)| **k == Line::Blank)
+            .take_while(|(_, k)| matches!(k, Line::Prose | Line::Code))
+            .map(|(i, _)| i)
+            .collect(),
+    };
+    while chosen.last().is_some_and(|&i| kinds[i] == Line::Blank) {
+        chosen.pop();
+    }
+    let start = chosen
+        .iter()
+        .position(|&i| kinds[i] != Line::Blank)
+        .unwrap_or(chosen.len());
+    chosen.drain(..start);
+    let param = |i: usize| match kinds[i] {
+        Line::Tag(k) | Line::More(k) => reading.tags[k].word == "param",
+        _ => false,
+    };
+    let mut out = vec![];
+    for (n, &i) in chosen.iter().enumerate() {
+        let line = &doc.lines[i];
+        if let Some((offset, c)) = line
+            .text
+            .char_indices()
+            .find(|(_, c)| !(*c == '\t' || (' '..='~').contains(c)))
+        {
+            let at = line.text_at + offset;
+            return Err((
+                at,
+                at + c.len_utf8(),
+                format!(
+                    "`{c}` cannot be published in the Clarity: a deploy transaction carries \
+                     printable ASCII only, comments included; write it in ASCII, or publish no \
+                     doc comments (`doc_comments`: `none`)"
+                ),
+            ));
+        }
+        let text = match kinds[i] {
+            Line::Blank => String::new(),
+            Line::Code => line.text.clone(),
+            Line::Prose | Line::More(_) => convert(line, line.text_at, &reading.links, name),
+            Line::Tag(k) => {
+                let tag = &reading.tags[k];
+                let rest = convert(line, tag.rest, &reading.links, name);
+                match (&tag.name, tag.word.as_str()) {
+                    (Some((_, written)), "param" | "error") => {
+                        let shown = name(written).unwrap_or_else(|| written.clone());
+                        let separator = if tag.word == "param" { ";" } else { "" };
+                        let rest = rest.trim();
+                        if rest.is_empty() {
+                            format!("@{} {shown}{separator}", tag.word)
+                        } else {
+                            format!("@{} {shown}{separator} {rest}", tag.word)
+                        }
+                    }
+                    _ => convert(line, line.text_at, &reading.links, name),
+                }
+            }
+        };
+        let text = text.trim_end().to_owned();
+        let trimmed = text.trim_start();
+        if trimmed.starts_with("#[") || text.contains("@format-ignore") {
+            let what = if trimmed.starts_with("#[") {
+                "Clarinet reads a comment that starts with `#[` as an annotation of the contract \
+                 (`;; #[allow(…)]`)"
+            } else {
+                "the formatter of Clarinet reads `@format-ignore` in a comment as a directive"
+            };
+            return Err((
+                line.text_at,
+                line.text_at + line.text.len(),
+                format!("this line cannot be published in the Clarity: {what}; reword it"),
+            ));
+        }
+        out.push(text);
+        // The parameters end with a blank line when another line follows them.
+        let next = chosen.get(n + 1).copied();
+        if param(i) && next.is_some_and(|j| kinds[j] != Line::Blank && !param(j)) {
+            out.push(String::new());
+        }
+    }
+    Ok(out)
+}
+// The text of `line` from `from` (a position in the source), each link that `name` resolves
+// written as the name it publishes, between backticks.
+fn convert(
+    line: &DocLine,
+    from: At,
+    links: &[Link],
+    name: &dyn Fn(&str) -> Option<String>,
+) -> String {
+    let end = line.text_at + line.text.len();
+    let mut out = String::new();
+    let mut at = from.max(line.text_at);
+    for link in links {
+        if link.at < at || link.end > end {
+            continue;
+        }
+        let Some(published) = name(&link.name) else {
+            continue;
+        };
+        out.push_str(&line.text[at - line.text_at..link.at - line.text_at]);
+        out.push_str(&names::code(&published));
+        at = link.end;
+    }
+    out.push_str(&line.text[at - line.text_at..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1498,6 +1675,129 @@ mod tests {
             links("@param amount See [limit].\n`a` then [b]"),
             pairs(&[("limit", "[limit]"), ("b", "[b]")])
         );
+    }
+    #[test]
+    fn the_published_lines_of_a_doc_comment() {
+        let doc = |text: &str| Doc {
+            lines: text
+                .lines()
+                .enumerate()
+                .map(|(i, t)| DocLine {
+                    at: i * 1000,
+                    text_at: i * 1000,
+                    text: t.to_owned(),
+                })
+                .collect(),
+        };
+        let name = |n: &str| -> Option<String> {
+            match n {
+                "token_id" => Some("token-id".into()),
+                "Quote.unit_price" => Some("Quote.unit-price".into()),
+                "ERR_X" | "Quote" => Some(n.into()),
+                _ => None,
+            }
+        };
+        let text = "\nMoves [token_id], a [Quote.unit_price];\nsecond line [nothing].\n\nDetails.\n```\n[token_id] in code\n```\n\n@param token_id: The [Quote].\n  More.\n@error ERR_X\n@notice As written.\n\n";
+        let lines = |mode| published(&doc(text), mode, &name).unwrap();
+        assert_eq!(lines(Mode::None), Vec::<String>::new());
+        assert_eq!(
+            lines(Mode::Summary),
+            [
+                "Moves `token-id`, a `Quote.unit-price`;",
+                "second line [nothing]."
+            ]
+        );
+        assert_eq!(
+            lines(Mode::Full),
+            [
+                "Moves `token-id`, a `Quote.unit-price`;",
+                "second line [nothing].",
+                "",
+                "Details.",
+                "```",
+                "[token_id] in code",
+                "```",
+                "",
+                "@param token-id; The `Quote`.",
+                "  More.",
+                "",
+                "@error ERR_X",
+                "@notice As written."
+            ]
+        );
+        // A doc that starts with its tags has no summary.
+        assert_eq!(
+            published(&doc("@param token_id The id."), Mode::Summary, &name).unwrap(),
+            Vec::<String>::new()
+        );
+        // What cannot be published, at its position.
+        let refused = |text: &str, mode| published(&doc(text), mode, &name).unwrap_err();
+        assert_eq!(refused("A µ.", Mode::Summary).0, 2);
+        assert_eq!(refused("A.\n\nIn µ.", Mode::Full).0, 2003);
+        assert!(published(&doc("A.\n\nIn µ."), Mode::Summary, &name).is_ok());
+        assert!(refused(" #[allow(x)]", Mode::Full).2.contains("`#[`"));
+        assert!(refused("see @format-ignore", Mode::Full)
+            .2
+            .contains("@format-ignore"));
+        // A tab is printable for Clarity.
+        assert_eq!(
+            published(&doc("a\tb"), Mode::Full, &name).unwrap(),
+            ["a\tb"]
+        );
+    }
+    #[test]
+    fn the_clarity_holds_the_doc_comments_of_its_mode() {
+        let src = "/// The contract.\ncontract C {\n\
+            /// The reason.\nconst ERR_X = err(1);\n\
+            /// A record, published nowhere.\nstruct S {\n/// µ.\na: uint }\n\
+            /// Records by [S].\nmap m: Map<uint, S>;\n\
+            /// A feed.\ninterface feed {\n/// The price of [asset].\n///\n/// @param asset The asset.\n\
+            fn price(asset: principal): Result<uint, uint>;\nfn other(): Result<uint, uint>; }\n\
+            /// Sets [k].\n///\n/// @param k The key.\n/// @error ERR_X Always.\n\
+            public fn set(k: uint): Result<bool, uint> {\nrequire(k > 0, ERR_X);\nm[k] = { a: k };\n\
+            return ok(helper()); }\n\
+            /// A helper.\nprivate fn helper(): bool { return true; } }";
+        let compiled = |mode| {
+            let mut module = Parser::parse(src).unwrap();
+            module.emission = mode;
+            let typed = crate::typer::check(&module, None);
+            assert!(typed.errors.is_empty());
+            crate::lower::lower(src, 7, &module, None, &typed)
+                .unwrap()
+                .program
+                .text
+        };
+        let none = compiled(Mode::None);
+        assert!(!none.contains(";;"));
+        assert_eq!(none, crate::lower::compile(src, 7).unwrap().program.text);
+        let summary = compiled(Mode::Summary);
+        assert!(summary.starts_with(";; The contract.\n\n;; The reason.\n(define-constant ERR_X"));
+        assert!(summary.contains(";; The reason.\n(define-constant ERR_X"));
+        assert!(summary.contains(";; Records by `S`.\n(define-map m"));
+        assert!(summary.contains(
+            ";; A feed.\n(define-trait feed (\n  ;; The price of `asset`.\n  (price (principal) (response uint uint))\n  (other () (response uint uint))))"
+        ));
+        assert!(summary.contains(";; Sets `k`.\n(define-public (set"));
+        assert!(summary.contains("\n\n(define-private (helper)"));
+        let full = compiled(Mode::Full);
+        assert!(
+            full.contains(";; Sets `k`.\n;;\n;; @param k; The key.\n;;\n;; @error ERR_X Always.\n")
+        );
+        assert!(full.contains(";; A helper.\n(define-private (helper)"));
+        assert!(full.contains("  ;; @param asset; The asset.\n  (price"));
+        // Comments aside, the same forms.
+        let forms = |text: &str| -> String {
+            text.lines()
+                .filter(|l| !l.trim_start().starts_with(";;"))
+                .collect::<Vec<_>>()
+                .join(" ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .replace("( ", "(")
+        };
+        assert_eq!(forms(&summary), forms(&none));
+        assert_eq!(forms(&full), forms(&none));
     }
     #[test]
     fn doc_comments_change_nothing_in_the_clarity() {

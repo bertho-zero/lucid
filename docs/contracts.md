@@ -49,7 +49,7 @@ contract Vault {
 }
 ```
 
-Inside a block comment, `//` and `"` are plain text; inside a string, `/*` and `//` are characters of the string. Comments are not copied to the produced Clarity. A comment of three slashes, `///`, documents the declaration that follows it: see [Documenting a contract](documentation.md). A `*/` outside a comment is refused (`` `*/` outside a comment: no `/*` is open here ``). An unterminated block comment is reported at its first `/*`; when it contains another `/*`, the message names the last one. Here, the `/*` of `src/*.luc` opens a comment, which the `*/` closes, and the first comment stays open:
+Inside a block comment, `//` and `"` are plain text; inside a string, `/*` and `//` are characters of the string. Comments are not copied to the produced Clarity. A comment of three slashes, `///`, documents the declaration that follows it, and a project may publish it as a `;;` comment: see [Documenting a contract](documentation.md). A `*/` outside a comment is refused (`` `*/` outside a comment: no `/*` is open here ``). An unterminated block comment is reported at its first `/*`; when it contains another `/*`, the message names the last one. Here, the `/*` of `src/*.luc` opens a comment, which the `*/` closes, and the first comment stays open:
 
 ```lucid error
 contract Vault {

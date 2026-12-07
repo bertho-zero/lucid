@@ -1,0 +1,81 @@
+import { sip_010_trait as Sip010 } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;
+
+/// Clarity Coin (CC), a SIP-010 token that only the deployer can mint.
+///
+/// The supply is not capped. Balances live in the native ledger of
+/// [clarity_coin]; [mint] is the only way to create tokens.
+contract ClarityCoin implements Sip010 {
+    /// The token, 6 decimals.
+    fungible clarity_coin: Token;
+
+    /// The caller is not the deployer.
+    const ERR_OWNER_ONLY = err(100);
+    /// The caller is not the holder whose tokens would move.
+    const ERR_NOT_TOKEN_OWNER = err(101);
+
+    /// The deployer, the only principal allowed to call [mint].
+    const CONTRACT_OWNER = tx.sender;
+    const TOKEN_URI = u"https://hiro.so";
+    const TOKEN_NAME = "Clarity Coin";
+    const TOKEN_SYMBOL = "CC";
+    const TOKEN_DECIMALS = 6;
+
+    /// Returns the balance of `who`, in micro-CC.
+    readonly fn get_balance(who: principal): Result<uint, uint> {
+        return ok(clarity_coin.balance_of(who));
+    }
+
+    readonly fn get_total_supply(): Result<uint, uint> {
+        return ok(clarity_coin.total_supply());
+    }
+
+    readonly fn get_name(): Result<Ascii<32>, uint> {
+        return ok(TOKEN_NAME);
+    }
+    readonly fn get_symbol(): Result<Ascii<32>, uint> {
+        return ok(TOKEN_SYMBOL);
+    }
+    readonly fn get_decimals(): Result<uint, uint> {
+        return ok(TOKEN_DECIMALS);
+    }
+    readonly fn get_token_uri(): Result<Utf8<256>?, uint> {
+        return ok(some(TOKEN_URI));
+    }
+
+    /// Creates `amount` micro-CC for `recipient`.
+    ///
+    /// @param amount Micro-CC to create; must be positive.
+    /// @param recipient Receiver of the new tokens.
+    /// @error ERR_OWNER_ONLY The caller is not [CONTRACT_OWNER].
+    public fn mint(amount: uint, recipient: principal): Result<bool, uint> {
+        require(tx.sender == CONTRACT_OWNER, ERR_OWNER_ONLY);
+        return clarity_coin.mint(amount, recipient);
+    }
+
+    /// Moves `amount` micro-CC from `sender` to `recipient`.
+    ///
+    /// The caller must be `sender`, directly or as the contract `sender`
+    /// called. A memo is printed after the transfer, as SIP-010 asks.
+    /// `ft-transfer?` refuses a balance too low (`u1`), `sender` equal to
+    /// `recipient` (`u2`) and a zero amount (`u3`).
+    ///
+    /// @param amount Micro-CC to move.
+    /// @param sender Holder of the tokens; must be the caller.
+    /// @param recipient Receiver of the tokens.
+    /// @param memo Printed after the transfer when present.
+    /// @error ERR_NOT_TOKEN_OWNER The caller is neither `sender` nor called by it.
+    public fn transfer(
+        amount: uint,
+        sender: principal,
+        recipient: principal,
+        memo: Buff<34>?,
+    ): Result<bool, uint> {
+        require(tx.sender == sender || contract.caller == sender, ERR_NOT_TOKEN_OWNER);
+        clarity_coin.transfer(amount, sender, recipient)?;
+        match memo {
+            some(to_print) => print(to_print),
+            none => 0x,
+        };
+        return ok(true);
+    }
+}

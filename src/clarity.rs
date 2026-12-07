@@ -56,19 +56,106 @@ pub struct Document {
     // Metadata only: the text is the same with or without it.
     spans: Vec<Span>,
 }
+// The doc comment of a top-level form in the published Clarity (v0.13, docs.rs `published`):
+// its lines, and for a `define-trait` those of each of its methods.
+#[derive(Clone, Default)]
+pub struct Comments {
+    pub lines: Vec<String>,
+    pub methods: Vec<Vec<String>>,
+}
 impl Document {
     pub fn render(forms: &[Form]) -> Self {
+        Self::documented(forms, &[], &[])
+    }
+    // The forms, each after its doc comment (`comments`, by index, may be shorter), and the doc
+    // of the contract (`header`) on the first lines, followed by a blank line. Each line is
+    // `;; text` at the indentation of what it documents, directly above it; a trait whose methods
+    // are documented is written one method per line. Without comments, the text of `render`.
+    pub fn documented(forms: &[Form], comments: &[Comments], header: &[String]) -> Self {
         let mut d = Self {
             text: String::new(),
             marks: vec![],
             raw_ranges: vec![],
             spans: vec![],
         };
-        for f in forms {
-            d.emit(f, 0);
+        if !header.is_empty() {
+            for line in header {
+                d.comment(line, 0);
+            }
+            d.text.push('\n');
+        }
+        for (i, f) in forms.iter().enumerate() {
+            match comments.get(i) {
+                Some(c) => {
+                    for line in &c.lines {
+                        d.comment(line, 0);
+                    }
+                    if c.methods.iter().any(|m| !m.is_empty()) {
+                        d.documented_trait(f, &c.methods);
+                    } else {
+                        d.emit(f, 0);
+                    }
+                }
+                None => d.emit(f, 0),
+            }
             d.text.push_str("\n\n")
         }
         d
+    }
+    // `;; text` on its line, `;;` for an empty one.
+    fn comment(&mut self, line: &str, indent: usize) {
+        self.text.push_str(&" ".repeat(indent));
+        self.text.push_str(";;");
+        if !line.is_empty() {
+            self.text.push(' ');
+            self.text.push_str(line);
+        }
+        self.text.push('\n');
+    }
+    // `(define-trait name (` then each method on its own line, after its doc comment, at two
+    // spaces: the methods of a trait are one list, which Clarity reads across lines and comments.
+    fn documented_trait(&mut self, f: &Form, methods: &[Vec<String>]) {
+        let Body::List(v) = &f.body else {
+            return self.emit(f, 0);
+        };
+        let [head, name, list] = v.as_slice() else {
+            return self.emit(f, 0);
+        };
+        let Body::List(items) = &list.body else {
+            return self.emit(f, 0);
+        };
+        let start = self.text.len();
+        let entry = self.spans.len();
+        self.spans.push(Span {
+            clarity: (start, start),
+            lucid: f.range.unwrap_or((f.at, f.at)),
+        });
+        self.marks.push((start, f.at));
+        self.text.push('(');
+        self.emit(head, 2);
+        self.text.push(' ');
+        self.emit(name, 2);
+        self.text.push(' ');
+        let inner = self.text.len();
+        let inner_entry = self.spans.len();
+        self.spans.push(Span {
+            clarity: (inner, inner),
+            lucid: list.range.unwrap_or((list.at, list.at)),
+        });
+        self.marks.push((inner, list.at));
+        self.text.push('(');
+        for (k, item) in items.iter().enumerate() {
+            self.text.push('\n');
+            for line in methods.get(k).into_iter().flatten() {
+                self.comment(line, 2);
+            }
+            self.text.push_str("  ");
+            self.emit(item, 2);
+        }
+        self.text.push(')');
+        self.spans[inner_entry].clarity.1 = self.text.len();
+        self.text.push(')');
+        self.spans[entry].clarity.1 = self.text.len();
     }
     fn emit(&mut self, f: &Form, indent: usize) {
         let start = self.text.len();

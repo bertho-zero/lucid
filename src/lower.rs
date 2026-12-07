@@ -1,3 +1,4 @@
+use crate::docs::{self, Mode};
 use crate::names::{self, Externals, Interface};
 use crate::typer::Typed;
 use crate::types::Ty;
@@ -545,6 +546,24 @@ pub fn unresolved(n: &Name) -> String {
         n.text.clone()
     } else {
         names::publish(&n.text)
+    }
+}
+// The names that the doc comments of a contract can name, and what each publishes (v0.13): a
+// name, and the members of a struct or an interface, under the name of their owner.
+#[derive(Default)]
+struct Published {
+    names: BTreeMap<String, String>,
+    members: BTreeMap<String, (String, BTreeMap<String, String>)>,
+}
+impl Published {
+    fn resolve(&self, name: &str) -> Option<String> {
+        match name.split_once('.') {
+            Some((base, member)) => {
+                let (owner, members) = self.members.get(base)?;
+                Some(format!("{owner}.{}", members.get(member)?))
+            }
+            None => self.names.get(name).cloned(),
+        }
     }
 }
 pub struct Output {
@@ -1461,10 +1480,18 @@ impl<'a> Lower<'a> {
     fn module(&mut self, m: &Module) -> Result<Document> {
         let mut forms = vec![];
         let mut uses = vec![];
+        // The doc comments of the forms, when the published Clarity holds them (v0.13).
+        let mut comments: Vec<Comments> = vec![];
+        let names = (m.emission != Mode::None).then(|| self.published_names(m));
         for d in &m.decls {
             let lowered = self.decl(d)?;
             if let DeclKind::Use(alias, _) = &d.kind {
                 uses.push((forms.len(), alias.text.clone()));
+            }
+            // A declaration that Clarity does not define (a struct, a type alias) has no form.
+            if let Some(names) = names.as_ref().filter(|_| !lowered.is_empty()) {
+                comments.push(self.comments(d, m.emission, names)?);
+                comments.extend((1..lowered.len()).map(|_| Comments::default()));
             }
             forms.extend(lowered)
         }
@@ -1481,9 +1508,127 @@ impl<'a> Lower<'a> {
         for (index, alias) in uses.into_iter().rev() {
             if !text.contains(&format!("<{alias}>")) {
                 forms.remove(index);
+                if index < comments.len() {
+                    comments.remove(index);
+                }
             }
         }
-        Ok(Document::render(&forms))
+        let Some(names) = names else {
+            return Ok(Document::render(&forms));
+        };
+        let header = match &m.doc {
+            Some(doc) => docs::published(doc, m.emission, &|n| names.resolve(n))
+                .or_else(|(at, end, message)| fail_span(at, end, message))?,
+            None => vec![],
+        };
+        Ok(Document::documented(&forms, &comments, &header))
+    }
+    // The names that a doc comment can link to, and the names they publish (v0.13): the
+    // declarations of the contract under their Clarity names, the types as written, a contract
+    // imported by name as its literal, the members of the structs and interfaces.
+    fn published_names(&self, m: &Module) -> Published {
+        let mut out = Published::default();
+        if !m.library {
+            out.names
+                .insert(m.name.text.clone(), names::label(&m.name.text));
+        }
+        for d in &m.decls {
+            match &d.kind {
+                DeclKind::Const(n, ..)
+                | DeclKind::State(n, ..)
+                | DeclKind::Map(n, ..)
+                | DeclKind::Ft(n, _)
+                | DeclKind::Nft(n, _)
+                | DeclKind::Fn(_, n, ..) => {
+                    out.names.insert(n.text.clone(), n.clarity());
+                }
+                DeclKind::Alias(n, _) | DeclKind::Use(n, _) => {
+                    out.names.insert(n.text.clone(), n.text.clone());
+                }
+                DeclKind::Contract(n, c) => {
+                    let literal = self.contract(c, false).map_or(n.text.clone(), |(l, _)| l);
+                    out.names.insert(n.text.clone(), literal);
+                }
+                DeclKind::Struct(n, fields) => {
+                    out.names.insert(n.clone(), n.clone());
+                    let fields = fields.iter().map(|(f, _)| (f.text.clone(), f.clarity()));
+                    out.members.insert(n.clone(), (n.clone(), fields.collect()));
+                }
+                DeclKind::Interface(n, methods) => {
+                    out.names.insert(n.text.clone(), n.clarity());
+                    let methods = methods.iter().map(|(f, ..)| (f.text.clone(), f.clarity()));
+                    out.members
+                        .insert(n.text.clone(), (n.clarity(), methods.collect()));
+                }
+                DeclKind::Native(forms) => {
+                    for f in forms {
+                        let Some(arg) = f.items.get(1) else { continue };
+                        let name = match f.head() {
+                            "define-public" | "define-private" | "define-read-only" => {
+                                match arg.items.first() {
+                                    Some(n) => n.text.clone(),
+                                    None => continue,
+                                }
+                            }
+                            head if head.starts_with("define-") => arg.text.clone(),
+                            _ => continue,
+                        };
+                        out.names.insert(name.clone(), name);
+                    }
+                }
+                DeclKind::Implements(_) => {}
+            }
+        }
+        out
+    }
+    // The doc comment of a declaration in the published Clarity, in the mode `mode`: that of a
+    // declaration that Clarity defines (a function, private ones in the mode `full` only, a
+    // constant, imported ones included, a variable, a map, a token, a trait and its methods);
+    // nothing for a struct or a type alias, which Clarity does not define.
+    fn comments(&self, d: &Decl, mode: Mode, names: &Published) -> Result<Comments> {
+        let mut out = Comments::default();
+        let params: &[(Name, Type)] = match &d.kind {
+            DeclKind::Fn(visibility, _, params, ..)
+                if mode == Mode::Full || visibility != "private" =>
+            {
+                params
+            }
+            DeclKind::Const(..)
+            | DeclKind::State(..)
+            | DeclKind::Map(..)
+            | DeclKind::Ft(..)
+            | DeclKind::Nft(..)
+            | DeclKind::Interface(..) => &[],
+            _ => return Ok(out),
+        };
+        let lines = |doc: &Option<Doc>, params: &[(Name, Type)]| -> Result<Vec<String>> {
+            let Some(doc) = doc else {
+                return Ok(vec![]);
+            };
+            let resolve = |n: &str| match params.iter().find(|(p, _)| p.text == n) {
+                Some((p, _)) => Some(p.clarity()),
+                None => names.resolve(n),
+            };
+            docs::published(doc, mode, &resolve).or_else(|(at, end, message)| {
+                match &d.origin {
+                    Origin::Source => fail_span(at, end, message),
+                    // A constant of another file: its doc was checked in its file (modules.rs);
+                    // a line still fails here when a link that this contract resolves makes it a
+                    // directive.
+                    _ => fail(
+                        d.at,
+                        format!("the doc comment of this imported constant: {message}"),
+                    ),
+                }
+            })
+        };
+        out.lines = lines(&d.doc, params)?;
+        if let DeclKind::Interface(_, methods) = &d.kind {
+            for ((_, params, _), doc) in methods.iter().zip(&d.members) {
+                out.methods.push(lines(doc, params)?);
+            }
+        }
+        Ok(out)
     }
     // The type a type alias stands for, through any number of aliases; any other type as it
     // is written. An unknown name, or a recursive alias, stays: `ty` reports it.

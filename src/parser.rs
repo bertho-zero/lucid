@@ -277,6 +277,7 @@ impl<'a> Parser<'a> {
             allow,
             doc,
             strays,
+            emission: crate::docs::Mode::None,
         })
     }
     fn new(src: &'a str) -> Result<Self> {
