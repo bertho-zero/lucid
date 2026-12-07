@@ -2,6 +2,22 @@
 
 How to move a project to a newer version of Lucid. Since v0.11, an abandoned form is refused with a message that gives the new one, so the compiler points at each place to change; these notes collect the rules. What each version changed, and why, is in [CHANGELOG.md](../CHANGELOG.md).
 
+## From v0.13 to v0.14
+
+v0.14 is for the editor: the language server `lucidc lsp` and the VS Code extension « Lucid for Stacks » are new, and the language changes little. Nothing that 0.13 accepted is refused but `` `from` `` and `` `state` `` between backticks, and two rules change the published Clarity, never what it does ([CHANGELOG](../CHANGELOG.md#0140--editor)).
+
+| v0.13 | v0.14 | See |
+|---|---|---|
+| `` `from` ``, `` `state` ``, written between backticks to name a field, a parameter or a binding | Refused: they are names where no declaration or import expects them; write `from`, `state` | [Three classes of names](naming.md#three-classes-of-names) |
+| A statement `if` whose one branch is `x?;` alone: `(if c (begin (try! x) true) true)` | `(if c (try! x) k)`, `k` the constant of the type of `x?` (`true`, `u0`, `0`, `none`): the same results, events and errors | [What the compiler produces](control-flow.md#what-the-compiler-produces) |
+| `xs.concat(ys).concat(f(x))`: nested when the last operand was not inert | One call, `(concat xs ys (f x))`, whatever the operands: `concat` cannot fail once Clarity accepts it | [Value methods](stdlib.md#value-methods) |
+| `clarity::sha256(x)`, `clarity::bit-and(a, b)`… for 42 primitives | Still accepted; each has a Lucid form: `x.sha256()`, `a & b`, `secp256k1.verify(…)` | [Value methods](stdlib.md#value-methods), [Bitwise operators and powers](stdlib.md#bitwise-operators-and-powers) |
+| An error of names with the origin `lowering`, `suggestions` and `related` empty | The origin `names`, the close name in `suggestions` and its declaration in `related`; the schema stays 1 | [Diagnostics as JSON](project.md#diagnostics-as-json) |
+| `lucidc build` keeps every generation in `build/<epoch>/` | It keeps the active one and the previous one, and removes the others | [Build outputs](project.md#build-outputs) |
+| No editor support but the diagnostics as JSON | The language server `lucidc lsp`, and the VS Code extension « Lucid for Stacks » as its client: `lucid.path` names `lucidc` (0.14 or later), `lucid.clarinetOnSave` runs Clarinet on save | [Editors](editors.md) |
+
+A project pinned to 0.13.0 keeps its published Clarity. To move it: pin `"lucidc": "0.14.0"`, review the differences with `lucidc build --check` (only the sites above change), then rewrite with `lucidc build`. For the editor, install the `.vsix` of the extension, or configure Neovim or Helix to start `lucidc lsp` ([Editors](editors.md)).
+
 ## From v0.12 to v0.13
 
 Step 13a changes no form of the language. It changes the published Clarity, never what it does: each change gives the same results, events, balances and interface, measured in simnet on the corpus, the examples and every program of the test suites. **A contract deployed from 0.12 no longer recompiles byte for byte with 0.13**: to compare a deployed contract with its source, compile it with the version that produced it. Since step 13b, a project pins the exact version of the compiler that builds it, `"lucidc": "0.13.0"` in `lucid.json`, which any other version refuses, and `lucidc build --check` checks that its published Clarity (`"out_dir"`) is the Clarity compiled now ([Checking the published Clarity](project.md#checking-the-published-clarity-lucidc-build---check)).

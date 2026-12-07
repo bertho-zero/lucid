@@ -1,6 +1,6 @@
 [package]
 name = "lucidc"
-version = "0.14.0-dev"
+version = "0.14.0"
 edition = "2021"
 description = "Lucid to Clarity compiler"
 license = "MIT OR Apache-2.0"
