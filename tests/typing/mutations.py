@@ -11,7 +11,8 @@ removed, match branch changed; since v0.12, family, height and property of a blo
 decode, value encoded, bound of an encoding, private function made readonly, contract imported by
 name called through a constant, and the same mutations through type aliases (step 12e); since
 v0.14, base and fields of a spread written last, the hashes, conversions, integers and principals
-written as value methods and `r.ok()` / `r.err()`…) and compares two verdicts: the one of the type checker alone,
+written as value methods and `r.ok()` / `r.err()`, the bitwise operators, `**` and their
+compound assignments…) and compares two verdicts: the one of the type checker alone,
 and the one of Clarinet, with the type checker silent (LUCID_TYPER=off). A program that the type
 checker refuses and Clarinet accepts is a false positive: the script shows it and exits with an
 error. A mutation that the compiler refuses for its syntax, its imports or its form, by a stage
@@ -160,6 +161,15 @@ MUT = [
  (r'\.ok\(\)', lambda m: '.err()'), (r'\.err\(\)', lambda m: '.ok()'), (r'\.err\(\)!', lambda m: '.err()'), (r'\.err\(\)!', lambda m: '!'),
  (r'\.err\(\) \?\? return', lambda m: ' ?? return'), (r'\.(ok|err)\(\) \?\? (\w+)', lambda m: f'.{m.group(1)}() ?? none'),
  (r'(\w+\(\w*\))\.(ok|err)\(\)', lambda m: f'ok({m.group(1)}).{m.group(2)}()'), (r'(\w+\(\w*\))\.(ok|err)\(\)', lambda m: f'some({m.group(1)}).{m.group(2)}()'),
+ # Bitwise operators and `**` (v0.14): the operator, its operands, the amount of a shift, the
+ # exponent, the compound assignments; and an operator where arithmetic stood.
+ (r'(?<![&])&(?![&=])', lambda m: '|'), (r'(?<![|])\|(?![|=])', lambda m: '^'), (r'\^(?!=)', lambda m: '&'),
+ (r'<<(?!=)', lambda m: '>>'), (r'>>(?!=)', lambda m: '<<'), (r'\*\*', lambda m: '*'), (r'~', lambda m: ''), (r'~(\w+)', lambda m: f'!{m.group(1)}'),
+ (r'(<<|>>) (\w+)', lambda m: f'{m.group(1)} -1'), (r'(<<|>>) (\w+)', lambda m: f'{m.group(1)} 130'), (r'(<<|>>) (\w+)', lambda m: f'{m.group(1)} -{m.group(2)}'),
+ (r'\*\* (\w+)', lambda m: '** -1'), (r'\*\* (\w+)', lambda m: '** 200'), (r'(\w+) \*\* ', lambda m: f'-{m.group(1)} ** '),
+ (r'(\w+) (&|\||\^) ', lambda m: f'{m.group(1)} {m.group(2)} true {m.group(2)} '), (r'(\w+) (&|\||\^) ', lambda m: f'{m.group(1)} {m.group(2)} -1 {m.group(2)} '),
+ (r' ([&|^]|<<|>>)= ', lambda m: ' += '), (r' \+= ', lambda m: ' |= '), (r' -= ', lambda m: ' <<= '), (r' [|&^]= (\w+)', lambda m: f' <<= -{m.group(1)}'),
+ (r' \+ ', lambda m: ' | '), (r' - ', lambda m: ' ^ '), (r' \* ', lambda m: ' ** '), (r' && ', lambda m: ' & '), (r' \|\| ', lambda m: ' | '),
  (r'nft\((\w+), \[(\d+)u', lambda m: f'nft({m.group(1)}, [{m.group(2)}'),
  # Storage (v0.11): map entry, compound assignment, spread, supply cap of a token.
  (r'(\w+)\[([^\]]+)\] = ', lambda m: f'{m.group(1)}[{m.group(2)}] += '),

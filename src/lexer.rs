@@ -175,11 +175,13 @@ impl<'a> Lexer<'a> {
             {
                 return fail(at, "`*/` outside a comment: no `/*` is open here");
             }
-            Some(b) if b"@{}(),.;:<>?[]=!+-*/%&|".contains(&b) => {
-                // `...` opens a spread (`{ ...p, f: x }`); `+=` and its siblings assign.
+            Some(b) if b"@{}(),.;:<>?[]=!+-*/%&|^~".contains(&b) => {
+                // `...` opens a spread (`{ ...p, f: x }`); `+=` and its siblings assign. `**`,
+                // `<<` and `>>` are operators of v0.14; where a type closes, the parser splits
+                // `>>` and `>>=` (`List<Buff<2>, 3>>`, parser.rs, `close_type`).
                 let len = [
-                    "...", "=>", "::", "??", ">=", "<=", "!=", "==", "&&", "||", "+=", "-=", "*=",
-                    "/=", "%=",
+                    "...", "<<=", ">>=", "=>", "::", "??", "**", "<<", ">>", ">=", "<=", "!=",
+                    "==", "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=",
                 ]
                 .iter()
                 .find(|s| self.rest().starts_with(**s))

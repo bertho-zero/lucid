@@ -1,0 +1,32 @@
+// Warning xor-power (v0.14): `^` is an exclusive or, as in Rust, Solidity and JavaScript; with the
+// literal 2 or 10 on its left, or two literals, a power (`**`) was almost always meant.
+// warning 10:16 [xor-power] `2 ^ n` is an exclusive or, not a power: for 2 to the power n, write `2 ** n`; if the exclusive or is meant, say so with `@allow(xor-power)`
+// warning 13:16 [xor-power] `10 ^ 6` is an exclusive or (12), not a power: for 10 to the power 6, write `10 ** 6`
+// warning 16:16 [xor-power] `10u ^ decimals` is an exclusive or, not a power
+// warning 19:16 [xor-power] `3 ^ 1` is an exclusive or (2), not a power
+contract XorPower {
+    // Positives: 2 or 10 on the left; two literals.
+    readonly fn bit(n: uint): uint {
+        return 2 ^ n;
+    }
+    readonly fn million(): uint {
+        return 10 ^ 6;
+    }
+    readonly fn unit(decimals: uint): uint {
+        return 10u ^ decimals;
+    }
+    readonly fn folded(): uint {
+        return 3 ^ 1;
+    }
+
+    // Negatives: a mask, a name on the left, a power, another literal on the left.
+    readonly fn masked(flags: uint, mask: uint): uint {
+        return (flags ^ 255) ^ mask ^ (7 ^ flags) ** 2 ** 1 + 2 ** 8;
+    }
+
+    // Local suppression.
+    @allow(xor-power)
+    readonly fn toggled(n: uint): uint {
+        return 2 ^ n;
+    }
+}

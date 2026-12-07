@@ -6,6 +6,8 @@
 use super::doc::*;
 use crate::ast::{fail, At, Result};
 use crate::lexer::{Kind, Lexer};
+// The precedence of the parser, so that a chain is laid out as it is read.
+use crate::parser::{precedence, UNARY};
 
 #[derive(Clone, Debug)]
 struct Comment {
@@ -250,18 +252,7 @@ fn infix(prec: u8, right: bool, lhs: E, op: Doc, rhs: E) -> E {
         },
     }
 }
-fn precedence(s: &str) -> Option<(u8, bool)> {
-    Some(match s {
-        "??" => (1, true),
-        "||" => (2, false),
-        "&&" => (3, false),
-        "==" | "!=" => (4, false),
-        "<" | ">" | ">=" | "<=" => (5, false),
-        "+" | "-" => (6, false),
-        "*" | "/" | "%" => (7, false),
-        _ => return None,
-    })
-}
+
 // The items of a comma list, read up to its closing token.
 struct List {
     open: Tok,
@@ -682,18 +673,22 @@ impl<'a> Reader<'a> {
         Ok(if breaks { d } else { flat(d) })
     }
     fn close_type(&mut self) -> Result<Doc> {
-        if self.is(">=") {
-            // `Buff<2>= 0x0102`: the `>` of the type, then `=` (parser.rs, `close_type`).
-            let mut tok = self.t.clone();
-            tok.text = ">".into();
-            tok.end = tok.at + 1;
-            self.tokens.push((tok.at, tok.end, tok.text.clone()));
-            self.t.lead = Lead::default();
-            self.t.at += 1;
-            self.t.text = "=".into();
-            return Ok(self.leaf(tok));
-        }
-        self.sym(">")
+        // `Buff<2>= 0x0102`: the `>` of the type, then `=`; `>>` two closings, `>>=` a closing
+        // then `>=` (parser.rs, `close_type`).
+        let rest = match self.t.text.as_str() {
+            ">=" => "=",
+            ">>" => ">",
+            ">>=" => ">=",
+            _ => return self.sym(">"),
+        };
+        let mut tok = self.t.clone();
+        tok.text = ">".into();
+        tok.end = tok.at + 1;
+        self.tokens.push((tok.at, tok.end, tok.text.clone()));
+        self.t.lead = Lead::default();
+        self.t.at += 1;
+        self.t.text = rest.into();
+        Ok(self.leaf(tok))
     }
     fn ty(&mut self) -> Result<Doc> {
         self.ty_in(false)
@@ -925,7 +920,10 @@ impl<'a> Reader<'a> {
     }
     fn assignment(&mut self) -> Result<Option<Doc>> {
         let assigns = self.t.kind == Kind::Symbol
-            && matches!(self.t.text.as_str(), "=" | "+=" | "-=" | "*=" | "/=" | "%=");
+            && matches!(
+                self.t.text.as_str(),
+                "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
+            );
         Ok(if assigns { Some(self.word()?) } else { None })
     }
     // The condition of an `if` or the subject of a `match`, then the `{` that follows it, on its
@@ -1101,12 +1099,12 @@ impl<'a> Reader<'a> {
         Ok(e)
     }
     fn prefix(&mut self) -> Result<E> {
-        let e = if self.is("!") || self.is("-") {
+        let e = if self.is("!") || self.is("-") || self.is("~") {
             let op = self.word()?;
             let operand = if self.t.kind == Kind::Number {
                 self.word()?
             } else {
-                self.expr(8)?.doc()
+                self.expr(UNARY)?.doc()
             };
             E::Leaf(concat(vec![op, operand]), false)
         } else if self.is("match") || self.is("if") {

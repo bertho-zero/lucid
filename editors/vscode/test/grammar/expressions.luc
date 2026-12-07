@@ -29,6 +29,15 @@ contract Expressions {
         let r = o.err() ?? o.ok()!;
 //                ^^^ entity.name.function.member.lucid
 //                           ^^ entity.name.function.member.lucid
+        let k = ~a & b | c ^ d << 1 ** 2 >> 3 && a & b;
+//              ^ keyword.operator.bitwise.lucid
+//                 ^ keyword.operator.bitwise.lucid
+//                     ^ keyword.operator.bitwise.lucid
+//                         ^ keyword.operator.bitwise.lucid
+//                             ^^ keyword.operator.bitwise.lucid
+//                                  ^^ keyword.operator.arithmetic.lucid
+//                                       ^^ keyword.operator.bitwise.lucid
+//                                            ^^ keyword.operator.logical.lucid
         let c = xs.map(double).len() + clarity::bit_and(1, 2) + clarity::`+`(1, 2) + .other.read();
 //                 ^^^ entity.name.function.member.lucid
 //                             ^^^ entity.name.function.member.lucid

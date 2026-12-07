@@ -32,6 +32,15 @@ contract Expressions {
         let g = r.err() ?? r.ok()!;
         //        ^ function.method.call
         //                   ^ function.method.call
+        // The bitwise operators and `**` (v0.14).
+        let h = ~a & b | c ^ d << 1 ** 2 >> 3;
+        //      ^ operator
+        //         ^ operator
+        //             ^ operator
+        //                 ^ operator
+        //                     ^ operator
+        //                          ^ operator
+        //                               ^ operator
         let c = xs.map(double).len() + clarity::bit_and(1, 2) + .other.read();
         //         ^ function.method.call
         //                                      ^ function.builtin

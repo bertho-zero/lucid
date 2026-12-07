@@ -8,8 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { initSimnet } from '@stacks/clarinet-sdk';
 import { Cl, cvToString } from '@stacks/transactions';
 
-// The primitives that v0.14 writes as value methods (group B): hashes, conversions, integers,
-// principals, and `r.ok()` / `r.err()`.
+// The primitives that v0.14 writes in Lucid (group B): hashes, conversions, integers,
+// principals and `r.ok()` / `r.err()` as value methods (step B1), the bitwise operators and `**`
+// (step B2).
 //   1. natives/Natives.luc is compiled (without warning) and its Clarity checked form by form:
 //      one primitive per form, the receiver first;
 //   2. it is run in simnet next to natives/reference.clar, the same program written by hand:
@@ -71,6 +72,16 @@ function checkShape(code) {
     '(define-read-only (error-forced (n uint)) (unwrap-err-panic (outcome n)))',
     '(unwrap-err! (outcome n) ERR_OK)',
     '(let ((lucid-x-8 (outcome n))) (asserts! (is-err lucid-x-8) (refusal n)) (unwrap-err-panic lucid-x-8))',
+    // The operators: a chain of `&`, `|` or `^` as one call, `^` alone as `xor`.
+    '{ conj: (bit-and a b c), disj: (bit-or a b c), excl: (xor a b), excls: (bit-xor a b c), inverse: (bit-not a) }',
+    '{ left: (bit-shift-left a n), right: (bit-shift-right a n) }',
+    'masked: (bit-or (bit-and i -16) 3)',
+    '(define-read-only (power (a uint) (n uint)) (pow a n))',
+    '(+ (pow a (pow u2 u3)) (pow (pow a u2) u3))',
+    '(var-set flags (bit-and (var-get flags) (bit-or m u240)))',
+    '(var-set flags (xor (var-get flags) u1))',
+    '(var-set flags (bit-shift-left (var-get flags) u2))',
+    '(ok (bit-or (traced u1 a) (traced u2 b) (traced u3 c)))',
   ]) assert.ok(compact.includes(expected), 'expected Clarity: ' + expected);
   assert.doesNotMatch(readFileSync(join(folder, 'Natives.luc'), 'utf8'), /clarity\s*[<{:]/);
 }
@@ -193,6 +204,31 @@ function checkBehaviour(sim) {
   // `?? return` evaluates its exit value only on ok(…): no `refused` event on err(…).
   assert.deepEqual(call('error_or_refusal', [Cl.uint(12)], '(ok u12)').printed, ['(tuple (error u12))']);
   call('error_or_refusal', [Cl.uint(3)], '(err u3)');
+
+  // Bitwise operators: 12 = 0b1100, 10 = 0b1010, 6 = 0b0110.
+  read('bits', [Cl.uint(12), Cl.uint(10), Cl.uint(6)],
+    '(tuple (conj u0) (disj u14) (excl u6) (excls u0) (inverse u340282366920938463463374607431768211443))');
+  read('bits', [Cl.uint(0), Cl.uint(0), Cl.uint(0)], '(tuple (conj u0) (disj u0) (excl u0) (excls u0) (inverse u340282366920938463463374607431768211455))');
+  // Shifts: the amount modulo 128, the bits that overflow dropped.
+  read('shifts', [Cl.uint(3), Cl.uint(4)], '(tuple (left u48) (right u0))');
+  read('shifts', [Cl.uint(1), Cl.uint(129)], '(tuple (left u2) (right u0))');
+  read('shifts', [Cl.uint(3), Cl.uint(127)], '(tuple (left u170141183460469231731687303715884105728) (right u0))');
+  read('signed_bits', [Cl.int(-8), Cl.uint(1)], '(tuple (inverse 7) (left -16) (masked -13) (right -4))');
+  read('signed_bits', [Cl.int(1), Cl.uint(127)], '(tuple (inverse -2) (left -170141183460469231731687303715884105728) (masked 3) (right 0))');
+  // Powers: 0 ** 0 is 1, bases 0 and 1 never abort; an overflow or a negative exponent aborts.
+  read('power', [Cl.uint(2), Cl.uint(10)], 'u1024');
+  read('power', [Cl.uint(0), Cl.uint(0)], 'u1');
+  read('power', [Cl.uint(1), Cl.uint(4294967296)], 'u1');
+  read('power', [Cl.uint(2), Cl.uint(128)], ABORT);
+  read('power_int', [Cl.int(-2), Cl.int(127)], '-170141183460469231731687303715884105728');
+  read('power_int', [Cl.int(2), Cl.int(127)], ABORT);
+  read('power_int', [Cl.int(1), Cl.int(-5)], '1');
+  read('power_int', [Cl.int(2), Cl.int(-1)], ABORT);
+  read('tower', [Cl.uint(2)], 'u320');
+  // Compound assignments: (((0 | 5) & 245) ^ 1) << 2 >> 1 = 8.
+  call('mix', [Cl.uint(5)], '(ok u8)');
+  // A chain of `|`: its operands printed in the order written.
+  assert.deepEqual(call('chained', [Cl.uint(1), Cl.uint(2), Cl.uint(4)], '(ok u7)').printed, ['u1', 'u2', 'u3']);
   return { steps, aborts };
 }
 
@@ -234,6 +270,19 @@ const rejections = [
     '`g().ok() ?? return err(2u)` is `g() ?? return err(2u)`: `?? return` already reads the value of a Result. Write `g() ?? return err(2u)`'],
   ['readonly fn f(r: Result<uint, uint>): uint? { return r.ok(1u); }', 'ok(1u)', '`ok()` expects 0 arguments, found 1'],
   ['readonly fn f(t: { `ok`: uint }): uint { return t.ok; }', 'ok; }', '`.ok` is the method `.ok()` of a Result: a field named `ok` is written between backticks, x.`ok`'],
+  // The operators: integers, a uint amount below 128, no unary operand left of `**`.
+  ['readonly fn f(p: bool, q: bool): bool { return p & q; }', 'p & q', '`&` expects integers (int or uint), found bool; for booleans, `&&`'],
+  ['readonly fn f(p: bool, q: bool): bool { return p ^ q; }', 'p ^ q', '`^` expects integers (int or uint), found bool; for booleans, `!=`, their exclusive or'],
+  ['readonly fn f(x: uint, y: int): uint { return x | y; }', 'y; }', '`|` expects operands of the same type: uint on one side, int here; convert with `y.to_uint()`'],
+  ['readonly fn f(flag: bool): bool { return ~flag; }', 'flag; }', '`~` expects an integer (int or uint), found bool; for the negation of a bool, `!`'],
+  ['readonly fn f(x: uint): bool { return !x; }', 'x; }', '`!` expects a bool, found uint; compare explicitly, for example `x > 0u`; for the bitwise not of an integer, `~x`'],
+  ['readonly fn f(x: uint, n: int): uint { return x << n; }', 'n; }', 'shift amount of `<<`: expected uint, found int; convert with `n.to_uint()`'],
+  ['readonly fn f(x: uint): uint { return x >> 130; }', '130', 'shift by 130: Clarity takes the amount modulo 128, so `x >> 130` is `x >> 2`; write an amount below 128'],
+  ['readonly fn f(x: int): int { return -x ** 2; }', '-x', '`-x ** 2` is ambiguous: write `(-x) ** 2` or `-(x ** 2)`'],
+  ['readonly fn f(x: uint): uint { return x ** -1; }', '-1', '`**` with a negative exponent: Clarity aborts the transaction (an integer power has no fraction), unless the base is 0 or 1'],
+  ['readonly fn f(x: int, n: uint): int { return x ** n; }', 'n; }', '`**` expects operands of the same type: int on one side, uint here; convert with `n.to_int()`'],
+  ['const MAX = 2 ** 127;', '2 ** 127', '`2 ** 127` overflows an int (at most 2^127 - 1): Clarity aborts the transaction (the deployment, in a constant); for a uint, annotate the declaration (`: uint`) or write the suffix `u`'],
+  ['state s: int = 0; public fn f(n: int): Result<bool, uint> { s <<= n; return ok(true); }', 'n; return', 'shift amount of `s <<= …`: expected uint, found int'],
 ];
 function checkRejections() {
   const file = join(temporary, 'Rejected.luc');
@@ -255,7 +304,7 @@ try {
   const functions = checkInterface(sim);
   const { steps, aborts } = checkBehaviour(sim);
   checkRejections();
-  console.log(`natives: hashes, conversions, integers, principals, r.ok() and r.err() run in Clarity 7 · ${steps} steps identical to the ` +
+  console.log(`natives: hashes, conversions, integers, principals, r.ok(), r.err(), the bitwise operators and ** run in Clarity 7 · ${steps} steps identical to the ` +
     `reference written in Clarity (including ${aborts} VM aborts), ${functions} functions with the same interface · ${rejections.length} refusals at their position`);
 } finally {
   rmSync(temporary, { recursive: true, force: true });

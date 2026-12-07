@@ -12,7 +12,7 @@
   "engines": { "node": ">=24" },
   "scripts": {
     "generate": "node cli.mjs generate",
-    "test": "node cli.mjs generate && node cli.mjs test && node test/repository.mjs && node test/consistency.mjs",
+    "test": "node cli.mjs generate && node cli.mjs test && node test/repository.mjs && node test/precedence.mjs && node test/consistency.mjs",
     "tree-sitter": "node cli.mjs"
   },
   "devDependencies": {

@@ -2624,6 +2624,94 @@ mod tests {
         );
     }
     #[test]
+    fn bitwise_operators_and_powers_lower_to_one_primitive() {
+        let code = compact(
+            "state flags: uint = 0;
+             private fn bump(n: uint): uint { flags = n; return n; }
+             private fn bits(a: uint, b: uint, c: uint): uint {
+                 let x = a & b & c;
+                 let y = a | b | bump(c);
+                 let z = a ^ b;
+                 let w = a ^ b ^ c;
+                 let v = a ^ (b ^ c);
+                 let s = ~a << 2 >> b;
+                 return x + y + z + w + v + s;
+             }
+             readonly fn powers(a: uint, n: uint): uint {
+                 return a ** n ** 2 + (a % 3) ** 2;
+             }
+             readonly fn lazy(o: uint?, a: uint): uint {
+                 return (o ?? (a | 1)) + (o ?? a ** 2);
+             }
+             public fn set(m: uint): Result<bool, uint> {
+                 flags &= m;
+                 flags |= m;
+                 flags ^= m;
+                 flags <<= 1;
+                 flags >>= 2;
+                 return ok(true);
+             }",
+        );
+        for expected in [
+            // A chain of `&`, `|` or `^` is one call, whatever its operands: they cannot fail.
+            "(x (bit-and a b c))",
+            "(y (bit-or a b (bump c)))",
+            "(z (xor a b))",
+            "(w (bit-xor a b c))",
+            "(v (xor a (xor b c)))",
+            "(s (bit-shift-right (bit-shift-left (bit-not a) u2) b))",
+            "(+ (pow a (pow n u2)) (pow (mod a u3) u2))",
+            // Inert, a bitwise operation takes `default-to`; `**` can abort, so a `match`.
+            "(default-to (bit-or a u1) o)",
+            "(match o lucid-opt-0 lucid-opt-0 (pow a u2))",
+            "(var-set flags (bit-and (var-get flags) m))",
+            "(var-set flags (bit-or (var-get flags) m))",
+            "(var-set flags (xor (var-get flags) m))",
+            "(var-set flags (bit-shift-left (var-get flags) u1))",
+            "(var-set flags (bit-shift-right (var-get flags) u2))",
+        ] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+        refused(&[
+            (
+                "readonly fn f(x: int): int { return -x ** 2; }",
+                "-x",
+                "`-x ** 2` is ambiguous: write `(-x) ** 2` or `-(x ** 2)`",
+            ),
+            (
+                "readonly fn f(): int { return 3 * -2 ** 2; }",
+                "-2",
+                "`-2 ** 2` is ambiguous: write `(-2) ** 2` or `-(2 ** 2)`",
+            ),
+            (
+                "readonly fn f(x: int): int { return ~x ** 2; }",
+                "~x",
+                "`~x ** 2` is ambiguous: write `(~x) ** 2` or `~(x ** 2)`",
+            ),
+            // Rules of Lucid where Clarity would accept a program that does not do what it says.
+            ("readonly fn f(x: uint): uint { return x << 130; }", "130", "shift by 130: Clarity takes the amount modulo 128, so `x << 130` is `x << 2`; write an amount below 128"),
+            ("readonly fn f(x: uint): uint { return x >> 128u; }", "128u", "so `x >> 128` is `x`"),
+            ("state s: uint = 1; public fn f(): Result<bool, uint> { s >>= 200; return ok(true); }", "200", "shift by 200: Clarity takes the amount modulo 128, so `s >> 200` is `s >> 72`"),
+            ("readonly fn f(x: int): int { return x ** -1; }", "-1", "`**` with a negative exponent: Clarity aborts the transaction (an integer power has no fraction), unless the base is 0 or 1"),
+            ("const M = 2 ** 127; readonly fn f(): int { return M; }", "2 ** 127", "`2 ** 127` overflows an int (at most 2^127 - 1): Clarity aborts the transaction (the deployment, in a constant); for a uint, annotate the declaration (`: uint`) or write the suffix `u`"),
+            ("const M = 2u ** 128; readonly fn f(): uint { return M; }", "2u ** 128", "`2u ** 128` overflows a uint (at most 2^128 - 1)"),
+            ("const M = 3 ** 4294967296; readonly fn f(): int { return M; }", "3 ** 4294967296", "overflows an int"),
+        ]);
+        // A base of 0 or 1 never overflows, and a uint takes the power that an int cannot hold.
+        for src in [
+            "const M = 1 ** 4294967296; readonly fn f(): int { return M; }",
+            "const M: uint = 2 ** 127; readonly fn f(): uint { return M; }",
+            "readonly fn f(): int { return (-2) ** 127; }",
+        ] {
+            assert!(compile(src).is_ok(), "{src}");
+        }
+        // The closing of nested type arguments: `>>` is two, `>>=` one then `>=`.
+        assert!(compile(
+            "readonly fn f(r: Result<uint, Buff<2>>): bool { let d: Result<uint, Result<uint, uint>>= ok(1u); return r.is_ok() && d.is_ok(); }"
+        )
+        .is_ok());
+    }
+    #[test]
     fn the_standard_library_is_written_one_way() {
         // Roots, methods of values, tokens and maps, allocations: one snake_case spelling.
         refused(&[

@@ -92,3 +92,40 @@
     (let ((e (unwrap-err-panic result)))
       (print { error: e })
       (ok e))))
+
+(define-data-var flags uint u0)
+
+(define-read-only (bits (a uint) (b uint) (c uint))
+  { conj: (bit-and a b c), disj: (bit-or a b c), excl: (xor a b), excls: (bit-xor a b c), inverse: (bit-not a) })
+
+(define-read-only (shifts (a uint) (n uint))
+  { left: (bit-shift-left a n), right: (bit-shift-right a n) })
+
+(define-read-only (signed-bits (i int) (n uint))
+  { inverse: (bit-not i), left: (bit-shift-left i n), right: (bit-shift-right i n), masked: (bit-or (bit-and i -16) 3) })
+
+(define-read-only (power (a uint) (n uint))
+  (pow a n))
+
+(define-read-only (power-int (i int) (n int))
+  (pow i n))
+
+(define-read-only (tower (a uint))
+  (+ (pow a (pow u2 u3)) (pow (pow a u2) u3)))
+
+(define-public (mix (m uint))
+  (begin
+    (var-set flags (bit-or (var-get flags) m))
+    (var-set flags (bit-and (var-get flags) (bit-or m u240)))
+    (var-set flags (xor (var-get flags) u1))
+    (var-set flags (bit-shift-left (var-get flags) u2))
+    (var-set flags (bit-shift-right (var-get flags) u1))
+    (ok (var-get flags))))
+
+(define-private (traced (tag uint) (v uint))
+  (begin
+    (print tag)
+    v))
+
+(define-public (chained (a uint) (b uint) (c uint))
+  (ok (bit-or (traced u1 a) (traced u2 b) (traced u3 c))))

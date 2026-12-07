@@ -23,6 +23,7 @@ pub const ALLOCATION_ID_TYPE: &str = "allocation-id-type";
 pub const UNCHECKED_RESPONSES: &str = "unchecked-responses";
 pub const UNCHECKED_INSERT: &str = "unchecked-insert";
 pub const FOLD_ORDER: &str = "fold-order";
+pub const XOR_POWER: &str = "xor-power";
 pub const UNUSED_ALLOW: &str = "unused-allow";
 pub const UNREADABLE_HEIGHT: &str = "unreadable-height";
 pub const HEIGHT_DOMAIN: &str = "height-domain";
@@ -186,6 +187,10 @@ pub const WARNINGS: &[(&str, &str)] = &[
     (
         DOC_ERRORS,
         "@error list of a function that differs from the error constants it returns",
+    ),
+    (
+        XOR_POWER,
+        "`2 ^ n`, `10 ^ 6`: an exclusive or where a power (`**`) was probably meant",
     ),
     (UNUSED_ALLOW, "@allow(name) that silences no warning"),
 ];
@@ -526,6 +531,42 @@ impl<'a> Lint<'a> {
             let f = docs::stray(stray, self.function, true);
             self.warn(f.name, f.at, f.end, f.message);
         }
+    }
+    // `2 ^ n`, `10 ^ 6` (v0.14): `^` is an exclusive or, as in Rust, Solidity and JavaScript,
+    // where a power is almost always meant (Slither's `incorrect-exp`). Reported when the left
+    // operand is the literal 2 or 10, or when both operands are literals.
+    fn xor_power(&mut self, e: &Expr, x: &Expr, y: &Expr) {
+        let literal = |e: &Expr| match &e.kind {
+            ExprKind::Literal(text) => text
+                .trim_start_matches('u')
+                .parse::<i128>()
+                .ok()
+                .filter(|_| !text.starts_with('"') && !text.starts_with("0x")),
+            _ => None,
+        };
+        let (left, right) = (literal(x), literal(y));
+        if !(matches!(left, Some(2 | 10)) || (left.is_some() && right.is_some())) {
+            return;
+        }
+        let text = |e: &Expr| {
+            let written = self.source.get(e.at..e.end).unwrap_or("…");
+            written.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let (a, b) = (text(x), text(y));
+        let value = match (left, right) {
+            (Some(l), Some(r)) => format!(" ({})", l ^ r),
+            _ => String::new(),
+        };
+        self.warn(
+            XOR_POWER,
+            e.at,
+            e.end,
+            format!(
+                "`{a} ^ {b}` is an exclusive or{value}, not a power: for {a} to the power {b}, \
+                 write `{a} ** {b}`; if the exclusive or is meant, say so with \
+                 `@allow({XOR_POWER})`"
+            ),
+        );
     }
     fn warn(&mut self, name: &'static str, at: At, end: At, message: String) {
         let allowed = std::mem::take(&mut self.allowed);
@@ -1047,7 +1088,14 @@ impl<'a> Lint<'a> {
                 );
             }
             List(items) => items.iter().for_each(|x| self.expr(x, locals)),
-            Binary(_, x, y) | Unwrap(x, y) => {
+            Binary(op, x, y) => {
+                self.expr(x, locals);
+                self.expr(y, locals);
+                if op == "^" {
+                    self.xor_power(e, x, y);
+                }
+            }
+            Unwrap(x, y) => {
                 self.expr(x, locals);
                 self.expr(y, locals);
             }
@@ -1275,21 +1323,19 @@ impl<'a> Lint<'a> {
                         "acc % n",
                     ),
                     "pow" => (
-                        format!("pow(xₙ, pow(…, pow(x₁, {initial})))"),
+                        format!("xₙ ** (… ** (x₁ ** {initial}))"),
                         "power",
-                        "clarity::pow(acc, n)",
+                        "acc ** n",
                     ),
                     "bit-shift-left" => (
-                        format!("bit_shift_left(xₙ, bit_shift_left(…, bit_shift_left(x₁, {initial})))"),
+                        format!("xₙ << (… << (x₁ << {initial}))"),
                         "shifted",
-                        "clarity::bit_shift_left(acc, n)",
+                        "acc << n",
                     ),
                     _ => (
-                        format!(
-                            "bit_shift_right(xₙ, bit_shift_right(…, bit_shift_right(x₁, {initial})))"
-                        ),
+                        format!("xₙ >> (… >> (x₁ >> {initial}))"),
                         "shifted",
-                        "clarity::bit_shift_right(acc, n)",
+                        "acc >> n",
                     ),
                 };
                 format!(
@@ -2834,6 +2880,29 @@ mod tests {
         ]);
     }
     #[test]
+    fn an_exclusive_or_that_looks_like_a_power_is_reported() {
+        warned(
+            XOR_POWER,
+            &[
+                ("readonly fn f(n: uint): uint { return 2 ^ n; }", &["2 ^ n"]),
+                (
+                    "readonly fn f(): uint { return 10u ^ 18u; }",
+                    &["10u ^ 18u"],
+                ),
+                (
+                    "readonly fn f(): int { return 3 ^ 1 + (5 ^ 4); }",
+                    &["5 ^ 4"],
+                ),
+            ],
+        );
+        silent(&[
+            "readonly fn f(x: uint): uint { return x ^ 255; }",
+            "readonly fn f(x: uint): uint { return 7 ^ x; }",
+            "readonly fn f(n: uint): uint { return 2 ** n + (10 ** 6); }",
+            "@allow(xor-power) readonly fn f(n: uint): uint { return 2 ^ n; }",
+        ]);
+    }
+    #[test]
     fn the_sender_read_inside_as_contract_is_reported() {
         warned(
             SENDER_IN_AS_CONTRACT,
@@ -3723,7 +3792,7 @@ mod tests {
     fn every_warning_is_documented_once() {
         let names: BTreeSet<&str> = WARNINGS.iter().map(|w| w.0).collect();
         assert_eq!(names.len(), WARNINGS.len());
-        assert_eq!(names.len(), 19);
+        assert_eq!(names.len(), 20);
         // A retired warning is no longer one, and its name is refused with the reason.
         for (retired, why) in RETIRED {
             assert!(!names.contains(retired), "{retired}");

@@ -1,6 +1,6 @@
-// The primitives of Clarity that v0.14 writes as value methods (group B): hashes, conversions,
-// integers, principals, and `r.ok()` / `r.err()`. Run next to reference.clar, the same
-// program written by hand in Clarity (tests/natives.mjs).
+// The primitives of Clarity that v0.14 writes in Lucid (group B): hashes, conversions, integers,
+// principals, `r.ok()` / `r.err()`, the bitwise operators and `**`. Run next to reference.clar,
+// the same program written by hand in Clarity (tests/natives.mjs).
 contract Natives {
     const ERR_OK = err(100u);
 
@@ -123,5 +123,47 @@ contract Natives {
         let e = outcome(n).err() ?? return refusal(n);
         print({ error: e });
         return ok(e);
+    }
+
+    // Bitwise operators and powers (v0.14): one call each; a chain of `&`, `|` or `^` is one.
+    state flags: uint = 0;
+
+    readonly fn bits(
+        a: uint,
+        b: uint,
+        c: uint,
+    ): { conj: uint, disj: uint, excl: uint, excls: uint, inverse: uint } {
+        return { conj: a & b & c, disj: a | b | c, excl: a ^ b, excls: a ^ b ^ c, inverse: ~a };
+    }
+    readonly fn shifts(a: uint, n: uint): { left: uint, right: uint } {
+        return { left: a << n, right: a >> n };
+    }
+    readonly fn signed_bits(i: int, n: uint): { inverse: int, left: int, right: int, masked: int } {
+        return { inverse: ~i, left: i << n, right: i >> n, masked: i & -16 | 3 };
+    }
+    readonly fn power(a: uint, n: uint): uint {
+        return a ** n;
+    }
+    readonly fn power_int(i: int, n: int): int {
+        return i ** n;
+    }
+    readonly fn tower(a: uint): uint {
+        return a ** 2 ** 3 + (a ** 2) ** 3;
+    }
+    public fn mix(m: uint): Result<uint, uint> {
+        flags |= m;
+        flags &= m | 240;
+        flags ^= 1;
+        flags <<= 2;
+        flags >>= 1;
+        return ok(flags);
+    }
+    // The operands of a chain are evaluated in the order written, once each.
+    private fn traced(tag: uint, v: uint): uint {
+        print(tag);
+        return v;
+    }
+    public fn chained(a: uint, b: uint, c: uint): Result<uint, uint> {
+        return ok(traced(1, a) | traced(2, b) | traced(3, c));
     }
 }

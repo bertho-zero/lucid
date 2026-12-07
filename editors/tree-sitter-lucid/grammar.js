@@ -14,23 +14,30 @@
 // @ts-check
 
 // The precedence of the operators, as `precedence` in src/parser.rs, and of what binds tighter.
+// The bitwise operators and `**` (v0.14) take Rust's places, `**` those of Solidity and
+// JavaScript; test/precedence.mjs checks the trees of both parsers on the same expressions.
 const PREC = {
   coalesce: 1,
   or: 2,
   and: 3,
   equal: 4,
   compare: 5,
-  sum: 6,
-  product: 7,
-  unary: 8,
-  postfix: 9,
+  bit_or: 6,
+  bit_xor: 7,
+  bit_and: 8,
+  shift: 9,
+  sum: 10,
+  product: 11,
+  power: 12,
+  unary: 13,
+  postfix: 14,
 };
 
 const commaSep1 = (rule) => seq(rule, repeat(seq(',', rule)));
 // A list that a bracket closes may end with a comma (v0.13).
 const commaSepTrailing = (rule) => optional(seq(commaSep1(rule), optional(',')));
 // The operators of an assignment (`place assign expr`).
-const ASSIGN = ['=', '+=', '-=', '*=', '/=', '%='];
+const ASSIGN = ['=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>='];
 
 module.exports = grammar({
   name: 'lucid',
@@ -472,7 +479,7 @@ module.exports = grammar({
       ),
 
     unary_expression: ($) =>
-      prec(PREC.unary, seq(field('operator', choice('!', '-')), field('operand', $._expression))),
+      prec(PREC.unary, seq(field('operator', choice('!', '-', '~')), field('operand', $._expression))),
 
     binary_expression: ($) => {
       /** @type {[number, RuleOrLiteral][]} */
@@ -481,6 +488,10 @@ module.exports = grammar({
         [PREC.and, '&&'],
         [PREC.equal, choice('==', '!=')],
         [PREC.compare, choice('<', '<=', '>', '>=')],
+        [PREC.bit_or, '|'],
+        [PREC.bit_xor, '^'],
+        [PREC.bit_and, '&'],
+        [PREC.shift, choice('<<', '>>')],
         [PREC.sum, choice('+', '-')],
         [PREC.product, choice('*', '/', '%')],
       ];
@@ -494,6 +505,11 @@ module.exports = grammar({
               field('right', $._expression),
             ),
           ),
+        ),
+        // `a ** b ** c` is `a ** (b ** c)`.
+        prec.right(
+          PREC.power,
+          seq(field('left', $._expression), field('operator', '**'), field('right', $._expression)),
         ),
       );
     },

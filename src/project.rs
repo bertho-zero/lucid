@@ -581,7 +581,7 @@ mod tests {
             far.ends_with(
                 "unchecked-insert, fold-order, unreadable-height, height-domain, deep-nesting, \
                  unused-import, unchecked-sender, unused-doc, doc-tag, doc-reference, \
-                 doc-errors, unused-allow"
+                 doc-errors, xor-power, unused-allow"
             ),
             "{far}"
         );

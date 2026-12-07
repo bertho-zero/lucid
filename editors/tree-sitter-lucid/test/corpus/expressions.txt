@@ -76,6 +76,87 @@ contract Operators {
             left: (identifier)
             right: (integer)))))))
 
+==========================================================
+Bitwise operators, powers and compound assignments (v0.14)
+==========================================================
+
+contract Bits {
+    state flags: uint = 0;
+    readonly fn f(a: uint, b: uint, r: Result<uint, Buff<2>>): uint {
+        ~a & b | a ^ b << 2 ** 3 ** 2
+    }
+    public fn g(m: uint): Result<bool, uint> {
+        flags |= m;
+        flags <<= 1;
+        return ok(true);
+    }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (state_declaration
+        name: (identifier)
+        type: (primitive_type)
+        value: (integer))
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (primitive_type))
+          (parameter
+            name: (identifier)
+            type: (primitive_type))
+          (parameter
+            name: (identifier)
+            type: (result_type
+              ok: (primitive_type)
+              err: (sized_type
+                bound: (integer)))))
+        return_type: (primitive_type)
+        body: (block
+          value: (binary_expression
+            left: (binary_expression
+              left: (unary_expression
+                operand: (identifier))
+              right: (identifier))
+            right: (binary_expression
+              left: (identifier)
+              right: (binary_expression
+                left: (identifier)
+                right: (binary_expression
+                  left: (integer)
+                  right: (binary_expression
+                    left: (integer)
+                    right: (integer))))))))
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (primitive_type)))
+        return_type: (result_type
+          ok: (primitive_type)
+          err: (primitive_type))
+        body: (block
+          (assignment_statement
+            place: (identifier)
+            value: (identifier))
+          (assignment_statement
+            place: (identifier)
+            value: (integer))
+          (return_statement
+            value: (call_expression
+              function: (identifier)
+              arguments: (arguments
+                (boolean)))))))))
+
 ====================
 Postfix operations
 ====================

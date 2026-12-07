@@ -16,7 +16,7 @@ The language guide describes Lucid 0.12 topic by topic, with the Clarity each fo
 | [Contracts, imports and traits](contracts.md) | The `contract` block, comments, commas, imports (the structs, type aliases and constants of a file, a contract and its traits by name), calling other contracts, traits |
 | [Documenting a contract](documentation.md) | Doc comments: `///` before a declaration, Markdown, the summary, `[name]` links, the tags `@param` and `@error`, the errors that each function returns, the warnings `unused-doc`, `doc-tag`, `doc-reference` and `doc-errors` |
 | [Standard library](stdlib.md) | Reference: STX, context roots (`stx`, `contract`, `block`, `chain`, `tx`), blocks read at a height, consensus encoding, value methods, hashes, conversions, integers and principals, `r.ok()` and `r.err()`, list literals, `clarity::` |
-| [Warnings](warnings.md) | The nineteen warnings, the lints of Clarinet that Lucid relays, `--deny-warnings`, `@allow(…)` and the `allow` field of the manifest |
+| [Warnings](warnings.md) | The twenty warnings, the lints of Clarinet that Lucid relays, `--deny-warnings`, `@allow(…)` and the `allow` field of the manifest |
 
 ## Using the compiler
 

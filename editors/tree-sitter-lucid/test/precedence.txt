@@ -1,0 +1,41 @@
+# How the operators group: each expression, then `=>` and the same expression with every operator
+# in parentheses, or `refused` when lucidc refuses it. Read by the parser of lucidc (src/parser.rs,
+# `the_precedence_of_the_grammar_is_that_of_the_parser`) and by the tree-sitter grammar
+# (test/precedence.mjs): both must give these trees. A negative literal is one token, `-2`.
+a || b && c => (a || (b && c))
+a && b || c => ((a && b) || c)
+a ?? b | c => (a ?? (b | c))
+a ?? b ?? c => (a ?? (b ?? c))
+a == b & c => (a == (b & c))
+a & b == c => ((a & b) == c)
+a < b | c => (a < (b | c))
+a | b < c => ((a | b) < c)
+a | b ^ c & d => (a | (b ^ (c & d)))
+a & b ^ c | d => (((a & b) ^ c) | d)
+a & b & c | d => (((a & b) & c) | d)
+a ^ b ^ c => ((a ^ b) ^ c)
+a & b << c => (a & (b << c))
+a << 1 + 2 => (a << (1 + 2))
+a + b << c => ((a + b) << c)
+a >> b >> c => ((a >> b) >> c)
+a + b * c - d => ((a + (b * c)) - d)
+a ** b ** c => (a ** (b ** c))
+a * b ** c => (a * (b ** c))
+a ** b * c => ((a ** b) * c)
+a % b ** 2 => (a % (b ** 2))
+2 ** -1 => (2 ** -1)
+a ** -b => (a ** (-b))
+-a * b => ((-a) * b)
+-2 * 3 => (-2 * 3)
+~a & b => ((~a) & b)
+~a << 1 => ((~a) << 1)
+!a && b => ((!a) && b)
+!a == b => ((!a) == b)
+(-a) ** b => ((-a) ** b)
+-(a ** b) => (-(a ** b))
+(a | b) & c => ((a | b) & c)
+-a ** b => refused
+-2 ** 2 => refused
+~a ** b => refused
+!a ** b => refused
+c * -a ** b => refused

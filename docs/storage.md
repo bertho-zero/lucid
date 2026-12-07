@@ -49,7 +49,7 @@ contract Ledger {
 |---|---|---|
 | `m[k] = v;` | `(map-set m k v)` | Writes the entry, whether the key is new or present; `k` is evaluated before `v`. Statement only. |
 | `x = e;` | `(var-set x e)` | Unchanged. |
-| `x += e;`, `x -= e;`, `x *= e;`, `x /= e;`, `x %= e;` | `(var-set x (+ (var-get x) e))`, with `-`, `*`, `/`, `mod` | Exactly `x = x + e`: same Clarity, same VM abort on overflow. A `state` variable of type `int` or `uint`. |
+| `x += e;`, `x -= e;`, `x *= e;`, `x /= e;`, `x %= e;`; since v0.14 `x &= e;`, `x \|= e;`, `x ^= e;`, `x <<= e;`, `x >>= e;` | `(var-set x (+ (var-get x) e))`, with `-`, `*`, `/`, `mod`, `bit-and`, `bit-or`, `xor`, `bit-shift-left`, `bit-shift-right` | Exactly `x = x + e`: same Clarity, same VM abort on overflow. A `state` variable of type `int` or `uint`; the amount of a shift is a `uint`. |
 | `{ ...base, f: x, g: y }` | `(merge base { f: x, g: y })` | The value of `base`, a tuple, with the named fields replaced or added; `base` is evaluated first, then the fields in order. |
 | `m.set(k, v)` | `(map-set m k v)` | Expression that always returns `true`. Still accepted, like `xs.element_at(i)` next to `xs[i]`. |
 | `m.insert(k, v)` | `(map-insert m k v)` | `true` and a write if the key is new; `false` and **no write** otherwise. As a statement: warning `unchecked-insert`. |
@@ -104,7 +104,7 @@ The field of a variable or of an entry has no shortcut, on purpose. `config.fee 
 
 ## Compound assignments
 
-`x += e`, `x -= e`, `x *= e`, `x /= e` and `x %= e` are written on a `state` variable of type `int` or `uint` (including one declared in a `clarity` block), and mean `x = x op e`, `%` giving `mod`: same Clarity, same VM abort on overflow or division by zero. A literal without a suffix takes the type of the variable: `total += 1;` gives `(var-set total (+ (var-get total) u1))`. The seven `x = x ± e` of the examples and the corpus (StxDefi 3, DaoMultisig 1, Fallback 3) are written this way, without changing their Clarity; `x = x + e` remains valid.
+`x += e`, `x -= e`, `x *= e`, `x /= e` and `x %= e`, and since v0.14 `x &= e`, `x |= e`, `x ^= e`, `x <<= e` and `x >>= e` ([Bitwise operators and powers](stdlib.md#bitwise-operators-and-powers)), are written on a `state` variable of type `int` or `uint` (including one declared in a `clarity` block), and mean `x = x op e`, `%` giving `mod`: same Clarity, same VM abort on overflow or division by zero. A literal without a suffix takes the type of the variable: `total += 1;` gives `(var-set total (+ (var-get total) u1))`. The seven `x = x ± e` of the examples and the corpus (StxDefi 3, DaoMultisig 1, Fallback 3) are written this way, without changing their Clarity; `x = x + e` remains valid.
 
 They are refused elsewhere: on a binding or a constant (messages above), on a variable that is not numeric (`` `paused += …`: `+=` applies to a numeric state variable (int or uint), but `paused` is declared bool ``), and on a map entry, which may be absent:
 

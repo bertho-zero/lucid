@@ -14,6 +14,7 @@ It follows the productions of the [specification](../../SPEC.md#3-core-grammar).
 | [test/highlight/](test/highlight/) | The highlighting of each kind of token |
 | [test/repository.mjs](test/repository.mjs) | Every `.luc` of the repository against the parser of `lucidc` |
 | [test/parsed-refusals.txt](test/parsed-refusals.txt) | The files that `lucidc` refuses for a rule that the grammar leaves to it |
+| [test/precedence.txt](test/precedence.txt), [test/precedence.mjs](test/precedence.mjs) | How the operators group, the same table for the parser of `lucidc` and for the grammar |
 | [test/consistency.mjs](test/consistency.mjs) | The version of `Cargo.toml`; the reserved words of `lucidc` in the grammar, and each word of the grammar highlighted |
 
 ## Testing
@@ -25,6 +26,8 @@ npm ci --prefix editors/tree-sitter-lucid
 npm test --prefix editors/tree-sitter-lucid
 ```
 
-`npm test` regenerates `src/` from `grammar.js` (commit it with the grammar: the continuous integration fails if the committed parser is not the one of `grammar.js`), runs `tree-sitter test` (the corpus and the highlighting), then the two checks below. The tree-sitter CLI is the one of `package.json`, pinned, in `node_modules/`; [cli.mjs](cli.mjs) runs it with its caches and its configuration in `build/`, never in the home folder: `npm run tree-sitter --prefix editors/tree-sitter-lucid -- parse FILE.luc` shows the tree of a file, `-- highlight FILE.luc` its colours.
+`npm test` regenerates `src/` from `grammar.js` (commit it with the grammar: the continuous integration fails if the committed parser is not the one of `grammar.js`), runs `tree-sitter test` (the corpus and the highlighting), then the three checks below. The tree-sitter CLI is the one of `package.json`, pinned, in `node_modules/`; [cli.mjs](cli.mjs) runs it with its caches and its configuration in `build/`, never in the home folder: `npm run tree-sitter --prefix editors/tree-sitter-lucid -- parse FILE.luc` shows the tree of a file, `-- highlight FILE.luc` its colours.
 
 **The check against `lucidc`** ([test/repository.mjs](test/repository.mjs)) reads every `.luc` that `git ls-files` lists, tracked or new and not ignored. `lucidc fmt -` gives the verdict of the parser of `lucidc`: a file is refused when its first diagnostic has the origin `syntax`. A file that `lucidc` accepts parses here without an `ERROR` or `MISSING` node, without exception. A file that `lucidc` refuses has such a node, unless [test/parsed-refusals.txt](test/parsed-refusals.txt) lists it, with the rule that the grammar leaves to `lucidc`; the list is exact, and a listed file that `lucidc` accepts, or that has an error here, fails the check too. A change of the syntax of Lucid changes `grammar.js` in the same step.
+
+**The precedence of the operators** ([test/precedence.mjs](test/precedence.mjs), v0.14) reads [test/precedence.txt](test/precedence.txt): mixed expressions (`a | b ^ c & d`, `a << 1 + 2`, `a ** b ** c`, `~a & b`…), each with its tree, every operator in parentheses, or `refused`. The grammar must build these trees: one `tree-sitter parse --xml` of a file that returns each expression from a function of its own. The parser of `lucidc` checks the same table in its Rust tests (`the_precedence_of_the_grammar_is_that_of_the_parser`, src/parser.rs), the refused expressions included (`-a ** b`), which the grammar, permissive, reads.

@@ -618,6 +618,14 @@
           "match": "=>|\\.\\.\\.|::"
         },
         {
+          "name": "keyword.operator.assignment.lucid",
+          "match": "<<=|>>=|[&|^]=(?!=)"
+        },
+        {
+          "name": "keyword.operator.bitwise.lucid",
+          "match": "<<|>>|&(?!&)|\\|(?!\\|)|\\^|~"
+        },
+        {
           "name": "keyword.operator.comparison.lucid",
           "match": "==|!=|<=|>=|<|>"
         },
@@ -631,7 +639,7 @@
         },
         {
           "name": "keyword.operator.arithmetic.lucid",
-          "match": "[-+*/%]"
+          "match": "\\*\\*|[-+*/%]"
         },
         {
           "name": "keyword.operator.lucid",

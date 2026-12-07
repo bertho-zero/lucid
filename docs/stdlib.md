@@ -1,6 +1,6 @@
-# Standard library: STX, context, blocks, encoding, lists, value methods and conversions
+# Standard library: STX, context, blocks, encoding, lists, value methods, conversions and operators
 
-Added in v0.8. The common primitives of Clarity are written in Lucid, without a `clarity` block or `clarity::`. Since v0.12, so are the blocks read at a height and the consensus encoding: no active primitive of Clarity 7 needs a `clarity` block any more. Since v0.14, the hashes, the conversions, the integer square root and logarithm and the principals are value methods ([Hashes, conversions, integers and principals](#hashes-conversions-integers-and-principals)), and so are `r.ok()` and `r.err()`, which read either side of a `Result` ([The value or the error of a Result](#the-value-or-the-error-of-a-result-rok-and-rerr)).
+Added in v0.8. The common primitives of Clarity are written in Lucid, without a `clarity` block or `clarity::`. Since v0.12, so are the blocks read at a height and the consensus encoding: no active primitive of Clarity 7 needs a `clarity` block any more. Since v0.14, the hashes, the conversions, the integer square root and logarithm and the principals are value methods ([Hashes, conversions, integers and principals](#hashes-conversions-integers-and-principals)), and so are `r.ok()` and `r.err()`, which read either side of a `Result` ([The value or the error of a Result](#the-value-or-the-error-of-a-result-rok-and-rerr)); the bitwise primitives and `pow` are operators ([Bitwise operators and powers](#bitwise-operators-and-powers)).
 
 ```lucid
 contract Tips {
@@ -490,6 +490,89 @@ contract Escrow {
 | `r.ok()`, `r.err()` elsewhere | `(match r v (some v) w none)`, `(match r w none e (some e))` | both types |
 
 `r.ok()!` and `r.ok() ?? return e` are refused with what they mean, `r!` and `r ?? return e`, which read the value of a `Result` already. A `match` on a response is typed by Clarity only when both its types are known: a private function that only returns `ok(…)` has an undetermined error type, whatever its annotation, and `.ok()` on it is refused with the form to write (`` `.ok()` on a value of type Result<uint, _>: it is always `ok(…)`, the type of its error is undetermined and Clarity cannot type the `match` that `.ok()` is written with; extract the value with `!` ``). `unwrap-err-panic` and `unwrap-err!` need only the error type: `r.err()!` and `r.err() ?? return e` work on a function that only returns `err(…)`. `ok` and `err` are words of Lucid: after a dot they are these methods only, and a field named `ok` is written `` t.`ok` ``.
+
+## Bitwise operators and powers
+
+Added in v0.14. The bitwise primitives of Clarity and `pow` are operators, as in Rust, Solidity and TypeScript, on an `int` or a `uint`:
+
+```lucid
+contract Roles {
+    const ADMIN = 1 << 0;
+    const MINTER = 1 << 1;
+    const DECIMALS = 6;
+
+    map roles: Map<principal, uint>;
+
+    public fn grant(who: principal, role: uint): Result<uint, uint> {
+        let granted = (roles[who] ?? 0) | role;
+        roles[who] = granted;
+        return ok(granted);
+    }
+
+    readonly fn can_mint(who: principal): bool {
+        return (roles[who] ?? 0) & (ADMIN | MINTER) != 0;
+    }
+
+    // An amount in whole tokens, in base units.
+    readonly fn base_units(tokens: uint): uint {
+        return tokens * 10 ** DECIMALS;
+    }
+}
+```
+
+```clarity
+(define-constant ADMIN (bit-shift-left u1 u0))
+
+(define-constant MINTER (bit-shift-left u1 u1))
+
+(define-constant DECIMALS u6)
+
+(define-map roles principal uint)
+
+(define-public (grant (who principal) (role uint))
+  (let ((granted (bit-or (default-to u0 (map-get? roles who)) role)))
+    (map-set roles who granted)
+    (ok granted)))
+
+(define-read-only (can-mint (who principal))
+  (not (is-eq (bit-and (default-to u0 (map-get? roles who)) (bit-or ADMIN MINTER)) u0)))
+
+(define-read-only (base-units (tokens uint))
+  (* tokens (pow u10 DECIMALS)))
+```
+
+| Lucid form | Generated Clarity | Clarity | Rule |
+|---|---|---:|---|
+| `a & b`, `a \| b` | `(bit-and a b)`, `(bit-or a b)`; a chain `a & b & c` is one call, `(bit-and a b c)` | 2 | `a` and `b` of the same type, `int` or `uint`; never fails |
+| `a ^ b` | `(xor a b)`; a chain `a ^ b ^ c` is `(bit-xor a b c)` | 1, 2 | the same; `xor` is 4 bytes shorter than `bit-xor`, at the same cost |
+| `~a` | `(bit-not a)` | 2 | the bits of `a` inverted: `~0u` is 2^128 - 1, `~5` is -6 |
+| `a << n`, `a >> n` | `(bit-shift-left a n)`, `(bit-shift-right a n)` | 2 | `n` is a `uint`, whatever the type of `a`; on an `int`, `>>` keeps the sign (`-8 >> 1` is -4) |
+| `a ** b` | `(pow a b)`; `a ** b ** c` is `(pow a (pow b c))` | 1 | `a` and `b` of the same type; aborts on overflow, and on a negative exponent or one above 2^32 - 1, unless `a` is 0 or 1 (`0 ** 0` is 1) |
+| `x &= e;`, `x \|= e;`, `x ^= e;`, `x <<= n;`, `x >>= n;` | `(var-set x (bit-and (var-get x) e))`… | 2 | `x = x op e`, on a numeric `state` ([Compound assignments](storage.md#compound-assignments)) |
+
+**Precedence**, from the tightest: the unary operators `!`, `-` and `~`, then `**`, `* / %`, `+ -`, `<< >>`, `&`, `^`, `|`, the comparisons, `&&`, `||` and `??`, as in Rust, with the `**` of Solidity and JavaScript. So `a & MASK == 0` is `(a & MASK) == 0`, `1 << n + 1` is `1 << (n + 1)` and `a | b ^ c & d` is `a | (b ^ (c & d))`. `-x ** 2` is refused, as JavaScript refuses it: Python reads `-(x ** 2)`, Solidity `(-x) ** 2`; write the one you mean:
+
+<!-- lucid program Vault.luc
+contract Vault {
+    readonly fn square(x: int): int {
+        return -x ** 2;
+    }
+}
+-->
+```text
+Vault.luc:3:16: error: `-x ** 2` is ambiguous: write `(-x) ** 2` or `-(x ** 2)`
+ 3 |         return -x ** 2;
+   |                ^
+```
+
+What to know:
+
+- **A shift wraps.** Clarity takes the amount modulo 128 (`x << 129` is `x << 1`) and drops the bits that leave on the left, without the abort of `*` (`3u << 127` is 2^127, as in Solidity). A literal amount of 128 or more is refused (`` shift by 130: Clarity takes the amount modulo 128, so `x << 130` is `x << 2`; write an amount below 128 ``).
+- **`**` aborts**, as `*` does. A negative literal exponent is refused, and so is a power of two literals that overflows: `const MAX = 2 ** 127;` is an `int`, which cannot hold it, and would make the deployment abort; `const MAX: uint = 2 ** 127;` is a `uint`. An `int` raised to a `uint` is refused with the conversion (`` convert with `n.to_int()` ``).
+- **`^` is an exclusive or**, as in Rust, Solidity and JavaScript, never a power: the warning `xor-power` reports `10 ^ 6`, which is 12, and `2 ^ n` ([Warnings](warnings.md)).
+- **On booleans**, the logical operators: `&` on two bools is refused with `&&`, `|` with `||`, `^` with `!=`; `!x` on an integer gives `~x`, its bitwise not.
+- **Inert.** The bitwise operators cannot fail: with inert operands, they are inert, so `o ?? (flags | 1)` gives `default-to`, and a chain of `&`, `|` or `^` is one call whatever its operands, evaluated in the order written. `**`, which can abort, is not.
+- `map`, `filter` and `fold` take a native function by its name: `xs.fold(clarity::bit_or, 0)`, `xs.fold(clarity::pow, 1)` ([Lists](lists.md)).
 
 ## List literals
 

@@ -509,6 +509,22 @@ pub fn ascii(receiver: &Ty) -> Option<&'static str> {
         _ => Some("to-ascii?"),
     }
 }
+// The Clarity function of a binary operator of Lucid, `^` aside (`xor` or `bit-xor`).
+fn operator(op: &str) -> &str {
+    match op {
+        "==" => "is-eq",
+        "&&" => "and",
+        "||" => "or",
+        "%" => "mod",
+        "&" => "bit-and",
+        "|" => "bit-or",
+        "^" => "xor",
+        "<<" => "bit-shift-left",
+        ">>" => "bit-shift-right",
+        "**" => "pow",
+        s => s,
+    }
+}
 // `ok` or `err` after a value, without backticks: the methods `r.ok()` and `r.err()`, whatever
 // the receiver (no function of a contract can be named so). `Some(true)` for `err`.
 fn side_method(base: &Expr, method: &Name) -> Option<bool> {
@@ -2530,11 +2546,13 @@ impl<'a> Lower<'a> {
             ),
             Name(n) => match self.resolve(n, locals)? {
                 Some(Target::Global(name, Role::State)) => {
+                    if let Some(op) = op {
+                        self.operation(place, op, place, value)?;
+                    }
                     let mut v = self.expr(value, locals)?;
                     if let Some(op) = op {
-                        let operator = if op == "%" { "mod" } else { op };
                         let current = app(at, "var-get", vec![atom(at, &name)]);
-                        v = app(at, operator, vec![current, v]);
+                        v = app(at, operator(op), vec![current, v]);
                     }
                     Ok(app(at, "var-set", vec![atom(at, name), v]))
                 }
@@ -2788,12 +2806,25 @@ impl<'a> Lower<'a> {
             Spread(base, fields, _) => {
                 self.inert(base, locals) && fields.iter().all(|(_, x)| self.inert(x, locals))
             }
-            // Arithmetic is left out: it may overflow or divide by zero.
-            Unary(op, x) => op == "!" && self.inert(x, locals),
+            // Arithmetic is left out: it may overflow or divide by zero; `**` too. The bitwise
+            // operators (v0.14) cannot fail: a shift drops the bits that overflow.
+            Unary(op, x) => matches!(op.as_str(), "!" | "~") && self.inert(x, locals),
             Binary(op, x, y) => {
                 matches!(
                     op.as_str(),
-                    "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||" | "??"
+                    "==" | "!="
+                        | "<"
+                        | "<="
+                        | ">"
+                        | ">="
+                        | "&&"
+                        | "||"
+                        | "??"
+                        | "&"
+                        | "|"
+                        | "^"
+                        | "<<"
+                        | ">>"
                 ) && self.inert(x, locals)
                     && self.inert(y, locals)
             }
@@ -3215,6 +3246,164 @@ impl<'a> Lower<'a> {
         }
         Ok(app(at, clarity, forms))
     }
+    // `a op b`, apart from `expr`, whose frame every level of a nested expression holds on the
+    // stack.
+    #[inline(never)]
+    fn binary(
+        &mut self,
+        at: At,
+        e: &Expr,
+        op: &str,
+        x: &Expr,
+        y: &Expr,
+        locals: &Locals,
+    ) -> Result<Form> {
+        use ExprKind::*;
+        self.operation(e, op, x, y)?;
+        let what = format!("an operand of `{op}`");
+        let a = self.reading(what.clone(), |l| l.expr(x, locals))?;
+        let b = self.reading(what, |l| l.expr(y, locals))?;
+        Ok(match op {
+            "??" => {
+                // `default-to` is a function: it evaluates the default before the
+                // value, and even for `some(…)`. Only a default whose evaluation cannot
+                // be observed takes it (v0.13), as hand-written Clarity does; any other
+                // is evaluated in the `none` branch of a `match`, for `none` only.
+                if self.inert(y, locals) {
+                    app(at, "default-to", vec![b, a])
+                } else {
+                    let v = self.fresh("opt");
+                    app(at, "match", vec![a, atom(at, &v), atom(at, v), b])
+                }
+            }
+            "!=" => app(at, "not", vec![app(at, "is-eq", vec![a, b])]),
+            // `a ^ b` is `(xor a b)`, 4 bytes shorter than `bit-xor` at the same cost;
+            // a chain `a ^ b ^ c` is one `(bit-xor a b c)` (v0.14).
+            "^" => {
+                if matches!(&x.kind, Binary(o, ..) if o == "^") {
+                    if let Body::List(mut v) = a.body {
+                        v[0] = atom(at, "bit-xor");
+                        v.push(b);
+                        return Ok(Form {
+                            at,
+                            range: None,
+                            body: Body::List(v),
+                        });
+                    }
+                    unreachable!("the Clarity of a `^` is a list")
+                }
+                app(at, "xor", vec![a, b])
+            }
+            _ => {
+                let name = operator(op);
+                // CL2 (v0.13), rule C: `(and (and a b) c)` is `(and a b c)`, `and` and
+                // `or` evaluating from left to right and stopping at the same operand.
+                // Arithmetic checks each step of its left fold: `(+ (+ a b) c)` checks
+                // `a + b` before evaluating `c`, `(+ a b c)` after, which only an inert
+                // `c` makes unobservable. The unary `(- x)` is never an operand that
+                // joins: it is a negation, not a subtraction.
+                // `bit-and` and `bit-or` (v0.14) cannot fail either: a chain is one call
+                // whatever its operands, as for `concat` (E11).
+                let joins = match name {
+                    "and" | "or" | "bit-and" | "bit-or" => true,
+                    "+" | "-" | "*" | "/" => self.inert(y, locals),
+                    _ => false,
+                };
+                if joins {
+                    Self::join(at, name, a, b)
+                } else {
+                    app(at, name, vec![a, b])
+                }
+            }
+        })
+    }
+    // Rules of Lucid on the operators of v0.14, where Clarity would accept the program and do
+    // what it does not seem to say: a literal shift amount of 128 or more, which Clarity takes
+    // modulo 128; a negative literal exponent, which aborts unless the base is 0 or 1; a power of
+    // two literals that overflows its type, which aborts (the deployment, in a constant).
+    fn operation(&self, e: &Expr, op: &str, x: &Expr, y: &Expr) -> Result<()> {
+        let literal = |e: &Expr| match &e.kind {
+            ExprKind::Literal(text) => Some(text.clone()),
+            _ => None,
+        };
+        match op {
+            "<<" | ">>" => {
+                let Some(n) =
+                    literal(y).and_then(|t| t.trim_start_matches('u').parse::<u128>().ok())
+                else {
+                    return Ok(());
+                };
+                if n >= 128 {
+                    let value = self.written(x);
+                    let shifted = match n % 128 {
+                        0 => format!("`{value}`"),
+                        m => format!("`{value} {op} {m}`"),
+                    };
+                    return fail_on(
+                        &y,
+                        format!(
+                            "shift by {n}: Clarity takes the amount modulo 128, so `{value} {op} \
+                             {n}` is {shifted}; write an amount below 128"
+                        ),
+                    );
+                }
+            }
+            "**" => {
+                let Some(exponent) = literal(y) else {
+                    return Ok(());
+                };
+                if exponent.starts_with('-') {
+                    return fail_on(
+                        &y,
+                        "`**` with a negative exponent: Clarity aborts the transaction (an integer \
+                         power has no fraction), unless the base is 0 or 1",
+                    );
+                }
+                let Some(base) = literal(x) else {
+                    return Ok(());
+                };
+                let digits = |t: &str| t.trim_start_matches('u').to_owned();
+                let Ok(exponent) = digits(&exponent).parse::<u128>() else {
+                    return Ok(());
+                };
+                // Beyond 2^32 - 1, Clarity aborts, but for a base of 0 or 1.
+                let power = |small: bool, pow: &dyn Fn(u32) -> bool| {
+                    small || u32::try_from(exponent).is_ok_and(pow)
+                };
+                let (fits, kind, hint) = match self.typed.of(e).shape().0 {
+                    Ty::Int => (
+                        digits(&base)
+                            .parse::<i128>()
+                            .ok()
+                            .map(|b| power(matches!(b, 0 | 1), &|n| b.checked_pow(n).is_some())),
+                        "an int (at most 2^127 - 1)",
+                        "; for a uint, annotate the declaration (`: uint`) or write the suffix `u`",
+                    ),
+                    Ty::Uint => (
+                        digits(&base)
+                            .parse::<u128>()
+                            .ok()
+                            .map(|b| power(matches!(b, 0 | 1), &|n| b.checked_pow(n).is_some())),
+                        "a uint (at most 2^128 - 1)",
+                        "",
+                    ),
+                    _ => (None, "", ""),
+                };
+                if fits == Some(false) {
+                    return fail_on(
+                        &e,
+                        format!(
+                            "`{}` overflows {kind}: Clarity aborts the transaction (the \
+                             deployment, in a constant){hint}",
+                            self.written(e)
+                        ),
+                    );
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
     // `r.ok()` is `(match r v (some v) w none)`, `r.err()` is `(match r w none e (some e))`:
     // the side read as an optional, the other side as `none`.
     fn side_value(&mut self, at: At, err: bool, subject: Form) -> Form {
@@ -3581,7 +3770,12 @@ impl<'a> Lower<'a> {
                 if op == "-" {
                     v = self.annotated(at, Some(&Type::Named("int".into())), v)?
                 }
-                app(at, if op == "!" { "not" } else { "-" }, vec![v])
+                let name = match op.as_str() {
+                    "!" => "not",
+                    "~" => "bit-not",
+                    _ => "-",
+                };
+                app(at, name, vec![v])
             }
             // `r.ok() ?? d`, `r.err() ?? d` (v0.14): one `match`.
             Binary(op, x, y) if op == "??" && side_call(x).is_some() => {
@@ -3591,51 +3785,7 @@ impl<'a> Lower<'a> {
                 let default = self.reading(what, |l| l.expr(y, locals))?;
                 self.side_default(at, err, subject, default)
             }
-            Binary(op, x, y) => {
-                let what = format!("an operand of `{op}`");
-                let a = self.reading(what.clone(), |l| l.expr(x, locals))?;
-                let b = self.reading(what, |l| l.expr(y, locals))?;
-                match op.as_str() {
-                    "??" => {
-                        // `default-to` is a function: it evaluates the default before the
-                        // value, and even for `some(…)`. Only a default whose evaluation cannot
-                        // be observed takes it (v0.13), as hand-written Clarity does; any other
-                        // is evaluated in the `none` branch of a `match`, for `none` only.
-                        if self.inert(y, locals) {
-                            app(at, "default-to", vec![b, a])
-                        } else {
-                            let v = self.fresh("opt");
-                            app(at, "match", vec![a, atom(at, &v), atom(at, v), b])
-                        }
-                    }
-                    "!=" => app(at, "not", vec![app(at, "is-eq", vec![a, b])]),
-                    _ => {
-                        let name = match op.as_str() {
-                            "==" => "is-eq",
-                            "&&" => "and",
-                            "||" => "or",
-                            "%" => "mod",
-                            s => s,
-                        };
-                        // CL2 (v0.13), rule C: `(and (and a b) c)` is `(and a b c)`, `and` and
-                        // `or` evaluating from left to right and stopping at the same operand.
-                        // Arithmetic checks each step of its left fold: `(+ (+ a b) c)` checks
-                        // `a + b` before evaluating `c`, `(+ a b c)` after, which only an inert
-                        // `c` makes unobservable. The unary `(- x)` is never an operand that
-                        // joins: it is a negation, not a subtraction.
-                        let joins = match name {
-                            "and" | "or" => true,
-                            "+" | "-" | "*" | "/" => self.inert(y, locals),
-                            _ => false,
-                        };
-                        if joins {
-                            Self::join(at, name, a, b)
-                        } else {
-                            app(at, name, vec![a, b])
-                        }
-                    }
-                }
-            }
+            Binary(op, x, y) => self.binary(at, e, op, x, y, locals)?,
             Match(subject, arms, written) => {
                 let what = if written.is_some() {
                     "the subject of if let"

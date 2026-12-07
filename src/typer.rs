@@ -1249,9 +1249,19 @@ impl<'a> Checker<'a> {
                     })
                     && self.flexible(base, &types::tuple(kept), sites, next)
             }
-            Binary(op, x, y) if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") => {
+            Binary(op, x, y)
+                if matches!(
+                    op.as_str(),
+                    "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "**"
+                ) =>
+            {
                 self.flexible(x, expected, sites, next) && self.flexible(y, expected, sites, next)
             }
+            // A shift has the type of the value shifted; its amount is always a uint.
+            Binary(op, x, _) if matches!(op.as_str(), "<<" | ">>") => {
+                self.flexible(x, expected, sites, next)
+            }
+            Unary(op, x) if op == "~" => self.flexible(x, expected, sites, next),
             Binary(op, x, y) if op == "??" => {
                 self.flexible(x, &optional(expected.clone()), sites, next)
                     && self.flexible(y, expected, sites, next)
@@ -1327,9 +1337,16 @@ impl<'a> Checker<'a> {
                 self.inferred(base, depth + 1)
                     || fields.iter().any(|(_, x)| self.inferred(x, depth + 1))
             }
-            Binary(op, x, y) if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "??") => {
+            Binary(op, x, y)
+                if matches!(
+                    op.as_str(),
+                    "+" | "-" | "*" | "/" | "%" | "??" | "&" | "|" | "^" | "**"
+                ) =>
+            {
                 self.inferred(x, depth + 1) || self.inferred(y, depth + 1)
             }
+            Binary(op, x, _) if matches!(op.as_str(), "<<" | ">>") => self.inferred(x, depth + 1),
+            Unary(op, x) if op == "~" => self.inferred(x, depth + 1),
             _ => false,
         }
     }
@@ -1601,6 +1618,10 @@ impl<'a> Checker<'a> {
         let hint = match found.shape().0 {
             Ty::Optional(_) => "; to test for presence: `x.is_some()`",
             Ty::Response(..) => "; to test for success: `x.is_ok()`",
+            Ty::Uint | Ty::Int if what == "`!`" => {
+                "; compare explicitly, for example `x > 0u`; for the bitwise not of an integer, \
+                 `~x`"
+            }
             Ty::Uint | Ty::Int => "; compare explicitly, for example `x > 0u`",
             _ => "",
         };
@@ -1755,6 +1776,11 @@ impl<'a> Checker<'a> {
                      but `{n}` is declared {declared}"
                 ),
             );
+            return;
+        }
+        // `x <<= n`, `x >>= n` (v0.14): the amount is a uint whatever the type of `x`.
+        if matches!(op, "<<" | ">>") {
+            self.amount(&format!("`{n} {op}= …`"), e, &found);
             return;
         }
         if !self.admitted(e, &declared, &found) {
@@ -2072,6 +2098,21 @@ impl<'a> Checker<'a> {
                 if op == "!" {
                     self.boolean(x, &found, "`!`");
                     Ty::Bool
+                } else if op == "~" {
+                    // `~x` (v0.14): `bit-not`, an int or a uint of the same type.
+                    let hint = if matches!(found.shape().0, Ty::Bool) {
+                        "; for the negation of a bool, `!`"
+                    } else {
+                        ""
+                    };
+                    if definite(&found) && !matches!(found.shape().0, Ty::Int | Ty::Uint) {
+                        self.error(
+                            x,
+                            format!("`~` expects an integer (int or uint), found {found}{hint}"),
+                        );
+                        return Ty::Unknown;
+                    }
+                    found
                 } else {
                     if !admits(&Ty::Int, &found) {
                         let hint = match found.shape().0 {
@@ -2651,10 +2692,42 @@ impl<'a> Checker<'a> {
             }
             "<" | ">" | "<=" | ">=" => self.comparison(&label, [x, y], [&left, &right]),
             "+" | "-" | "*" | "/" | "%" => self.integers(&label, &[x, y], &[left, right]),
+            // The bitwise operators (v0.14) on integers; on bools, the logical ones.
+            "&" | "|" | "^" => {
+                for (at, ty) in [(x, &left), (y, &right)] {
+                    if matches!(ty.shape().0, Ty::Bool) {
+                        let logical = match op {
+                            "&" => "`&&`",
+                            "|" => "`||`",
+                            _ => "`!=`, their exclusive or",
+                        };
+                        self.error(
+                            at,
+                            format!(
+                                "{label} expects integers (int or uint), found bool; for \
+                                 booleans, {logical}"
+                            ),
+                        );
+                        return Ty::Unknown;
+                    }
+                }
+                self.integers(&label, &[x, y], &[left, right])
+            }
+            "<<" | ">>" => {
+                self.amount(&label, y, &right);
+                self.integers(&label, &[x], &[left])
+            }
+            // `a ** b` (v0.14): `pow`, two operands of the same type. A negative literal exponent
+            // and a power of two literals that overflows are refused by the lowering.
+            "**" => self.integers(&label, &[x, y], &[left, right]),
             _ => Ty::Unknown,
         }
     }
-    // `1` where a uint stands on the other side, and the reverse.
+    // The amount of a shift (v0.14): a uint whatever the value shifted. A literal of 128 or
+    // more, which Clarity takes modulo 128, is refused by the lowering, a rule of Lucid.
+    fn amount(&mut self, label: &str, y: &Expr, found: &Ty) {
+        self.expects(y, &format!("shift amount of {label}"), &Ty::Uint, found);
+    }
     fn literal_hint(&self, left: &Ty, right: &Ty, [x, y]: [&Expr; 2]) -> String {
         match (left.shape().0, right.shape().0) {
             (Ty::Uint, Ty::Int) => self.hint(left, right, Some(y)),
@@ -5681,6 +5754,47 @@ mod tests {
         accepted(&[
             "private fn g(): Result<uint, uint> { return err(1u); } readonly fn f(): uint { return g().err()!; }",
             "private fn g(): Result<uint, uint> { return err(1u); } readonly fn f(): Result<uint, uint> { let e = g().err() ?? return err(7u); return ok(e); }",
+        ]);
+    }
+    #[test]
+    fn bitwise_operators_and_powers_take_the_types_of_clarity() {
+        let d = "state u: uint = 0; state i: int = 0; state n: uint = 0;";
+        for (expr, expected) in [
+            ("u & 1 | u ^ 2", "uint"),
+            ("i & -1 | i ^ 2", "int"),
+            ("~u", "uint"),
+            ("~i", "int"),
+            ("u << 2 >> n", "uint"),
+            ("i << 127", "int"),
+            ("u ** 2 ** n", "uint"),
+            ("i ** 3", "int"),
+            ("2 ** 126", "int"),
+            ("2u ** 127", "uint"),
+            ("u & 1 == 0", "bool"),
+            ("(1 << 3) + u", "uint"),
+        ] {
+            assert_eq!(ty_in(d, expr), expected, "{expr}");
+        }
+        accepted(&[
+            // A literal next to a uint, or wanted as one by the context, is a uint.
+            "readonly fn f(): uint { return 1 << 8; }",
+            "const MAX: uint = 2 ** 127; readonly fn f(): uint { return MAX; }",
+            "state s: int = 1; public fn f(n: uint): Result<bool, uint> { s <<= n; s |= 4; s ^= -1; s >>= 3; return ok(true); }",
+        ]);
+        refused(&[
+            ("readonly fn f(p: bool, q: bool): bool { return p & q; }", "p", "`&` expects integers (int or uint), found bool; for booleans, `&&`"),
+            ("readonly fn f(p: bool, q: bool): bool { return p | q; }", "p", "for booleans, `||`"),
+            ("readonly fn f(p: bool, q: bool): bool { return p ^ q; }", "p", "for booleans, `!=`, their exclusive or"),
+            ("readonly fn f(x: uint, y: int): uint { return x & y; }", "y", "`&` expects operands of the same type: uint on one side, int here; convert with `y.to_uint()`"),
+            ("readonly fn f(p: bool): bool { return ~p; }", "p", "`~` expects an integer (int or uint), found bool; for the negation of a bool, `!`"),
+            ("readonly fn f(x: uint): bool { return !x; }", "x", "`!` expects a bool, found uint; compare explicitly, for example `x > 0u`; for the bitwise not of an integer, `~x`"),
+            ("readonly fn f(x: uint, n: int): uint { return x << n; }", "n", "shift amount of `<<`: expected uint, found int; convert with `n.to_uint()`"),
+            ("readonly fn f(x: uint): uint { return x >> -1; }", "-1", "shift amount of `>>`: expected uint, found int; a negative literal cannot be a uint"),
+            ("readonly fn f(x: int, n: uint): int { return x ** n; }", "n", "`**` expects operands of the same type: int on one side, uint here; convert with `n.to_int()`"),
+            ("readonly fn f(b: Buff<2>): uint { return b | 1; }", "b", "`|` expects integers (int or uint), found Buff<2>"),
+            ("state s: bool = true; public fn f(): Result<bool, uint> { s |= true; return ok(true); }", "s", "`s |= …`: `|=` applies to a numeric state variable (int or uint), but `s` is declared bool"),
+            ("state s: uint = 1; public fn f(n: int): Result<bool, uint> { s <<= n; return ok(true); }", "n", "shift amount of `s <<= …`: expected uint, found int"),
+            ("state s: uint = 1; public fn f(n: int): Result<bool, uint> { s &= n; return ok(true); }", "n", "`s &= …`: the state variable is declared uint, but this value is of type int"),
         ]);
     }
     #[test]

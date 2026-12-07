@@ -1566,14 +1566,22 @@ impl<'a> Parser<'a> {
         }
         Ok(())
     }
+    // The `>` that closes the arguments of a type. A `>=` that follows the type is its `>`
+    // then `=` (`Buff<2>= 0x0102`); since v0.14, `>>` is two closings and `>>=` a closing then
+    // `>=` (`Result<uint, Result<uint, uint>>= r`).
     fn close_type(&mut self) -> Result<()> {
-        if self.is(">=") {
-            self.t.text = "=".into();
-            self.t.at += 1;
-            Ok(())
-        } else {
-            self.expect(">")
+        let rest = match self.t.text.as_str() {
+            ">=" => "=",
+            ">>" => ">",
+            ">>=" => ">=",
+            _ => return self.expect(">"),
+        };
+        if self.t.kind != Kind::Symbol {
+            return self.expect(">");
         }
+        self.t.text = rest.into();
+        self.t.at += 1;
+        Ok(())
     }
     fn bound(&mut self) -> Result<Type> {
         let at = self.t.at;
@@ -1927,7 +1935,8 @@ impl<'a> Parser<'a> {
                 Some(Else::If(next)) => Self::diverges(next),
             }
     }
-    // `=` or a compound assignment `+=`, `-=`, `*=`, `/=`, `%=`, consumed: `Some(None)` for `=`,
+    // `=` or a compound assignment `+=`, `-=`, `*=`, `/=`, `%=`, and since v0.14 `&=`, `|=`, `^=`,
+    // `<<=`, `>>=`, consumed: `Some(None)` for `=`,
     // `Some(Some(op))` for `op=`; `None` when no assignment follows.
     fn assignment(&mut self) -> Result<Option<Option<String>>> {
         if self.t.kind != Kind::Symbol {
@@ -1935,7 +1944,9 @@ impl<'a> Parser<'a> {
         }
         let op = match self.t.text.as_str() {
             "=" => None,
-            "+=" | "-=" | "*=" | "/=" | "%=" => Some(self.t.text[..1].to_owned()),
+            "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" => {
+                Some(self.t.text[..self.t.text.len() - 1].to_owned())
+            }
             _ => return Ok(None),
         };
         self.bump()?;
@@ -2167,6 +2178,13 @@ impl<'a> Parser<'a> {
                 );
             }
             let op = op.text;
+            // `-x ** 2` (v0.14): JavaScript refuses it, Python reads `-(x ** 2)`, Solidity
+            // `(-x) ** 2`. Lucid refuses it too, with both readings, as a negative literal.
+            let unary = matches!(&e.kind, ExprKind::Unary(..))
+                || matches!(&e.kind, ExprKind::Literal(l) if l.starts_with('-'));
+            if op == "**" && unary && e.at == at {
+                return self.ambiguous_power(&e, at, prec);
+            }
             // `x ?? return e` leaves the function; without `return`, `??` is a lazy default.
             let exits = op == "??" && self.t.kind == Kind::Word && self.take("return")?;
             if exits && (self.is(";") || self.is(")") || self.is(",") || self.is("}")) {
@@ -2185,10 +2203,29 @@ impl<'a> Parser<'a> {
         self.depth -= 1;
         Ok(e)
     }
+    // `-x ** 2`, refused with both readings. Apart from `infix`, whose frame every level of an
+    // expression holds on the stack.
+    #[inline(never)]
+    fn ambiguous_power(&mut self, e: &Expr, at: At, prec: u8) -> Result<Expr> {
+        let written = self.text(e);
+        let (sign, operand) = match &e.kind {
+            ExprKind::Unary(sign, x) => (sign.clone(), self.text(x)),
+            _ => ("-".to_owned(), written[1..].to_owned()),
+        };
+        let exponent = self.expr(prec)?;
+        let exponent = self.text(&exponent);
+        fail(
+            at,
+            format!(
+                "`{written} ** {exponent}` is ambiguous: write `({written}) ** {exponent}` or \
+                 `{sign}({operand} ** {exponent})`"
+            ),
+        )
+    }
     fn prefix(&mut self) -> Result<Expr> {
         use ExprKind::*;
         let at = self.t.at;
-        let k = if self.is("!") || self.is("-") {
+        let k = if self.is("!") || self.is("-") || self.is("~") {
             let op = self.bump()?.text;
             if op == "-"
                 && self.t.kind == Kind::Number
@@ -2204,7 +2241,7 @@ impl<'a> Parser<'a> {
                 })?;
                 Literal(signed.to_string())
             } else {
-                Unary(op, Box::new(self.expr(8)?))
+                Unary(op, Box::new(self.expr(UNARY)?))
             }
         } else if self.is("match") || self.is("if") {
             match self.conditional(false)? {
@@ -2843,18 +2880,28 @@ impl<'a> Parser<'a> {
         Ok(e)
     }
 }
-fn precedence(s: &str) -> Option<(u8, bool)> {
+// The binary operators, from the loosest: their precedence, and whether they group to the right.
+// The bitwise operators and `**` (v0.14) take the places Rust gives them, `**` that of Solidity
+// and JavaScript; tree-sitter's grammar repeats the table (editors/tree-sitter-lucid, `PREC`).
+pub fn precedence(s: &str) -> Option<(u8, bool)> {
     Some(match s {
         "??" => (1, true),
         "||" => (2, false),
         "&&" => (3, false),
         "==" | "!=" => (4, false),
         "<" | ">" | ">=" | "<=" => (5, false),
-        "+" | "-" => (6, false),
-        "*" | "/" | "%" => (7, false),
+        "|" => (6, false),
+        "^" => (7, false),
+        "&" => (8, false),
+        "<<" | ">>" => (9, false),
+        "+" | "-" => (10, false),
+        "*" | "/" | "%" => (11, false),
+        "**" => (12, true),
         _ => return None,
     })
 }
+// The operand of a prefix operator binds tighter than every binary operator.
+pub const UNARY: u8 = 13;
 fn decimal(s: &str, at: At) -> Result<String> {
     if s.is_empty()
         || !s.bytes().all(|c| c.is_ascii_digit() || c == b'_')
@@ -2889,5 +2936,49 @@ fn number(s: &str, at: At) -> Result<String> {
             message: "integer out of range".into(),
         })?;
         Ok(v.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // An expression with every operator in parentheses: `(a + (b * c))`, `(-a)`; a negative
+    // literal is one token, `-2`.
+    fn grouped(e: &Expr) -> String {
+        match &e.kind {
+            ExprKind::Binary(op, x, y) => format!("({} {op} {})", grouped(x), grouped(y)),
+            ExprKind::Unary(op, x) => format!("({op}{})", grouped(x)),
+            ExprKind::Literal(text) => text.clone(),
+            ExprKind::Name(n) => n.text.clone(),
+            _ => panic!("not an operator, a name or a literal"),
+        }
+    }
+    // The same table as the tree-sitter grammar (editors/tree-sitter-lucid/test/precedence.mjs).
+    #[test]
+    fn the_precedence_of_the_grammar_is_that_of_the_parser() {
+        let table = include_str!("../editors/tree-sitter-lucid/test/precedence.txt");
+        let mut count = 0;
+        for line in table
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            let (expr, expected) = line.split_once(" => ").expect("expression => tree");
+            let src = format!("contract P {{ readonly fn f(): uint {{ return {expr}; }} }}");
+            let parsed = Parser::parse(&src);
+            if expected == "refused" {
+                assert!(parsed.is_err(), "{expr} is refused");
+                count += 1;
+                continue;
+            }
+            let module = parsed.unwrap_or_else(|e| panic!("{expr}: {e}"));
+            let body = module.decls.iter().find_map(|d| match &d.kind {
+                DeclKind::Fn(_, _, _, _, body) => Some(body),
+                _ => None,
+            });
+            let body = body.expect("a function");
+            assert_eq!(grouped(&body.tail), expected, "{expr}");
+            count += 1;
+        }
+        assert!(count > 30, "{count} lines read");
     }
 }

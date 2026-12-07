@@ -7,7 +7,7 @@
 // warning 29:24 [fold-order] `pick` is called as pick(element, accumulator), but its second parameter is named `item`: Clarity passes the element first, the reverse of reduce. Both have the type uint: the swap compiles. Declare `fn pick(item: uint, best: uint)`, or @allow(fold-order)
 // warning 32:24 [fold-order] `keep_last` is called as keep_last(element, accumulator), but its first parameter is named `_prior`
 // warning 35:24 [fold-order] `xs.fold(clarity::`-`, 100)` computes xₙ - (… - (x₁ - 100)): Clarity passes the element first, the reverse of reduce. For the other order, write a function `fn minus(n: uint, acc: uint): uint { return acc - n; }`; otherwise @allow(fold-order)
-// warning 38:24 [fold-order] `xs.fold(clarity::pow, 1)` computes pow(xₙ, pow(…, pow(x₁, 1))): Clarity passes the element first, the reverse of reduce. For the other order, write a function `fn power(n: uint, acc: uint): uint { return clarity::pow(acc, n); }`
+// warning 38:24 [fold-order] `xs.fold(clarity::pow, 1)` computes xₙ ** (… ** (x₁ ** 1)): Clarity passes the element first, the reverse of reduce. For the other order, write a function `fn power(n: uint, acc: uint): uint { return acc ** n; }`
 contract FoldOrder {
     // Positives: first parameter named like an accumulator (acc, total, prior… regardless of case
     // or of a leading `_`), second named like an element (x, item, entry…), native function that
