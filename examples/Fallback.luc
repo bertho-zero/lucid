@@ -1,26 +1,40 @@
+/// A lazy fallback value with `??`, and the rollback of the writes of a public function that
+/// returns an error.
 contract Fallback {
+    /// How many times a call wrote: a fallback evaluated, a value accepted, a cancellation.
     state hits: uint = 0;
 
+    /// Counts a call in [hits] and returns 9: the fallback of [pick], evaluated only when its
+    /// value is `none`.
     private fn fallback(): uint {
         hits += 1;
         return 9;
     }
 
+    /// Returns [value], or 9 when it is `none`, the fallback counted only then.
+    ///
+    /// @param value The value, or `none`.
     public fn pick(value: uint?): Result<uint, uint> {
         return ok(value ?? fallback());
     }
 
+    /// Returns the content of [value] and counts it; an error is returned as it is, and nothing
+    /// is counted.
+    ///
+    /// @param value A response.
     public fn remember(value: Result<uint, uint>): Result<uint, uint> {
         let accepted = value?;
         hits += 1;
         return ok(accepted);
     }
 
+    /// Counts a cancellation, then returns `err(900)`, which rolls the count back.
     public fn cancel(): Result<bool, uint> {
         hits += 1;
         return err(900);
     }
 
+    /// Returns [hits].
     readonly fn seen(): uint {
         return hits;
     }

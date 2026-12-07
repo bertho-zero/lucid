@@ -1,34 +1,56 @@
 import { Quote } from "./types/Sale.luc";
 import { nft_trait as NftTrait } from 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait;
 
+/// A SIP-009 collection with sequential identifiers, whose holders can sell their NFTs through
+/// the marketplace.
+///
+/// Each call to [mint] gives a new NFT to its caller. The holder of an NFT can transfer it, list
+/// it at a price, list it again at another price, or cancel the listing; the marketplace delivers
+/// a listed NFT once it has paid its seller ([settle_sale]).
 contract Collectible implements NftTrait {
+    /// The caller is not the `sender` of the transfer.
     const SENDER_ONLY = err(101);
+    /// The caller does not hold the NFT, or is not the seller of its listing.
     const OWNER_ONLY = err(400);
+    /// The price is zero.
     const ZERO_PRICE = err(401);
+    /// The NFT is not listed.
     const NO_LISTING = err(402);
+    /// The listing is not the one given: it was changed or cancelled.
     const QUOTE_MISMATCH = err(403);
+    /// The caller is not the marketplace.
     const MARKET_ONLY = err(404);
+    /// The buyer is not the principal that signed the transaction.
     const BUYER_MISMATCH = err(405);
 
+    /// The NFTs, identified from 1.
     nonfungible artwork: Token<uint>;
+    /// The identifier of the last NFT minted; 0 before the first.
     state last_id: uint = 0;
 
+    /// The listings, by NFT.
     map listings: Map<uint, Quote>;
+    /// The revision of the last listing: each listing gets the next one.
     state last_revision: uint = 0;
 
+    /// Returns [last_id].
     readonly fn get_last_token_id(): Result<uint, uint> {
         return ok(last_id);
     }
+    /// Returns the holder of NFT [id], `none` when it does not exist.
     readonly fn get_owner(id: uint): Result<principal?, uint> {
         return ok(artwork.owner_of(id));
     }
+    /// Returns `none`: the NFTs have no metadata.
     readonly fn get_token_uri(id: uint): Result<Ascii<256>?, uint> {
         return ok(none);
     }
+    /// Returns the listing of NFT [id], if it is listed.
     readonly fn get_listing(id: uint): Quote? {
         return listings[id];
     }
 
+    /// Mints the next NFT for the caller and returns its identifier.
     public fn mint(): Result<uint, uint> {
         let next = last_id + 1;
         artwork.mint(next, contract.caller)?;
@@ -36,17 +58,31 @@ contract Collectible implements NftTrait {
         return ok(next);
     }
 
+    /// Moves NFT [id] from [sender] to [recipient] and removes its listing.
     private fn move(id: uint, sender: principal, recipient: principal): Result<bool, uint> {
         artwork.transfer(id, sender, recipient)?;
         listings.delete(id);
         return ok(true);
     }
 
+    /// Moves NFT [id] from [sender] to [recipient], and removes its listing.
+    ///
+    /// @param id The NFT.
+    /// @param sender Its holder, who must be the caller.
+    /// @param recipient Its new holder.
+    /// @error SENDER_ONLY
     public fn transfer(id: uint, sender: principal, recipient: principal): Result<bool, uint> {
         require(contract.caller == sender, SENDER_ONLY);
         return move(id, sender, recipient);
     }
 
+    /// Lists NFT [id] at [price] and returns the listing, which replaces the previous one under
+    /// a new revision.
+    ///
+    /// @param id The NFT, which the caller holds.
+    /// @param price The price, in units of Clarity Coin.
+    /// @error OWNER_ONLY The caller does not hold the NFT.
+    /// @error ZERO_PRICE
     public fn list_for_sale(id: uint, price: uint): Result<Quote, uint> {
         let seller = contract.caller;
         require(artwork.owner_of(id) == some(seller), OWNER_ONLY);
@@ -58,6 +94,13 @@ contract Collectible implements NftTrait {
         return ok(quote);
     }
 
+    /// Cancels the listing of NFT [id], if its revision is still [revision].
+    ///
+    /// @param id The NFT.
+    /// @param revision The revision of the listing to cancel.
+    /// @error NO_LISTING
+    /// @error OWNER_ONLY The caller is not the seller.
+    /// @error QUOTE_MISMATCH
     public fn cancel_sale(id: uint, revision: uint): Result<bool, uint> {
         let quote = listings[id] ?? return NO_LISTING;
         require(contract.caller == quote.seller, OWNER_ONLY);
@@ -65,6 +108,15 @@ contract Collectible implements NftTrait {
         return ok(listings.delete(id));
     }
 
+    /// Delivers NFT [id] to [buyer] at the listing [quote], for the marketplace, once it has paid
+    /// the seller in the transaction of the buyer.
+    ///
+    /// @param id The NFT.
+    /// @param quote The listing that the buyer accepted, which must still be the one of the NFT.
+    /// @param buyer The buyer, who signed the transaction.
+    /// @error MARKET_ONLY
+    /// @error BUYER_MISMATCH
+    /// @error QUOTE_MISMATCH The listing changed or was cancelled.
     public fn settle_sale(id: uint, quote: Quote, buyer: principal): Result<bool, uint> {
         require(contract.caller == .marketplace, MARKET_ONLY);
         require(buyer == tx.sender, BUYER_MISMATCH);

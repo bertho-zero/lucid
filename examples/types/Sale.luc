@@ -1,3 +1,12 @@
 // The terms of a sale, shared by the collection and the marketplace: a file without `contract`
 // is a module, whose structs and constants other files import.
-struct Quote { seller: principal, price: uint, revision: uint }
+
+/// The terms of a sale: a listing of the collection, which the marketplace accepts.
+struct Quote {
+    /// The holder who listed the NFT, who is paid.
+    seller: principal,
+    /// The price, in units of Clarity Coin.
+    price: uint,
+    /// The revision of the listing, which tells it from a later listing of the same NFT.
+    revision: uint,
+}

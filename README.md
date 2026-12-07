@@ -14,17 +14,30 @@ The compiler, `lucidc`, is written in Rust. It checks names and types itself, gi
 
 ## Example
 
-[examples/Token.luc](examples/Token.luc): the deployer can mint a capped fungible token, and the contract counts the mints of each recipient.
+[examples/Token.luc](examples/Token.luc): the deployer can mint a capped fungible token, and the contract counts the mints of each recipient. Its `///` comments document it: the compiler checks the names they give and the errors that each function returns, and can copy them into the Clarity ([Documenting a contract](docs/documentation.md)).
 
 ```lucid
+/// A token with a capped supply, which only its deployer can mint, and which counts the mints of
+/// each recipient.
 contract Token {
+    /// The deployer, the only principal allowed to call [mint].
     const OWNER = tx.sender;
+    /// The caller is not [OWNER].
     const OWNER_ONLY = err(100);
+    /// The amount to mint is zero.
     const ZERO_AMOUNT = err(101);
 
+    /// The token, its supply capped at 1,000,000 units.
     fungible token: Token(max_supply: 1_000_000);
+    /// The number of mints that each recipient received.
     map mints: Map<principal, uint>;
 
+    /// Mints `amount` units for `to`, and counts the mint in [mints].
+    ///
+    /// @param to Receiver of the units.
+    /// @param amount Units to mint; more than zero.
+    /// @error OWNER_ONLY
+    /// @error ZERO_AMOUNT
     public fn mint(to: principal, amount: uint): Result<bool, uint> {
         require(contract.caller == OWNER, OWNER_ONLY);
         require(amount > 0, ZERO_AMOUNT);
@@ -34,10 +47,12 @@ contract Token {
         return ok(true);
     }
 
+    /// Returns the number of mints that [who] received.
     readonly fn count(who: principal): uint {
         return mints[who] ?? 0;
     }
 
+    /// Returns the balance of [who].
     readonly fn balance(who: principal): uint {
         return token.balance_of(who);
     }

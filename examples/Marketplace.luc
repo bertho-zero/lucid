@@ -2,11 +2,25 @@ import { Quote } from "./types/Sale.luc";
 import coin from .clarity_coin;
 import collectible from .collectible;
 
+/// A marketplace that sells the NFTs listed by [collectible] for Clarity Coin ([coin]), at the
+/// price of their listing.
 contract Marketplace {
+    /// The buyer is not the caller: it signs the transaction and calls the marketplace directly.
     const DIRECT_BUYER_ONLY = err(410);
+    /// The buyer is the seller.
     const SELF_PURCHASE = err(411);
+    /// The price of the listing is zero.
     const ZERO_PRICE = err(412);
 
+    /// Buys NFT `id` at the listing [quote]: pays its seller in Clarity Coin, then has
+    /// [collectible] deliver the NFT, which refuses a listing that changed. An error of
+    /// [coin] or of [collectible] is returned as it is, and the payment is rolled back.
+    ///
+    /// @param id The NFT.
+    /// @param quote The listing that the buyer accepts, as [collectible] returns it.
+    /// @error DIRECT_BUYER_ONLY
+    /// @error SELF_PURCHASE
+    /// @error ZERO_PRICE
     public fn buy(id: uint, quote: Quote): Result<bool, uint> {
         let buyer = contract.caller;
         require(buyer == tx.sender, DIRECT_BUYER_ONLY);

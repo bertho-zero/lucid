@@ -453,10 +453,30 @@ These outputs come from compiling the three sources with `--dep traits=traits.cl
 import { sip_010_trait as Fungible } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;
 import { nft_trait as Collectible } from 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait;
 
+/// Reads assets through their traits: the balance of a holder in any SIP-010 token, and the owner
+/// of an NFT of any SIP-009 collection.
 contract AssetReader {
-    struct Position { balance: uint, owner: principal? }
+    /// What [inspect] reads.
+    struct Position {
+        /// The balance of the holder in the token.
+        balance: uint,
+        /// The owner of the NFT, `none` when the NFT does not exist.
+        owner: principal?,
+    }
 
-    public fn inspect(ft: Trait<Fungible>, nft: Trait<Collectible>, who: principal, id: uint): Result<Position, uint> {
+    /// Reads the balance of [who] in [ft] and the owner of NFT [id] in [nft]. An error of either
+    /// contract is returned as it is.
+    ///
+    /// @param ft A SIP-010 token.
+    /// @param nft A SIP-009 collection.
+    /// @param who The holder whose balance is read.
+    /// @param id The NFT whose owner is read.
+    public fn inspect(
+        ft: Trait<Fungible>,
+        nft: Trait<Collectible>,
+        who: principal,
+        id: uint,
+    ): Result<Position, uint> {
         return match ft.get_balance(who) {
             err(reason) => err(reason),
             ok(amount) => {
