@@ -286,9 +286,7 @@ compiles:
     (define-public (pay-both (sats uint) (ustx uint))
       (begin
         (if (> sats u0)
-          (begin
-            (try! (pay sats))
-            true)
+          (try! (pay sats))
           true)
         (if (> ustx u0)
           (try! (pay ustx))

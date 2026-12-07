@@ -9,7 +9,7 @@ import { Cl, cvToString } from '@stacks/transactions';
 import { qualified } from './names.mjs';
 
 // Lists: map, filter and fold with named functions, as_max_len, brackets on a sequence,
-// slice and replace_at.
+// slice and replace_at; a chain of `concat` as one call (v0.14, E11).
 //   1. lists/Lists.luc is compiled (without warning) and its Clarity checked form by form;
 //   2. it is run in simnet next to lists/reference.clar, the same program written by hand:
 //      same results, same events, same balances at each step, same interface, on an empty
@@ -74,6 +74,11 @@ function checkShape(code) {
     '(element-at? bytes i)',
     '(slice? xs start end)',
     '(replace-at? xs i value)',
+    // A chain of `concat`, one call whatever its last operand (a call, an exit), E11.
+    '(ok (concat (traced u1 a) (traced u2 b) (unwrap! o (err u7))))',
+    '(ok (concat (said u1 a) (said u2 b) (said u3 c)))',
+    '(concat a a (int-to-utf8 n))',
+    '(ok (concat xs (map double xs) (unwrap! o (err u9))))',
   ]) assert.ok(compact.includes(expected), 'expected Clarity: ' + expected);
   // No clarity block in the source, no function added in the output.
   assert.doesNotMatch(readFileSync(join(folder, 'Lists.luc'), 'utf8'), /clarity\s*[<{]/);
@@ -254,6 +259,17 @@ function checkBehaviour(sim) {
   read('part', [full, Cl.uint(1), Cl.uint(6)], 'none');
   read('replaced', [full, Cl.uint(0), Cl.uint(9)], '(some (list u9 u2 u3 u4 u5))');
   read('replaced', [full, Cl.uint(5), Cl.uint(9)], 'none');
+
+  // A chain of `concat` (E11): its operands evaluated in the order written, the same value,
+  // and an exit in the last operand after the first two, as in the nested form of the reference.
+  const bytes = call('joined_bytes', [Cl.bufferFromHex('0102'), Cl.bufferFromHex('03'), Cl.some(Cl.bufferFromHex('0405'))], '(ok 0x0102030405)');
+  assert.deepEqual(bytes.printed, ['u1', 'u2']);
+  call('joined_bytes', [Cl.bufferFromHex(''), Cl.bufferFromHex('03'), Cl.none()], '(err u7)');
+  assert.deepEqual(call('joined_text', [Cl.stringAscii('ab'), Cl.stringAscii(''), Cl.stringAscii('cde')], '(ok "abcde")').printed, ['u1', 'u2', 'u3']);
+  read('joined_utf8', [Cl.stringUtf8('é'), Cl.uint(42)], 'u"éé42"');
+  call('joined_lists', [uints(1, 2), Cl.some(uints(9))], '(ok (list u1 u2 u2 u4 u9))');
+  call('joined_lists', [uints(), Cl.some(uints())], '(ok (list ))');
+  call('joined_lists', [uints(1), Cl.none()], '(err u9)');
   return { steps, aborts };
 }
 
@@ -359,7 +375,7 @@ try {
   const { steps, aborts } = checkBehaviour(sim);
   checkRejections();
   const natives = checkNativeFunctions(sim);
-  console.log(`lists: map, filter, fold, as_max_len, brackets, slice and replace_at run in Clarity 7 · ${steps} steps identical to the ` +
+  console.log(`lists: map, filter, fold, as_max_len, brackets, slice, replace_at and chains of concat run in Clarity 7 · ${steps} steps identical to the ` +
     `reference written in Clarity (including ${aborts} VM aborts), ${functions} functions with the same interface · ${rejections.length} refusals ` +
     `at their position · ${natives.accepted} native functions out of ${natives.total} accepted by their name, as Clarinet says`);
 } finally {

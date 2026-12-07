@@ -2171,8 +2171,81 @@ impl<'a> Lower<'a> {
         // The general form (S2): each branch an instruction block that ends with `true`, or
         // with `(asserts! false e)` when it returns.
         let form = self.instruction(cond, locals)?;
-        steps.push(Step::Value(form));
+        steps.push(Step::Value(self.lone_try(cond, form)));
         Ok(())
+    }
+    // E8 (v0.14): a statement `if` whose one branch is `x?;` alone and whose other branch is
+    // missing or empty is `(if c (try! x) k)`, as hand-written Clarity writes it, where the
+    // general form is `(if c (begin (try! x) true) true)`. Clarity requires the two branches of
+    // an `if` to have one type, that of `(try! x)`: `k` is the constant of the type of `x?`,
+    // `true`, `u0`, `0` or `none`, which has no effect. The value of the `if` is never read: a
+    // statement is followed in its block by the value of the block at least (F3 drops a `true`
+    // after an `asserts!`, a `var-set` or a `map-set` only), and the `if` of an `else if`, whose
+    // value is that of a branch, is not concerned. The general form stays for another type of
+    // `x?` (a response, which Clarity refuses before another form of a `begin`; a principal, a
+    // sequence or a tuple, which have no such constant; a type the checker leaves to Clarinet),
+    // a branch that does more than `x?;`, two branches that both hold statements, an `else if`
+    // chain, an `if let` and a `match`.
+    fn lone_try(&self, cond: &Cond, form: Form) -> Form {
+        if !matches!(cond.test, Test::Bool(_)) {
+            return form;
+        }
+        let empty = |b: &Block| b.stmts.is_empty() && b.end == End::Open;
+        fn lone(b: &Block) -> Option<&Expr> {
+            match (b.stmts.as_slice(), b.end) {
+                ([Stmt::Eval(e)], End::Open) if matches!(e.kind, ExprKind::Try(_)) => Some(e),
+                _ => None,
+            }
+        }
+        // The branch of `x?;`, 2 for the first, 3 for the `else`, in `(if c a b)`.
+        let (tried, branch) = match &cond.otherwise {
+            None => (lone(&cond.then), 2),
+            Some(Else::Block(b)) if empty(b) => (lone(&cond.then), 2),
+            Some(Else::Block(b)) if empty(&cond.then) => (lone(b), 3),
+            _ => return form,
+        };
+        let Some(tried) = tried else {
+            return form;
+        };
+        let constant = match self.typed.of(tried) {
+            Ty::Bool => "true",
+            Ty::Uint => "u0",
+            Ty::Int => "0",
+            Ty::Optional(inner) if !matches!(**inner, Ty::No | Ty::Unknown) => "none",
+            _ => return form,
+        };
+        let Body::List(v) = &form.body else {
+            return form;
+        };
+        let head = |f: &Form| match &f.body {
+            Body::List(v) => v.first().and_then(|h| match &h.body {
+                Body::Atom(h) => Some(h.clone()),
+                _ => None,
+            }),
+            _ => None,
+        };
+        let is_true = |f: &Form| matches!(&f.body, Body::Atom(t) if t == "true");
+        // `(if c (begin (try! x) true) true)`, or its mirror.
+        let shaped = v.len() == 4
+            && head(&form).as_deref() == Some("if")
+            && is_true(&v[5 - branch])
+            && matches!(&v[branch].body, Body::List(b) if b.len() == 3
+                && head(&v[branch]).as_deref() == Some("begin")
+                && head(&b[1]).as_deref() == Some("try!")
+                && is_true(&b[2]));
+        if !shaped {
+            return form;
+        }
+        let mut form = form;
+        if let Body::List(v) = &mut form.body {
+            let Body::List(b) = &mut v[branch].body else {
+                unreachable!("checked above")
+            };
+            let tried = b.swap_remove(1);
+            v[branch] = tried;
+            v[5 - branch].body = Body::Atom(constant.to_owned());
+        }
+        form
     }
     // What remains of a chain once its first branch is lowered to `asserts!`.
     fn otherwise(
@@ -3003,14 +3076,15 @@ impl<'a> Lower<'a> {
         for a in args {
             forms.push(self.expr(a, locals)?)
         }
-        // CL2 (v0.13), rule C: `a.concat(b).concat(c)` is `(concat a b c)` when `c` is inert,
-        // as for arithmetic.
-        if let ("concat", [other]) = (row.1, args) {
-            if self.inert(other, locals) {
-                let b = forms.pop().unwrap();
-                let a = forms.pop().unwrap();
-                return Ok(Self::join(at, "concat", a, b));
-            }
+        // CL2 (v0.13), rule C, and E11 (v0.14): `a.concat(b).concat(c)` is `(concat a b c)`,
+        // whatever `c` is. Unlike arithmetic, `concat` cannot fail once Clarity has typed it
+        // (the sum of the bounds is checked at deployment, and each value stays within its
+        // bound), so evaluating `c` before the first concatenation instead of after cannot be
+        // observed: both forms evaluate `a`, `b`, `c` in that order, with the same result.
+        if let ("concat", [_]) = (row.1, args) {
+            let b = forms.pop().unwrap();
+            let a = forms.pop().unwrap();
+            return Ok(Self::join(at, "concat", a, b));
         }
         Ok(app(at, row.1, forms))
     }

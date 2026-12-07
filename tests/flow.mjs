@@ -13,7 +13,8 @@ import { Cl, cvToString } from '@stacks/transactions';
 //      Clarity checked form by form: guard in a statement block, S1 and S2 for if let,
 //      if let … else, if let ok / err, statement match with require, all branches that
 //      return, guards in the body of as contract, forty flattened guards, fifteen nested ifs (the
-//      depth limits are in depth.mjs);
+//      depth limits are in depth.mjs), a statement `if` around `x?;` alone (v0.14, E8: `(if c
+//      (try! x) k)`, whose twin keeps the general form `(begin (try! x) true)`);
 //   2. it is run in simnet next to flow/reference.clar, the same program written by hand:
 //      same results, same events, same state (log, count) and same STX balances at each
 //      step, err exits (writes rolled back) as well as ok exits (writes kept); same
@@ -83,6 +84,11 @@ function checkShape(code) {
     '(asserts! (not (> amount u5)) (begin (var-set log amount) (ok u99)))',
     // @allow before a statement does not change the Clarity.
     '(define-public (forced (o (optional uint))) (let ((v (unwrap-panic o))) (ok v)))',
+    // A statement `if` around `x?;` alone: `(try! x)`, the other branch the constant of the
+    // type of `x?` (bool, uint, int, optional; an empty block on either side), E8.
+    '(begin (if c (try! (tally a)) true) (if (> a u2) (try! (doubled a)) u0) (if (not c) (try! (signed a)) 0) ' +
+      '(if (> a u4) (try! (found a)) none) (if c true (try! (tally (+ a u1)))) (ok (var-get count)))',
+    '(define-read-only (present (o (optional uint)) (c bool)) (begin (if c (try! o) u0) (some u1)))',
   ]) assert.ok(compact.includes(expected), 'expected Clarity: ' + expected);
   // Forty chained guards: flattened, none is nested in the previous one.
   const ladder = compact.slice(compact.indexOf('(define-public (ladder '), compact.indexOf('(define-public (nest '));
@@ -245,6 +251,22 @@ function checkBehaviour(sim) {
   // @allow before a statement: the `!` is still an abort.
   call('forced', [some(u(4))], '(ok u4)');
   call('forced', [none], /UnwrapFailure|Runtime/);
+
+  // A statement `if` around `x?;` alone (E8): the branch runs `x` and leaves with its error,
+  // or goes on whatever its value (`false`, `u10`, `-1`, `none`, `some(…)`); the twin keeps
+  // `(begin (try! x) true)`.
+  at(call('tried', [u(1), Cl.bool(true)], '(ok u38)'), 1, 38, 'bool: ok(false) goes on');
+  at(call('tried', [u(60), Cl.bool(true)], '(err u60)'), 1, 38, 'bool: err exit, rolled back');
+  at(call('tried', [u(5), Cl.bool(false)], '(ok u45)'), 6, 45, 'uint, int, none, the else side');
+  at(call('tried', [u(45), Cl.bool(false)], '(err u1045)'), 6, 45, 'uint: err exit');
+  at(call('tried', [u(35), Cl.bool(false)], '(err u2035)'), 6, 45, 'int: err exit after a write');
+  at(call('tried', [u(25), Cl.bool(true)], '(err u3025)'), 6, 45, 'optional: err exit after writes');
+  at(call('tried', [u(2), Cl.bool(false)], '(ok u49)'), 6, 49, 'branches not taken');
+  call('put', [u(7), u(70)], '(ok true)');
+  at(call('tried', [u(7), Cl.bool(true)], '(ok u56)'), 8, 56, 'optional: some(…) goes on');
+  read('present', [none, Cl.bool(true)], 'none');
+  read('present', [some(u(3)), Cl.bool(true)], '(some u1)');
+  read('present', [none, Cl.bool(false)], '(some u1)');
   return { steps, aborts };
 }
 
@@ -273,7 +295,7 @@ try {
   const functions = checkInterface(sim);
   const { steps, aborts } = checkBehaviour(sim);
   const refused = checkRefusals();
-  console.log(`flow: guards in any block, if let … else, statement match and as contract with guard run in ` +
+  console.log(`flow: guards in any block, if let … else, statement match, as contract with guard and a statement if around x? run in ` +
     `Clarity 7 · ${steps} steps identical to the reference written in Clarity (including ${aborts} VM abort), ${functions} ` +
     `functions with the same interface · ${refused} forms refused at the exact position (flow/invalid)`);
 } finally {

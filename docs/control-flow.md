@@ -165,10 +165,43 @@ The Clarity is the one you would write by hand; a program accepted before step 1
 | Statement branch that ends with `return e` | Outside S1 | `(asserts! false e)` in place of the final `true` |
 | Branch `=> require(c, e)` | Everywhere | `(asserts! c e)` |
 | Statement `if c { i; }` | Everywhere | `(if c (begin i true) true)` |
+| Statement `if c { x?; }`, the other branch missing or empty | Everywhere | `(if c (try! x) k)` (since v0.14), `k` the constant of the type of `x?`: `true`, `u0`, `0` or `none`; `if c { } else { x?; }` gives `(if c k (try! x))`. Another type of `x?` (a principal, a sequence, a tuple, a type left to Clarinet), more than `x?;` in the branch, two branches with statements, an `else if`, `if let` and `match` keep `(begin (try! x) true)` |
 | Statement `if c { i; } else if d { j; } else { k; }` | Everywhere | `(if c (begin i true) (if d (begin j true) (begin k true)))` |
 | Value `if c { a } else if d { b } else { e }` | Everywhere | `(if c a (if d b e))` |
 
 S1 applies only in terminal position, when a single branch continues and it binds no name of the source, and while the function stays within the [depth](#depth-of-the-produced-clarity) that the simnet deploys: Clarity forbids shadowing a name, and the rest, placed in the branch, could no longer bind the same one. A branch that binds `_` or the fresh binder of an `if let ok(v)` receives the rest (`if let ok(v) = r { return ok(v); }` gives `(match r v (ok v) lucid-err-N rest)`). Elsewhere, a chain whose first branch returns flattens into successive `asserts!`, and the other forms take S2.
+
+A statement `if` whose one branch is `x?;` alone is written as hand-written Clarity writes it, the `try!` as the branch and, as the other branch, a constant of the same type, since Clarity requires the two branches of an `if` to have one type: `true` for a `bool`, `u0` for a `uint`, `0` for an `int`, `none` for an optional. The value of the statement is never read, so the constant changes nothing; Lucid refuses `x?;` whose value is a response (`ignored response`), as Clarity refuses a response left in the middle of a block. Before v0.14, the branch was `(begin (try! x) true)` and the other `true`:
+
+```lucid
+private fn pay(amount: uint): Result<uint, uint> {
+    require(amount < 1_000_000, err(1));
+    return ok(amount);
+}
+public fn settle(sats: uint, ustx: uint): Result<bool, uint> {
+    if sats > 0 {
+        pay(sats)?;
+    }
+    if ustx > 0 {
+        stx.transfer(ustx, tx.sender, contract.self)?;
+    }
+    return ok(true);
+}
+```
+
+```clarity
+(define-public (settle (sats uint) (ustx uint))
+  (begin
+    (if (> sats u0)
+      (try! (pay sats))
+      u0)
+    (if (> ustx u0)
+      (try! (stx-transfer? ustx tx-sender current-contract))
+      true)
+    (ok true)))
+```
+
+The type is the one the type checker knows: a call of a contract that the project does not compile from Lucid (a Clarity dependency, a contract that Clarinet embeds, such as the sBTC token) keeps the general form, as does an `if let`, a `match` or an `else if`.
 
 ## Depth of the produced Clarity
 

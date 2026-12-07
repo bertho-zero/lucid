@@ -1726,6 +1726,78 @@ mod tests {
         }
     }
     #[test]
+    fn a_statement_if_around_one_try_is_that_try() {
+        let code = compact(
+            "const E = err(1u);
+             state x: uint = 0;
+             private fn b(n: uint): Result<bool, uint> { require(n < 9, E); return ok(n > 1); }
+             private fn u(n: uint): Result<uint, uint> { require(n < 9, E); return ok(n); }
+             private fn i(n: uint): Result<int, uint> { require(n < 9, E); return ok(-1); }
+             private fn o(n: uint): Result<uint?, uint> { require(n < 9, E); return ok(some(n)); }
+             private fn p(n: uint): Result<principal, uint> { require(n < 9, E); return ok(tx.sender); }
+             private fn t(n: uint): Result<{ a: uint }, uint> { require(n < 9, E); return ok({ a: n }); }
+             private fn s(n: uint): Result<Ascii<2>, uint> { require(n < 9, E); return ok(\"ab\"); }
+             private fn maybe(n: uint): uint? { return some(n); }
+             public fn taken(c: bool, d: bool, n: uint, r: Result<bool, uint>): Result<bool, uint> {
+                 if c { b(n)?; }
+                 if d { u(n)?; }
+                 if c { i(n)?; }
+                 if d { o(n)?; }
+                 if c { } else { u(n + 1)?; }
+                 if d { u(n + 2)?; } else { }
+                 if c { r?; }
+                 if c { return E; } else if d { u(n + 3)?; }
+                 return ok(true);
+             }
+             private fn optional(c: bool, n: uint): uint? {
+                 if c { maybe(n)?; }
+                 return some(n);
+             }
+             public fn kept(c: bool, d: bool, n: uint, v: uint?): Result<bool, uint> {
+                 if c { p(n)?; }
+                 if c { t(n)?; }
+                 if c { s(n)?; }
+                 if c { .vault.pay(n)?; }
+                 if c { b(n)?; u(n)?; }
+                 if c { x = n; b(n)?; }
+                 if c { b(n)?; } else { x = 2; }
+                 if c { b(n)?; } else if d { u(n)?; }
+                 if let some(w) = v { u(w)?; }
+                 match v { some(w) => { b(w)?; }, none => {} }
+                 if c { u(n) ?? return E; }
+                 if c { o(n)!; }
+                 return ok(true);
+             }",
+        );
+        for expected in [
+            // `x?;` alone in a branch is `(try! x)`, the other branch the constant of its type
+            // (E8): `true` for a bool, `u0`, `0`, `none`; a missing or empty block alike, on
+            // either side, and the `if` left after a guard of an `else if` chain.
+            "(begin (if c (try! (b n)) true) (if d (try! (u n)) u0) (if c (try! (i n)) 0) \
+             (if d (try! (o n)) none) (if c u0 (try! (u (+ n u1)))) (if d (try! (u (+ n u2))) u0) \
+             (if c (try! r) true) (asserts! (not c) E) (if d (try! (u (+ n u3))) u0) (ok true))",
+            // `?` on an optional: the type of its content.
+            "(define-private (optional (c bool) (n uint)) (begin (if c (try! (maybe n)) u0) (some n)))",
+            // No constant of its own (a principal, a tuple, a string), a type the checker does not
+            // know (a contract it does not compile), more than `x?;`, two branches with
+            // statements, an `else if`, `if let`, `match`, `?? return` and `!`: the general form.
+            "(if c (begin (try! (p n)) true) true)",
+            "(if c (begin (try! (t n)) true) true)",
+            "(if c (begin (try! (s n)) true) true)",
+            "(if c (begin (try! (contract-call? .vault pay n)) true) true)",
+            "(if c (begin (try! (b n)) (try! (u n)) true) true)",
+            "(if c (begin (var-set x n) (try! (b n)) true) true)",
+            "(if c (begin (try! (b n)) true) (var-set x u2))",
+            "(if c (begin (try! (b n)) true) (if d (begin (try! (u n)) true) true))",
+            "(match v w (begin (try! (u w)) true) true)",
+            "(match v w (begin (try! (b w)) true) true)",
+            "(if c (begin (unwrap! (u n) E) true) true)",
+            "(if c (begin (unwrap-panic (o n)) true) true)",
+        ] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+    }
+    #[test]
     fn ignored_bindings_get_a_clarity_name_of_their_own() {
         let code = compact(
             "fungible coin: Token;
@@ -3463,13 +3535,26 @@ mod tests {
              readonly fn joined(s: Ascii<4>, t: Ascii<4>, u: Ascii<4>): Ascii<16> {
                  let tail = s.concat(t).concat(u);
                  return tail.concat(s).concat(clarity<Ascii<0>> { \"\" });
-             }",
+             }
+             private fn hex(n: uint): Buff<1> { return 0x00; }
+             private fn exit(o: Buff<1>?): Buff<1>? { let b = o?; return some(b); }
+             public fn chains(acc: Buff<4>, n: uint, o: Buff<1>?, xs: List<uint, 2>, w: Utf8<2>): Result<uint, uint> {
+                 let called = acc.concat(hex(n)).concat(hex(n + 1));
+                 let exits = acc.concat(hex(n)).concat(o ?? return err(1u));
+                 let mapped = xs.concat(xs).concat(xs.map(next)).concat([n]);
+                 let text = w.concat(w).concat(clarity::int_to_utf8(n));
+                 let right = acc.concat(hex(n).concat(hex(n)));
+                 let split = (acc.concat(hex(n))).concat(hex(n));
+                 return ok(called.len() + exits.len() + mapped.len() + text.len() + right.len() + split.len());
+             }
+             private fn next(n: uint): uint { return n + 1; }",
         );
         for expected in [
             // `and` and `or` take a left operand that is the same operation, always; a right
             // operand stays an argument.
             "(or (and a b c d) (or a b c) (or (and a b) c))",
-            // Arithmetic and `concat` take an inert right operand: a name, a constant, a read.
+            // Arithmetic takes an inert right operand: a name, a constant, a read; `concat`, any
+            // operand (E11, v0.14), since it cannot fail.
             "(s (+ a b c d))",
             "(p (* a b c))",
             "(q (- a b c))",
@@ -3484,7 +3569,16 @@ mod tests {
             "(forced (+ (+ a b) (unwrap-panic (map-get? m k))))",
             "(rest (mod (mod a b) c))",
             "(- (- a) b c)",
-            "(concat (concat tail s) \"\")",
+            // `concat` cannot fail: whatever its last operand (a call, an exit, a `clarity`
+            // block, arithmetic), a left chain is one call, its operands in the order written;
+            // a right nesting stays as written.
+            "(concat tail s \"\")",
+            "(called (concat acc (hex n) (hex (+ n u1))))",
+            "(exits (concat acc (hex n) (unwrap! o (err u1))))",
+            "(mapped (concat xs xs (map next xs) (list n)))",
+            "(text (concat w w (int-to-utf8 n)))",
+            "(right (concat acc (concat (hex n) (hex n))))",
+            "(split (concat acc (hex n) (hex n)))",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
         }

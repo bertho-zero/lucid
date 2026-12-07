@@ -297,12 +297,25 @@ The suffix is placed like `?`: `proposals[id]!.script`, `(if c { ok(1u) } else {
 | `xs.len()` | `(len xs)` | 1 | `uint`, for a list, a buffer or a string |
 | `xs.index_of(x)` | `(index-of? xs x)` | 2 | `uint?` |
 | `xs.element_at(i)` | `(element-at? xs i)` | 2 | `T?` |
-| `xs.concat(ys)` | `(concat xs ys)` | 1 | Sequence with bound `N + M` |
+| `xs.concat(ys)` | `(concat xs ys)`; a chain `xs.concat(ys).concat(zs)`, `(concat xs ys zs)` | 1 | Sequence with bound `N + M` |
 | `xs.append(x)` | `(append xs x)` | 1 | `List<T, N + 1>`: a **new** list |
 | `xs.slice(from, to)` | `(slice? xs from to)` | 2 | The type of `xs`, optional |
 | `xs.replace_at(i, x)` | `(replace-at? xs i x)` | 2 | The type of `xs`, optional |
 
 `map`, `filter`, `fold`, `as_max_len` and brackets `xs[i]` are described in [Lists](lists.md).
+
+A chain of `concat` is one call, `concat` being variadic in Clarity 7, whatever its operands (since v0.14; until then, only when the last one had no effect). Its operands are evaluated in the order written either way, and `concat` cannot fail once Clarity has accepted it: the bound of the result, the sum of the bounds, is checked at deployment, and each value stays within its bound. A nesting written on the right, `xs.concat(ys.concat(zs))`, stays as written.
+
+```lucid
+readonly fn label(name: Ascii<8>, id: uint): Ascii<52> {
+    return "nft-".concat(name).concat(clarity::int_to_ascii(id));
+}
+```
+
+```clarity
+(define-read-only (label (name (string-ascii 8)) (id uint))
+  (concat "nft-" name (int-to-ascii id)))
+```
 
 Since v0.9, the type of the receiver decides. A token and a map, which are names and not values, keep their own methods (`coin.balance_of(who)`, `ledger.set(k, v)`). A value of type `Trait<I>` receives the methods of its trait, whether it is a parameter, a binding `let same = token;` or the content of a `match` on a `Trait<I>?`. A contract literal, a contract imported by name (`import ledger from .ledger;`, then `ledger.credit()`, v0.12), or a constant whose value is a contract literal (`const LEDGER = .ledger;`, then `const SAME = LEDGER;`) receives the functions of that contract. Any other value receives the value methods. The receiver can be any expression: `market[id].is_none()`, `proposal.approvals.len()`, `"abc".len()`, `source().is_ok()`. The type checker then checks the type of the receiver, at its position: `` `.is_some()` applies to an optional value (T?), found uint ``.
 

@@ -746,9 +746,7 @@
         true)
       true)
     (if (> ustx u0)
-      (begin
-        (try! (stx-transfer? ustx depositor current-contract))
-        true)
+      (try! (stx-transfer? ustx depositor current-contract))
       true)
     (credit-queue record depositor sats ustx)))
 
@@ -765,42 +763,30 @@
   (begin
     (try! (burn-receipts recipient sats ustx))
     (if (> sats u0)
-      (begin
-        (try! (contract-call? .bond-treasury-1 payout sats recipient))
-        true)
-      true)
+      (try! (contract-call? .bond-treasury-1 payout sats recipient))
+      u0)
     (if (> ustx u0)
-      (begin
-        (try! (as-contract? ((with-stx ustx)) (try! (stx-transfer? ustx tx-sender recipient))))
-        true)
+      (try! (as-contract? ((with-stx ustx)) (try! (stx-transfer? ustx tx-sender recipient))))
       true)
     (ok true)))
 
 (define-private (mint-receipts (member principal) (sats uint) (ustx uint))
   (begin
     (if (> sats u0)
-      (begin
-        (try! (contract-call? .iou-bond-btc-1 mint sats member))
-        true)
+      (try! (contract-call? .iou-bond-btc-1 mint sats member))
       true)
     (if (> ustx u0)
-      (begin
-        (try! (contract-call? .iou-bond-stx-1 mint ustx member))
-        true)
+      (try! (contract-call? .iou-bond-stx-1 mint ustx member))
       true)
     (ok true)))
 
 (define-private (burn-receipts (member principal) (sats uint) (ustx uint))
   (begin
     (if (> sats u0)
-      (begin
-        (try! (contract-call? .iou-bond-btc-1 burn sats member))
-        true)
+      (try! (contract-call? .iou-bond-btc-1 burn sats member))
       true)
     (if (> ustx u0)
-      (begin
-        (try! (contract-call? .iou-bond-stx-1 burn ustx member))
-        true)
+      (try! (contract-call? .iou-bond-stx-1 burn ustx member))
       true)
     (ok true)))
 

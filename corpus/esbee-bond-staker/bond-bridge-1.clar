@@ -161,13 +161,13 @@
 
 (define-private (hex-byte (byte (buff 1)) (acc (buff 40)))
   (let ((value (buff-to-uint-be byte)))
-    (unwrap-panic (as-max-len? (concat (concat acc (hex-digit (/ value u16))) (hex-digit (mod value u16))) u40))))
+    (unwrap-panic (as-max-len? (concat acc (hex-digit (/ value u16)) (hex-digit (mod value u16))) u40))))
 
 (define-read-only (get-address-claim-message (member principal))
   (concat CLAIM_PREFIX (fold hex-byte (hash160 (unwrap-panic (to-consensus-buff? { contract: current-contract, member: member }))) 0x)))
 
 (define-read-only (get-address-claim-digest (member principal))
-  (sha256 (sha256 (concat (concat BTC_SIGNED_MESSAGE CLAIM_LENGTH) (get-address-claim-message member)))))
+  (sha256 (sha256 (concat BTC_SIGNED_MESSAGE CLAIM_LENGTH (get-address-claim-message member)))))
 
 (define-read-only (is-provable-address (address { version: (buff 1), hashbytes: (buff 32) }))
   (and (or (is-eq (get version address) 0x00) (is-eq (get version address) 0x02) (is-eq (get version address) 0x04)) (is-eq (len (get hashbytes address)) u20)))
@@ -286,9 +286,7 @@
       (asserts! (map-insert credited { txid: txid, vout-index: vout-index } { member: member, sats: credit }) ERR_DEPOSIT_CREDITED)
       (map-delete announcements script)
       (if (< credit announced)
-        (begin
-          (try! (contract-call? .esbee-dao-bond-staker-1 abandon-bridged-deposit (- announced credit)))
-          true)
+        (try! (contract-call? .esbee-dao-bond-staker-1 abandon-bridged-deposit (- announced credit)))
         true)
       (try! (as-contract? ((with-stx ustx)) (try! (stx-transfer? ustx tx-sender .esbee-dao-bond-staker-1))))
       (try! (contract-call? .esbee-dao-bond-staker-1 credit-bridged-deposit member credit ustx))

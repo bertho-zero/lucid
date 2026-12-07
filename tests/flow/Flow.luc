@@ -1,6 +1,6 @@
 // Control flow (v0.11, step 11c): the rule of the three positions (terminal, statement,
 // value), guards in any block, if let … else, if let ok / err, the match of statements and
-// guards in the body of as contract. Each function has its twin written by hand in
+// guards in the body of as contract; a statement `if` around `x?;` (v0.14). Each function has its twin written by hand in
 // reference.clar: tests/flow.mjs runs them side by side in simnet.
 contract Flow {
     const ERR_DENIED = err(401);
@@ -371,6 +371,54 @@ contract Flow {
             }
         }
         return ok(a);
+    }
+
+    // A statement `if` around `x?;` alone (E8, v0.14): `(if c (try! x) k)`, `k` the constant of
+    // the type of `x?`, on either side. The twin of reference.clar keeps the general form,
+    // `(begin (try! x) true)`, which 0.13 wrote.
+    private fn tally(a: uint): Result<bool, uint> {
+        require(a < 50, err(a));
+        count += a;
+        return ok(a > 10);
+    }
+    private fn doubled(a: uint): Result<uint, uint> {
+        require(a < 40, err(a + 1000));
+        log = a;
+        return ok(a * 2);
+    }
+    private fn signed(a: uint): Result<int, uint> {
+        require(a < 30, err(a + 2000));
+        count += 1;
+        return ok(-1);
+    }
+    private fn found(a: uint): Result<uint?, uint> {
+        require(a < 20, err(a + 3000));
+        log += 1;
+        return ok(ledger[a]);
+    }
+    public fn tried(a: uint, c: bool): Result<uint, uint> {
+        if c {
+            tally(a)?;
+        }
+        if a > 2 {
+            doubled(a)?;
+        }
+        if !c {
+            signed(a)?;
+        }
+        if a > 4 {
+            found(a)?;
+        }
+        if c {} else {
+            tally(a + 1)?;
+        }
+        return ok(count);
+    }
+    readonly fn present(o: uint?, c: bool): uint? {
+        if c {
+            o?;
+        }
+        return some(1);
     }
 
     // @allow before a statement: that statement only (the contract compiles with

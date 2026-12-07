@@ -179,4 +179,25 @@
     (if (> a u0) (begin (if (> a u1) (begin (if (> a u2) (begin (if (> a u3) (begin (if (> a u4) (begin (if (> a u5) (begin (if (> a u6) (begin (if (> a u7) (begin (if (> a u8) (begin (if (> a u9) (begin (if (> a u10) (begin (if (> a u11) (begin (if (> a u12) (begin (if (> a u13) (begin (if (> a u14) (begin (asserts! (<= a u15) (err a)) (var-set count (+ (var-get count) u1)) true) true) true) true) true) true) true) true) true) true) true) true) true) true) true) true) true) true) true) true) true) true) true) true) true) true) true) true) true) true)
     (ok a)))
 
+;; A statement `if` around `x?;`: the general form, `(begin (try! x) true)`, which Lucid 0.13
+;; wrote; Lucid 0.14 writes `(if c (try! x) k)` (E8).
+(define-private (tally (a uint))
+  (begin (asserts! (< a u50) (err a)) (var-set count (+ (var-get count) a)) (ok (> a u10))))
+(define-private (doubled (a uint))
+  (begin (asserts! (< a u40) (err (+ a u1000))) (var-set log a) (ok (* a u2))))
+(define-private (signed (a uint))
+  (begin (asserts! (< a u30) (err (+ a u2000))) (var-set count (+ (var-get count) u1)) (ok -1)))
+(define-private (found (a uint))
+  (begin (asserts! (< a u20) (err (+ a u3000))) (var-set log (+ (var-get log) u1)) (ok (map-get? ledger a))))
+(define-public (tried (a uint) (c bool))
+  (begin
+    (if c (begin (try! (tally a)) true) true)
+    (if (> a u2) (begin (try! (doubled a)) true) true)
+    (if (not c) (begin (try! (signed a)) true) true)
+    (if (> a u4) (begin (try! (found a)) true) true)
+    (if c true (begin (try! (tally (+ a u1))) true))
+    (ok (var-get count))))
+(define-read-only (present (o (optional uint)) (c bool))
+  (begin (if c (begin (try! o) true) true) (some u1)))
+
 (define-public (forced (o (optional uint))) (ok (unwrap-panic o)))

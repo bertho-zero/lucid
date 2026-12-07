@@ -221,4 +221,30 @@ contract Lists {
     readonly fn replaced(xs: List<uint, 5>, i: uint, value: uint): List<uint, 5>? {
         return xs.replace_at(i, value);
     }
+
+    // --- A chain of `concat` is one call, whatever its operands (v0.14, E11): `concat` cannot
+    // fail, so evaluating the last operand before the first concatenation instead of after
+    // cannot be observed. The reference keeps the nested form that 0.13 wrote for an operand
+    // that is a call or an exit.
+
+    private fn traced(n: uint, bytes: Buff<2>): Buff<2> {
+        print(n);
+        return bytes;
+    }
+    private fn said(n: uint, text: Ascii<3>): Ascii<3> {
+        print(n);
+        return text;
+    }
+    public fn joined_bytes(a: Buff<2>, b: Buff<2>, o: Buff<2>?): Result<Buff<6>, uint> {
+        return ok(traced(1, a).concat(traced(2, b)).concat(o ?? return err(7)));
+    }
+    public fn joined_text(a: Ascii<3>, b: Ascii<3>, c: Ascii<3>): Result<Ascii<9>, uint> {
+        return ok(said(1, a).concat(said(2, b)).concat(said(3, c)));
+    }
+    readonly fn joined_utf8(a: Utf8<2>, n: uint): Utf8<44> {
+        return a.concat(a).concat(clarity::int_to_utf8(n));
+    }
+    public fn joined_lists(xs: List<uint, 2>, o: List<uint, 2>?): Result<List<uint, 6>, uint> {
+        return ok(xs.concat(xs.map(double)).concat(o ?? return err(9)));
+    }
 }

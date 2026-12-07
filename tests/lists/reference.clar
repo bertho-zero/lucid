@@ -81,3 +81,15 @@
 (define-read-only (octet (bytes (buff 4)) (i uint)) (element-at? bytes i))
 (define-read-only (part (xs (list 5 uint)) (start uint) (end uint)) (slice? xs start end))
 (define-read-only (replaced (xs (list 5 uint)) (i uint) (value uint)) (replace-at? xs i value))
+
+;; A chain of `concat`: nested as Lucid 0.13 wrote it before an operand that is a call or an exit;
+;; Lucid 0.14 writes one call (E11).
+(define-private (traced (n uint) (bytes (buff 2))) (begin (print n) bytes))
+(define-private (said (n uint) (text (string-ascii 3))) (begin (print n) text))
+(define-public (joined-bytes (a (buff 2)) (b (buff 2)) (o (optional (buff 2))))
+  (ok (concat (concat (traced u1 a) (traced u2 b)) (unwrap! o (err u7)))))
+(define-public (joined-text (a (string-ascii 3)) (b (string-ascii 3)) (c (string-ascii 3)))
+  (ok (concat (concat (said u1 a) (said u2 b)) (said u3 c))))
+(define-read-only (joined-utf8 (a (string-utf8 2)) (n uint)) (concat (concat a a) (int-to-utf8 n)))
+(define-public (joined-lists (xs (list 2 uint)) (o (optional (list 2 uint))))
+  (ok (concat (concat xs (map double xs)) (unwrap! o (err u9)))))
