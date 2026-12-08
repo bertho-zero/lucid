@@ -104,3 +104,5 @@ h1#_top { font-size: clamp(2.1rem, 1.6rem + 1.6vw, 2.9rem); line-height: 1.06; l
   padding: 0; border: 0; background: none; color: var(--lx-ink); font: 600 0.8125rem/1.4 var(--lx-font);
 }
 .expressive-code .frame.has-title:not(.is-terminal)::after { top: calc(2.6rem + 0.45rem); }
+/* Expressive Code places the copy button below its own, lower title row: below this bar, as high as elsewhere. */
+.expressive-code .frame.has-title:not(.is-terminal) .copy { inset-block-start: calc(2.6rem + 7.4px); }
