@@ -15,9 +15,10 @@ use crate::index::{self, Deployed, Index, Target};
 use crate::names::Interface;
 use crate::{lint, lower, modules::Modules, parser::Parser, project, semantic, validate};
 use crate::{Contract, Parsed};
-use crossbeam_channel::{select, unbounded, Receiver, Sender};
+use crossbeam_channel::{select, unbounded, Receiver, Sender, TryRecvError};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types as lsp;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -157,6 +158,33 @@ pub fn run(connection: &Connection, tool: PathBuf) -> Result<(), String> {
     connection
         .initialize_finish(id, result)
         .map_err(|e| e.to_string())?;
+    // The files changed on disk (v0.15), asked of a client that registers the watch: the
+    // sources, the Clarity and the interfaces of the dependencies, the manifests.
+    let watch = params
+        .capabilities
+        .workspace
+        .as_ref()
+        .and_then(|w| w.did_change_watched_files)
+        .and_then(|d| d.dynamic_registration)
+        .unwrap_or(false);
+    if watch {
+        let watchers = ["**/*.luc", "**/*.clar", "**/*.json"]
+            .map(|glob| serde_json::json!({"globPattern": glob}));
+        let registration = serde_json::json!({"registrations": [{
+            "id": "lucid-files",
+            "method": "workspace/didChangeWatchedFiles",
+            "registerOptions": {"watchers": watchers},
+        }]});
+        let request = Request::new(
+            "lucid-files".to_owned().into(),
+            "client/registerCapability".to_owned(),
+            registration,
+        );
+        connection
+            .sender
+            .send(request.into())
+            .map_err(|e| e.to_string())?;
+    }
     let mut roots: Vec<PathBuf> = params
         .workspace_folders
         .unwrap_or_default()
@@ -189,9 +217,10 @@ pub fn run(connection: &Connection, tool: PathBuf) -> Result<(), String> {
         shutdown: false,
         indexes: BTreeMap::new(),
         places: BTreeMap::new(),
+        read: BTreeMap::new(),
     };
     let served = server.serve(connection, &results);
-    // The thread of Clarinet ends with its queue, after the run it may be doing.
+    // The thread of Clarinet ends with its queue, and stops the run it may be doing.
     server.jobs = None;
     let _ = worker.join();
     served
@@ -224,6 +253,8 @@ struct Server {
     indexes: BTreeMap<PathBuf, (Scope, String, Rc<Index>)>,
     // Where the contracts and the dependencies of each scope are, by their names.
     places: BTreeMap<Scope, BTreeMap<String, PathBuf>>,
+    // The files that the last analysis of each scope read or looked for (v0.15).
+    read: BTreeMap<Scope, BTreeSet<PathBuf>>,
 }
 
 impl Server {
@@ -285,6 +316,11 @@ impl Server {
                         if let Some(path) = path_of(&p.text_document.uri) {
                             self.changed(path, None);
                         }
+                    }
+                }
+                "workspace/didChangeWatchedFiles" => {
+                    if let Ok(p) = params::<lsp::DidChangeWatchedFilesParams>(n.params) {
+                        self.disk(&p.changes);
                     }
                 }
                 "textDocument/didSave" if self.clarinet_on_save => {
@@ -387,10 +423,12 @@ impl Server {
         self.send(response.into())
     }
 
-    // A document opened or changed (`Some` text), or closed: its scope, and the one it had, to
-    // analyse again.
+    // A document opened or changed (`Some` text), or closed: its scope, the one it had, and those
+    // that read it (v0.15: a contract alone that imports it), to analyse again.
     fn changed(&mut self, path: PathBuf, text: Option<String>) {
         let before = self.scopes.remove(&path);
+        let readers = self.read.iter().filter(|(_, read)| read.contains(&path));
+        self.dirty.extend(readers.map(|(scope, _)| scope.clone()));
         match text {
             Some(text) => {
                 let scope = self.scope(&path, &text);
@@ -404,6 +442,36 @@ impl Server {
         }
         if let Some(scope) = before {
             self.dirty.insert(scope);
+        }
+    }
+
+    // Files changed on disk (v0.15). An open document is read from the editor: its file changes
+    // nothing. A manifest places the open documents again; a file created or deleted may be one
+    // that an import, a manifest or a dependency names: every scope is analysed again; a file
+    // changed, the scopes that read it.
+    fn disk(&mut self, changes: &[lsp::FileEvent]) {
+        let changes: Vec<(PathBuf, lsp::FileChangeType)> = changes
+            .iter()
+            .filter_map(|c| Some((path_of(&c.uri)?, c.typ)))
+            .filter(|(path, _)| !self.open.contains_key(path))
+            .collect();
+        if changes.iter().any(|(path, _)| path.ends_with("lucid.json")) {
+            for (path, text) in &self.open {
+                let scope = self.scope(path, text);
+                if self.scopes.get(path) != Some(&scope) {
+                    self.dirty
+                        .extend(self.scopes.insert(path.clone(), scope.clone()));
+                    self.dirty.insert(scope);
+                }
+            }
+        }
+        for (scope, read) in &self.read {
+            if changes
+                .iter()
+                .any(|(path, typ)| *typ != lsp::FileChangeType::CHANGED || read.contains(path))
+            {
+                self.dirty.insert(scope.clone());
+            }
         }
     }
 
@@ -458,13 +526,19 @@ impl Server {
         for scope in std::mem::take(&mut self.dirty) {
             let still = self.scopes.values().any(|s| *s == scope);
             let saved = self.saved.remove(&scope);
-            if !still && !matches!(scope, Scope::Project(_)) {
-                // A file alone that is closed: its diagnostics go with it.
+            let gone = match &scope {
+                Scope::Project(manifest) => !manifest.is_file(),
+                _ => true,
+            };
+            if !still && gone {
+                // A file alone that is closed, or a project whose manifest is gone: its
+                // diagnostics go with it.
                 let old = self.lucid.remove(&scope).unwrap_or_default();
                 let clarinet = self.clarinet.remove(&scope).unwrap_or_default();
                 self.pending.remove(&scope);
                 self.indexes.retain(|_, (s, ..)| *s != scope);
                 self.places.remove(&scope);
+                self.read.remove(&scope);
                 for file in old.keys().chain(clarinet.keys()) {
                     self.publish(file)?;
                 }
@@ -486,6 +560,7 @@ impl Server {
                     .insert(path, (scope.clone(), text, Rc::new(index)));
             }
             self.places.insert(scope.clone(), analysis.places);
+            self.read.insert(scope.clone(), analysis.read);
             let fresh = self.convert(&scope, analysis.found, &sources, &BTreeMap::new());
             let old = self.lucid.insert(scope.clone(), fresh).unwrap_or_default();
             let mut files: BTreeSet<PathBuf> = old.into_keys().collect();
@@ -1533,8 +1608,17 @@ struct Analysis {
     indexes: Vec<(PathBuf, String, Index)>,
     // Where the contracts and the dependencies of the scope are, by their names.
     places: BTreeMap<String, PathBuf>,
+    // The files it read or looked for (v0.15): a change of one on disk analyses it again.
+    read: BTreeSet<PathBuf>,
 }
 fn analyse(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis {
+    let analysis = analysed(scope, sources, documents);
+    Analysis {
+        read: sources.asked(),
+        ..analysis
+    }
+}
+fn analysed(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis {
     let mut modules = Modules::default();
     modules.sources = sources.clone();
     let mut found = vec![];
@@ -1655,39 +1739,68 @@ fn analyse(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis 
         accepted,
         indexes,
         places,
+        ..Default::default()
     }
 }
 
 // The thread that runs Clarinet, `tool`, one save after the other; of the saves of a scope that
-// wait, the last one only.
+// wait, the last one only; a save of the scope that Clarinet validates stops it (v0.15).
 fn clarinet(tool: &Path, queue: Receiver<Job>, finished: Sender<Done>) {
-    while let Ok(first) = queue.recv() {
-        let mut jobs: BTreeMap<Scope, Job> = BTreeMap::new();
-        for job in std::iter::once(first).chain(queue.try_iter()) {
-            jobs.insert(job.scope.clone(), job);
-        }
-        for job in jobs.into_values() {
-            let result = match tempfile::tempdir() {
-                Err(e) => Err(vec![Found::error(Stage::Clarinet, e.to_string())]),
-                Ok(work) => validate::validate(
-                    tool,
-                    &job.epoch,
-                    &job.contracts,
-                    &job.deps,
-                    work.path(),
-                    job.setup,
-                )
-                .map(|(_, lints)| lints)
-                .map_err(|failure| failure.0),
-            };
-            let done = Done {
-                scope: job.scope,
-                generation: job.generation,
-                result,
-            };
-            if finished.send(done).is_err() {
-                return;
+    // The jobs not yet run, one by scope: the latest save of each.
+    let waiting: RefCell<BTreeMap<Scope, Job>> = RefCell::default();
+    let receive = |job: Job| {
+        waiting.borrow_mut().insert(job.scope.clone(), job);
+    };
+    loop {
+        if waiting.borrow().is_empty() {
+            match queue.recv() {
+                Ok(job) => receive(job),
+                Err(_) => return,
             }
+        }
+        loop {
+            match queue.try_recv() {
+                Ok(job) => receive(job),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return,
+            }
+        }
+        let Some((_, job)) = waiting.borrow_mut().pop_first() else {
+            continue;
+        };
+        // A newer save of the same scope, queued while Clarinet runs, stops it (v0.15): its
+        // result would be dropped, the newer one waits for it. The end of the server too.
+        let newer = || loop {
+            match queue.try_recv() {
+                Ok(job) => receive(job),
+                Err(TryRecvError::Empty) => break waiting.borrow().contains_key(&job.scope),
+                Err(TryRecvError::Disconnected) => break true,
+            }
+        };
+        let result = match tempfile::tempdir() {
+            Err(e) => Err(vec![Found::error(Stage::Clarinet, e.to_string())]),
+            Ok(work) => validate::validate(
+                tool,
+                &job.epoch,
+                &job.contracts,
+                &job.deps,
+                work.path(),
+                job.setup,
+                Some(&newer),
+            )
+            .map(|(_, lints)| lints)
+            .map_err(|failure| failure.0),
+        };
+        if waiting.borrow().contains_key(&job.scope) {
+            continue;
+        }
+        let done = Done {
+            scope: job.scope,
+            generation: job.generation,
+            result,
+        };
+        if finished.send(done).is_err() {
+            return;
         }
     }
 }
@@ -1820,6 +1933,8 @@ mod tests {
         id: i32,
         // Notifications received while waiting for something else.
         seen: Vec<Notification>,
+        // The requests of the server.
+        requests: Vec<Request>,
     }
     impl Client {
         fn start(root: &Path, tool: &Path, queued: &[Message]) -> Client {
@@ -1827,8 +1942,18 @@ mod tests {
         }
         // With the initialization options `options`.
         fn with(root: &Path, tool: &Path, queued: &[Message], options: Value) -> Client {
-            let (server, connection) = Connection::memory();
             let init = json!({"processId": null, "rootUri": uri_of(root).unwrap(), "capabilities": {}, "initializationOptions": options});
+            Client::initialized(tool, queued, init)
+        }
+        // A client that watches the files that the server asks it to (v0.15).
+        fn watching(root: &Path, tool: &Path) -> Client {
+            let capabilities =
+                json!({"workspace": {"didChangeWatchedFiles": {"dynamicRegistration": true}}});
+            let init = json!({"processId": null, "rootUri": uri_of(root).unwrap(), "capabilities": capabilities});
+            Client::initialized(tool, &[], init)
+        }
+        fn initialized(tool: &Path, queued: &[Message], init: Value) -> Client {
+            let (server, connection) = Connection::memory();
             connection
                 .sender
                 .send(Request::new(0.into(), "initialize".into(), init).into())
@@ -1847,6 +1972,7 @@ mod tests {
                 server: Some(handle),
                 id: 0,
                 seen: vec![],
+                requests: vec![],
             };
             let response = client.response(0);
             assert!(response.get("capabilities").is_some(), "{response}");
@@ -1880,6 +2006,7 @@ mod tests {
                         return r.response_result.expect("a result");
                     }
                     Message::Notification(n) => self.seen.push(n),
+                    Message::Request(r) => self.requests.push(r),
                     other => panic!("unexpected {other:?}"),
                 }
             }
@@ -1906,6 +2033,7 @@ mod tests {
                 }
                 match self.next() {
                     Message::Notification(n) => self.seen.push(n),
+                    Message::Request(r) => self.requests.push(r),
                     other => panic!("unexpected {other:?}"),
                 }
             }
@@ -1944,6 +2072,14 @@ mod tests {
     }
     fn formatting(path: &Path) -> Value {
         json!({"textDocument": {"uri": uri_of(&key(path)).unwrap()}, "options": {"tabSize": 4, "insertSpaces": true}})
+    }
+    // Files changed on disk, as a client that watches them says it.
+    fn on_disk(changes: &[(&Path, u8)]) -> Value {
+        let changes: Vec<Value> = changes
+            .iter()
+            .map(|(path, typ)| json!({"uri": uri_of(&key(path)).unwrap(), "type": typ}))
+            .collect();
+        json!({ "changes": changes })
     }
     fn code(d: &lsp::Diagnostic) -> String {
         match &d.code {
@@ -2005,6 +2141,7 @@ mod tests {
             server: Some(handle),
             id: 1,
             seen: vec![],
+            requests: vec![],
         };
         // An unknown request is refused; the server goes on.
         client.id += 1;
@@ -2157,6 +2294,155 @@ mod tests {
             .seen
             .iter()
             .all(|n| !n.params.to_string().contains("clarinet")));
+        client.stop();
+    }
+
+    // A save while Clarinet validates the previous one of the same scope (v0.15): that run is
+    // stopped, its process gone, and the newer save validated. The fake Clarinet answers its
+    // version, scaffolds, then sleeps a minute on its first check, and answers the next.
+    #[test]
+    #[cfg(unix)]
+    fn a_newer_save_stops_the_clarinet_of_the_previous() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("checks");
+        let tool = dir.path().join("clarinet");
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\n--version) echo 'clarinet 4.2.0' ;;\nnew) mkdir -p \"$2/contracts\" ;;\n\
+             check)\n    echo $$ >> '{log}'\n    if [ \"$(wc -l < '{log}')\" -eq 1 ]; then exec sleep 60; fi\n    \
+             echo 'the second check' ;;\nesac\n",
+            log = log.display()
+        );
+        fs::write(&tool, script).unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        let file = dir.path().join("Saved.luc");
+        let first = "contract Saved {\n    readonly fn f(): uint { return 1; }\n}\n";
+        fs::write(&file, first).unwrap();
+        let mut client = Client::start(dir.path(), &tool, &[]);
+        client.notify("textDocument/didOpen", opened(&file, first));
+        assert!(client.diagnostics(&file, |_| true).is_empty());
+        client.notify("textDocument/didSave", document(&file));
+        let started = std::time::Instant::now();
+        let checks = || fs::read_to_string(&log).unwrap_or_default();
+        while checks().lines().count() < 1 {
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "the first check"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let pid = checks().lines().next().unwrap().to_owned();
+        let second = "contract Saved {\n    readonly fn f(): uint { return 2; }\n}\n";
+        client.notify("textDocument/didChange", changed(&file, 2, second));
+        client.notify("textDocument/didSave", document(&file));
+        let found = client.diagnostics(&file, |d| d.iter().any(|d| code(d) == "clarinet"));
+        assert!(found[0].message.contains("the second check"), "{found:?}");
+        assert!(started.elapsed() < Duration::from_secs(30));
+        // Killed and waited for: no process, not even a zombie, answers to its number.
+        let alive = std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!alive.success(), "the first check, {pid}, still runs");
+        assert_eq!(checks().lines().count(), 2);
+        client.stop();
+    }
+
+    // A manifest edited on disk (v0.15): the server registers the watch of the files, reads the
+    // manifest again and places the open documents again; deleted, its project goes.
+    #[test]
+    fn a_manifest_edited_on_disk_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("lucid.json");
+        let listed = |names: &[&str]| {
+            let contracts: Vec<String> = names
+                .iter()
+                .map(|n| format!(r#"{{"name": "{}", "source": "{n}.luc"}}"#, n.to_lowercase()))
+                .collect();
+            format!(r#"{{"contracts": [{}]}}"#, contracts.join(", "))
+        };
+        fs::write(&manifest, listed(&["Good"])).unwrap();
+        let good = dir.path().join("Good.luc");
+        let calls =
+            "contract Good {\n    readonly fn f(): uint {\n        return .other.g();\n    }\n}\n";
+        fs::write(&good, calls).unwrap();
+        let other = dir.path().join("Other.luc");
+        let called = "contract Other {\n    readonly fn g(): uint { return 1; }\n}\n";
+        fs::write(&other, called).unwrap();
+        let mut client = Client::watching(dir.path(), Path::new(NO_CLARINET));
+        client.notify("textDocument/didOpen", opened(&good, calls));
+        let found = client.diagnostics(&good, |_| true);
+        assert!(
+            found.iter().any(|d| d.message.contains("other")),
+            "{found:?}"
+        );
+        let registered = &client.requests[0];
+        assert_eq!(registered.method, "client/registerCapability");
+        let options = &registered.params["registrations"][0];
+        assert_eq!(options["method"], "workspace/didChangeWatchedFiles");
+        let globs: Vec<&str> = options["registerOptions"]["watchers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["globPattern"].as_str().unwrap())
+            .collect();
+        assert_eq!(globs, ["**/*.luc", "**/*.clar", "**/*.json"]);
+        // Listed: `.other` is a contract of the project.
+        fs::write(&manifest, listed(&["Good", "Other"])).unwrap();
+        client.notify(
+            "workspace/didChangeWatchedFiles",
+            on_disk(&[(&manifest, 2)]),
+        );
+        assert!(client.diagnostics(&good, |_| true).is_empty());
+        // Deleted: the contract is alone again, and the project goes.
+        fs::remove_file(&manifest).unwrap();
+        client.notify(
+            "workspace/didChangeWatchedFiles",
+            on_disk(&[(&manifest, 3)]),
+        );
+        let found = client.diagnostics(&good, |d| !d.is_empty());
+        assert!(
+            found.iter().any(|d| d.message.contains("other")),
+            "{found:?}"
+        );
+        client.stop();
+    }
+
+    // A module edited on disk while the contract that imports it is open (v0.15): the contract
+    // analysed again. Open, the module is read from the editor, whatever the disk holds.
+    #[test]
+    fn a_module_edited_on_disk_is_read_again_for_its_importer() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("Shared.luc");
+        let defined = "const LIMIT = 10u;\n";
+        let renamed = "const CEILING = 10u;\n";
+        fs::write(&shared, defined).unwrap();
+        let main = dir.path().join("Main.luc");
+        let text = "import { LIMIT } from \"./Shared.luc\";\n\ncontract Main {\n    readonly fn f(): uint { return LIMIT; }\n}\n";
+        fs::write(&main, text).unwrap();
+        let mut client = Client::watching(dir.path(), Path::new(NO_CLARINET));
+        client.notify("textDocument/didOpen", opened(&main, text));
+        assert!(client.diagnostics(&main, |_| true).is_empty());
+        fs::write(&shared, renamed).unwrap();
+        client.notify("workspace/didChangeWatchedFiles", on_disk(&[(&shared, 2)]));
+        let found = client.diagnostics(&main, |d| !d.is_empty());
+        assert!(found[0].message.contains("LIMIT"), "{found:?}");
+        // Open in the editor with its constant: the editor's text, then the disk's again once
+        // closed.
+        client.notify("textDocument/didOpen", opened(&shared, defined));
+        assert!(client.diagnostics(&main, |_| true).is_empty());
+        client.notify("workspace/didChangeWatchedFiles", on_disk(&[(&shared, 2)]));
+        // Answered once the change is handled: it published nothing.
+        client.request("textDocument/formatting", formatting(&main));
+        let uri = uri_of(&key(&main)).unwrap();
+        assert!(!client
+            .seen
+            .iter()
+            .any(|n| n.params["uri"].as_str() == Some(uri.as_str())));
+        client.notify("textDocument/didClose", document(&shared));
+        let found = client.diagnostics(&main, |_| true);
+        assert!(found[0].message.contains("LIMIT"), "{found:?}");
         client.stop();
     }
 

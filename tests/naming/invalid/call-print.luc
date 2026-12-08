@@ -1,0 +1,9 @@
+// A misspelt call of a function of the standard library, which no declaration holds (v0.15).
+// expected 6:9: error: unknown function `prnt`; close name: `print` of the standard library
+
+contract Invalid {
+    public fn f(): Result<bool, uint> {
+        prnt(1u);
+        return ok(true);
+    }
+}

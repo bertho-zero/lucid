@@ -373,9 +373,16 @@ fn compile_project(
         usize::MAX,
     )?;
     let work = tempfile::tempdir().map_err(|e| Stage::Project.fail(e.to_string()))?;
-    let (checked, lints) =
-        validate::validate(tool, &epoch, &contracts, &deps, work.path(), Stage::Project)
-            .map_err(|f| crate::with_warnings(f, &contracts, &modules.warnings))?;
+    let (checked, lints) = validate::validate(
+        tool,
+        &epoch,
+        &contracts,
+        &deps,
+        work.path(),
+        Stage::Project,
+        None,
+    )
+    .map_err(|f| crate::with_warnings(f, &contracts, &modules.warnings))?;
     crate::relay(&mut contracts, &lints);
     crate::record_for_oracle(&checked, &contracts).map_err(|e| Stage::Project.fail(e))?;
     crate::report_warnings(&contracts, &modules.warnings, deny || setup.deny_warnings)?;

@@ -18,7 +18,8 @@ The extension runs the compiler; it does not ship it. Its version is that of `lu
 The extension is the client of the language server of the compiler, `lucidc lsp`, which it starts in a trusted workspace ([The language server](https://github.com/bertho-zero/lucid/blob/main/docs/editors.md#the-language-server-lucidc-lsp)):
 
 - a `.luc` file is checked as you type, by every stage of Lucid, with the other open files: the whole project of the nearest `lucid.json` when that manifest lists the file or when the file has no `contract` (a module, whose errors come with the contracts that import it), the file alone otherwise; about 25 ms a change on a project of six contracts;
-- when it is saved, Clarinet checks it in the background, as `lucidc check` does (about 0.3 s), and its diagnostics stay until the next save;
+- when it is saved, Clarinet checks it in the background, as `lucidc check` does (about 0.3 s), and its diagnostics stay until the next save; a newer save stops the check of the previous one;
+- a file changed on disk outside the editor (a module, a Clarity dependency, a `lucid.json`) is read again, and the open files that depend on it are checked again: VS Code watches the files for the server;
 - *Format Document* formats it in the server.
 
 *Lucid: Restart Server* restarts `lucidc lsp`, after a new `lucidc` is built for example; *Lucid: Show Output* shows its messages.

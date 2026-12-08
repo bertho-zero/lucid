@@ -125,9 +125,8 @@ Decisions of the study (step 14b-0), approved: D1 the server in the `lucidc` bin
 
 **Open items recorded during v0.14**, to settle in v0.15 or later:
 
-- The contracts that a project calls without their source (the boot contracts, the sBTC contracts that Clarinet embeds): no types, so no hover, definition or completion of their members (`sbtc_token.get_balance`, `pox_5.get_pox_info`), and literals typed next to them as `int` (E1, E2 of the Esbee port): [v0.15](#v015--contracts-without-source-adoption-next).
 - `x += a + b` stays nested, `(+ x (+ a b))`, the order of its checks being observable when `x + a` overflows and `b` exits (the rest of E11; `concat` is flattened since group C).
-- The language server: a new save does not stop a run of Clarinet already going (its result is dropped); the files changed outside the editor are not watched (a manifest edited on disk is read at the next change); a name called as a function, `helpr(1)`, has no close name yet; and the later features of 14b (the analysis of a file with a syntax error, quick fixes, signature help, references, rename, inlay hints).
+- The language server: the later features of 14b (the analysis of a file with a syntax error, quick fixes, references, rename, inlay hints).
 - The configurations of Neovim and Helix, written from their documentation, were not tried in either editor; publishing the extension on the Visual Studio Marketplace and Open VSX is to decide.
 
 **Open items recorded during v0.13**, still open:
@@ -148,7 +147,7 @@ Give Lucid the types of the contracts a project calls without their source, and 
 - *15a-3 — done.* The warning `unwrap-panic` silent on `x!` when the error type of `x` is `none` (the abort cannot happen; measured: 7 sites, 5 `@allow` removed), the Clarity unchanged. Measured: against the compiler of c0e7c9d, warnings only differ, on those 7 sites; 246 Rust tests (245) ([changelog](CHANGELOG.md)).
 - *15a-4 — done.* The SIP-009, SIP-010 and SIP-013 traits shipped with the compiler (their documents are CC0-1.0) at their mainnet ids, given to Clarinet offline: no `dependencies` entry for them. Measured: the published Clarity unchanged, 0 network connection, 247 Rust tests (246) ([changelog](CHANGELOG.md)).
 - *15a-5 — done.* The editor from the interfaces: hover in Lucid spelling (ready to copy into a type alias), completion (`pox_5.`: 88 functions), go to definition, signature help. Measured on Esbee: 212 of the 214 `.` with members (204 before), each `pox_5.` its 88 functions, 678 signature helps of 1,110 positions, every request under a millisecond; the commands unchanged; 249 Rust tests (247) ([changelog](CHANGELOG.md)).
-- *15a-6.* The language server: a close name for a misspelt call (`helpr(1)`), a running Clarinet stopped by a newer save, the files changed on disk watched.
+- *15a-6 — done.* The language server: a close name for a misspelt call (`helpr(1)`), a running Clarinet stopped by a newer save, the files changed on disk watched. Measured: of the 68 typos of a called name of 14b-3, 52 get the name to write (none before), none a wrong one, and none of 68 unrelated names a suggestion; a save during a run of Clarinet validated in 0.32 s on Esbee (0.39 s), no process left; the commands unchanged but the message of a misspelt call; 252 Rust tests (249) ([changelog](CHANGELOG.md)). 15a is done.
 
 Decided in the study: the named result types of the Esbee port (`Registration`, `Unstaked`, `RegistrationUpdate`) stay, now checked by Lucid: all six uses are in published signatures, and a type form naming an external result would hide the ABI. A contract that Clarinet does not embed keeps its source in the project, with its interface beside it as Clarinet's JSON (without its source, Clarinet downloads it at every build and fails offline; measured).
 

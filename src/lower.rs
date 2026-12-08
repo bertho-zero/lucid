@@ -1607,6 +1607,36 @@ impl<'a> Lower<'a> {
         let chosen = names::closest(&n.text, candidates.iter().map(|c| c.1.as_str()))?.to_owned();
         candidates.into_iter().find(|c| c.1 == chosen)
     }
+    // A name that names nothing, called (v0.15): the function of the contract close to it, or
+    // the function of the standard library that it misspells (`prnt` for `print`), which no
+    // declaration holds; none when two are as close. `ok`, `err` and `some` are left out: short,
+    // they are two edits from many a short name (measured on unrelated names: `own`, `var`,
+    // `time`).
+    fn unknown_call(&self, n: &Name) -> Error {
+        const FREE: &[&str] = &["print", "to_consensus_buff", "from_consensus_buff"];
+        let message = format!("unknown function `{n}`");
+        let functions: Vec<String> = self
+            .globals
+            .iter()
+            .filter(|(_, s)| s.role == Role::Function && !matches!(s.origin, Origin::Hidden { .. }))
+            .map(|(published, s)| s.lucid.clone().unwrap_or_else(|| names::writing(published)))
+            .filter(|spelled| !spelled.starts_with('_'))
+            .collect();
+        let candidates = functions
+            .iter()
+            .map(String::as_str)
+            .chain(FREE.iter().copied());
+        match names::closest(&n.text, candidates) {
+            Some(free) if FREE.contains(&free) => {
+                let message = format!("{message}; close name: `{free}` of the standard library");
+                let mut error = Self::names_error(n, message);
+                error.names.get_or_insert_with(Box::default).replacement = Some(free.to_owned());
+                error
+            }
+            Some(_) => self.unknown(n, message, None, &[Role::Function]),
+            None => Self::names_error(n, message),
+        }
+    }
     // The error of `n`, a name that names nothing: `message`, then the declaration close to it
     // (`close`), suggested, and named as a related place.
     fn unknown(&self, n: &Name, message: String, locals: Option<&Locals>, roles: &[Role]) -> Error {
@@ -4325,9 +4355,12 @@ impl<'a> Lower<'a> {
                 self.available(at, "to-consensus-buff?", Some("to_consensus_buff(value)"))?;
                 "to-consensus-buff?".to_owned()
             }
-            Name(n) => match self.global(n, locals, Role::Function)? {
-                Some(name) => name,
-                None => return fail(at, "expected a callable function or method"),
+            Name(n) => match self.resolve(n, locals)? {
+                Some(Target::Global(name, Role::Function)) => name,
+                // A name that names nothing, called: the function close to it (v0.15), as for a
+                // value (14b-3). A root or a word of the standard library is no such name.
+                None if !names::reserved(&n.text) => return Err(self.unknown_call(n)),
+                _ => return fail(at, "expected a callable function or method"),
             },
             Intrinsic(n) => {
                 self.intrinsic(at, n, true)?;

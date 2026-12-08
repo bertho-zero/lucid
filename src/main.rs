@@ -675,6 +675,7 @@ fn compile_file(
         &deps,
         work.path(),
         Stage::Cli,
+        None,
     )
     .map_err(|f| with_warnings(f, &contracts[..1], &modules.warnings))?;
     relay(&mut contracts, &lints);
@@ -5177,9 +5178,10 @@ contract Sample {
 
     // ---- Names (v0.14, step 14b-3) ----
 
-    // A name that names nothing, at each of the four places where the lowering suggests the
-    // declaration close to it, and the spellings it already corrected: the error of the stage
-    // `names`, its message, the name to write in place of its range and the declaration named.
+    // A name that names nothing, at each of the five places where the lowering suggests the
+    // declaration close to it (a call since v0.15), and the spellings it already corrected: the
+    // error of the stage `names`, its message, the name to write in place of its range and the
+    // declaration named.
     #[test]
     fn a_name_that_names_nothing_gets_the_close_declaration() {
         let header = "contract Names {\n    state total: uint = 0;\n    map balances: Map<principal, uint>;\n    private fn double(n: uint): uint { return n * 2; }\n";
@@ -5196,10 +5198,13 @@ contract Sample {
             ("    public fn f(): Result<bool, uint> { balnces[tx.sender] = 1; return ok(true); }", "`balnces[tx.sender] = …`: `balnces` is not declared; close name: map `balances` (line 3)", Some(("balances", 3))),
             // A function given to `map`, `filter` or `fold`.
             ("    readonly fn f(xs: List<uint, 3>): List<uint, 3> { return xs.map(doubel); }", "close name: function `double` (line 4)", Some(("double", 4))),
+            // A function called (v0.15).
+            ("    readonly fn f(): uint { return doubel(1); }", "unknown function `doubel`; close name: function `double` (line 4)", Some(("double", 4))),
             // Nothing close: no suggestion, what was said before.
             ("    readonly fn f(): uint { return zzz; }", "unknown value `zzz`", None),
             ("    public fn f(): Result<bool, uint> { zzz = 1; return ok(true); }", "`zzz = …`: `zzz` is not declared. Only a state variable", None),
             ("    readonly fn f(xs: List<uint, 3>): List<uint, 3> { return xs.map(zzz); }", "; available names: double", None),
+            ("    readonly fn f(): uint { return zzz(1); }", "unknown function `zzz`", None),
             // The spellings corrected since v0.11, now of the stage `names`.
             ("    readonly fn f(): uint { return Total; }", "`Total` is not declared; close name: state variable `total` (line 2); write `total`", Some(("total", 2))),
         ];
@@ -5229,5 +5234,27 @@ contract Sample {
                 ),
             }
         }
+        // A function of the standard library misspelt (v0.15): its name, and no declaration.
+        let body = "    public fn f(): Result<bool, uint> { prnt(1); return ok(true); }";
+        let found = stages(Path::new("Names.luc"), &format!("{header}{body}\n}}\n"));
+        let error = &found.expect_err(body)[0];
+        assert_eq!(
+            (
+                &error.origin,
+                error.message.as_str(),
+                error.replacement.as_deref()
+            ),
+            (
+                &Stage::Names,
+                "unknown function `prnt`; close name: `print` of the standard library",
+                Some("print")
+            )
+        );
+        assert!(error.related.is_empty());
+        // As close to a function of the contract as to one of the standard library: neither.
+        let src = "contract Names {\n    private fn paint(): uint { return 1; }\n    readonly fn f(): uint { return pint(); }\n}\n";
+        let error = &stages(Path::new("Names.luc"), src).expect_err("pint")[0];
+        assert_eq!(error.message, "unknown function `pint`");
+        assert!(error.replacement.is_none() && error.related.is_empty());
     }
 }

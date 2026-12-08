@@ -8,9 +8,55 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::Read,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output, Stdio},
 };
+
+// When to stop Clarinet (v0.15): the language server stops a run when a newer save of the same
+// scope arrives, or when it ends; the commands never stop it.
+pub type Stop<'a> = Option<&'a dyn Fn() -> bool>;
+// The output of `command`; `None` when `stop` says to stop it first: then killed and waited for,
+// so that it leaves no process.
+fn run(command: &mut Command, stop: Stop) -> std::io::Result<Option<Output>> {
+    let Some(stop) = stop else {
+        return command.output().map(Some);
+    };
+    // Its output read while it runs, so that a full pipe never blocks it.
+    fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut bytes = vec![];
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let (stdout, stderr) = (drain(child.stdout.take()), drain(child.stderr.take()));
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return Ok(Some(Output {
+                    status,
+                    stdout: stdout.join().unwrap_or_default(),
+                    stderr: stderr.join().unwrap_or_default(),
+                }))
+            }
+            Ok(None) if !stop() => std::thread::sleep(std::time::Duration::from_millis(1)),
+            // Stopped, or not to be waited for: its readers end with its pipes.
+            other => {
+                let _ = child.kill();
+                child.wait()?;
+                return other.map(|_| None);
+            }
+        }
+    }
+}
 
 type Result<T> = std::result::Result<T, String>;
 pub fn valid_name(s: &str) -> bool {
@@ -144,17 +190,21 @@ fn check(
     contracts: &[impl Validated],
     deps: &[(String, PathBuf)],
     annotations: bool,
+    stop: Stop,
 ) -> std::result::Result<Lints, Failure> {
     let kind = if annotations {
         "Lucid annotation"
     } else {
         "generated contract"
     };
-    let output = Command::new(tool)
-        .args(["check", "--output", "json"])
-        .current_dir(dir)
-        .output()
-        .map_err(|e| Stage::Clarinet.fail(e.to_string()))?;
+    let output = run(
+        Command::new(tool)
+            .args(["check", "--output", "json"])
+            .current_dir(dir),
+        stop,
+    )
+    .map_err(|e| Stage::Clarinet.fail(e.to_string()))?
+    .ok_or_else(stopped)?;
     let report: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
         Stage::Clarinet.fail(format!(
             "Clarinet ({kind}): {} {}",
@@ -275,6 +325,10 @@ fn linter(contracts: &[impl Validated]) -> String {
     }
     out
 }
+// A run that the language server stopped: its result is never shown.
+fn stopped() -> Failure {
+    Stage::Clarinet.fail("Clarinet stopped")
+}
 // Only real generated contracts are left in this private workspace on success. Gives the
 // workspace, and the lints of Clarinet on each Lucid contract. `setup`: where the contracts and
 // the dependencies are given, the command line or the manifest, for the errors of their names
@@ -286,6 +340,7 @@ pub fn validate(
     deps: &[(String, PathBuf)],
     work: &Path,
     setup: Stage,
+    stop: Stop,
 ) -> std::result::Result<(PathBuf, Lints), Failure> {
     let clarinet = |e: String| Stage::Clarinet.fail(e);
     let tool = if tool.components().count() > 1 {
@@ -293,10 +348,9 @@ pub fn validate(
     } else {
         tool.to_owned()
     };
-    let version = Command::new(&tool)
-        .arg("--version")
-        .output()
-        .map_err(|e| clarinet(format!("Clarinet required ({e}); use --clarinet PATH")))?;
+    let version = run(Command::new(&tool).arg("--version"), stop)
+        .map_err(|e| clarinet(format!("Clarinet required ({e}); use --clarinet PATH")))?
+        .ok_or_else(stopped)?;
     if !version.status.success()
         || String::from_utf8_lossy(&version.stdout).trim() != "clarinet 4.2.0"
     {
@@ -304,11 +358,14 @@ pub fn validate(
             "this edition of the compiler targets Clarinet 4.2.0".into(),
         ));
     }
-    let scaffold = Command::new(&tool)
-        .args(["new", "workspace"])
-        .current_dir(work)
-        .output()
-        .map_err(|e| clarinet(e.to_string()))?;
+    let scaffold = run(
+        Command::new(&tool)
+            .args(["new", "workspace"])
+            .current_dir(work),
+        stop,
+    )
+    .map_err(|e| clarinet(e.to_string()))?
+    .ok_or_else(stopped)?;
     if !scaffold.status.success() {
         return Err(clarinet(
             String::from_utf8_lossy(&scaffold.stderr).into_owned(),
@@ -359,13 +416,13 @@ pub fn validate(
     manifest.push_str(&linter(contracts));
     fs::write(dir.join("Clarinet.toml"), manifest).map_err(|e| clarinet(e.to_string()))?;
     write_contracts(&dir, contracts, false).map_err(clarinet)?;
-    let lints = check(&dir, &tool, contracts, deps, false)?;
+    let lints = check(&dir, &tool, contracts, deps, false, stop)?;
     if contracts
         .iter()
         .any(|c| c.built().program.text != c.built().probe.text)
     {
         write_contracts(&dir, contracts, true).map_err(clarinet)?;
-        check(&dir, &tool, contracts, deps, true)?;
+        check(&dir, &tool, contracts, deps, true, stop)?;
         write_contracts(&dir, contracts, false).map_err(clarinet)?;
     }
     Ok((dir, lints))

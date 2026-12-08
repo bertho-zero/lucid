@@ -5,9 +5,11 @@
 use crate::diagnostics::{Diagnostic, Failure, Stage};
 use crate::{ast, check_types, failure, lint, located, lower, names, typer, typer_reports};
 use crate::{validate, Contract, Parsed};
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 // The sources of a build: the text given for a file, which an editor holds and has perhaps not
 // saved, or else the file on disk. A file is known by its canonical path, or by its absolute
@@ -15,6 +17,9 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Default)]
 pub struct Sources {
     open: BTreeMap<PathBuf, String>,
+    // The files asked for, those missing included, shared by the copies (v0.15): those whose
+    // change on disk the language server analyses a scope again for.
+    asked: Rc<RefCell<BTreeSet<PathBuf>>>,
 }
 impl Sources {
     // The text of a file, read in place of the disk.
@@ -23,7 +28,9 @@ impl Sources {
     }
     // The text of a file: the one given, or the one on disk.
     pub fn read(&self, path: &Path) -> io::Result<String> {
-        match self.open.get(&Self::key(path)) {
+        let key = Self::key(path);
+        self.asked.borrow_mut().insert(key.clone());
+        match self.open.get(&key) {
             Some(text) => Ok(text.clone()),
             None => std::fs::read_to_string(path),
         }
@@ -31,14 +38,18 @@ impl Sources {
     // The canonical path of a file, which imports compare: a file given and not on disk is its
     // absolute path.
     pub fn canonical(&self, path: &Path) -> io::Result<PathBuf> {
+        let key = Self::key(path);
+        self.asked.borrow_mut().insert(key.clone());
         path.canonicalize().or_else(|e| {
-            let key = Self::key(path);
             if self.open.contains_key(&key) {
                 Ok(key)
             } else {
                 Err(e)
             }
         })
+    }
+    pub fn asked(&self) -> BTreeSet<PathBuf> {
+        self.asked.borrow().clone()
     }
     fn key(path: &Path) -> PathBuf {
         path.canonicalize()

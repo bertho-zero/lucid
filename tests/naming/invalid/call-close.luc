@@ -1,0 +1,9 @@
+// A misspelt call: the function close to it (v0.15).
+// expected 7:16: error: unknown function `helpr`; close name: function `helper` (line 5)
+
+contract Invalid {
+    private fn helper(n: uint): uint { return n; }
+    readonly fn f(): uint {
+        return helpr(1u);
+    }
+}

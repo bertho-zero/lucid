@@ -1,11 +1,13 @@
 // @ts-check
 // Run in the VS Code that e2e/run.js starts: a Lucid file opened, the diagnostic of the real
 // `lucidc lsp` while it is typed, not saved, a hover, a definition, a completion, the semantic
-// tokens and a signature help, then formatting, then two restarts asked at once.
+// tokens and a signature help, then formatting, then two restarts asked at once; last, a module
+// edited on disk while the contract that imports it is open.
 'use strict';
 
 const vscode = require('vscode');
 const assert = require('node:assert/strict');
+const {writeFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {servers} = require('./servers.js');
 
@@ -98,6 +100,18 @@ async function run() {
   await until('error after the restarts', () => vscode.languages.getDiagnostics(uri).find(d => d.code === 'names'));
   if (process.platform === 'linux') assert.equal(servers(folder).length, 1);
   await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+
+  // A module edited on disk, not in the editor, while the contract that imports it is open
+  // (v0.15): VS Code watches the files that the server registers; the contract is analysed again.
+  const shared = join(folder, 'Shared.luc');
+  writeFileSync(shared, 'const CEILING = 10u;\n');
+  const main = vscode.Uri.file(join(folder, 'Main.luc'));
+  writeFileSync(main.fsPath, 'import { LIMIT } from "./Shared.luc";\n\ncontract Main {\n    readonly fn f(): uint { return LIMIT; }\n}\n');
+  await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(main));
+  await until('error of the import', () => vscode.languages.getDiagnostics(main).find(d => d.message.includes('LIMIT')));
+  writeFileSync(shared, 'const LIMIT = 10u;\n');
+  await until('no error once the module is written', () => vscode.languages.getDiagnostics(main).length === 0);
+  await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
 }
 
 module.exports = {run};
