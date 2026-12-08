@@ -12,6 +12,7 @@ use crate::analysis::{self, Sources};
 use crate::complete::{self, Context, Receiver as Before};
 use crate::diagnostics::{Diagnostic as Found, Severity, Stage};
 use crate::index::{self, Deployed, Index, Target};
+use crate::names::Interface;
 use crate::{lint, lower, modules::Modules, parser::Parser, project, semantic, validate};
 use crate::{Contract, Parsed};
 use crossbeam_channel::{select, unbounded, Receiver, Sender};
@@ -124,6 +125,10 @@ pub fn run(connection: &Connection, tool: PathBuf) -> Result<(), String> {
         document_symbol_provider: Some(lsp::OneOf::Left(true)),
         completion_provider: Some(lsp::CompletionOptions {
             trigger_characters: Some(vec![".".to_owned()]),
+            ..Default::default()
+        }),
+        signature_help_provider: Some(lsp::SignatureHelpOptions {
+            trigger_characters: Some(vec!["(".to_owned(), ",".to_owned()]),
             ..Default::default()
         }),
         semantic_tokens_provider: Some(
@@ -327,6 +332,11 @@ impl Server {
                         server
                             .completion(&p.text_document_position)
                             .map(lsp::CompletionResponse::Array)
+                    })
+                }
+                "textDocument/signatureHelp" => {
+                    self.answer(request, |server, p: lsp::SignatureHelpParams| {
+                        server.signature_help(&p.text_document_position_params)
                     })
                 }
                 "textDocument/semanticTokens/full" => {
@@ -788,6 +798,22 @@ impl Server {
             // A definition of another contract: its declaration in the index of that contract, or
             // its `define-…` line in a Clarity dependency.
             Target::Member(contract, name) => {
+                // A contract known by its interface (v0.15): the declaration of the function in
+                // Lucid, to copy into a type alias; no documentation, which an interface has not.
+                let typed = self.external(&path, contract).filter(|(_, typed)| *typed);
+                if let Some(line) = typed.and_then(|(i, _)| declaration(&i, name)) {
+                    let value = format!("```lucid\n{line}\n```\n\nFrom `{}`.", written(contract));
+                    return Some(lsp::Hover {
+                        contents: lsp::HoverContents::Markup(lsp::MarkupContent {
+                            kind: lsp::MarkupKind::Markdown,
+                            value,
+                        }),
+                        range: Some(lsp::Range::new(
+                            position(&text, found.at),
+                            position(&text, found.end),
+                        )),
+                    });
+                }
                 let file = self.place(&path, contract);
                 let declared = file.as_ref().and_then(|file| {
                     let (_, _, other) = self.indexes.get(file)?;
@@ -976,11 +1002,20 @@ impl Server {
                 return complete::storage_members(d.kind);
             }
         }
-        let mut ty = match &d.value {
-            Some(ty) => ty.clone(),
-            None => return vec![],
+        // The result of a function of a contract, `pox_5.get_pox_info().` (v0.15).
+        let (mut ty, rest) = match (&d.goes, names.get(1)) {
+            (Some(Target::Contract(contract)), Some((function, true))) => {
+                match self.result(path, contract, function) {
+                    Some(ty) => (ty, &names[2..]),
+                    None => return vec![],
+                }
+            }
+            _ => match &d.value {
+                Some(ty) => (ty.clone(), &names[1..]),
+                None => return vec![],
+            },
         };
-        for (name, _) in &names[1..] {
+        for (name, _) in rest {
             match complete::field(&ty, name) {
                 Some(field) => ty = field,
                 None => return vec![],
@@ -991,21 +1026,14 @@ impl Server {
     // The functions that a contract of the project or a Clarity dependency offers to another
     // contract, with their signatures.
     fn functions(&self, from: &Path, contract: &Deployed) -> Vec<complete::Item> {
-        let Some(file) = self.place(from, contract) else {
-            return vec![];
-        };
-        let Some(text) = self.text(&file) else {
-            return vec![];
-        };
         let function = |label: String, detail: String| complete::Item {
             label,
             kind: complete::Kind::Function,
             detail: Some(detail),
         };
-        if file.extension().is_some_and(|e| e == "clar") {
-            let Some(interface) = crate::names::Interface::from_clarity(&text) else {
-                return vec![];
-            };
+        // A Clarity dependency, typed by the interface beside it, or a contract that the compiler
+        // knows (v0.15).
+        if let Some((interface, _)) = self.external(from, contract) {
             return interface
                 .signatures
                 .functions
@@ -1021,6 +1049,12 @@ impl Server {
                 })
                 .collect();
         }
+        let Some(file) = self.place(from, contract) else {
+            return vec![];
+        };
+        let Some(text) = self.text(&file) else {
+            return vec![];
+        };
         let index = match self.indexes.get(&file) {
             Some((_, _, index)) => index.clone(),
             None => match Parser::parse_partial(&text).0 {
@@ -1036,6 +1070,153 @@ impl Server {
                 let detail = format!("{} {}{}", d.kind, d.name, d.ty.as_deref().unwrap_or(""));
                 function(d.name.clone(), detail)
             })
+            .collect()
+    }
+
+    // The interface of a contract that a source names without its Lucid source (v0.15): a Clarity
+    // dependency, its results typed by the interface beside it when there is one; or a contract
+    // that the compiler knows (the table, the shipped SIP traits). The flag says whether its
+    // results are known.
+    fn external(&self, from: &Path, contract: &Deployed) -> Option<(Interface, bool)> {
+        match self.place(from, contract) {
+            Some(file) if file.extension().is_some_and(|e| e == "clar") => {
+                let source = Interface::from_clarity(&self.text(&file)?)?;
+                let typed = self
+                    .text(&file.with_extension("json"))
+                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                    .filter(|json| json.get("functions").is_some())
+                    .and_then(|json| Interface::from_contract_interface(&json).ok())
+                    .and_then(|typed| source.clone().typed_by(typed).ok());
+                Some(match typed {
+                    Some(typed) => (typed, true),
+                    None => (source, false),
+                })
+            }
+            Some(_) => None,
+            None => {
+                let known = crate::names::Externals::default();
+                let address = contract.address.as_deref();
+                let name = match known.interface(address, &contract.name) {
+                    Some(_) => contract.name.clone(),
+                    None => crate::names::find(&contract.name, &known.names(address))?,
+                };
+                Some((known.interface(address, &name)?.clone(), true))
+            }
+        }
+    }
+
+    // The signatures of the call that the cursor is in (v0.15): a function of the contract, of
+    // another contract (its Lucid source, its interface or what the compiler knows), or of the
+    // standard library (src/primitives.json); the argument being written is the active parameter.
+    fn signature_help(&self, at: &lsp::TextDocumentPositionParams) -> Option<lsp::SignatureHelp> {
+        let path = path_of(&at.text_document.uri)?;
+        let text = self.text(&path)?;
+        let library = !text
+            .lines()
+            .any(|line| line.trim_start().starts_with("contract "));
+        let (paren, active) = complete::call(&text, offset(&text, at.position))?;
+        let (start, context) = complete::context(&text, paren, library);
+        let name = &text[start..paren];
+        let (index, here) = self.memory(&path, &text, start);
+        let signatures = match context {
+            Context::Member(Before::Contract(contract)) => {
+                self.contract_signatures(&path, &contract, name)
+            }
+            Context::Member(Before::Root(root)) => stdlib_signatures(&format!("{root}.{name}")),
+            Context::Member(Before::Chain(names)) => {
+                let first = &names[0].0;
+                let declared = index
+                    .locals(here)
+                    .find(|d| d.name == *first)
+                    .or_else(|| index.definitions().find(|d| d.name == *first));
+                match declared.and_then(|d| d.goes.as_ref()) {
+                    Some(Target::Contract(contract)) if names.len() == 1 => {
+                        self.contract_signatures(&path, contract, name)
+                    }
+                    _ => stdlib_signatures(&format!(".{name}")),
+                }
+            }
+            Context::Name(_) => {
+                let local = index
+                    .definitions()
+                    .find(|d| d.name == name && d.kind.ends_with(" fn"));
+                match local.and_then(|d| lucid_signature(name, d.ty.as_deref()?)) {
+                    Some(signature) => vec![signature],
+                    None => stdlib_signatures(name),
+                }
+            }
+            Context::Member(Before::Family(_)) | Context::Nothing => vec![],
+        };
+        if signatures.is_empty() {
+            return None;
+        }
+        Some(lsp::SignatureHelp {
+            signatures,
+            active_signature: Some(0),
+            active_parameter: u32::try_from(active).ok(),
+        })
+    }
+    // The type of the result of the function `name` (written in Lucid) of another contract.
+    fn result(&self, from: &Path, contract: &Deployed, name: &str) -> Option<crate::types::Ty> {
+        if let Some((interface, _)) = self.external(from, contract) {
+            return interface
+                .signatures
+                .functions
+                .iter()
+                .find(|(real, _)| *real == name || crate::names::writing(real) == name)
+                .map(|(_, s)| s.result.clone());
+        }
+        let file = self.place(from, contract)?;
+        let (_, _, index) = self.indexes.get(&file)?;
+        let found = index
+            .declared
+            .values()
+            .find(|d| d.name == name && matches!(d.kind, "public fn" | "readonly fn"));
+        found?.value.clone()
+    }
+    // The signature of the function `name` (written in Lucid) of another contract.
+    fn contract_signatures(
+        &self,
+        from: &Path,
+        contract: &Deployed,
+        name: &str,
+    ) -> Vec<lsp::SignatureInformation> {
+        if let Some((interface, _)) = self.external(from, contract) {
+            let found = interface
+                .signatures
+                .functions
+                .iter()
+                .find(|(real, _)| *real == name || crate::names::writing(real) == name);
+            return found
+                .map(|(real, s)| {
+                    let params: Vec<String> =
+                        s.params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+                    information(
+                        &crate::names::writing(real),
+                        &params,
+                        &format!(": {}", s.result),
+                    )
+                })
+                .into_iter()
+                .collect();
+        }
+        let Some(file) = self.place(from, contract) else {
+            return vec![];
+        };
+        let index = match self.indexes.get(&file) {
+            Some((_, _, index)) => index.clone(),
+            None => match self.text(&file).and_then(|t| Parser::parse_partial(&t).0) {
+                Some(module) => Rc::new(index::index(&module, None)),
+                None => return vec![],
+            },
+        };
+        let found = index
+            .declared
+            .values()
+            .find(|d| d.name == name && matches!(d.kind, "public fn" | "readonly fn"));
+        found
+            .and_then(|d| lucid_signature(name, d.ty.as_deref()?))
+            .into_iter()
             .collect()
     }
 
@@ -1085,6 +1266,113 @@ impl Server {
 }
 
 // A declaration as the hover shows it: what it is, its name and its type, then its doc comment.
+// A function of a contract known by its interface, as Lucid declares it (v0.15):
+// `readonly fn get_balance(who: principal): Result<uint, _>`.
+fn declaration(interface: &Interface, name: &str) -> Option<String> {
+    let s = interface.signatures.functions.get(name)?;
+    let kind = if interface.read_only.contains(name) {
+        "readonly fn"
+    } else {
+        "public fn"
+    };
+    let params: Vec<String> = s.params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+    Some(format!(
+        "{kind} {}({}): {}",
+        crate::names::writing(name),
+        params.join(", "),
+        s.result
+    ))
+}
+// A signature for the protocol: `name(p: T, …)` and what follows, each parameter by its range.
+fn information(name: &str, params: &[String], tail: &str) -> lsp::SignatureInformation {
+    let mut label = format!("{name}(");
+    let mut parameters = vec![];
+    for (i, p) in params.iter().enumerate() {
+        if i > 0 {
+            label.push_str(", ");
+        }
+        let at = label.encode_utf16().count() as u32;
+        label.push_str(p);
+        let end = label.encode_utf16().count() as u32;
+        parameters.push(lsp::ParameterInformation {
+            label: lsp::ParameterLabel::LabelOffsets([at, end]),
+            documentation: None,
+        });
+    }
+    label.push(')');
+    label.push_str(tail);
+    lsp::SignatureInformation {
+        label,
+        documentation: None,
+        parameters: Some(parameters),
+        active_parameter: None,
+    }
+}
+// The items of a list between the first parenthesis of `text` and the one that closes it, cut at
+// the commas of its depth, and what follows it.
+fn listed(text: &str) -> Option<(Vec<String>, &str)> {
+    let open = text.find('(')?;
+    let (mut depth, mut items, mut item) = (0i32, vec![], String::new());
+    for (i, c) in text[open..].char_indices() {
+        match c {
+            '(' | '<' | '{' | '[' => {
+                depth += 1;
+                if depth == 1 {
+                    continue;
+                }
+            }
+            ')' | '>' | '}' | ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    if !item.trim().is_empty() {
+                        items.push(item.trim().to_owned());
+                    }
+                    return Some((items, &text[open + i + 1..]));
+                }
+            }
+            ',' if depth == 1 => {
+                items.push(std::mem::take(&mut item).trim().to_owned());
+                continue;
+            }
+            _ => {}
+        }
+        item.push(c);
+    }
+    None
+}
+// The signature of a function of a Lucid contract, from its type as the index gives it:
+// `(a: uint, b: Buff<4>): bool`.
+fn lucid_signature(name: &str, ty: &str) -> Option<lsp::SignatureInformation> {
+    let (params, tail) = listed(ty)?;
+    Some(information(name, &params, tail))
+}
+// The signatures of an entry of the standard library: its Lucid form, with the types of the
+// registry when it gives them (`stx.transfer(amount: uint, …): Result<bool, uint>`).
+fn stdlib_signatures(key: &str) -> Vec<lsp::SignatureInformation> {
+    index::stdlib(key)
+        .into_iter()
+        .filter_map(|e| {
+            let form = e["lucid_name"].as_str()?.trim_end_matches(';');
+            let (names, _) = listed(form)?;
+            let callee = &form[..form.find('(')?];
+            let typed = e["typing"]
+                .as_str()
+                .and_then(|typing| typing.split_once(" -> "))
+                .and_then(|(args, result)| Some((listed(args)?.0, result)));
+            Some(match typed {
+                Some((types, result)) if types.len() == names.len() => {
+                    let params: Vec<String> = names
+                        .iter()
+                        .zip(&types)
+                        .map(|(n, t)| format!("{n}: {t}"))
+                        .collect();
+                    information(callee, &params, &format!(": {result}"))
+                }
+                _ => information(callee, &names, ""),
+            })
+        })
+        .collect()
+}
 fn described(d: &index::Declared) -> String {
     let shown = match (&d.ty, d.kind) {
         (Some(ty), kind) if kind.ends_with(" fn") => format!("{kind} {}{ty}", d.name),
@@ -1701,6 +1989,7 @@ mod tests {
                 "definitionProvider": true,
                 "documentSymbolProvider": true,
                 "completionProvider": {"triggerCharacters": ["."]},
+                "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
                 "semanticTokensProvider": {
                     "legend": {
                         "tokenTypes": semantic::TYPES,
@@ -2298,6 +2587,158 @@ mod tests {
 
     // Semantic tokens (v0.14, step 14b-9): the delta encoding decoded, and the type and the
     // modifiers of a few names of each kind; then while the file has a syntax error.
+    // The contracts known by an interface (v0.15, step 15a-5): a contract that the compiler knows,
+    // and a Clarity dependency typed by the interface beside its source; hover, completion,
+    // definition, and the signature help of every kind of call.
+    #[test]
+    fn the_interfaces_answer_hover_completion_and_signatures() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, text).unwrap();
+            path
+        };
+        write(
+            "lucid.json",
+            r#"{"contracts": [{"name": "pool", "source": "Pool.luc"}],
+                "dependencies": [{"name": "oracle", "source": "oracle.clar"}]}"#,
+        );
+        write(
+            "oracle.clar",
+            "(define-read-only (get-price (pair uint))\n  (ok {price: u1, at-height: pair}))\n",
+        );
+        write(
+            "oracle.json",
+            r#"{"functions":[{"name":"get-price","access":"read_only","args":[{"name":"pair","type":"uint128"}],"outputs":{"type":{"response":{"ok":{"tuple":[{"name":"at-height","type":"uint128"},{"name":"price","type":"uint128"}]},"error":"none"}}}}],"epoch":"Epoch33","clarity_version":"Clarity4"}"#,
+        );
+        let text = "import pox_5 from 'SP000000000000000000002Q6VF78.pox-5;\n\
+                    import oracle from .oracle;\n\n\
+                    contract Pool {\n    \
+                    readonly fn spacing(): uint {\n        \
+                    return pox_5.bond_period_to_burn_height(1) - pox_5.bond_period_to_burn_height(0);\n    \
+                    }\n\n    \
+                    readonly fn info(): uint {\n        \
+                    return pox_5.get_pox_info()!.prepare_cycle_length;\n    \
+                    }\n\n    \
+                    readonly fn price(pair: uint): uint {\n        \
+                    return oracle.get_price(pair)!.price;\n    \
+                    }\n\n    \
+                    private fn add(a: uint, b: uint): uint {\n        \
+                    return a + b;\n    \
+                    }\n\n    \
+                    public fn pay(to: principal, n: uint): Result<bool, uint> {\n        \
+                    stx.transfer(add(n, 1), tx.sender, to)?;\n        \
+                    return ok(true);\n    \
+                    }\n}\n";
+        let pool = write("Pool.luc", text);
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
+        client.notify("textDocument/didOpen", opened(&pool, text));
+        let found = client.diagnostics(&pool, |_| true);
+        assert!(found.is_empty(), "{found:?}");
+        let hover = |client: &mut Client, needle: &str, shift: usize| -> String {
+            let found = client.request("textDocument/hover", at(&pool, text, needle, 0, shift));
+            found["contents"]["value"].as_str().unwrap_or("").to_owned()
+        };
+        assert_eq!(
+            hover(&mut client, "get_pox_info", 0),
+            "```lucid\nreadonly fn get_pox_info(): Result<{ first_burnchain_block_height: uint, \
+             min_amount_ustx: uint, prepare_cycle_length: uint, reward_cycle_id: uint, \
+             reward_cycle_length: uint, total_liquid_supply_ustx: uint }, _>\n```\n\n\
+             From `'SP000000000000000000002Q6VF78.pox-5`."
+        );
+        assert_eq!(
+            hover(&mut client, "get_price", 0),
+            "```lucid\nreadonly fn get_price(pair: uint): Result<{ at_height: uint, price: uint }, _>\n\
+             ```\n\nFrom `.oracle`."
+        );
+        // The functions of pox-5 after `pox_5.`, and of the typed dependency, with their results.
+        let found = client.request(
+            "textDocument/completion",
+            at(&pool, text, "pox_5.get", 0, 6),
+        );
+        let items = found.as_array().unwrap();
+        assert_eq!(items.len(), 88);
+        let item = items
+            .iter()
+            .find(|i| i["label"] == "bond_period_to_burn_height")
+            .unwrap();
+        assert_eq!(item["detail"], "(bond_index: uint): uint");
+        let found = client.request(
+            "textDocument/completion",
+            at(&pool, text, "oracle.get", 0, 7),
+        );
+        assert_eq!(
+            found,
+            json!([{"label": "get_price", "kind": 3,
+                    "detail": "(pair: uint): Result<{ at_height: uint, price: uint }, _>"}])
+        );
+        // No source for pox-5: no definition; the dependency's `define-…`.
+        let none = client.request(
+            "textDocument/definition",
+            at(&pool, text, "get_pox_info", 0, 0),
+        );
+        assert_eq!(none, Value::Null);
+        let found = client.request(
+            "textDocument/definition",
+            at(&pool, text, "get_price", 0, 0),
+        );
+        assert!(
+            found["uri"].as_str().unwrap().ends_with("oracle.clar"),
+            "{found}"
+        );
+        // The signature of the call at the cursor, its argument being written active.
+        let help = |client: &mut Client, needle: &str, shift: usize| {
+            let found = client.request(
+                "textDocument/signatureHelp",
+                at(&pool, text, needle, 0, shift),
+            );
+            let labels: Vec<String> = found["signatures"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|s| s["label"].as_str().unwrap().to_owned())
+                .collect();
+            (labels, found["activeParameter"].clone())
+        };
+        assert_eq!(
+            help(&mut client, "bond_period_to_burn_height(1)", 27),
+            (
+                vec!["bond_period_to_burn_height(bond_index: uint): uint".to_owned()],
+                json!(0)
+            )
+        );
+        assert_eq!(
+            help(&mut client, "get_price(pair)", 10),
+            (
+                vec![
+                    "get_price(pair: uint): Result<{ at_height: uint, price: uint }, _>".to_owned()
+                ],
+                json!(0)
+            )
+        );
+        assert_eq!(
+            help(&mut client, "add(n, 1)", 7),
+            (vec!["add(a: uint, b: uint): uint".to_owned()], json!(1))
+        );
+        // The standard library: the call around `add(…)`, at its second argument.
+        assert_eq!(
+            help(&mut client, "tx.sender, to)", 4),
+            (
+                vec![
+                    "stx.transfer(amount: uint, sender: principal, recipient: principal): \
+                     Result<bool, uint>"
+                        .to_owned()
+                ],
+                json!(1)
+            )
+        );
+        let found = client.request(
+            "textDocument/signatureHelp",
+            at(&pool, text, "bond_period_to_burn_height(0)", 0, 4),
+        );
+        assert_eq!(found, Value::Null);
+        client.stop();
+    }
     #[test]
     fn semantic_tokens_say_what_each_name_is() {
         let dir = tempfile::tempdir().unwrap();

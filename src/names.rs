@@ -519,7 +519,7 @@ pub fn hint<'a>(wanted: &str, real: impl IntoIterator<Item = &'a String>, kind: 
 }
 
 // What a contract offers to its callers, under its real Clarity names.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Interface {
     pub functions: BTreeSet<String>,
     // Those of `functions` that are read-only: the only ones a read-only function can call

@@ -176,6 +176,69 @@ fn depth(text: &str) -> Option<usize> {
     Some(depth)
 }
 
+// The call whose arguments the text before `offset` is writing (v0.15, signature help): the
+// offset of its `(`, the one closest to `offset` that a name precedes, and the number of commas
+// between it and `offset` at its depth, the index of the argument being written. `None` in a
+// comment or a string, or outside any call.
+pub fn call(text: &str, offset: usize) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let end = offset.min(bytes.len());
+    // The brackets open at `offset`, each with its offset and the commas written at its depth.
+    let mut open: Vec<(u8, usize, usize)> = vec![];
+    let mut i = 0;
+    while i < end {
+        match bytes[i] {
+            b'/' if bytes.get(i + 1) == Some(&b'/') => i += text[i..end].find('\n')?,
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                let mut nested = 0;
+                loop {
+                    if i >= end {
+                        return None;
+                    } else if bytes[i..].starts_with(b"/*") {
+                        nested += 1;
+                        i += 2;
+                    } else if bytes[i..].starts_with(b"*/") {
+                        nested -= 1;
+                        i += 2;
+                        if nested == 0 {
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            b'"' => {
+                i += 1;
+                loop {
+                    match bytes.get(i) {
+                        _ if i >= end => return None,
+                        Some(b'\\') => i += 2,
+                        Some(b'"') => break,
+                        _ => i += 1,
+                    }
+                }
+            }
+            c @ (b'(' | b'[' | b'{') => open.push((c, i, 0)),
+            b')' | b']' | b'}' => {
+                open.pop();
+            }
+            b',' => {
+                if let Some(last) = open.last_mut() {
+                    last.2 += 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    open.iter().rev().find_map(|&(c, at, commas)| {
+        let named = text[..at].ends_with(|c: char| identifier(c));
+        (c == b'(' && named).then_some((at, commas))
+    })
+}
+
 // What stands before the `.` at `dot`.
 fn receiver(text: &str, dot: usize) -> Option<Receiver> {
     // Names separated by dots, back from the `.`, each perhaps called (`f(x).`); a contract name
@@ -234,8 +297,9 @@ fn receiver(text: &str, dot: usize) -> Option<Receiver> {
             .iter()
             .any(|row| row.0 == *family)
             .then(|| Receiver::Family(family.to_string())),
-        // A method called in the chain: its result is not known here.
-        (_, [_, rest @ ..]) if rest.iter().any(|s| s.1) => None,
+        // A method called in the chain: its result is not known here; but a function of a
+        // contract, `pox_5.get_pox_info().` (v0.15), whose result the server reads.
+        (_, [first, rest @ ..]) if rest.iter().skip(usize::from(!first.1)).any(|s| s.1) => None,
         _ => Some(Receiver::Chain(segments)),
     }
 }
@@ -363,6 +427,32 @@ mod tests {
         Context::Member(Receiver::Chain(names.collect()))
     }
 
+    // The call that the end of the text is writing (v0.15): its `(`, as text before it, and the
+    // index of the argument being written.
+    #[test]
+    fn the_call_at_the_cursor_and_its_argument() {
+        fn call_at(text: &str) -> Option<(&str, usize)> {
+            call(text, text.len()).map(|(at, n)| (&text[..at], n))
+        }
+        assert_eq!(call_at("f("), Some(("f", 0)));
+        assert_eq!(call_at("x = f(a, g(b, c), "), Some(("x = f", 2)));
+        assert_eq!(call_at("f(a, g(b, "), Some(("f(a, g", 1)));
+        // The commas of a tuple, a list or a nested call are theirs.
+        assert_eq!(call_at("f({ a: 1, b: 2 }, [1, 2], "), Some(("f", 2)));
+        assert_eq!(call_at("f(a, [1, 2"), Some(("f", 1)));
+        // A string, a comment, a closed call, a parenthesis that groups.
+        assert_eq!(call_at("f(\"a, (b\", "), Some(("f", 1)));
+        assert_eq!(call_at("f(a, // (b,\n"), Some(("f", 1)));
+        assert_eq!(call_at("f(a, /* (b, */ "), Some(("f", 1)));
+        assert_eq!(call_at("f(\"a, "), None);
+        assert_eq!(call_at("f(a) + "), None);
+        assert_eq!(call_at("return (a + "), None);
+        assert_eq!(
+            call_at("pox_5.get_pox_info("),
+            Some(("pox_5.get_pox_info", 0))
+        );
+    }
+
     #[test]
     fn the_text_before_the_cursor_says_what_is_asked() {
         let body = "contract C {\n    public fn f(): bool {\n        ";
@@ -411,8 +501,12 @@ mod tests {
             member("'SP000000000000000000002Q6VF78.pox-5.get"),
             Context::Member(Receiver::Contract(pox))
         );
-        // A method called, a call of nothing, a comment, a string: nothing.
-        assert_eq!(member("x.f()."), Context::Nothing);
+        // The result of a function of a contract, `pox_5.get_pox_info().` (v0.15): the server
+        // reads it, `x` being a contract; a method called after it, a call of nothing, a comment,
+        // a string: nothing.
+        assert_eq!(member("x.f()."), chain(&[("x", false), ("f", true)]));
+        assert_eq!(member("x.f().g()."), Context::Nothing);
+        assert_eq!(member("x().f()."), Context::Nothing);
         assert_eq!(member("(a + b)."), Context::Nothing);
         assert_eq!(member("// tx."), Context::Nothing);
         assert_eq!(member("\"tx."), Context::Nothing);

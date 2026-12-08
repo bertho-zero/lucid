@@ -1,7 +1,7 @@
 // @ts-check
 // Run in the VS Code that e2e/run.js starts: a Lucid file opened, the diagnostic of the real
-// `lucidc lsp` while it is typed, not saved, a hover, a definition, a completion and the semantic
-// tokens, then formatting, then two restarts asked at once.
+// `lucidc lsp` while it is typed, not saved, a hover, a definition, a completion, the semantic
+// tokens and a signature help, then formatting, then two restarts asked at once.
 'use strict';
 
 const vscode = require('vscode');
@@ -78,6 +78,13 @@ async function run() {
     rows.push([line, column, legend.tokenTypes[semantic.data[i + 3]]].join(' '));
   }
   assert.ok(rows.includes('4 15 variable'), rows.join(', '));
+  // The signature help of a call being typed (v0.15): a function of the standard library, at its
+  // third argument.
+  await editor.edit(edit => edit.replace(document.lineAt(4).range, '        stx.transfer(1, tx.sender, '));
+  /** @type {vscode.SignatureHelp} */
+  const help = await vscode.commands.executeCommand('vscode.executeSignatureHelpProvider', uri, document.lineAt(4).range.end, ',');
+  assert.equal(help.signatures[0]?.label, 'stx.transfer(amount: uint, sender: principal, recipient: principal): Result<bool, uint>');
+  assert.equal(help.activeParameter, 2);
 
   // Formatting, by the server.
   await editor.edit(edit => edit.replace(new vscode.Range(0, 0, document.lineCount, 0), 'contract Typo{state total:uint=0;}\n'));
