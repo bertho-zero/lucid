@@ -292,9 +292,9 @@ fn json_range(text: &str, e: &serde_json::Error) -> Option<Range> {
 }
 
 // The edits of a manifest's text that keep its layout (v0.15 for `lucidc deps add`; v0.16, step
-// 16b-2, for the playground's files): an entry added to a list, a value set, an entry removed.
-// The rest of the text is kept byte for byte, and each result is read again: an edit that does
-// not give the manifest with this change, and nothing else, is refused.
+// 16b-2, for the playground's files): an entry added to a list, a value set, an entry or a key
+// removed. The rest of the text is kept byte for byte, and each result is read again: an edit
+// that does not give the manifest with this change, and nothing else, is refused.
 //
 // The manifest `text` with `entries` added to its list `list` (`contracts`, `dependencies`),
 // written as its entries are: on their own lines at their indentation, or on the line of the
@@ -515,42 +515,64 @@ pub fn with_value(text: &str, path: &[Step], value: &Value) -> Result<String, St
     read_again(&out, &expected)
 }
 
-// The manifest `text` without the entry at `path`, an index in a list: the entries after it keep
-// their place, and the last one its separator.
+// The manifest `text` without the entry at `path`, an index in a list, or without the key at
+// `path` and its value (the `deny_warnings` that the playground leaves out of the manifests of
+// `lucidc new`, v0.16): the entries or the keys after it keep their place, and the last one its
+// separator.
 pub fn without(text: &str, path: &[Step]) -> Result<String, String> {
-    let Some((&Step::Index(index), list)) = path.split_last() else {
+    let Some((step, parent)) = path.split_last() else {
         return Err("it has no such entry".into());
     };
     let mut expected: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let places = places(text);
-    let range = |i: usize| {
-        places
-            .iter()
-            .find(|p| {
-                p.path.len() == path.len()
-                    && p.path.starts_with(list)
-                    && p.path[list.len()] == Step::Index(i)
-            })
-            .map(|p| p.value)
-    };
+    // The entries of the list or the keys of the object, each from its start, its key for a key,
+    // to the end of its value: in the order of the text, as `places` gives the values in the
+    // order where each one ends.
+    let members: Vec<(&Step, Range)> = places
+        .iter()
+        .filter(|p| p.path.len() == path.len() && p.path.starts_with(parent))
+        .map(|p| {
+            let start = p.key.map_or(p.value.0, |(start, _)| start);
+            (&p.path[parent.len()], (start, p.value.1))
+        })
+        .collect();
     let whole = places
         .iter()
-        .find(|p| p.path == list)
+        .find(|p| p.path == parent)
         .map(|p| p.value)
         .ok_or("it has no such list")?;
-    let this = range(index).ok_or("it has no such entry")?;
-    let out = match (index.checked_sub(1).and_then(range), range(index + 1)) {
+    let at = members
+        .iter()
+        .position(|(s, _)| *s == step)
+        .ok_or("it has no such entry")?;
+    let this = members[at].1;
+    let previous = at.checked_sub(1).map(|i| members[i].1);
+    let out = match (previous, members.get(at + 1).map(|(_, range)| *range)) {
         (_, Some(next)) => format!("{}{}", &text[..this.0], &text[next.0..]),
         (Some(previous), None) => format!("{}{}", &text[..previous.1], &text[this.1..]),
         (None, None) => format!("{}{}", &text[..whole.0 + 1], &text[whole.1 - 1..]),
     };
-    match value_at(&mut expected, list) {
-        Some(Value::Array(values)) if index < values.len() => {
-            values.remove(index);
+    match (step, value_at(&mut expected, parent)) {
+        (Step::Index(index), Some(Value::Array(values))) if *index < values.len() => {
+            values.remove(*index);
+            read_again(&out, &expected)
         }
-        _ => return Err("it has no such entry".into()),
+        // A key is put back into what `out` reads as, rather than removed from what `text` reads
+        // as: the same check, without the code of a removal from a map, 3.8 kB of the module of
+        // the playground.
+        (Step::Key(name), Some(Value::Object(keys))) => {
+            let value = keys.get(name).cloned().ok_or("it has no such entry")?;
+            let mut written: Value = serde_json::from_str(&out).map_err(|e| e.to_string())?;
+            let back = value_at(&mut written, parent)
+                .and_then(Value::as_object_mut)
+                .map(|keys| keys.insert(name.clone(), value));
+            if back != Some(None) || written != expected {
+                return Err("it could not be edited in place".into());
+            }
+            Ok(out)
+        }
+        _ => Err("it has no such entry".into()),
     }
-    read_again(&out, &expected)
 }
 
 // An entry of a list of the manifest, on one line, as `lucidc new` and `lucidc deps add` write
@@ -1127,8 +1149,8 @@ mod tests {
     }
 
     // A contract added to `contracts` as `lucidc new` writes them, then its source renamed, then
-    // entries removed: the first, the last, the only one; a pin set and added, on the lines of
-    // the keys or inline. Each edit leaves the rest of the text as it was.
+    // entries removed: the first, the last, the only one; a key removed; a pin set and added, on
+    // the lines of the keys or inline. Each edit leaves the rest of the text as it was.
     #[test]
     fn the_edits_of_the_playground_keep_the_layout() {
         let new = "{\n  \"lucidc\": \"0.16.0-dev\",\n  \"out_dir\": \"contracts\",\n  \"deny_warnings\": true,\n  \"contracts\": [\n    { \"name\": \"clarity-coin\", \"source\": \"src/ClarityCoin.luc\" }\n  ]\n}\n";
@@ -1171,6 +1193,23 @@ mod tests {
         );
         assert!(without(inline, &[key("contracts"), Step::Index(3)]).is_err());
         assert!(without("{\"contracts\": [", &[key("contracts"), Step::Index(0)]).is_err());
+        // A key removed with its value, as the playground removes `deny_warnings` (v0.16): from
+        // the lines of the keys, the last one, the only one, inline; a key that is not there, or
+        // a key of a list, refused.
+        let deny = [key("deny_warnings")];
+        assert_eq!(
+            without(new, &deny).unwrap(),
+            new.replace("  \"deny_warnings\": true,\n", "")
+        );
+        let last = "{\n  \"contracts\": [],\n  \"deny_warnings\": true\n}\n";
+        assert_eq!(without(last, &deny).unwrap(), "{\n  \"contracts\": []\n}\n");
+        assert_eq!(without("{ \"deny_warnings\": true }", &deny).unwrap(), "{}");
+        assert_eq!(
+            without(r#"{"deny_warnings": true, "contracts": []}"#, &deny).unwrap(),
+            r#"{"contracts": []}"#
+        );
+        assert!(without(&without(new, &deny).unwrap(), &deny).is_err());
+        assert!(without(new, &[key("contracts"), key("deny_warnings")]).is_err());
         // The pin: set where it is, added before the first key where it is not.
         let pin = [key("lucidc")];
         let version = Value::from("0.16.0");

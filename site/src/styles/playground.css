@@ -176,6 +176,8 @@ button.pg-tab:hover { color: var(--lx-ink); }
 @media (max-width: 860px) {
   .pg { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: 'bar' 'files' 'source' 'output' 'problems' 'run' 'foot'; height: auto; min-height: 0; }
   .pg-bar .pg-grow { display: none; }
+  .pg-field--inline { display: grid; gap: 4px; flex: 1 1 100%; min-width: 0; }
+  .pg-field--inline select { width: 100%; min-width: 0; text-overflow: ellipsis; }
   .pg-linknote { text-align: left; }
   .pg-files .pg-head, .pg-filelist { display: none; }
   .pg-about { padding-top: 12px; }

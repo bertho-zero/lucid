@@ -36,10 +36,12 @@
 //
 // `edit`, the text of a manifest changed as the files of the playground change (v0.16, step
 // 16b-2), its layout kept as `lucidc deps add` keeps it (manifest.rs): an entry added to a list,
-// a value set, or added at the root or to an entry, an entry removed. Input, JSON, one change:
+// a value set, or added at the root or to an entry, an entry or a key removed. Input, JSON, one
+// change:
 //   {"manifest": "{ … }", "add": ["contracts", {"name": "vault", "source": "src/Vault.luc"}]}
 //   {"manifest": "{ … }", "set": [["contracts", 1, "source"], "src/Safe.luc"]}
 //   {"manifest": "{ … }", "remove": ["contracts", 1]}
+//   {"manifest": "{ … }", "remove": ["deny_warnings"]}
 // Output, JSON: {"manifest": "{ … }"}, the text edited, or {"error": "…"}, why it was not.
 // `add` takes several entries after the list, added in their order.
 //
@@ -568,6 +570,11 @@ mod tests {
         assert_eq!(renamed["manifest"], added.replace("src/B.luc", "src/C.luc"));
         let removed = edited(serde_json::json!({"manifest": added, "remove": ["contracts", 1]}));
         assert_eq!(removed["manifest"], text);
+        // A key removed, as the site removes the `deny_warnings` of `lucidc new` (v0.16).
+        let denying = text.replace("{\n", "{\n  \"deny_warnings\": true,\n");
+        let allowing =
+            edited(serde_json::json!({"manifest": denying, "remove": ["deny_warnings"]}));
+        assert_eq!(allowing["manifest"], text);
         let broken = edited(serde_json::json!({"manifest": "{\"contracts\": [",
             "remove": ["contracts", 0]}));
         assert!(broken["error"]

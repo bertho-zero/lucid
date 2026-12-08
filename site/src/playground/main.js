@@ -7,10 +7,12 @@
 // save data. The page says what it has checked, and nothing more: "Compiled" is lucidc's verdict,
 // "Validated by Clarinet" a deployment in the SDK's simnet.
 //
-// An example opens as `lucidc new` writes it. What the visitor changes is the example's draft,
-// one per example, kept in this browser (localStorage), and its link, which carries the files
-// changed, added or deleted, compressed, up to 8,000 characters; beyond, the page offers the
-// download. A link opened never replaces the draft of its example until the visitor edits.
+// An example opens as `lucidc new` writes it, without `deny_warnings` (lib/playground.mjs): a
+// warning is listed and the build goes on, unless the visitor adds it. What the visitor changes
+// is the example's draft, one per example, kept in this browser (localStorage), and its link,
+// which carries the files changed, added or deleted, compressed, up to 8,000 characters; beyond,
+// the page offers the download. A link opened never replaces the draft of its example until the
+// visitor edits.
 //
 // A deployed contract is fetched as `lucidc deps add` fetches it (v0.16, step 16b-3), from the API
 // of Hiro of its network, which answers any origin: the module decides what to fetch and what to
@@ -1078,9 +1080,9 @@ copyButton.addEventListener('click', async e => {
   try { await navigator.clipboard.writeText(location.href.split('#')[0] + link.hash); b.textContent = 'Link copied'; } catch { b.textContent = 'Copy failed'; }
   setTimeout(() => paintLink(), 1600);
 });
-// The project as `lucidc new` writes it, in a folder named after the example, pinned to the
-// compiler of this page: `lucidc build` there gives the Clarity of the page, or refuses another
-// version of lucidc.
+// The project as it stands in the page, laid out as `lucidc new` writes it, in a folder named
+// after the example, pinned to the compiler of this page: `lucidc build` there gives the Clarity
+// of the page, or refuses another version of lucidc.
 function archive() {
   const folder = state.example.slug;
   const files = texts();

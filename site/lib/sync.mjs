@@ -28,7 +28,7 @@ const pairs = compilePairs();
 writeFileSync(join(generated, 'pairs.json'), JSON.stringify(pairs, null, 2) + '\n');
 // The playground: the compiler for WebAssembly, and its data.
 copyWasm(join(generated, 'lucidc.wasm'));
-const playground = playgroundData();
+const playground = await playgroundData();
 writeFileSync(join(generated, 'playground.json'), JSON.stringify(playground));
 // Astro keeps rendered Markdown in a cache that a change of the code theme does not invalidate.
 for (const cache of [join(SITE, '.astro'), join(SITE, 'node_modules', '.astro')]) rmSync(cache, { recursive: true, force: true });

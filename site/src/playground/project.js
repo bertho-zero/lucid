@@ -122,6 +122,6 @@ export function fileOptions(files, active, problems = new Map()) {
     return `<option value="${esc(path)}"${path === active ? ' selected' : ''}>${esc(path)} · ${esc(text)}${c ? `, ${problemsText(c)}` : ''}</option>`;
   }).join('');
 }
-// What an example is, as the list of files introduces it; `code` spans for its backquotes.
-export const about = example => `${example.kind === 'template' ? `Template <code>${esc(example.slug)}</code> of <code>lucidc new</code>. ` : ''}`
-  + esc(example.what).replace(/`([^`]+)`/g, '<code>$1</code>');
+// What an example is, as the list of files introduces it (lib/playground.mjs writes it, for a
+// template its id in `lucidc new`); `code` spans for its backquotes.
+export const about = example => esc(example.what).replace(/`([^`]+)`/g, '<code>$1</code>');

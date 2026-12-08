@@ -330,7 +330,8 @@ for (const [i, p] of projects.entries()) {
 }
 
 // The manifests of `lucid new` edited as the playground edits them (v0.16, step 16b-2), their
-// layout kept: a contract added after the others, its source renamed, then removed again.
+// layout kept: a contract added after the others, its source renamed, then removed again; and
+// `deny_warnings` removed, as the site removes it from the examples of the playground.
 let edits = 0;
 for (const p of projects.filter(p => p.where.startsWith('lucidc new'))) {
   const text = readFileSync(join(p.dir, 'lucid.json'), 'utf8');
@@ -343,7 +344,9 @@ for (const p of projects.filter(p => p.where.startsWith('lucidc new'))) {
   if (renamed !== added.replace('src/Vault.luc', 'src/Safe.luc')) problem(`the source is not renamed in place:\n${renamed}`);
   const removed = lucidc.edit({manifest: renamed, remove: ['contracts', count]}).manifest;
   if (removed !== text) problem(`the contract removed does not give the manifest back:\n${removed}`);
-  edits += 3;
+  const allowing = lucidc.edit({manifest: text, remove: ['deny_warnings']}).manifest;
+  if (allowing === text || allowing !== text.replace('  "deny_warnings": true,\n', '')) problem(`deny_warnings is not removed in place:\n${allowing}`);
+  edits += 4;
 }
 if (lucidc.edit({manifest: '{"contracts": [', remove: ['contracts', 0]}).error === undefined) failures.push('a manifest that is not JSON is edited');
 

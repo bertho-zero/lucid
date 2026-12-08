@@ -7,12 +7,16 @@
 // Token, Asset Reader and Fallback, each a project of one contract laid out as the template
 // `token` is. A project is its files by their path from the folder of its manifest (`lucid.json`,
 // `src/…`), what the page edits and builds, and the files that `lucidc new` adds beside them
-// (`.gitignore`, `README.md`), which only the download holds.
+// (`.gitignore`, `README.md`), which only the download holds. Their manifests leave out the
+// `"deny_warnings": true` that `lucidc new` writes, removed by the module of the page as it edits
+// a manifest, its layout kept: in the page, a warning is listed while the reader types, and the
+// build goes on; a reader who adds it gets it.
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import json from '@shikijs/langs/json';
+import { load } from '../../wasm/lucidc.mjs';
 import { EXAMPLE_GROUPS, kebab } from './curation.mjs';
 import { clarityGrammar, lucidDark, lucidGrammar, lucidLight } from './palette.mjs';
 import { LUCID_WASM, LUCIDC, REPO } from './paths.mjs';
@@ -31,6 +35,15 @@ const split = files => {
   const project = {}, extras = {};
   for (const [path, text] of Object.entries(files)) (isProject(path) ? project : extras)[path] = text;
   return { project, extras };
+};
+
+// The name of each template in the select of the page, which says what it holds; its id is in
+// the link and in the description under the files.
+const TEMPLATE_LABELS = {
+  token: 'Clarity Coin — SIP-010 token',
+  nft: 'Collectible — NFT',
+  marketplace: 'Marketplace — NFT sold for Clarity Coin',
+  dao: 'DAO — with its council',
 };
 
 // The templates of `lucidc new`, written into a temporary folder by the compiler of the site.
@@ -55,9 +68,19 @@ function templates() {
   }
 }
 
-export function playgroundData() {
+export async function playgroundData() {
   const manifest = JSON.parse(read('lucid.json'));
   const written = templates();
+  // `deny_warnings` left out, by the module that the page loads (wasm/build.sh).
+  if (!existsSync(LUCID_WASM)) throw new Error(`site: ${LUCID_WASM} not found: build it with wasm/build.sh (rustup target add wasm32-unknown-unknown), or set LUCID_WASM`);
+  const lucidc = await load(readFileSync(LUCID_WASM));
+  for (const t of written) {
+    const text = t.files['lucid.json'];
+    if (!('deny_warnings' in JSON.parse(text))) continue;
+    const edited = lucidc.edit({ manifest: text, remove: ['deny_warnings'] });
+    if (!edited.manifest) throw new Error(`site: the manifest of the template ${t.name}: ${edited.error}`);
+    t.files['lucid.json'] = edited.manifest;
+  }
   const token = written.find(t => t.name === 'token');
   if (!token) throw new Error('site: `lucidc new` has no template token');
   // The pin of the templates is the compiler's version, which the module of the page has too.
@@ -71,8 +94,10 @@ export function playgroundData() {
   };
   const examples = written.map(t => {
     const { project, extras } = split(t.files);
-    const what = `${t.what[0].toUpperCase()}${t.what.slice(1)}.`;
-    return { kind: 'template', slug: t.name, label: t.name, what, files: project, extras, open: opened(project, t.name) };
+    const label = TEMPLATE_LABELS[t.name];
+    if (!label) throw new Error(`site: the template ${t.name} of lucidc new has no name in the playground: add it to TEMPLATE_LABELS in lib/playground.mjs`);
+    const what = `The template \`${t.name}\` of \`lucidc new\`: ${t.what}.`;
+    return { kind: 'template', slug: t.name, label, what, files: project, extras, open: opened(project, t.name) };
   });
   // Token, Asset Reader and Fallback: the project of the template token, its contract replaced.
   const [coin] = JSON.parse(token.files['lucid.json']).contracts;
@@ -140,8 +165,9 @@ export function playgroundData() {
   });
   return {
     version, examples, legacy, texts, traits,
-    // The examples of the select, in its groups.
-    groups: [['Templates of lucidc new', examples.filter(e => e.kind === 'template').map(e => e.key)], ['Examples', examples.filter(e => e.kind === 'example').map(e => e.key)]],
+    // The examples of the select, in its groups: the projects of `lucidc new`, then the examples
+    // of one contract.
+    groups: [['Projects', examples.filter(e => e.kind === 'template').map(e => e.key)], ['Single contracts', examples.filter(e => e.kind === 'example').map(e => e.key)]],
     grammars: { lucid: lucidGrammar(), clarity: clarityGrammar(), json: json[0] },
     themes: { light: lucidLight, dark: lucidDark },
   };

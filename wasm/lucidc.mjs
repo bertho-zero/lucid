@@ -28,7 +28,8 @@ export async function load(bytes) {
     compile: input => call(lucid_compile, input),
     // A project, as `lucidc build` builds it.
     build: input => call(lucid_build, input),
-    // The text of a manifest with an entry added, a value set or an entry removed, its layout kept.
+    // The text of a manifest with an entry added, a value set, or an entry or a key removed, its
+    // layout kept.
     edit: input => call(lucid_edit, input),
     // A dependency fetched as `lucidc deps add` fetches it, the network left to the caller: the
     // contract to fetch next, given the answers so far, then the files and the edits to make.

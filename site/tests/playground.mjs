@@ -1,19 +1,21 @@
 // The playground in a browser, on the built site (site/dist): a project built in the page as
 // `lucidc build` builds it (v0.16, step 16b-2). Every example, the templates of `lucidc new`
-// included, opens with its files and builds to the Clarity of examples/clarity/, while the
-// Clarinet SDK loads by itself; an error is underlined at its range and listed with its file, in a
-// contract, in a module and in lucid.json; New contract adds its entry to lucid.json, a contract
-// written by hand is offered to it, a file is renamed and deleted with the manifest; links open in
-// both directions, those of the playground before v0.16 included; past 8,000 characters the link
-// gives way to the download, whose .zip is laid out as `lucidc new` writes it, pinned, and built
-// by `lucidc build` to the page's Clarity; a draft is kept, and a link does not replace it until
-// an edit; the SDK validates every contract of a project and runs a call on one of them, and
-// refuses what only Clarinet refuses; a failed load says so and a retry loads it; under
-// save-data, nothing loads until the button. A dependency is fetched as `lucidc deps add` fetches
-// it (v0.16, step 16b-3), from Hiro's API replaced by routes that serve two small contracts
-// written for this test, as if deployed: added with the contract that it calls, built, validated
-// and called; fetched from its error when the manifest names it; refused, missing, unreachable,
-// rate limited or cancelled, the project left as it was. No request leaves the test.
+// included, named in two groups, opens with its files, its manifest without `deny_warnings`, and
+// builds to the Clarity of examples/clarity/, while the Clarinet SDK loads by itself; an error is
+// underlined at its range and listed with its file, in a contract, in a module and in lucid.json;
+// a warning is listed and the build goes on, unless lucid.json denies warnings; New contract adds
+// its entry to lucid.json, a contract written by hand is offered to it, a file is renamed and
+// deleted with the manifest; links open in both directions, those of the playground before v0.16
+// included; past 8,000 characters the link gives way to the download, whose .zip is the project
+// of the page laid out as `lucidc new` writes it, pinned, and built by `lucidc build` to the
+// page's Clarity; a draft is kept, the manifest that it holds included, and a link does not
+// replace it until an edit; the SDK validates every contract of a project and runs a call on one
+// of them, and refuses what only Clarinet refuses; a failed load says so and a retry loads it;
+// under save-data, nothing loads until the button. A dependency is fetched as `lucidc deps add`
+// fetches it (v0.16, step 16b-3), from Hiro's API replaced by routes that serve two small
+// contracts written for this test, as if deployed: added with the contract that it calls, built,
+// validated and called; fetched from its error when the manifest names it; refused, missing,
+// unreachable, rate limited or cancelled, the project left as it was. No request leaves the test.
 // Prints what it measured: the loads, the first compilation, a keystroke, the validations.
 //
 // Usage: node tests/playground.mjs   (after npm run build; CHROME: the browser to drive, by
@@ -133,11 +135,25 @@ try {
   assert.match(await clarinet.textContent(), /Loading Clarinet/);
   assert.equal(await page.locator('[data-run] button').count(), 0, 'a button in the run panel while Clarinet loads by itself');
 
-  // 1. Every example: its files listed, the manifest first; the Clarity of each contract that of
-  // examples/clarity/; a template as `lucidc new` writes it; the Clarity pane on the contract in
+  // 1. Every example, in its group, named for what it holds: its files listed, the manifest
+  // first; the Clarity of each contract that of examples/clarity/; a template as `lucidc new`
+  // writes it, but for `deny_warnings`, which no example has; the Clarity pane on the contract in
   // the editor.
-  const keys = await page.locator('#pg-example option').evaluateAll(os => os.map(o => o.value));
-  assert.deepEqual(keys, ['template=token', 'template=nft', 'template=marketplace', 'template=dao', 'example=token', 'example=asset-reader', 'example=fallback']);
+  const groups = await page.locator('#pg-example optgroup').evaluateAll(gs => gs.map(g => [g.label, [...g.querySelectorAll('option')].map(o => [o.value, o.textContent])]));
+  assert.deepEqual(groups, [
+    ['Projects', [['template=token', 'Clarity Coin — SIP-010 token'], ['template=nft', 'Collectible — NFT'], ['template=marketplace', 'Marketplace — NFT sold for Clarity Coin'], ['template=dao', 'DAO — with its council']]],
+    ['Single contracts', [['example=token', 'Token'], ['example=asset-reader', 'Asset Reader'], ['example=fallback', 'Fallback']]],
+  ]);
+  const keys = groups.flatMap(([, options]) => options.map(([key]) => key));
+  assert.equal(await page.locator('#pg-example option').count(), keys.length, 'an example outside the groups');
+  // On a narrow screen, the same select, within the screen, the longest name in it.
+  const narrow = watch(await (await browser.newContext({ viewport: { width: 360, height: 780 } })).newPage());
+  await narrow.goto(`${playground}#template=marketplace`);
+  await narrow.locator('[data-lucid][data-state="ok"]').waitFor({ timeout: 30000 });
+  const box = await narrow.locator('#pg-example').boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 360, `the select of the examples overflows a narrow screen: ${JSON.stringify(box)}`);
+  assert.equal(await narrow.evaluate(() => document.documentElement.scrollWidth), 360, 'the playground scrolls sideways on a narrow screen');
+  await narrow.context().close();
   const contractsBuilt = new Set();
   for (const key of keys) {
     await rebuilt(page, () => page.selectOption('#pg-example', key));
@@ -151,11 +167,18 @@ try {
     const files = await filesOf(page);
     assert.equal(files[0], 'lucid.json', `${key}: the manifest is not first`);
     const [kind, slug] = key.split('=');
+    const opened = await page.evaluate(() => window.__playground.files.get('lucid.json').text);
+    assert.ok(!('deny_warnings' in JSON.parse(opened)), `${key}: the manifest denies warnings`);
     if (kind === 'template') {
       execFileSync(LUCIDC, ['new', slug, '--template', slug], { cwd: scratch });
       const manifest = readFileSync(join(scratch, slug, 'lucid.json'), 'utf8');
+      const allowing = manifest.replace('  "deny_warnings": true,\n', '');
+      assert.notEqual(allowing, manifest, `${key}: lucidc new no longer writes deny_warnings as before: update tests/playground.mjs`);
       const sources = JSON.parse(manifest).contracts.map(c => c.source);
-      for (const path of files) assert.equal(await page.evaluate(p => window.__playground.files.get(p).text, path), readFileSync(join(scratch, slug, path), 'utf8'), `${key}: ${path} is not as lucidc new writes it`);
+      for (const path of files) {
+        const expected = path === 'lucid.json' ? allowing : readFileSync(join(scratch, slug, path), 'utf8');
+        assert.equal(await page.evaluate(p => window.__playground.files.get(p).text, path), expected, `${key}: ${path} is not as lucidc new writes it`);
+      }
       assert.ok(sources.every(s => files.includes(s)), `${key}: a contract of the template is missing`);
     }
     const active = await page.evaluate(() => window.__playground.active);
@@ -167,7 +190,7 @@ try {
   assert.equal(contractsBuilt.size, 9, 'the examples do not build the 9 contracts of examples/clarity/');
   assert.match(await page.locator('[data-about]').textContent(), /lazy fallback/);
   await page.selectOption('#pg-example', 'template=nft');
-  assert.match(await page.locator('[data-about]').textContent(), /^Template nft of lucidc new\. A SIP-009 NFT/);
+  assert.equal(await page.locator('[data-about]').textContent(), 'The template nft of lucidc new: a SIP-009 NFT that its holder can list for sale.');
   assert.deepEqual(await page.locator('[data-files] .pg-file__kind').allTextContents(), ['manifest', 'contract collectible', 'module']);
 
   // The highlighting of each keystroke, on the largest source: Shiki on the whole file.
@@ -215,6 +238,38 @@ try {
   await again.context().close();
   await page.click('[data-reset]');
   await lucid.and(page.locator('[data-state="ok"]')).waitFor();
+  // A warning, an unused `let`, does not refuse the build: the Clarity is that of the source as it
+  // is, and Problems lists the warning at its place. `"deny_warnings": true`, added to lucid.json
+  // where `lucidc new` writes it, refuses the build on that warning.
+  const unusedLet = token.replace('require(amount > 0, ZERO_AMOUNT);', 'let unused = 1;\n        require(amount > 0, ZERO_AMOUNT);');
+  const warningAt = `src/Token.luc:${lineOf(unusedLet, 'let unused')}:${columnOf(unusedLet, 'unused')}`;
+  const warning = new RegExp(`^\\s*warning unused-binding\\s+\`unused\` is never read[^]*${warningAt.replace(/\./g, '\\.')} · `);
+  await rebuilt(page, () => page.locator('textarea').fill(unusedLet));
+  assert.equal(await lucid.getAttribute('data-state'), 'ok', 'a warning refuses the build');
+  const warned = (await built(page)).contracts;
+  assert.equal(warned.length, 1);
+  assert.match(warned[0].clarity, /\(let \(\(unused /, 'the Clarity is not that of the source with its warning');
+  assert.equal(await page.locator('[data-out-code]').textContent(), warned[0].clarity, 'the Clarity pane does not show the build with a warning');
+  assert.ok(await page.locator('[data-out-note]').isHidden(), 'the Clarity of a build with a warning is said to be the last one');
+  const warnings = await page.locator('[data-problems] li').allTextContents();
+  assert.equal(warnings.length, 1, 'Problems does not list the warning alone');
+  assert.match(warnings[0], warning);
+  assert.match(await page.locator('[data-files] [data-path="src/Token.luc"]').textContent(), /1 warning/);
+  await open(page, 'lucid.json');
+  const singleManifest = await textOf(page);
+  const denying = singleManifest.replace('  "out_dir": "contracts",\n', '  "out_dir": "contracts",\n  "deny_warnings": true,\n');
+  assert.notEqual(denying, singleManifest, 'the manifest of the token example changed: update tests/playground.mjs');
+  await rebuilt(page, () => page.locator('textarea').fill(denying));
+  assert.equal(await lucid.getAttribute('data-state'), 'error', 'deny_warnings does not refuse the build on a warning');
+  assert.deepEqual((await built(page)).contracts, []);
+  const refusal = await page.locator('[data-problems] li').allTextContents();
+  assert.equal(refusal.length, 2);
+  assert.match(refusal[0], warning);
+  assert.match(refusal[1], /^\s*error\s+compilation refused: 1 warning with --deny-warnings/);
+  assert.equal(await page.locator('[data-out-code]').textContent(), warned[0].clarity, 'a build refused by deny_warnings does not keep the last Clarity');
+  assert.ok(await page.locator('[data-out-note]').isVisible(), 'a build refused by deny_warnings does not say that the Clarity is the last one');
+  await page.click('[data-reset]');
+  await lucid.and(page.locator('[data-state="ok"]')).waitFor();
 
   // 3. A module of a template: its error listed with its file, underlined in it, its row marked;
   // the list opens it from a problem and moves with the arrows.
@@ -245,16 +300,18 @@ try {
   await page.locator('textarea').fill(sale);
   await lucid.and(page.locator('[data-state="ok"]')).waitFor();
 
-  // 4. lucid.json: coloured as JSON; an unknown key underlined at itself and listed; a Clarity
-  // dependency that the project lacks, at its source.
+  // 4. lucid.json: coloured as JSON; an unknown key, `deny_warnings` misspelt, underlined at
+  // itself and listed; a Clarity dependency that the project lacks, at its source.
   await open(page, 'lucid.json');
   const manifest = await textOf(page);
   assert.ok(await page.locator('.pg-layer [style]').count() > 5, 'lucid.json is not coloured');
   assert.equal(await page.locator('textarea').getAttribute('aria-label'), 'Manifest, lucid.json');
-  await page.locator('textarea').fill(manifest.replace('"deny_warnings"', '"deny_warning"'));
+  const misspelt = manifest.replace('  "out_dir": "contracts",\n', '  "out_dir": "contracts",\n  "deny_warning": true,\n');
+  assert.notEqual(misspelt, manifest, 'the manifest of the template nft changed: update tests/playground.mjs');
+  await page.locator('textarea').fill(misspelt);
   await lucid.and(page.locator('[data-state="error"]')).waitFor();
   assert.equal(await underlined(page), '"deny_warning"', 'the error of the manifest is not underlined at its key');
-  assert.match(await page.locator('[data-problems] li').first().textContent(), new RegExp(`unknown field \`deny_warning\`[^]*lucid\\.json:${lineOf(manifest, 'deny_warnings')}:3 · project`));
+  assert.match(await page.locator('[data-problems] li').first().textContent(), new RegExp(`unknown field \`deny_warning\`[^]*lucid\\.json:${lineOf(misspelt, 'deny_warning')}:3 · project`));
   assert.match(await page.locator('[data-path="lucid.json"]').textContent(), /manifest · 1 error/);
   const lacking = manifest.replace('\n  ]\n}', '\n  ],\n  "dependencies": [\n    { "name": "oracle", "source": "deps/oracle.clar" }\n  ]\n}');
   await rebuilt(page, () => page.locator('textarea').fill(lacking));
@@ -353,8 +410,8 @@ try {
   assert.match(examplePage, /href="\/lucid\/playground\/#template=dao&amp;file=src\/Council\.luc"/, 'the page of Council does not open it in the playground');
 
   // 9. Past 8,000 characters, the link holds the example alone and the page offers the download:
-  // a .zip laid out as `lucidc new` writes it, pinned to the page's compiler, which `lucidc build`
-  // builds to the Clarity of the page.
+  // the project of the page, in a .zip laid out as `lucidc new` writes it, pinned to the page's
+  // compiler, which `lucidc build` builds to the Clarity of the page.
   await open(page, 'src/lib/Notes.luc');
   let noise = '', seed = 7;
   for (let i = 0; i < 9000; i++) { seed = (seed * 1103515245 + 12345) % 2147483648; noise += String.fromCharCode(33 + (seed >> 16) % 90); }
@@ -371,7 +428,7 @@ try {
   const version = JSON.parse(read('lucid.json')).lucidc;
   assert.deepEqual([...zip.keys()].sort(), ['nft/.gitignore', 'nft/README.md', 'nft/lucid.json', 'nft/src/Collectible.luc', 'nft/src/lib/Notes.luc', 'nft/src/types/Sale.luc']);
   assert.equal(JSON.parse(zip.get('nft/lucid.json')).lucidc, version, 'the project is not pinned to the compiler of the page');
-  assert.equal(zip.get('nft/lucid.json'), readFileSync(join(scratch, 'nft', 'lucid.json'), 'utf8'), 'the manifest is not as lucidc new writes it');
+  assert.equal(zip.get('nft/lucid.json'), manifest, 'the manifest is not that of the page');
   assert.equal(zip.get('nft/README.md'), readFileSync(join(scratch, 'nft', 'README.md'), 'utf8'));
   assert.equal(zip.get('nft/.gitignore'), readFileSync(join(scratch, 'nft', '.gitignore'), 'utf8'));
   assert.equal(zip.get('nft/src/Collectible.luc'), editedCollectible);
@@ -393,7 +450,8 @@ try {
   await page.waitForFunction(() => window.__playground.origin === 'example');
 
   // 10. Drafts: kept for each example; a link opened beside one does not replace it until an
-  // edit, and offers it; Reset forgets it, Undo brings it back.
+  // edit, and offers it; Reset forgets it, Undo brings it back. A draft that holds the former
+  // manifest of its example, which denied warnings, keeps it.
   const drafts = await fresh('#example=fallback');
   const fallback = await textOf(drafts);
   const mine = fallback.replace(/\n$/, '\n// my draft\n');
@@ -436,6 +494,19 @@ try {
   await drafts.click('[data-status] [data-undo]');
   assert.equal(await textOf(drafts), `${theirs}// and mine`, 'Undo does not bring the draft back');
   assert.equal(await stored(), `${theirs}// and mine`);
+  await drafts.goto(`${playground}#example=asset-reader`);
+  await drafts.reload();
+  await drafts.locator('[data-lucid][data-state="ok"]').waitFor();
+  const readerManifest = await drafts.evaluate(() => window.__playground.files.get('lucid.json').text);
+  const former = readerManifest.replace('  "out_dir": "contracts",\n', '  "out_dir": "contracts",\n  "deny_warnings": true,\n');
+  assert.notEqual(former, readerManifest);
+  const notCalled = read('examples/AssetReader.luc').replace(/\n\}\s*$/, '\n\n    private fn unused(): uint {\n        return 1;\n    }\n}\n');
+  await drafts.evaluate(([manifest, source]) => localStorage.setItem('lucid-playground:example=asset-reader', JSON.stringify({ edits: { 'lucid.json': manifest, 'src/AssetReader.luc': source }, active: 'lucid.json' })), [former, notCalled]);
+  await drafts.reload();
+  await drafts.locator('[data-lucid][data-state="error"]').waitFor();
+  assert.equal(await drafts.evaluate(() => window.__playground.origin), 'draft');
+  assert.equal(await textOf(drafts), former, 'a draft does not keep its manifest');
+  assert.match(await drafts.locator('[data-problems]').textContent(), /compilation refused: 1 warning with --deny-warnings/);
   await drafts.context().close();
 
   // All of the above happened while the SDK was loading.
@@ -693,8 +764,9 @@ try {
   assert.deepEqual(outside, [], 'requests outside the site');
   const t = v => `${Math.round(v)} ms`;
   const token1 = timings.validations.find(v => v.accepted && v.contracts === 1);
-  console.log(`playground: ${keys.length} examples (4 templates of lucidc new) built to the 9 contracts of examples/clarity/; errors underlined and listed with their file in a contract (src/Token.luc:${line}:${column}), a module and lucid.json, a missing dependency at its source; ` +
-    `New contract and Add to lucid.json in the manifest's layout, a rename and a deletion with it, undone; a project's link and 3 links of the old playground opened; a link of ${length.toLocaleString('en')} characters given up for a .zip built by lucidc build to the page's Clarity; a draft kept, not replaced by a link until an edit, reset and undone; ` +
+  console.log(`playground: ${keys.length} examples in ${groups.length} groups (4 templates of lucidc new, without deny_warnings) built to the 9 contracts of examples/clarity/, the select within a narrow screen; errors underlined and listed with their file in a contract (src/Token.luc:${line}:${column}), a module and lucid.json, a missing dependency at its source; ` +
+    `a warning listed with the Clarity built (${warningAt}), refused once lucid.json denies warnings; ` +
+    `New contract and Add to lucid.json in the manifest's layout, a rename and a deletion with it, undone; a project's link and 3 links of the old playground opened; a link of ${length.toLocaleString('en')} characters given up for a .zip built by lucidc build to the page's Clarity; a draft kept, not replaced by a link until an edit, reset and undone, and one that denies warnings kept; ` +
     `the SDK loaded by itself while they compiled, then the token validated with no click, mint, balance and a refused mint called, the marketplace validated (3 contracts) and collectible called, a recursion refused by Clarinet; a failed load retried; nothing loaded under save-data until the button; ` +
     `a dependency added with the contract that it calls (${fetchTimings.contracts} contracts in ${t(fetchTimings.took)}, routed) as lucidc deps add adds it, called from Lucid, validated and called, undone and added again, carried by a link, another fetched from its error into the source that lucid.json gives, a known contract refused, a 404 on testnet, the network gone, a 429 and a cancel leaving the project as it was · ` +
     `ready in ${t(ready)} (compiler and data ${t(timings.load)}, first build ${t(timings.firstCompile)} after the navigation), a build ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), ` +
