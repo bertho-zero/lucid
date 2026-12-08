@@ -39,8 +39,18 @@ for (const page of pages) {
     const file = resolved.pathname === url.pathname ? page : target(resolved.pathname);
     if (!file) { broken.push(`${relative(dist, page)}: ${raw} names no file`); continue; }
     const hash = decodeURIComponent(resolved.hash.slice(1));
+    // The playground reads its state from the fragment (`#example=token`): an example it has.
+    if (hash.includes('=')) {
+      const example = new URLSearchParams(hash).get('example');
+      if (!file.endsWith(join('playground', 'index.html')) || !example || !playgroundExamples().has(example)) broken.push(`${relative(dist, page)}: ${raw} names no example of the playground`);
+      continue;
+    }
     if (hash && file.endsWith('.html') && !anchors(file).has(hash)) broken.push(`${relative(dist, page)}: ${raw} names no anchor of ${relative(dist, file)}`);
   }
+}
+function playgroundExamples() {
+  playgroundExamples.cache ??= new Set(JSON.parse(readFileSync(join(SITE, 'src', 'generated', 'playground.json'), 'utf8')).examples.map(e => e.slug));
+  return playgroundExamples.cache;
 }
 for (const b of broken) console.error(b);
 console.log(`site links: ${pages.length} pages, ${checked} internal links and resources checked, ${broken.length} broken (${external} external, not fetched)`);

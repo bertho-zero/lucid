@@ -117,7 +117,6 @@ async function build() {
 
   return {
     hero, editor, completion, examples: exs, configs, rejected, pairs,
-    playground: { lucid: await block(token, 'lucid'), clarity: await block(tokenClar, 'clarity') },
     teaser: { lucid: await block(dedent(lucidFunction(token, 'mint', 'examples/Token.luc').text).join('\n'), 'lucid'), clarity: await block(clarityForm(tokenClar, '(define-public (mint', 'examples/clarity/token.clar').text.join('\n'), 'clarity') },
   };
 }

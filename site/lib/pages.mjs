@@ -1,4 +1,5 @@
-// The free pages as HTML: home, why, the examples, editors and the playground. The Astro pages of
+// The free pages as HTML: home, why, the examples and editors (the playground is its own page,
+// src/pages/playground.astro). The Astro pages of
 // src/pages insert them; their data comes from lib/pagedata.mjs, their text from lib/copy.mjs with
 // its figures filled (lib/figures.mjs). Every link is a route of the site under its base, or the
 // repository on GitHub at the ref being built.
@@ -7,7 +8,7 @@ import { exampleRoute, github } from './curation.mjs';
 import { fillDeep, primitives } from './figures.mjs';
 import { FAMILIES } from './reference.mjs';
 
-const { editors, examplesPage, home, playground, why } = fillDeep({ ...rawCopy });
+const { editors, examplesPage, home, why } = fillDeep({ ...rawCopy });
 
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -144,7 +145,7 @@ export function homeHtml(d, base) {
           <div class="lx-mini__bar"><span>Token.luc</span><span>token.clar</span></div>
           <div class="lx-mini__panes"><div>${d.teaser.lucid}</div><div>${d.teaser.clarity}</div></div>
         </div>
-        <div class="lx-actions">${L.btn(cl.try.action)}<p class="lx-placeholder">${esc(cl.try.placeholder)}</p></div>
+        <div class="lx-actions">${L.btn(cl.try.action)}</div>
       </div>
       <div class="lx-closing__install">
         <h2 class="lx-h2">${esc(cl.install.title)}</h2>
@@ -227,7 +228,7 @@ export function exampleHtml(d, base, slug) {
         <h1>${esc(e.name)}</h1>
         <p>${L.inline(e.description)}</p>
         <div class="lx-actions">
-          <a class="lx-btn lx-btn--primary" href="${L.url('/playground/')}">Open in the playground</a>
+          <a class="lx-btn lx-btn--primary" href="${L.url('/playground/')}#example=${e.slug}">Open in the playground</a>
           <a class="lx-btn lx-btn--secondary" href="${github(e.file)}">Source on GitHub</a>
         </div>
       </header>
@@ -259,35 +260,5 @@ export function editorsHtml(d, base) {
     </section>`).join('')}</div>
     <p class="lx-note">${L.inline(e.more)}</p>
   </div>
-</div>`;
-}
-
-export function playgroundHtml(d, base) {
-  const L = linker(base);
-  const p = playground;
-  return `<div class="lx lx-play">
-  <div class="lx-play__bar">
-    <h1 class="lx-play__title">${esc(p.title)}</h1>
-    <label for="lx-example">Example</label>
-    <select id="lx-example" class="lx-select" disabled><option>Token</option></select>
-    <span class="lx-status"><span class="lx-dot lx-dot--idle"></span>${esc(p.status)}</span>
-  </div>
-  <p class="lx-play__note">${L.inline(p.note)}</p>
-  <section class="lx-panel" aria-label="Lucid source">
-    <div class="lx-panel__head"><span class="lx-tab" aria-selected="true">Token.luc</span><span class="lx-grow"></span><span>Lucid</span></div>
-    <div class="lx-panel__body">${d.playground.lucid}</div>
-  </section>
-  <section class="lx-panel" aria-label="Clarity">
-    <div class="lx-panel__head"><span class="lx-tab" aria-selected="true">Clarity</span><span class="lx-grow"></span><span>token.clar</span></div>
-    <div class="lx-panel__body">${d.playground.clarity}</div>
-  </section>
-  <section class="lx-panel" aria-label="Problems">
-    <div class="lx-panel__head"><span class="lx-tab" aria-selected="true">Problems</span></div>
-    <div class="lx-panel__body lx-empty"><p>The diagnostics of Lucid and of Clarinet will show here.</p></div>
-  </section>
-  <section class="lx-panel" aria-label="Run in simnet">
-    <div class="lx-panel__head"><span class="lx-tab" aria-selected="true">Run in simnet</span></div>
-    <div class="lx-panel__body lx-empty"><p>${esc(p.run)}</p></div>
-  </section>
 </div>`;
 }

@@ -9,7 +9,8 @@
     "build": "node lib/sync.mjs && ASTRO_TELEMETRY_DISABLED=1 astro build",
     "dev": "node lib/sync.mjs && ASTRO_TELEMETRY_DISABLED=1 astro dev",
     "preview": "ASTRO_TELEMETRY_DISABLED=1 astro preview",
-    "check-links": "node lib/check-links.mjs"
+    "check-links": "node lib/check-links.mjs",
+    "test": "node tests/playground.mjs"
   },
   "engines": {
     "node": ">=22"
@@ -18,7 +19,11 @@
     "@astrojs/starlight": "0.43.2",
     "@fontsource-variable/atkinson-hyperlegible-mono": "5.3.1",
     "@fontsource-variable/atkinson-hyperlegible-next": "5.3.1",
+    "@stacks/clarinet-sdk-browser": "4.2.0",
     "astro": "7.4.14",
     "shiki": "4.6.1"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.2"
   }
 }

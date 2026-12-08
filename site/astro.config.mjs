@@ -6,12 +6,32 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { DOCS_INDEX, NAVIGATION } from './lib/curation.mjs';
 import { clarityGrammar, lucidDark, lucidGrammar, lucidLight } from './lib/palette.mjs';
-import { GITHUB } from './lib/paths.mjs';
+import { copyFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { SDK_LICENCES } from './lib/licences.mjs';
+import { GITHUB, REPO } from './lib/paths.mjs';
+
+// The licence of each package that the playground ships, copied from the package into the build
+// (dist/licences/), never into the repository.
+const licences = {
+  name: 'lucid-licences',
+  hooks: {
+    'astro:build:done': ({ dir }) => {
+      const out = join(fileURLToPath(dir), 'licences');
+      mkdirSync(out, { recursive: true });
+      for (const p of SDK_LICENCES) if (p.text) copyFileSync(p.text, join(fileURLToPath(dir), p.file));
+    },
+  },
+};
 
 export default defineConfig({
   site: 'https://bertho-zero.github.io',
   base: '/lucid/',
+  // The playground imports wasm/lucidc.mjs, outside the site's folder.
+  vite: { server: { fs: { allow: [REPO] } } },
   integrations: [
+    licences,
     starlight({
       title: 'Lucid',
       description: 'A language for Stacks smart contracts that compiles to readable Clarity.',

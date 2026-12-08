@@ -1,4 +1,4 @@
-// The text of the free pages (home, why, examples, editors, playground). Every figure is a token
+// The text of the free pages (home, why, examples, editors). Every figure is a token
 // that lib/figures.mjs fills from its source: `{warnings}` in words, `{Warnings}` capitalised,
 // `{#oracle.types}` in figures. Links are routes of the site (`/docs/…/`), resolved under its base
 // by lib/pages.mjs. Inline syntax: `code`, [text](url), **strong**.
@@ -49,9 +49,8 @@ export const home = {
   closing: {
     try: {
       title: 'Try it in the browser.',
-      text: 'The playground will run the same compiler in your browser, check the Clarity with the Clarinet SDK, and run the contract in a simnet.',
+      text: 'The playground runs the same compiler in your browser. The Clarinet SDK validates the Clarity there and runs the contract in a simnet.',
       action: { text: 'Open the playground', link: '/playground/', primary: true },
-      placeholder: 'Arrives with step 15d-3.',
     },
     install: {
       title: 'Or install it.',
@@ -132,11 +131,4 @@ export const editors = {
   helix: { title: 'Helix', text: 'In `languages.toml`, the server, then the language that uses it.' },
   more: 'All the details, the tree-sitter grammar and the other editors: [Language server and editors](/docs/editors/) in the guide. The Neovim and Helix configurations follow the documentation of each editor; they have not been tried in either.',
   completionNote: 'After `token.`, the methods of a token, each with the Clarity it becomes.',
-};
-
-export const playground = {
-  title: 'Playground',
-  note: 'Not live yet. The playground will run `lucidc`, compiled to WebAssembly, and the Clarinet SDK in this page: step 15d-3. Below, the layout it will have, with the token example.',
-  status: 'Nothing is compiled in the browser yet.',
-  run: 'Calls to the contract will run here, in a simnet of the Clarinet SDK.',
 };

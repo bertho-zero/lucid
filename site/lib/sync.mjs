@@ -11,6 +11,7 @@ import { siteFigures } from './figures.mjs';
 import { DOCS, EDIT_BRANCH, GITHUB, SITE } from './paths.mjs';
 import { coverageGrid } from './pages.mjs';
 import { compilePairs } from './pairs.mjs';
+import { copyWasm, playgroundData } from './playground.mjs';
 import { commandLine, knownContracts, stdlib, warningsIndex } from './reference.mjs';
 
 checkCuration();
@@ -25,6 +26,10 @@ rmSync(generated, { recursive: true, force: true });
 mkdirSync(generated, { recursive: true });
 const pairs = compilePairs();
 writeFileSync(join(generated, 'pairs.json'), JSON.stringify(pairs, null, 2) + '\n');
+// The playground: the compiler for WebAssembly, and its data.
+copyWasm(join(generated, 'lucidc.wasm'));
+const playground = playgroundData();
+writeFileSync(join(generated, 'playground.json'), JSON.stringify(playground));
 // Astro keeps rendered Markdown in a cache that a change of the code theme does not invalidate.
 for (const cache of [join(SITE, '.astro'), join(SITE, 'node_modules', '.astro')]) rmSync(cache, { recursive: true, force: true });
 

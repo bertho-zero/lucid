@@ -1,0 +1,105 @@
+/* The playground (src/pages/playground.astro): a bar, the source and its Clarity side by side, the
+   problems and the run below them. Loaded by that page only. */
+.pg { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) minmax(0, 17rem) auto;
+  height: calc(100dvh - var(--lx-header)); min-height: 620px; background: var(--lx-rule); gap: 1px; font-family: var(--lx-font); color: var(--lx-ink); }
+.pg > * { background: var(--lx-bg); min-width: 0; min-height: 0; }
+.pg :focus-visible { outline: 2px solid var(--lx-brand); outline-offset: 2px; }
+
+/* The bar: the example, the two verdicts, the link. */
+.pg-bar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 16px; }
+.pg-title { margin: 0; font-size: 1.125rem; font-weight: 740; }
+.pg-field { display: grid; gap: 4px; font-size: 0.75rem; color: var(--lx-ink-3); }
+.pg-field--inline { display: inline-flex; align-items: center; gap: 8px; font-size: 0.8125rem; }
+.pg-field small { font-family: var(--lx-mono); color: var(--lx-ink-3); }
+.pg select, .pg-input-arg { font: 600 0.875rem/1.2 var(--lx-font); color: var(--lx-ink); background: var(--lx-surface); border: 1px solid var(--lx-rule-strong); border-radius: 6px; padding: 7px 10px; }
+.pg-input-arg { font: 0.8125rem/1.2 var(--lx-mono); min-width: 0; width: 100%; box-sizing: border-box; background: var(--lx-bg); }
+.pg-states { display: flex; flex-wrap: wrap; gap: 8px; }
+.pg-state { display: inline-flex; align-items: center; gap: 7px; font-size: 0.8125rem; font-weight: 600; color: var(--lx-ink-2); border: 1px solid var(--lx-rule); border-radius: 999px; padding: 4px 11px 4px 9px; white-space: nowrap; }
+.pg-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--lx-ink-3); flex: none; }
+.pg-state[data-state='ok'] { color: var(--lx-ok); border-color: color-mix(in oklch, var(--lx-ok) 45%, transparent); }
+.pg-state[data-state='ok'] .pg-dot { background: var(--lx-ok); }
+.pg-state[data-state='error'] { color: var(--lx-err); border-color: color-mix(in oklch, var(--lx-err) 45%, transparent); }
+.pg-state[data-state='error'] .pg-dot { background: var(--lx-err); }
+.pg-state[data-state='pending'] .pg-dot { background: var(--lx-warn); }
+.pg-grow { flex: 1; }
+.pg-btn { font: 600 0.8125rem/1 var(--lx-font); color: var(--lx-ink); background: var(--lx-bg); border: 1px solid var(--lx-rule-strong); border-radius: 6px; padding: 8px 12px; cursor: pointer; min-height: 34px; }
+.pg-btn:hover { background: var(--lx-surface); }
+.pg-btn--primary { background: var(--lx-brand-strong); border-color: transparent; color: var(--lx-on-brand); }
+.pg-btn--primary:hover { background: var(--lx-brand-hover); }
+.pg-btn:disabled { opacity: 0.55; cursor: default; }
+
+/* Panels */
+.pg-panel { display: flex; flex-direction: column; }
+.pg-head { display: flex; align-items: center; gap: 4px 12px; padding: 0 12px; min-height: 40px; border-bottom: 1px solid var(--lx-rule); flex: none; font-size: 0.8125rem; color: var(--lx-ink-3); overflow-x: auto; }
+.pg-tab { font: 600 0.8125rem/1 var(--lx-font); color: var(--lx-ink-3); padding: 12px 6px 11px; border: 0; border-bottom: 2px solid transparent; background: none; white-space: nowrap; cursor: default; }
+button.pg-tab { cursor: pointer; }
+.pg-tab[aria-selected='true'] { color: var(--lx-ink); border-bottom-color: var(--lx-brand); }
+.pg-uses { white-space: nowrap; }
+.pg-uses a { color: var(--lx-ink-2); }
+.pg-scroll { overflow: auto; flex: 1; min-height: 0; background: var(--lx-surface); }
+.pg-empty { color: var(--lx-ink-3); font: 0.9375rem/1.5 var(--lx-font); padding: 14px 16px; margin: 0; white-space: normal; }
+
+/* Code, in the editor and in the output: one metric for the text area and the layer under it. */
+.pg-code { margin: 0; border: 0; font-family: var(--lx-mono); font-size: 0.84rem; line-height: 1.7; letter-spacing: 0; font-variant-ligatures: none; font-kerning: none; tab-size: 4; white-space: pre; padding: 12px 16px 24px; color: var(--lx-ink); background: none; box-sizing: border-box; }
+.pg-code [style] { color: var(--l); }
+:root[data-theme='dark'] .pg-code [style] { color: var(--d); }
+.pg-code .b { font-weight: 700; }
+.pg-code .i { font-style: italic; }
+/* The mono font has no italic: a slanted face drawn by the browser can be narrower, and the layer
+   under the text area must keep its columns. */
+.pg-layer .i { font-style: normal; }
+
+/* The editor: a text area over its highlighted layer, in one grid cell, inside one scroller. */
+.pg-stack { display: grid; grid-template-columns: auto minmax(0, 1fr); width: max-content; min-width: 100%; min-height: 100%; }
+.pg-gutter { position: sticky; left: 0; z-index: 1; padding-right: 10px; padding-left: 12px; text-align: right; color: var(--lx-ink-3); background: var(--lx-surface); user-select: none; border-right: 1px solid var(--lx-rule); }
+.pg-cell { display: grid; min-height: 100%; }
+.pg-cell > * { grid-area: 1 / 1; }
+.pg-input { resize: none; overflow: hidden; color: transparent; caret-color: var(--lx-ink); outline: none; width: 100%; height: 100%; }
+.pg-input::selection { background: color-mix(in oklch, var(--lx-brand) 28%, transparent); color: transparent; }
+.pg-input:focus-visible { outline: none; }
+.pg-source:focus-within .pg-head { box-shadow: inset 0 -2px 0 var(--lx-brand); }
+.pg-mark { text-decoration: underline wavy; text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
+.pg-mark--error { text-decoration-color: var(--lx-err); }
+.pg-mark--warning { text-decoration-color: var(--lx-warn); }
+.pg-mark--end { display: inline-block; width: 1ch; }
+.is-refused [data-out-code] { color: var(--lx-ink-3); }
+
+/* Problems */
+.pg-list { list-style: none; margin: 0; padding: 4px 0; font-size: 0.875rem; }
+.pg-list li + li { border-top: 1px solid var(--lx-rule); }
+.pg-list button, .pg-clarinet-error { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; width: 100%; text-align: left; padding: 8px 16px; background: none; border: 0; font: inherit; color: inherit; cursor: pointer; }
+.pg-list button:hover:not(:disabled) { background: var(--lx-bg); }
+.pg-list button:disabled { cursor: default; }
+.pg-clarinet-error { cursor: default; }
+.pg-sev { font: 700 0.75rem/1.6 var(--lx-font); text-transform: none; white-space: nowrap; }
+.pg-sev code { font: 600 0.75rem var(--lx-mono); }
+.pg-sev--error { color: var(--lx-err); }
+.pg-sev--warning { color: var(--lx-warn); }
+.pg-msg { color: var(--lx-ink); overflow-wrap: anywhere; }
+.pg-at { grid-column: 2; color: var(--lx-ink-3); font: 0.78rem var(--lx-mono); }
+
+/* Validate and run */
+.pg-runbox { padding: 12px 16px 16px; display: grid; gap: 10px; align-content: start; font-size: 0.9375rem; }
+.pg-runbox p { margin: 0; color: var(--lx-ink-2); max-width: 62ch; }
+.pg-runbox .pg-btn { justify-self: start; }
+.pg-warn { color: var(--lx-warn) !important; }
+.pg-call { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 10px; align-items: end; }
+.pg-call .pg-btn { min-height: 36px; }
+.pg-log { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pg-log > li { border: 1px solid var(--lx-rule); border-left: 3px solid var(--lx-ok); border-radius: 6px; background: var(--lx-bg); padding: 8px 12px; display: grid; gap: 4px; font-size: 0.8125rem; }
+.pg-log > li.is-error { border-left-color: var(--lx-err); }
+.pg-log code { font-family: var(--lx-mono); font-size: 0.8125rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+.pg-log__by { color: var(--lx-ink-3); }
+.pg-log__result { color: var(--lx-ink); font-weight: 600; }
+.pg-events { list-style: none; margin: 0; padding: 0; color: var(--lx-ink-2); }
+
+.pg-foot { grid-column: 1 / -1; margin: 0; padding: 8px 16px; font-size: 0.8125rem; color: var(--lx-ink-3); }
+.pg-foot a { color: var(--lx-ink-2); }
+.pg-foot code { font-family: var(--lx-mono); font-size: 0.95em; }
+
+@media (max-width: 860px) {
+  .pg { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; min-height: 0; }
+  .pg-source .pg-scroll { max-height: 70vh; min-height: 18rem; }
+  .pg-output .pg-scroll, .pg-problems .pg-scroll { max-height: 22rem; }
+  .pg-bar .pg-grow { display: none; }
+}

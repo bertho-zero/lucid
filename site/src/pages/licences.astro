@@ -1,0 +1,33 @@
+---
+// The code of others that the site ships to the browser, and where each licence text is: the
+// packages that the playground loads (lib/licences.mjs, texts copied from the packages at the end of
+// the build) and the fonts (public/fonts/).
+import Site from '../layouts/Site.astro';
+import { SDK_LICENCES } from '../../lib/licences.mjs';
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const fonts = [
+  ['Atkinson Hyperlegible Next', 'fonts/Atkinson-Hyperlegible-Next-OFL.txt'],
+  ['Atkinson Hyperlegible Mono', 'fonts/Atkinson-Hyperlegible-Mono-OFL.txt'],
+];
+---
+<Site title="Licences" description="The code of others that the site of Lucid ships, and its licences.">
+  <div class="lx">
+    <header class="lx-pagehead"><div class="lx-wrap"><h1>Licences</h1>
+      <p>Lucid is licensed under MIT or Apache-2.0. The site also ships the code of others to your browser: the fonts on every page, and on the playground, the Clarinet SDK for the Web with the packages it bundles, loaded only when you ask for a validation.</p></div></header>
+    <div class="lx-wrap">
+      <section class="lx-section" aria-labelledby="playground">
+        <header><h2 id="playground">The playground</h2><p>Each package, as the build installs it from npm.</p></header>
+        <table class="lx-table"><thead><tr><th scope="col">Package</th><th scope="col">Licence</th></tr></thead>
+          <tbody>{SDK_LICENCES.map(p => (
+            <tr><td><a href={p.home}>{p.name}</a> {p.version}</td>
+              <td>{p.text ? <a href={base + p.file}>{p.license}</a> : <span>{p.license}, as its package.json declares: the package holds no licence text</span>}</td></tr>
+          ))}</tbody></table>
+      </section>
+      <section class="lx-section" aria-labelledby="fonts">
+        <header><h2 id="fonts">The fonts</h2></header>
+        <table class="lx-table"><thead><tr><th scope="col">Font</th><th scope="col">Licence</th></tr></thead>
+          <tbody>{fonts.map(([name, file]) => <tr><td>{name}</td><td><a href={base + file}>SIL Open Font License 1.1</a></td></tr>)}</tbody></table>
+      </section>
+    </div>
+  </div>
+</Site>

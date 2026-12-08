@@ -1,9 +1,90 @@
 ---
-// The playground's place, until step 15d-3 brings it: its layout with the token example, marked as
-// not live (lib/pages.mjs).
+// The playground: lucidc compiled to WebAssembly compiles the source in the page; the Clarinet SDK
+// for the Web validates the Clarity and runs it in a simnet, loaded only when asked
+// (src/playground/main.js). The first paint is the token example, highlighted at build time by
+// the same code as in the browser.
+import { readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import Site from '../layouts/Site.astro';
-import { pageData } from '../../lib/pagedata.mjs';
-import { playgroundHtml } from '../../lib/pages.mjs';
-const html = playgroundHtml(await pageData(), import.meta.env.BASE_URL);
+import '../styles/playground.css';
+import { github } from '../../lib/curation.mjs';
+import { REPO, SITE } from '../../lib/paths.mjs';
+import { highlighter } from '../playground/render.js';
+import { SDK_LICENCES } from '../../lib/licences.mjs';
+
+const data = JSON.parse(readFileSync(join(SITE, 'src', 'generated', 'playground.json'), 'utf8'));
+const example = data.examples.find(e => e.slug === 'token');
+const source = data.files[example.file];
+const lines = highlighter(data);
+const clarity = readFileSync(join(REPO, 'examples', 'clarity', `${example.contract}.clar`), 'utf8');
+// The weight of the SDK, read from the package the build ships.
+const require = createRequire(join(SITE, 'package.json'));
+const wasmDir = dirname(require.resolve('@stacks/clarinet-sdk-wasm-browser/package.json'));
+const sdkVersion = JSON.parse(readFileSync(join(wasmDir, 'package.json'), 'utf8')).version;
+const sdkBytes = readFileSync(join(wasmDir, 'clarinet_sdk_bg.wasm'));
+const mb = n => (n / 1e6).toFixed(1) + ' MB';
+const sdkSize = `${mb(sdkBytes.length)}, ${mb(gzipSync(sdkBytes, { level: 9 }).length)} compressed`;
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const count = source.split('\n').length;
 ---
-<Site title="Playground" description="The playground of Lucid, which arrives with step 15d-3." full><Fragment set:html={html} /></Site>
+<Site title="Playground" description="Write Lucid in the browser: compiled by lucidc in the page, validated and run by the Clarinet SDK." full>
+  <div class="pg" data-playground data-repo={github('examples').replace(/examples$/, '')}>
+    <div class="pg-bar">
+      <h1 class="pg-title">Playground</h1>
+      <label class="pg-field pg-field--inline"><span>Example</span>
+        <select id="pg-example">{data.examples.map(e => <option value={e.slug} selected={e.slug === example.slug}>{e.name}</option>)}</select>
+      </label>
+      <div class="pg-states" aria-live="polite">
+        <span class="pg-state" data-lucid data-state="pending"><span class="pg-dot" aria-hidden="true"></span><span data-text>Loading the compiler…</span></span>
+        <span class="pg-state" data-clarinet data-state="none"><span class="pg-dot" aria-hidden="true"></span><span data-text>Not validated</span></span>
+      </div>
+      <span class="pg-grow"></span>
+      <button type="button" class="pg-btn" data-copy-link>Copy link</button>
+      <button type="button" class="pg-btn" data-reset>Reset</button>
+    </div>
+
+    <section class="pg-panel pg-source" aria-label="Lucid source">
+      <div class="pg-head"><span class="pg-tab" aria-selected="true" data-file>{example.file}</span><span class="pg-uses" data-uses></span></div>
+      <div class="pg-scroll">
+        <div class="pg-stack">
+          <div class="pg-gutter pg-code" aria-hidden="true" data-lines={count}>{Array.from({ length: count }, (_, i) => i + 1).join('\n')}</div>
+          <div class="pg-cell">
+            <pre class="pg-code pg-layer" aria-hidden="true" set:html={lines(source, 'lucid').join('\n') + '\n'} />
+            <textarea class="pg-code pg-input" aria-label={`Lucid source, ${example.file}`} spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" readonly>{source}</textarea>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="pg-panel pg-output" aria-label="Clarity">
+      <div class="pg-head" role="tablist" data-out-tabs><span class="pg-tab" aria-selected="true">{example.contract}.clar</span></div>
+      <div class="pg-scroll"><pre class="pg-code" data-out-code set:html={lines(clarity.replace(/\n$/, ''), 'clarity').join('\n') + '\n'} /></div>
+    </section>
+
+    <section class="pg-panel pg-problems" aria-label="Problems">
+      <div class="pg-head"><span class="pg-tab" aria-selected="true">Problems <span data-problems-count></span></span></div>
+      <div class="pg-scroll"><ul class="pg-list" data-problems></ul><p class="pg-empty" data-problems-empty>No problem: lucidc reports its errors and warnings here, at their place in the source.</p></div>
+    </section>
+
+    <section class="pg-panel pg-run" aria-label="Clarinet">
+      <div class="pg-head"><span class="pg-tab" aria-selected="true">Validate and run</span></div>
+      <div class="pg-scroll pg-runbox" data-run data-sdk-version={sdkVersion} data-sdk-size={sdkSize}>
+        <p>Clarinet validates the Clarity and runs it in a simnet, in this page: the Clarinet SDK for the Web {sdkVersion}, loaded when you ask ({sdkSize}).</p>
+        <button type="button" class="pg-btn pg-btn--primary" data-validate disabled>Validate with Clarinet</button>
+      </div>
+    </section>
+
+    <p class="pg-foot">
+      Compiled in your browser by lucidc {data.version}, built for WebAssembly: the same compiler as the command line, without Clarinet.
+      Validated and run by the <a href={SDK_LICENCES[0].home}>Clarinet SDK for the Web</a> {sdkVersion}, under the GPL-3.0 (<a href={`${base}${SDK_LICENCES[0].file}`}>its licence</a>; <a href={`${base}licences/`}>the others it bundles</a>).
+      Clarinet's lints are not run here: the SDK does not run its linter. <code>lucidc build</code> reports them.
+      <noscript>The playground needs JavaScript and WebAssembly.</noscript>
+    </p>
+  </div>
+</Site>
+
+<script>
+  import '../playground/main.js';
+</script>
