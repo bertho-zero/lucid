@@ -1,0 +1,47 @@
+// Checks the built site: every internal link and resource of every page (href and src) names a
+// file of dist/, and every #anchor an id of its page. External links are not fetched. Run after
+// the build; exit status 1 if anything is broken.
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { SITE } from './paths.mjs';
+
+const dist = join(SITE, 'dist');
+const base = '/lucid/';
+if (!existsSync(dist)) { console.error('site: no dist/: build the site first'); process.exit(1); }
+
+const files = dir => readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]);
+const pages = files(dist).filter(f => f.endsWith('.html'));
+const ids = new Map();
+function anchors(file) {
+  if (!ids.has(file)) ids.set(file, new Set([...readFileSync(file, 'utf8').matchAll(/\s(?:id|name)="([^"]+)"/g)].map(m => m[1])));
+  return ids.get(file);
+}
+// The file of dist/ that a path of the site names, or null.
+function target(path) {
+  if (!path.startsWith(base)) return null;
+  const rel = decodeURIComponent(path.slice(base.length));
+  const candidates = rel === '' || rel.endsWith('/') ? [join(dist, rel, 'index.html')] : [join(dist, rel), join(dist, rel, 'index.html')];
+  return candidates.find(f => existsSync(f) && statSync(f).isFile()) ?? null;
+}
+
+const broken = [];
+let checked = 0, external = 0;
+for (const page of pages) {
+  const rel = relative(dist, page).replace(/index\.html$/, '');
+  const url = new URL(base + rel, 'https://site.invalid');
+  const html = readFileSync(page, 'utf8');
+  for (const m of html.matchAll(/\s(?:href|src)="([^"]*)"/g)) {
+    const raw = m[1].replace(/&amp;/g, '&');
+    if (/^(https?:|mailto:|data:|javascript:)/.test(raw) || raw === '') { if (/^https?:/.test(raw)) external++; continue; }
+    checked++;
+    const resolved = new URL(raw, url);
+    if (resolved.origin !== url.origin) { external++; continue; }
+    const file = resolved.pathname === url.pathname ? page : target(resolved.pathname);
+    if (!file) { broken.push(`${relative(dist, page)}: ${raw} names no file`); continue; }
+    const hash = decodeURIComponent(resolved.hash.slice(1));
+    if (hash && file.endsWith('.html') && !anchors(file).has(hash)) broken.push(`${relative(dist, page)}: ${raw} names no anchor of ${relative(dist, file)}`);
+  }
+}
+for (const b of broken) console.error(b);
+console.log(`site links: ${pages.length} pages, ${checked} internal links and resources checked, ${broken.length} broken (${external} external, not fetched)`);
+process.exit(broken.length ? 1 : 0);

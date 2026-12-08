@@ -1,0 +1,9 @@
+/* The home page of step 15d-2a: what Lucid is, and the way into the documentation. */
+.lx-home-lede { font-size: clamp(1.125rem, 1rem + 0.45vw, 1.375rem); line-height: 1.5; color: var(--lx-ink-2); max-width: 56ch; }
+.lx-home-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 2rem 2.5rem; margin-top: 2.5rem; }
+.sl-markdown-content .lx-home-groups > section { margin: 0; }
+.sl-markdown-content .lx-home-groups h2 { font-size: 1.125rem; font-weight: 720; letter-spacing: 0; margin: 0 0 0.75rem; padding: 0 0 0.6rem; border-top: 0; border-bottom: 2px solid var(--lx-ink); }
+.sl-markdown-content .lx-home-groups ul { list-style: none; padding: 0; margin: 0; }
+.sl-markdown-content .lx-home-groups li { margin: 0; padding: 0.35rem 0; border-bottom: 1px solid var(--lx-rule); }
+.lx-home-groups a { color: var(--lx-ink); text-decoration: none; }
+.lx-home-groups a:hover { color: var(--lx-brand); text-decoration: underline; text-underline-offset: 0.18em; }

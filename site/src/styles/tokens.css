@@ -1,0 +1,109 @@
+/* The design tokens of the site, in OKLCH. Light is the default (daylight reading at a desk); dark
+   follows the system or the switch, which Starlight marks with :root[data-theme='dark']. Every
+   text colour reaches 4.5:1 on its background. */
+
+:root {
+  --lx-font: 'Atkinson Hyperlegible Next Variable', 'Atkinson Hyperlegible Next', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --lx-mono: 'Atkinson Hyperlegible Mono Variable', 'Atkinson Hyperlegible Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+
+  /* Surfaces and ink: pure white, ink tinted toward the brand's blue-green. */
+  --lx-bg: oklch(1 0 0);
+  --lx-surface: oklch(0.977 0.006 205);
+  --lx-surface-2: oklch(0.952 0.01 205);
+  --lx-ink: oklch(0.25 0.03 225);
+  --lx-ink-2: oklch(0.42 0.025 225);
+  --lx-ink-3: oklch(0.52 0.02 225);
+  --lx-rule: oklch(0.9 0.012 215);
+  --lx-rule-strong: oklch(0.82 0.016 215);
+
+  /* Brand: verdigris. Text links at 0.48 L stay above 4.5:1 on white. */
+  --lx-brand: oklch(0.48 0.09 190);
+  --lx-brand-strong: oklch(0.42 0.08 192);
+  --lx-brand-hover: oklch(0.37 0.075 194);
+  --lx-brand-soft: oklch(0.955 0.028 190);
+  --lx-on-brand: oklch(1 0 0);
+
+  --lx-warn: oklch(0.5 0.12 68);
+  --lx-warn-soft: oklch(0.96 0.045 85);
+  --lx-ok: oklch(0.5 0.11 150);
+  --lx-err: oklch(0.52 0.17 25);
+
+  --lx-radius-s: 6px;
+  --lx-radius: 10px;
+  --lx-shadow: 0 1px 0 oklch(0.25 0.03 225 / 0.04), 0 8px 24px -12px oklch(0.25 0.03 225 / 0.18);
+  --lx-max: 1180px;
+  --lx-gutter: clamp(20px, 4vw, 48px);
+  --lx-code-size: 0.84rem;
+  --lx-code-line: 1.75;
+  --lx-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-theme='dark'],
+:root[data-theme='dark'] {
+  --lx-bg: oklch(0.185 0.02 220);
+  --lx-surface: oklch(0.215 0.022 220);
+  --lx-surface-2: oklch(0.25 0.024 220);
+  --lx-ink: oklch(0.94 0.008 210);
+  --lx-ink-2: oklch(0.8 0.018 210);
+  --lx-ink-3: oklch(0.7 0.02 215);
+  --lx-rule: oklch(0.31 0.022 220);
+  --lx-rule-strong: oklch(0.39 0.024 220);
+
+  --lx-brand: oklch(0.82 0.1 188);
+  --lx-brand-strong: oklch(0.8 0.105 188);
+  --lx-brand-hover: oklch(0.87 0.09 188);
+  --lx-brand-soft: oklch(0.29 0.045 195);
+  --lx-on-brand: oklch(0.2 0.03 210);
+
+  --lx-warn: oklch(0.82 0.12 80);
+  --lx-warn-soft: oklch(0.8 0.12 80 / 0.12);
+  --lx-ok: oklch(0.8 0.12 150);
+  --lx-err: oklch(0.75 0.14 25);
+  --lx-shadow: 0 1px 0 oklch(0 0 0 / 0.2), 0 10px 28px -14px oklch(0 0 0 / 0.6);
+}
+
+/* ---------------------------------------------------------------- v2: night bands, marker, families, scale */
+:root {
+  /* The night band: deep teal ink, for the hero and the closing band, in both themes. */
+  --lx-night: oklch(0.215 0.045 212);
+  --lx-night-2: oklch(0.255 0.045 212);
+  --lx-night-3: oklch(0.33 0.045 210);
+  --lx-night-ink: oklch(0.97 0.008 200);
+  --lx-night-ink-2: oklch(0.84 0.025 205);
+  --lx-night-ink-3: oklch(0.72 0.03 205);
+  --lx-night-brand: oklch(0.85 0.115 183);
+  /* The marker: one saturated yellow, for the one primary action on night. */
+  --lx-marker: oklch(0.89 0.16 96);
+  --lx-marker-ink: oklch(0.24 0.04 100);
+  --lx-paper: oklch(0.972 0.01 198);
+  /* The families of Clarity's primitives (coverage grid), on the hues of the code theme. */
+  --lx-fam-0: oklch(0.6 0.07 235);
+  --lx-fam-1: oklch(0.55 0.15 258);
+  --lx-fam-2: oklch(0.66 0.13 68);
+  --lx-fam-3: oklch(0.55 0.1 192);
+  --lx-fam-4: oklch(0.58 0.2 22);
+  --lx-fam-5: oklch(0.6 0.14 148);
+  --lx-fam-6: oklch(0.56 0.16 328);
+  --lx-fam-7: oklch(0.38 0.03 225);
+  /* Type scale: a ratio of about 1.33, fluid. */
+  --lx-display: clamp(2.6rem, 1.3rem + 4.2vw, 4.75rem);
+  --lx-h1: clamp(2.4rem, 1.5rem + 3vw, 4rem);
+  --lx-h2: clamp(1.9rem, 1.3rem + 2vw, 3rem);
+  --lx-h3: 1.3125rem;
+  --lx-lede: clamp(1.125rem, 1rem + 0.45vw, 1.375rem);
+}
+html[data-theme='dark'],
+:root[data-theme='dark'] {
+  --lx-night: oklch(0.15 0.03 214);
+  --lx-night-2: oklch(0.2 0.035 212);
+  --lx-night-3: oklch(0.3 0.04 210);
+  --lx-paper: oklch(0.205 0.022 218);
+  --lx-fam-0: oklch(0.72 0.06 235);
+  --lx-fam-1: oklch(0.72 0.13 258);
+  --lx-fam-2: oklch(0.8 0.12 75);
+  --lx-fam-3: oklch(0.76 0.1 188);
+  --lx-fam-4: oklch(0.72 0.17 22);
+  --lx-fam-5: oklch(0.78 0.14 148);
+  --lx-fam-6: oklch(0.74 0.14 328);
+  --lx-fam-7: oklch(0.6 0.03 225);
+}

@@ -1,0 +1,76 @@
+// Prepares the content that Starlight builds, at each build: docs/ is the only copy of the guide,
+// so its pages are written into src/content/docs/, a folder that git ignores and that this script
+// empties first; then the reference generated from the compiler. Starlight needs a title in the
+// frontmatter of each page and links written as routes: the H1 of a page becomes its title, and
+// each link becomes a route of the site or a link to GitHub (lib/curation.mjs). Nothing in docs/
+// is changed.
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { BUILT, checkCuration, mapLink } from './curation.mjs';
+import { siteFigures } from './figures.mjs';
+import { DOCS, EDIT_BRANCH, GITHUB, SITE } from './paths.mjs';
+import { commandLine, knownContracts, stdlib, warningsIndex } from './reference.mjs';
+
+checkCuration();
+// Every figure the site quotes is read here first: a sentence that changed fails the build now.
+const figures = siteFigures();
+
+const content = join(SITE, 'src', 'content', 'docs');
+rmSync(content, { recursive: true, force: true });
+// Astro keeps rendered Markdown in a cache that a change of the code theme does not invalidate.
+for (const cache of [join(SITE, '.astro'), join(SITE, 'node_modules', '.astro')]) rmSync(cache, { recursive: true, force: true });
+
+const yaml = s => JSON.stringify(s);
+const write = (route, frontmatter, body) => {
+  const file = join(content, route.replace(/^\/|\/$/g, '') + '.md');
+  mkdirSync(dirname(file), { recursive: true });
+  const fm = Object.entries(frontmatter).map(([k, v]) => `${k}: ${typeof v === 'string' ? yaml(v) : JSON.stringify(v)}`).join('\n');
+  writeFileSync(file, `---\n${fm}\n---\n\n${body.replace(/^\n+/, '')}`);
+};
+
+// The links of one line of prose, as the site serves them; code spans are left as they are.
+function rewriteLine(line, map) {
+  return line.split(/(`+[^`]*`+)/).map(part => part.startsWith('`') ? part : part
+    .replace(/\]\(\s*<?([^)\s>]+)>?((?:\s+"[^"]*")?)\s*\)/g, (m, href, title) => `](${map(href)}${title})`)
+    .replace(/^(\s*\[[^\]]+\]:\s*)(\S+)/, (m, head, href) => head + map(href))
+    .replace(/<a\s+href="([^"]+)"/g, (m, href) => `<a href="${map(href)}"`)).join('');
+}
+// The first sentence of the first paragraph, as plain text: the page's description.
+function description(lines) {
+  const para = [];
+  for (const l of lines) {
+    if (!l.trim()) { if (para.length) break; continue; }
+    if (/^(#|```|<!--|\||-|\*|>|<)/.test(l.trim())) { if (para.length) break; continue; }
+    para.push(l.trim());
+  }
+  const text = para.join(' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/`([^`]*)`/g, '$1').replace(/\*\*?([^*]+)\*\*?/g, '$1');
+  return (text.match(/^.*?[.!?](?=\s|$)/) ?? [text])[0];
+}
+
+let links = 0;
+for (const page of BUILT) {
+  const lines = readFileSync(join(DOCS, page.file), 'utf8').split('\n');
+  const h1 = lines.findIndex(l => l.startsWith('# '));
+  if (h1 < 0) throw new Error(`docs/${page.file} has no title (# …)`);
+  const title = lines[h1].slice(2).replace(/`/g, '').trim();
+  const map = href => mapLink(href, page.route, `docs/${page.file}`);
+  let fence = null;
+  const body = lines.filter((_, i) => i !== h1).map(line => {
+    const marker = line.match(/^\s*(```+|~~~+)/);
+    if (marker) { if (!fence) fence = marker[1][0]; else if (marker[1][0] === fence) fence = null; return line; }
+    if (fence) return line;
+    const out = rewriteLine(line, map);
+    if (out !== line) links++;
+    return out;
+  });
+  write(page.route, { title, description: description(lines.slice(h1 + 1)), editUrl: `${GITHUB}/edit/${EDIT_BRANCH}/docs/${page.file}` }, body.join('\n'));
+}
+
+const reference = [['/reference/stdlib/', stdlib], ['/reference/warnings/', warningsIndex], ['/reference/cli/', commandLine], ['/reference/contracts/', knownContracts]];
+for (const [route, generate] of reference) {
+  const page = generate(route);
+  write(route, { title: page.title, description: page.description, editUrl: false, tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 2 } }, page.body);
+}
+
+console.log(`site: ${BUILT.length} pages of docs/ (${links} lines with links rewritten) and ${reference.length} reference pages; lucidc ${figures.version}, ` +
+  `${figures.warnings} warnings, ${figures.primitives} primitives, ${figures.knownContracts} known contracts`);

@@ -1,0 +1,19 @@
+---
+// The home page of step 15d-2a: what Lucid is, and the way into the documentation. The free
+// pages (home, why, examples, verification, editors, playground) come with step 15d-2b.
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { NAVIGATION } from '../../lib/curation.mjs';
+import '../styles/home.css';
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+---
+<StarlightPage frontmatter={{ title: 'Lucid', description: 'A language for Stacks smart contracts that compiles to readable Clarity.', template: 'splash', tableOfContents: false }}>
+  <p class="lx-home-lede">A language for Stacks smart contracts that compiles to readable Clarity: blocks, infix operators, explicit types and early exits, and nothing else.</p>
+  <div class="lx-home-groups">
+    {NAVIGATION.map(group => (
+      <section>
+        <h2>{group.label}</h2>
+        <ul>{group.items.map(item => <li><a href={base + item.route.slice(1)}>{item.title}</a></li>)}</ul>
+      </section>
+    ))}
+  </div>
+</StarlightPage>

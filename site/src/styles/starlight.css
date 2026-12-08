@@ -1,0 +1,62 @@
+/* Starlight, mapped to the tokens of the site (tokens.css). Starlight's own styles are in cascade
+   layers, so these unlayered rules win without !important. Its header is fixed and opaque. */
+:root {
+  --sl-font: var(--lx-font);
+  --sl-font-mono: var(--lx-mono);
+  --sl-color-white: var(--lx-ink);
+  --sl-color-gray-1: var(--lx-ink);
+  --sl-color-gray-2: var(--lx-ink-2);
+  --sl-color-gray-3: var(--lx-ink-3);
+  --sl-color-gray-4: var(--lx-ink-3);
+  --sl-color-gray-5: var(--lx-rule-strong);
+  --sl-color-gray-6: var(--lx-rule);
+  --sl-color-gray-7: var(--lx-surface);
+  --sl-color-black: var(--lx-bg);
+  --sl-color-accent-low: var(--lx-brand-soft);
+  --sl-color-accent: var(--lx-brand-strong);
+  --sl-color-accent-high: var(--lx-brand);
+  --sl-color-text: var(--lx-ink);
+  --sl-color-text-accent: var(--lx-brand);
+  --sl-color-text-invert: var(--lx-on-brand);
+  --sl-color-bg: var(--lx-bg);
+  --sl-color-bg-nav: var(--lx-bg);
+  --sl-color-bg-sidebar: var(--lx-surface);
+  --sl-color-bg-inline-code: var(--lx-surface-2);
+  --sl-color-hairline: var(--lx-rule);
+  --sl-color-hairline-light: var(--lx-rule);
+  --sl-color-hairline-shade: var(--lx-rule);
+  --sl-text-base: 1rem;
+  --sl-line-height: 1.7;
+  --sl-content-width: 46rem;
+  --sl-nav-height: 4rem;
+}
+.site-title { font-weight: 720; font-size: 1.125rem; letter-spacing: -0.01em; color: var(--lx-ink); gap: 0.5rem; }
+.site-title img { height: 1.625rem; }
+.lx-sl-nav { display: flex; gap: 1.25rem; align-items: center; margin-inline-end: 0.5rem; }
+.lx-sl-nav a { color: var(--lx-ink); font-weight: 600; font-size: 0.9375rem; text-decoration: none; padding: 0; margin: 0; }
+.lx-sl-nav a:hover, .lx-sl-nav a[aria-current='page'] { color: var(--lx-brand); }
+:focus-visible { outline: 2px solid var(--lx-brand); outline-offset: 2px; }
+
+/* Pages: a confident title, headings for long reading. */
+h1#_top { font-size: clamp(2.1rem, 1.6rem + 1.6vw, 2.9rem); line-height: 1.06; letter-spacing: -0.028em; font-weight: 780; text-wrap: balance; }
+.sl-markdown-content :is(h1, h2, h3) { letter-spacing: -0.01em; text-wrap: balance; }
+.sl-markdown-content h2 { font-size: 1.75rem; font-weight: 760; letter-spacing: -0.02em; padding-top: 0.75rem; border-top: 1px solid var(--lx-rule); }
+.sl-markdown-content h3 { font-size: 1.1875rem; font-weight: 680; }
+.sl-markdown-content :is(p, li) { text-wrap: pretty; }
+.sl-markdown-content a { text-underline-offset: 0.18em; }
+.sl-markdown-content :not(pre) > code { border-radius: 4px; padding: 0.1em 0.35em; font-size: 0.875em; }
+.sl-markdown-content table { font-size: 0.9375rem; }
+.sl-markdown-content th { background: var(--lx-surface); }
+
+/* The generated reference. */
+.lx-generated { font-size: 0.875rem; color: var(--lx-ink-2); background: var(--lx-brand-soft); border-radius: 6px; padding: 8px 12px; }
+.sl-markdown-content:has(.lx-generated) td code { background: none; padding: 0; }
+.sl-markdown-content:has(.lx-generated) td:nth-child(2) code, .sl-markdown-content:has(.lx-generated) td:first-child a code { white-space: nowrap; }
+.sl-markdown-content:has(.lx-generated) td small { color: var(--lx-ink-3); }
+.sl-markdown-content:has(.lx-generated) td small code { white-space: normal; }
+.sl-markdown-content details { border: 1px solid var(--lx-rule); border-radius: 8px; padding: 0.5rem 0.9rem; }
+.sl-markdown-content details + details { margin-top: 0.5rem; }
+.sl-markdown-content summary { cursor: pointer; font-weight: 650; }
+.lx-sigs { list-style: none; padding: 0 !important; margin: 0.5rem 0 0 !important; font-size: 0.84rem; }
+.lx-sigs li { margin: 0.2rem 0 !important; }
+.lx-sigs code { background: none !important; padding: 0 !important; white-space: pre-wrap; overflow-wrap: anywhere; }

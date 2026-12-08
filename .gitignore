@@ -6,3 +6,7 @@ node_modules/
 build/
 /bin/
 *.vsix
+# The site: its build, Astro's cache, and the pages that site/lib/sync.mjs writes from docs/
+/site/dist/
+/site/.astro/
+/site/src/content/docs/

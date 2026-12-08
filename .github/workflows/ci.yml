@@ -141,3 +141,42 @@ jobs:
             echo "::error::the tests changed the tree: examples/clarity/, the corpus and the generated parser of editors/tree-sitter-lucid must stay byte-identical"
             exit 1
           fi
+
+  # The site (site/, Astro with Starlight), built as the release workflow builds it: the pages of
+  # docs/, the reference generated from the lucidc of this commit, and every figure read from the
+  # files that produce it. A page that does not build, a link of docs/ that names nothing, a
+  # figure whose sentence changed or a broken link of the built site fails here.
+  site:
+    name: Site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - name: Cache Cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      # The command-line reference is the help of this lucidc.
+      - run: cargo build --release --locked
+      # Pinned by site/package-lock.json, installed without any install script: none is needed.
+      - run: npm ci --ignore-scripts --prefix site
+      - run: npm run build --prefix site
+      - run: npm run check-links --prefix site
