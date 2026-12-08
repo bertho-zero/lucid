@@ -4,7 +4,8 @@
 // (`docs.mjs --programs`), through `compile`; and through `build` (v0.16, step 16a), on every
 // project: each manifest of the repository, with the files it reaches (`../deps` included), the
 // templates of `lucidc new`, and manifests broken or unusual; and through `edit` (v0.16, step
-// 16b-2), the manifests of `lucidc new` edited in place.
+// 16b-2), the manifests of `lucidc new` edited in place; and through `deps` (v0.16, step 16b-3),
+// dependencies fetched from a node on disk as `lucidc deps add` fetches them.
 //
 // The native compiler runs each program with Clarinet and `--message-format json`, and builds
 // each project, copied into a folder of its own, with `lucidc build`. The module must give, with
@@ -346,6 +347,82 @@ for (const p of projects.filter(p => p.where.startsWith('lucidc new'))) {
 }
 if (lucidc.edit({manifest: '{"contracts": [', remove: ['contracts', 0]}).error === undefined) failures.push('a manifest that is not JSON is edited');
 
+// A dependency fetched (v0.16, step 16b-3): the module, given the answers of a node on disk, decides
+// what `lucidc deps add --api file://…` decides against it, the network apart: the same contracts
+// fetched in the same order, the same files, the same manifest once edited with `edit`, and the
+// same refusals.
+const node = join(temporary, 'node');
+const nodeUrl = `file://${node}`;
+const issuer = 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE';
+const price = {name: 'get-price', access: 'read_only', args: [], outputs: {type: {response: {ok: 'uint128', error: 'uint128'}}}};
+function deploy(name, source, functions, height) {
+  for (const kind of ['interface', 'source']) mkdirSync(join(node, 'v2/contracts', kind, issuer), {recursive: true});
+  writeFileSync(join(node, 'v2/contracts/interface', issuer, name), JSON.stringify({functions, variables: [], maps: [], fungible_tokens: [], non_fungible_tokens: [], epoch: 'Epoch30', clarity_version: 'Clarity3'}));
+  writeFileSync(join(node, 'v2/contracts/source', issuer, name), JSON.stringify({source, publish_height: height, proof: ''}));
+}
+deploy('price-feed', '(define-read-only (get-price) (ok u100))\n', [price], 41);
+deploy('price-oracle', ";; The feed of its deployer, the SIP-010 trait and the sBTC token.\n(use-trait ft 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard.sip-010-trait)\n" +
+  "(define-read-only (get-price) (contract-call? .price-feed get-price))\n(define-read-only (supply) (contract-call? 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token get-total-supply))\n",
+  [price, {name: 'supply', access: 'read_only', args: [], outputs: {type: {response: {ok: 'uint128', error: 'none'}}}}], 42);
+deploy('price-index', '(define-read-only (get-price) (contract-call? .price-oracle get-price))\n(define-read-only (direct) (contract-call? .price-feed get-price))\n', [price, {...price, name: 'direct'}], 43);
+deploy('liar', '(define-read-only (get-price) (ok u1))\n', [price, {...price, name: 'set-price', access: 'public'}], 44);
+const reader = '{\n  "contracts": [\n    { "name": "reader", "source": "Reader.luc" }\n  ]\n}\n';
+// The module, the node's answers read from its files: what to write, or a refusal, and the
+// contracts asked for, in order.
+function moduleAdds(manifest, id) {
+  const answers = {}, asked = [];
+  for (;;) {
+    const out = lucidc.deps({add: id, manifest, answers, api: nodeUrl});
+    if (!out.next) return {...out, asked};
+    asked.push(out.next.id);
+    const [address, name] = out.next.id.split('.');
+    const body = kind => (existsSync(join(node, 'v2/contracts', kind, address, name)) ? text(join(node, 'v2/contracts', kind, address, name)) : null);
+    if (out.next.interface !== `${nodeUrl}/v2/contracts/interface/${address}/${name}`) failures.push(`deps: the interface of ${out.next.id} at ${out.next.interface}`);
+    answers[out.next.id] = {interface: body('interface'), source: body('source')};
+  }
+}
+let fetchedCases = 0;
+const fetchedTally = {added: 0, contracts: 0, refused: 0};
+for (const [label, id, before] of [
+  ['a contract alone', `${issuer}.price-feed`, reader],
+  ['a closure, what the compiler knows left out', `${issuer}.price-oracle`, reader],
+  ['a closure, a contract named twice fetched once', `${issuer}.price-index`, reader],
+  ['a closure, what the manifest has left out', `${issuer}.price-index`, reader.replace('  ]\n}', `  ],\n  "dependencies": [{"name": "${issuer}.price-feed", "source": "feed.clar"}]\n}`)],
+  ['a contract that the node does not have', `${issuer}.nowhere`, reader],
+  ['a contract that the compiler knows', 'SP000000000000000000002Q6VF78.pox-4', reader],
+  ['a trait that the compiler gives Clarinet', 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait', reader],
+  ['a source that does not declare its interface', `${issuer}.liar`, reader],
+  ['a dependency already there', `${issuer}.price-feed`, reader.replace('  ]\n}', `  ],\n  "dependencies": [{"name": "${issuer}.price-feed", "source": "feed.clar"}]\n}`)],
+  ['an id that is none', 'SP000000000000000000002Q6VF78', reader],
+  ['a manifest that is not JSON', `${issuer}.price-feed`, '{"contracts": ['],
+]) {
+  fetchedCases++;
+  const folder = join(temporary, `deps-${fetchedCases}`);
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'lucid.json'), before);
+  const added = spawnSync(compiler, ['deps', 'add', id, '--api', nodeUrl, '--message-format', 'json'], {cwd: folder, encoding: 'utf8'});
+  const out = moduleAdds(before, id);
+  const problem = message => failures.push(`deps (${label}): ${message}`);
+  if (added.status === 0) {
+    const written = Object.fromEntries((existsSync(join(folder, 'deps')) ? readdirSync(join(folder, 'deps')) : []).map(f => [`deps/${f}`, text(join(folder, 'deps', f))]));
+    if (out.error) { problem(`refused by the module: ${out.error}`); continue; }
+    if (JSON.stringify([...out.files].sort()) !== JSON.stringify(Object.entries(written).sort())) problem(`the files differ:\n--- native: ${Object.keys(written)}\n--- wasm: ${out.files.map(([path]) => path)}`);
+    const edited = lucidc.edit({manifest: before, add: out.add}).manifest;
+    if (edited !== text(join(folder, 'lucid.json'))) problem(`the manifest differs:\n--- native:\n${text(join(folder, 'lucid.json'))}--- wasm:\n${edited}`);
+    if (`${out.written.join('\n')}\n` !== added.stdout) problem(`the lines differ:\n--- native:\n${added.stdout}--- wasm:\n${out.written.join('\n')}`);
+    fetchedTally.added++;
+    fetchedTally.contracts += out.asked.length;
+    const fetchedIds = out.written.map(l => l.split(': ')[1].split(',')[0]);
+    if (JSON.stringify(fetchedIds) !== JSON.stringify(out.asked)) problem(`asked ${out.asked}, wrote ${fetchedIds}`);
+  } else {
+    fetchedTally.refused++;
+    const [refusal] = added.stderr.trim().split('\n').map(l => JSON.parse(l));
+    const expected = refusal.file === 'lucid.json' ? `lucid.json: ${refusal.message}` : refusal.message;
+    if (out.error !== expected) problem(`the refusal differs:\n--- native: ${expected}\n--- wasm: ${out.error ?? JSON.stringify(out)}`);
+    if (text(join(folder, 'lucid.json')) !== before || existsSync(join(folder, 'deps'))) problem('natively, a refusal wrote something');
+  }
+}
+
 if (failures.length) {
   console.error(failures.join('\n\n'));
   process.exit(1);
@@ -363,4 +440,6 @@ console.log(`wasm: ${projects.length} projects (${manifests.length} manifests of
   `${tally.placed} errors of a manifest at their place in it · ` +
   `${tally.clarity} built, ${tally.contracts} contracts with the same Clarity (${tally.published} published in the repository), ` +
   `${tally.refused} refused, ${tally.clarinet} refused by Clarinet only · build: lucid.json ${ms(buildTimes['lucid.json'])}, ` +
-  `Esbee ${ms(buildTimes[join('corpus', 'esbee-bond-staker', 'lucid.json')])} · ${edits} edits of the manifests of lucidc new, their layout kept`);
+  `Esbee ${ms(buildTimes[join('corpus', 'esbee-bond-staker', 'lucid.json')])} · ${edits} edits of the manifests of lucidc new, their layout kept · ` +
+  `${fetchedCases} dependencies asked of a node on disk as lucidc deps add asks them: ${fetchedTally.added} added (${fetchedTally.contracts} contracts fetched), ` +
+  `the same files, lucid.json and lines, and ${fetchedTally.refused} refusals with the same message`);

@@ -25,6 +25,21 @@ pub fn valid_name(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
 }
 
+// Whether `id` is the identifier of a deployed contract, `ADDRESS.name`, on mainnet (SP, SM) or
+// on a testnet (ST, SN).
+pub fn contract_id(id: &str) -> bool {
+    let Some((issuer, contract)) = id.split_once('.') else {
+        return false;
+    };
+    let alphabet = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    valid_name(contract)
+        && (3..=41).contains(&issuer.len())
+        && ["SP", "ST", "SM", "SN"]
+            .iter()
+            .any(|prefix| issuer.starts_with(prefix))
+        && issuer.bytes().all(|c| alphabet.contains(&c))
+}
+
 // `[A-Z][A-Z0-9]*(_[A-Z0-9]+)*`
 pub fn is_constant(name: &str) -> bool {
     let b = name.as_bytes();

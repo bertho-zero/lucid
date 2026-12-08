@@ -148,8 +148,12 @@ pub fn key(name: &str) -> Step {
 }
 // An error of the manifest `path`, whose text is `text`, about the value at the path `at`.
 pub fn value_error(path: &Path, text: &str, at: &[Step], message: String) -> Failure {
+    value_refusal(text, at, message).at(path, text)
+}
+// The refusal of a manifest whose text is `text`, about the value at the path `at`.
+pub fn value_refusal(text: &str, at: &[Step], message: String) -> Refusal {
     let range = find(text, at, Part::Value);
-    Refusal { message, range }.at(path, text)
+    Refusal { message, range }
 }
 // What a path names: the key of a member, or its value.
 #[derive(Clone, Copy)]
@@ -428,7 +432,8 @@ pub fn with_entries(text: &str, list: &str, entries: &[String]) -> Result<String
 
 // The manifest `text` with the value at `path` set to `value`, written on one line; a key that
 // the root object lacks (`lucidc`, for the pin) is added before its first key, on its own line
-// when the keys are.
+// when the keys are; a key that an entry lacks (the `publish_height` of a dependency fetched by
+// the playground, v0.16, step 16b-3) after its last one, on the line of its keys or on its own.
 pub fn with_value(text: &str, path: &[Step], value: &Value) -> Result<String, String> {
     let mut expected: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let written = value.to_string();
@@ -437,6 +442,37 @@ pub fn with_value(text: &str, path: &[Step], value: &Value) -> Result<String, St
         Some(place) => {
             let (start, end) = place.value;
             format!("{}{written}{}", &text[..start], &text[end..])
+        }
+        None if path.len() > 1 => {
+            let Some((Step::Key(name), parent)) = path.split_last() else {
+                return Err("it has no such value".into());
+            };
+            if !value_at(&mut expected.clone(), parent).is_some_and(|v| v.is_object()) {
+                return Err("it has no such value".into());
+            }
+            let member = format!("{}: {written}", Value::from(name.as_str()));
+            let object = places
+                .iter()
+                .find(|p| p.path == parent)
+                .map(|p| p.value)
+                .ok_or("it has no such value")?;
+            let last = places
+                .iter()
+                .filter(|p| p.path.len() == path.len() && p.path.starts_with(parent))
+                .max_by_key(|p| p.value.1);
+            match last.and_then(|p| Some((p.key?.0, p.value.1))) {
+                Some((key, end)) => {
+                    let line = text[..key].rfind('\n').map_or(0, |n| n + 1);
+                    let indent = &text[line..key];
+                    let gap = if line > object.0 && indent.trim().is_empty() {
+                        format!(",\n{indent}")
+                    } else {
+                        ", ".into()
+                    };
+                    format!("{}{gap}{member}{}", &text[..end], &text[end..])
+                }
+                None => format!("{}{member}{}", &text[..object.0 + 1], &text[object.0 + 1..]),
+            }
         }
         None => {
             let ([Step::Key(name)], Value::Object(_)) = (path, &expected) else {
@@ -470,9 +506,9 @@ pub fn with_value(text: &str, path: &[Step], value: &Value) -> Result<String, St
         }
     };
     let target = match path.split_last() {
-        Some((Step::Key(name), [])) => expected
-            .as_object_mut()
-            .map(|root| root.entry(name.clone()).or_insert(Value::Null)),
+        Some((Step::Key(name), parent)) => value_at(&mut expected, parent)
+            .and_then(Value::as_object_mut)
+            .map(|object| object.entry(name.clone()).or_insert(Value::Null)),
         _ => value_at(&mut expected, path),
     };
     *target.ok_or("it has no such value")? = value.clone();
@@ -518,13 +554,17 @@ pub fn without(text: &str, path: &[Step]) -> Result<String, String> {
 }
 
 // An entry of a list of the manifest, on one line, as `lucidc new` and `lucidc deps add` write
-// them: `{ "name": "vault", "source": "src/Vault.luc" }`.
+// them, `name` and `source` first: `{ "name": "vault", "source": "src/Vault.luc" }`,
+// `{ "name": "SP….token", "source": "deps/SP….token.clar", "publish_height": 7 }`.
 pub fn entry_text(entry: &serde_json::Map<String, Value>) -> String {
     if entry.is_empty() {
         return "{}".into();
     }
-    let members: Vec<String> = entry
+    let first = ["name", "source"];
+    let members: Vec<String> = first
         .iter()
+        .filter_map(|k| entry.get_key_value(*k))
+        .chain(entry.iter().filter(|(k, _)| !first.contains(&k.as_str())))
         .map(|(k, v)| format!("{}: {v}", Value::from(k.as_str())))
         .collect();
     format!("{{ {} }}", members.join(", "))
@@ -1153,5 +1193,25 @@ mod tests {
         );
         assert!(with_value("[]", &pin, &version).is_err());
         assert!(with_value(new, &[key("contracts"), Step::Index(4)], &version).is_err());
+        // A key that an entry lacks, after its last one (v0.16, step 16b-3): on the line of its
+        // keys, or on its own line when they are.
+        let height = [key("dependencies"), Step::Index(0), key("publish_height")];
+        let fetched = "{\n  \"contracts\": [],\n  \"dependencies\": [\n    { \"name\": \"SP2.x\", \"source\": \"deps/SP2.x.clar\" }\n  ]\n}\n";
+        assert_eq!(
+            with_value(fetched, &height, &Value::from(7)).unwrap(),
+            fetched.replace(".clar\" }", ".clar\", \"publish_height\": 7 }")
+        );
+        let lines = "{\"dependencies\": [\n  {\n    \"name\": \"SP2.x\",\n    \"source\": \"x.clar\"\n  }\n]}";
+        assert_eq!(
+            with_value(lines, &height, &Value::from(7)).unwrap(),
+            lines.replace("x.clar\"\n", "x.clar\",\n    \"publish_height\": 7\n")
+        );
+        assert_eq!(
+            with_value(r#"{"dependencies": [{}]}"#, &height, &Value::from(7)).unwrap(),
+            r#"{"dependencies": [{"publish_height": 7}]}"#
+        );
+        let listed = [key("contracts"), Step::Index(0), key("source"), key("x")];
+        assert!(with_value(new, &listed, &version).is_err());
+        assert!(with_value(fetched, &[key("dependencies"), key("x")], &version).is_err());
     }
 }

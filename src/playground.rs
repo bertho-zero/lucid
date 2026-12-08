@@ -36,19 +36,39 @@
 //
 // `edit`, the text of a manifest changed as the files of the playground change (v0.16, step
 // 16b-2), its layout kept as `lucidc deps add` keeps it (manifest.rs): an entry added to a list,
-// a value set or added at the root, an entry removed. Input, JSON, one change:
+// a value set, or added at the root or to an entry, an entry removed. Input, JSON, one change:
 //   {"manifest": "{ … }", "add": ["contracts", {"name": "vault", "source": "src/Vault.luc"}]}
 //   {"manifest": "{ … }", "set": [["contracts", 1, "source"], "src/Safe.luc"]}
 //   {"manifest": "{ … }", "remove": ["contracts", 1]}
 // Output, JSON: {"manifest": "{ … }"}, the text edited, or {"error": "…"}, why it was not.
+// `add` takes several entries after the list, added in their order.
 //
-// In WebAssembly (wasm/build.sh), five functions: `lucid_alloc(len)` gives a buffer for the
-// input, `lucid_compile(ptr, len)`, `lucid_build(ptr, len)` and `lucid_edit(ptr, len)` take it
-// and return a buffer, a length of 4 bytes, little endian, then the output, which
-// `lucid_free(ptr, 4 + length)` releases (wasm/lucidc.mjs).
+// `deps`, a dependency fetched as `lucidc deps add` fetches it (v0.16, step 16b-3), the network
+// left to the caller: the module says what to fetch next, then what to write (fetch.rs). Input,
+// JSON:
+//   {"add": "SP….name", "manifest": "{ … }",
+//    "answers": {"SP….name": {"interface": "{ … }", "source": "{ … }"}, …},
+//    "api": "https://…"}                                       optional, as `--api`
+// `add` the contract asked for, or `fetch` instead, a dependency that the manifest names and whose
+// files the project lacks, fetched into its `source`, its entry kept; `answers` the bodies that the
+// node gave for each contract fetched so far, `null` for one that it does not have (a 404).
+// Output, JSON, one of:
+//   {"error": "…"}                                             a refusal of `deps add`
+//   {"next": {"id": "…", "caller": "…" | null, "interface": URL, "source": URL},
+//    "done": 1, "known": 2}                                    the contract to fetch next
+//   {"files": [["deps/SP….name.clar", "…"], …], "add": ["dependencies", {…}, …] | null,
+//    "set": [["dependencies", 0, "publish_height"], 41] | null, "written": ["…", …]}
+// The last, once every contract is fetched and checked: the files to write, each path and text,
+// in the order of `deps add` (the contract asked for first), and the changes of the manifest to
+// make with `edit`; nothing is written before.
+//
+// In WebAssembly (wasm/build.sh), six functions: `lucid_alloc(len)` gives a buffer for the
+// input, `lucid_compile(ptr, len)`, `lucid_build(ptr, len)`, `lucid_edit(ptr, len)` and
+// `lucid_deps(ptr, len)` take it and return a buffer, a length of 4 bytes, little endian, then
+// the output, which `lucid_free(ptr, 4 + length)` releases (wasm/lucidc.mjs).
 use crate::diagnostics::{Diagnostic, Failure, Stage};
 use crate::{
-    clarity_version, compile_input, docs, manifest, modules, warnings_of, Contract, EPOCH,
+    clarity_version, compile_input, docs, fetch, manifest, modules, warnings_of, Contract, EPOCH,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -101,6 +121,75 @@ pub fn edit(input: &str) -> String {
     };
     format!(r#"{{"{key}":{}}}"#, serde_json::Value::from(value))
 }
+// The output of `deps` for an input, both JSON.
+pub fn deps(input: &str) -> String {
+    let out = fetching(input).unwrap_or_else(|e| serde_json::json!({ "error": e }));
+    out.to_string()
+}
+// A dependency added (or fetched into the files that the manifest names), as far as the answers
+// of the input go: the contract to fetch next, or what to write. The input is read as JSON, as
+// `edit`'s, without a type of its own: smaller in the module.
+fn fetching(input: &str) -> Result<serde_json::Value, String> {
+    use serde_json::{json, Value};
+    let wrong = |what: &str| format!("the input of the playground: {what}");
+    let input: Value = serde_json::from_str(input).map_err(|e| wrong(&e.to_string()))?;
+    let fields = input.as_object().ok_or_else(|| wrong("not an object"))?;
+    let keys = ["manifest", "add", "fetch", "answers", "api"];
+    if let Some(key) = fields.keys().find(|k| !keys.contains(&k.as_str())) {
+        return Err(wrong(&format!("unknown field `{key}`")));
+    }
+    let text = |key: &str| fields.get(key).and_then(Value::as_str);
+    let manifest =
+        text("manifest").ok_or_else(|| wrong("`manifest` is the text of the manifest"))?;
+    let (id, start): (_, fn(&str, &str) -> _) = match (text("add"), text("fetch")) {
+        (Some(id), None) => (id, fetch::Add::new),
+        (None, Some(id)) => (id, fetch::Add::missing),
+        _ => return Err(wrong("`add` or `fetch`, the id of a contract")),
+    };
+    let mut adding = start(manifest, id).map_err(|refused| match refused {
+        fetch::Refused::Id(message) => message,
+        fetch::Refused::Manifest(refusal) => format!("lucid.json: {}", refusal.message),
+    })?;
+    while let Some((next, caller)) = adding.next().cloned() {
+        let base = fetch::node(&next, text("api"));
+        let Some(answer) = fields.get("answers").and_then(|a| a.get(&next)) else {
+            let (interface, source) = fetch::urls(&base, &next);
+            let (done, known) = adding.count();
+            return Ok(json!({
+                "next": {"id": next, "caller": caller, "interface": interface, "source": source},
+                "done": done,
+                "known": known,
+            }));
+        };
+        // A body, or none: the node does not have it.
+        let body = |key: &str| match answer.get(key) {
+            Some(Value::String(body)) => Ok(Some(body.as_bytes())),
+            None | Some(Value::Null) => Ok(None),
+            Some(_) => Err(wrong("an answer is the text of a body, or null")),
+        };
+        let served = body("interface")?.map(<[u8]>::to_vec);
+        adding.take(&base, served, body("source")?)?;
+    }
+    let written = adding.written();
+    let files: Vec<Value> = written
+        .files
+        .into_iter()
+        .map(|(path, bytes)| json!([path, String::from_utf8_lossy(&bytes)]))
+        .collect();
+    let add = (!written.entries.is_empty()).then(|| {
+        let entries = written.entries.into_iter().map(Value::Object);
+        Value::Array(
+            std::iter::once("dependencies".into())
+                .chain(entries)
+                .collect(),
+        )
+    });
+    let set = written
+        .height
+        .map(|(index, height)| json!([["dependencies", index, "publish_height"], height]));
+    Ok(json!({"files": files, "add": add, "set": set, "written": written.lines}))
+}
+
 // The input of `edit`, a manifest and one change, read and made.
 fn edit_manifest(input: &str) -> Result<String, String> {
     use serde_json::Value;
@@ -128,8 +217,15 @@ fn edit_manifest(input: &str) -> Result<String, String> {
     };
     let edited = match changes[..] {
         [(change, Value::Array(args))] => match (change.as_str(), &args[..]) {
-            ("add", [Value::String(list), Value::Object(entry)]) => {
-                manifest::with_entries(text, list, &[manifest::entry_text(entry)])
+            ("add", [Value::String(list), entries @ ..])
+                if !entries.is_empty() && entries.iter().all(Value::is_object) =>
+            {
+                let entries: Vec<String> = entries
+                    .iter()
+                    .filter_map(Value::as_object)
+                    .map(manifest::entry_text)
+                    .collect();
+                manifest::with_entries(text, list, &entries)
             }
             ("set", [at, value]) => manifest::with_value(text, &path(at)?, value),
             ("remove", _) => manifest::without(text, &path(&Value::Array(args.clone()))?),
@@ -272,6 +368,10 @@ mod exports {
     #[no_mangle]
     pub extern "C" fn lucid_edit(ptr: *mut u8, len: usize) -> *mut u8 {
         reply(ptr, len, super::edit)
+    }
+    #[no_mangle]
+    pub extern "C" fn lucid_deps(ptr: *mut u8, len: usize) -> *mut u8 {
+        reply(ptr, len, super::deps)
     }
     // The output of `entry` for the input at `ptr`, after its length.
     fn reply(ptr: *mut u8, len: usize, entry: fn(&str) -> String) -> *mut u8 {
@@ -487,5 +587,121 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("the input of the playground: "));
+        // Several entries at once, in their order (v0.16, step 16b-3), `name` and `source` first.
+        let two = edited(serde_json::json!({"manifest": text, "add": ["dependencies",
+            {"publish_height": 7, "source": "deps/SP2.x.clar", "name": "SP2.x"},
+            {"name": "SP2.y", "source": "deps/SP2.y.clar", "publish_height": 8}]}));
+        assert_eq!(
+            two["manifest"],
+            text.replace(
+                "  ]\n}",
+                "  ],\n  \"dependencies\": [\n    { \"name\": \"SP2.x\", \"source\": \"deps/SP2.x.clar\", \"publish_height\": 7 },\n    { \"name\": \"SP2.y\", \"source\": \"deps/SP2.y.clar\", \"publish_height\": 8 }\n  ]\n}"
+            )
+        );
+    }
+
+    // A dependency fetched as `lucidc deps add` fetches it, the network left to the caller: the
+    // contract to fetch, then the one that its source names, then what to write; a refusal of
+    // `deps add`, a 404, an input that is not the playground's.
+    #[test]
+    fn a_dependency_is_fetched_as_deps_add_fetches_it() {
+        let deps = |input: serde_json::Value| -> serde_json::Value {
+            serde_json::from_str(&super::deps(&input.to_string())).expect("JSON")
+        };
+        let manifest =
+            "{\n  \"contracts\": [\n    { \"name\": \"reader\", \"source\": \"Reader.luc\" }\n  ]\n}\n";
+        let deployer = "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00";
+        let (oracle, feed) = (
+            format!("{deployer}.price-oracle"),
+            format!("{deployer}.price-feed"),
+        );
+        let answer = |source: &str, height: u64| {
+            let interface = serde_json::json!({"functions": [{"name": "get-price",
+                "access": "read_only", "args": [], "outputs": {"type": {"response":
+                {"ok": "uint128", "error": "uint128"}}}}], "epoch": "Epoch30",
+                "clarity_version": "Clarity3"});
+            serde_json::json!({"interface": interface.to_string(),
+                "source": serde_json::json!({"source": source, "publish_height": height}).to_string()})
+        };
+        let oracle_source =
+            "(define-read-only (get-price) (contract-call? .price-feed get-price))\n";
+        let feed_source = "(define-read-only (get-price) (ok u1))\n";
+        let first = deps(serde_json::json!({"add": oracle, "manifest": manifest}));
+        assert_eq!(first["next"]["id"], oracle.as_str());
+        assert_eq!(first["next"]["caller"], serde_json::Value::Null);
+        assert_eq!(
+            first["next"]["interface"],
+            format!("https://api.hiro.so/v2/contracts/interface/{deployer}/price-oracle")
+        );
+        assert_eq!((&first["done"], &first["known"]), (&0.into(), &1.into()));
+        let mut answers = serde_json::Map::new();
+        answers.insert(oracle.clone(), answer(oracle_source, 42));
+        let second =
+            deps(serde_json::json!({"add": oracle, "manifest": manifest, "answers": answers}));
+        assert_eq!(second["next"]["id"], feed.as_str());
+        assert_eq!(second["next"]["caller"], oracle.as_str());
+        assert_eq!((&second["done"], &second["known"]), (&1.into(), &2.into()));
+        answers.insert(feed.clone(), answer(feed_source, 41));
+        let done =
+            deps(serde_json::json!({"add": oracle, "manifest": manifest, "answers": answers}));
+        assert_eq!(
+            done["files"][0],
+            serde_json::json!([format!("deps/{oracle}.clar"), oracle_source])
+        );
+        assert_eq!(
+            done["files"][3],
+            serde_json::json!([
+                format!("deps/{feed}.json"),
+                "{\"clarity_version\":\"Clarity3\",\"epoch\":\"Epoch30\"}\n"
+            ])
+        );
+        assert_eq!(done["add"][0], "dependencies");
+        assert_eq!(done["add"][2]["publish_height"], 41);
+        assert_eq!(done["set"], serde_json::Value::Null);
+        assert_eq!(
+            done["written"][1],
+            format!("deps/{feed}.clar: {feed}, published at height 41, called by {oracle}")
+        );
+        let edited =
+            edit(&serde_json::json!({"manifest": manifest, "add": done["add"]}).to_string());
+        let edited: serde_json::Value = serde_json::from_str(&edited).unwrap();
+        assert!(edited["manifest"].as_str().unwrap().contains(&format!(
+            "    {{ \"name\": \"{oracle}\", \"source\": \"deps/{oracle}.clar\", \"publish_height\": 42 }},\n"
+        )));
+
+        // Refusals: the messages of `deps add`, a manifest's after its name.
+        let known = deps(
+            serde_json::json!({"add": "SP000000000000000000002Q6VF78.pox-4", "manifest": manifest}),
+        );
+        assert_eq!(known["error"], "`SP000000000000000000002Q6VF78.pox-4` is known to the compiler, and Clarinet provides it: a source imports it with no dependency");
+        let missing = deps(serde_json::json!({"add": oracle, "manifest": manifest,
+            "answers": {&oracle: {"interface": null, "source": null}}}));
+        assert_eq!(
+            missing["error"],
+            format!("`{oracle}` is not deployed: https://api.hiro.so does not have it")
+        );
+        let twice = deps(serde_json::json!({"add": oracle, "manifest": edited["manifest"]}));
+        assert!(twice["error"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("lucid.json: `{oracle}` is already a dependency")));
+        // Fetched into the files that the manifest names, its height set.
+        let named = deps(
+            serde_json::json!({"fetch": feed, "manifest": edited["manifest"],
+            "answers": {&feed: answer(feed_source, 41)}}),
+        );
+        assert_eq!(
+            named["files"][0],
+            serde_json::json!([format!("deps/{feed}.clar"), feed_source])
+        );
+        assert_eq!(named["add"], serde_json::Value::Null);
+        assert_eq!(named["set"], serde_json::Value::Null);
+        let wrong = deps(serde_json::json!({"add": oracle}));
+        assert!(wrong["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("the input of the playground: "));
+        let both = deps(serde_json::json!({"add": oracle, "fetch": oracle, "manifest": manifest}));
+        assert!(both["error"].as_str().unwrap().contains("`add` or `fetch`"));
     }
 }

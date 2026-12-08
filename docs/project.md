@@ -167,6 +167,8 @@ $ lucidc deps check
 
 These two commands are the only ones that use the network, through `curl`; a build reads the files, and names the command that fetches a missing one.
 
+The [playground](https://bertho-zero.github.io/lucid/playground/) fetches the same way. *Add dependency* takes the id, and writes what `lucidc deps add` writes; a dependency that `lucid.json` names but the project lacks offers *Fetch* beside its error, which writes its files where its entry says. Your browser asks Hiro's API of the network of the address, and the page writes nothing until every contract is fetched: a refusal, an error of the network or *Cancel* leaves the project as it was.
+
 ## Error messages
 
 The compiler writes its diagnostics to standard error, in the format of gcc and clang: the file, the line and the column, `error:` and the message, then the line of the source with what the error is about underlined. A warning has `warning[name]:` instead of `error:` ([Warnings](warnings.md)).

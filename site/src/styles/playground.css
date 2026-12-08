@@ -64,10 +64,16 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-file[aria-current='true'] { background: var(--lx-brand-soft); color: var(--lx-ink); }
 .pg-file__name { font: 600 0.8125rem/1.35 var(--lx-mono); overflow-wrap: anywhere; }
 .pg-file__dir { font-weight: 400; color: var(--lx-ink-3); }
-.pg-file__kind { font-size: 0.75rem; line-height: 1.35; color: var(--lx-ink-3); }
+.pg-file__kind { font-size: 0.75rem; line-height: 1.35; color: var(--lx-ink-3); overflow-wrap: anywhere; }
 .pg-file--unlisted .pg-file__kind { color: var(--lx-warn); }
 .pg-file__count--error { color: var(--lx-err); font-weight: 600; }
 .pg-file__count--warning { color: var(--lx-warn); font-weight: 600; }
+/* A file of a deployed dependency that the project lacks, with Fetch (v0.16, step 16b-3). */
+.pg-missing { display: flex; align-items: center; gap: 6px; }
+.pg-file--missing, .pg-file--missing:hover { cursor: default; background: none; color: var(--lx-ink-2); }
+.pg-file--missing .pg-file__name { font-weight: 400; color: var(--lx-ink-3); text-decoration: line-through; text-decoration-color: var(--lx-rule-strong); }
+.pg-file--missing .pg-file__kind { color: var(--lx-err); }
+.pg-missing .pg-btn { flex: none; }
 .pg-files__actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 16px 12px; }
 .pg-form { display: grid; gap: 6px; padding: 6px 16px 12px; font-size: 0.75rem; }
 .pg-form__label { font-weight: 600; color: var(--lx-ink); font-size: 0.8125rem; }
@@ -75,7 +81,10 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-form__input:focus-visible { outline-offset: 0; }
 .pg-form__input[aria-invalid='true'] { border-color: var(--lx-err); }
 .pg-form__hint, .pg-form__error { margin: 0; line-height: 1.4; color: var(--lx-ink-3); text-wrap: pretty; }
-.pg-form__error { color: var(--lx-err); font-weight: 600; }
+.pg-form__error { color: var(--lx-err); font-weight: 600; overflow-wrap: anywhere; }
+.pg-form__progress { margin: 0; line-height: 1.4; color: var(--lx-ink-2); overflow-wrap: anywhere; text-wrap: pretty; }
+.pg-form.is-fetching .pg-form__progress::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--lx-warn); animation: pg-pulse 1s ease-in-out infinite alternate; }
+@keyframes pg-pulse { from { opacity: 0.35; } }
 .pg-form__actions { display: flex; gap: 6px; }
 
 /* The editor: the head of its file, what it is and its actions, or the rename; an offer. */
@@ -127,6 +136,10 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-list button:hover:not(:disabled) { background: var(--lx-bg); }
 .pg-list button:disabled { cursor: default; }
 .pg-clarinet-error { cursor: default; }
+.pg-list .pg-problem--fetch { display: flex; align-items: center; }
+.pg-list .pg-problem--fetch [data-problem] { flex: 1; min-width: 0; }
+.pg-list .pg-problem--fetch .pg-btn { display: inline-block; width: auto; flex: none; margin-right: 16px; padding: 6px 9px; background: var(--lx-bg); border: 1px solid var(--lx-rule-strong); }
+.pg-list .pg-problem--fetch .pg-btn:hover:not(:disabled) { background: var(--lx-surface); }
 .pg-sev { font: 700 0.75rem/1.6 var(--lx-font); text-transform: none; white-space: nowrap; }
 .pg-sev code { font: 600 0.75rem var(--lx-mono); }
 .pg-sev--error { color: var(--lx-err); }
@@ -142,6 +155,8 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-warn { color: var(--lx-warn) !important; }
 .pg-call { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 10px; align-items: end; }
 .pg-call .pg-btn { min-height: 36px; }
+.pg-call > * { min-width: 0; }
+.pg-call select { width: 100%; text-overflow: ellipsis; }
 .pg-log { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .pg-log > li { border: 1px solid var(--lx-rule); border-radius: 6px; background: var(--lx-bg); padding: 8px 12px; display: grid; gap: 4px; font-size: 0.8125rem; }
 .pg-log > li.is-error { border-color: color-mix(in oklch, var(--lx-err) 55%, transparent); }
@@ -174,4 +189,5 @@ button.pg-tab:hover { color: var(--lx-ink); }
 }
 @media (prefers-reduced-motion: reduce) {
   .pg-btn, .pg-file { transition: none; }
+  .pg-form.is-fetching .pg-form__progress::before { animation: none; }
 }

@@ -65,14 +65,16 @@ const label = key => data.examples.find(e => e.key === key).label;
       <div class="pg-files__actions" data-hidden-by-form>
         <button type="button" class="pg-btn pg-btn--small" data-new-contract data-ready disabled>New contract</button>
         <button type="button" class="pg-btn pg-btn--small" data-new-file data-ready disabled>New file</button>
+        <button type="button" class="pg-btn pg-btn--small" data-add-dependency data-ready disabled>Add dependency</button>
       </div>
       <form class="pg-form" data-new hidden>
         <label class="pg-form__label" for="pg-new-input" data-form-label>New contract</label>
         <input class="pg-form__input" id="pg-new-input" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="pg-new-hint pg-new-error">
         <p class="pg-form__hint" id="pg-new-hint" data-form-hint></p>
         <p class="pg-form__error" id="pg-new-error" data-form-error role="alert" hidden></p>
+        <p class="pg-form__progress" data-form-progress role="status" hidden></p>
         <div class="pg-form__actions">
-          <button type="submit" class="pg-btn pg-btn--primary pg-btn--small">Create</button>
+          <button type="submit" class="pg-btn pg-btn--primary pg-btn--small" data-form-submit>Create</button>
           <button type="button" class="pg-btn pg-btn--small" data-form-cancel>Cancel</button>
         </div>
       </form>
@@ -132,6 +134,7 @@ const label = key => data.examples.find(e => e.key === key).label;
     <p class="pg-foot">
       Built in your browser by lucidc {data.version}, compiled to WebAssembly: the compiler of the command line, which builds the project as <code>lucidc build</code> does.
       Your changes stay in this browser, a draft for each example; a link carries them, and <i>Download project</i> gives the project as <code>lucidc new</code> writes it.
+      A deployed contract is fetched by <i>Add dependency</i> as <code>lucidc deps add</code> fetches it, with the contracts that it calls, from <a href="https://docs.hiro.so/">Hiro's API</a> of its network, which your browser asks for those contracts only.
       Validated and run by the <a href={SDK_LICENCES[0].home}>Clarinet SDK for the Web</a> {sdkVersion}, under the GPL-3.0 (<a href={`${base}${SDK_LICENCES[0].file}`}>its licence</a>; <a href={`${base}licences/`}>the others it bundles</a>).
       Clarinet's lints are not run here: <code>lucidc build</code> reports them.
       <noscript>The playground needs JavaScript and WebAssembly.</noscript>

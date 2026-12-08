@@ -1,11 +1,12 @@
 // `lucidc deps add` and `lucidc deps check` (v0.15, step 15c-1): the Clarity dependencies of a
 // project, fetched from a Stacks node. They are the only commands of the compiler that use the
 // network, through curl, which `lucidc` runs as it runs Clarinet; `build`, `check` and `lsp` read
-// the files that they write.
+// the files that they write. What they decide, the node, the checks of its answers, what remains
+// to fetch and what is written, is fetch.rs, which the playground shares (v0.16, step 16b-3); here
+// are the network and the disk.
 use crate::diagnostics::{Diagnostic, Stage};
-use crate::{ast::Sexp, lexer::Lexer, manifest, names, validate, Failure};
+use crate::{fetch, manifest, names, Failure};
 use serde_json::Value;
-use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -87,27 +88,6 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
     }
 }
 
-// A deployed contract, as the node serves it.
-struct Fetched {
-    id: String,
-    source: String,
-    publish_height: u64,
-    // The interface, as served, and read.
-    served: Vec<u8>,
-    interface: Value,
-}
-
-// The node that serves `id`: the one given, or the API of Hiro on the network of its address.
-fn node(id: &str, api: Option<&str>) -> String {
-    match api {
-        Some(api) => api.trim_end_matches('/').to_owned(),
-        None if id.starts_with("ST") || id.starts_with("SN") => {
-            "https://api.testnet.hiro.so".into()
-        }
-        None => "https://api.hiro.so".into(),
-    }
-}
-
 // The body at `url`, through curl; `None` when there is none: a 404, or a missing file for a
 // node copied on disk (`file://`, the tests).
 fn get(url: &str) -> Result<Option<Vec<u8>>, String> {
@@ -137,192 +117,64 @@ fn get(url: &str) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
-// The source and the interface of `id`, the source checked against the interface: the same
-// public and read-only functions, with parameters of the same types.
-fn fetch(id: &str, api: Option<&str>) -> Result<Fetched, String> {
-    let (address, name) = id.split_once('.').expect("a contract id");
-    let base = node(id, api);
-    let missing = || format!("`{id}` is not deployed: {base} does not have it");
-    let served =
-        get(&format!("{base}/v2/contracts/interface/{address}/{name}"))?.ok_or_else(missing)?;
-    let body = get(&format!(
-        "{base}/v2/contracts/source/{address}/{name}?proof=0"
-    ))?
-    .ok_or_else(missing)?;
-    let interface: Value = serde_json::from_slice(&served)
-        .map_err(|e| format!("the interface of `{id}` from {base}: {e}"))?;
-    let body: Value = serde_json::from_slice(&body)
-        .map_err(|e| format!("the source of `{id}` from {base}: {e}"))?;
-    let (Some(source), Some(publish_height)) =
-        (body["source"].as_str(), body["publish_height"].as_u64())
-    else {
-        return Err(format!(
-            "the answer for the source of `{id}` from {base} has no `source` or no \
-             `publish_height`"
-        ));
+// The answers of the node that serves `id` (fetch.rs, `node`): its interface, then its source
+// when it has the interface; `None` for one that it does not have.
+type Answers = (String, Option<Vec<u8>>, Option<Vec<u8>>);
+fn ask(id: &str, api: Option<&str>) -> Result<Answers, String> {
+    let base = fetch::node(id, api);
+    let (interface, source) = fetch::urls(&base, id);
+    let served = get(&interface)?;
+    let body = match served {
+        Some(_) => get(&source)?,
+        None => None,
     };
-    for key in ["epoch", "clarity_version"] {
-        if !interface[key].is_string() {
-            return Err(format!(
-                "the interface of `{id}` from {base} has no `{key}`"
-            ));
-        }
-    }
-    let declared = names::Interface::from_clarity(source)
-        .ok_or_else(|| format!("the source of `{id}` from {base} is not readable Clarity"))?;
-    let typed = names::Interface::from_contract_interface(&interface)
-        .map_err(|e| format!("the interface of `{id}` from {base}: {e}"))?;
-    declared.typed_by(typed).map_err(|e| {
-        let what = e.trim_start_matches("this interface does not match the source beside it: ");
-        format!("the source of `{id}` from {base} does not match its interface: {what}")
-    })?;
-    Ok(Fetched {
-        id: id.to_owned(),
-        source: source.to_owned(),
-        publish_height,
-        served,
-        interface,
-    })
+    Ok((base, served, body))
 }
-
-// The epoch and the Clarity version of a contract: the `.json` of a contract fetched because
-// another one calls it, which no Lucid source calls, so that Lucid need not type it.
-fn metadata(interface: &Value) -> String {
-    let metadata = serde_json::json!({
-        "epoch": interface["epoch"],
-        "clarity_version": interface["clarity_version"],
-    });
-    format!("{metadata}\n")
-}
-
-// The contracts that a Clarity source names, `'ADDRESS.name` and `.name` (of its deployer), with
-// a trait after them or not; not in a comment nor in a string.
-fn references(source: &str, deployer: &str) -> BTreeSet<String> {
-    fn walk(form: &Sexp, deployer: &str, out: &mut BTreeSet<String>) {
-        if form.items.is_empty() {
-            let text = form.text.as_str();
-            let id = if let Some(qualified) = text.strip_prefix('\'') {
-                qualified.split('.').take(2).collect::<Vec<_>>().join(".")
-            } else if let Some(local) = text.strip_prefix('.') {
-                format!("{deployer}.{}", local.split('.').next().unwrap_or(""))
-            } else {
-                String::new()
-            };
-            if validate::contract_id(&id) {
-                out.insert(id);
-            }
-        }
-        for item in &form.items {
-            walk(item, deployer, out);
-        }
-    }
-    let mut out = BTreeSet::new();
-    let closed = format!("{source}\n}}");
-    for form in Lexer::new(&closed).native_forms(0).unwrap_or_default() {
-        walk(&form, deployer, &mut out);
-    }
-    out
+// The source and the interface of `id`, the source checked against the interface (fetch.rs).
+fn fetch(id: &str, api: Option<&str>) -> Result<fetch::Fetched, String> {
+    let (base, served, body) = ask(id, api)?;
+    fetch::read(id, &base, served, body.as_deref())
 }
 
 // The text of a manifest and its dependencies. Its errors stand at their place in it (v0.16).
 fn manifest(path: &Path) -> Result<(String, Vec<Value>), Failure> {
-    let text = fs::read_to_string(path)
-        .map_err(|e| Stage::Project.fail(format!("{}: {e}", path.display())))?;
-    let value: Value = serde_json::from_str(&text)
-        .map_err(|e| manifest::Refusal::json(&text, &e).at(path, &text))?;
-    let dependencies = match value.get("dependencies") {
-        None => vec![],
-        Some(Value::Array(list)) => list.clone(),
-        Some(_) => {
-            let message = "`dependencies` is not a list".to_owned();
-            let at = [manifest::key("dependencies")];
-            return Err(manifest::value_error(path, &text, &at, message));
-        }
-    };
+    let text = read(path)?;
+    let dependencies = fetch::dependencies(&text).map_err(|r| r.at(path, &text))?;
     Ok((text, dependencies))
 }
-// The path of the field `field` of the dependency `index` in the manifest.
-fn field(index: usize, field: &str) -> [manifest::Step; 3] {
-    [
-        manifest::key("dependencies"),
-        manifest::Step::Index(index),
-        manifest::key(field),
-    ]
+fn read(path: &Path) -> Result<String, Failure> {
+    fs::read_to_string(path).map_err(|e| Stage::Project.fail(format!("{}: {e}", path.display())))
 }
 
+// The contract, then each one that a fetched source names but those that the compiler knows and
+// those already there, with the contract that calls it (fetch.rs, `Add`); written once everything
+// is fetched and checked: a refusal writes nothing.
 fn add(path: &Path, id: &str, api: Option<&str>) -> Result<(), Failure> {
     let cli = |message: String| Stage::Cli.fail(message);
     let project = |message: String| Stage::Project.fail(message);
-    if !validate::contract_id(id) {
-        return Err(cli(format!(
-            "`{id}` is not the id of a deployed contract, ADDRESS.name"
-        )));
+    if let Some(refusal) = fetch::refused(id) {
+        return Err(cli(refusal));
     }
-    if let Some(reason) = names::provided(id) {
-        return Err(cli(format!(
-            "`{id}` is known to the compiler, and {reason}: a source imports it with no \
-             dependency"
-        )));
+    let text = read(path)?;
+    let mut adding = fetch::Add::new(&text, id).map_err(|refused| match refused {
+        fetch::Refused::Id(message) => cli(message),
+        fetch::Refused::Manifest(refusal) => refusal.at(path, &text),
+    })?;
+    while let Some((next, _)) = adding.next().cloned() {
+        let (base, served, body) = ask(&next, api).map_err(cli)?;
+        adding.take(&base, served, body.as_deref()).map_err(cli)?;
     }
-    let (text, dependencies) = manifest(path)?;
-    let mut seen: BTreeSet<String> = dependencies
-        .iter()
-        .filter_map(|d| d["name"].as_str().map(str::to_owned))
-        .collect();
-    if !seen.insert(id.to_owned()) {
-        let message = format!(
-            "`{id}` is already a dependency; `lucidc deps check` compares it with the deployed \
-             contract"
-        );
-        let index = dependencies.iter().position(|d| d["name"] == id);
-        let at = field(index.expect("a name of the dependencies"), "name");
-        return Err(manifest::value_error(path, &text, &at, message));
-    }
-    // The contract, then each one that a fetched source names but those that the compiler knows
-    // and those already there, with the contract that calls it.
-    let mut queue = VecDeque::from([(id.to_owned(), None::<String>)]);
-    let mut fetched = vec![];
-    while let Some((next, caller)) = queue.pop_front() {
-        let contract = fetch(&next, api).map_err(cli)?;
-        let deployer = next.split_once('.').map_or("", |(address, _)| address);
-        for called in references(&contract.source, deployer) {
-            if names::provided(&called).is_none() && seen.insert(called.clone()) {
-                queue.push_back((called, Some(next.clone())));
-            }
-        }
-        fetched.push((contract, caller));
-    }
-    // Written once everything is fetched and checked: a refusal writes nothing.
+    let written = adding.written();
     let root = path.parent().unwrap_or(Path::new(""));
     let write = |file: &Path, bytes: &[u8]| {
         fs::write(file, bytes).map_err(|e| project(format!("{}: {e}", file.display())))
     };
     let folder = root.join("deps");
     fs::create_dir_all(&folder).map_err(|e| project(format!("{}: {e}", folder.display())))?;
-    let mut entries = vec![];
-    let mut written = vec![];
-    for (contract, caller) in &fetched {
-        let source = format!("deps/{}.clar", contract.id);
-        write(&root.join(&source), contract.source.as_bytes())?;
-        let beside = root.join(format!("deps/{}.json", contract.id));
-        match caller {
-            None => write(&beside, &contract.served)?,
-            Some(_) => write(&beside, metadata(&contract.interface).as_bytes())?,
-        }
-        entries.push(format!(
-            "{{ \"name\": {}, \"source\": {}, \"publish_height\": {} }}",
-            Value::from(contract.id.as_str()),
-            Value::from(source.as_str()),
-            contract.publish_height
-        ));
-        let called = caller
-            .as_ref()
-            .map_or(String::new(), |c| format!(", called by {c}"));
-        written.push(format!(
-            "{source}: {}, published at height {}{called}",
-            contract.id, contract.publish_height
-        ));
+    for (file, bytes) in &written.files {
+        write(&root.join(file), bytes)?;
     }
+    let entries: Vec<String> = written.entries.iter().map(manifest::entry_text).collect();
     let edited = manifest::with_entries(&text, "dependencies", &entries).map_err(|e| {
         project(format!(
             "{}: {e}; add to its `dependencies`: {}",
@@ -331,7 +183,7 @@ fn add(path: &Path, id: &str, api: Option<&str>) -> Result<(), Failure> {
         ))
     })?;
     write(path, edited.as_bytes())?;
-    for line in written {
+    for line in written.lines {
         println!("{line}");
     }
     Ok(())
@@ -350,7 +202,7 @@ fn check(path: &Path, api: Option<&str>) -> Result<(), Failure> {
             continue;
         };
         // A contract of the same deployer, given by its name, is fetched from nowhere.
-        if !validate::contract_id(id) {
+        if !names::contract_id(id) {
             continue;
         }
         checked += 1;
@@ -387,7 +239,8 @@ fn check(path: &Path, api: Option<&str>) -> Result<(), Failure> {
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
         let expected = match &local {
             Some(local) if local.get("functions").is_none() => {
-                serde_json::from_str(&metadata(&contract.interface)).expect("written as JSON")
+                serde_json::from_str(&fetch::metadata(&contract.interface))
+                    .expect("written as JSON")
             }
             _ => contract.interface.clone(),
         };
@@ -404,7 +257,7 @@ fn check(path: &Path, api: Option<&str>) -> Result<(), Failure> {
                     "`{id}` was published at height {}, not {height}",
                     contract.publish_height
                 );
-                let at = field(index, "publish_height");
+                let at = fetch::field(index, "publish_height");
                 problems.extend(manifest::value_error(path, &text, &at, message).0);
             }
         }
@@ -419,30 +272,4 @@ fn check(path: &Path, api: Option<&str>) -> Result<(), Failure> {
         return Ok(());
     }
     Err(Failure(problems))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // The contracts named in code, qualified or of the deployer, a trait after them or not;
-    // not those of a comment or a string, nor a standard principal.
-    #[test]
-    fn a_source_names_the_contracts_it_calls() {
-        let source = "(use-trait ft 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard.sip-010-trait)\n\
-            ;; 'SP000000000000000000002Q6VF78.in-a-comment\n\
-            (define-constant NOTE \"'SP000000000000000000002Q6VF78.in-a-string\")\n\
-            (define-read-only (f) (contract-call? .registry get u1))\n\
-            (define-read-only (g) (contract-call? 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token get-balance tx-sender))\n\
-            (define-read-only (h) (is-eq tx-sender 'SP000000000000000000002Q6VF78))";
-        let found = references(source, "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00");
-        assert_eq!(
-            found.into_iter().collect::<Vec<_>>(),
-            [
-                "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token",
-                "SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard",
-                "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.registry",
-            ]
-        );
-    }
 }

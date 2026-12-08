@@ -11,6 +11,11 @@
 // one per example, kept in this browser (localStorage), and its link, which carries the files
 // changed, added or deleted, compressed, up to 8,000 characters; beyond, the page offers the
 // download. A link opened never replaces the draft of its example until the visitor edits.
+//
+// A deployed contract is fetched as `lucidc deps add` fetches it (v0.16, step 16b-3), from the API
+// of Hiro of its network, which answers any origin: the module decides what to fetch and what to
+// write (`lucid_deps`), the page asks the network, and writes nothing until every contract is
+// fetched and checked.
 import { load } from '../../../wasm/lucidc.mjs';
 import dataUrl from '../generated/playground.json?url';
 import wasmUrl from '../generated/lucidc.wasm?url';
@@ -27,6 +32,7 @@ const select = $('#pg-example');
 const fileList = $('[data-files]');
 const fileSelect = $('#pg-file');
 const newForm = $('[data-new]');
+const formProgress = $('[data-form-progress]');
 const renameForm = $('[data-rename]');
 const offer = $('[data-offer]');
 const statusBox = $('[data-status]');
@@ -362,6 +368,7 @@ function show(path) {
   }
 }
 fileList.addEventListener('click', e => {
+  if (offerFetch(e)) return;
   const row = e.target.closest('[data-path]');
   if (row && row.dataset.path !== state.active) show(row.dataset.path);
 });
@@ -413,8 +420,11 @@ function openForm(form, mode, value = '') {
   form.hidden = false;
   const field = form.querySelector('input');
   const label = form.querySelector('[data-form-label]');
-  if (label) label.textContent = { contract: 'New contract', file: 'New file' }[mode] ?? `Rename ${state.active}`;
+  if (label) label.textContent = { contract: 'New contract', file: 'New file', dependency: 'Add dependency', fetch: 'Fetch a dependency' }[mode] ?? `Rename ${state.active}`;
+  if (form === newForm) form.querySelector('[data-form-submit]').textContent = fetches(mode) ? 'Fetch' : 'Create';
   field.value = value;
+  field.readOnly = mode === 'fetch';
+  formProgress.hidden = true;
   field.removeAttribute('aria-invalid');
   form.querySelector('[data-form-error]').hidden = true;
   form.querySelector('[data-form-hint]').hidden = false;
@@ -424,6 +434,7 @@ function openForm(form, mode, value = '') {
   field.setSelectionRange(value.length, value.length);
 }
 function closeForms(restore = false) {
+  cancelFetch();
   for (const form of [newForm, renameForm]) {
     if (form.hidden) continue;
     form.hidden = true;
@@ -434,7 +445,16 @@ function closeForms(restore = false) {
   opener = null;
 }
 // What a form would do, or why it cannot.
+const fetches = mode => mode === 'dependency' || mode === 'fetch';
 function check(mode, value) {
+  if (fetches(mode)) {
+    // The refusals of `lucidc deps add` before the network: the id, a contract that the compiler
+    // knows, a dependency already there.
+    const out = lucidc.deps({ [mode === 'fetch' ? 'fetch' : 'add']: value, manifest: textOf('lucid.json') ?? '' });
+    if (out.error) return { problem: out.error };
+    const node = new URL(out.next.interface).host;
+    return { id: value, text: `Fetched from ${node}, Hiro's API on ${/testnet/.test(node) ? 'testnet' : 'mainnet'}, with the contracts that it calls. Nothing is written until all are.` };
+  }
   if (mode === 'contract') {
     const problem = nameProblem(value);
     if (problem) return { problem };
@@ -455,7 +475,7 @@ function hint(form) {
   const field = form.querySelector('input');
   const value = field.value.trim();
   const out = value ? check(form.dataset.mode, value) : null;
-  form.querySelector('[data-form-hint]').textContent = (out?.problem ? null : out?.text) ?? { contract: 'Its name in PascalCase, such as Vault: written to src/Vault.luc and added to lucid.json.', file: 'A path in the project, such as src/lib/Math.luc.', rename: 'Its new path in the project.' }[form.dataset.mode];
+  form.querySelector('[data-form-hint]').textContent = (out?.problem ? null : out?.text) ?? { contract: 'Its name in PascalCase, such as Vault: written to src/Vault.luc and added to lucid.json.', file: 'A path in the project, such as src/lib/Math.luc.', rename: 'Its new path in the project.', dependency: 'The id of a deployed contract, ADDRESS.name: an address in SP or SM on mainnet, in ST or SN on testnet.' }[form.dataset.mode];
 }
 for (const form of [newForm, renameForm]) {
   const field = form.querySelector('input');
@@ -465,24 +485,23 @@ for (const form of [newForm, renameForm]) {
     form.querySelector('[data-form-hint]').hidden = false;
     hint(form);
   });
+  // Escape and Cancel stop a fetch first, then close the form.
+  const cancel = () => (fetching?.form === form ? cancelFetch(true) : closeForms(true));
   form.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { e.preventDefault(); closeForms(true); }
+    if (e.key === 'Escape') { e.preventDefault(); cancel(); }
   });
-  form.querySelector('[data-form-cancel]').addEventListener('click', () => closeForms(true));
+  form.querySelector('[data-form-cancel]').addEventListener('click', cancel);
   form.addEventListener('submit', e => {
     e.preventDefault();
     const mode = form.dataset.mode;
     const value = field.value.trim();
+    if (fetching) return;
     const out = check(mode, value);
     if (out.problem) {
-      field.setAttribute('aria-invalid', 'true');
-      const error = form.querySelector('[data-form-error]');
-      error.textContent = out.problem;
-      error.hidden = false;
-      form.querySelector('[data-form-hint]').hidden = true;
-      field.focus();
+      refuse(form, out.problem);
       return;
     }
+    if (fetches(mode)) { fetchDependency(form, mode, out.id); return; }
     closeForms();
     if (mode === 'contract') {
       const refusal = addContract(out.path, value);
@@ -492,7 +511,18 @@ for (const form of [newForm, renameForm]) {
     else rename(state.active, out.path);
   });
 }
+// A form's refusal, under its field.
+function refuse(form, problem) {
+  const field = form.querySelector('input');
+  field.setAttribute('aria-invalid', 'true');
+  const error = form.querySelector('[data-form-error]');
+  error.textContent = problem;
+  error.hidden = false;
+  form.querySelector('[data-form-hint]').hidden = true;
+  field.focus();
+}
 $('[data-new-contract]').addEventListener('click', () => openForm(newForm, 'contract'));
+$('[data-add-dependency]').addEventListener('click', () => openForm(newForm, 'dependency'));
 $('[data-new-file]').addEventListener('click', () => openForm(newForm, 'file', 'src/'));
 $('[data-rename-file]').addEventListener('click', () => openForm(renameForm, 'rename', state.active));
 $('[data-delete-file]').addEventListener('click', () => remove(state.active));
@@ -537,6 +567,125 @@ function remove(path) {
   invalidate();
   compile();
   statusBox.querySelector('[data-undo]')?.focus();
+}
+
+// ---------------------------------------------------------------- dependencies fetched
+// A deployed contract, then each contract that its source names, as `lucidc deps add` fetches them:
+// the module says which contract to fetch next, given what the node has answered so far, and once
+// every one is fetched and checked, what to write; the page asks the network, the interface then
+// the source of each, from Hiro's API, which answers any origin. A refusal, an error of the
+// network or a cancel writes nothing; the files are written at once, the manifest edited by the
+// module in its layout, and the whole can be undone.
+let fetching = null;
+const CANCEL = new Error('cancelled');
+const hostOf = url => new URL(url).host;
+class Unanswered extends Error {}
+// The body at `url`, or null when the node does not have it (a 404).
+async function answerOf(url, signal) {
+  const host = hostOf(url);
+  try {
+    const response = await fetch(url, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (response.status === 404) return null;
+    if (response.status === 429) throw new Unanswered(`${host} refused the request: too many requests (HTTP 429). Wait a minute, then fetch again.`);
+    if (!response.ok) throw new Unanswered(`${host} answered ${`HTTP ${response.status} ${response.statusText}`.trim()}.`);
+    return await response.text();
+  } catch (e) {
+    if (e instanceof Unanswered) throw e;
+    if (signal.aborted) throw signal.reason?.name === 'TimeoutError' ? new Unanswered(`${host} did not answer within 60 seconds.`) : signal.reason;
+    throw new Unanswered(`${host} could not be reached: this browser is offline, or it refused the answer.`);
+  }
+}
+function cancelFetch(said = false) {
+  if (!fetching) return;
+  const { controller, form } = fetching;
+  fetching = null;
+  controller.abort(CANCEL);
+  settle(form);
+  if (said) { formProgress.textContent = 'Cancelled: nothing was written.'; formProgress.hidden = false; form.querySelector('input').focus(); }
+}
+// The form of a fetch, usable again.
+function settle(form) {
+  form.classList.remove('is-fetching');
+  form.querySelector('input').readOnly = form.dataset.mode === 'fetch';
+  form.querySelector('[data-form-submit]').disabled = false;
+}
+async function fetchDependency(form, mode, id) {
+  const run = fetching = { controller: new AbortController(), form, mode, id };
+  form.classList.add('is-fetching');
+  form.querySelector('input').readOnly = true;
+  form.querySelector('[data-form-submit]').disabled = true;
+  form.querySelector('[data-form-error]').hidden = true;
+  form.querySelector('[data-form-hint]').hidden = true;
+  formProgress.hidden = false;
+  const started = performance.now();
+  const answers = {};
+  let out, failure = null;
+  try {
+    for (;;) {
+      out = lucidc.deps({ [mode === 'fetch' ? 'fetch' : 'add']: id, manifest: textOf('lucid.json') ?? '', answers });
+      if (!out.next) break;
+      const { next } = out;
+      formProgress.textContent = `Fetching ${next.id}${next.caller ? `, which ${next.caller} calls` : ''}: contract ${out.done + 1} of ${out.known}, from ${hostOf(next.interface)}…`;
+      const signal = AbortSignal.any([run.controller.signal, AbortSignal.timeout(60000)]);
+      const iface = await answerOf(next.interface, signal);
+      const source = iface === null ? null : await answerOf(next.source, signal);
+      answers[next.id] = { interface: iface, source };
+    }
+  } catch (e) {
+    if (e === CANCEL) return;
+    failure = e instanceof Unanswered ? e.message : String(e?.message ?? e);
+  }
+  if (fetching !== run) return;
+  fetching = null;
+  settle(form);
+  const refusal = failure ?? out.error ?? applyFetched(mode, id, out);
+  if (refusal) {
+    refuse(form, refusal);
+    formProgress.textContent = 'Nothing was written: the project is as it was.';
+    return;
+  }
+  state.timings.fetch = { took: performance.now() - started, contracts: out.written.length };
+  closeForms();
+  input.focus();
+}
+// The files and the edits of the manifest that the module gives, made at once; or why not, and
+// nothing changes.
+function applyFetched(mode, id, out) {
+  let manifest = textOf('lucid.json');
+  for (const change of [out.set && { set: out.set }, out.add && { add: out.add }]) {
+    if (!change) continue;
+    const edited = lucidc.edit({ manifest, ...change });
+    if (edited.error) return `lucid.json could not be edited (${edited.error.replace(/^lucid\.json: /, '')}): nothing was written.`;
+    manifest = edited.manifest;
+  }
+  const files = out.files.map(([path, text]) => [plain(path), text]);
+  const outside = files.find(([path]) => !allowed(path));
+  if (outside) return `${outside[0]} is outside the project of this page: nothing was written.`;
+  const others = out.written.length - 1;
+  const name = id.slice(id.indexOf('.') + 1);
+  const kept = snapshot(`${mode === 'fetch' ? 'Fetched' : 'Added'} ${name}${others ? `, with ${counted(others, 'contract')} that it calls` : ''}.`);
+  state.files.get('lucid.json').text = manifest;
+  for (const [path, text] of files) {
+    const file = state.files.get(path);
+    if (file) Object.assign(file, { text, start: 0, end: 0, scroll: 0 });
+    else state.files.set(path, { text, start: 0, end: 0, scroll: 0, left: 0 });
+  }
+  if (state.active === files[0][0]) state.active = null;
+  show(files[0][0]);
+  changed();
+  state.undo = kept;
+  paintStatus();
+  invalidate();
+  compile();
+  return null;
+}
+// *Fetch*, beside a dependency that the project lacks, in the list of files or in Problems.
+function offerFetch(e) {
+  const button = e.target.closest('[data-fetch]');
+  if (!button) return false;
+  openForm(newForm, 'fetch', button.dataset.fetch);
+  newForm.requestSubmit();
+  return true;
 }
 
 // ---------------------------------------------------------------- compiling
@@ -589,14 +738,16 @@ outTabs.addEventListener('click', e => {
   state.tab = tab.dataset.tab;
   paintOutput();
 });
+// The id of the deployed contract whose files a diagnostic says are missing: it offers *Fetch*.
+const fetchable = d => d.message.match(/`lucidc deps add (S[0-9A-Z]+\.[A-Za-z][\w-]*)` fetches/)?.[1];
 function paintProblems() {
   const own = state.out.diagnostics;
   const clarinet = state.verdict?.generation === state.generation ? state.verdict.errors : [];
   const items = [
-    ...own.map((d, i) => `<li><button type="button" data-problem="${i}"${d.range && state.files.has(fileOf(d)) ? '' : ' disabled'}>
+    ...own.map((d, i) => `<li${fetchable(d) ? ' class="pg-problem--fetch"' : ''}><button type="button" data-problem="${i}"${d.range && state.files.has(fileOf(d)) ? '' : ' disabled'}>
       <span class="pg-sev pg-sev--${d.severity}">${d.severity}${d.name ? ` <code>${esc(d.name)}</code>` : ''}</span>
       <span class="pg-msg">${esc(d.message)}</span>
-      <span class="pg-at">${esc(fileOf(d) ?? '')}${d.range ? `:${d.range.start.line}:${d.range.start.column}` : ''} · ${esc(d.origin)}</span></button></li>`),
+      <span class="pg-at">${esc(fileOf(d) ?? '')}${d.range ? `:${d.range.start.line}:${d.range.start.column}` : ''} · ${esc(d.origin)}</span></button>${fetchable(d) ? `<button type="button" class="pg-btn pg-btn--small" data-fetch="${esc(fetchable(d))}" aria-label="Fetch ${esc(fetchable(d))}">Fetch</button>` : ''}</li>`),
     ...clarinet.map(e => `<li><div class="pg-clarinet-error"><span class="pg-sev pg-sev--error">error</span>
       <span class="pg-msg">${esc(e.message)}</span><span class="pg-at">${esc(e.contract)}.clar · Clarinet</span></div></li>`),
   ];
@@ -605,6 +756,7 @@ function paintProblems() {
   $('[data-problems-empty]').hidden = items.length > 0;
 }
 problems.addEventListener('click', e => {
+  if (offerFetch(e)) return;
   const b = e.target.closest('[data-problem]');
   if (b) selectRange(state.out.diagnostics[Number(b.dataset.problem)]);
 });
@@ -676,18 +828,39 @@ function deploymentOrder(contracts) {
   return done;
 }
 // The Clarity dependencies of the manifest, as Clarinet deploys them: a deployed contract at its
-// address, any other by the deployer; the version of Clarity of the `.json` beside, or 7.
+// address, any other by the deployer; the epoch and the version of Clarity of the `.json` beside,
+// or 4.1 and 7. In the order of deployment: each after the dependencies that it names,
+// `'ADDRESS.name` or `.name` of its deployer (v0.16, step 16b-3: `lucidc deps add` lists a
+// contract before those it calls).
+const EPOCHS = ['2.0', '2.05', '2.1', '2.2', '2.3', '2.4', '2.5', '3.0', '3.1', '3.2', '3.3', '3.4', '4.0', '4.1'];
+const epochOf = meta => {
+  const [, major, minor] = /^Epoch(\d)_?(\d+)$/.exec(meta?.epoch ?? '') ?? [];
+  return EPOCHS.includes(`${major}.${minor}`) ? `${major}.${minor}` : '4.1';
+};
 function dependencies() {
   const manifest = readManifest(textOf('lucid.json'));
-  return (Array.isArray(manifest?.dependencies) ? manifest.dependencies : []).flatMap(d => {
+  const all = (Array.isArray(manifest?.dependencies) ? manifest.dependencies : []).flatMap(d => {
     const path = plain(d?.source ?? '');
     const source = textOf(path);
     if (typeof d?.name !== 'string' || source === undefined) return [];
     const meta = readManifest(textOf(path.replace(/\.clar$/, '.json')));
     const version = Number(String(meta?.clarity_version ?? '').replace(/^Clarity/, '')) || 7;
     const dot = d.name.indexOf('.');
-    return [dot > 0 ? { issuer: d.name.slice(0, dot), name: d.name.slice(dot + 1), source, version } : { issuer: DEPLOYER, name: d.name, source, version }];
+    const [issuer, name] = dot > 0 ? [d.name.slice(0, dot), d.name.slice(dot + 1)] : [DEPLOYER, d.name];
+    return [{ issuer, name, id: `${issuer}.${name}`, source, version, epoch: epochOf(meta) }];
   });
+  const done = [], seen = new Set();
+  const visit = d => {
+    if (seen.has(d.id)) return;
+    seen.add(d.id);
+    for (const [, issuer, name] of d.source.matchAll(/(?:'(S[0-9A-Z]+))?\.([a-zA-Z][\w-]*)/g)) {
+      const named = all.find(e => e.id === `${issuer ?? d.issuer}.${name}`);
+      if (named) visit(named);
+    }
+    done.push(d);
+  };
+  all.forEach(visit);
+  return done;
 }
 async function validate() {
   const generation = state.generation;
@@ -708,11 +881,17 @@ async function validate() {
     try { simnet.deployContract(name, t.source, { clarityVersion: t.version }, issuer); }
     catch (e) { errors.push({ contract: t.id, message: refusal(e) }); }
   }
-  simnet.setEpoch('4.1');
-  for (const d of dependencies()) {
+  // The dependencies, each in its own epoch, as on the chain: a deployed contract in the epoch that
+  // published it (a version of Clarity is refused in a later epoch), the others in 4.1; the epochs
+  // in their order, a contract after those that it calls within one.
+  let epoch = '2.05';
+  const rank = e => EPOCHS.indexOf(e);
+  for (const d of dependencies().sort((a, b) => rank(a.epoch) - rank(b.epoch))) {
+    if (rank(d.epoch) > rank(epoch)) simnet.setEpoch(epoch = d.epoch);
     try { simnet.deployContract(d.name, d.source, { clarityVersion: d.version }, d.issuer); }
     catch (e) { errors.push({ contract: d.issuer === DEPLOYER ? d.name : `${d.issuer}.${d.name}`, message: refusal(e) }); }
   }
+  if (epoch !== '4.1') simnet.setEpoch('4.1');
   for (const c of deploymentOrder(contracts)) {
     try { simnet.deployContract(c.name, c.clarity, { clarityVersion: 7 }, DEPLOYER); }
     catch (e) { errors.push({ contract: c.name, message: refusal(e) }); }
@@ -749,9 +928,15 @@ function sample(t) {
   if (t?.optional) return 'none';
   return '';
 }
+// What the run panel calls: the contracts of the project, by their name, then its Clarity
+// dependencies, a deployed contract by its id; each with its id in the simnet.
+function runnable() {
+  return [...state.out.contracts.map(c => ({ value: c.name, id: `${DEPLOYER}.${c.name}` })),
+    ...dependencies().map(d => ({ value: d.issuer === DEPLOYER ? d.name : d.id, id: d.id }))];
+}
 // The contract of the run panel: the one chosen, or the contract in the editor, or the first.
-function runContract(contracts) {
-  const names = contracts.map(c => c.name);
+function runContract() {
+  const names = runnable().map(c => c.value);
   if (names.includes(state.run?.contract)) return state.run.contract;
   const entry = lists().get(state.active);
   return entry?.list === 'contracts' && names.includes(entry.name) ? entry.name : names[0];
@@ -773,15 +958,15 @@ function paintRun() {
       : `<p>${state.out?.contracts.length ? 'Validating…' : 'Nothing to run: lucidc refused the project.'}</p>`;
     return;
   }
-  const contracts = state.out.contracts;
-  const contract = runContract(contracts);
-  const iface = state.simnet.getContractsInterfaces().get(`${DEPLOYER}.${contract}`);
+  const contracts = runnable();
+  const contract = runContract();
+  const iface = state.simnet.getContractsInterfaces().get(contracts.find(c => c.value === contract)?.id);
   const fns = (iface?.functions ?? []).filter(f => f.access === 'public' || f.access === 'read_only');
   const fnSel = state.run?.fn && fns.find(f => f.name === state.run.fn) ? state.run.fn : fns[0]?.name;
   const fn = fns.find(f => f.name === fnSel);
   runBox.innerHTML = `<form class="pg-call" data-call>
-      ${contracts.length > 1 ? `<label class="pg-field"><span>Contract</span><select data-contract>${contracts.map(c => `<option value="${esc(c.name)}"${c.name === contract ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}
-      <label class="pg-field"><span>Function of ${esc(contract)}</span><select data-fn>${fns.map(f => `<option value="${esc(f.name)}"${f.name === fnSel ? ' selected' : ''}>${esc(f.name)} · ${f.access === 'public' ? 'public' : 'read-only'}</option>`).join('')}</select></label>
+      ${contracts.length > 1 ? `<label class="pg-field"><span>Contract</span><select data-contract>${contracts.map(c => `<option value="${esc(c.value)}"${c.value === contract ? ' selected' : ''}>${esc(c.value)}</option>`).join('')}</select></label>` : ''}
+      <label class="pg-field"><span>Function of ${esc(contract.slice(contract.indexOf('.') + 1))}</span><select data-fn>${fns.map(f => `<option value="${esc(f.name)}"${f.name === fnSel ? ' selected' : ''}>${esc(f.name)} · ${f.access === 'public' ? 'public' : 'read-only'}</option>`).join('')}</select></label>
       ${(fn?.args ?? []).map((a, i) => `<label class="pg-field"><span>${esc(a.name)} <small>${esc(typeText(a.type))}</small></span><input class="pg-input-arg" data-arg="${i}" value="${esc(state.run?.args?.[`${contract}.${fn.name}`]?.[i] ?? sample(a.type))}" spellcheck="false" autocomplete="off"></label>`).join('')}
       <label class="pg-field"><span>Sender</span><select data-sender>${ACCOUNTS.map(([n, a]) => `<option value="${a}"${(state.run?.sender ?? DEPLOYER) === a ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
       <button class="pg-btn pg-btn--primary" type="submit"${fn ? '' : ' disabled'}>Call</button>
@@ -799,13 +984,13 @@ runBox.addEventListener('click', e => {
 });
 runBox.addEventListener('change', e => {
   if (e.target.matches('[data-contract]')) { state.run = { ...state.run, contract: e.target.value, fn: null }; paintRun(); }
-  if (e.target.matches('[data-fn]')) { state.run = { ...state.run, contract: runContract(state.out.contracts), fn: e.target.value }; paintRun(); }
+  if (e.target.matches('[data-fn]')) { state.run = { ...state.run, contract: runContract(), fn: e.target.value }; paintRun(); }
   if (e.target.matches('[data-sender]')) state.run = { ...state.run, sender: e.target.value };
 });
 runBox.addEventListener('submit', e => {
   e.preventDefault();
   const form = e.target;
-  const contract = runContract(state.out.contracts);
+  const contract = runContract();
   const fnName = form.querySelector('[data-fn]').value;
   const sender = form.querySelector('[data-sender]').value;
   const values = [...form.querySelectorAll('[data-arg]')].map(i => i.value.trim());
@@ -815,7 +1000,7 @@ runBox.addEventListener('submit', e => {
 function call(contract, fnName, values, sender) {
   const { Cl } = state.sdk;
   const simnet = state.simnet;
-  const id = `${DEPLOYER}.${contract}`;
+  const id = runnable().find(c => c.value === contract).id;
   const fn = simnet.getContractsInterfaces().get(id).functions.find(f => f.name === fnName);
   const by = ACCOUNTS.find(([, a]) => a === sender)?.[0] ?? sender;
   const entry = { call: `(${fnName}${values.map(v => ' ' + v).join('')})`, contract, by };

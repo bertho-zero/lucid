@@ -6,7 +6,9 @@
 // never `./`, as the module takes it. A `.luc` that `lucid.json` lists in `contracts` is a
 // contract; one that it does not list is a module, or, if it declares a contract, a contract that
 // the build leaves out until it is added. A `.clar` that it lists in `dependencies` is a Clarity
-// dependency, and the `.json` beside it its interface.
+// dependency, and the `.json` beside it its interface. A deployed contract that it lists, named
+// `ADDRESS.name`, whose source or interface the project lacks, is listed as missing, with *Fetch*
+// (v0.16, step 16b-3).
 
 export const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -72,24 +74,44 @@ export function kindOf(path, text, lists) {
   if (path.endsWith('.clar')) return { kind: 'clarity', text: 'Clarity, not in lucid.json' };
   return { kind: 'file', text: 'JSON' };
 }
+// The deployed contracts that the manifest lists and whose files the project lacks, its source or
+// the interface beside it: their id, which fetches them, and those paths. A source outside the
+// folder of the manifest is not one that the page can hold.
+export function missing(files, manifest = readManifest(files.get('lucid.json'))) {
+  const found = [];
+  for (const d of Array.isArray(manifest?.dependencies) ? manifest.dependencies : []) {
+    if (typeof d?.name !== 'string' || !d.name.includes('.') || typeof d.source !== 'string') continue;
+    const source = plain(d.source);
+    if (!allowed(source) || !source.endsWith('.clar')) continue;
+    const paths = [source, source.replace(/\.clar$/, '.json')].filter(path => !files.has(path));
+    if (paths.length) found.push({ id: d.name, paths });
+  }
+  return found;
+}
 // The paths of a project in the order of the list: the manifest, then the others by path.
 export const ordered = paths => [...paths].sort((a, b) => (a === 'lucid.json' ? -1 : b === 'lucid.json' ? 1 : a < b ? -1 : a > b ? 1 : 0));
 export const counted = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 // What a file holds of the problems, in words: `2 errors`, `1 warning`.
 export const problemsText = c => c ? (c.errors ? counted(c.errors, 'error') : counted(c.warnings, 'warning')) : '';
 
-// The list of the files: a button each, the one in the editor `aria-current`.
+// The list of the files: a button each, the one in the editor `aria-current`; then the files of a
+// deployed dependency that the project lacks, each with *Fetch*.
 export function fileRows(files, active, problems = new Map()) {
-  const lists = listed(readManifest(files.get('lucid.json')));
+  const manifest = readManifest(files.get('lucid.json'));
+  const lists = listed(manifest);
+  const name = path => {
+    const cut = path.lastIndexOf('/') + 1;
+    return `<span class="pg-file__name"><span class="pg-file__dir">${esc(path.slice(0, cut))}</span>${esc(path.slice(cut))}</span>`;
+  };
   return ordered(files.keys()).map(path => {
     const { kind, text } = kindOf(path, files.get(path), lists);
     const c = problems.get(path);
-    const cut = path.lastIndexOf('/') + 1;
     const count = c ? ` · <span class="pg-file__count pg-file__count--${c.errors ? 'error' : 'warning'}">${problemsText(c)}</span>` : '';
     return `<li><button type="button" class="pg-file pg-file--${kind}" data-path="${esc(path)}" aria-current="${path === active}">`
-      + `<span class="pg-file__name"><span class="pg-file__dir">${esc(path.slice(0, cut))}</span>${esc(path.slice(cut))}</span> `
-      + `<span class="pg-file__kind">${esc(text)}${count}</span></button></li>`;
-  }).join('');
+      + `${name(path)} <span class="pg-file__kind">${esc(text)}${count}</span></button></li>`;
+  }).join('') + missing(files, manifest).map(({ id, paths }) => `<li class="pg-missing"><span class="pg-file pg-file--missing">${name(paths[0])} `
+    + `<span class="pg-file__kind">missing${paths.length > 1 ? ', with its interface' : ''}</span></span>`
+    + `<button type="button" class="pg-btn pg-btn--small" data-fetch="${esc(id)}" aria-label="Fetch ${esc(id)}">Fetch</button></li>`).join('');
 }
 // The same as the options of the select of a narrow screen.
 export function fileOptions(files, active, problems = new Map()) {

@@ -3,7 +3,7 @@ use crate::{
     diagnostics::{Location, Stage},
     lint::Relayed,
     lower,
-    names::valid_name,
+    names::{contract_id, valid_name},
     Contract, Diagnostic, Failure, Severity,
 };
 use serde_json::Value;
@@ -98,20 +98,6 @@ fn deployment(path: &Path) -> Result<(String, u8)> {
 pub fn copy_file(from: &Path, to: &Path) -> Result<()> {
     fs::copy(from, to).map_err(|e| format!("{} → {}: {e}", from.display(), to.display()))?;
     Ok(())
-}
-// Whether `id` is the identifier of a deployed contract, `ADDRESS.name`, on mainnet (SP, SM) or
-// on a testnet (ST, SN).
-pub fn contract_id(id: &str) -> bool {
-    let Some((issuer, contract)) = id.split_once('.') else {
-        return false;
-    };
-    let alphabet = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-    valid_name(contract)
-        && (3..=41).contains(&issuer.len())
-        && ["SP", "ST", "SM", "SN"]
-            .iter()
-            .any(|prefix| issuer.starts_with(prefix))
-        && issuer.bytes().all(|c| alphabet.contains(&c))
 }
 fn dependency(dir: &Path, manifest: &mut String, id: &str, path: &Path, epoch: &str) -> Result<()> {
     if id.contains('.') {

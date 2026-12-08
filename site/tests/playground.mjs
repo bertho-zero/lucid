@@ -9,7 +9,11 @@
 // by `lucidc build` to the page's Clarity; a draft is kept, and a link does not replace it until
 // an edit; the SDK validates every contract of a project and runs a call on one of them, and
 // refuses what only Clarinet refuses; a failed load says so and a retry loads it; under
-// save-data, nothing loads until the button.
+// save-data, nothing loads until the button. A dependency is fetched as `lucidc deps add` fetches
+// it (v0.16, step 16b-3), from Hiro's API replaced by routes that serve two small contracts
+// written for this test, as if deployed: added with the contract that it calls, built, validated
+// and called; fetched from its error when the manifest names it; refused, missing, unreachable,
+// rate limited or cancelled, the project left as it was. No request leaves the test.
 // Prints what it measured: the loads, the first compilation, a keystroke, the validations.
 //
 // Usage: node tests/playground.mjs   (after npm run build; CHROME: the browser to drive, by
@@ -80,8 +84,10 @@ assert.ok(scratch.startsWith(join(tmpdir(), 'lucid-playground-test-')));
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
 const outside = [];
 const errors = [];
+// Hiro's API, which the routes of section 14 answer: never reached.
+const HIRO = /^https:\/\/api(\.testnet)?\.hiro\.so\//;
 const watch = page => {
-  page.on('request', r => { if (!r.url().startsWith(origin)) outside.push(r.url()); });
+  page.on('request', r => { if (!r.url().startsWith(origin) && !HIRO.test(r.url())) outside.push(r.url()); });
   page.on('pageerror', e => errors.push(e.message));
   return page;
 };
@@ -514,6 +520,174 @@ try {
   const sdkLoad = await saver.evaluate(() => window.__playground.timings.sdkLoad);
   await saver.context().close();
 
+  // 14. Dependencies fetched (v0.16, step 16b-3). Two contracts written for this test, served as
+  // if deployed at an address that nobody holds (a hash of a sentence): a price feed, and an oracle
+  // that reads it and takes a SIP-010 token, a trait that the compiler knows. Each request to
+  // Hiro's API is answered here, never sent: 404 for anything else.
+  const ADDRESS = 'SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF';
+  const [FEED, ORACLE] = [`${ADDRESS}.price-feed`, `${ADDRESS}.price-oracle`];
+  const response = (ok, error) => ({ type: { response: { ok, error } } });
+  const deployedHere = {
+    [FEED]: { height: 41, source: ';; A price feed, written for the tests of the playground and served as if deployed.\n(define-data-var price uint u100)\n(define-read-only (get-price) (if (> (var-get price) u0) (ok (var-get price)) (err u1)))\n(define-public (set-price (new uint)) (begin (var-set price new) (ok true)))\n',
+      functions: [{ name: 'get-price', access: 'read_only', args: [], outputs: response('uint128', 'uint128') }, { name: 'set-price', access: 'public', args: [{ name: 'new', type: 'uint128' }], outputs: response('bool', 'none') }], variables: [{ name: 'price', type: 'uint128', access: 'variable' }] },
+    [ORACLE]: { height: 42, source: ";; Reads the feed of its deployer, and takes a SIP-010 token, whose trait the compiler knows.\n(use-trait ft 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard.sip-010-trait)\n(define-read-only (get-price) (contract-call? .price-feed get-price))\n(define-public (accepts (token <ft>)) (ok (contract-of token)))\n",
+      functions: [{ name: 'accepts', access: 'public', args: [{ name: 'token', type: 'trait_reference' }], outputs: response('principal', 'none') }, { name: 'get-price', access: 'read_only', args: [], outputs: response('uint128', 'uint128') }], variables: [] },
+  };
+  const served = id => JSON.stringify({ functions: deployedHere[id].functions, variables: deployedHere[id].variables, maps: [], fungible_tokens: [], non_fungible_tokens: [], epoch: 'Epoch30', clarity_version: 'Clarity3' });
+  // What the routes do: held until released, unplugged, or rate limited, for the URLs that match.
+  const toHiro = [];
+  let held = null, unplugged = null, limited = null;
+  const holding = pattern => { let release; held = { pattern, gate: new Promise(done => (release = done)) }; return release; };
+  const deps = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
+  await deps.route(HIRO, async route => {
+    const url = route.request().url();
+    toHiro.push(url);
+    if (held?.pattern.test(url)) await held.gate;
+    if (unplugged?.test(url)) return route.abort('internetdisconnected').catch(() => {});
+    const headers = { 'access-control-allow-origin': '*', 'content-type': 'application/json' };
+    if (limited?.test(url)) return route.fulfill({ status: 429, headers, body: '{"error":"too many requests"}' }).catch(() => {});
+    const [, kind, address, name] = new URL(url).pathname.match(/^\/v2\/contracts\/(interface|source)\/([^/]+)\/([^/]+)$/) ?? [];
+    const contract = new URL(url).host === 'api.hiro.so' && deployedHere[`${address}.${name}`];
+    if (!contract) return route.fulfill({ status: 404, headers, body: '{"error":"no such contract"}' }).catch(() => {});
+    const body = kind === 'interface' ? served(`${address}.${name}`) : JSON.stringify({ source: contract.source, publish_height: contract.height, proof: '' });
+    return route.fulfill({ status: 200, headers, body }).catch(() => {});
+  });
+  await deps.goto(`${playground}#example=token`);
+  await deps.locator('[data-lucid][data-state="ok"]').waitFor({ timeout: 30000 });
+  const projectOf = p => p.evaluate(() => Object.fromEntries([...window.__playground.files].map(([path, f]) => [path, f.text])));
+  const before = await projectOf(deps);
+  const tokenManifest = before['lucid.json'];
+  const formError = deps.locator('[data-new] [data-form-error]');
+  const progress = deps.locator('[data-new] [data-form-progress]');
+  const addDependency = async id => {
+    if (await deps.locator('[data-new]').isHidden()) await deps.click('[data-add-dependency]');
+    await deps.fill('#pg-new-input', id);
+    await deps.press('#pg-new-input', 'Enter');
+  };
+  // Refused before the network: a contract that the compiler knows, with the message of `deps add`.
+  await addDependency('SP000000000000000000002Q6VF78.pox-4');
+  assert.equal(await formError.textContent(), '`SP000000000000000000002Q6VF78.pox-4` is known to the compiler, and Clarinet provides it: a source imports it with no dependency');
+  assert.deepEqual(toHiro, [], 'a refused id asks the network');
+  // A testnet id asks the API of testnet, which does not have it: nothing else toHiro, nothing written.
+  const nowhere = 'ST3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZPXDPX6Y.nowhere';
+  await deps.fill('#pg-new-input', nowhere);
+  assert.match(await deps.locator('[data-new] [data-form-hint]').textContent(), /api\.testnet\.hiro\.so, Hiro's API on testnet/);
+  await deps.press('#pg-new-input', 'Enter');
+  await formError.and(deps.locator(':not([hidden])')).waitFor();
+  assert.equal(await formError.textContent(), `\`${nowhere}\` is not deployed: https://api.testnet.hiro.so does not have it`);
+  assert.deepEqual(toHiro, [`https://api.testnet.hiro.so/v2/contracts/interface/ST3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZPXDPX6Y/nowhere`]);
+  assert.match(await progress.textContent(), /Nothing was written/);
+  assert.deepEqual(await projectOf(deps), before, 'a contract that the node lacks changed the project');
+  // The network gone at the second contract, rate limited at the first: nothing written either.
+  unplugged = /source\/SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF\/price-feed/;
+  await addDependency(ORACLE);
+  await deps.waitForFunction(() => !document.querySelector('[data-new]').classList.contains('is-fetching') && !document.querySelector('[data-new] [data-form-error]').hidden);
+  assert.equal(await formError.textContent(), 'api.hiro.so could not be reached: this browser is offline, or it refused the answer.');
+  assert.equal(toHiro.length, 5, 'the oracle and the interface of the feed were not toHiro before the failure');
+  assert.deepEqual(await projectOf(deps), before, 'a failure of the network changed the project');
+  unplugged = null;
+  limited = /interface\/SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF\/price-oracle/;
+  await addDependency(ORACLE);
+  await deps.waitForFunction(() => /HTTP 429/.test(document.querySelector('[data-new] [data-form-error]').textContent));
+  assert.match(await formError.textContent(), /^api\.hiro\.so refused the request: too many requests \(HTTP 429\)\. Wait a minute/);
+  assert.deepEqual(await projectOf(deps), before);
+  limited = null;
+  // Cancelled while it waits for the node.
+  let letGo = holding(/interface\/SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF\/price-oracle/);
+  await addDependency(ORACLE);
+  await deps.locator('[data-new].is-fetching').waitFor();
+  assert.match(await progress.textContent(), new RegExp(`^Fetching ${ORACLE}: contract 1 of 1, from api\\.hiro\\.so`));
+  await deps.click('[data-new] [data-form-cancel]');
+  assert.equal(await progress.textContent(), 'Cancelled: nothing was written.');
+  letGo();
+  held = null;
+  assert.deepEqual(await projectOf(deps), before, 'a cancel changed the project');
+  // Added: the oracle, then the feed that its source names, its progress shown while it waits;
+  // not the SIP-010 trait, which the compiler knows. What `lucidc deps add` writes: each source, the
+  // interface as served beside the oracle, the epoch and the version beside the feed, the entries
+  // in lucid.json in its layout, with their height.
+  letGo = holding(/interface\/SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF\/price-feed/);
+  toHiro.length = 0;
+  await addDependency(ORACLE);
+  await deps.waitForFunction(() => /contract 2 of 2/.test(document.querySelector('[data-new] [data-form-progress]').textContent));
+  assert.match(await progress.textContent(), new RegExp(`^Fetching ${FEED}, which ${ORACLE} calls: contract 2 of 2, from api\\.hiro\\.so`));
+  await rebuilt(deps, letGo);
+  held = null;
+  assert.deepEqual(toHiro.map(u => new URL(u).pathname.split('/').slice(3).join('/')), [`interface/${ADDRESS}/price-oracle`, `source/${ADDRESS}/price-oracle`, `interface/${ADDRESS}/price-feed`, `source/${ADDRESS}/price-feed`]);
+  assert.ok(toHiro.every(u => u.startsWith('https://api.hiro.so/')), 'a mainnet id asks another node');
+  assert.ok(await deps.locator('[data-new]').isHidden(), 'the form stays open once the dependency is added');
+  const added = await projectOf(deps);
+  const entryOf = (id, height) => `    { "name": "${id}", "source": "deps/${id}.clar", "publish_height": ${height} }`;
+  assert.equal(added['lucid.json'], tokenManifest.replace('  ]\n}', `  ],\n  "dependencies": [\n${entryOf(ORACLE, 42)},\n${entryOf(FEED, 41)}\n  ]\n}`), 'lucid.json is not edited as lucidc deps add edits it');
+  assert.equal(added[`deps/${ORACLE}.clar`], deployedHere[ORACLE].source);
+  assert.equal(added[`deps/${ORACLE}.json`], served(ORACLE), 'the interface is not written as served');
+  assert.equal(added[`deps/${FEED}.clar`], deployedHere[FEED].source);
+  assert.equal(added[`deps/${FEED}.json`], '{"clarity_version":"Clarity3","epoch":"Epoch30"}\n');
+  assert.equal(Object.keys(added).length, 6);
+  assert.equal(await deps.evaluate(() => window.__playground.active), `deps/${ORACLE}.clar`);
+  assert.match(await deps.locator('[data-status]').textContent(), /Added price-oracle, with 1 contract that it calls\.\s*Undo/);
+  assert.match(await deps.locator(`[data-files] [data-path="deps/${FEED}.clar"]`).textContent(), new RegExp(`Clarity dependency ${FEED}`));
+  assert.match(await deps.locator(`[data-files] [data-path="deps/${ORACLE}.json"]`).textContent(), /interface of a dependency/);
+  const fetchTimings = await deps.evaluate(() => window.__playground.timings.fetch);
+  // Undone as a whole, then added again.
+  await rebuilt(deps, () => deps.click('[data-status] [data-undo]'));
+  assert.deepEqual(await projectOf(deps), before, 'Undo does not give the project back');
+  await rebuilt(deps, () => addDependency(ORACLE));
+  assert.deepEqual(await projectOf(deps), added);
+  // Called from Lucid, typed by the interface: a contract that reads the oracle builds.
+  await deps.click('[data-new-contract]');
+  await deps.fill('#pg-new-input', 'Reader');
+  await deps.press('#pg-new-input', 'Enter');
+  await rebuilt(deps, () => deps.locator('textarea').fill(`import oracle from '${ORACLE};\n\ncontract Reader {\n    readonly fn price(): Result<uint, uint> {\n        return oracle.get_price();\n    }\n}\n`));
+  assert.deepEqual((await built(deps)).contracts.map(c => c.name), ['token', 'reader']);
+  assert.match((await built(deps)).contracts[1].clarity, new RegExp(`\\(contract-call\\? '${ADDRESS}\\.price-oracle get-price\\)`));
+  // Validated by the SDK, the dependencies deployed first, each in its epoch; each called.
+  await deps.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
+  assert.deepEqual(await deps.locator('[data-contract] option').allTextContents(), ['token', 'reader', FEED, ORACLE]);
+  const callHere = async (contract, fn, args = []) => {
+    await deps.selectOption('[data-contract]', contract);
+    await deps.selectOption('[data-fn]', fn);
+    for (const [i, v] of args.entries()) await deps.fill(`[data-arg="${i}"]`, v);
+    const count = await deps.locator('[data-log] > li').count();
+    await deps.click('[data-call] button[type="submit"]');
+    await deps.locator('[data-log] > li').nth(count).waitFor();
+    return deps.locator('[data-log] > li .pg-log__result').first().textContent();
+  };
+  assert.equal(await callHere('reader', 'price'), '(ok u100)');
+  assert.equal(await callHere(FEED, 'set-price', ['u7']), '(ok true)');
+  assert.equal(await callHere(ORACLE, 'get-price'), '(ok u7)');
+  // The link carries the fetched files, like any edit: another browser opens them and builds.
+  await deps.waitForFunction(() => location.hash.includes('edits=') && window.__playground.link?.fits);
+  await deps.waitForTimeout(400);
+  const linked = await fresh(deps.url().slice(playground.length));
+  assert.deepEqual(await projectOf(linked), await projectOf(deps), 'the link does not carry the fetched files');
+  assert.deepEqual((await built(linked)).contracts.map(c => c.name), ['token', 'reader']);
+  await linked.context().close();
+  // A dependency that lucid.json names and the project lacks: its error, in Problems and in the list
+  // of files, offers Fetch, which fetches it into the source that the manifest gives and sets its
+  // height in its entry.
+  await deps.click('[data-reset]');
+  await deps.locator('[data-lucid][data-state="ok"]').waitFor();
+  await open(deps, 'lucid.json');
+  const naming = tokenManifest.replace('  ]\n}', `  ],\n  "dependencies": [\n    { "name": "${FEED}", "source": "deps/feed.clar" }\n  ]\n}`);
+  await rebuilt(deps, () => deps.locator('textarea').fill(naming));
+  const missingProblem = deps.locator('[data-problems] li', { hasText: `deps/feed.clar: missing; \`lucidc deps add ${FEED}\` fetches` });
+  assert.equal(await missingProblem.count(), 1, 'the missing dependency is not in Problems');
+  const missingRow = deps.locator('[data-files] .pg-missing');
+  assert.match(await missingRow.textContent(), /^deps\/feed\.clar missing, with its interface\s*Fetch$/);
+  assert.equal(await missingRow.locator('[data-fetch]').getAttribute('aria-label'), `Fetch ${FEED}`);
+  toHiro.length = 0;
+  await rebuilt(deps, () => missingProblem.locator('[data-fetch]').click());
+  assert.equal(toHiro.length, 2);
+  const fetchedHere = await projectOf(deps);
+  assert.equal(fetchedHere['deps/feed.clar'], deployedHere[FEED].source);
+  assert.equal(fetchedHere['deps/feed.json'], served(FEED));
+  assert.equal(fetchedHere['lucid.json'], naming.replace('deps/feed.clar" }', 'deps/feed.clar", "publish_height": 41 }'), 'the height is not set in the entry, in its layout');
+  assert.equal(await deps.locator('[data-lucid]').getAttribute('data-state'), 'ok');
+  assert.equal(await deps.locator('[data-files] .pg-missing').count(), 0);
+  assert.match(await deps.locator('[data-status]').textContent(), /Fetched price-feed\./);
+  await deps.context().close();
+
   const timings = await page.evaluate(() => window.__playground.timings);
   assert.deepEqual(errors, [], 'errors in the page');
   assert.deepEqual(outside, [], 'requests outside the site');
@@ -521,7 +695,8 @@ try {
   const token1 = timings.validations.find(v => v.accepted && v.contracts === 1);
   console.log(`playground: ${keys.length} examples (4 templates of lucidc new) built to the 9 contracts of examples/clarity/; errors underlined and listed with their file in a contract (src/Token.luc:${line}:${column}), a module and lucid.json, a missing dependency at its source; ` +
     `New contract and Add to lucid.json in the manifest's layout, a rename and a deletion with it, undone; a project's link and 3 links of the old playground opened; a link of ${length.toLocaleString('en')} characters given up for a .zip built by lucidc build to the page's Clarity; a draft kept, not replaced by a link until an edit, reset and undone; ` +
-    `the SDK loaded by itself while they compiled, then the token validated with no click, mint, balance and a refused mint called, the marketplace validated (3 contracts) and collectible called, a recursion refused by Clarinet; a failed load retried; nothing loaded under save-data until the button · ` +
+    `the SDK loaded by itself while they compiled, then the token validated with no click, mint, balance and a refused mint called, the marketplace validated (3 contracts) and collectible called, a recursion refused by Clarinet; a failed load retried; nothing loaded under save-data until the button; ` +
+    `a dependency added with the contract that it calls (${fetchTimings.contracts} contracts in ${t(fetchTimings.took)}, routed) as lucidc deps add adds it, called from Lucid, validated and called, undone and added again, carried by a link, another fetched from its error into the source that lucid.json gives, a known contract refused, a 404 on testnet, the network gone, a 429 and a cancel leaving the project as it was · ` +
     `ready in ${t(ready)} (compiler and data ${t(timings.load)}, first build ${t(timings.firstCompile)} after the navigation), a build ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), ` +
     `the SDK loaded in ${t(sdkLoad)} (on the button, nothing held back), a validation ${t(token1.took)} (the SIP traits and the token in a new simnet), ${t(market.took)} for the marketplace`);
 } finally {
