@@ -30,6 +30,16 @@ const STDLIB: &str = "https://github.com/bertho-zero/lucid/blob/main/docs/stdlib
 // The page of the warnings, whose sections a warning links to (a Rust test checks them).
 const WARNINGS: &str = "https://github.com/bertho-zero/lucid/blob/main/docs/warnings.md";
 
+// The section of a warning: its own, `### \`name\``, whose anchor is its name; a lint of Clarinet,
+// the section of the relayed lints.
+fn warning_anchor(name: &str) -> &str {
+    if name.starts_with("clarinet:") {
+        "lints-of-clarinet"
+    } else {
+        name
+    }
+}
+
 pub const HELP: &str = "Usage: lucidc lsp
 
 Runs the language server of Lucid on the standard input and output (the Language Server
@@ -695,14 +705,9 @@ impl Server {
                 Severity::Warning(name) => (lsp::DiagnosticSeverity::WARNING, name.to_owned()),
             };
             let unnecessary = code.starts_with("unused-");
-            // A warning, with the page that describes it.
+            // A warning, with the section that describes it.
             let documented = matches!(d.severity, Severity::Warning(_)).then(|| {
-                let part = if code.starts_with("clarinet:") {
-                    "lints-of-clarinet"
-                } else {
-                    "the-twenty-warnings"
-                };
-                let href = format!("{WARNINGS}#{part}");
+                let href = format!("{WARNINGS}#{}", warning_anchor(&code));
                 lsp::CodeDescription {
                     href: lsp::Uri::from_str(&href).expect("a link"),
                 }
@@ -2208,7 +2213,7 @@ mod tests {
         );
         assert_eq!(found[0].tags, Some(vec![lsp::DiagnosticTag::UNNECESSARY]));
         let link = found[0].code_description.as_ref().map(|d| d.href.as_str());
-        assert_eq!(link, Some(&*format!("{WARNINGS}#the-twenty-warnings")));
+        assert_eq!(link, Some(&*format!("{WARNINGS}#unused-binding")));
         let fixed = "contract Typed {\n    readonly fn f(): uint { return 1; }\n}\n";
         client.notify("textDocument/didChange", changed(&file, 4, fixed));
         assert!(client.diagnostics(&file, |_| true).is_empty());
@@ -2446,12 +2451,33 @@ mod tests {
         client.stop();
     }
 
-    // The sections of docs/warnings.md that a warning links to.
+    // The section of docs/warnings.md that each warning links to, its anchor computed as GitHub
+    // computes it: the text of the heading, code spans unwrapped, in lower case, without the
+    // punctuation but `-` and `_`, each space a `-`.
     #[test]
     fn the_warnings_link_to_their_page() {
         let page = include_str!("../docs/warnings.md");
-        for heading in ["## The twenty warnings", "## Lints of Clarinet"] {
-            assert!(page.lines().any(|l| l == heading), "{heading}");
+        let anchors: Vec<String> = page
+            .lines()
+            .filter(|l| l.starts_with('#'))
+            .map(|l| {
+                l.trim_start_matches('#')
+                    .trim()
+                    .to_lowercase()
+                    .chars()
+                    .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' '))
+                    .map(|c| if c == ' ' { '-' } else { c })
+                    .collect()
+            })
+            .collect();
+        let names = crate::lint::WARNINGS.iter().map(|(name, _)| *name);
+        for name in names.chain(["clarinet:unused_const"]) {
+            let anchor = warning_anchor(name);
+            assert_eq!(
+                anchors.iter().filter(|a| *a == anchor).count(),
+                1,
+                "{name}: #{anchor}"
+            );
         }
     }
 

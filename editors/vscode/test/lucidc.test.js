@@ -84,7 +84,7 @@ test('the real lucidc lsp: a diagnostic while typing, formatting, and the end of
   await until(() => (published.get(uri) ?? []).every(d => d.severity === 2) && (published.get(uri) ?? []).length === 1);
   const [warning] = published.get(uri) ?? [];
   assert.deepEqual([warning.code, warning.tags], ['unused-binding', [1]]);
-  assert.match(warning.codeDescription.href, /docs\/warnings\.md#the-twenty-warnings$/);
+  assert.match(warning.codeDescription.href, /docs\/warnings\.md#unused-binding$/);
 
   // Formatting, in the server.
   const loose = 'contract Typo{const X=1;}\n';

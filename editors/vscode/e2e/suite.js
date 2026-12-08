@@ -51,7 +51,7 @@ async function run() {
   assert.deepEqual(warning.tags, [vscode.DiagnosticTag.Unnecessary]);
   const code = /** @type {{value: string, target: vscode.Uri}} */ (warning.code);
   assert.equal(code.value, 'unused-binding');
-  assert.match(code.target.toString(true), /docs\/warnings\.md#the-twenty-warnings$/);
+  assert.match(code.target.toString(true), /docs\/warnings\.md#unused-binding$/);
 
   // The hover of `total` and its definition (v0.14, step 14b-7).
   const total = new vscode.Position(4, 17);

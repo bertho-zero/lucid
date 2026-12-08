@@ -14,7 +14,7 @@ npm run package --prefix editors/vscode -- --out "$PWD/lucid-vscode.vsix"
 code --install-extension lucid-vscode.vsix
 ```
 
-It starts `lucidc lsp` in the folder of the workspace, with the program that `lucid.path` names, once it has read its version: what the server checks is [below](#the-language-server-lucidc-lsp). A warning has its name as code, linked to [Warnings](warnings.md); an error has the stage that refused it (`syntax`, `names`, `types`, `clarinet`…), the `origin` of its JSON, and a name that names nothing, called or not, the declaration close to it as related information; the warnings about an unused name fade it. *Lucid: Restart Server* restarts the server, after a new `lucidc` is built for example, and *Lucid: Show Output* shows its messages.
+It starts `lucidc lsp` in the folder of the workspace, with the program that `lucid.path` names, once it has read its version: what the server checks is [below](#the-language-server-lucidc-lsp). A warning has its name as code, linked to its section of [Warnings](warnings.md); an error has the stage that refused it (`syntax`, `names`, `types`, `clarinet`…), the `origin` of its JSON, and a name that names nothing, called or not, the declaration close to it as related information; the warnings about an unused name fade it. *Lucid: Restart Server* restarts the server, after a new `lucidc` is built for example, and *Lucid: Show Output* shows its messages.
 
 | Setting | Default | |
 |---|---|---|
