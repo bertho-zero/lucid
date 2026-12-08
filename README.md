@@ -10,11 +10,9 @@ The site goes live with the release of 0.15. Until then, its documentation is in
 
 ## Example
 
-[examples/Token.luc](examples/Token.luc), a capped token that only its deployer can mint:
+A capped token that only its deployer can mint, [examples/Token.luc](examples/Token.luc) without its comments:
 
 ```lucid
-/// A token with a capped supply, which only its deployer can mint, and which counts the mints of
-/// each recipient.
 contract Token {
     const OWNER = tx.sender;
     const OWNER_ONLY = err(100);
@@ -23,8 +21,6 @@ contract Token {
     fungible token: Token(max_supply: 1_000_000);
     map mints: Map<principal, uint>;
 
-    /// @error OWNER_ONLY
-    /// @error ZERO_AMOUNT
     public fn mint(to: principal, amount: uint): Result<bool, uint> {
         require(contract.caller == OWNER, OWNER_ONLY);
         require(amount > 0, ZERO_AMOUNT);
