@@ -54,8 +54,6 @@ contract StxDefi {
         return ok(true);
     }
 
-    // `accrued_interest!`: the original also forces this result (unwrap-panic), which is always ok.
-    @allow(unwrap-panic)
     public fn borrow(amount: uint): Result<bool, uint> {
         let allowed_borrow = deposit_of(tx.sender) / 2;
         let loan = loan_of(tx.sender);
@@ -76,8 +74,6 @@ contract StxDefi {
         return ok(total_deposits);
     }
 
-    // Same unwrap-panic as the original, on a result that is always ok.
-    @allow(unwrap-panic)
     readonly fn get_amount_owed(): Result<uint, uint> {
         let loan = loan_of(tx.sender);
         let accrued_interest = calculate_accrued_interest(loan.amount, loan.last_interaction_block);

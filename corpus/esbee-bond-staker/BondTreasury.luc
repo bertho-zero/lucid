@@ -20,8 +20,6 @@ contract BondTreasury {
     const BRIDGE = bridge;
 
     /// The pooled principal.
-    // sBTC answers `get-balance` with `ok`, always.
-    @allow(unwrap-panic)
     readonly fn get_balance(): uint {
         return sbtc_token.get_balance(contract.self)!;
     }

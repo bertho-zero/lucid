@@ -471,8 +471,6 @@ contract BondStaker {
         return treasury.get_balance();
     }
 
-    // sBTC answers `get-balance` with `ok`, always.
-    @allow(unwrap-panic)
     private fn get_sbtc_balance(): uint {
         return sbtc_token.get_balance(contract.self)!;
     }
@@ -491,8 +489,6 @@ contract BondStaker {
     }
 
     /// pox-5's prepare phase length; differs between mainnet and testnet.
-    // pox-5 answers `get-pox-info` with `ok`, always.
-    @allow(unwrap-panic)
     readonly fn get_prepare_length(): uint {
         return pox_5.get_pox_info()!.prepare_cycle_length;
     }

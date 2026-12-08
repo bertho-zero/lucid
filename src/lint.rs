@@ -1076,8 +1076,19 @@ impl<'a> Lint<'a> {
             Unary(_, x) | Try(x) => self.expr(x, locals),
             Force(x) => {
                 self.expr(x, locals);
+                // A response whose error type is `none` comes from a function that returns no
+                // `err` (Clarity infers the type of the results from the body): `x!` cannot abort
+                // on its error side (v0.15). `r.err()!` aborts on the other side, `ok(…)`.
+                let side = crate::lower::side_call(x);
+                if side.is_none() {
+                    if let Ty::Response(_, err) = self.typed.of(x).shape().0 {
+                        if matches!(**err, Ty::No) {
+                            return;
+                        }
+                    }
+                }
                 // `r.err()!` (v0.14) aborts on the other side.
-                let (written, absent, instead) = match crate::lower::side_call(x) {
+                let (written, absent, instead) = match side {
                     Some((_, true)) => ("`.err()!`", "ok(…)", "`.err() ?? return e` or `match`"),
                     _ => (
                         "`!`",
@@ -2887,6 +2898,43 @@ mod tests {
             "readonly fn f(o: uint?): bool { return !o.is_some(); }",
             "@allow(unwrap-panic) readonly fn f(o: uint?): uint { return o!; }",
         ]);
+    }
+    // `x!` on a response whose error type is `none` (v0.15): the function returns no `err`, so the
+    // abort cannot happen on that side, and nothing is reported; any other error type warns.
+    #[test]
+    fn forcing_a_response_that_never_fails_is_not_reported() {
+        // A function of a contract known to the compiler, typed by the table.
+        let known = crate::names::Externals::default();
+        for (src, expected) in [
+            ("import pox_5 from 'SP000000000000000000002Q6VF78.pox-5; contract Example { readonly fn f(): uint { return pox_5.get_pox_info()!.prepare_cycle_length; } }", vec![]),
+            ("import sbtc from 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token; contract Example { readonly fn f(): uint { return sbtc.get_balance(contract.self)!; } }", vec![]),
+            // `transfer` can return `err(…)`.
+            ("import sbtc from 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token; contract Example { public fn f(to: principal): Result<bool, uint> { return ok(sbtc.transfer(1, tx.sender, to, none)!); } }", vec!["sbtc.transfer(1, tx.sender, to, none)!"]),
+        ] {
+            let module = Parser::parse(src).unwrap();
+            let typed = typer::check(&module, Some(&known));
+            assert!(typed.errors.is_empty(), "{src}: {:?}", typed.errors.first().map(|e| &e.message));
+            let found: Vec<String> = lint(&module, &typed, Some(&[]))
+                .into_iter()
+                .map(|d| src[d.at..d.end].to_owned())
+                .collect();
+            assert_eq!(found, expected, "{src}");
+        }
+        // A function of the contract whose body returns no `err`, and a response built with `ok`.
+        silent(&[
+            "private fn g(): Result<uint, uint> { return ok(1u); } readonly fn f(): uint { return g()!; }",
+            "readonly fn f(): uint { return ok(1u)!; }",
+        ]);
+        // A body that returns an `err`, a declared error type, an unknown one: reported; and
+        // `r.err()!`, which aborts on `ok(…)` (`forcing_a_value_is_reported`).
+        warned(
+            UNWRAP_PANIC,
+            &[
+                ("private fn g(c: bool): Result<uint, uint> { if c { return err(1u); } return ok(1u); } readonly fn f(): uint { return g(true)!; }", &["g(true)!"]),
+                ("readonly fn f(r: Result<uint, uint>): uint { return r!; }", &["r!"]),
+                ("public fn f(): Result<uint, uint> { return ok(.elsewhere.read()!); }", &[".elsewhere.read()!"]),
+            ],
+        );
     }
     #[test]
     fn an_exclusive_or_that_looks_like_a_power_is_reported() {

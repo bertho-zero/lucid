@@ -5061,7 +5061,7 @@ contract Sample {
                     .trim_end()
                     .ends_with([':', '<', '(', ','])
         };
-        let (mut files, mut cases, mut compared, mut deep) = (0, 0, 0, 0);
+        let (mut files, mut cases, mut compared, mut deep, mut forced) = (0, 0, 0, 0, 0);
         for path in crate::fmt::tests::sources() {
             let source = fs::read_to_string(&path).expect("a source");
             let Ok(base) = stages(&path, &source) else {
@@ -5099,13 +5099,23 @@ contract Sample {
                 assert!(found[..errors.len()]
                     .iter()
                     .all(|d| d.severity == Severity::Error));
-                let after: Vec<_> = found[errors.len()..].iter().map(warning).collect();
+                let mut after: Vec<_> = found[errors.len()..].iter().map(warning).collect();
                 let expected: Vec<_> = base
                     .iter()
                     .map(warning)
                     // The warnings of the line written after are compared by their name.
                     .filter(|w| !(unknown && w.0 == lint::DEEP_NESTING))
                     .collect();
+                // A function with a type error has its declared type for its callers: `x!` on a
+                // call to it, silent when the function returns no `err` (v0.15), warns then.
+                let before = after.len();
+                after.retain(|w| {
+                    w.0 != lint::UNWRAP_PANIC
+                        || expected
+                            .iter()
+                            .any(|e| (&e.0, e.1, e.2) == (&w.0, w.1, w.2))
+                });
+                forced += before - after.len();
                 let same_line = |w: &(String, usize, usize, String)| w.1 == at + 1;
                 let strip = |list: &[(String, usize, usize, String)]| -> Vec<_> {
                     list.iter()
@@ -5128,6 +5138,12 @@ contract Sample {
         assert!(
             files > 60 && cases > 1000 && compared > 1000 && deep > 0,
             "{files} files, {cases} cases, {compared} warnings compared, {deep} deep-nesting"
+        );
+        // When written: `accepted()!` twice in tests/typing/valid/Undetermined.luc, when the
+        // error is written in `accepted`.
+        assert!(
+            forced == 2,
+            "{forced} `!` that warn only beside a type error"
         );
     }
 
