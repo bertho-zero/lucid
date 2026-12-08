@@ -79,3 +79,17 @@ h1#_top { font-size: clamp(2.1rem, 1.6rem + 1.6vw, 2.9rem); line-height: 1.06; l
 
 /* In the mobile menu, the links of the site take a line of their own, above GitHub and the theme. */
 .mobile-preferences .lx-sl-nav { flex-basis: 100%; flex-wrap: wrap; gap: 0.75rem 1.25rem; padding-block: 0.75rem 0.25rem; margin: 0; }
+
+/* The language of a Lucid or Clarity block, small in its top right corner. It gives way to the copy
+   button, which takes that corner on hover, and moves left of it where the button always shows. */
+.expressive-code .frame:not(.has-title):has(> pre[data-language="lucid"])::after,
+.expressive-code .frame:not(.has-title):has(> pre[data-language="clarity"])::after {
+  position: absolute; top: 0.45rem; right: 0.6rem; z-index: 1; pointer-events: none;
+  padding: 0 0.3rem; border-radius: 4px; background: var(--ec-codeBg);
+  font: 600 0.6875rem/1.6 var(--lx-font); letter-spacing: 0.02em; color: var(--lx-ink-3);
+  transition: opacity 0.15s;
+}
+.expressive-code .frame:has(> pre[data-language="lucid"])::after { content: 'Lucid'; }
+.expressive-code .frame:has(> pre[data-language="clarity"])::after { content: 'Clarity'; }
+.expressive-code .frame:is(:hover, :focus-within)::after { opacity: 0; }
+@media (hover: none) { .expressive-code .frame::after { right: 3rem; } }
