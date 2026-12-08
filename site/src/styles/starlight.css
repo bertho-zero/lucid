@@ -94,7 +94,9 @@ h1#_top { font-size: clamp(2.1rem, 1.6rem + 1.6vw, 2.9rem); line-height: 1.06; l
 @media (hover: none) { .expressive-code .frame::after { right: 3rem; } }
 /* A titled block (Before and After on Formatting): its title on a quiet row of the code's own
    background, not an editor's tab; the language stays in the corner. */
-.expressive-code .frame.has-title:not(.is-terminal) .header { background: var(--ec-codeBg); border-bottom: 0; }
+.expressive-code .frame.has-title:not(.is-terminal) .header {
+  background: var(--ec-codeBg); border: var(--ec-brdWd) solid var(--ec-brdCol); border-bottom: 0;
+}
 .expressive-code .frame.has-title:not(.is-terminal) .header::before,
 .expressive-code .frame.has-title:not(.is-terminal) .title::after { display: none; }
 .expressive-code .frame.has-title:not(.is-terminal) .title {
