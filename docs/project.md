@@ -1,6 +1,26 @@
 # Building a project: `lucid.json`, outputs and dependencies
 
-## Building the six example contracts
+## Starting a project: `lucidc new`
+
+`lucidc new NAME` writes a project to start from into the folder `NAME`, which must be new or empty, and `lucidc build` compiles it:
+
+```bash
+lucidc new mytoken
+cd mytoken && lucidc build
+```
+
+The project holds `lucid.json`, pinned to the compiler that wrote it, with `"out_dir": "contracts"` and `"deny_warnings": true`; its Lucid sources in `src/`; a `.gitignore` that leaves out `build/`; and a short README. `--template` chooses the sources, which are examples of the compiler and compile to the Clarity of [examples/clarity](../examples/clarity):
+
+| Template | Contracts |
+|---|---|
+| `token`, the default | `clarity-coin`, a SIP-010 fungible token |
+| `nft` | `collectible`, a SIP-009 NFT that its holder can list for sale |
+| `marketplace` | `marketplace`, which sells `collectible` for `clarity-coin`, with both |
+| `dao` | `dao`, which runs proposals as itself; `council`, an extension whose members submit them; `bootstrap`, its first proposal |
+
+The default is the token: one contract, the most common first one, which the marketplace builds on. Deploying is Clarinet's job: `clarinet new .` in the folder makes it a Clarinet project as well, whose `Clarinet.toml` then lists each file of `contracts/` ([Deploying on testnet](testnet.md)).
+
+## Building the nine example contracts
 
 From the repository root, on Linux x86-64, install Clarinet 4.2.0 and put it on the `PATH`. Build the compiler with `cargo build --release --locked` (Rust 1.100 or later). [Download Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0)
 
@@ -61,7 +81,7 @@ The text file `build/<epoch>/CURRENT` holds the name of the active folder. The c
 
 Builds validate their contracts in parallel and publish one at a time: from the creation of its generation to the removal of the older ones, a build holds an exclusive lock on the file `build/<epoch>/.lock`, so that no build removes a generation that another is still writing. Two simultaneous compilations each get their own folder, each returns the path of its own result, and both folders stay, the one published last as the active one and the other as the previous one. The lock goes with the process: a build that stops leaves none behind. A build of `lucidc` 0.13 or earlier does not take it; a project pins one version of the compiler (below), so that two versions do not build it at once. `lucidc check` and `lucidc build --check` write no generation and take no lock.
 
-**The files to publish** (v0.13). The folder `build/` changes name at each build and is not meant to be committed. With `"out_dir"` in the manifest, `lucidc build` also writes each contract of `contracts` there, as `<name>.clar`, once the generation is published: the Clarity to commit and to deploy (`"out_dir": "contracts"` writes into the `contracts/` folder of a Clarinet project; [Deploying on testnet](testnet.md)). A file whose bytes are already those is not rewritten; the dependencies are not written there, and a file of `out_dir` that the manifest does not name is left as it is. A published file that would replace an input of the build is refused. The repository publishes the six examples in [examples/clarity](../examples/clarity).
+**The files to publish** (v0.13). The folder `build/` changes name at each build and is not meant to be committed. With `"out_dir"` in the manifest, `lucidc build` also writes each contract of `contracts` there, as `<name>.clar`, once the generation is published: the Clarity to commit and to deploy (`"out_dir": "contracts"` writes into the `contracts/` folder of a Clarinet project; [Deploying on testnet](testnet.md)). A file whose bytes are already those is not rewritten; the dependencies are not written there, and a file of `out_dir` that the manifest does not name is left as it is. A published file that would replace an input of the build is refused. The repository publishes its nine examples in [examples/clarity](../examples/clarity).
 
 ## Checking the published Clarity: `lucidc build --check`
 

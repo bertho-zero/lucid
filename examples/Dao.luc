@@ -1,0 +1,82 @@
+/// A DAO that keeps its powers in one contract. A proposal is a contract that the DAO runs once,
+/// as itself; an extension is a contract that the DAO lets run proposals and change its
+/// extensions, such as a council or a vote. The deployer starts the DAO with a first proposal,
+/// then has no power left.
+contract Dao {
+    /// What a proposal implements: the DAO calls `execute` once, as itself, with the principal
+    /// that submitted the proposal.
+    interface proposal_trait {
+        fn execute(sender: principal): Result<bool, uint>;
+    }
+
+    /// The deployer, the only principal that can [start] the DAO.
+    const DEPLOYER = tx.sender;
+    /// The caller is neither the DAO nor one of its extensions, or not [DEPLOYER] for [start].
+    const UNAUTHORISED = err(1000);
+    /// The proposal has already run.
+    const ALREADY_EXECUTED = err(1001);
+    /// The DAO has already started.
+    const ALREADY_STARTED = err(1002);
+
+    /// Whether [start] has run.
+    state started: bool = false;
+    /// The extensions, and whether each one is enabled.
+    map extensions: Map<principal, bool>;
+    /// The height of the block at which each proposal ran.
+    map executed: Map<principal, uint>;
+
+    /// Whether `extension` is an enabled extension.
+    readonly fn is_extension(extension: principal): bool {
+        return extensions[extension] ?? false;
+    }
+
+    /// The height of the block at which `proposal` ran, if it did.
+    readonly fn executed_at(proposal: principal): uint? {
+        return executed[proposal];
+    }
+
+    /// Enables or disables `extension`.
+    ///
+    /// @error UNAUTHORISED
+    public fn set_extension(extension: principal, enabled: bool): Result<bool, uint> {
+        require(authorised(), UNAUTHORISED);
+        extensions[extension] = enabled;
+        print({ event: "extension", extension: extension, enabled: enabled });
+        return ok(true);
+    }
+
+    /// Runs `proposal`, once, as the DAO.
+    ///
+    /// @param sender The principal that submitted it, given to the proposal.
+    /// @error UNAUTHORISED
+    /// @error ALREADY_EXECUTED
+    // A proposal acts as the DAO, with all its assets: that is what it is for.
+    @allow(all-assets-unsafe)
+    public fn execute(proposal: Trait<proposal_trait>, sender: principal): Result<bool, uint> {
+        require(authorised(), UNAUTHORISED);
+        require(executed.insert(contract.of(proposal), block.height), ALREADY_EXECUTED);
+        print({ event: "execute", proposal: proposal, sender: sender });
+        return as contract with all_assets_unsafe { proposal.execute(sender)? };
+    }
+
+    /// Starts the DAO: runs its first proposal, which enables its first extensions.
+    ///
+    /// @error UNAUTHORISED
+    /// @error ALREADY_STARTED
+    /// @error ALREADY_EXECUTED
+    @allow(all-assets-unsafe)
+    public fn start(proposal: Trait<proposal_trait>): Result<bool, uint> {
+        // `tx.sender`: a bootstrap, once, before the DAO holds anything, which the deployer
+        // signs and calls directly, through no other contract.
+        let sender = tx.sender;
+        require(sender == DEPLOYER, UNAUTHORISED);
+        require(!started, ALREADY_STARTED);
+        started = true;
+        return as contract with all_assets_unsafe { execute(proposal, sender)? };
+    }
+
+    /// Whether the caller is the DAO, running a proposal, or one of its extensions.
+    private fn authorised(): bool {
+        return tx.sender == contract.self || is_extension(contract.caller);
+    }
+}

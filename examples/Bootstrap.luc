@@ -1,0 +1,11 @@
+import dao, { proposal_trait as Proposal } from .dao;
+import council from .council;
+
+/// The first proposal of the DAO, which `start` runs: it enables the council and makes its sender,
+/// the deployer, the first member.
+contract Bootstrap implements Proposal {
+    public fn execute(sender: principal): Result<bool, uint> {
+        dao.set_extension(council, true)?;
+        return council.set_member(sender, true);
+    }
+}

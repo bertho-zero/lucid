@@ -121,7 +121,7 @@ Compile one contract to Clarity (without `-o`, the checked contract is written t
 ./target/release/lucidc examples/Token.luc --contract-name token -o token.clar
 ```
 
-Compile the six example contracts as one Clarinet project, described by [lucid.json](lucid.json), and call the token in a console:
+Compile the nine example contracts as one Clarinet project, described by [lucid.json](lucid.json), and call the token in a console:
 
 ```bash
 manifest=$(./target/release/lucidc build) &&
@@ -129,7 +129,7 @@ manifest=$(./target/release/lucidc build) &&
 # (ok "CC")
 ```
 
-`lucidc build` prints the path of the `Clarinet.toml` it produced, under `build/4.1/`, and writes the Clarity to publish in the `out_dir` of [lucid.json](lucid.json), `examples/clarity/`; `lucidc build --check` checks it without writing anything, and `lucidc check` checks the sources without writing anything nor comparing them. [Building a project](docs/project.md) describes the manifest, dependencies on deployed contracts and the build outputs; the [examples](docs/examples.md) page lists what each example shows. `lucidc fmt` lays out the sources in the one layout of Lucid, and `lucidc fmt --check` checks it ([Formatting](docs/formatting.md)). [Editors](docs/editors.md) describes the language server, `lucidc lsp`, the VS Code extension, its client, the configuration of Neovim and Helix, the tree-sitter grammar of Lucid, and how another editor shows the diagnostics of `lucidc check`.
+`lucidc new NAME` starts a project from one of these examples, a token, an NFT, a marketplace or a DAO ([Starting a project](docs/project.md#starting-a-project-lucidc-new)). `lucidc build` prints the path of the `Clarinet.toml` it produced, under `build/4.1/`, and writes the Clarity to publish in the `out_dir` of [lucid.json](lucid.json), `examples/clarity/`; `lucidc build --check` checks it without writing anything, and `lucidc check` checks the sources without writing anything nor comparing them. [Building a project](docs/project.md) describes the manifest, dependencies on deployed contracts and the build outputs; the [examples](docs/examples.md) page lists what each example shows. `lucidc fmt` lays out the sources in the one layout of Lucid, and `lucidc fmt --check` checks it ([Formatting](docs/formatting.md)). [Editors](docs/editors.md) describes the language server, `lucidc lsp`, the VS Code extension, its client, the configuration of Neovim and Helix, the tree-sitter grammar of Lucid, and how another editor shows the diagnostics of `lucidc check`.
 
 ## Project status
 

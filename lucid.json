@@ -8,6 +8,9 @@
     { "name": "clarity-coin", "source": "examples/ClarityCoin.luc" },
     { "name": "collectible", "source": "examples/Collectible.luc" },
     { "name": "token", "source": "examples/Token.luc" },
-    { "name": "fallback", "source": "examples/Fallback.luc" }
+    { "name": "fallback", "source": "examples/Fallback.luc" },
+    { "name": "dao", "source": "examples/Dao.luc" },
+    { "name": "council", "source": "examples/Council.luc" },
+    { "name": "bootstrap", "source": "examples/Bootstrap.luc" }
   ]
 }

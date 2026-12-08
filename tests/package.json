@@ -6,7 +6,7 @@
   "engines": { "node": ">=24" },
   "scripts": {
     "test": "node oracle.mjs --run -- npm run --silent test:suites",
-    "test:suites": "node links.mjs && node docs.mjs && node conformance.mjs && node marketplace.mjs && node project.mjs && node testnet.mjs && node deps.mjs && node modules.mjs && node aliases.mjs && node control.mjs && node flow.mjs && node depth.mjs && node naming.mjs && node stdlib.mjs && node lists.mjs && node natives.mjs && node storage.mjs && node blocks.mjs && node assets.mjs && node coverage.mjs && node typing.mjs && node warnings.mjs && node messages.mjs && node recovery.mjs && node format.mjs && node emission.mjs && python3 -I typing/mutations.py && bash ../corpus/check.sh",
+    "test:suites": "node links.mjs && node docs.mjs && node conformance.mjs && node marketplace.mjs && node dao.mjs && node new.mjs && node project.mjs && node testnet.mjs && node deps.mjs && node modules.mjs && node aliases.mjs && node control.mjs && node flow.mjs && node depth.mjs && node naming.mjs && node stdlib.mjs && node lists.mjs && node natives.mjs && node storage.mjs && node blocks.mjs && node assets.mjs && node coverage.mjs && node typing.mjs && node warnings.mjs && node messages.mjs && node recovery.mjs && node format.mjs && node emission.mjs && python3 -I typing/mutations.py && bash ../corpus/check.sh",
     "test:typing": "node typing.mjs",
     "test:warnings": "node warnings.mjs",
     "test:messages": "node messages.mjs",
@@ -32,6 +32,8 @@
     "test:testnet": "node testnet.mjs",
     "test:deps": "node deps.mjs",
     "test:marketplace": "node marketplace.mjs",
+    "test:dao": "node dao.mjs",
+    "test:new": "node new.mjs",
     "test:links": "node links.mjs",
     "test:docs": "node docs.mjs",
     "test:contracts": "node contracts.mjs"

@@ -8,8 +8,11 @@
 | [AssetReader.luc](../examples/AssetReader.luc) | `inspect(ft, nft, who, id)` takes two contracts as parameters and returns the balance of `who` and the owner, if any, of NFT `id`. |
 | [Token.luc](../examples/Token.luc) | Token with capped supply, a counter per recipient and error propagation with `?`. |
 | [Fallback.luc](../examples/Fallback.luc) | Lazy fallback value with `??`, and rollback of writes when a public function returns an error. |
+| [Dao.luc](../examples/Dao.luc) | A DAO that keeps its powers in one contract: it runs each proposal once, as itself, for itself or for one of its extensions, and its deployer starts it with a first proposal. A trait declared in the contract, a trait parameter, `as contract` with all the assets of the DAO. |
+| [Council.luc](../examples/Council.luc) | An extension of the DAO whose members submit proposals, the members being the DAO's to set. A member is the immediate caller, `contract.caller`, not `tx.sender`: a contract that a member is led to call cannot submit in the member's name. A contract and its trait imported together. |
+| [Bootstrap.luc](../examples/Bootstrap.luc) | The first proposal of the DAO: it enables the council and makes the deployer its first member. |
 
-The sources used for the comparison are recorded in the [provenance of the examples](../examples/standards/SOURCES.md), and the SIP traits that the examples implement, which the compiler ships, in [src/traits/SOURCES.md](../src/traits/SOURCES.md). The six files in [`examples/clarity/`](../examples/clarity/) are the outputs of the binary for Clarity 7. The sale between Collectible and Marketplace is walked through in [examples/SALE.md](../examples/SALE.md).
+The sources used for the comparison are recorded in the [provenance of the examples](../examples/standards/SOURCES.md), and the SIP traits that the examples implement, which the compiler ships, in [src/traits/SOURCES.md](../src/traits/SOURCES.md). The nine files in [`examples/clarity/`](../examples/clarity/) are the outputs of the binary for Clarity 7. `lucidc new` starts a project from these examples ([Starting a project](project.md#starting-a-project-lucidc-new)). The sale between Collectible and Marketplace is walked through in [examples/SALE.md](../examples/SALE.md).
 
 ## Cost of the Clarity Coin transfer
 

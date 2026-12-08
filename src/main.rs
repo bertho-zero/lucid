@@ -14,6 +14,7 @@ mod lower;
 mod lsp;
 mod modules;
 mod names;
+mod new;
 mod parser;
 mod project;
 mod semantic;
@@ -31,6 +32,7 @@ use std::{
 const HELP: &str = "Lucid → Clarity
 
 Usage: lucidc INPUT.luc [OPTIONS]
+       lucidc new NAME [--template token|nft|marketplace|dao]
        lucidc build [--manifest lucid.json] [--epoch 4.1] [--clarinet PATH] [--deny-warnings]
                     [--message-format human|json]
        lucidc check [INPUT.luc] [OPTIONS]
@@ -40,6 +42,7 @@ Usage: lucidc INPUT.luc [OPTIONS]
        lucidc --help | --version
 
 Compiles one contract, has Clarinet validate the Clarity produced, then writes it.
+`lucidc new` writes a project to start from: see `lucidc new --help`.
 `lucidc build` compiles the contracts of a project: see `lucidc build --help`.
 `lucidc check` compiles and validates a contract or a project, and writes nothing: see
 `lucidc check --help`.
@@ -526,6 +529,9 @@ fn run() -> std::result::Result<(), Failure> {
     }
     if args.next_if(|a| a == "deps").is_some() {
         return deps::run(args);
+    }
+    if args.next_if(|a| a == "new").is_some() {
+        return new::run(args);
     }
     compile_file(args, Output::Write)
 }
