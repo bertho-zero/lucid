@@ -1,8 +1,9 @@
 // The playground (v0.15, step 15d-3a): the stages of Lucid on a source given as text, as
 // `lucidc FILE.luc --message-format json` runs them, Clarinet apart, with no filesystem and no
-// network. The contracts that the compiler knows and the SIP traits come with it, as natively.
+// network; and on a project (v0.16, step 16a), as `lucidc build` builds it. The contracts that
+// the compiler knows and the SIP traits come with it, as natively.
 //
-// Input, JSON:
+// `compile`, a source. Input, JSON:
 //   {"file": "Main.luc", "source": "contract Main { … }",
 //    "files": {"types/Sale.luc": "…", "Coin.luc": "…", "deps/oracle.clar": "…"},
 //    "dependencies": [{"name": "coin", "file": "Coin.luc"}],   as `--dep NAME=FILE`
@@ -20,11 +21,27 @@
 // included: the errors, then the warnings. Clarinet has not validated the Clarity
 // (`validated: false`): no error of Clarinet, no lint of Clarinet.
 //
-// In WebAssembly (wasm/build.sh), three functions: `lucid_alloc(len)` gives a buffer for the
-// input, `lucid_compile(ptr, len)` takes it and returns a buffer, a length of 4 bytes, little
-// endian, then the output, which `lucid_free(ptr, 4 + length)` releases (wasm/lucidc.mjs).
-use crate::diagnostics::{Diagnostic, Stage};
-use crate::{clarity_version, compile_input, docs, modules, warnings_of, EPOCH};
+// `build`, a project. Input, JSON:
+//   {"manifest": "lucid.json",                                 optional, lucid.json by default
+//    "files": {"lucid.json": "{ \"contracts\": [ … ] }", "src/Token.luc": "…",
+//              "src/types/Sale.luc": "…", "../deps/oracle.clar": "…"}}
+// `files` holds the manifest and the files that the build reads, all by their path from one
+// folder, as `manifest` is written: with `lucid.json`, the folder of the manifest, from which a
+// dependency outside it is `../deps/oracle.clar`. A file that the project does not hold is
+// missing, with the message of the disk. The manifest is read and refused as `lucidc build` reads
+// it (manifest.rs), its pin included; every contract that it lists is compiled, and
+// `deny_warnings` refuses the build on a warning.
+// Output, JSON: as `compile`'s, the contracts in the order of the manifest, each with its file
+// (`src/Token.luc`); none when a stage of Lucid or `deny_warnings` refuses the build.
+//
+// In WebAssembly (wasm/build.sh), four functions: `lucid_alloc(len)` gives a buffer for the
+// input, `lucid_compile(ptr, len)` and `lucid_build(ptr, len)` take it and return a buffer, a
+// length of 4 bytes, little endian, then the output, which `lucid_free(ptr, 4 + length)` releases
+// (wasm/lucidc.mjs).
+use crate::diagnostics::{Diagnostic, Failure, Stage};
+use crate::{
+    clarity_version, compile_input, docs, manifest, modules, warnings_of, Contract, EPOCH,
+};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -48,18 +65,31 @@ struct Dependency {
     file: String,
 }
 
+// The input of `build`: a project, its files by their path.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Project {
+    #[serde(default = "lucid_json")]
+    manifest: String,
+    files: BTreeMap<String, String>,
+}
+fn lucid_json() -> String {
+    "lucid.json".into()
+}
+
 // The output for an input, both JSON.
 pub fn compile(input: &str) -> String {
-    let (contracts, diagnostics) = match serde_json::from_str::<Input>(input) {
-        Ok(input) => run(input),
-        Err(e) => (
-            vec![],
-            vec![Diagnostic::error(
-                Stage::Cli,
-                format!("the input of the playground: {e}"),
-            )],
-        ),
-    };
+    output(serde_json::from_str::<Input>(input).map(run))
+}
+// The output of `build` for an input, both JSON.
+pub fn build(input: &str) -> String {
+    output(serde_json::from_str::<Project>(input).map(build_project))
+}
+fn output(result: serde_json::Result<(Vec<serde_json::Value>, Vec<Diagnostic>)>) -> String {
+    let (contracts, diagnostics) = result.unwrap_or_else(|e| {
+        let refusal = format!("the input of the playground: {e}");
+        (vec![], vec![Diagnostic::error(Stage::Cli, refusal)])
+    });
     // Each diagnostic as `--message-format json` writes it, its fields in their order.
     let diagnostics: Vec<String> = diagnostics.iter().map(Diagnostic::json).collect();
     format!(
@@ -67,6 +97,19 @@ pub fn compile(input: &str) -> String {
         serde_json::Value::Array(contracts),
         diagnostics.join(",")
     )
+}
+// The contracts of the output: name, file and Clarity.
+fn contracts_of(contracts: &[Contract]) -> Vec<serde_json::Value> {
+    contracts
+        .iter()
+        .map(|c| {
+            serde_json::json!({
+                "name": c.name,
+                "file": c.path.display().to_string(),
+                "clarity": c.built.program.text,
+            })
+        })
+        .collect()
 }
 
 fn run(input: Input) -> (Vec<serde_json::Value>, Vec<Diagnostic>) {
@@ -102,20 +145,52 @@ fn run(input: Input) -> (Vec<serde_json::Value>, Vec<Diagnostic>) {
     ) {
         Ok((contracts, _, _)) => {
             let warnings = warnings_of(&contracts[..1], &modules.warnings);
-            let contracts = contracts
-                .iter()
-                .map(|c| {
-                    serde_json::json!({
-                        "name": c.name,
-                        "file": c.path.display().to_string(),
-                        "clarity": c.built.program.text,
-                    })
-                })
-                .collect();
-            (contracts, warnings)
+            (contracts_of(&contracts), warnings)
         }
         Err(failure) => (vec![], failure.0),
     }
+}
+
+// A project, as `lucidc build` builds it until Clarinet (project.rs, `compile_project`): its
+// contracts and their warnings, refused under `deny_warnings`.
+fn build_project(project: Project) -> (Vec<serde_json::Value>, Vec<Diagnostic>) {
+    let mut modules = modules::Modules::default();
+    for (file, text) in &project.files {
+        modules.sources.open(Path::new(file), text.as_str());
+    }
+    match project_contracts(Path::new(&project.manifest), &mut modules) {
+        Ok((contracts, deny)) => {
+            let mut warnings = warnings_of(&contracts, &modules.warnings);
+            if deny && !warnings.is_empty() {
+                warnings.push(crate::deny_refusal(warnings.len()));
+                return (vec![], warnings);
+            }
+            (contracts_of(&contracts), warnings)
+        }
+        Err(failure) => (vec![], failure.0),
+    }
+}
+// The manifest at `path` read and set up, then every contract that it lists read and compiled;
+// and whether it denies warnings.
+fn project_contracts(
+    path: &Path,
+    modules: &mut modules::Modules,
+) -> Result<(Vec<Contract>, bool), Failure> {
+    let text = modules
+        .sources
+        .read(path)
+        .map_err(|e| Stage::Project.fail(format!("{}: {e}", path.display())))?;
+    let setup = manifest::setup(path, &text, None, false)?;
+    let parsed = crate::gathered(manifest::read(&setup, modules))?;
+    let contracts = crate::compile(
+        parsed,
+        &setup.deps,
+        setup.version,
+        Stage::Project,
+        modules,
+        usize::MAX,
+    )?;
+    Ok((contracts, setup.deny_warnings))
 }
 
 // The functions of the WebAssembly module.
@@ -126,11 +201,19 @@ mod exports {
         let mut buffer = std::mem::ManuallyDrop::new(Vec::<u8>::with_capacity(len));
         buffer.as_mut_ptr()
     }
-    // Takes the input written at `ptr` by the caller, `len` bytes from `lucid_alloc(len)`.
+    // Each takes the input written at `ptr` by the caller, `len` bytes from `lucid_alloc(len)`.
     #[no_mangle]
     pub extern "C" fn lucid_compile(ptr: *mut u8, len: usize) -> *mut u8 {
+        reply(ptr, len, super::compile)
+    }
+    #[no_mangle]
+    pub extern "C" fn lucid_build(ptr: *mut u8, len: usize) -> *mut u8 {
+        reply(ptr, len, super::build)
+    }
+    // The output of `entry` for the input at `ptr`, after its length.
+    fn reply(ptr: *mut u8, len: usize, entry: fn(&str) -> String) -> *mut u8 {
         let input = unsafe { Vec::from_raw_parts(ptr, len, len) };
-        let output = super::compile(&String::from_utf8_lossy(&input));
+        let output = entry(&String::from_utf8_lossy(&input));
         let mut buffer = Vec::with_capacity(4 + output.len());
         buffer.extend_from_slice(&(output.len() as u32).to_le_bytes());
         buffer.extend_from_slice(output.as_bytes());
@@ -190,5 +273,82 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("missing field `file`"));
+    }
+
+    fn built(input: serde_json::Value) -> serde_json::Value {
+        serde_json::from_str(&build(&input.to_string())).expect("JSON")
+    }
+
+    // A project given as files, built as `lucidc build` builds it, Clarinet apart: its contracts
+    // in the order of the manifest, a module imported from a folder, a Clarity dependency outside
+    // the folder of the manifest, the warnings; then `deny_warnings`, a manifest refused, a source
+    // and a manifest that the project does not hold, an input that is not the playground's.
+    #[test]
+    fn a_project_builds_as_on_the_command_line() {
+        let eta = "import { CAP } from \"./lib/Caps.luc\";\nimport service from .service;\n\
+                   contract Eta {\n    readonly fn cap(): uint { return CAP; }\n    \
+                   readonly fn price(): Result<uint, uint> { return service.price(); }\n}\n";
+        let zeta = "contract Zeta {\n    readonly fn f(): uint { let unused = 1; return 2; }\n}\n";
+        let project = |manifest: &str| {
+            serde_json::json!({"files": {
+                "lucid.json": manifest,
+                "src/Eta.luc": eta,
+                "src/lib/Caps.luc": "const CAP = 5u;\n",
+                "src/Zeta.luc": zeta,
+                "../deps/service.clar": "(define-read-only (price) (ok u7))\n",
+            }})
+        };
+        let contracts = r#""contracts": [{"name": "zeta", "source": "src/Zeta.luc"},
+            {"name": "eta", "source": "src/Eta.luc"}],
+            "dependencies": [{"name": "service", "source": "../deps/service.clar"}]"#;
+        let found = built(project(&format!("{{{contracts}}}")));
+        assert_eq!(found["validated"], false);
+        assert_eq!(found["contracts"][0]["name"], "zeta");
+        assert_eq!(found["contracts"][1]["name"], "eta");
+        assert_eq!(found["contracts"][1]["file"], "src/Eta.luc");
+        let clarity = found["contracts"][1]["clarity"].as_str().unwrap();
+        assert!(clarity.contains("(define-constant CAP u5)"), "{clarity}");
+        assert!(
+            clarity.contains("(contract-call? .service price)"),
+            "{clarity}"
+        );
+        assert_eq!(found["diagnostics"][0]["name"], "unused-binding");
+        assert_eq!(found["diagnostics"][0]["file"], "src/Zeta.luc");
+        assert_eq!(found["diagnostics"].as_array().unwrap().len(), 1);
+
+        let found = built(project(&format!(
+            r#"{{"deny_warnings": true, {contracts}}}"#
+        )));
+        assert_eq!(found["contracts"], serde_json::json!([]));
+        assert_eq!(found["diagnostics"][1]["origin"], "lint");
+        let refusal = found["diagnostics"][1]["message"].as_str().unwrap();
+        assert!(
+            refusal.starts_with("compilation refused: 1 warning"),
+            "{refusal}"
+        );
+
+        let found = built(project(&format!(r#"{{"lucidc": "0.1.0", {contracts}}}"#)));
+        assert_eq!(found["diagnostics"][0]["origin"], "project");
+        let refusal = found["diagnostics"][0]["message"].as_str().unwrap();
+        assert!(
+            refusal.starts_with("lucid.json: this project pins lucidc 0.1.0"),
+            "{refusal}"
+        );
+
+        let missing = r#"{"contracts": [{"name": "gone", "source": "src/Gone.luc"}]}"#;
+        let found = built(project(missing));
+        let refusal = found["diagnostics"][0]["message"].as_str().unwrap();
+        assert!(
+            refusal.contains("src/Gone.luc: No such file or directory"),
+            "{refusal}"
+        );
+        let found = built(serde_json::json!({"manifest": "elsewhere/lucid.json", "files": {}}));
+        let refusal = found["diagnostics"][0]["message"].as_str().unwrap();
+        assert_eq!(
+            refusal,
+            "elsewhere/lucid.json: No such file or directory (os error 2)"
+        );
+        let found = built(serde_json::json!({"manifest": "lucid.json"}));
+        assert_eq!(found["diagnostics"][0]["origin"], "cli");
     }
 }

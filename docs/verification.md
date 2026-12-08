@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 256 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 257 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,255 names that the compiler resolves designates the same declaration in the index of the language server.
@@ -282,7 +282,7 @@ The extension speaks to the real language server as VS Code does. `npm test --pr
 
 ### The playground
 
-The compiler built for WebAssembly gives what the native compiler gives, Clarinet apart. `tests/wasm.mjs` compiles through it each example of `lucid.json` and each program of the suite of the documentation, with the same files and options: the same diagnostics, those of Clarinet aside, the same Clarity byte for byte when Clarinet accepts it, and no contract when a stage of Lucid refuses the program.
+The compiler built for WebAssembly gives what the native compiler gives, Clarinet apart, for a contract as for a project. `tests/wasm.mjs` compiles through it each example of `lucid.json` and each program of the suite of the documentation, with the same files and options. It also builds through it the projects that `lucidc build` builds: every manifest of the repository, with the files that it reaches (`../deps` for the ports of the corpus), the four templates of `lucidc new`, and 22 projects of its own, most of them refused: a manifest that is not JSON, has an unknown key, pins another version or is missing, a source or a module that the project does not hold, warnings under `deny_warnings`. For each program and each project: the same diagnostics, those of Clarinet aside, the same Clarity byte for byte when Clarinet accepts it, and no contract when a stage of Lucid refuses it. In the module, a file that the project does not hold is missing, with the message of the disk.
 
 ### Doc comments in the published Clarity
 

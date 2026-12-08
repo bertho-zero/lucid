@@ -1,23 +1,29 @@
 // The playground (v0.15, step 15d-3a): the compiler built for WebAssembly (wasm/build.sh) gives
 // what the native compiler gives, Clarinet apart, on every example of lucid.json with the files it
 // imports and the contracts it calls, and on every Lucid program that tests/docs.mjs compiles
-// (`docs.mjs --programs`).
+// (`docs.mjs --programs`), through `compile`; and through `build` (v0.16, step 16a), on every
+// project: each manifest of the repository, with the files it reaches (`../deps` included), the
+// templates of `lucidc new`, and manifests broken or unusual.
 //
-// The native compiler runs each program with Clarinet and `--message-format json`. The module must
-// give, with `validated: false`:
-//   - the same diagnostics, those of Clarinet aside (an error of the generated contract, a lint);
-//   - the same Clarity, byte for byte, when Clarinet accepts it; a program that only Clarinet
-//     refuses has its Clarity in the module, counted apart;
-//   - no contract when a stage of Lucid refuses the program.
-// The Clarity of the examples is also that of examples/clarity. The size of the module, raw and
-// gzip, its instantiation and the compile times are printed.
+// The native compiler runs each program with Clarinet and `--message-format json`, and builds
+// each project, copied into a folder of its own, with `lucidc build`. The module must give, with
+// `validated: false`:
+//   - the same diagnostics, those of Clarinet aside (an error of the generated contract, a lint),
+//     a path of a project relative to its manifest, as the module is given it;
+//   - the same Clarity, byte for byte, when Clarinet accepts it (for a project, what `lucidc
+//     build` writes in `out_dir`, or in its generation without one); a program or a project that
+//     only Clarinet refuses has its Clarity in the module, counted apart;
+//   - no contract when a stage of Lucid refuses the program or the project.
+// The Clarity of the examples is also that of examples/clarity, and the Clarity of a project of
+// the repository that has an `out_dir`, its published files. The size of the module, raw and
+// gzip, its instantiation and the compile and build times are printed.
 //
 // Usage: node tests/wasm.mjs   (LUCID_WASM: the module, target/wasm32-unknown-unknown/wasm/
 // lucidc.wasm by default; LUCIDC and CLARINET as for the other suites)
 import assert from 'node:assert/strict';
 import {execFile, spawnSync} from 'node:child_process';
-import {existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
-import {dirname, isAbsolute, join, resolve} from 'node:path';
+import {cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import {load} from '../wasm/lucidc.mjs';
@@ -143,6 +149,168 @@ for (const [i, c] of cases.entries()) {
     }
   }
 }
+
+// The projects (v0.16, step 16a), each in a folder of its own, `project-N` in the temporary folder:
+// the files it holds there, laid out as in the repository, and the folder of its manifest.
+const projects = [];
+const projectsFolder = realpathSync(temporary);
+const projectFolder = () => join(projectsFolder, `project-${projects.length}`);
+// The manifests of the repository, with the folders that their paths reach: the folder of each
+// contract and dependency, whole (`examples/` for lucid.json, `../deps` for the corpus), but the
+// generations of `build/`. The published files of `out_dir` are left out, so that the native
+// build writes them again.
+const manifests = [];
+(function find(folder) {
+  for (const e of readdirSync(join(root, folder), {withFileTypes: true})) {
+    if (e.isDirectory() && !e.name.startsWith('.') && !['node_modules', 'target', 'build', 'site'].includes(e.name)) find(join(folder, e.name));
+    else if (e.name === 'lucid.json') manifests.push(join(folder, e.name));
+  }
+})('');
+for (const path of manifests.sort()) {
+  const top = projectFolder();
+  const home = dirname(path);
+  const setup = JSON.parse(text(join(root, path)));
+  const reached = new Set([path]);
+  for (const {source} of [...setup.contracts, ...(setup.dependencies ?? [])]) {
+    const file = relative(root, resolve(root, home, source));
+    reached.add(dirname(file) === '.' ? file : dirname(file));
+  }
+  const kept = f => !relative(root, f).split(sep).some(part => part === 'build' || part === 'node_modules');
+  for (const copied of reached) cpSync(join(root, copied), join(top, copied), {recursive: true, filter: kept});
+  for (const {name} of setup.out_dir ? setup.contracts : []) rmSync(join(top, home, setup.out_dir, `${name}.clar`), {force: true});
+  projects.push({where: path, top, dir: join(top, home), repository: join(root, home)});
+}
+// The templates of `lucidc new`, written by the native compiler.
+for (const template of ['token', 'nft', 'marketplace', 'dao']) {
+  const top = projectFolder();
+  mkdirSync(top);
+  const created = spawnSync(compiler, ['new', template, '--template', template], {cwd: top, encoding: 'utf8'});
+  assert.equal(created.status, 0, created.stderr);
+  projects.push({where: `lucidc new --template ${template}`, top, dir: join(top, template)});
+}
+// Manifests broken or unusual, and each step of a build that they reach.
+const A = 'contract Alpha {\n    state count: uint = 0;\n    public fn bump(): Result<bool, uint> {\n        count += 1;\n        return ok(true);\n    }\n}\n';
+const B = 'contract Beta {\n    readonly fn value(): uint {\n        return 1;\n    }\n}\n';
+const WARN = 'contract Gamma {\n    readonly fn value(): uint {\n        let unused = 1;\n        return 2;\n    }\n    private fn idle(): uint {\n        return 3;\n    }\n}\n';
+const SYNTAX = 'contract Delta {\n    readonly fn value(): uint {\n        return 1 +;\n    }\n}\n';
+const TYPES = 'contract Epsilon {\n    readonly fn value(): uint {\n        return true;\n    }\n}\n';
+const DOC = '/// Zeta, documented.\ncontract Zeta {\n    /// The value.\n    readonly fn value(): uint {\n        return 1;\n    }\n}\n';
+const MODULE = 'const CAP = 5u;\nconst UNUSED_HERE = 6u;\n';
+const USES = 'import { CAP } from "./lib/Caps.luc";\ncontract Eta {\n    readonly fn cap(): uint {\n        return CAP;\n    }\n}\n';
+const LOST = 'import { CAP } from "./lib/Lost.luc";\ncontract Iota {\n    readonly fn cap(): uint {\n        return CAP;\n    }\n}\n';
+const SERVICE = '(define-read-only (price) (ok u7))\n';
+const CALLER = 'import service from .service;\ncontract Theta {\n    readonly fn price(): Result<uint, uint> {\n        return service.price();\n    }\n}\n';
+const alpha = '{"name": "alpha", "source": "A.luc"}';
+const made = {
+  'a legacy key': {'lucid.json': `{"denyWarnings": true, "contracts": [${alpha}]}`, 'A.luc': A},
+  'an unknown key': {'lucid.json': `{"contracts": [${alpha}], "colour": 1}`, 'A.luc': A},
+  'not JSON': {'lucid.json': '{"contracts": [', 'A.luc': A},
+  'no manifest': {'A.luc': A},
+  'no contract': {'lucid.json': '{"contracts": []}'},
+  'a Lucid dependency': {'lucid.json': `{"contracts": [${alpha}], "dependencies": [{"name": "beta", "source": "B.luc"}]}`, 'A.luc': A, 'B.luc': B},
+  'a bad doc_comments': {'lucid.json': `{"contracts": [${alpha}], "doc_comments": "some"}`, 'A.luc': A},
+  'a pin to 0.14.0': {'lucid.json': `{"lucidc": "0.14.0", "contracts": [${alpha}]}`, 'A.luc': A},
+  'a pin that is no version': {'lucid.json': `{"lucidc": "latest", "contracts": [${alpha}]}`, 'A.luc': A},
+  'epoch 4.0': {'lucid.json': `{"epoch": "4.0", "contracts": [${alpha}]}`, 'A.luc': A},
+  'an unknown name in allow': {'lucid.json': `{"allow": ["no-such-warning"], "contracts": [${alpha}]}`, 'A.luc': A},
+  'two contracts with one name': {'lucid.json': `{"contracts": [${alpha}, {"name": "alpha", "source": "B.luc"}]}`, 'A.luc': A, 'B.luc': B},
+  'a source that the project lacks': {'lucid.json': `{"contracts": [${alpha}, {"name": "beta", "source": "src/Missing.luc"}]}`, 'A.luc': A},
+  'a module that the project lacks': {'lucid.json': '{"contracts": [{"name": "iota", "source": "src/Iota.luc"}]}', 'src/Iota.luc': LOST},
+  'a syntax error beside a type error': {'lucid.json': '{"contracts": [{"name": "delta", "source": "D.luc"}, {"name": "epsilon", "source": "E.luc"}]}', 'D.luc': SYNTAX, 'E.luc': TYPES},
+  'warnings': {'lucid.json': `{"out_dir": "out", "contracts": [${alpha}, {"name": "gamma", "source": "G.luc"}]}`, 'A.luc': A, 'G.luc': WARN},
+  'warnings under deny_warnings': {'lucid.json': '{"deny_warnings": true, "contracts": [{"name": "gamma", "source": "G.luc"}]}', 'G.luc': WARN},
+  'allow silencing them': {'lucid.json': '{"out_dir": "out", "deny_warnings": true, "allow": ["unused-private", "unused-binding"], "contracts": [{"name": "gamma", "source": "G.luc"}]}', 'G.luc': WARN},
+  'doc comments published': {'lucid.json': '{"out_dir": "out", "doc_comments": "full", "contracts": [{"name": "zeta", "source": "Z.luc"}]}', 'Z.luc': DOC},
+  'a module imported from src/lib': {'lucid.json': '{"out_dir": "out", "contracts": [{"name": "eta", "source": "src/Eta.luc"}]}', 'src/Eta.luc': USES, 'src/lib/Caps.luc': MODULE},
+  'a Clarity dependency': {'lucid.json': '{"out_dir": "out", "contracts": [{"name": "theta", "source": "T.luc"}], "dependencies": [{"name": "service", "source": "deps/service.clar"}]}', 'T.luc': CALLER, 'deps/service.clar': SERVICE},
+  'a known contract declared': {'lucid.json': `{"contracts": [${alpha}], "dependencies": [{"name": "SP000000000000000000002Q6VF78.pox-5", "source": "deps/pox-5.clar"}]}`, 'A.luc': A, 'deps/pox-5.clar': SERVICE},
+};
+for (const [where, given] of Object.entries(made)) {
+  const top = projectFolder();
+  mkdirSync(top);
+  for (const [file, content] of Object.entries(given)) {
+    mkdirSync(dirname(join(top, file)), {recursive: true});
+    writeFileSync(join(top, file), content);
+  }
+  projects.push({where, top, dir: top});
+}
+
+// The input of the module for a project: the files of its folder that a build may read, by their
+// path from the folder of the manifest.
+function project({top, dir}) {
+  const files = {};
+  for (const e of readdirSync(top, {recursive: true, withFileTypes: true})) {
+    const path = join(e.parentPath, e.name);
+    if (e.isFile() && /\.(luc|clar|json)$/.test(e.name)) files[relative(dir, path)] = text(path);
+  }
+  return {manifest: 'lucid.json', files};
+}
+const inputs = projects.map(project);
+// The native build of a project, two at a time; the Clarity it wrote, by contract: the files of
+// `out_dir`, or those of its generation.
+const built = p => new Promise(done => {
+  const manifest = join(p.dir, 'lucid.json');
+  execFile(compiler, ['build', '--manifest', manifest, '--clarinet', clarinet, '--message-format', 'json'], {cwd: p.dir, encoding: 'utf8', maxBuffer: 1 << 26}, (error, stdout, stderr) => {
+    const clarity = {};
+    if (!error) {
+      const setup = JSON.parse(text(manifest));
+      const generation = join(p.dir, 'build', setup.epoch ?? '4.1');
+      const folder = setup.out_dir ? join(p.dir, setup.out_dir) : join(generation, text(join(generation, 'CURRENT')).trim(), 'contracts');
+      for (const {name} of setup.contracts) clarity[name] = text(join(folder, `${name}.clar`));
+    }
+    done({status: error ? error.code ?? 1 : 0, clarity, diagnostics: stderr.split('\n').filter(Boolean).map(l => JSON.parse(l))});
+  });
+});
+const builds = [];
+for (let i = 0; i < projects.length; i += 2) builds.push(...await Promise.all(projects.slice(i, i + 2).map(built)));
+
+// A path of the native diagnostics, absolute, as the module is given it: from the manifest's folder.
+const relativeTo = ({top, dir}, value) => {
+  const folder = top.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const path = new RegExp(`${folder}/([^"\\s:]*)`, 'g');
+  return JSON.parse(JSON.stringify(value).replace(path, (_, file) => relative(dir, join(top, file))));
+};
+const tally = {clarity: 0, contracts: 0, refused: 0, clarinet: 0, diagnostics: 0, published: 0};
+const buildTimes = {};
+for (const [i, p] of projects.entries()) {
+  const before = performance.now();
+  const out = lucidc.build(inputs[i]);
+  buildTimes[p.where] = performance.now() - before;
+  const native = builds[i];
+  const problem = message => failures.push(`${p.where} (project): ${message}`);
+  if (out.validated !== false) problem('`validated` is not false');
+  const lucid = relativeTo(p, native.diagnostics.filter(d => d.origin !== 'clarinet'));
+  tally.diagnostics += lucid.length;
+  try {
+    assert.deepEqual(out.diagnostics, lucid);
+  } catch {
+    problem(`the diagnostics differ:\n--- native:\n${lucid.map(d => d.rendered).join('\n')}\n--- wasm:\n${out.diagnostics.map(d => d.rendered).join('\n')}`);
+  }
+  const errors = native.diagnostics.filter(d => d.severity === 'error');
+  if (native.status === 0) {
+    tally.clarity++;
+    const names = Object.keys(native.clarity);
+    if (JSON.stringify(out.contracts.map(c => c.name)) !== JSON.stringify(names)) problem(`the contracts are ${out.contracts.map(c => c.name)}, not ${names}`);
+    for (const contract of out.contracts) {
+      tally.contracts++;
+      if (contract.clarity !== native.clarity[contract.name]) problem(`the Clarity of ${contract.name} differs:\n--- native:\n${native.clarity[contract.name]}--- wasm:\n${contract.clarity}`);
+    }
+  } else if (errors.length && errors.every(d => d.origin === 'clarinet')) {
+    tally.clarinet++;
+    if (!out.contracts.length) problem('refused by Clarinet only, natively, but the module gives no contract');
+  } else {
+    tally.refused++;
+    if (out.contracts.length) problem('refused natively, but the module gives a contract');
+  }
+  // A project of the repository: its published Clarity.
+  const setup = p.repository && JSON.parse(text(join(p.repository, 'lucid.json')));
+  for (const contract of setup?.out_dir ? out.contracts : []) {
+    tally.published++;
+    const file = join(p.repository, setup.out_dir, `${contract.name}.clar`);
+    if (contract.clarity !== text(file)) problem(`the Clarity of ${contract.name} is not ${file}`);
+  }
+}
+
 if (failures.length) {
   console.error(failures.join('\n\n'));
   process.exit(1);
@@ -155,3 +323,8 @@ console.log(`wasm: ${cases.length} programs (${examplesCount} examples, ${cases.
   `${counts.clarinet} refused by Clarinet only · module: ${bytes.length} bytes, ${gzipSync(bytes, {level: 9}).length} gzip · ` +
   `instantiation ${ms(instantiation)} · compile: first ${ms(times[0])}, median ${ms(sorted[Math.floor(sorted.length / 2)])}, ` +
   `max ${ms(sorted.at(-1))}`);
+console.log(`wasm: ${projects.length} projects (${manifests.length} manifests of the repository, 4 templates of lucidc new, ` +
+  `${Object.keys(made).length} made here), the diagnostics of lucidc build, Clarinet apart, ${tally.diagnostics} in all · ` +
+  `${tally.clarity} built, ${tally.contracts} contracts with the same Clarity (${tally.published} published in the repository), ` +
+  `${tally.refused} refused, ${tally.clarinet} refused by Clarinet only · build: lucid.json ${ms(buildTimes['lucid.json'])}, ` +
+  `Esbee ${ms(buildTimes[join('corpus', 'esbee-bond-staker', 'lucid.json')])}`);

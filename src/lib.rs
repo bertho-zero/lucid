@@ -1,6 +1,7 @@
 // The compiler of Lucid. The feature `cli`, on by default, adds the command line (`main`),
-// Clarinet (`validate`), projects, the language server and the network; without it, the
-// library is the stages of Lucid, which the playground builds for WebAssembly (`playground`).
+// Clarinet (`validate`), the build of a project on disk, the language server and the network;
+// without it, the library is the stages of Lucid and the manifest of a project (`manifest`),
+// which the playground builds for WebAssembly (`playground`).
 #![cfg_attr(not(feature = "cli"), allow(dead_code, unused_imports))]
 mod analysis;
 mod ast;
@@ -21,6 +22,7 @@ mod lint;
 mod lower;
 #[cfg(feature = "cli")]
 mod lsp;
+mod manifest;
 mod modules;
 mod names;
 #[cfg(feature = "cli")]
@@ -354,18 +356,21 @@ fn report_warnings(
         diagnostics::print(&all);
         return Ok(());
     }
-    let refusal = Diagnostic::error(
+    all.push(deny_refusal(all.len()));
+    Err(Failure(all))
+}
+// The refusal of `--deny-warnings`, or of `deny_warnings` in the manifest, after `count`
+// warnings: for the command line and the playground (playground.rs, `build`).
+fn deny_refusal(count: usize) -> Diagnostic {
+    Diagnostic::error(
         Stage::Lint,
         format!(
-            "compilation refused: {} warning{s} with --deny-warnings; fix {them}, or silence an \
-             intended warning with `@allow(name)`",
-            all.len(),
-            s = if all.len() > 1 { "s" } else { "" },
-            them = if all.len() > 1 { "them" } else { "it" }
+            "compilation refused: {count} warning{s} with --deny-warnings; fix {them}, or silence \
+             an intended warning with `@allow(name)`",
+            s = if count > 1 { "s" } else { "" },
+            them = if count > 1 { "them" } else { "it" }
         ),
-    );
-    all.push(refusal);
-    Err(Failure(all))
+    )
 }
 // A build refused by Clarinet: its errors, then the warnings of Lucid (v0.14), as
 // `report_warnings` writes them, never refused by `--deny-warnings`; the lints of Clarinet are

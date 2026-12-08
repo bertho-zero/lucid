@@ -106,8 +106,9 @@ jobs:
       # The playground (src/playground.rs): the compiler built for WebAssembly by wasm/build.sh,
       # without the command line, Clarinet, the language server and the network. It must give the
       # Clarity and the diagnostics of the native compiler, Clarinet apart, on the examples and on
-      # the programs of docs/ (tests/wasm.mjs). The module is an artifact of the run; the job Site
-      # builds its own for the playground.
+      # the programs of docs/, and those of `lucidc build` on the projects of the repository, the
+      # templates of `lucidc new` and broken manifests (tests/wasm.mjs). The module is an artifact
+      # of the run; the job Site builds its own for the playground.
       - name: Playground, lucidc for WebAssembly
         run: |
           wasm/build.sh

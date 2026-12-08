@@ -32,7 +32,7 @@ impl Sources {
         self.asked.borrow_mut().insert(key.clone());
         match self.open.get(&key) {
             Some(text) => Ok(text.clone()),
-            None => std::fs::read_to_string(path),
+            None => Self::disk(std::fs::read_to_string(path)),
         }
     }
     // The canonical path of a file, which imports compare: a file given and not on disk is its
@@ -44,9 +44,24 @@ impl Sources {
             if self.open.contains_key(&key) {
                 Ok(key)
             } else {
-                Err(e)
+                Self::disk(Err(e))
             }
         })
+    }
+    // A file that is neither given nor on disk. In WebAssembly, which has no disk (the playground,
+    // v0.16), it is missing with the message that the disk gives, not "operation not supported
+    // on this platform", so that a file that a project does not hold reads as on the command line.
+    fn disk<T>(result: io::Result<T>) -> io::Result<T> {
+        if cfg!(target_arch = "wasm32") {
+            result.map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "No such file or directory (os error 2)",
+                )
+            })
+        } else {
+            result
+        }
     }
     pub fn asked(&self) -> BTreeSet<PathBuf> {
         self.asked.borrow().clone()
