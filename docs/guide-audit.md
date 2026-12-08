@@ -68,7 +68,7 @@ contract Audit {
 
 - **Names.** A name of the source is published in kebab-case, `next_fallback` as `next-fallback`; a constant keeps its capitals; `@name("…")` publishes the name it gives ([Naming](naming.md)). The names that start with `lucid-` are the compiler's: a value that the source does not name, such as the value or the error of a `match`, numbered in the order of the contract. No other name is added.
 - **Layout.** A blank line between two definitions, the body of each one on the lines below its name, one statement per line; consecutive bindings share one `let`; `a + b + c` and `a && b && c` are one `+` and one `and`, where the order of evaluation is the same; a tuple is written `{ a: x }`.
-- **Forms.** `require` is `asserts!`, `x?` is `try!`, `x ?? return e` is `unwrap!`, `x ?? d` is `default-to` when `d` has no effect and a `match` otherwise, as in `score` above, so that `d` runs only for `none`; `m[k] = v` is `map-set`. [From Clarity to Lucid](guide-clarity.md) gives the other forms beside their Lucid, and [Control flow](control-flow.md#what-the-compiler-produces) each form that a block takes.
+- **Forms.** `require` is `asserts!`, `x?` is `try!`, `x ?? return e` is `unwrap!`, `x ?? d` is `default-to` when `d` has no effect and a `match` otherwise, as in `score` above, so that `d` runs only for `none`; `m[k] = v` is `map-set`. [From Clarity to Lucid](guide-clarity.md) gives the other forms beside their Lucid, [Control flow](control-flow.md) the forms that a block takes, and the [specification](../SPEC.md#5-ast-and-translation) every form.
 
 ## The diagnostics and their origin
 

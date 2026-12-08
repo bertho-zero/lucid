@@ -208,12 +208,13 @@ Dao.luc:9:40: error: `executd` is not a field of the values of map `proposals` (
 
 ## Tokens
 
-`fungible` declares a fungible token, and `max_supply` caps its supply. `nonfungible` declares an NFT, with the type of its identifiers.
+`fungible` declares a fungible token, and `max_supply` caps its supply. `nonfungible` declares an NFT, with the type of its identifiers. The operations of a token are its methods.
 
 ```lucid
 contract Gold {
     const OWNER = tx.sender;
     const ERR_OWNER_ONLY = err(100);
+    const ERR_NOT_SENDER = err(101);
 
     fungible gold: Token(max_supply: 1_000_000);
     nonfungible badge: Token<uint>;
@@ -221,6 +222,11 @@ contract Gold {
     public fn mint(amount: uint, to: principal): Result<bool, uint> {
         require(contract.caller == OWNER, ERR_OWNER_ONLY);
         return gold.mint(amount, to);
+    }
+
+    public fn transfer(amount: uint, sender: principal, recipient: principal): Result<bool, uint> {
+        require(tx.sender == sender, ERR_NOT_SENDER);
+        return gold.transfer(amount, sender, recipient);
     }
 
     public fn award(id: uint, to: principal): Result<bool, uint> {
@@ -234,6 +240,25 @@ contract Gold {
 (define-fungible-token gold u1000000)
 
 (define-non-fungible-token badge uint)
+
+(define-public (transfer (amount uint) (sender principal) (recipient principal))
+  (begin
+    (asserts! (is-eq tx-sender sender) ERR_NOT_SENDER)
+    (ft-transfer? gold amount sender recipient)))
 ```
 
-The cap is not an initial supply. The supply starts at 0, `gold.mint` creates units up to the cap, and a mint beyond it aborts the transaction instead of returning an error. The cap is a `uint`: a literal, a constant or another expression. Without `(max_supply: …)`, the supply has no cap. Minting, transferring and burning are methods of the token: [Values and types](types.md#pattern-matching-propagation-and-token-operations), [Asset outflows](assets.md).
+The cap is not an initial supply. The supply starts at 0, `gold.mint` creates units up to the cap, and a mint beyond it aborts the transaction instead of returning an error. The cap is a `uint`: a literal, a constant or another expression. Without `(max_supply: …)`, the supply has no cap.
+
+| Method | Clarity | Result |
+|---|---|---|
+| `gold.mint(amount, to)` | `(ft-mint? gold amount to)` | `Result<bool, uint>` |
+| `gold.transfer(amount, sender, recipient)` | `(ft-transfer? gold amount sender recipient)` | `Result<bool, uint>` |
+| `gold.burn(amount, owner)` | `(ft-burn? gold amount owner)` | `Result<bool, uint>` |
+| `gold.balance_of(who)` | `(ft-get-balance gold who)` | `uint` |
+| `gold.total_supply()` | `(ft-get-supply gold)` | `uint` |
+| `badge.mint(id, to)` | `(nft-mint? badge id to)` | `Result<bool, uint>` |
+| `badge.transfer(id, sender, recipient)` | `(nft-transfer? badge id sender recipient)` | `Result<bool, uint>` |
+| `badge.burn(id, owner)` | `(nft-burn? badge id owner)` | `Result<bool, uint>` |
+| `badge.owner_of(id)` | `(nft-get-owner? badge id)` | `principal?` |
+
+`transfer` and `burn` move the tokens of the principal they name, whoever calls: Clarity checks nothing there, unlike `stx.transfer`, which moves only the STX of `tx.sender`. The contract checks that the caller may, as `transfer` does above with `require(tx.sender == sender, …)`. What a call may move out of the contract's own balance is the subject of [Asset outflows](assets.md).

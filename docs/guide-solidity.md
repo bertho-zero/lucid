@@ -200,7 +200,7 @@ contract Shop {
 
 ## Integers: `uint` and `int`, no decimals
 
-Numbers are 128-bit integers, `uint` or `int`. An overflow, an underflow or a division by zero aborts the transaction; nothing wraps, so no SafeMath. There are no fractional numbers: amounts are counted in the smallest unit, microstacks for STX (1 STX = 1,000,000), and rates as numerators over a constant. A literal takes the type that its place asks for, `1` being a `uint` next to a `uint` ([Integer literals](types.md#integer-literals-the-u-suffix-is-optional)).
+Numbers are 128-bit integers, `uint` or `int`. An overflow, an underflow or a division by zero aborts the transaction; nothing wraps, so no SafeMath. There are no fractional numbers: amounts are counted in the smallest unit, microstacks for STX (1 STX = 1,000,000), and rates as numerators over a constant. A literal takes the type that its place asks for, `1` being a `uint` next to a `uint` ([Integer literals](types.md#integer-literals)).
 
 ## Principals
 

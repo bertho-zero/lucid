@@ -110,7 +110,7 @@ contract Registry {
 | `let`, `begin` | `let` and statements, in a block |
 | `ft-mint?`, `nft-mint?`, `ft-get-balance` | `t.mint(…)`, `t.balance_of(who)`: the methods of the token |
 
-A tuple type used in several places gets a name, `struct`, which the Clarity writes out where it stands. A guard that returns, `if c { return e; }`, is an `asserts!`; [Control flow](control-flow.md#what-the-compiler-produces) lists every form that a block takes.
+A tuple type used in several places gets a name, `struct`, which the Clarity writes out where it stands. A guard that returns, `if c { return e; }`, is an `asserts!`; [Control flow](control-flow.md) shows the Clarity of the forms that a block takes, and the [specification](../SPEC.md#5-ast-and-translation) lists them all.
 
 ## Calls, assets and lists
 

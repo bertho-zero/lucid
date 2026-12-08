@@ -23,11 +23,11 @@
 
 | Page | Content |
 |---|---|
-| [Values and types](types.md) | `match`, `?` propagation and token operations; type aliases; the type checker, integer literals, read-only functions, what is left to Clarinet |
-| [Storage](storage.md) | `state`, maps and tokens: assignment, compound assignments, `insert` and `delete`, the tuple spread, supply caps |
-| [Reporting errors](errors.md) | Error constants, `require`, `?? return` and when its exit value is evaluated |
-| [Control flow](control-flow.md) | The three block positions, guards, `if let`, `match` as a statement, what the compiler produces, the depth of the produced Clarity |
-| [Lists](lists.md) | `map`, `filter`, `fold`, `as_max_len`, indexing with brackets, typing rules and pitfalls |
+| [Values and types](types.md) | The types and their Clarity, integer literals, optionals and responses, `match`, type aliases, what the type checker checks, read-only functions |
+| [Storage](storage.md) | `state`, maps and tokens: assignment, compound assignments, `insert` and `delete`, the tuple spread, supply caps, the operations of a token |
+| [Reporting errors](errors.md) | Error constants and `require`, `?? return`, `?`, a default with `??`, forcing with `!`, and what an exit undoes |
+| [Control flow](control-flow.md) | `if`, guards, statements in branches, `if let`, where `return` can end a block, guards in `as contract`, the depth of the produced Clarity |
+| [Lists](lists.md) | `map`, `filter` and `fold` with a named function, a list of responses, `as_max_len`, reading an element |
 | [Asset outflows](assets.md) | `as contract`, `restrict assets`, allowances and `burn` |
 | [Contracts, imports and traits](contracts.md) | The `contract` block, comments, commas, imports (the structs, type aliases and constants of a file, a contract and its traits by name), calling other contracts, traits |
 | [Naming](naming.md) | Lucid names and Clarity names: the three classes of names, the conversion rule, `@name("…")`, external names, collisions, deployment names |
