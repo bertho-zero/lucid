@@ -879,7 +879,7 @@ mod tests {
                 .collect();
             let (deps, version) = (&setup.deps, setup.version);
             if let Ok(found) =
-                analysis::analyse(parsed, &[], deps, version, Stage::Project, &modules.sources)
+                analysis::analyse(parsed, &[], deps, version, Some(&setup), &modules.sources)
             {
                 out.extend(found);
             }
@@ -898,7 +898,7 @@ mod tests {
                 continue;
             };
             if let Ok(found) =
-                analysis::analyse(vec![parsed], &[], &deps, 7, Stage::Cli, &modules.sources)
+                analysis::analyse(vec![parsed], &[], &deps, 7, None, &modules.sources)
             {
                 out.extend(found);
             }

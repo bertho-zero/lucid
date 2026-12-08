@@ -3,7 +3,7 @@
 // network, through curl, which `lucidc` runs as it runs Clarinet; `build`, `check` and `lsp` read
 // the files that they write.
 use crate::diagnostics::{Diagnostic, Stage};
-use crate::{ast::Sexp, lexer::Lexer, names, validate, Failure};
+use crate::{ast::Sexp, lexer::Lexer, manifest, names, validate, Failure};
 use serde_json::Value;
 use std::collections::{BTreeSet, VecDeque};
 use std::fs;
@@ -224,18 +224,30 @@ fn references(source: &str, deployer: &str) -> BTreeSet<String> {
     out
 }
 
-// The text of a manifest and its dependencies.
+// The text of a manifest and its dependencies. Its errors stand at their place in it (v0.16).
 fn manifest(path: &Path) -> Result<(String, Vec<Value>), Failure> {
-    let refused =
-        |e: &dyn std::fmt::Display| Stage::Project.fail(format!("{}: {e}", path.display()));
-    let text = fs::read_to_string(path).map_err(|e| refused(&e))?;
-    let value: Value = serde_json::from_str(&text).map_err(|e| refused(&e))?;
+    let text = fs::read_to_string(path)
+        .map_err(|e| Stage::Project.fail(format!("{}: {e}", path.display())))?;
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|e| manifest::Refusal::json(&text, &e).at(path, &text))?;
     let dependencies = match value.get("dependencies") {
         None => vec![],
         Some(Value::Array(list)) => list.clone(),
-        Some(_) => return Err(refused(&"`dependencies` is not a list")),
+        Some(_) => {
+            let message = "`dependencies` is not a list".to_owned();
+            let at = [manifest::key("dependencies")];
+            return Err(manifest::value_error(path, &text, &at, message));
+        }
     };
     Ok((text, dependencies))
+}
+// The path of the field `field` of the dependency `index` in the manifest.
+fn field(index: usize, field: &str) -> [manifest::Step; 3] {
+    [
+        manifest::key("dependencies"),
+        manifest::Step::Index(index),
+        manifest::key(field),
+    ]
 }
 
 fn add(path: &Path, id: &str, api: Option<&str>) -> Result<(), Failure> {
@@ -258,11 +270,13 @@ fn add(path: &Path, id: &str, api: Option<&str>) -> Result<(), Failure> {
         .filter_map(|d| d["name"].as_str().map(str::to_owned))
         .collect();
     if !seen.insert(id.to_owned()) {
-        return Err(project(format!(
-            "{}: `{id}` is already a dependency; `lucidc deps check` compares it with the \
-             deployed contract",
-            path.display()
-        )));
+        let message = format!(
+            "`{id}` is already a dependency; `lucidc deps check` compares it with the deployed \
+             contract"
+        );
+        let index = dependencies.iter().position(|d| d["name"] == id);
+        let at = field(index.expect("a name of the dependencies"), "name");
+        return Err(manifest::value_error(path, &text, &at, message));
     }
     // The contract, then each one that a fetched source names but those that the compiler knows
     // and those already there, with the contract that calls it.
@@ -324,11 +338,13 @@ fn add(path: &Path, id: &str, api: Option<&str>) -> Result<(), Failure> {
 }
 
 fn check(path: &Path, api: Option<&str>) -> Result<(), Failure> {
-    let (_, dependencies) = manifest(path)?;
+    let (text, dependencies) = manifest(path)?;
     let root = path.parent().unwrap_or(Path::new(""));
     let mut problems = vec![];
     let mut checked = 0;
-    for dependency in &dependencies {
+    // A problem of a file of the dependency, without a position.
+    let problem = |message: String| Diagnostic::error(Stage::Project, message);
+    for (index, dependency) in dependencies.iter().enumerate() {
         let (Some(id), Some(source)) = (dependency["name"].as_str(), dependency["source"].as_str())
         else {
             continue;
@@ -341,13 +357,13 @@ fn check(path: &Path, api: Option<&str>) -> Result<(), Failure> {
         let contract = match fetch(id, api) {
             Ok(contract) => contract,
             Err(e) => {
-                problems.push(e);
+                problems.push(problem(e));
                 continue;
             }
         };
         let file = root.join(source);
         match fs::read(&file) {
-            Err(e) => problems.push(format!("{}: {e}", file.display())),
+            Err(e) => problems.push(problem(format!("{}: {e}", file.display()))),
             Ok(bytes) if bytes != contract.source.as_bytes() => {
                 let line = bytes
                     .iter()
@@ -356,10 +372,10 @@ fn check(path: &Path, api: Option<&str>) -> Result<(), Failure> {
                     .filter(|(a, _)| **a == b'\n')
                     .count()
                     + 1;
-                problems.push(format!(
+                problems.push(problem(format!(
                     "{}: not the source deployed as `{id}`, from line {line}",
                     file.display()
-                ));
+                )));
             }
             Ok(_) => {}
         }
@@ -376,18 +392,20 @@ fn check(path: &Path, api: Option<&str>) -> Result<(), Failure> {
             _ => contract.interface.clone(),
         };
         if local.as_ref() != Some(&expected) {
-            problems.push(format!(
+            problems.push(problem(format!(
                 "{}: not the interface of the contract deployed as `{id}`",
                 beside.display()
-            ));
+            )));
         }
+        // The height that the manifest writes, at its place in it (v0.16).
         if let Some(height) = dependency["publish_height"].as_u64() {
             if height != contract.publish_height {
-                problems.push(format!(
-                    "{}: `{id}` was published at height {}, not {height}",
-                    path.display(),
+                let message = format!(
+                    "`{id}` was published at height {}, not {height}",
                     contract.publish_height
-                ));
+                );
+                let at = field(index, "publish_height");
+                problems.extend(manifest::value_error(path, &text, &at, message).0);
             }
         }
     }
@@ -400,12 +418,7 @@ fn check(path: &Path, api: Option<&str>) -> Result<(), Failure> {
         println!("{checked} {noun} of {}, as deployed", path.display());
         return Ok(());
     }
-    Err(Failure(
-        problems
-            .into_iter()
-            .map(|p| Diagnostic::error(Stage::Project, p))
-            .collect(),
-    ))
+    Err(Failure(problems))
 }
 
 // The manifest `text` with `entries` added to its `dependencies`, written as its entries are: on

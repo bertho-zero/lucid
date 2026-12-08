@@ -4,8 +4,9 @@
 //
 // The human format is the one of gcc and clang: `file:line:column: error: message`, or
 // `warning[name]:` for a warning, then the line of the source with the range underlined;
-// `lucidc: error: message` for an error without a position in a source (the command line, the
-// manifest, a file that cannot be read, Clarinet).
+// `lucidc: error: message` for an error without a position in a source (the command line, a file
+// that cannot be read, Clarinet). An error of the manifest stands at its place in it since v0.16
+// (manifest.rs).
 //
 // `--message-format json` writes each diagnostic as one JSON object per line (JSON Lines), on the
 // error output too: the standard output keeps the Clarity, or the path of the Clarinet.toml of a
@@ -37,7 +38,8 @@ pub enum Stage {
     // `--dep`, a file it names that cannot be read or written.
     Cli,
     // The manifest, `lucid.json`, read by `lucidc build` and `lucidc fmt`: its fields, the pin,
-    // the contracts and the dependencies it lists, the files it names.
+    // the contracts and the dependencies it lists, the files it names; an error of its text at
+    // its place in it (v0.16).
     Project,
     // The lexer and the parser, the spelling of the names that a source declares or reads
     // included (parser.rs).

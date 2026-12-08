@@ -151,7 +151,8 @@ try {
   write('project/pinned.json', '{"lucidc": "0.12.0", "contracts": [{"name": "app", "source": "App.luc"}]}\n');
   r = fmt(['--manifest', 'pinned.json'], {cwd: project});
   check(r, 1, 'fmt in a project pinned to another version');
-  assert.match(r.stderr, /^lucidc: error: pinned\.json: this project pins lucidc 0\.12\.0, and this is lucidc .*: another version may lay out its sources otherwise\. Format them with lucidc 0\.12\.0, or change the pin and review the differences with `lucidc fmt --check`\n$/);
+  // At the pin in the manifest (v0.16).
+  assert.match(r.stderr, /^pinned\.json:1:12: error: this project pins lucidc 0\.12\.0, and this is lucidc .*: another version may lay out its sources otherwise\. Format them with lucidc 0\.12\.0, or change the pin and review the differences with `lucidc fmt --check`\n 1 \| \{"lucidc": "0\.12\.0", .*\n   \| {12}\^{8}\n$/);
   mkdirSync(join(temporary, 'empty'));
   r = fmt([], {cwd: join(temporary, 'empty')});
   check(r, 1, 'fmt outside a project');

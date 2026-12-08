@@ -186,7 +186,7 @@ fn project_contracts(
         parsed,
         &setup.deps,
         setup.version,
-        Stage::Project,
+        Some(&setup),
         modules,
         usize::MAX,
     )?;
@@ -282,7 +282,8 @@ mod tests {
     // A project given as files, built as `lucidc build` builds it, Clarinet apart: its contracts
     // in the order of the manifest, a module imported from a folder, a Clarity dependency outside
     // the folder of the manifest, the warnings; then `deny_warnings`, a manifest refused, a source
-    // and a manifest that the project does not hold, an input that is not the playground's.
+    // and a manifest that the project does not hold, an input that is not the playground's. The
+    // errors of the manifest stand at their place in it.
     #[test]
     fn a_project_builds_as_on_the_command_line() {
         let eta = "import { CAP } from \"./lib/Caps.luc\";\nimport service from .service;\n\
@@ -327,21 +328,34 @@ mod tests {
             "{refusal}"
         );
 
-        let found = built(project(&format!(r#"{{"lucidc": "0.1.0", {contracts}}}"#)));
+        // The errors of the manifest stand at their place in it (v0.16, step 16b-1).
+        let range = |found: &serde_json::Value| {
+            let range = &found["diagnostics"][0]["range"];
+            let at = |end: &str| range[end]["offset"].as_u64().unwrap() as usize;
+            (at("start"), at("end"))
+        };
+        let pinned = format!(r#"{{"lucidc": "0.1.0", {contracts}}}"#);
+        let found = built(project(&pinned));
         assert_eq!(found["diagnostics"][0]["origin"], "project");
+        assert_eq!(found["diagnostics"][0]["file"], "lucid.json");
         let refusal = found["diagnostics"][0]["message"].as_str().unwrap();
         assert!(
-            refusal.starts_with("lucid.json: this project pins lucidc 0.1.0"),
+            refusal.starts_with("this project pins lucidc 0.1.0"),
             "{refusal}"
         );
+        let (start, end) = range(&found);
+        assert_eq!(&pinned[start..end], "\"0.1.0\"");
 
         let missing = r#"{"contracts": [{"name": "gone", "source": "src/Gone.luc"}]}"#;
         let found = built(project(missing));
+        assert_eq!(found["diagnostics"][0]["file"], "lucid.json");
         let refusal = found["diagnostics"][0]["message"].as_str().unwrap();
-        assert!(
-            refusal.contains("src/Gone.luc: No such file or directory"),
-            "{refusal}"
+        assert_eq!(
+            refusal,
+            "src/Gone.luc: No such file or directory (os error 2)"
         );
+        let (start, end) = range(&found);
+        assert_eq!(&missing[start..end], "\"src/Gone.luc\"");
         let found = built(serde_json::json!({"manifest": "elsewhere/lucid.json", "files": {}}));
         let refusal = found["diagnostics"][0]["message"].as_str().unwrap();
         assert_eq!(

@@ -127,11 +127,12 @@ try {
   assert.equal(flagged.status, 1);
   assert.equal(manifest({deny_warnings: false}).status, 0);
   // The key is written in snake_case since 0.11: the camelCase spelling of v0.10 is refused
-  // with the new one, whatever its value, and nothing is built.
+  // with the new one, whatever its value, at the key (v0.16), and nothing is built.
   for (const value of [true, false]) {
     const legacy = manifest({denyWarnings: value});
     assert.equal(legacy.status, 1, `denyWarnings: ${value} must be refused`);
-    assert.match(legacy.stderr, /^lucidc: error: \S*lucid\.json: `denyWarnings` is written `deny_warnings` since 0\.11$/m);
+    const key = readFileSync(join(project, 'lucid.json'), 'utf8').indexOf('"denyWarnings"');
+    assert.match(legacy.stderr, new RegExp(`^\\S*lucid\\.json:1:${key + 1}: error: \`denyWarnings\` is written \`deny_warnings\` since 0\\.11\n 1 \\| .*\n   \\| {${key + 1}}\\^{14}$`, 'm'));
     assert.doesNotMatch(legacy.stderr, /unknown field|warning\[/);
     assert.ok(!existsSync(join(project, 'build')), 'nothing is built after denyWarnings is refused');
   }
@@ -155,13 +156,14 @@ try {
   const idle = manifest({deny_warnings: true, allow: ['unused-binding', 'unwrap-panic', 'fold-order']}, spare);
   assert.equal(idle.status, 0, idle.stderr);
   assert.equal(idle.stderr, '');
-  // An unknown name is an error of the manifest, with the close name and the list; a removed
-  // warning says why.
+  // An unknown name is an error of the manifest, at its place in it (v0.16), with the close name
+  // and the list; a removed warning says why.
   for (const [wrong, close] of [['unused_binding', /; close name: unused-binding;/], ['all', /`allow`; warnings/],
     ['non-camel-case', /`allow` \(removed in 0\.11: names are written in snake_case\); warnings/]]) {
     const refused = manifest({allow: [wrong]}, spare);
     assert.equal(refused.status, 1, wrong);
-    assert.match(refused.stderr, new RegExp(`^lucidc: error: \\S*lucid\\.json: unknown warning \`${wrong}\` in \`allow\``), wrong);
+    const at = readFileSync(join(project, 'lucid.json'), 'utf8').indexOf(`"${wrong}"`);
+    assert.match(refused.stderr, new RegExp(`^\\S*lucid\\.json:1:${at + 1}: error: unknown warning \`${wrong}\` in \`allow\``), wrong);
     assert.match(refused.stderr, close, wrong);
     assert.match(refused.stderr, /; warnings: unwrap-panic, .*, unchecked-responses, unchecked-insert, fold-order, unreadable-height, height-domain, deep-nesting, unused-import, unchecked-sender, unused-doc, doc-tag, doc-reference, doc-errors, xor-power, unused-allow$/m, wrong);
     assert.ok(!existsSync(join(project, 'build/4.1/CURRENT')), wrong);

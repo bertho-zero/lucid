@@ -109,6 +109,10 @@ try {
   const again = run(['deps', 'add', `${deployer}.price-oracle`, '--api', url], closure.folder);
   assert.match(again.stderr, /is already a dependency; `lucidc deps check` compares it with the deployed contract/);
   assert.equal(readFileSync(join(closure.folder, 'lucid.json'), 'utf8'), manifest);
+  // At its entry in the manifest (v0.16): the name of the dependency already there.
+  const at = manifest.indexOf(`"${deployer}.price-oracle"`);
+  const line = manifest.slice(0, at).split('\n').length, column = at - manifest.lastIndexOf('\n', at);
+  assert.ok(again.stderr.startsWith(`lucid.json:${line}:${column}: error: \`${deployer}.price-oracle\` is already a dependency`), again.stderr);
 
   // `deps check`: the same, then a source changed on the node, reported, nothing written.
   const same = run(['deps', 'check', '--api', url], closure.folder);
@@ -123,6 +127,16 @@ try {
   assert.equal(changed.stderr, `lucidc: error: deps/${deployer}.price-feed.clar: not the source deployed as \`${deployer}.price-feed\`, from line 1\n`);
   assert.equal(readFileSync(join(closure.folder, `deps/${deployer}.price-feed.clar`), 'utf8'), feedSource);
   assert.equal(readFileSync(join(closure.folder, 'lucid.json'), 'utf8'), manifest);
+  // Deployed again at another height: the height of the manifest, at its place in it (v0.16).
+  deploy('price-feed', feedSource, [uint], 44);
+  const moved = run(['deps', 'check', '--api', url, '--message-format', 'json'], closure.folder);
+  assert.equal(moved.status, 1);
+  const heights = moved.stderr.trim().split('\n').map(l => JSON.parse(l));
+  assert.deepEqual(heights.map(d => [d.origin, d.file, d.message]), [['project', 'lucid.json', `\`${deployer}.price-feed\` was published at height 44, not 41`]]);
+  const height = heights[0].range;
+  assert.equal(manifest.slice(height.start.offset, height.end.offset), '41');
+  assert.equal(manifest.slice(0, height.start.offset).split('\n').length, height.start.line);
+  deploy('price-feed', feedSource, [uint], 41);
 
   // A dependency file missing; curl missing.
   rmSync(join(closure.folder, `deps/${deployer}.price-feed.clar`));
@@ -138,7 +152,7 @@ try {
   }
   const noCurl = run(['deps', 'add', `${deployer}.price-feed`, '--api', url], refused.folder, {...process.env, PATH: tools});
   assert.equal(noCurl.stderr, 'lucidc: error: `lucidc deps` fetches with curl, which is not in the PATH: install it (macOS and Windows 10 or later ship it)\n');
-  console.log('deps: a contract, a closure of 2 (the sBTC token left to the compiler), built offline · 5 refusals, nothing written · deps check: the same, then a source changed · a missing file, curl missing');
+  console.log('deps: a contract, a closure of 2 (the sBTC token left to the compiler), built offline · 5 refusals, nothing written · deps check: the same, then a source changed, then a height, at its place in the manifest · a missing file, curl missing');
 } finally {
   rmSync(temporary, {recursive: true, force: true});
 }

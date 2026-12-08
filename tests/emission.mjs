@@ -333,7 +333,8 @@ contract Market {
   save({doc_comments: 'all'});
   const wrong = build();
   assert.equal(wrong.status, 1);
-  assert.match(wrong.stderr, /lucid\.json: `doc_comments` is "none" \(the default\), "summary" or "full", not `all`$/m);
+  // At its value in the manifest (v0.16).
+  assert.match(wrong.stderr, /lucid\.json:1:\d+: error: `doc_comments` is "none" \(the default\), "summary" or "full", not `all`\n 1 \| .*\n   \| +\^{5}$/m);
   save({doc_comments: 'full'});
   const option = build('--doc-comments', 'full');
   assert.equal(option.status, 1);

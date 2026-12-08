@@ -35,7 +35,7 @@ A warning links to its section of [Warnings](warnings.md), and an unused name is
 - goes to the definition of a name, across the files, the contracts of the project and the Clarity dependencies;
 - gives the outline of a document, the completion after `.` and of the names in scope, the signature of the call being written, and the kind of each name for its colour.
 
-A document belongs to the project of the nearest `lucid.json` that lists it, and the whole project is checked; a contract that no manifest lists is checked alone, as `lucidc check FILE.luc` does. The client can pass `{"clarinetOnSave": false}` in its `initializationOptions` so that Clarinet does not run on save. References and renaming are not there yet.
+A document belongs to the project of the nearest `lucid.json` that lists it, and the whole project is checked, the errors of that manifest shown on it at their place; a contract that no manifest lists is checked alone, as `lucidc check FILE.luc` does. The client can pass `{"clarinetOnSave": false}` in its `initializationOptions` so that Clarinet does not run on save. References and renaming are not there yet.
 
 ## Neovim and Helix
 

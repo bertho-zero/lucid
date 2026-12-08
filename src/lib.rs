@@ -278,6 +278,9 @@ struct Parsed {
     path: PathBuf,
     source: String,
     module: ast::Module,
+    // Its entry in the `contracts` of the manifest that lists it (manifest.rs, `read`), where an
+    // error of its deployment name stands; `None` on the command line.
+    entry: Option<usize>,
 }
 impl Parsed {
     // Without an explicit deployment name, `contract ClarityCoin` deploys as `clarity-coin`.
@@ -299,6 +302,7 @@ impl Parsed {
             path,
             source,
             module,
+            entry: None,
         })
     }
 }
@@ -489,20 +493,20 @@ fn record_for_oracle(checked: &Path, contracts: &[Contract]) -> Result<(), Strin
 }
 // Lowers the contracts of one build against each other and against the dependencies
 // (analysis.rs), the sources read through `modules`. A dependency that cannot be read is reported
-// by the validation, with its path. `setup`: where the names come from, the command line or the
-// manifest. When a contract is refused, the build fails with every error, then the warnings
-// (v0.14): those of the files without `contract` that the contracts import, and those of the
-// first `reported` contracts (the input of `lucidc FILE.luc`, every contract of a project), as
-// `report_warnings` writes them.
+// by the validation, with its path. `manifest`: the setup of the manifest that names the
+// contracts and the dependencies, or `None` on the command line. When a contract is refused, the
+// build fails with every error, then the warnings (v0.14): those of the files without `contract`
+// that the contracts import, and those of the first `reported` contracts (the input of
+// `lucidc FILE.luc`, every contract of a project), as `report_warnings` writes them.
 fn compile(
     parsed: Vec<Parsed>,
     deps: &[(String, PathBuf)],
     version: u8,
-    setup: Stage,
+    manifest: Option<&manifest::Setup>,
     modules: &modules::Modules,
     reported: usize,
 ) -> Result<Vec<Contract>, Failure> {
-    let analysed = analysis::analyse(parsed, &[], deps, version, setup, &modules.sources)?;
+    let analysed = analysis::analyse(parsed, &[], deps, version, manifest, &modules.sources)?;
     analysis::outcome(analysed, &modules.warnings, reported)
 }
 // The options that take a value, on `lucidc` and `lucidc build`: what follows them is a value.
@@ -639,7 +643,7 @@ fn compile_input(
     for p in &mut parsed {
         p.module.emission = emission;
     }
-    let contracts = compile(parsed, &deps, version, Stage::Cli, modules, 1)?;
+    let contracts = compile(parsed, &deps, version, None, modules, 1)?;
     Ok((contracts, deps, lucid))
 }
 #[cfg(feature = "cli")]
@@ -4589,6 +4593,7 @@ contract Sample {
                     path: PathBuf::from(format!("{name}.luc")),
                     source,
                     module,
+                    entry: None,
                 }
             })
             .collect();
@@ -5073,8 +5078,9 @@ contract Sample {
             path: path.to_owned(),
             source: source.to_owned(),
             module,
+            entry: None,
         };
-        match crate::compile(vec![parsed], &[], 7, Stage::Cli, &modules, 1) {
+        match crate::compile(vec![parsed], &[], 7, None, &modules, 1) {
             Ok(contracts) => Ok(modules
                 .warnings
                 .iter()

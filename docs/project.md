@@ -94,7 +94,9 @@ Another version of `lucidc` may write other Clarity for the same sources, so a p
 
 ```text
 $ lucidc build
-lucidc: error: /home/me/mytoken/lucid.json: this project pins lucidc 0.15.0, and this is lucidc 0.16.0-dev: another version may produce other Clarity. Build it with lucidc 0.15.0, or change the pin and review the differences with `lucidc build --check`
+/home/me/mytoken/lucid.json:2:13: error: this project pins lucidc 0.15.0, and this is lucidc 0.16.0-dev: another version may produce other Clarity. Build it with lucidc 0.15.0, or change the pin and review the differences with `lucidc build --check`
+ 2 |   "lucidc": "0.15.0",
+   |             ^^^^^^^^
 ```
 
 The pin is an exact version, never a range, so that the published Clarity can always be rebuilt byte for byte. To move to another compiler, change the pin, run `lucidc build`, and review the differences of `out_dir`.
@@ -251,7 +253,16 @@ Total.luc:5:13: warning[unused-binding]: `previous` is never read; to ignore the
    |             ^^^^^^^^
 ```
 
-An error that has no position in a source, on the command line, the manifest or a file that cannot be read, starts with the name of the compiler:
+An error of the manifest stands at its place in `lucid.json`, like an error of a source: a key that the manifest does not know, a value of the wrong type, a source that does not exist, a name given twice. Here `deny_warnings` lacks its `s`:
+
+```text
+$ lucidc build
+/home/me/mytoken/lucid.json:4:3: error: unknown field `deny_warning`, expected one of `epoch`, `contracts`, `dependencies`, `deny_warnings`, `allow`, `out_dir`, `lucidc`, `doc_comments`
+ 4 |   "deny_warning": true,
+   |   ^^^^^^^^^^^^^^
+```
+
+An error that has no position, on the command line or a file that cannot be read, starts with the name of the compiler:
 
 ```text
 lucidc: error: unknown option `--output-dir`

@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 257 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 259 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,255 names that the compiler resolves designates the same declaration in the index of the language server.
@@ -237,10 +237,10 @@ The JSON format says exactly what the human format says. `tests/messages.mjs` co
 - the same exit status and standard output, each JSON line a complete object of schema 1, its `rendered` texts the human output;
 - each range within its file, its lines and columns in agreement with its offsets;
 - the `origin` of each diagnostic: a warning from `lint` or `clarinet`, a type error from `types`, the other refusals from the syntax, the imports, the names or the lowering;
-- `suggestions` and `related`, errors without a position, a project, and one diagnostic of each stage but `format`, which no source is known to cause;
+- `suggestions` and `related`, errors without a position, the errors of a manifest at their place in it, a project, and one diagnostic of each stage but `format`, which no source is known to cause;
 - the problem matcher of the continuous integration, which reads each human first line as its JSON says.
 
-In this edition, 557 diagnostics, 549 of them with a range.
+In this edition, 561 diagnostics, 553 of them with a range.
 
 ### Recovery after a syntax error
 
@@ -282,7 +282,7 @@ The extension speaks to the real language server as VS Code does. `npm test --pr
 
 ### The playground
 
-The compiler built for WebAssembly gives what the native compiler gives, Clarinet apart, for a contract as for a project. `tests/wasm.mjs` compiles through it each example of `lucid.json` and each program of the suite of the documentation, with the same files and options. It also builds through it the projects that `lucidc build` builds: every manifest of the repository, with the files that it reaches (`../deps` for the ports of the corpus), the four templates of `lucidc new`, and 22 projects of its own, most of them refused: a manifest that is not JSON, has an unknown key, pins another version or is missing, a source or a module that the project does not hold, warnings under `deny_warnings`. For each program and each project: the same diagnostics, those of Clarinet aside, the same Clarity byte for byte when Clarinet accepts it, and no contract when a stage of Lucid refuses it. In the module, a file that the project does not hold is missing, with the message of the disk.
+The compiler built for WebAssembly gives what the native compiler gives, Clarinet apart, for a contract as for a project. `tests/wasm.mjs` compiles through it each example of `lucid.json` and each program of the suite of the documentation, with the same files and options. It also builds through it the projects that `lucidc build` builds: every manifest of the repository, with the files that it reaches (`../deps` for the ports of the corpus), the four templates of `lucidc new`, and 30 projects of its own, most of them refused: a manifest that is not JSON, has an unknown key, pins another version or is missing, an entry without its source or with a name invalid or given twice, a source or a module that the project does not hold, warnings under `deny_warnings`. For each program and each project: the same diagnostics, those of Clarinet aside, an error of a manifest at the same place in it, the same Clarity byte for byte when Clarinet accepts it, and no contract when a stage of Lucid refuses it. In the module, a file that the project does not hold is missing, with the message of the disk.
 
 ### Doc comments in the published Clarity
 
@@ -300,7 +300,7 @@ The suite also refuses the 8 lines that cannot be published, at their position, 
 
 The output shown in the guide is the output of the compiler. `tests/docs.mjs` compiles every Lucid program of README.md, SPEC.md and docs/, and compares it with the Clarity and the diagnostics shown next to it; a program shown without diagnostics must compile without a warning ([Documentation snippets](testing.md#documentation-snippets)). In this edition, the 28 pages hold 106 programs compiled, 6 refused as shown, 54 programs not shown whose diagnostics are, and 2 files that others import; 164 forms of Clarity and 62 blocks of diagnostics are compared exactly, two of them as JSON; 10 examples of [Formatting](formatting.md) are formatted as shown; 1 fragment is not compiled.
 
-Not checked, and counted with their reason: 1 block of errors of the command line, and 41 blocks of commands, transcripts, grammar, JSON, YAML, TOML and Lua. Among them are the outputs of `lucidc build` and `lucidc build --check`, whose paths are absolute; those of `lucidc deps add` and `lucidc deps check`, which read the network; and the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks.
+Not checked, and counted with their reason: 1 block of errors of the command line, and 42 blocks of commands, transcripts, grammar, JSON, YAML, TOML and Lua. Among them are the outputs of `lucidc build` and `lucidc build --check`, whose paths are absolute; those of `lucidc deps add` and `lucidc deps check`, which read the network; and the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks.
 
 ## Coverage matrix
 

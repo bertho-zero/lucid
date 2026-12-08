@@ -283,7 +283,9 @@ try {
     contracts: [{ name: 'shop', source: 'shop.luc' }],
     dependencies: [{ name: 'traits', source: 'traits.clar' }, { name: 'coin', source: 'coin.luc' }],
   }));
-  check(buildArgs, /^lucidc: error: .*lucid\.json: the dependency `coin` is a Lucid source, coin\.luc: a contract written in Lucid is declared in `contracts`/m);
+  // At its `source` in the manifest (v0.16).
+  const lucidDep = readFileSync(join(app, 'lucid.json'), 'utf8').indexOf('"coin.luc"');
+  check(buildArgs, new RegExp(`^\\S.*lucid\\.json:1:${lucidDep + 1}: error: the dependency \`coin\` is a Lucid source, coin\\.luc: a contract written in Lucid is declared in \`contracts\`.*\n 1 \\| .*\n   \\| {${lucidDep + 1}}\\^{10}$`, 'm'));
 
   // 3. One refused form per file. The contract they import from compiles.
   run([join(root, 'tests', 'modules', 'lib', 'Seller.luc'), '-o', join(tmp, 'seller.clar')]);

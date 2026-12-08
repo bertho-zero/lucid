@@ -9,7 +9,8 @@
 // each project, copied into a folder of its own, with `lucidc build`. The module must give, with
 // `validated: false`:
 //   - the same diagnostics, those of Clarinet aside (an error of the generated contract, a lint),
-//     a path of a project relative to its manifest, as the module is given it;
+//     a path of a project relative to its manifest, as the module is given it; an error of a
+//     manifest at the same place in it (v0.16, step 16b-1);
 //   - the same Clarity, byte for byte, when Clarinet accepts it (for a project, what `lucidc
 //     build` writes in `out_dir`, or in its generation without one); a program or a project that
 //     only Clarinet refuses has its Clarity in the module, counted apart;
@@ -224,6 +225,15 @@ const made = {
   'a module imported from src/lib': {'lucid.json': '{"out_dir": "out", "contracts": [{"name": "eta", "source": "src/Eta.luc"}]}', 'src/Eta.luc': USES, 'src/lib/Caps.luc': MODULE},
   'a Clarity dependency': {'lucid.json': '{"out_dir": "out", "contracts": [{"name": "theta", "source": "T.luc"}], "dependencies": [{"name": "service", "source": "deps/service.clar"}]}', 'T.luc': CALLER, 'deps/service.clar': SERVICE},
   'a known contract declared': {'lucid.json': `{"contracts": [${alpha}], "dependencies": [{"name": "SP000000000000000000002Q6VF78.pox-5", "source": "deps/pox-5.clar"}]}`, 'A.luc': A, 'deps/pox-5.clar': SERVICE},
+  // The errors of a manifest at their place in it (v0.16, step 16b-1), on several lines.
+  'a syntax error on its line': {'lucid.json': `{\n  "contracts": [\n    ${alpha}\n  ];\n}\n`, 'A.luc': A},
+  'an entry without source': {'lucid.json': '{\n  "contracts": [\n    {"name": "alpha"}\n  ]\n}\n', 'A.luc': A},
+  'an unknown key in an entry': {'lucid.json': '{"contracts": [{"name": "alpha", "source": "A.luc", "path": "A.luc"}]}', 'A.luc': A},
+  'a name of the wrong type': {'lucid.json': '{"contracts": [{"name": 7, "source": "A.luc"}]}', 'A.luc': A},
+  'contracts as an object': {'lucid.json': `{"contracts": ${alpha}}`, 'A.luc': A},
+  'an invalid deployment name': {'lucid.json': '{"contracts": [{"name": "Al pha", "source": "A.luc"}]}', 'A.luc': A},
+  'a dependency named twice': {'lucid.json': `{"contracts": [${alpha}], "dependencies": [{"name": "service", "source": "deps/service.clar"}, {"name": "service", "source": "deps/service.clar"}]}`, 'A.luc': A, 'deps/service.clar': SERVICE},
+  'a name with accents': {'lucid.json': '{\n  "contracts": [\n    {"name": "\u00e9t\u00e9", "source": "A.luc"}\n  ]\n}\n', 'A.luc': A},
 };
 for (const [where, given] of Object.entries(made)) {
   const top = projectFolder();
@@ -270,7 +280,7 @@ const relativeTo = ({top, dir}, value) => {
   const path = new RegExp(`${folder}/([^"\\s:]*)`, 'g');
   return JSON.parse(JSON.stringify(value).replace(path, (_, file) => relative(dir, join(top, file))));
 };
-const tally = {clarity: 0, contracts: 0, refused: 0, clarinet: 0, diagnostics: 0, published: 0};
+const tally = {clarity: 0, contracts: 0, refused: 0, clarinet: 0, diagnostics: 0, published: 0, placed: 0};
 const buildTimes = {};
 for (const [i, p] of projects.entries()) {
   const before = performance.now();
@@ -281,6 +291,8 @@ for (const [i, p] of projects.entries()) {
   if (out.validated !== false) problem('`validated` is not false');
   const lucid = relativeTo(p, native.diagnostics.filter(d => d.origin !== 'clarinet'));
   tally.diagnostics += lucid.length;
+  // The errors of the manifest at their place in it (v0.16, step 16b-1).
+  tally.placed += lucid.filter(d => d.origin === 'project' && d.file === 'lucid.json').length;
   try {
     assert.deepEqual(out.diagnostics, lucid);
   } catch {
@@ -324,7 +336,8 @@ console.log(`wasm: ${cases.length} programs (${examplesCount} examples, ${cases.
   `instantiation ${ms(instantiation)} · compile: first ${ms(times[0])}, median ${ms(sorted[Math.floor(sorted.length / 2)])}, ` +
   `max ${ms(sorted.at(-1))}`);
 console.log(`wasm: ${projects.length} projects (${manifests.length} manifests of the repository, 4 templates of lucidc new, ` +
-  `${Object.keys(made).length} made here), the diagnostics of lucidc build, Clarinet apart, ${tally.diagnostics} in all · ` +
+  `${Object.keys(made).length} made here), the diagnostics of lucidc build, Clarinet apart, ${tally.diagnostics} in all, ` +
+  `${tally.placed} errors of a manifest at their place in it · ` +
   `${tally.clarity} built, ${tally.contracts} contracts with the same Clarity (${tally.published} published in the repository), ` +
   `${tally.refused} refused, ${tally.clarinet} refused by Clarinet only · build: lucid.json ${ms(buildTimes['lucid.json'])}, ` +
   `Esbee ${ms(buildTimes[join('corpus', 'esbee-bond-staker', 'lucid.json')])}`);

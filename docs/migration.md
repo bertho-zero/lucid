@@ -6,6 +6,8 @@ How to move a project to a newer version of Lucid. Since v0.11, an abandoned for
 
 A trait is declared with `trait feed { … }`, where 0.15 wrote `interface feed { … }`, which 0.16 refuses as an unknown declaration. The published Clarity does not change.
 
+An error of `lucid.json` stands at its place, `<path>/lucid.json:LINE:COLUMN: error: message` and the line underlined, where 0.15 wrote it without a position, `lucidc: error: …`; as JSON, it has its `file` and its `range` ([Error messages](project.md#error-messages)).
+
 ## From v0.14 to v0.15
 
 v0.15 gives the compiler the types of the contracts a project calls without their source, and adds what helps to start: `lucidc new`, `lucidc deps`, the guides, the site and the playground. The language does not change. Three things that 0.14 accepted are refused or reported, and one rule of 0.14 reaches more calls, never changing what the Clarity does ([CHANGELOG](../CHANGELOG.md#0150--contracts-without-source-adoption)).
@@ -155,7 +157,7 @@ The v0.10 spellings to change; the linked sections give the rules and the messag
 | `xs.fold(f, …)` with a function `f(acc, x)` written for a `reduce`, whose reverse order also type-checks | Warning `fold-order`: declare `f(x, acc)`, the element first | [Lists, `fold`](lists.md#fold) |
 | `@allow(inexact-reference)` | Remove it: the warning no longer exists | [Warnings](warnings.md) |
 | An `@allow(name)` that silences nothing | Reported by `unused-allow`: remove it. `@allow` can also be written before a statement | [Warnings](warnings.md) |
-| `"denyWarnings": true` in `lucid.json` | `"deny_warnings": true`; the old key is refused (`` lucidc: error: <path>/lucid.json: `denyWarnings` is written `deny_warnings` since 0.11 ``) | [Building a project](project.md) |
+| `"denyWarnings": true` in `lucid.json` | `"deny_warnings": true`; the old key is refused (`` <path>/lucid.json:LINE:COLUMN: error: `denyWarnings` is written `deny_warnings` since 0.11 ``) | [Building a project](project.md) |
 | — | Field `"allow": ["name", …]` of `lucid.json`: an `@allow(name)` before each `contract` of the project | [Warnings](warnings.md) |
 
 v0.11 has ten warnings (eight in v0.10; fifteen in v0.12, see [Warnings](warnings.md)): `inexact-reference` became an error; `unchecked-insert`, `fold-order` and `unused-allow` were added; `non-camel-case`, introduced in step 11a to report snake_case while Lucid was written in camelCase, was removed in step 11d along with the tolerance it reported. Its name is refused with the reason, in `@allow(…)` as in `"allow"`: a project written during steps 11a to 11c moves to snake_case by the same conversion (see [Naming](#naming) below).

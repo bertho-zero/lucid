@@ -27,6 +27,29 @@ function rejects(expected, ...extra) {
   assert.match(result.stderr, expected);
   assert.equal(result.stdout, '');
 }
+// An error of the manifest `path` at its place in it (v0.16): the first diagnostic stands at the
+// `nth` occurrence of `underlined` in the manifest, in JSON and in the human format, its line
+// shown and its range underlined.
+function placed(command, path, expected, underlined, nth = 0) {
+  const written = text(path);
+  let at = underlined === '' ? written.length : -1;
+  for (let i = 0; i <= nth && underlined !== ''; i++) at = written.indexOf(underlined, at + 1);
+  assert.ok(at >= 0, underlined);
+  const json = spawnSync(compiler, [...command, '--message-format', 'json'], opts);
+  assert.equal(json.status, 1, json.stderr);
+  assert.equal(json.stdout, '');
+  const d = JSON.parse(json.stderr.split('\n')[0]);
+  assert.deepEqual([d.origin, d.file], ['project', path], json.stderr);
+  assert.match(d.message, expected);
+  assert.deepEqual([d.range.start.offset, d.range.end.offset], [at, at + underlined.length], json.stderr);
+  const line = written.slice(0, at).split('\n').length;
+  const start = at - written.lastIndexOf('\n', at - 1) - 1;
+  const shown = written.split('\n')[line - 1];
+  const human = spawnSync(compiler, command, opts);
+  assert.equal(human.status, 1);
+  assert.ok(human.stderr.startsWith(`${path}:${line}:${start + 1}: error: ${d.message}\n ${line} | ${shown}\n ${' '.repeat(String(line).length)} | ${' '.repeat(start)}${'^'.repeat(Math.max(1, underlined.split('\n')[0].length))}\n`), human.stderr);
+}
+const misplaced = (...rest) => placed(args, manifest, ...rest);
 
 try {
   mkdirSync(project);
@@ -54,7 +77,7 @@ try {
   const retired = /lucidc: error: epoch 4\.0 \(Clarity 6\) is retired: since v0\.8, Lucid generates only Clarity 7 \(epoch 4\.1\)/;
   rejects(retired, '--epoch', '4.0');
   save({...config, epoch: '4.0'});
-  rejects(retired);
+  misplaced(/^epoch 4\.0 \(Clarity 6\) is retired: since v0\.8, Lucid generates only Clarity 7 \(epoch 4\.1\)/, '"4.0"');
   save(config);
   const refused = spawnSync(compiler, [...single, '--epoch', '4.0'], opts);
   assert.equal(refused.status, 1);
@@ -70,20 +93,31 @@ try {
   writeFileSync(servicePath, goodService);
   save({...config, dependencies: []});
   rejects(/raw/i);
+  // The errors of the manifest, each at its place (v0.16).
   save({...config, contracts: [client, service, service]});
-  rejects(/duplicate/);
+  misplaced(/^duplicate contract `service`$/, '"service"', 1);
   save({...config, dependencies: [{...raw, name: 'service'}]});
-  rejects(/duplicate/);
+  misplaced(/^duplicate dependency `service`$/, '"service"', 1);
   save({...config, contracts: [{...client, name:'../bad'}]});
-  rejects(/invalid/);
+  misplaced(/^invalid deployment name `\.\.\/bad`$/, '"../bad"');
   save({...config, contracts: []});
-  rejects(/at least one/);
+  misplaced(/^the project must declare at least one contract$/, '[]');
   save({...config, typo: 'unknown field'});
-  rejects(/unknown field/);
+  misplaced(/^unknown field `typo`, expected one of/, '"typo"');
   save({...config, epoch:'3.0'});
-  rejects(/epoch/);
+  misplaced(/^unsupported epoch `3\.0`/, '"3.0"');
+  save({...config, contracts: [client, {name: 'service'}]});
+  misplaced(/^missing field `source`$/, '{"name":"service"}');
+  save({...config, contracts: [client, {...service, source: 'absent.luc'}]});
+  misplaced(/\/absent\.luc: No such file or directory/, '"absent.luc"');
+  save({...config, allow: ['unused-binding', 'unused_private']});
+  misplaced(/^unknown warning `unused_private` in `allow`; close name: unused-private/, '"unused_private"');
   writeFileSync(manifest, '{"contracts":[],"contracts":[]}');
-  rejects(/duplicate field/);
+  misplaced(/^duplicate field `contracts`$/, '"contracts"', 1);
+  writeFileSync(manifest, '{\n  "contracts": [\n    {"name": "client", "source": "client.luc"}\n  ];\n  "dependencies": []\n}\n');
+  misplaced(/^expected `,` or `}`$/, ';');
+  writeFileSync(manifest, '{"contracts": [');
+  misplaced(/^EOF while parsing a list$/, '');
   save(config);
   writeFileSync(servicePath, 'contract Service { readonly fn read(): uint { return .client.read(); } }');
   rejects(/cycle|circular|dependency/i);
@@ -241,9 +275,8 @@ contract Reader {
   assert.equal(text(join(dirname(sipBuilt), '.cache', 'requirements', sft + '.clar')), text(join(root, 'src', 'traits', sft + '.clar')));
   assert.match(text(join(dirname(sipBuilt), 'contracts', 'reader.clar')), new RegExp(`\\(use-trait Sft '${sft}\\.sip013-semi-fungible-token-trait\\)`));
   writeFileSync(sipManifest, JSON.stringify({contracts: [{name: 'reader', source: 'reader.luc'}], dependencies: [{name: sft, source: 'sft.clar'}]}));
-  const sipRefused = spawnSync(compiler, ['build', '--manifest', sipManifest, '--clarinet', clarinet], opts);
-  assert.equal(sipRefused.status, 1);
-  assert.match(sipRefused.stderr, new RegExp(`^lucidc: error: \`${sft}\` is known to the compiler, and the compiler gives Clarinet its source: remove it from the dependencies$`, 'm'));
+  placed(['build', '--manifest', sipManifest, '--clarinet', clarinet], sipManifest,
+    new RegExp(`^\`${sft}\` is known to the compiler, and the compiler gives Clarinet its source: remove it from the dependencies$`), `"${sft}"`);
   // The published files (v0.13): `out_dir`, `lucidc build --check`, the compiler pinned.
   const pub = join(scratch, 'published project');
   mkdirSync(pub);
@@ -320,13 +353,14 @@ contract Reader {
   const built0 = generations();
   writeFileSync(pubService, 'contract Service { this does not parse }');
   savePub({...pubConfig, lucidc: '0.0.1'});
+  const pinnedText = text(pubManifest), pin = pinnedText.indexOf('"0.0.1"');
   for (const extra of [[], ['--check']]) {
     const refused = pubRun(...extra);
     assert.equal(refused.status, 1);
-    assert.equal(refused.stderr, `lucidc: error: ${pubManifest}: this project pins lucidc 0.0.1, and this is lucidc ${version}: another version may produce other Clarity. Build it with lucidc 0.0.1, or change the pin and review the differences with \`lucidc build --check\`\n`);
+    assert.equal(refused.stderr, `${pubManifest}:1:${pin + 1}: error: this project pins lucidc 0.0.1, and this is lucidc ${version}: another version may produce other Clarity. Build it with lucidc 0.0.1, or change the pin and review the differences with \`lucidc build --check\`\n 1 | ${pinnedText}\n   | ${' '.repeat(pin)}^^^^^^^\n`);
   }
   savePub({...pubConfig, lucidc: '^0.13'});
-  assert.match(pubRun().stderr, /lucid\.json: `lucidc` is the exact version of the compiler that builds the project, such as "[^"]+", not `\^0\.13`\n$/);
+  placed(pubArgs, pubManifest, /^`lucidc` is the exact version of the compiler that builds the project, such as "[^"]+", not `\^0\.13`$/, '"^0.13"');
   assert.equal(generations(), built0);
   writeFileSync(pubService, goodService);
   // deny_warnings stops --check as it stops build.
@@ -374,7 +408,7 @@ contract Reader {
   assert.equal(singleChecked.status, 1);
   assert.match(singleChecked.stderr, /single\.clar:\d+:1: error: differs from the Clarity compiled from .*service\.luc\n/);
   assert.ok(text(singleOut).endsWith(';; edited\n'));
-  console.log('Project mode · transitive dependencies, epoch 4.1 only, local dependency in Clarity 2, the interface beside a dependency, the SIP traits shipped, diagnostics, failures and concurrency, generations kept and removed, out_dir, build --check, lucidc check and the pinned compiler validated');
+  console.log('Project mode · transitive dependencies, epoch 4.1 only, local dependency in Clarity 2, the interface beside a dependency, the SIP traits shipped, diagnostics, the errors of the manifest at their place, failures and concurrency, generations kept and removed, out_dir, build --check, lucidc check and the pinned compiler validated');
 } finally {
   rmSync(scratch, {recursive: true, force: true});
 }

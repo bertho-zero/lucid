@@ -1631,7 +1631,8 @@ fn analysed(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis
         found,
         ..Default::default()
     };
-    let (parsed, unread, deps, version, epoch, setup) = match scope {
+    // `manifest`: the setup of the manifest of a project, where its errors stand.
+    let (parsed, unread, deps, version, epoch, manifest) = match scope {
         Scope::Module(path) => {
             let text = sources.read(path).unwrap_or_default();
             if let Err(errors) = Parser::parse_all(&text) {
@@ -1648,7 +1649,7 @@ fn analysed(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis
                     vec![],
                     version,
                     crate::EPOCH.to_owned(),
-                    Stage::Cli,
+                    None,
                 ),
                 Err(failure) => return failed(failure.0),
             }
@@ -1694,10 +1695,10 @@ fn analysed(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis
             (
                 parsed,
                 unread,
-                setup.deps,
+                setup.deps.clone(),
                 setup.version,
-                setup.epoch,
-                Stage::Project,
+                setup.epoch.clone(),
+                Some(setup),
             )
         }
     };
@@ -1706,8 +1707,14 @@ fn analysed(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis
         .map(|(name, path)| (name.clone(), key(path)))
         .collect();
     places.extend(parsed.iter().map(|p| (p.name.clone(), key(&p.path))));
-    let analysed = match analysis::analyse(parsed, &unread, &deps, version, setup, &modules.sources)
-    {
+    let analysed = match analysis::analyse(
+        parsed,
+        &unread,
+        &deps,
+        version,
+        manifest.as_ref(),
+        &modules.sources,
+    ) {
         Ok(analysed) => analysed,
         Err(failure) => {
             found.extend(failure.0);
@@ -2511,8 +2518,9 @@ mod tests {
 
     // A project: the contract opened and the others of its manifest, analysed together; one with
     // a syntax error gives its syntax error only, and the others know it by its name. A pin of
-    // another compiler refuses the project, on its manifest. A module open in the editor that no
-    // contract imports yet gives its syntax errors.
+    // another compiler refuses the project, on its manifest, at the pin (v0.16); a name given
+    // twice, at the second. A module open in the editor that no contract imports yet gives its
+    // syntax errors.
     #[test]
     fn a_project_is_analysed_whole_and_pinned() {
         let dir = tempfile::tempdir().unwrap();
@@ -2551,7 +2559,30 @@ mod tests {
         client.notify("textDocument/didChange", changed(&good, 2, calls));
         let found = client.diagnostics(&manifest, |d| !d.is_empty());
         assert_eq!(code(&found[0]), "project");
-        assert!(found[0].message.contains("0.0.1"), "{}", found[0].message);
+        assert!(
+            found[0]
+                .message
+                .starts_with("this project pins lucidc 0.0.1"),
+            "{}",
+            found[0].message
+        );
+        let range = |start: u32, length: u32| {
+            lsp::Range::new(
+                lsp::Position::new(0, start),
+                lsp::Position::new(0, start + length),
+            )
+        };
+        assert_eq!(found[0].range, range(11, "\"0.0.1\"".len() as u32));
+        let twice =
+            r#"[{"name": "good", "source": "Good.luc"}, {"name": "good", "source": "Good.luc"}]"#;
+        fs::write(&manifest, format!(r#"{{"contracts": {twice}}}"#)).unwrap();
+        client.notify("textDocument/didChange", changed(&good, 3, calls));
+        let found = client.diagnostics(&manifest, |d| {
+            d.iter()
+                .any(|d| d.message.starts_with("duplicate contract"))
+        });
+        let at = r#"{"contracts": [{"name": "good", "source": "Good.luc"}, {"name": "#.len();
+        assert_eq!(found[0].range, range(at as u32, "\"good\"".len() as u32));
         client.stop();
     }
 

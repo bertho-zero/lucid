@@ -17,9 +17,10 @@
 //      or from `clarinet` for a relayed lint.
 //   3. Errors without a position (`file` and `range` null), the refusal of --deny-warnings after
 //      the warnings, an error in a Clarity dependency at Clarinet's range, an error of the
-//      generated contract at its Lucid range (the source map), a project built with `lucidc build`, an
-//      unknown format, and the Clarity on the standard output, identical in both formats; the
-//      origin of one diagnostic of each stage (but `format`, a fault of the formatter).
+//      generated contract at its Lucid range (the source map), the errors of a manifest at their
+//      place in it (v0.16), a project built with `lucidc build`, an unknown format, and the
+//      Clarity on the standard output, identical in both formats; the origin of one diagnostic of
+//      each stage (but `format`, a fault of the formatter).
 //   4. The problem matcher of the continuous integration (.github/lucidc-problem-matcher.json)
 //      reads every human diagnostic of the suite as its JSON says.
 import assert from 'node:assert/strict';
@@ -185,7 +186,6 @@ try {
   assert.ok(origins.clarinet > 0, 'relayed lints of Clarinet, `origin` clarinet');
 
   // 3. Errors without a position, Clarinet's errors, a project, the standard output.
-  writeFileSync(join(temporary, 'old.json'), '{"contracts": [], "denyWarnings": true}');
   writeFileSync(join(temporary, 'broken.clar'), '(define-read-only (f)\n  (+ u1 1))\n');
   writeFileSync(join(temporary, 'Uses.luc'), 'import broken from .broken;\ncontract Uses {\n  readonly fn g(): uint { return 1u; }\n}\n');
   writeFileSync(join(temporary, 'Block.luc'), '@abi(kebab)\ncontract Repro {\n    readonly fn is_good(a: uint): bool { return a > 0u; }\n' +
@@ -198,12 +198,27 @@ try {
     others++;
     return compare(label, await run(args, options), await run([...args, '--message-format', 'json'], options), temporary);
   };
-  for (const [args, origin] of [[['--bogus'], 'cli'], [['Missing.luc'], 'cli'], [['build', '--manifest', 'old.json'], 'project'],
+  for (const [args, origin] of [[['--bogus'], 'cli'], [['Missing.luc'], 'cli'], [['build', '--manifest', 'absent.json'], 'project'],
     [['build', '--bogus'], 'cli'], [['a.luc', 'b.luc'], 'cli'], [['Block.luc', '--clarinet', absent], 'clarinet']]) {
     const all = await pair(args.join(' '), args);
     assert.equal(all.length, 1, args.join(' '));
     assert.equal(all[0].file, null, args.join(' '));
     assert.equal(all[0].origin, origin, args.join(' '));
+  }
+  // The errors of a manifest, at their place in it (v0.16): a key, the end of its text, the source
+  // of an entry, an entry that lacks a key.
+  const manifests = {
+    'old.json': ['{"contracts": [], "denyWarnings": true}', '"denyWarnings"'],
+    'cut.json': ['{"contracts": [', ''],
+    'gone.json': ['{\n  "contracts": [\n    {"name": "gone", "source": "Gone.luc"}\n  ]\n}\n', '"Gone.luc"'],
+    'entry.json': ['{"contracts": [{"name": "warned"}]}', '{"name": "warned"}'],
+  };
+  for (const [file, [text, underlined]] of Object.entries(manifests)) {
+    writeFileSync(join(temporary, file), text);
+    const all = await pair(`build --manifest ${file}`, ['build', '--manifest', file]);
+    assert.deepEqual(all.map(d => [d.origin, d.file]), [['project', join(temporary, file)]], file);
+    const at = underlined === '' ? text.length : text.indexOf(underlined);
+    assert.deepEqual([all[0].range.start.offset, all[0].range.end.offset], [at, at + underlined.length], file);
   }
   // Read before any other argument: the error of an unknown option comes out in JSON wherever
   // the format is given; a value of --dep is not taken for the option.

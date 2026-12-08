@@ -1,5 +1,4 @@
 use crate::diagnostics::Stage;
-use crate::manifest::{parse_manifest, pinned};
 // The manifest and the setup of a build, moved to manifest.rs in v0.16 for the playground, which
 // builds a project too.
 pub use crate::manifest::{read, setup, VERSION};
@@ -117,13 +116,9 @@ pub fn build(mut args: impl Iterator<Item = String>, command: Command) -> Result
 // the current directory as the manifest path is. The manifest is read as for a build, its pin
 // included: another version of the compiler may format otherwise.
 pub fn sources(path: &Path) -> Result<Vec<PathBuf>, Failure> {
-    let refused =
-        |e: &dyn std::fmt::Display| Stage::Project.fail(format!("{}: {e}", path.display()));
-    let text = fs::read_to_string(path).map_err(|e| refused(&e))?;
-    let manifest = parse_manifest(&text).map_err(|e| refused(&e))?;
-    if let Some(version) = &manifest.lucidc {
-        pinned(version, true).map_err(|e| refused(&e))?;
-    }
+    let text = fs::read_to_string(path)
+        .map_err(|e| Stage::Project.fail(format!("{}: {e}", path.display())))?;
+    let manifest = crate::manifest::checked(path, &text, true)?;
     let root = path.parent().unwrap_or(Path::new(""));
     Ok(manifest
         .contracts
@@ -162,7 +157,7 @@ fn compile_project(
         parsed,
         &deps,
         setup.version,
-        Stage::Project,
+        Some(&setup),
         &modules,
         usize::MAX,
     )?;

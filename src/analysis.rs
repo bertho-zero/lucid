@@ -3,6 +3,7 @@
 // result of each contract; the commands print these results in their order (main.rs, `compile`).
 // The sources are read through `Sources`: the texts that an editor holds open, the disk otherwise.
 use crate::diagnostics::{Diagnostic, Failure, Stage};
+use crate::manifest::Setup;
 use crate::{ast, check_types, failure, lint, located, lower, names, typer, typer_reports};
 use crate::{Contract, Parsed};
 use std::cell::RefCell;
@@ -93,20 +94,35 @@ pub struct Analysed {
 // The contracts of a build, each through the names, the lowering, the type checker and the
 // warnings, whatever the others give: against each other, against the Clarity dependencies
 // `deps`, and against the contracts of the build that could not be read, `unread`, known by
-// their name only. A deployment name that is invalid or given twice refuses the build (`setup`:
-// where the names come from, the command line or the manifest).
+// their name only. A deployment name that is invalid or given twice refuses the build.
+// `manifest`: the setup of the manifest that names the contracts and the dependencies, `deps` in
+// its order, where such an error stands at the name (v0.16); `None` on the command line, which
+// gives the names.
 pub fn analyse(
     parsed: Vec<Parsed>,
     unread: &[String],
     deps: &[(String, PathBuf)],
     version: u8,
-    setup: Stage,
+    manifest: Option<&Setup>,
     sources: &Sources,
 ) -> Result<Vec<Analysed>, Failure> {
+    let setup = if manifest.is_some() {
+        Stage::Project
+    } else {
+        Stage::Cli
+    };
+    // An error of the name of the entry `index` of `list` in the manifest.
+    let refused = |list: &str, index: Option<usize>, message: String| -> Failure {
+        match manifest.zip(index) {
+            Some((manifest, i)) => manifest.entry_error(list, i, "name", message).into(),
+            None => setup.fail(message),
+        }
+    };
     let mut known = names::Externals::default();
     for p in &parsed {
         if !names::valid_name(&p.name) {
-            return Err(setup.fail(format!("invalid deployment name `{}`", p.name)));
+            let message = format!("invalid deployment name `{}`", p.name);
+            return Err(refused("contracts", p.entry, message));
         }
         let interface = names::Interface::from_module(&p.module);
         if known
@@ -114,19 +130,21 @@ pub fn analyse(
             .insert(p.name.clone(), Some(interface))
             .is_some()
         {
-            return Err(setup.fail(format!("duplicate contract `{}`", p.name)));
+            let message = format!("duplicate contract `{}`", p.name);
+            return Err(refused("contracts", p.entry, message));
         }
     }
     for name in unread {
         known.contracts.entry(name.clone()).or_insert(None);
     }
-    for (id, path) in deps {
+    for (i, (id, path)) in deps.iter().enumerate() {
         // A contract that the compiler knows (v0.15): Clarinet provides it, or the compiler gives
         // Clarinet its source.
         if let Some(reason) = names::provided(id) {
-            return Err(setup.fail(format!(
+            let message = format!(
                 "`{id}` is known to the compiler, and {reason}: remove it from the dependencies"
-            )));
+            );
+            return Err(refused("dependencies", Some(i), message));
         }
         let interface = sources
             .read(path)
@@ -148,7 +166,8 @@ pub fn analyse(
         }
         .map_err(|e| setup.fail(format!("{}: {e}", beside.display())))?;
         if known.contracts.insert(id.clone(), interface).is_some() {
-            return Err(setup.fail(format!("duplicate dependency `{id}`")));
+            let message = format!("duplicate dependency `{id}`");
+            return Err(refused("dependencies", Some(i), message));
         }
     }
     let typed = check_types(&parsed, &mut known);
@@ -244,7 +263,7 @@ mod tests {
                 Stage::Cli,
             )?);
         }
-        analyse(parsed, unread, &[], 7, Stage::Cli, &modules.sources)
+        analyse(parsed, unread, &[], 7, None, &modules.sources)
     }
 
     // The texts given are read in place of the disk: a contract and the module it imports, saved
@@ -367,7 +386,7 @@ mod tests {
             let parsed =
                 Parsed::load(caller.clone(), Some("d".into()), &mut modules, Stage::Cli).unwrap();
             let deps = [("dep".to_owned(), dep.clone())];
-            analyse(vec![parsed], &[], &deps, 7, Stage::Cli, &modules.sources)
+            analyse(vec![parsed], &[], &deps, 7, None, &modules.sources)
         };
         let clarity = |found: Vec<Analysed>| {
             assert!(found[0].errors.is_empty(), "{:?}", found[0].errors);
@@ -389,33 +408,31 @@ mod tests {
             refused(&interface.replace("\"uint128\"", "\"uint256\"")),
             format!("{file}: unknown type `\"uint256\"` in the result of `get-x`")
         );
-        // A contract that Clarinet provides is known to the compiler, never a dependency (v0.15).
+        // A contract that Clarinet provides is known to the compiler, never a dependency (v0.15);
+        // the error stands at its name in the manifest (v0.16).
         let mut modules = Modules::default();
         modules.sources.open(&caller, lucid);
-        let parsed = Parsed::load(
-            caller.clone(),
-            Some("d".into()),
-            &mut modules,
-            Stage::Project,
-        )
-        .unwrap();
-        let deps = [(
-            "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token".to_owned(),
-            dep.clone(),
-        )];
-        let failure = analyse(
-            vec![parsed],
-            &[],
-            &deps,
-            7,
-            Stage::Project,
-            &modules.sources,
-        )
-        .err()
-        .unwrap();
+        let manifest = dir.path().join("lucid.json");
+        let text = r#"{"contracts": [{"name": "d", "source": "D.luc"}], "dependencies": [{"name": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token", "source": "dep.clar"}]}"#;
+        let setup = crate::manifest::setup(&manifest, text, None, false).unwrap();
+        let parsed = crate::manifest::read(&setup, &mut modules);
+        let parsed = parsed.into_iter().map(Result::unwrap).collect();
+        let failure = analyse(parsed, &[], &setup.deps, 7, Some(&setup), &modules.sources)
+            .err()
+            .unwrap();
         assert_eq!(
             (failure.0[0].origin, failure.0[0].message.as_str()),
             (Stage::Project, "`SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token` is known to the compiler, and Clarinet provides it: remove it from the dependencies")
+        );
+        let location = failure.0[0].location.as_ref().unwrap();
+        assert_eq!(location.file, manifest);
+        let at = text.find("\"SM3").unwrap();
+        assert_eq!(
+            (location.start.offset, location.end.offset),
+            (
+                at,
+                at + "\"SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token\"".len()
+            )
         );
         assert_eq!(
             refused(&interface.replace("get-x", "get-y")),
