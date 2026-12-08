@@ -21,6 +21,8 @@ npm ci --ignore-scripts --prefix editors/vscode   # once: the client and the too
 
 The suites use `target/release/lucidc`: rebuild it before running them.
 
+The manifest of the examples, [lucid.json](lucid.json), pins the version under development, `0.15.0-dev`, until the release of 0.15.0 ([Pinning the compiler](docs/project.md#pinning-the-compiler)).
+
 ## Verification
 
 All of these must pass before a change is committed:
