@@ -126,7 +126,7 @@ python3 -I tests/typing/mutations.py 2000 2026             # the larger run, for
 
 ## The playground
 
-`node tests/wasm.mjs` (`npm run test:wasm --prefix tests`), outside `npm test --prefix tests`, checks the playground: the compiler that `wasm/build.sh` builds for WebAssembly, into `target/wasm32-unknown-unknown/wasm/lucidc.wasm` (`LUCID_WASM` names another). It needs the target `wasm32-unknown-unknown` of the toolchain ([CONTRIBUTING.md](../CONTRIBUTING.md#requirements)). What it checks is in [The playground](verification.md#the-playground).
+`node tests/wasm.mjs` (`npm run test:wasm --prefix tests`), outside `npm test --prefix tests`, checks the playground: the compiler that `wasm/build.sh` builds for WebAssembly, into `target/wasm32-unknown-unknown/wasm/lucidc.wasm` (`LUCID_WASM` names another). The target `wasm32-unknown-unknown` comes with the toolchain, which `rust-toolchain.toml` lists it in. What it checks is in [The playground](verification.md#the-playground).
 
 ## The editors
 

@@ -66,9 +66,7 @@ jobs:
       # WebAssembly.
       - run: cargo build --release --locked
       - name: Build lucidc for WebAssembly
-        run: |
-          rustup target add wasm32-unknown-unknown
-          wasm/build.sh
+        run: wasm/build.sh
       - run: npm ci --ignore-scripts --prefix site
       - run: npm run build --prefix site
       - run: npm run check-links --prefix site

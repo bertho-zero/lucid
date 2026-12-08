@@ -1,4 +1,6 @@
 [toolchain]
 channel = "1.100.1"
 components = ["rustfmt", "clippy"]
+# The playground builds the compiler for WebAssembly (wasm/build.sh).
+targets = ["wasm32-unknown-unknown"]
 profile = "minimal"

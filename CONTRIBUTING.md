@@ -4,12 +4,11 @@ Lucid is small and verified end to end: every change is checked against Clarinet
 
 ## Requirements
 
-- Rust 1.100.1 with rustfmt and clippy, on Linux x86-64. [rust-toolchain.toml](rust-toolchain.toml) pins it: rustup installs it on the first `cargo` command in the repository (or with `rustup toolchain install`).
+- Rust 1.100.1 with rustfmt, clippy and the target `wasm32-unknown-unknown` (for the playground), on Linux x86-64. [rust-toolchain.toml](rust-toolchain.toml) pins it: rustup installs it on the first `cargo` command in the repository (or with `rustup toolchain install`).
 - [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) in the `PATH` (the suites check the version; `CLARINET=/path/to/clarinet` or `--clarinet PATH` selects another binary).
 - Node.js 24 or later, for the test suites (`tests/`).
 - Python 3.12 or later, for `verify.py`, the mutation trials and the corpus measurements.
 - A C compiler (`cc`), for the tests of the tree-sitter grammar, which build its parser.
-- The target `wasm32-unknown-unknown` of the same toolchain, for the playground (`wasm/build.sh`): `rustup target add wasm32-unknown-unknown`.
 
 ## Build
 
