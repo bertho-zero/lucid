@@ -1,0 +1,141 @@
+// `lucidc deps add` and `lucidc deps check` (v0.15, step 15c-1), against a node copied on disk:
+// the answers of `/v2/contracts/interface` and `/v2/contracts/source` as files under a
+// `file://` URL, which curl reads as it reads HTTPS. No network.
+//
+//   - a contract alone: its source and its interface as served, an entry with its height, the
+//     manifest otherwise unchanged, byte for byte; then the contract that the program of the
+//     project calls, with what it calls (a closure): the contract of the same deployer that its
+//     source names, with its epoch and its version only, and not those that the compiler knows;
+//     the project built, Clarinet given the files only;
+//   - refused, nothing written: a contract that the node does not have, a contract that the
+//     compiler knows, a source that does not declare what its interface says, a dependency
+//     already there;
+//   - `deps check`: the same, then a source changed on the node, reported at its line, nothing
+//     written;
+//   - a dependency file missing: the build names `lucidc deps add`; curl missing: said so.
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname, join, resolve} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const bin = v => (v.includes('/') ? resolve(v) : v);
+const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
+const clarinet = bin(process.env.CLARINET || 'clarinet');
+const temporary = mkdtempSync(join(tmpdir(), 'lucid-deps-'));
+const api = join(temporary, 'node');
+const url = pathToFileURL(api).href;
+
+// A deployed contract on the node on disk: its source, its interface, its height.
+const deployer = 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM';
+const uint = {name: 'get-price', access: 'read_only', args: [], outputs: {type: {response: {ok: 'uint128', error: 'uint128'}}}};
+function deploy(name, source, functions, height, epoch = 'Epoch33', version = 'Clarity3') {
+  for (const kind of ['interface', 'source']) mkdirSync(join(api, 'v2/contracts', kind, deployer), {recursive: true});
+  const iface = {functions, variables: [], maps: [], fungible_tokens: [], non_fungible_tokens: [], epoch, clarity_version: version};
+  writeFileSync(join(api, 'v2/contracts/interface', deployer, name), JSON.stringify(iface));
+  writeFileSync(join(api, 'v2/contracts/source', deployer, name), JSON.stringify({source, publish_height: height, proof: ''}));
+  return JSON.stringify(iface);
+}
+const feedSource = '(define-data-var price uint u100)\n(define-read-only (get-price) (if (> (var-get price) u0) (ok (var-get price)) (err u1)))\n';
+const feedInterface = deploy('price-feed', feedSource, [uint], 41);
+const oracleSource = ";; Reads the feed of its deployer and the sBTC token.\n" +
+  "(define-read-only (get-price) (contract-call? .price-feed get-price))\n" +
+  "(define-read-only (supply) (contract-call? 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token get-total-supply))\n";
+const oracleInterface = deploy('price-oracle', oracleSource, [uint, {name: 'supply', access: 'read_only', args: [], outputs: {type: {response: {ok: 'uint128', error: 'none'}}}}], 42, 'Epoch34', 'Clarity4');
+deploy('liar', feedSource, [uint, {name: 'set-price', access: 'public', args: [{name: 'p', type: 'uint128'}], outputs: {type: {response: {ok: 'bool', error: 'uint128'}}}}], 43);
+
+const run = (args, cwd, env = process.env) => spawnSync(compiler, args, {cwd, encoding: 'utf8', env});
+const files = folder => (existsSync(folder) ? readdirSync(folder).sort() : []);
+// A project whose manifest is written in the layout of the repository's.
+function project(name) {
+  const folder = join(temporary, name);
+  mkdirSync(folder);
+  const manifest = '{\n  "epoch": "4.1",\n  "contracts": [\n    { "name": "reader", "source": "Reader.luc" }\n  ]\n}\n';
+  writeFileSync(join(folder, 'lucid.json'), manifest);
+  writeFileSync(join(folder, 'Reader.luc'), 'contract Reader {\n    readonly fn one(): uint {\n        return 1;\n    }\n}\n');
+  return {folder, manifest};
+}
+const entry = (name, height) => `    { "name": "${deployer}.${name}", "source": "deps/${deployer}.${name}.clar", "publish_height": ${height} }`;
+
+try {
+  // A contract alone.
+  const alone = project('alone');
+  const added = run(['deps', 'add', `${deployer}.price-feed`, '--api', url], alone.folder);
+  assert.equal(added.status, 0, added.stderr);
+  assert.equal(added.stdout, `deps/${deployer}.price-feed.clar: ${deployer}.price-feed, published at height 41\n`);
+  assert.equal(readFileSync(join(alone.folder, `deps/${deployer}.price-feed.clar`), 'utf8'), feedSource);
+  assert.equal(readFileSync(join(alone.folder, `deps/${deployer}.price-feed.json`), 'utf8'), feedInterface);
+  assert.equal(readFileSync(join(alone.folder, 'lucid.json'), 'utf8'),
+    alone.manifest.replace('  ]\n}', `  ],\n  "dependencies": [\n${entry('price-feed', 41)}\n  ]\n}`));
+
+  // A closure: the oracle, the feed of its deployer, not the sBTC token, which the compiler knows.
+  const closure = project('closure');
+  const reader = `import oracle from '${deployer}.price-oracle;\n\ncontract Reader {\n    readonly fn price(): Result<uint, uint> {\n        return oracle.get_price();\n    }\n}\n`;
+  writeFileSync(join(closure.folder, 'Reader.luc'), reader);
+  const fetched = run(['deps', 'add', `${deployer}.price-oracle`, '--api', url], closure.folder);
+  assert.equal(fetched.status, 0, fetched.stderr);
+  assert.equal(fetched.stdout,
+    `deps/${deployer}.price-oracle.clar: ${deployer}.price-oracle, published at height 42\n` +
+    `deps/${deployer}.price-feed.clar: ${deployer}.price-feed, published at height 41, called by ${deployer}.price-oracle\n`);
+  assert.deepEqual(files(join(closure.folder, 'deps')), [`${deployer}.price-feed.clar`, `${deployer}.price-feed.json`, `${deployer}.price-oracle.clar`, `${deployer}.price-oracle.json`]);
+  assert.equal(readFileSync(join(closure.folder, `deps/${deployer}.price-oracle.json`), 'utf8'), oracleInterface);
+  assert.deepEqual(JSON.parse(readFileSync(join(closure.folder, `deps/${deployer}.price-feed.json`), 'utf8')), {epoch: 'Epoch33', clarity_version: 'Clarity3'});
+  const manifest = readFileSync(join(closure.folder, 'lucid.json'), 'utf8');
+  assert.equal(manifest, closure.manifest.replace('  ]\n}', `  ],\n  "dependencies": [\n${entry('price-oracle', 42)},\n${entry('price-feed', 41)}\n  ]\n}`));
+  // Built with the files alone: the result of the oracle typed by its interface.
+  const built = run(['check', '--clarinet', clarinet], closure.folder);
+  assert.equal(built.status, 0, built.stderr);
+  writeFileSync(join(closure.folder, 'Reader.luc'), reader.replace('Result<uint, uint>', 'bool'));
+  assert.match(run(['check', '--clarinet', clarinet], closure.folder).stderr, /`price` is declared to return bool, but this value is of type Result<uint, uint>/);
+  writeFileSync(join(closure.folder, 'Reader.luc'), reader);
+
+  // Refused, nothing written.
+  const refused = project('refused');
+  for (const [id, message] of [
+    [`${deployer}.nowhere`, `\`${deployer}.nowhere\` is not deployed: ${url} does not have it`],
+    ['SP000000000000000000002Q6VF78.pox-5', '`SP000000000000000000002Q6VF78.pox-5` is known to the compiler, and Clarinet provides it: a source imports it with no dependency'],
+    ['SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait', 'is known to the compiler, and the compiler gives Clarinet its source'],
+    [`${deployer}.liar`, `the source of \`${deployer}.liar\` from ${url} does not match its interface: the interface has a function that the source lacks, \`set-price\``],
+    ['SP000000000000000000002Q6VF78', 'is not the id of a deployed contract, ADDRESS.name'],
+  ]) {
+    const result = run(['deps', 'add', id, '--api', url], refused.folder);
+    assert.equal(result.status, 1, id);
+    assert.ok(result.stderr.includes(message), result.stderr);
+    assert.equal(readFileSync(join(refused.folder, 'lucid.json'), 'utf8'), refused.manifest);
+    assert.deepEqual(files(join(refused.folder, 'deps')), []);
+  }
+  const again = run(['deps', 'add', `${deployer}.price-oracle`, '--api', url], closure.folder);
+  assert.match(again.stderr, /is already a dependency; `lucidc deps check` compares it with the deployed contract/);
+  assert.equal(readFileSync(join(closure.folder, 'lucid.json'), 'utf8'), manifest);
+
+  // `deps check`: the same, then a source changed on the node, reported, nothing written.
+  const same = run(['deps', 'check', '--api', url], closure.folder);
+  assert.equal(same.status, 0, same.stderr);
+  assert.equal(same.stdout, '2 dependencies of lucid.json, as deployed\n');
+  deploy('price-feed', feedSource.replace('u100', 'u200'), [uint], 41);
+  const changed = run(['deps', 'check', '--api', url], closure.folder);
+  assert.equal(changed.status, 1);
+  assert.equal(changed.stderr, `lucidc: error: deps/${deployer}.price-feed.clar: not the source deployed as \`${deployer}.price-feed\`, from line 1\n`);
+  assert.equal(readFileSync(join(closure.folder, `deps/${deployer}.price-feed.clar`), 'utf8'), feedSource);
+  assert.equal(readFileSync(join(closure.folder, 'lucid.json'), 'utf8'), manifest);
+
+  // A dependency file missing; curl missing.
+  rmSync(join(closure.folder, `deps/${deployer}.price-feed.clar`));
+  const missing = run(['check', '--clarinet', clarinet], closure.folder);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, new RegExp(`deps/${deployer}\\.price-feed\\.clar: missing; \`lucidc deps add ${deployer}\\.price-feed\` fetches the source and the interface of the deployed contract`));
+  // A PATH with the tools that LUCIDC may be a script of (`bash`, `flock`), and no curl.
+  const tools = join(temporary, 'tools');
+  mkdirSync(tools);
+  for (const tool of ['bash', 'flock']) {
+    const found = spawnSync('sh', ['-c', `command -v ${tool}`], {encoding: 'utf8'}).stdout.trim();
+    if (found) symlinkSync(found, join(tools, tool));
+  }
+  const noCurl = run(['deps', 'add', `${deployer}.price-feed`, '--api', url], refused.folder, {...process.env, PATH: tools});
+  assert.equal(noCurl.stderr, 'lucidc: error: `lucidc deps` fetches with curl, which is not in the PATH: install it (macOS and Windows 10 or later ship it)\n');
+  console.log('deps: a contract, a closure of 2 (the sBTC token left to the compiler), built offline · 5 refusals, nothing written · deps check: the same, then a source changed · a missing file, curl missing');
+} finally {
+  rmSync(temporary, {recursive: true, force: true});
+}

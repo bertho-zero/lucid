@@ -143,6 +143,25 @@ lucidc: error: `SP000000000000000000002Q6VF78.pox-5` is known to the compiler, a
 
 **The SIP traits** (v0.15), SIP-009 (`SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait`), SIP-010 (`SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard`) and the two of SIP-013 (`SPDBEG5X8XD50SPM1JJH0E5CTXGDV5NJTKAKKR5V.sip013-semi-fungible-token-trait` and `.sip013-transfer-many-trait`), ship with the compiler, as published on mainnet ([provenance and licence](../src/traits/SOURCES.md)): a contract imports them with no dependency, and the compiler gives Clarinet the source of each one that a contract of the build or a dependency names, in the cache of the generation, so that Clarinet resolves it without the network. The compiled contracts keep their identifiers. Declared, one is refused as above, `` `SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait` is known to the compiler, and the compiler gives Clarinet its source: remove it from the dependencies ``. Until v0.15, the examples declared copies of the first two, in `examples/standards/`.
 
+**Fetching a deployed contract: `lucidc deps add`** (v0.15). `lucidc deps add ADDRESS.name` fetches a contract from a Stacks node, by its RPC (`/v2/contracts/source` and `/v2/contracts/interface`): its source, written to `deps/ADDRESS.name.clar` beside the manifest, and its interface, written beside it as `.json`; it adds the contract to the `dependencies` of `lucid.json`, with the height of the block that published it:
+
+```json
+{ "name": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal", "source": "deps/SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal.clar", "publish_height": 328228 }
+```
+
+The node is that of Hiro on the network of the address, `https://api.hiro.so` for `SP` and `SM`, `https://api.testnet.hiro.so` for `ST` and `SN`, or the one of `--api URL`. Each contract that the source calls, `'ADDRESS.name` or `.name` of its deployer, is fetched with it, but those that the compiler knows and those already in the manifest; such a contract, which no Lucid source calls, gets its epoch and its version beside it, not its interface. `lucidc deps add SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.esbee-dao-1` fetches the six contracts of the Esbee DAO system in about 5 seconds, `sbtc-withdrawal` alone in under one. The entries are added as the others of the manifest are written, on their lines or on the line of the list, and the rest of the file is kept byte for byte. A contract that the compiler knows, a contract that the node does not have, and a source that does not declare what its interface says are refused, and nothing is written:
+
+```text
+lucidc: error: `SP000000000000000000002Q6VF78.pox-5` is known to the compiler, and Clarinet provides it: a source imports it with no dependency
+lucidc: error: `SP000000000000000000002Q6VF78.pox-6` is not deployed: https://api.hiro.so does not have it
+```
+
+`lucidc deps check` fetches the dependencies of the manifest again and compares them with their files, the source byte for byte, the interface or the epoch and version, the height; it writes nothing and fails on a difference (`` deps/….clar: not the source deployed as `…`, from line 12 ``). These two commands are the only ones that use the network, through `curl`, which must be in the `PATH`, restricted to HTTPS; `lucidc build`, `lucidc check` and the language server read the files, and a missing one names the command that fetches it:
+
+```text
+lucidc: error: <path>/deps/SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal.clar: missing; `lucidc deps add SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal` fetches the source and the interface of the deployed contract
+```
+
 ## How a build is validated
 
 The parser builds the Lucid AST and the generator produces the Clarity with its source map, which gives the Lucid source of each form of the Clarity (since v0.13, its range); the diagnostics of Clarinet are placed with it. The type checker checks types on the AST (see [Type checking](types.md#type-checking)), then the warnings are computed. Clarinet then analyses the contract and checks, on an instrumented copy, the annotations that the Clarity syntax does not keep; its lints of the contract, configured in the `[linter]` section of the project it checks, are relayed as warnings `clarinet:<lint>` (v0.12, [Lints of Clarinet](warnings.md#lints-of-clarinet)). The compiler replaces the output file only after validation. Forms without a dedicated Lucid syntax remain reachable through native `clarity` blocks or qualified intrinsics (`clarity::`), as the registry allows. The [specification](../SPEC.md) describes the core of the language; the pages of this guide describe each area in detail ([documentation index](README.md)).

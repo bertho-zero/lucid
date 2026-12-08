@@ -157,6 +157,8 @@ Decided in the study: the named result types of the Esbee port (`Registration`, 
 
 **15c, dependencies fetched.** `lucidc deps add ID [--api URL]`: the source and the interface of a deployed contract from a Stacks node, through `curl` (no TLS stack in `lucidc`), the contracts it calls fetched with it, written to `deps/` with their provenance; `lucidc deps check` fetches them again and compares. The only commands that use the network.
 
+- *15c-1 — done.* `lucidc deps add` and `lucidc deps check`, `lucid.json` edited in place. Measured on the API of Hiro: `sbtc-withdrawal` in 0.74 s, nothing more to fetch; `esbee-dao-1` with its closure, six contracts, in 5.1 s, byte-identical to the sources of the corpus; `deps check` of the seven in 2.9 s. 254 Rust tests (252) ([changelog](CHANGELOG.md)).
+
 **15d, adoption.**
 
 - *15d-1.* An example DAO, then `lucidc new NAME --template token|nft|marketplace|dao`: the templates are the examples, embedded, built by the suite with `--deny-warnings` and compared with `examples/clarity/`.

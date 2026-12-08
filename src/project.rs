@@ -47,7 +47,7 @@ struct Manifest {
     epoch: String,
     contracts: Vec<Entry>,
     #[serde(default)]
-    dependencies: Vec<Entry>,
+    dependencies: Vec<Dependency>,
     // Warnings stop the build, as with `--deny-warnings`.
     #[serde(default)]
     deny_warnings: bool,
@@ -73,6 +73,17 @@ struct Manifest {
 struct Entry {
     name: String,
     source: PathBuf,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Dependency {
+    name: String,
+    source: PathBuf,
+    // The block that published it, written by `lucidc deps add` (v0.15): its provenance, which
+    // `lucidc deps check` compares with the node; the build does not read it.
+    #[serde(default)]
+    #[allow(dead_code)]
+    publish_height: Option<u64>,
 }
 fn default_epoch() -> String {
     crate::EPOCH.into()

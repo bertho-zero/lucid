@@ -2,6 +2,7 @@ mod analysis;
 mod ast;
 mod clarity;
 mod complete;
+mod deps;
 mod diagnostics;
 mod docs;
 mod exits;
@@ -35,6 +36,7 @@ Usage: lucidc INPUT.luc [OPTIONS]
        lucidc check [INPUT.luc] [OPTIONS]
        lucidc fmt [FILE.luc… | FOLDER… | -] [--check] [--exclude PATH]… [--manifest lucid.json]
        lucidc lsp
+       lucidc deps add ADDRESS.name [--api URL] | lucidc deps check [--api URL]
        lucidc --help | --version
 
 Compiles one contract, has Clarinet validate the Clarity produced, then writes it.
@@ -43,6 +45,8 @@ Compiles one contract, has Clarinet validate the Clarity produced, then writes i
 `lucidc check --help`.
 `lucidc fmt` formats Lucid sources: see `lucidc fmt --help`.
 `lucidc lsp` runs the language server, for an editor: see `lucidc lsp --help`.
+`lucidc deps add` fetches a deployed contract into the dependencies of a project, and
+`lucidc deps check` compares them with the network: see `lucidc deps --help`.
 
 Options:
   -o, --output OUTPUT.clar  write the checked contract to this file; without -o, it is
@@ -519,6 +523,9 @@ fn run() -> std::result::Result<(), Failure> {
     }
     if args.next_if(|a| a == "lsp").is_some() {
         return lsp::serve(args);
+    }
+    if args.next_if(|a| a == "deps").is_some() {
+        return deps::run(args);
     }
     compile_file(args, Output::Write)
 }
