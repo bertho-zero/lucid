@@ -364,13 +364,13 @@
           }
         },
         {
-          "match": "(?<![.\\w])(interface)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "(?<![.\\w])(trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": {
-              "name": "keyword.declaration.interface.lucid"
+              "name": "keyword.declaration.trait.lucid"
             },
             "2": {
-              "name": "entity.name.type.interface.lucid"
+              "name": "entity.name.type.trait.lucid"
             }
           }
         },
@@ -527,7 +527,7 @@
         },
         {
           "name": "keyword.declaration.lucid",
-          "match": "(?<![.\\w`])\\b(?:contract|struct|interface|const|map|fungible|nonfungible|let|fn)\\b"
+          "match": "(?<![.\\w`])\\b(?:contract|struct|trait|const|map|fungible|nonfungible|let|fn)\\b"
         },
         {
           "name": "storage.modifier.lucid",

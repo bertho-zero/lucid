@@ -163,7 +163,7 @@ const DECLARATION_WORDS: &[&str] = &[
     "readonly",
     "private",
     "struct",
-    "interface",
+    "trait",
     "fungible",
     "nonfungible",
     "clarity",
@@ -988,7 +988,7 @@ impl<'a> Parser<'a> {
             "state" => "a state variable",
             "map" => "a map",
             "fungible" | "nonfungible" => "a token",
-            "interface" => "a trait",
+            "trait" => "a trait",
             "use" | "implements" => "a trait import",
             "clarity" => "a `clarity` block",
             _ => {
@@ -1461,11 +1461,11 @@ impl<'a> Parser<'a> {
             return fail(at, "expected a declaration");
         }
         let tag = self.bump()?.text;
-        // The doc comments of the fields of a struct, of the methods of an interface.
+        // The doc comments of the fields of a struct, of the methods of a trait.
         let mut members = vec![];
         let kind = match tag.as_str() {
             "clarity" => Native(self.native()?),
-            "interface" => {
+            "trait" => {
                 let n = self.declared(Place::Trait)?;
                 self.expect("{")?;
                 let mut fns = vec![];
@@ -1480,7 +1480,7 @@ impl<'a> Parser<'a> {
                     self.expect(";")?;
                     fns.push((f, p, ret))
                 }
-                Interface(n, fns)
+                Trait(n, fns)
             }
             "public" | "readonly" | "private" => {
                 self.expect("fn")?;
@@ -1680,7 +1680,7 @@ impl<'a> Parser<'a> {
         }
     }
     // `visibility`: of the function (`public`, `readonly`, `private`), or `method` for the
-    // method of an interface.
+    // method of a trait.
     fn params(&mut self, visibility: &'static str) -> Result<Params> {
         self.expect("(")?;
         if self.take(")")? {

@@ -235,7 +235,7 @@ Unlike a type argument of TypeScript, `T` acts at run time: it is the schema tha
 
 <!-- lucid program Feed.luc
 contract Feed {
-    interface oracle { fn price(id: uint): Result<uint, uint>; }
+    trait oracle { fn price(id: uint): Result<uint, uint>; }
     readonly fn decode(b: Buff<200>): Trait<oracle>? {
         return from_consensus_buff<Trait<oracle>>(b);
     }

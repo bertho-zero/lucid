@@ -4,8 +4,12 @@ The history of Lucid, newest first: what each version changed, why, and what was
 
 Each entry cites the spelling of its own version: until v0.10, names and the standard library were written in camelCase (`xs.asMaxLen(20)`); since v0.11, in snake_case (`xs.as_max_len(20)`). Code examples taken from the user guide are given in today's spelling.
 
-## Unreleased
+## Unreleased — v0.16
 
+The aim of v0.16: the playground as a project, which the compiler built for WebAssembly builds as `lucidc build` does, with a fuller run panel and *Format* ([roadmap](PLAN.md)).
+
+- *Development version (step 16-0).* The compiler calls itself `0.16.0-dev` until the release, which no project pinned to a release accepts: `Cargo.toml`, the registry (`lucid_version`), the test suites, the two editors, the coverage matrix and the pin of the repository, `"lucidc": "0.16.0-dev"` in [lucid.json](lucid.json).
+- *The keyword `trait` (step 16-0).* A trait is declared with `trait feed { … }`, where it was `interface`: the word of `Trait<I>`, of Clarity's `define-trait` and of the guide. `interface` is an ordinary name. The published Clarity does not change ([migration](docs/migration.md#from-v015-to-v016)).
 - *The files of an example in the playground.* The files that an example imports, such as `types/Sale.luc` for Collectible and Marketplace, have their own tab in the editor beside the main file, each with its text, its highlighting, its scroll and its caret; the tabs are a tablist, reached with the arrow keys, Home and End. The compilation takes the current text of every file. Each diagnostic names its file: in Problems, a click opens that file's tab and selects the range, and a tab whose file has an error is marked. The link keeps every edited file, compressed as one JSON object (`#example=…&files=…`); an unedited file is the repository's, and a link of the first playground, with the main source only (`&source=…`), still opens. Reset restores every file of the example. The contracts that an example calls stay in the Clarity tabs, not edited. The playground's own script: 16,886 bytes (6,676 gzip), from 15,336 (6,133) in 0.15.0; its stylesheet 6,815 (2,043), from 6,599 (1,982). Its test also opens Collectible's `types/Sale.luc`, breaks a field there, checks the diagnostic's file, underline and mark, opens it from Problems on the main tab, reopens both files from a link, and opens a link of the first playground.
 
 ## 0.15.0 — Contracts without source, adoption

@@ -496,13 +496,13 @@ impl<'a> Lint<'a> {
             DeclKind::Ft(..) | DeclKind::Nft(..) => Documented::Token,
             DeclKind::Struct(..) => Documented::Struct,
             DeclKind::Alias(..) => Documented::Alias,
-            DeclKind::Interface(..) => Documented::Interface,
+            DeclKind::Trait(..) => Documented::Trait,
             _ => return,
         };
         if let Some(doc) = &d.doc {
             self.doc(doc, &Subject::of(kind));
         }
-        if let DeclKind::Interface(_, methods) = &d.kind {
+        if let DeclKind::Trait(_, methods) = &d.kind {
             for ((n, params, _), doc) in methods.iter().zip(&d.members) {
                 if let Some(doc) = doc {
                     self.doc(doc, &Subject::function(Documented::Method, n, params));
@@ -719,7 +719,7 @@ impl<'a> Lint<'a> {
                 define(n);
                 self.maps.insert(n.clarity());
             }
-            Const(n, ..) | State(n, ..) | Ft(n, _) | Nft(n, _) | Fn(_, n, ..) | Interface(n, _) => {
+            Const(n, ..) | State(n, ..) | Ft(n, _) | Nft(n, _) | Fn(_, n, ..) | Trait(n, _) => {
                 define(n)
             }
             Use(n, _) => {
@@ -788,7 +788,7 @@ impl<'a> Lint<'a> {
                 self.block(body, &locals);
                 self.unused(first);
             }
-            Interface(_, methods) => {
+            Trait(_, methods) => {
                 for (_, params, result) in methods {
                     for (_, t) in params {
                         self.ty(t);
@@ -2428,7 +2428,7 @@ pub fn relay(
                 | Some(DeclKind::Map(n, ..))
                 | Some(DeclKind::Ft(n, _))
                 | Some(DeclKind::Nft(n, _))
-                | Some(DeclKind::Interface(n, _)) => (n.at, n.end()),
+                | Some(DeclKind::Trait(n, _)) => (n.at, n.end()),
                 _ => (origin, crate::lexer::Lexer::token_end(source, origin)),
             };
             (at, end, format!("{} ({place})", lint.message))
@@ -2516,7 +2516,7 @@ fn declaration<'m>(module: &'m Module, named: &str) -> Option<(&'m Decl, String,
             | DeclKind::Ft(n, _)
             | DeclKind::Nft(n, _)
             | DeclKind::Fn(_, n, ..)
-            | DeclKind::Interface(n, _) => {
+            | DeclKind::Trait(n, _) => {
                 (n.clarity() == named).then(|| (n.text.clone(), (n.at, n.end())))?
             }
             DeclKind::Use(n, _) => (n.text == named).then(|| (n.text.clone(), (n.at, n.end())))?,
@@ -2981,7 +2981,7 @@ mod tests {
     }
     #[test]
     fn the_unbounded_allowance_is_reported() {
-        let script = "interface script { fn run(): Result<bool, uint>; }";
+        let script = "trait script { fn run(): Result<bool, uint>; }";
         assert_eq!(
             warnings(&format!("{script} public fn f(s: Trait<script>): Result<bool, uint> {{ return as contract with all_assets_unsafe {{ s.run()? }}; }}")),
             [(ALL_ASSETS_UNSAFE, "all_assets_unsafe".to_owned())]
@@ -3572,7 +3572,7 @@ mod tests {
         // The doc comments of declarations, of fields and of methods document them.
         silent(&[
             "\n/// a\nconst A = 1u;\n/// b\nstruct S {\n/// c\na: uint }\n/// d\ntype T = uint;\n\
-             /// e\ninterface i {\n/// f\nfn m(): Result<bool, uint>; }\n\
+             /// e\ntrait i {\n/// f\nfn m(): Result<bool, uint>; }\n\
              /// g\n@allow(unwrap-panic)\n/// h\nreadonly fn f(o: uint?): uint { return o!; }",
         ]);
         // Silenced by the `@allow` in force where it stands: a statement, a function, the
@@ -3629,7 +3629,7 @@ mod tests {
              /// Errors are listed.\n///\n/// # Errors\n/// ## Parameters\n\
              readonly fn g(): uint { return 1; }\n\
              /** Old. */\nconst B = 1u;\n\
-             interface i {\n/// @error ERR_X x\n/// @name(\"x\")\nfn m(): Result<bool, uint>; } }",
+             trait i {\n/// @error ERR_X x\n/// @name(\"x\")\nfn m(): Result<bool, uint>; } }",
         );
         let shown: Vec<(&str, &str)> = found.iter().map(|(n, at, _)| (*n, at.as_str())).collect();
         assert_eq!(
@@ -3701,7 +3701,7 @@ mod tests {
              contract Coin {\n\
              const ERR_A = err(1);\n/// Another name.\nconst ERR_B = ERR_A;\n\
              state count: uint = 0;\nstruct S { a: uint }\n\
-             interface feed {\n/// [asset]\n/// @param asset The asset.\n\
+             trait feed {\n/// [asset]\n/// @param asset The asset.\n\
              fn price(asset: principal): Result<uint, uint>; }\n\
              clarity { (define-read-only (raw-one) u1) }\n\
              /// Mints [amount] of [S]; see [ERR_A].\n///\n/// @param amount The amount.\n\

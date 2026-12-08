@@ -3,7 +3,7 @@
   name: (type_identifier) @name) @definition.module
 (function_declaration
   name: (identifier) @name) @definition.function
-(interface_declaration
+(trait_declaration
   name: (identifier) @name) @definition.interface
 (method_signature
   name: (identifier) @name) @definition.method

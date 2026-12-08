@@ -64,7 +64,7 @@ contract Types {
           (parameter
             name: (identifier)
             type: (trait_type
-              interface: (identifier)))
+              trait: (identifier)))
           (parameter
             name: (identifier)
             type: (quoted_identifier)))

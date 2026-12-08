@@ -20,10 +20,6 @@
         "named": true
       },
       {
-        "type": "interface_declaration",
-        "named": true
-      },
-      {
         "type": "map_declaration",
         "named": true
       },
@@ -37,6 +33,10 @@
       },
       {
         "type": "struct_declaration",
+        "named": true
+      },
+      {
+        "type": "trait_declaration",
         "named": true
       },
       {
@@ -1427,36 +1427,6 @@
     }
   },
   {
-    "type": "interface_declaration",
-    "named": true,
-    "fields": {
-      "name": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          },
-          {
-            "type": "quoted_identifier",
-            "named": true
-          }
-        ]
-      }
-    },
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "method_signature",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
     "type": "let_condition",
     "named": true,
     "fields": {
@@ -2187,6 +2157,36 @@
     }
   },
   {
+    "type": "trait_declaration",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "quoted_identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "method_signature",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "trait_path",
     "named": true,
     "fields": {
@@ -2220,7 +2220,7 @@
     "type": "trait_type",
     "named": true,
     "fields": {
-      "interface": {
+      "trait": {
         "multiple": false,
         "required": true,
         "types": [
@@ -2666,10 +2666,6 @@
     "named": true
   },
   {
-    "type": "interface",
-    "named": false
-  },
-  {
     "type": "kebab",
     "named": false
   },
@@ -2768,6 +2764,10 @@
   },
   {
     "type": "struct",
+    "named": false
+  },
+  {
+    "type": "trait",
     "named": false
   },
   {

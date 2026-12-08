@@ -215,7 +215,7 @@ contract Desk {
   (contract-call? token get-balance current-contract))
 ```
 
-`interface` declares a trait, and `contract Coin implements Sip010 {` implements one. The compiler knows the SIP traits and the contracts that Clarinet provides, such as `pox-5` and `sbtc-token`. More: [Contracts, imports and traits](contracts.md).
+`trait feed { … }` declares a trait, and `contract Coin implements Sip010 {` implements one. The compiler knows the SIP traits and the contracts that Clarinet provides, such as `pox-5` and `sbtc-token`. More: [Contracts, imports and traits](contracts.md).
 
 ## Doc comments
 

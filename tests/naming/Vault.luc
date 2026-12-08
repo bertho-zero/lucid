@@ -9,7 +9,7 @@ contract NamingVault {
     map account_records: Map<principal, { total_deposited: uint, last_deposit_id: uint }>;
     fungible vault_share: Token;
 
-    interface price_source {
+    trait price_source {
         fn get_price(asset_id: uint): Result<uint, uint>;
     }
 

@@ -7,7 +7,7 @@
 // warning 24:5 [doc-tag] `@title` is not a Lucid doc tag: describe the contract in the prose of the doc comment before `contract`; remove `@title`
 // warning 28:9 [doc-tag] `@error` is written in the doc of a function, for an error it returns; the doc of an error constant is the reason of the error, in prose
 // warning 31:5 [doc-tag] `/** … */` is an ordinary comment in Lucid: a doc comment is written with `///` at the start of each line
-// warning 35:9 [doc-tag] `@param` documents a parameter of a function or of an interface method; a map has none: say it in the prose
+// warning 35:9 [doc-tag] `@param` documents a parameter of a function or of a trait method; a map has none: say it in the prose
 // warning 40:9 [doc-tag] `@notice` is not a Lucid doc tag: the first paragraph of a doc comment is its summary; remove `@notice`
 // warning 41:9 [doc-tag] `@dev` is not a Lucid doc tag: the paragraphs after the first one are the details; remove `@dev`
 // warning 42:22 [doc-tag] `@param amount:`: write `@param amount text`, the name then the text, without `:`
@@ -16,7 +16,7 @@
 // warning 45:9 [doc-tag] `@throws` is not a Lucid doc tag: write `@error ERR_NAME text`, one line per error constant that the function returns
 // warning 47:9 [doc-tag] this paragraph follows the tags: the tags come last in a doc comment, after the summary and the details; move it before the first tag
 // warning 60:9 [doc-tag] the compiler does not read a section `# Errors`: write one `@error ERR_NAME text` line per entry instead, which it checks against the error constants that the function returns
-// warning 83:13 [doc-tag] `@error` is written in the doc of a function of the contract, whose errors the compiler computes; an interface method has no body: say in the prose what an implementation returns
+// warning 83:13 [doc-tag] `@error` is written in the doc of a function of the contract, whose errors the compiler computes; a trait method has no body: say in the prose what an implementation returns
 
 //! The contract of a vault.
 /// A vault.
@@ -76,7 +76,7 @@ contract DocTag {
     }
 
     /// A source of prices.
-    interface source {
+    trait source {
         /// The price of `id`.
         ///
         /// @param id The asset.

@@ -113,7 +113,7 @@ pub const RESERVED: &[&str] = &[
     "struct",
     "fungible",
     "nonfungible",
-    "interface",
+    "trait",
     "fn",
     "public",
     "private",
@@ -725,7 +725,7 @@ impl Interface {
                         interface.read_only.insert(name.clarity());
                     }
                 }
-                DeclKind::Interface(name, methods) => {
+                DeclKind::Trait(name, methods) => {
                     let methods = methods.iter().map(|(m, ..)| m.clarity()).collect();
                     interface.traits.insert(name.clarity(), methods);
                 }

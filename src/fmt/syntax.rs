@@ -548,7 +548,7 @@ impl<'a> Reader<'a> {
         let mut parts = vec![self.word()?];
         match tag.as_str() {
             "clarity" => parts.extend([text(" "), self.native()?]),
-            "interface" => {
+            "trait" => {
                 parts.extend([text(" "), self.word()?, text(" ")]);
                 let open = self.sym("{")?;
                 let mut items = vec![];

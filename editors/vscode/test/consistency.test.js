@@ -33,7 +33,7 @@ const lines = {
   implements: 'contract Vault implements Sip010 {',
   struct: 'struct Point { x: uint }',
   type: 'type Memo = Buff<34>;',
-  interface: 'interface feed {',
+  trait: 'trait feed {',
   clarity: 'clarity { (define-constant A u1) }',
   const: 'const X = 1;',
   state: 'state x: uint = 0;',

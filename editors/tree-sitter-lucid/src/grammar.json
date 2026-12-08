@@ -524,7 +524,7 @@
         },
         {
           "type": "SYMBOL",
-          "name": "interface_declaration"
+          "name": "trait_declaration"
         },
         {
           "type": "SYMBOL",
@@ -1323,12 +1323,12 @@
         }
       ]
     },
-    "interface_declaration": {
+    "trait_declaration": {
       "type": "SEQ",
       "members": [
         {
           "type": "STRING",
-          "value": "interface"
+          "value": "trait"
         },
         {
           "type": "FIELD",
@@ -1754,7 +1754,7 @@
         },
         {
           "type": "FIELD",
-          "name": "interface",
+          "name": "trait",
           "content": {
             "type": "SYMBOL",
             "name": "identifier"

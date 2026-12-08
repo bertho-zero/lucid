@@ -317,7 +317,7 @@ pub struct Decl {
     pub allow: Vec<Allow>,
     pub origin: Origin,
     // Its doc comment (v0.13, docs.rs), and those of its members: the fields of a struct, the
-    // methods of an interface, in their order (empty for another declaration).
+    // methods of a trait, in their order (empty for another declaration).
     pub doc: Option<Doc>,
     pub members: Vec<Option<Doc>>,
 }
@@ -347,7 +347,7 @@ pub enum DeclKind {
     Ft(Name, Option<Expr>),
     Nft(Name, Type),
     Fn(String, Name, Params, Type, Block),
-    Interface(Name, Vec<(Name, Params, Type)>),
+    Trait(Name, Vec<(Name, Params, Type)>),
     // A trait imported under an alias: `(use-trait Alias path)`, emitted when a type names it.
     Use(Name, TraitPath),
     Implements(TraitPath),

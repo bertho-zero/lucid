@@ -1,10 +1,10 @@
 // Calls through a trait, binding of a trait, contract.of, early exits.
 contract Traits {
-    interface price_feed {
+    trait price_feed {
         fn get_price(asset: uint): Result<uint, uint>;
         fn describe(asset: uint): Result<{ name: Ascii<12>, decimals: uint }, uint>;
     }
-    interface vault {
+    trait vault {
         fn deposit(amount: uint, sender: principal): Result<bool, uint>;
     }
     const NOT_FOUND = err(404u);

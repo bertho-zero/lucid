@@ -53,7 +53,7 @@ fn classify(index: &Index, text: &str, u: &Use) -> Option<(u32, u32)> {
                 "public fn" | "readonly fn" | "private fn" => (kind("function"), 0),
                 "struct" => (kind("struct"), 0),
                 "type" => (kind("type"), 0),
-                "interface" | "trait" => (kind("interface"), 0),
+                "trait" => (kind("interface"), 0),
                 "contract" => (kind("namespace"), 0),
                 "import" => spelled(&d.name)?,
                 _ => return None,

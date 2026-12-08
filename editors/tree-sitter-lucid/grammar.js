@@ -131,7 +131,7 @@ module.exports = grammar({
         $.type_alias_declaration,
         $.fungible_token_declaration,
         $.nonfungible_token_declaration,
-        $.interface_declaration,
+        $.trait_declaration,
         $.clarity_declaration,
       ),
 
@@ -245,8 +245,8 @@ module.exports = grammar({
         '>',
         ';',
       ),
-    interface_declaration: ($) =>
-      seq('interface', field('name', $._name), '{', repeat($.method_signature), '}'),
+    trait_declaration: ($) =>
+      seq('trait', field('name', $._name), '{', repeat($.method_signature), '}'),
     method_signature: ($) =>
       seq(
         'fn',
@@ -293,7 +293,7 @@ module.exports = grammar({
       seq('List', '<', field('element', $._type), ',', field('bound', $.integer), '>'),
     result_type: ($) =>
       seq('Result', '<', field('ok', $._type), ',', field('err', $._type), '>'),
-    trait_type: ($) => seq('Trait', '<', field('interface', $.identifier), '>'),
+    trait_type: ($) => seq('Trait', '<', field('trait', $.identifier), '>'),
     tuple_type: ($) => seq('{', commaSepTrailing($.field_declaration), '}'),
     // `uint?`, and `uint??`, read as two optionals.
     optional_type: ($) => prec.left(seq(field('type', $._type), choice('?', '??'))),

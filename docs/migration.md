@@ -2,6 +2,10 @@
 
 How to move a project to a newer version of Lucid. Since v0.11, an abandoned form is refused with a message that gives the new one, so the compiler points at each place to change; these notes collect the rules. What each version changed, and why, is in [CHANGELOG.md](../CHANGELOG.md).
 
+## From v0.15 to v0.16
+
+A trait is declared with `trait feed { … }`, where 0.15 wrote `interface feed { … }`, which 0.16 refuses as an unknown declaration. The published Clarity does not change.
+
 ## From v0.14 to v0.15
 
 v0.15 gives the compiler the types of the contracts a project calls without their source, and adds what helps to start: `lucidc new`, `lucidc deps`, the guides, the site and the playground. The language does not change. Three things that 0.14 accepted are refused or reported, and one rule of 0.14 reaches more calls, never changing what the Clarity does ([CHANGELOG](../CHANGELOG.md#0150--contracts-without-source-adoption)).

@@ -16,7 +16,7 @@ Each declaration of the contract publishes one Clarity definition, under the con
 | `map m: Map<K, V>;` | `define-map` |
 | `fungible n: Token(max_supply: cap);`, `nonfungible n: Token<ID>;` | `define-fungible-token`, `define-non-fungible-token` |
 | `struct S { … }` | Nothing: the struct is expanded to a Clarity tuple at each use |
-| `interface i { fn m(…): T; }` | `define-trait` |
+| `trait t { fn m(…): T; }` | `define-trait` |
 | `clarity { … }` | The Clarity forms, as written |
 
 The header and the imports, at the top of the file, publish the rest:
@@ -67,7 +67,7 @@ Vault.luc:2:5: error: unterminated comment: comments nest, and the `/*` at line 
 
 ### Commas
 
-A list that a parenthesis, a bracket or a brace closes can end with a comma, so that a list written one item per line ends like its other lines: the arguments of a call, the parameters of a function or of an interface method, `require(c, e,)`, `@allow(a, b,)`, list and tuple literals, struct fields, import items, the arguments of an allowance and the arms of a `match`. The comma changes nothing in the Clarity:
+A list that a parenthesis, a bracket or a brace closes can end with a comma, so that a list written one item per line ends like its other lines: the arguments of a call, the parameters of a function or of a trait method, `require(c, e,)`, `@allow(a, b,)`, list and tuple literals, struct fields, import items, the arguments of an allowance and the arms of a `match`. The comma changes nothing in the Clarity:
 
 ```lucid
 contract Escrow {
@@ -386,11 +386,11 @@ Their interfaces are in [src/contracts.json](../src/contracts.json), generated f
 
 ## Traits
 
-A trait is declared with `interface`, imported from the contract that defines it under an alias, and implemented with `implements` in the header of the contract. The alias is a type name, in PascalCase, emitted as written; like any imported name, it is bound once in the file: a struct or a type alias of that name is refused (`` `Reader` is already the name of the imported trait `Reader` (line 1), which `Trait<Reader>` names; rename the struct ``). A parameter of type `Trait<I>` receives any contract that implements the trait `I`, and a method call on it is a dynamic `contract-call?`.
+A trait is declared with `trait`, imported from the contract that defines it under an alias, and implemented with `implements` in the header of the contract. The alias is a type name, in PascalCase, emitted as written; like any imported name, it is bound once in the file: a struct or a type alias of that name is refused (`` `Reader` is already the name of the imported trait `Reader` (line 1), which `Trait<Reader>` names; rename the struct ``). A parameter of type `Trait<I>` receives any contract that implements the trait `I`, and a method call on it is a dynamic `contract-call?`.
 
 ```lucid file=Traits.luc
 contract Traits {
-    interface reader {
+    trait reader {
         fn read_value(q: uint): Result<uint, uint>;
     }
 }
@@ -451,7 +451,7 @@ contract Consumer {
 
 These outputs come from compiling the three sources with `--dep traits=traits.clar` and, for the consumer, `--dep service=Service.luc`. The rules ([SPEC.md, section 5](../SPEC.md#5-ast-and-translation)):
 
-- `interface` gives `define-trait`. Trait methods keep their ordered types and their response; their name is converted.
+- `trait` gives `define-trait`. Trait methods keep their ordered types and their response; their name is converted.
 - `import { payments as Payments } from .traits;` gives `(use-trait Payments .traits.payments)` when a type of the contract names `Payments`, in Lucid (`Trait<Payments>`) or in a `clarity` block (`<Payments>`); an alias that only `implements` names gives none, as in `Service`. The alias is kept; the contract and the trait are resolved against the actual names, the trait written with its hyphens (`sip-010-trait`) or in snake_case.
 - `contract X implements Payments, .other::trait {` gives one `(impl-trait …)` per trait, first in the contract: an imported alias, or the path of the trait, `contract::trait` (`'SP3FB….sip-010-trait-ft-standard::sip-010-trait`).
 - `Trait<I>` is written `<I>` in Clarity. A `Trait<I>` parameter admits a `Trait<I>` value or a contract (literal or imported), and Clarinet checks that the contract implements the trait; it does not admit just any `principal`.

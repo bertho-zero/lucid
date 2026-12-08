@@ -390,7 +390,7 @@ enum Global<'a> {
     Ft,
     Nft(&'a Type),
     Fn(&'a str, &'a Name, &'a Params, &'a Type, &'a Block),
-    Interface(&'a [(Name, Params, Type)]),
+    Trait(&'a [(Name, Params, Type)]),
     Use(&'a TraitPath),
     // Definitions of a `clarity { … }` block, as far as their declaration tells.
     NativeValue,
@@ -839,7 +839,7 @@ impl<'a> Checker<'a> {
                     .entry(n.text.as_str())
                     .or_insert_with(|| t.clone());
             }
-            Interface(n, methods) => self.declare(n, Global::Interface(methods)),
+            Trait(n, methods) => self.declare(n, Global::Trait(methods)),
             Use(n, path) => self.define(n.text.clone(), Global::Use(path)),
             Implements(_) | Contract(..) => {}
             Native(forms) => {
@@ -905,7 +905,7 @@ impl<'a> Checker<'a> {
                 return Some(Rc::from(n.text.as_str()));
             }
             match self.global(n, &Scope::new())? {
-                (key, Global::Interface(_) | Global::Use(_) | Global::NativeTrait(_)) => {
+                (key, Global::Trait(_) | Global::Use(_) | Global::NativeTrait(_)) => {
                     Some(Rc::from(key.as_str()))
                 }
                 _ => None,
@@ -3836,7 +3836,7 @@ impl<'a> Checker<'a> {
             return known.clone();
         }
         let methods = match self.globals.get(alias)? {
-            Global::Interface(methods) => {
+            Global::Trait(methods) => {
                 let mut out = Methods::new();
                 for (n, params, result) in methods.iter() {
                     let params = params.iter().map(|(n, t)| (shown(n), self.ty(t))).collect();
@@ -4733,7 +4733,7 @@ impl<'a> Checker<'a> {
                         signatures.functions.insert(key.clone(), signature.clone());
                     }
                 }
-                Global::Interface(_) | Global::NativeTrait(_) => {
+                Global::Trait(_) | Global::NativeTrait(_) => {
                     if let Some(methods) = self.methods(&key) {
                         signatures.traits.insert(key.clone(), (*methods).clone());
                     }
@@ -6065,7 +6065,7 @@ mod tests {
     }
     #[test]
     fn trait_methods_are_typed_by_their_declaration() {
-        let d = "interface feed { fn get_price(asset: uint): Result<uint, uint>; fn describe(): Result<{ name: Ascii<8> }, bool>; }
+        let d = "trait feed { fn get_price(asset: uint): Result<uint, uint>; fn describe(): Result<{ name: Ascii<8> }, bool>; }
                  clarity { (define-trait raw-feed ((get-raw (uint (optional principal)) (response {price: uint, at: uint} uint)))) }";
         let types = inferred(
             &[
@@ -6277,7 +6277,7 @@ mod tests {
     fn a_readonly_function_does_nothing_clarity_counts_as_a_write() {
         let storage = "map seen: Map<principal, uint>; state total: uint = 0; \
                        fungible coin: Token; nonfungible art: Token<uint>; \
-                       interface feed { fn price(a: uint): Result<uint, uint>; }";
+                       trait feed { fn price(a: uint): Result<uint, uint>; }";
         let cases: Vec<(String, &str, &str)> = [
             ("readonly fn f(w: principal): bool { return seen.set(w, 1u); }", "seen.set(w, 1u)", "writes to map `seen`, but `f` is declared readonly"),
             ("readonly fn f(w: principal): bool { return seen.delete(w); }", "seen.delete(w)", "deletes from map `seen`"),
@@ -6371,7 +6371,7 @@ mod tests {
             // Special forms keep their Clarity position.
             "readonly fn f(xs: List<uint, 4>): List<uint, 4> { return clarity<List<uint, 4>> { (map inc xs) }; }",
             // A trait compared with a principal, two different traits: Clarinet decides.
-            "interface a { fn m(): Result<bool, uint>; } interface b { fn m(): Result<bool, uint>; }
+            "trait a { fn m(): Result<bool, uint>; } trait b { fn m(): Result<bool, uint>; }
              private fn g(t: Trait<a>): bool { return true; } readonly fn f(t: Trait<b>): bool { return g(t); }",
         ]);
         // The value of a native block is refused only where its annotation is.

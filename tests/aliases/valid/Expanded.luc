@@ -13,7 +13,7 @@ contract Aliases {
     map receipts: Map<principal, Receipt>;
     nonfungible badge: Token<{ owner: principal, memo: Buff<34>? }>;
 
-    interface notary {
+    trait notary {
         fn stamp(entry: { owner: principal, memo: Buff<34>? }): Result<uint, uint>;
     }
 

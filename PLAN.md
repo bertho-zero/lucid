@@ -181,6 +181,22 @@ Decided in the study: the named result types of the Esbee port (`Registration`, 
 - `lucidc` stopped by a signal while Clarinet validates leaves its workspace of about 80 KB in the temporary folder of the system.
 - In the playground, an import written with `../` is resolved by the path as written, with no folder to resolve it against; the examples and the guide use none.
 
+## v0.16 — the playground as a project (next)
+
+Make the playground a small project that the compiler builds as `lucidc build` does, Clarinet apart: a list of files with the manifest, the templates of `lucidc new` as examples, links and local drafts, a download; a run panel with what the Clarinet SDK for the Web offers; *Format*. Decided after a design study with a prototype (December 8, 2026), approved by the maintainer. Before it, the keyword `trait` and the pages of the language and of the compiler rewritten.
+
+- *16-0 — done.* The keyword `trait`: a trait is declared with `trait name { … }`, the word of `Trait<I>`, of Clarity's `define-trait` and of the guide; `interface` becomes an ordinary name, with no alias and no message of migration, Lucid having no users yet. The version is `0.16.0-dev`, the repository pinned to it. The published Clarity unchanged: `examples/clarity/`, the corpus and the Esbee port byte-identical with what the compiler of c049b35 writes; 256 Rust tests, as before ([changelog](CHANGELOG.md)).
+- *16-docs.* The pages of the language and of the compiler rewritten in the teaching shape of [storage.md](docs/storage.md) (c049b35): one sentence, the Lucid, its Clarity, a remark when needed; the exact refusals, the order of evaluation and the old spellings left to SPEC.md and the test suites.
+- *16a.* A project built in the module: `src/manifest.rs`, the manifest, its pin, the setup of a build and the reading of its sources, moved out of the feature `cli` from `project.rs`, which re-exports it; `playground::build` and the export `lucid_build`, beside `lucid_compile`; a file that the project does not hold reads as missing, with the message of the disk. Prototype: the module +22,541 bytes (+6,462 gzip), the same Clarity and diagnostics as the native `lucidc build` on 21 projects, Clarinet apart. `tests/wasm.mjs` builds every manifest of the repository and broken ones.
+- *16b-1.* The errors of a manifest at their range, in the command line too: the line and column that serde gives, a key or a value found in the text. Only the diagnostics of manifests change, each listed; they gain a file and a range.
+- *16b-2.* The page as a project. A list of files beside the editor, the manifest first, a select above the editor on a narrow screen; a contract is what `lucid.json` lists, a module a `.luc` that it does not. *New contract* writes the source and adds its entry to `lucid.json`, an edit of its text that keeps its layout, as `lucidc deps add` does; a contract written by hand in a new file is offered *Add to lucid.json*, never added silently. The manifest is coloured as JSON, its errors underlined. The examples: the four templates of `lucidc new`, generated when the site is built, and Token, Fallback and Asset Reader as projects of one contract. The link carries the edited files up to 8,000 characters, beyond which the page offers *Download project*, a `.zip` laid out as `lucidc new` writes it and pinned to the compiler of the page; one draft per example in localStorage, which a shared link never overwrites until the user edits.
+- *16c.* The full run panel: every deployed contract; the accounts of Clarinet's devnet (deployer, `wallet_1` to `wallet_8`) with Clarinet's default balances, and the balances after each call; the cost of each call, which needs the simnet built with `SDKOptions(trackCosts)`; *Advance N blocks*; arguments written in Lucid, compiled as a typed constant; *Replay* after a change.
+- *16d.* *Format* in the playground: `fmt` out of the feature `cli` but for its command, the export `lucid_format`, the layout of `lucidc fmt` (measured on the prototype: +86,787 bytes, +30,366 gzip).
+- *16e.* Recursion refused by Lucid itself, at the call that closes the cycle, before Clarinet, in the command line and the playground, so that the error has a line: the SDK for the Web gives Clarinet's refusal without a position.
+- *Closing.* Release 0.16.0.
+
+Decided in the study: hover and completion stay out of the playground, for later. Their data layer costs about 20 KB gzip, but their text and their lists are built by the language server, and the page would need popups, keys and positions over a text area, the editor that the playground is not. Out of scope: `lucidc deps add` in the page (the network), the lints of Clarinet (the SDK runs none), a deployment to a network.
+
 ## Later
 
 - `lucidc verify 'SP….token'`: recompile with the pinned compiler and compare, byte for byte, with the deployed contract. A weaker second verdict, reported as such: the same code with different comments or whitespace (equal token streams), which behaves the same but does not cost the same at each call. Cheap once `deps add` fetches (15c).
@@ -189,6 +205,7 @@ Decided in the study: the named result types of the Esbee port (`Registration`, 
 - Trait conformance checked by Lucid before Clarinet, in Lucid terms, with the exact admission rule of Clarinet.
 - Tests written in Lucid, compiled to the conventions of Rendezvous and clarunit, run by the VM.
 - `lucidc doc`, with an error catalogue built from the `ERR_` constants.
+- Hover and completion in the playground (decided in the design of v0.16): the data layer of the module, about 20 KB gzip, and a presentation of its own.
 
 ## Rejected after review
 

@@ -176,7 +176,7 @@ contract Market {
     map listings: Map<uint, Listing>;
 
     /// A source of prices.
-    interface price_feed {
+    trait price_feed {
         /// Returns the last price of [asset].
         ///
         /// @param asset Contract of the asset.

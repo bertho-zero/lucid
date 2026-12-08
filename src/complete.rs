@@ -88,7 +88,7 @@ const CONTRACT: &[&str] = &[
     "nonfungible",
     "struct",
     "type",
-    "interface",
+    "trait",
     "clarity",
 ];
 // The words that start a file or a declaration of a module.

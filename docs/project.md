@@ -62,7 +62,7 @@ The manifest lists the contracts of the project and the settings of its build. T
 
 ```json
 {
-  "lucidc": "0.15.0",
+  "lucidc": "0.16.0-dev",
   "epoch": "4.1",
   "out_dir": "examples/clarity",
   "contracts": [
@@ -268,7 +268,7 @@ contract Repro {
    |                                         ^^^^^^^^^^^^^^^
 ```
 
-**A syntax error does not hide the rest of its file.** After an error in a declaration of a contract or of a module, the parser resumes at the next line that starts a declaration (`public`, `readonly`, `private`, `state`, `map`, `const`, `struct`, `type`, `interface`, `fungible`, `nonfungible`, `clarity`, or an attribute `@`), or at the brace that closes the contract. It reports the errors of the declarations that follow:
+**A syntax error does not hide the rest of its file.** After an error in a declaration of a contract or of a module, the parser resumes at the next line that starts a declaration (`public`, `readonly`, `private`, `state`, `map`, `const`, `struct`, `type`, `trait`, `fungible`, `nonfungible`, `clarity`, or an attribute `@`), or at the brace that closes the contract. It reports the errors of the declarations that follow:
 
 ```lucid error
 contract Counter {

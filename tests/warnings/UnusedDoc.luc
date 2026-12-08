@@ -1,7 +1,7 @@
 // unused-doc: a `///` comment that documents no declaration: in a function body, at the end of a
 // block, after code on the same line, before a parameter, a field of a tuple type, an import or a
 // `clarity` block, at the end of the contract. A doc comment before a declaration, a field of a
-// struct or a method of an interface documents it.
+// struct or a method of a trait documents it.
 // --dep oracle=shared/oracle.clar
 // warning 15:1 [unused-doc] an import takes no doc comment: an imported declaration keeps the doc of its own file; to document the contract, write the doc just before `contract`
 // warning 33:9 [unused-doc] a parameter takes no doc comment: document it in the doc of the function, with `@param name text`
@@ -59,7 +59,7 @@ contract UnusedDoc {
     }
 
     /// A source of prices.
-    interface source {
+    trait source {
         /// The price of `id`.
         fn price(id: uint): Result<uint, uint>;
     }

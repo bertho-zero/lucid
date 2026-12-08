@@ -1,5 +1,5 @@
 export const declarations = [
-  ['define-trait','traits','interface reader { fn read(n: uint): Result<uint,uint>; }','(define-trait reader ((read (uint) (response uint uint))))'],
+  ['define-trait','traits','trait reader { fn read(n: uint): Result<uint,uint>; }','(define-trait reader ((read (uint) (response uint uint))))'],
   // In the header of the contract.
   ['impl-trait','service','implements .traits::reader','(impl-trait .traits.reader)'],
   ['define-public','service','public fn read(n: uint): Result<uint,uint> { return ok(n); }','(define-public (read (n uint)) (ok n))'],

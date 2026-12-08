@@ -116,12 +116,12 @@ contract Functions {
               arguments: (arguments
                 (boolean)))))))))
 
-==============================================================
-An interface, a struct with documented fields, a clarity block
-==============================================================
+=========================================================
+A trait, a struct with documented fields, a clarity block
+=========================================================
 
 contract Traits {
-    interface price_feed {
+    trait price_feed {
         /// The price.
         fn get_price(asset: principal): Result<uint, uint>;
         fn name(): Result<Ascii<32>, uint>;
@@ -142,7 +142,7 @@ contract Traits {
   (contract_declaration
     name: (type_identifier)
     body: (declaration_list
-      (interface_declaration
+      (trait_declaration
         name: (identifier)
         (doc_comment)
         (method_signature

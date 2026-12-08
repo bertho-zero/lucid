@@ -410,7 +410,7 @@ pub enum Documented {
     Contract,
     // A function of the contract (`public`, `readonly`, `private`).
     Function,
-    // A method of an interface.
+    // A method of a trait.
     Method,
     // A constant, and whether its value is `err(…)`.
     Constant { error: bool },
@@ -420,14 +420,14 @@ pub enum Documented {
     Struct,
     Field,
     Alias,
-    Interface,
+    Trait,
 }
 impl Documented {
     fn what(self) -> &'static str {
         match self {
             Documented::Contract => "the contract",
             Documented::Function => "a function",
-            Documented::Method => "an interface method",
+            Documented::Method => "a trait method",
             Documented::Constant { error: true } => "an error constant",
             Documented::Constant { error: false } => "a constant",
             Documented::State => "a state variable",
@@ -436,11 +436,11 @@ impl Documented {
             Documented::Struct => "a struct",
             Documented::Field => "a field",
             Documented::Alias => "a type alias",
-            Documented::Interface => "an interface",
+            Documented::Trait => "a trait",
         }
     }
 }
-// What a doc comment documents: its kind, and for a function or an interface method, its name
+// What a doc comment documents: its kind, and for a function or a trait method, its name
 // and its parameters, which `@param` and the links name.
 pub struct Subject<'a> {
     pub kind: Documented,
@@ -477,7 +477,7 @@ impl<'a> Subject<'a> {
 }
 // The names that the doc comments of a file can name: its declarations, the names it imports,
 // the contract, by their Lucid spelling, with the Clarity name each publishes; the members of
-// its structs and interfaces; and its constants, with whether each is an error.
+// its structs and traits; and its constants, with whether each is an error.
 pub struct Scope {
     names: Vec<(String, String)>,
     members: BTreeMap<String, (&'static str, Vec<String>)>,
@@ -518,7 +518,7 @@ impl Scope {
                     let fields = fields.iter().map(|(f, _)| f.text.clone()).collect();
                     members.insert(n.clone(), ("field", fields));
                 }
-                DeclKind::Interface(n, methods) => {
+                DeclKind::Trait(n, methods) => {
                     add(n);
                     let methods = methods.iter().map(|(m, ..)| m.text.clone()).collect();
                     members.insert(n.text.clone(), ("method", methods));
@@ -770,7 +770,7 @@ fn error_tag(tag: &Tag, scope: &Scope, seen: &mut BTreeSet<String>, out: &mut Ve
     out.push(reference(*at, end, message));
 }
 // `doc-reference` for a link: a name of the file, a parameter of the documented function, a
-// field of a struct or a method of an interface.
+// field of a struct or a method of a trait.
 fn link(link: &Link, written: &str, subject: &Subject, scope: &Scope) -> Option<Finding> {
     let shown = names::code(written);
     let name = link.name.as_str();
@@ -784,7 +784,7 @@ fn link(link: &Link, written: &str, subject: &Subject, scope: &Scope) -> Option<
                 close(member, all)
             ),
             None => format!(
-                "{shown} links to nothing: `{base}` is not a struct or an interface of the \
+                "{shown} links to nothing: `{base}` is not a struct or a trait of the \
                  contract; code is written {}",
                 names::code(&format!("`{name}`"))
             ),
@@ -958,7 +958,7 @@ pub fn check(doc: &Doc, subject: &Subject, scope: &Scope, src: &str) -> Vec<Find
                 tag.at,
                 tag.end,
                 format!(
-                    "{written} documents a parameter of a function or of an interface method; \
+                    "{written} documents a parameter of a function or of a trait method; \
                      {} has none: say it in the prose",
                     kind.what()
                 ),
@@ -973,7 +973,7 @@ pub fn check(doc: &Doc, subject: &Subject, scope: &Scope, src: &str) -> Vec<Find
                     ),
                     Documented::Method => format!(
                         "{written} is written in the doc of a function of the contract, whose \
-                         errors the compiler computes; an interface method has no body: say in \
+                         errors the compiler computes; a trait method has no body: say in \
                          the prose what an implementation returns"
                     ),
                     _ => format!(
@@ -1418,8 +1418,8 @@ mod tests {
             }\n\
             /// An alias.\n\
             type Memo = Buff<34>?;\n\
-            /// An interface.\n\
-            interface feed {\n\
+            /// A trait.\n\
+            trait feed {\n\
             /// A method.\n\
             fn price(a: principal): Result<uint, uint>;\n\
             fn other(): Result<uint, uint>;\n\
@@ -1453,7 +1453,7 @@ mod tests {
                     | DeclKind::Ft(n, _)
                     | DeclKind::Nft(n, _)
                     | DeclKind::Alias(n, _)
-                    | DeclKind::Interface(n, _)
+                    | DeclKind::Trait(n, _)
                     | DeclKind::Fn(_, n, ..) => n.text.clone(),
                     DeclKind::Struct(n, _) => n.clone(),
                     _ => String::new(),
@@ -1469,7 +1469,7 @@ mod tests {
             ("art", vec!["An NFT."]),
             ("S", vec!["A struct."]),
             ("Memo", vec!["An alias."]),
-            ("feed", vec!["An interface."]),
+            ("feed", vec!["A trait."]),
             (
                 "f",
                 vec!["Before the attributes.", "Between them.", "After them."],
@@ -1486,7 +1486,7 @@ mod tests {
                 .iter()
                 .find(|d| match &d.kind {
                     DeclKind::Struct(n, _) => n == name,
-                    DeclKind::Interface(n, _) => n.text == name,
+                    DeclKind::Trait(n, _) => n.text == name,
                     _ => false,
                 })
                 .unwrap();
@@ -1515,7 +1515,7 @@ mod tests {
             public fn f(\n/// A parameter.\n@name(\"aa\") a: uint): Result<bool, uint> {\n\
             /// A statement.\n\n/// Same gap.\nlet b = a;\nprint(b);\nreturn ok(true);\n/// The end of the body.\n}\n\
             /** Before g. */ readonly fn g(): uint { return 1; }\n\
-            interface i { fn m(\n/// Method parameter.\n x: uint): Result<bool, uint>; /// Last.\n }\n\
+            trait i { fn m(\n/// Method parameter.\n x: uint): Result<bool, uint>; /// Last.\n }\n\
             /// End of the contract.\n}\n/// End of the file.";
         assert_eq!(
             strays(src),
@@ -1751,7 +1751,7 @@ mod tests {
             /// The reason.\nconst ERR_X = err(1);\n\
             /// A record, published nowhere.\nstruct S {\n/// µ.\na: uint }\n\
             /// Records by [S].\nmap m: Map<uint, S>;\n\
-            /// A feed.\ninterface feed {\n/// The price of [asset].\n///\n/// @param asset The asset.\n\
+            /// A feed.\ntrait feed {\n/// The price of [asset].\n///\n/// @param asset The asset.\n\
             fn price(asset: principal): Result<uint, uint>;\nfn other(): Result<uint, uint>; }\n\
             /// Sets [k].\n///\n/// @param k The key.\n/// @error ERR_X Always.\n\
             public fn set(k: uint): Result<bool, uint> {\nrequire(k > 0, ERR_X);\nm[k] = { a: k };\n\
@@ -1805,7 +1805,7 @@ mod tests {
             /// The reason.\nconst ERR_X = err(1);\n\
             /// A record.\nstruct S {\n/// Field.\na: uint }\n\
             /// A map.\nmap m: Map<uint, S>;\n\
-            /// A feed.\ninterface feed { /// Price.\n/// @param a The asset.\nfn price(a: principal): Result<uint, uint>; }\n\
+            /// A feed.\ntrait feed { /// Price.\n/// @param a The asset.\nfn price(a: principal): Result<uint, uint>; }\n\
             /// Sets.\n///\n/// @param k The key.\n/// @error ERR_X Always.\n\
             public fn set(k: uint): Result<bool, uint> {\n/// Inside.\nrequire(k > 0, ERR_X);\nm[k] = { a: k };\nreturn ok(true);\n} }";
         let plain: String = documented

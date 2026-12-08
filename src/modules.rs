@@ -480,7 +480,7 @@ impl Modules {
                 DeclKind::Ft(name, _) | DeclKind::Nft(name, _) => {
                     others.insert(name.text.clone(), "a token");
                 }
-                DeclKind::Interface(name, _) => {
+                DeclKind::Trait(name, _) => {
                     others.insert(name.text.clone(), "a trait");
                 }
                 _ => {}

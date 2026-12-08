@@ -2,7 +2,7 @@
 // warning 11:33 [all-assets-unsafe] `all_assets_unsafe` lets the block move out all the assets of the contract, without limit: the protection of `as contract` is gone
 // warning 14:26 [all-assets-unsafe] `all_assets_unsafe` lets the block move out all the assets of the contract, without limit: the protection of `as contract` is gone
 contract AllAssetsUnsafe {
-    interface script {
+    trait script {
         fn run(): Result<bool, uint>;
     }
 

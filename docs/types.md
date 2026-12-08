@@ -33,7 +33,7 @@ The type of the asset comes from its `fungible` or `nonfungible` declaration. A 
 
 ## Type aliases
 
-`type Name = T;` gives a type a name: a synonym, not a new type. It is declared at the top level of a file, in the body of a contract or in a file without `contract`, and its name is a type name, in PascalCase. It stands wherever a type does: a parameter, a result, a constant, a `state`, a map, a token, a field, an `interface`, a `let`, `from_consensus_buff<T>`, `clarity<T> { … }`, another alias or a struct. A bound repeated in several places (the `Buff<34>?` of a memo, the `Ascii<256>` of a URI, the list of signers) is written once; a struct is a tuple with named fields, an alias names any type, the tuple types `{ … }` included.
+`type Name = T;` gives a type a name: a synonym, not a new type. It is declared at the top level of a file, in the body of a contract or in a file without `contract`, and its name is a type name, in PascalCase. It stands wherever a type does: a parameter, a result, a constant, a `state`, a map, a token, a field, a `trait`, a `let`, `from_consensus_buff<T>`, `clarity<T> { … }`, another alias or a struct. A bound repeated in several places (the `Buff<34>?` of a memo, the `Ascii<256>` of a URI, the list of signers) is written once; a struct is a tuple with named fields, an alias names any type, the tuple types `{ … }` included.
 
 ```lucid
 contract Tips {

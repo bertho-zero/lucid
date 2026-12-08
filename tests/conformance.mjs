@@ -185,7 +185,7 @@ function checkInterop(epoch) {
     run(compiler,[...argsFor(source,epoch,out),...extra]);
     return out;
   };
-  const traits = build('traits','interface reader { fn read(q:uint): Result<uint,uint>; }');
+  const traits = build('traits','trait reader { fn read(q:uint): Result<uint,uint>; }');
   const service = build('service','public fn read(q:uint): Result<uint,uint> { return ok(q); }',['--dep','traits='+traits],{header:' implements .traits::reader'});
   build('staticcall','public fn invoke(): Result<uint,uint> { return .service.read(42u); }',['--dep','traits='+traits,'--dep','service='+service]);
   const legacy = readFileSync(join(examples,'token.clar'), 'utf8');

@@ -3,7 +3,7 @@
 // expected 10:16: error: `f.price(asset)` calls a contract through a trait, but `quote` is declared readonly: a readonly function writes nothing, and Clarity counts a call through a trait as a write: the contract called is only known when the function runs. Declare it `public` or `private`
 
 contract Invalid {
-    interface feed {
+    trait feed {
         fn price(asset: uint): Result<uint, uint>;
     }
     readonly fn quote(f: Trait<feed>, asset: uint): Result<uint, uint> {

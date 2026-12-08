@@ -2,7 +2,7 @@
 // expected 7:16: error: `token.transfer` expects 3 arguments (amount: uint, sender: principal, recipient: principal), found 2
 
 contract Invalid {
-    interface sip010 { fn transfer(amount: uint, sender: principal, recipient: principal): Result<bool, uint>; }
+    trait sip010 { fn transfer(amount: uint, sender: principal, recipient: principal): Result<bool, uint>; }
     public fn f(token: Trait<sip010>, to: principal): Result<bool, uint> {
         return token.transfer(1u, to);
     }

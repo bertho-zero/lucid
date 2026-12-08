@@ -2,7 +2,7 @@
 // expected 7:16: error: `from_consensus_buff` cannot decode a Trait<I> (here `Trait<feed>`): Clarity accepts the type, but returns none for every value that holds a contract. To decode a contract principal, write `from_consensus_buff<principal>(…)`
 
 contract Invalid {
-    interface feed { fn price(): Result<uint, uint>; }
+    trait feed { fn price(): Result<uint, uint>; }
     readonly fn f(b: Buff<200>): bool {
         return from_consensus_buff<Trait<feed>>(b).is_some();
     }

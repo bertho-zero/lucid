@@ -48,9 +48,9 @@ contract Token implements Sip010 {
     //   ^ type
     //          ^ type.builtin
     //                  ^ operator
-    interface feed {
+    trait feed {
     // <- keyword
-    //        ^ type
+    //    ^ type
         fn price(asset: principal): Result<uint, uint>;
         // <- keyword.function
         // ^ function.method

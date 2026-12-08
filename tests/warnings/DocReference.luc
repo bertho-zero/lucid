@@ -2,12 +2,12 @@
 // parameter of the function (or its Clarity spelling), twice, without text or without a name;
 // `@error` that names no constant, a constant that is not `err(…)`, an imported constant by its
 // name in its file, twice or without a name; a `[link]` to nothing, to a missing field, to a
-// member of what is neither a struct nor an interface, or in its Clarity spelling. The names of
+// member of what is neither a struct nor a trait, or in its Clarity spelling. The names of
 // the contract, its imports, the parameters, the fields and methods, a definition of a `clarity`
 // block, and a constant whose value is another error constant resolve.
 // warning 29:25 [doc-reference] `[ERR_LIMIT]` links to nothing: no declaration, import or parameter is named `ERR_LIMIT`. Brackets without a link are written `\[ERR_LIMIT\]`, and code `` `ERR_LIMIT` ``
 // warning 29:38 [doc-reference] `[Quote.prise]` links to nothing: `Quote` has no field `prise`; its fields are `seller` and `price`; did you mean `price`?
-// warning 29:53 [doc-reference] `[tx.sender]` links to nothing: `tx` is not a struct or an interface of the contract; code is written `` `tx.sender` ``
+// warning 29:53 [doc-reference] `[tx.sender]` links to nothing: `tx` is not a struct or a trait of the contract; code is written `` `tx.sender` ``
 // warning 29:66 [doc-reference] `[list-quote]`: write the Lucid name, `list_quote`; `list-quote` is its Clarity name
 // warning 30:5 [doc-reference] `[nowhere]` links to nothing: no declaration, import or parameter is named `nowhere`. Brackets without a link are written `\[nowhere\]`, and code `` `nowhere` ``
 // warning 47:16 [doc-reference] `@param qoute` names no parameter of `list_quote`: its parameters are `id` and `quote`; did you mean `quote`?
@@ -82,7 +82,7 @@ contract DocReference {
     }
 
     /// A source of prices.
-    interface source {
+    trait source {
         /// The price of [asset].
         ///
         /// @param asset The asset.

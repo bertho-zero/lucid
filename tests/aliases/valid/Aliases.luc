@@ -22,7 +22,7 @@ contract Aliases {
     map receipts: Map<Owner, Receipt>;
     nonfungible badge: Token<Entry>;
 
-    interface notary {
+    trait notary {
         fn stamp(entry: Entry): Result<Units, uint>;
     }
 

@@ -1,6 +1,6 @@
 # Lucid for Solidity and TypeScript developers
 
-Lucid reads like the languages you know: typed functions, `require`, structs, interfaces, `let`. The chain under it works otherwise: the published contract is Clarity, its source, which the Stacks node stores and runs as it is. This page gives what carries over, then each difference that changes how you write a contract.
+Lucid reads like the languages you know: typed functions, `require`, structs, traits, `let`. The chain under it works otherwise: the published contract is Clarity, its source, which the Stacks node stores and runs as it is. This page gives what carries over, then each difference that changes how you write a contract.
 
 ## What carries over
 
@@ -33,7 +33,7 @@ contract Counter {
     (ok (var-get count))))
 ```
 
-A `public fn` is an external function that may write; a `readonly fn` is a `view`; a `private fn` is internal. `print` is the event. An `interface` is a trait, which a contract `implements` and a parameter of type `Trait<I>` receives ([Traits](contracts.md#traits)). Tests keep their language: the Clarinet SDK runs the published Clarity from TypeScript.
+A `public fn` is an external function that may write; a `readonly fn` is a `view`; a `private fn` is internal. `print` is the event. A `trait` is an `interface`, which a contract `implements` and a parameter of type `Trait<I>` receives ([Traits](contracts.md#traits)). Tests keep their language: the Clarinet SDK runs the published Clarity from TypeScript.
 
 ## Calling back: no function runs twice at once
 

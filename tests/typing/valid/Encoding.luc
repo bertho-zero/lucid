@@ -5,7 +5,7 @@
 // know it, Clarinet decides. The decoded types and the properties of blocks, exact. The
 // concordance oracle compares each result with the interface from Clarinet.
 contract Encoding {
-    interface feed {
+    trait feed {
         fn price(): Result<uint, uint>;
     }
     struct Point { x: int, y: int }

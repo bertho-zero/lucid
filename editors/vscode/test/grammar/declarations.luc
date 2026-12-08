@@ -52,9 +52,9 @@ contract Token implements Sip010, .traits::reader {
 //       ^^^^ entity.name.type.lucid
 //              ^^^^ support.type.lucid
 //                   ^^ constant.numeric.integer.lucid
-    interface feed {
-//  ^^^^^^^^^ keyword.declaration.interface.lucid
-//            ^^^^ entity.name.type.interface.lucid
+    trait feed {
+//  ^^^^^ keyword.declaration.trait.lucid
+//        ^^^^ entity.name.type.trait.lucid
         fn price(asset: principal): Result<uint, uint>;
 //      ^^ keyword.declaration.function.lucid
 //         ^^^^^ entity.name.function.lucid

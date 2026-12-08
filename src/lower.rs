@@ -753,7 +753,7 @@ pub fn unresolved(n: &Name) -> String {
     }
 }
 // The names that the doc comments of a contract can name, and what each publishes (v0.13): a
-// name, and the members of a struct or an interface, under the name of their owner.
+// name, and the members of a struct or a trait, under the name of their owner.
 #[derive(Default)]
 struct Published {
     names: BTreeMap<String, String>,
@@ -801,7 +801,7 @@ struct Lower<'a> {
     // The key of the Lucid spelling of a definition that `@name` publishes under another
     // name: its published name.
     renamed: BTreeMap<String, String>,
-    // Methods of each trait alias or interface, by Clarity name. `None`: not known here.
+    // Methods of each trait, imported or declared, by Clarity name. `None`: not known here.
     traits: BTreeMap<String, Option<BTreeSet<String>>>,
     // Every Clarity name a word of the source may yield: fresh names avoid them.
     spellings: BTreeSet<String>,
@@ -1192,7 +1192,7 @@ impl<'a> Lower<'a> {
         match role {
             // Never emitted: only the names of Lucid matter.
             Role::Contract => self.lucid_name(n, "imported contract")?,
-            // An `interface` takes no `@name`.
+            // A `trait` takes no `@name`.
             Role::Trait => self.legal(n, &clarity, "trait")?,
             _ => self.legal(n, &clarity, "declaration")?,
         }
@@ -1272,7 +1272,7 @@ impl<'a> Lower<'a> {
                 self.aliases.insert(n.text.clone(), t.clone());
                 Ok(())
             }
-            Interface(n, methods) => {
+            Trait(n, methods) => {
                 let mut seen: BTreeMap<String, &Name> = BTreeMap::new();
                 for (m, ..) in methods {
                     let clarity = m.clarity();
@@ -1730,8 +1730,8 @@ impl<'a> Lower<'a> {
             _ => None,
         })
     }
-    // `Trait<I>`: the alias of a `use` is a type name, found as written; an `interface` or a
-    // trait of a `clarity` block, like any definition.
+    // `Trait<I>`: the alias of a `use` is a type name, found as written; a trait declared with
+    // `trait` or in a `clarity` block, like any definition.
     fn trait_named(&self, n: &Name) -> Result<Option<String>> {
         if let Some(symbol) = self.globals.get(&n.text) {
             if !n.exact && symbol.role == Role::Trait && symbol.lucid.as_ref() == Some(&n.text) {
@@ -1908,7 +1908,7 @@ impl<'a> Lower<'a> {
                     let fields = fields.iter().map(|(f, _)| (f.text.clone(), f.clarity()));
                     out.members.insert(n.clone(), (n.clone(), fields.collect()));
                 }
-                DeclKind::Interface(n, methods) => {
+                DeclKind::Trait(n, methods) => {
                     out.names.insert(n.text.clone(), n.clarity());
                     let methods = methods.iter().map(|(f, ..)| (f.text.clone(), f.clarity()));
                     out.members
@@ -1952,7 +1952,7 @@ impl<'a> Lower<'a> {
             | DeclKind::Map(..)
             | DeclKind::Ft(..)
             | DeclKind::Nft(..)
-            | DeclKind::Interface(..) => &[],
+            | DeclKind::Trait(..) => &[],
             _ => return Ok(out),
         };
         let lines = |doc: &Option<Doc>, params: &[(Name, Type)]| -> Result<Vec<String>> {
@@ -1977,7 +1977,7 @@ impl<'a> Lower<'a> {
             })
         };
         out.lines = lines(&d.doc, params)?;
-        if let DeclKind::Interface(_, methods) = &d.kind {
+        if let DeclKind::Trait(_, methods) = &d.kind {
             for ((_, params, _), doc) in methods.iter().zip(&d.members) {
                 out.methods.push(lines(doc, params)?);
             }
@@ -2316,7 +2316,7 @@ impl<'a> Lower<'a> {
                 vec![atom(at, &n.text), atom(at, self.trait_path(path)?.0)],
             ),
             Implements(path) => app(at, "impl-trait", vec![atom(at, self.trait_path(path)?.0)]),
-            Interface(n, methods) => {
+            Trait(n, methods) => {
                 let mut out = vec![];
                 for (name, p, t) in methods {
                     let args = p

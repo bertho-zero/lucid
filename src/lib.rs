@@ -846,7 +846,7 @@ mod tests {
             fungible clarity_coin: Token;
             nonfungible art_work: Token<uint>;
             struct Entry { owner_id: uint }
-            interface price_feed { fn get_price(asset_id: uint): Result<uint, uint>; }
+            trait price_feed { fn get_price(asset_id: uint): Result<uint, uint>; }
             readonly fn get_nft_by_id(token_id: uint): uint { return private_helper(token_id) + MAX_SUPPLY; }
             private fn private_helper(token_id: uint): uint { return last_id + token_id; }
             readonly fn owner_of(e: Entry): uint { return e.owner_id; }
@@ -1025,7 +1025,7 @@ mod tests {
             ("@name(\"S2\") struct S { a: uint }", "@name", "`@name(\"…\")` is written before a published declaration"),
             ("readonly fn f(a: { @name(\"x\") b: uint }): uint { return 1u; }", "@name",
              "`@name(\"…\")` is not yet written on a field"),
-            ("interface i { fn run(@name(\"x\") a: uint): Result<bool, uint>; }", "@name", "is written before a published declaration"),
+            ("trait i { fn run(@name(\"x\") a: uint): Result<bool, uint>; }", "@name", "is written before a published declaration"),
             // Collisions are checked on both names.
             ("@name(\"total\") state amount: uint = 0u; state total: uint = 0u;", "total: uint",
              "`amount` (line 1) and `total` give the same Clarity name `total`"),
@@ -1115,12 +1115,12 @@ mod tests {
              "`Total` is not declared; close name: state variable `total` (line 4)"),
             ("readonly fn f(): uint? { return Owners[1u]; }", "Owners[",
              "close name: map `owners` (line 6); write `owners`"),
-            ("interface script { fn run(): Result<bool, uint>; } public fn f(s: Trait<Script>): Result<bool, uint> { return s.run(); }", "Script>",
+            ("trait script { fn run(): Result<bool, uint>; } public fn f(s: Trait<Script>): Result<bool, uint> { return s.run(); }", "Script>",
              "`Script` is not declared; close name: trait `script` (line 9); write `script`"),
-            // A field, a method of an interface: the same rule.
+            // A field, a method of a trait: the same rule.
             ("readonly fn f(e: Entry): uint { return e.ownerId; }", "ownerId;",
              "`ownerId`: capital letter in a name, which is written in snake_case; close actual name: owner-id; write `owner_id`"),
-            ("interface script { fn run_it(): Result<bool, uint>; } public fn f(s: Trait<script>): Result<bool, uint> { return s.runIt(); }", "runIt()",
+            ("trait script { fn run_it(): Result<bool, uint>; } public fn f(s: Trait<script>): Result<bool, uint> { return s.runIt(); }", "runIt()",
              "`runIt`: capital letter in a name, which is written in snake_case; close actual name: run-it; write `run_it`"),
             ("readonly fn f(): uint { return `last-id`; }", "`last-id`",
              "`` `last-id` ``: backticks designate a name without a Lucid spelling; write `last_id`"),
@@ -1215,7 +1215,7 @@ mod tests {
             ("readonly fn f(): uint { return { a_b: 1u, a_b: 2u }.a_b; }", "a_b: 2u", "`a_b`"),
             ("readonly fn f(a_b: uint): uint { let a_b = 1u; return a_b; }", "a_b = 1u", "duplicate binding `a_b`"),
             ("readonly fn f(o: uint?, my_val: uint): uint { return match o { some(my_val) => my_val, none => 0u }; }", "my_val) =>", "duplicate binding `my_val`"),
-            ("interface i { fn get_it(): Result<uint, uint>; fn get_it(): Result<uint, uint>; }", "get_it()", "duplicate method `get_it`"),
+            ("trait i { fn get_it(): Result<uint, uint>; fn get_it(): Result<uint, uint>; }", "get_it()", "duplicate method `get_it`"),
             // Clarity has no shadowing of a contract definition by a binding.
             ("state total_supply: uint = 0u; readonly fn f(total_supply: uint): uint { return total_supply; }", "total_supply: uint)", "already held by the state variable `total_supply` (line 1)"),
             ("readonly fn get_it(): uint { return 1u; } readonly fn f(): uint { let get_it = 1u; return get_it; }", "get_it = 1u", "already held by the function `get_it`"),
@@ -1241,7 +1241,7 @@ mod tests {
             ("readonly fn f(): uint { let sha256 = 1u; return sha256; }", "sha256 = 1u", "`sha256` is a name reserved"),
             ("readonly fn f(o: uint?): uint { return match o { some(is_some) => is_some, none => 0u }; }", "is_some) =>", "`is_some` becomes `is-some`"),
             ("readonly fn f(o: uint?): uint { if let some(as_max_len) = o { print(as_max_len); } return 0u; }", "", ""),
-            ("interface i { fn is_err(): Result<bool, uint>; }", "is_err()", "rename the method"),
+            ("trait i { fn is_err(): Result<bool, uint>; }", "is_err()", "rename the method"),
             ("import { reader as Len } from .traits; readonly fn f(len: uint): uint { return 1u; }", "len: uint", "`len` is a name reserved"),
             ("readonly fn _f(): uint { return 1u; }", "_f()", "`_f`: the prefix `_` marks a binding ignored on purpose (let, match or if let binder, parameter of a function); rename the declaration `f`"),
             ("readonly fn f(a: { _x: uint }): uint { return a._x; }", "_x: uint", "the prefix `_` marks a binding ignored on purpose, not a field"),
@@ -1254,7 +1254,7 @@ mod tests {
             // An ignored parameter of a public or readonly function is published `memo_` (v0.14),
             // and stays unread.
             ("public fn f(_memo: uint): Result<bool, uint> { return ok(_memo > 0u); }", "_memo > 0u", "`_memo` is marked ignored: remove the `_` from its declaration (line 1) to read it"),
-            ("interface i { fn get_it(_memo: uint): Result<uint, uint>; }", "_memo:", "`_memo`: the prefix `_` marks a binding ignored on purpose (let, match or if let binder, parameter of a function); rename the parameter `memo`"),
+            ("trait i { fn get_it(_memo: uint): Result<uint, uint>; }", "_memo:", "`_memo`: the prefix `_` marks a binding ignored on purpose (let, match or if let binder, parameter of a function); rename the parameter `memo`"),
             // A root or a function of the standard library is no name: `@name` publishes it.
             ("readonly fn f(tx: Buff<64>): uint { return 1u; }", "tx: Buff",
              "`tx` is a reserved root of Lucid (tx.sender, tx.sponsor), not a name. To publish `tx`, write @name(\"tx\") before the parameter, which takes a Lucid name: for example `@name(\"tx\") tx_value`"),
@@ -1547,7 +1547,7 @@ mod tests {
     #[test]
     fn deployment_names_and_interfaces_come_from_the_source() {
         let src = "contract ClarityCoin {
-            interface ft_trait { fn get_balance(who: principal): Result<uint, uint>; }
+            trait ft_trait { fn get_balance(who: principal): Result<uint, uint>; }
             readonly fn get_balance(who: principal): Result<uint, uint> { return ok(0u); }
             private fn hidden_helper(): uint { return 1u; }
             clarity { (define-public (raw-entry) (ok true)) }
@@ -2533,7 +2533,7 @@ mod tests {
     fn values_are_decoded_and_encoded_with_their_type() {
         let code = compact(
             "struct Order { user: principal, amount: uint }
-             interface feed { fn price(): Result<uint, uint>; }
+             trait feed { fn price(): Result<uint, uint>; }
              readonly fn decode(b: Buff<100>): Order? { return from_consensus_buff<Order>(b); }
              readonly fn words(b: Buff<100>): List<Ascii<4>, 3>? { return from_consensus_buff<List<Ascii<4>, 3>>(b); }
              readonly fn twice(b: Buff<100>): Result<uint, int>?? { return from_consensus_buff<Result<uint, int>?>(b); }
@@ -2550,9 +2550,9 @@ mod tests {
             assert!(code.contains(expected), "{expected}\n{code}");
         }
         refused(&[
-            ("interface feed { fn price(): Result<uint, uint>; } readonly fn f(b: Buff<9>): bool { return from_consensus_buff<Trait<feed>>(b).is_some(); }",
+            ("trait feed { fn price(): Result<uint, uint>; } readonly fn f(b: Buff<9>): bool { return from_consensus_buff<Trait<feed>>(b).is_some(); }",
              "from_consensus_buff<Trait", "`from_consensus_buff` cannot decode a Trait<I> (here `Trait<feed>`)"),
-            ("interface feed { fn price(): Result<uint, uint>; } struct Held { f: Trait<feed> } readonly fn f(b: Buff<9>): bool { return from_consensus_buff<Held?>(b).is_some(); }",
+            ("trait feed { fn price(): Result<uint, uint>; } struct Held { f: Trait<feed> } readonly fn f(b: Buff<9>): bool { return from_consensus_buff<Held?>(b).is_some(); }",
              "from_consensus_buff<Held", "returns none for every value that holds a contract"),
             ("readonly fn f(b: Buff<9>): uint? { return from_consensus_buff(b); }", "from_consensus_buff(b)",
              "`from_consensus_buff` takes the type to decode: write `from_consensus_buff<T>(buffer)`"),
@@ -2609,7 +2609,7 @@ mod tests {
             ("nonfungible chain: Token<uint>;", "chain:", "reserved root"),
             ("readonly fn f(o: uint?): uint { return match o { some(block) => block, none => 0u }; }", "block) =>", "rename the binding"),
             ("readonly fn f(o: uint?): uint { if let some(chain) = o { print(chain); } return 0u; }", "chain) =", "reserved root"),
-            ("interface i { fn stx(): Result<bool, uint>; }", "stx()", "rename the method"),
+            ("trait i { fn stx(): Result<bool, uint>; }", "stx()", "rename the method"),
             ("import tx from .traits; readonly fn f(): principal { return tx.sender; }", "tx from",
              "`tx` is a reserved root of Lucid (tx.sender, tx.sponsor); rename the imported contract"),
             ("import to_consensus_buff from .traits;", "to_consensus_buff from",
@@ -4258,7 +4258,7 @@ mod tests {
              "stx.transfer(", "the call of `transfer`, which returns a Result"),
             ("fungible coin: Token; public fn f(a: uint): Result<bool, uint> { return as contract { coin.mint(a, tx.sender) }; }",
              "coin.mint(", message),
-            ("interface dex { fn swap(a: uint): Result<bool, uint>; } public fn f(d: Trait<dex>, a: uint): Result<bool, uint> { return restrict assets of tx.sender { d.swap(a) }; }",
+            ("trait dex { fn swap(a: uint): Result<bool, uint>; } public fn f(d: Trait<dex>, a: uint): Result<bool, uint> { return restrict assets of tx.sender { d.swap(a) }; }",
              "d.swap(", "the call of `swap`, which returns a Result"),
             ("public fn f(a: uint, burn: bool): Result<bool, uint> { return as contract with stx(a) { if burn { stx.burn(a, tx.sender) } else { stx.transfer(a, tx.sender, tx.sender) } }; }",
              "if burn {", "but it ends with a value of type Result<bool, uint>"),
@@ -4356,7 +4356,7 @@ mod tests {
     #[test]
     fn the_type_of_the_receiver_tells_a_contract_call_from_a_value_method() {
         let code = compact(
-            "interface feed { fn get_price(asset: uint): Result<uint, uint>; }
+            "trait feed { fn get_price(asset: uint): Result<uint, uint>; }
              const ORACLE = .oracle;
              const SAME = ORACLE;
              public fn a(f: Trait<feed>): Result<uint, uint> { let x = f; let y = x; return y.get_price(1u); }
@@ -4863,7 +4863,7 @@ contract Sample {
             assert!(error.contains(message), "{main}\n  {error}");
         }
         // Functions, state and traits stay in their contract.
-        let seller = "contract Seller { const FEE = 1u; state total: uint = 0u; interface reader { fn read(): Result<uint, uint>; } public fn sell(): Result<bool, uint> { return ok(true); } }";
+        let seller = "contract Seller { const FEE = 1u; state total: uint = 0u; trait reader { fn read(): Result<uint, uint>; } public fn sell(): Result<bool, uint> { return ok(true); } }";
         for (name, message) in [
             ("sell", "`sell` is a function of \"./seller.luc\": a file shares its structs and its constants; a function, a variable, a map or a token belongs to a deployed contract: import the contract, `import name from .contract;`, and call it"),
             ("total", "`total` is a state variable of \"./seller.luc\""),
@@ -4969,7 +4969,7 @@ contract Sample {
         // Since v0.13 (13c-0b): arguments, parameters of a function or of a method, `require`,
         // `from_consensus_buff` and `@allow`, as lists, tuples, fields, imports, allowance
         // arguments and `match` arms already did. The Clarity is that of the list without it.
-        let with = "interface feed { fn price(asset: uint, at: uint,): Result<uint, uint>; }
+        let with = "trait feed { fn price(asset: uint, at: uint,): Result<uint, uint>; }
             private fn add(a: uint, b: uint,): uint { return a + b; }
             @allow(unwrap-panic,)
             public fn f(x: uint?, source: Trait<feed>,): Result<uint, uint> {

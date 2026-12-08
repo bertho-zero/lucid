@@ -81,7 +81,7 @@ fn a_block_of_statements_breaks_and_a_block_of_one_value_fits_on_its_line() {
     // its line when the chain fits; `match` breaks, one arm per line.
     check(
         r#"contract Blocks {
-    interface feed { fn price(asset: uint): Result<uint, uint>; fn name(): Ascii<8>; }
+    trait feed { fn price(asset: uint): Result<uint, uint>; fn name(): Ascii<8>; }
     readonly fn one(): uint { return 1; }
     readonly fn value(a: uint): uint { a + 1 }
     public fn guard(a: uint): Result<uint, uint> {
@@ -98,7 +98,7 @@ fn a_block_of_statements_breaks_and_a_block_of_one_value_fits_on_its_line() {
 }
 "#,
         r#"contract Blocks {
-    interface feed {
+    trait feed {
         fn price(asset: uint): Result<uint, uint>;
         fn name(): Ascii<8>;
     }

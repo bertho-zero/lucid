@@ -6,8 +6,6 @@
 
 Lucid is a language for Stacks smart contracts that compiles to Clarity 7: blocks, infix operators, explicit types and early exits, and every read, write and exit is there to find in the contract you publish.
 
-The site goes live with the release of 0.15. Until then, its documentation is in [docs/](docs/README.md).
-
 ## Example
 
 A capped token that only its deployer can mint, [examples/Token.luc](examples/Token.luc) without its comments:

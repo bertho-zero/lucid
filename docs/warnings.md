@@ -235,14 +235,14 @@ Not flagged: a trait named only by `implements` or by `<Alias>` in a `clarity` b
 
 A `///` doc comment that documents no declaration: in a function body, at the end of a block, after code on the same line, before an import, a parameter, a field of a tuple type or a `clarity` block, or at the end of the contract or of the file. The message says where the text belongs.
 
-Not flagged: a doc comment before a declaration, among its attributes, before a field of a struct or a method of an interface ([Documenting a contract](documentation.md)); `////`, `//` and `/* … */` comments.
+Not flagged: a doc comment before a declaration, among its attributes, before a field of a struct or a method of a trait ([Documenting a contract](documentation.md)); `////`, `//` and `/* … */` comments.
 
 ### `doc-tag`
 
 A doc comment whose tags or text Lucid does not read as written:
 
 - a tag of another convention (`@notice`, `@dev`, `@returns`, `@desc`, `@params`, `@throws`…), with the form to write;
-- `@param` outside the doc of a function or of an interface method, `@error` outside the doc of a function;
+- `@param` outside the doc of a function or of a trait method, `@error` outside the doc of a function;
 - a separator after the name of a tag (`@param amount: text`);
 - a paragraph after the tags, or a `# Errors`, `# Parameters` or `# Arguments` section;
 - `/** … */` before a declaration, `//!` at the top of a file.
@@ -253,11 +253,11 @@ Not flagged: `@param name text` and `@error ERR_NAME text` where they apply, aft
 
 A tag or a link of a doc comment that names nothing:
 
-- `@param` with a name that is not a parameter of the function or of the interface method, twice, without text or without a name. The message gives the parameters and the closest one, and the Lucid spelling for a Clarity one such as `token-id`.
+- `@param` with a name that is not a parameter of the function or of the trait method, twice, without text or without a name. The message gives the parameters and the closest one, and the Lucid spelling for a Clarity one such as `token-id`.
 - `@error` with a name that is no constant, a constant whose value is not `err(…)`, an imported constant under its name in its file, twice or without a name.
-- `[name]` that names nothing, a missing member `[Quote.prise]`, a member of what is neither a struct nor an interface, the Clarity spelling of a name.
+- `[name]` that names nothing, a missing member `[Quote.prise]`, a member of what is neither a struct nor a trait, the Clarity spelling of a name.
 
-Not flagged: the names of the file (declarations, the contract, imports by their local name, definitions of a `clarity` block), the parameters of the documented function, `Struct.field`, `interface.method`; a constant whose value is another error constant; brackets that are no link (`[text](url)`, `xs[i]`, `\[`, `[1, 2]`, a code span).
+Not flagged: the names of the file (declarations, the contract, imports by their local name, definitions of a `clarity` block), the parameters of the documented function, `Struct.field`, `trait.method`; a constant whose value is another error constant; brackets that are no link (`[text](url)`, `xs[i]`, `\[`, `[1, 2]`, a code span).
 
 ### `doc-errors`
 

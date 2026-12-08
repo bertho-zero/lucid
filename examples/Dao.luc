@@ -5,7 +5,7 @@
 contract Dao {
     /// What a proposal implements: the DAO calls `execute` once, as itself, with the principal
     /// that submitted the proposal.
-    interface proposal_trait {
+    trait proposal_trait {
         fn execute(sender: principal): Result<bool, uint>;
     }
 

@@ -24,8 +24,8 @@
   "Token"
 ] @type.builtin
 (trait_type
-  interface: (identifier) @type)
-(interface_declaration
+  trait: (identifier) @type)
+(trait_declaration
   name: (identifier) @type)
 
 ; Declarations and their members.
@@ -112,7 +112,7 @@
   "implements"
   "struct"
   "type"
-  "interface"
+  "trait"
   "clarity"
   "const"
   "state"

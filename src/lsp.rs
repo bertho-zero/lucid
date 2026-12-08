@@ -1317,7 +1317,7 @@ impl Server {
                 "map" | "fungible" | "nonfungible" => lsp::SymbolKind::OBJECT,
                 "fn" => lsp::SymbolKind::FUNCTION,
                 "method" => lsp::SymbolKind::METHOD,
-                "interface" => lsp::SymbolKind::INTERFACE,
+                "trait" => lsp::SymbolKind::INTERFACE,
                 "struct" => lsp::SymbolKind::STRUCT,
                 "field" => lsp::SymbolKind::FIELD,
                 _ => lsp::SymbolKind::TYPE_PARAMETER,
@@ -1555,7 +1555,7 @@ fn declared_in(module: &crate::ast::Module, name: &str) -> Option<(usize, usize)
         | Ft(n, _)
         | Nft(n, _)
         | Fn(_, n, ..)
-        | Interface(n, _)
+        | Trait(n, _)
         | Alias(n, _)
             if n.text == name || n.clarity() == name =>
         {
@@ -3069,7 +3069,7 @@ mod tests {
         );
         let text = "import coin from .coin;\n\ncontract Vault {\n    \
                     struct Quote { amount: uint, buyer: principal }\n    type Amount = uint;\n    \
-                    interface source {\n        fn price(): Result<uint, uint>;\n    }\n    \
+                    trait source {\n        fn price(): Result<uint, uint>;\n    }\n    \
                     const LIMIT: Amount = 10u;\n    state total: uint = 0;\n    \
                     map quotes: Map<uint, Quote>;\n\n    \
                     public fn deposit(amount: uint, feed: Trait<source>): Result<bool, uint> {\n        \

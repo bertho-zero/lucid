@@ -67,7 +67,7 @@ A doc comment is the `///` lines just before a declaration. Each line starts wit
 | `state`, `map`, `fungible`, `nonfungible` | Yes | — |
 | `struct`, and each of its fields | Yes | — |
 | `type` (an alias) | Yes | — |
-| `interface`, and each of its methods | Yes | `@param` on a method |
+| `trait`, and each of its methods | Yes | `@param` on a method |
 | In a file without `contract`: `struct`, `type`, `const` | Yes | — |
 | `import`, a parameter, a field of a tuple type, a `clarity` block, a statement, the end of a block, of the contract or of the file | No: `unused-doc` | — |
 
@@ -79,11 +79,11 @@ The text is Markdown (CommonMark):
 
 - **The summary** is the first paragraph, up to the first blank `///` line or the first tag. Write it as one sentence that says what the declaration does or holds: "Moves …", "Returns …", "The deposits, by depositor.". The doc of an error constant is the reason of the error: "The amount is zero."
 - **The details** are the paragraphs that follow, up to the tags. A fenced block of code (```` ``` ```` or `~~~`) is text: a line in it that starts with `@` or `#` is neither a tag nor a heading.
-- **Links.** `[name]`, or ``[`name`]``, names a declaration of the file (a function, a constant, a variable, a map, a token, a struct, a type alias, an interface, a definition of a `clarity` block by its Clarity name), a name it imports, the contract, a parameter of the documented function or method, or a member, `[Deposit.since]` for the field of a struct and `[feed.price]` for the method of an interface. A name is written in its Lucid spelling, as the declaration writes it, and an imported one by its name in this file. Brackets before a parenthesis or another bracket (`[text](https://…)`, `[text][ref]`), after a name (`balances[who]`), escaped (`\[`), around anything else than a name (`[1, 2]`), the box of a task (`- [x]`) and a code span (`` `xs[0]` ``) are not links.
+- **Links.** `[name]`, or ``[`name`]``, names a declaration of the file (a function, a constant, a variable, a map, a token, a struct, a type alias, a trait, a definition of a `clarity` block by its Clarity name), a name it imports, the contract, a parameter of the documented function or method, or a member, `[Deposit.since]` for the field of a struct and `[feed.price]` for the method of a trait. A name is written in its Lucid spelling, as the declaration writes it, and an imported one by its name in this file. Brackets before a parenthesis or another bracket (`[text](https://…)`, `[text][ref]`), after a name (`balances[who]`), escaped (`\[`), around anything else than a name (`[1, 2]`), the box of a task (`- [x]`) and a code span (`` `xs[0]` ``) are not links.
 - **The tags** come last. A tag starts a line, after spaces, and runs until a blank line or the next tag; the lines that follow it without a blank line continue it. Lucid has two:
 
 ```text
-@param <name> <text>          in the doc of a function or of an interface method: one parameter,
+@param <name> <text>          in the doc of a function or of a trait method: one parameter,
                               by its name as the signature writes it, then what it is
 @error <ERR_NAME> [<text>]    in the doc of a function: an error constant that the function
                               returns, by its name in the contract, then when it does
@@ -164,7 +164,7 @@ contract Counter {
 | A link, `[get_balance]`, `[token_id]`, `[ERR_X]`, `[Quote]`, `[Quote.unit_price]`, `[coin]` | The name it publishes, between backticks: `` `get-balance` ``, `` `token-id` ``, `` `ERR_X` ``, `` `Quote` `` (a type stays as written), `` `Quote.unit-price` ``, `` `.clarity-coin` ``; a link that names nothing stays as written |
 | `@param token_id text` | `@param token-id; text`, the form that Clarigen and the SIP-014 draft read; the lines that continue it are kept, and a blank line follows the parameters when another line comes after them |
 | `@error ERR_X text` | `@error ERR_X text`, under the name that the constant publishes |
-| A method of an interface | Its doc above it, inside `define-trait`, which is then written one method per line |
+| A method of a trait | Its doc above it, inside `define-trait`, which is then written one method per line |
 | A code span, a fenced block, any other line | As written |
 
 The doc of the contract on the first lines and the `;;` lines directly above each `define-…` are where Clarigen's documentation generator reads them; it shows the `@param` lines as a table of parameters and the other lines as Markdown.
@@ -265,7 +265,7 @@ Coin.luc:6:9: warning[doc-tag]: `@return` is not a Lucid doc tag: say what the f
 | `@allow`, `@name`, `@abi` | The attribute, on its own line before the declaration, outside the doc comment |
 | `@param name: text`, `@param name; text`, `@param name - text`, `@param name \| text` (and `@error`) | `@param name text` |
 | Any other tag (`@custom:…`, `@inheritdoc`, `@deprecated`…) | One of the two tags, the closest one suggested |
-| `@param` in the doc of anything but a function or an interface method; `@error` in the doc of anything but a function | Prose; the doc of an error constant is its reason |
+| `@param` in the doc of anything but a function or a trait method; `@error` in the doc of anything but a function | Prose; the doc of an error constant is its reason |
 | A paragraph after the tags | The paragraph before the first tag |
 | `# Errors` in the doc of a function, `# Parameters` or `# Arguments` in the doc of a function or a method | One `@error` or `@param` line per entry |
 | `/** … */` before a declaration, `//!` at the top of a file | `///` at the start of each line, before the declaration |
@@ -317,7 +317,7 @@ Vault.luc:9:16: warning[doc-reference]: `@error ERR_EMPTY` names no constant of 
 | `@error ERR_X` twice; `@error` without a name | One line per error |
 | `[name]` that names nothing | The closest name; `\[name\]` for brackets, `` `name` `` for code |
 | `[get-balance]`, the Clarity spelling of a name | The Lucid name, `[get_balance]` |
-| `[Quote.prise]`, a member that the struct or the interface does not have; `[tx.sender]`, a member of something else | Its fields or methods, and the closest one; `` `tx.sender` `` for code |
+| `[Quote.prise]`, a member that the struct or the trait does not have; `[tx.sender]`, a member of something else | Its fields or methods, and the closest one; `` `tx.sender` `` for code |
 
 **`doc-errors`: the list of the errors of a function, against the errors it returns.** A constant that the function returns and the list leaves out is reported at the last `@error`, with the line where the function returns it, directly or through another function; a constant of the list that the function never returns is reported at its name, unless the set is open:
 

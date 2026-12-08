@@ -281,7 +281,7 @@ impl Walker<'_> {
             | Ft(n, _)
             | Nft(n, _)
             | Fn(_, n, ..)
-            | Interface(n, _)
+            | Trait(n, _)
             | Contract(n, _) => {
                 self.declare(n, false);
                 if hidden {
@@ -301,7 +301,7 @@ impl Walker<'_> {
                         "readonly" => "readonly fn",
                         _ => "private fn",
                     },
-                    Interface(..) => "interface",
+                    Trait(..) => "trait",
                     _ => "contract",
                 };
                 self.record(n.at, n.at, n.end(), kind, &n.text, d);
@@ -766,7 +766,7 @@ pub struct Symbol {
 }
 
 // The outline of a module: the contract and its declarations, or the declarations of a module
-// without `contract`; a struct with its fields, an interface with its methods.
+// without `contract`; a struct with its fields, a trait with its methods.
 pub fn symbols(module: &Module) -> Vec<Symbol> {
     use DeclKind::*;
     let src: &str = &module.source;
@@ -799,9 +799,9 @@ pub fn symbols(module: &Module) -> Vec<Symbol> {
                 ..symbol(n, "fn", d, vec![])
             },
             Alias(n, _) => symbol(n, "type", d, vec![]),
-            Interface(n, methods) => {
+            Trait(n, methods) => {
                 let children = methods.iter().map(|(m, ..)| member(m, "method")).collect();
-                symbol(n, "interface", d, children)
+                symbol(n, "trait", d, children)
             }
             Struct(name, fields) => {
                 let from = (d.at + 1).min(src.len());
