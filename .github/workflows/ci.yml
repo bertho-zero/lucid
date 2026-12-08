@@ -103,6 +103,21 @@ jobs:
       - run: node tests/contracts.mjs
       - run: npm test --prefix tests
       - run: python3 verify.py
+      # The playground (src/playground.rs): the compiler built for WebAssembly by wasm/build.sh,
+      # without the command line, Clarinet, the language server and the network. It must give the
+      # Clarity and the diagnostics of the native compiler, Clarinet apart, on the examples and on
+      # the programs of docs/ (tests/wasm.mjs). The module is an artifact of the run, which the
+      # site will read (15d-3b).
+      - name: Playground, lucidc for WebAssembly
+        run: |
+          rustup target add wasm32-unknown-unknown
+          wasm/build.sh
+          node tests/wasm.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lucidc-wasm
+          path: target/wasm32-unknown-unknown/wasm/lucidc.wasm
+          if-no-files-found: error
       # The tree-sitter grammar (editors/tree-sitter-lucid). Its CLI, pinned by its package-lock.json,
       # downloads a binary at its installation: checked against its SHA-256. `npm test` generates
       # src/ again (the step below fails if the committed parser is not the one of grammar.js),

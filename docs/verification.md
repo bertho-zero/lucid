@@ -63,7 +63,7 @@ The eight ports of the first survey produced 15 warnings. Each one was handled, 
 
 ### Rust unit tests
 
-The 254 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 256 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 actual names of the corpus and its dependencies make the round trip character for character.
 - **The editor agrees with the compiler.** On every contract of the repository that the lowering accepts, each of the 5,179 names that it resolves designates the same declaration in the index of the language server.
@@ -335,6 +335,10 @@ The extension speaks to the real language server as VS Code does. `npm test --pr
 - opens a contract whose import names a constant that the module does not hold, and writes the module on disk, outside the editor: the error goes, as the server has VS Code watch the files.
 
 Once VS Code has exited, no server of that workspace may be left running. The continuous integration runs it on the `.vsix` that it builds.
+
+### The playground
+
+The compiler built for WebAssembly gives what the native compiler gives, Clarinet apart. The module, built by `wasm/build.sh` without the command line, Clarinet, the language server and the network, imports nothing. `tests/wasm.mjs` compiles through it each example of `lucid.json` with the files it imports and the contracts it calls, and each program that the suite of the documentation compiles, with the same files and options. The native compiler runs each one with Clarinet, and the module must give the same diagnostics, those of Clarinet aside; the same Clarity, byte for byte, when Clarinet accepts it, that of `examples/clarity` for the examples; and no contract when a stage of Lucid refuses the program. The module says that its Clarity is not validated (`validated: false`).
 
 ### Doc comments in the published Clarity
 

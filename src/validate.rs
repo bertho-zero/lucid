@@ -2,7 +2,9 @@ use crate::{
     clarity::Document,
     diagnostics::{Location, Stage},
     lint::Relayed,
-    lower, Contract, Diagnostic, Failure, Severity,
+    lower,
+    names::valid_name,
+    Contract, Diagnostic, Failure, Severity,
 };
 use serde_json::Value;
 use std::{
@@ -59,13 +61,6 @@ fn run(command: &mut Command, stop: Stop) -> std::io::Result<Option<Output>> {
 }
 
 type Result<T> = std::result::Result<T, String>;
-pub fn valid_name(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 40
-        && s.as_bytes()[0].is_ascii_alphabetic()
-        && s.bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-}
 fn local_contract(manifest: &mut String, name: &str, epoch: &str, clarity: Option<u8>) {
     manifest.push_str(&format!(
         "\n[contracts.{name}]\npath = \"contracts/{name}.clar\"\n"

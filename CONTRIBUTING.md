@@ -9,6 +9,7 @@ Lucid is small and verified end to end: every change is checked against Clarinet
 - Node.js 24 or later, for the test suites (`tests/`).
 - Python 3.12 or later, for `verify.py`, the mutation trials and the corpus measurements.
 - A C compiler (`cc`), for the tests of the tree-sitter grammar, which build its parser.
+- The target `wasm32-unknown-unknown` of the same toolchain, for the playground (`wasm/build.sh`): `rustup target add wasm32-unknown-unknown`.
 
 ## Build
 
@@ -41,6 +42,7 @@ target/release/lucidc fmt --check examples corpus tests --exclude corpus/repro -
 npm test --prefix editors/tree-sitter-lucid
 npm test --prefix editors/vscode
 xvfb-run -a npm run test:e2e --prefix editors/vscode   # VS Code itself; without xvfb-run where there is a display
+wasm/build.sh && node tests/wasm.mjs   # the playground: lucidc for WebAssembly, against the native compiler
 ```
 
 The Lucid sources of the repository are formatted by `lucidc fmt` ([Formatting](docs/formatting.md)): run `lucidc fmt` with the same folders and exclusions before committing. The programs that the compiler refuses on purpose (`tests/*/invalid/`) and the reproductions (`corpus/repro/`) are left out: their text is the test, down to the positions of their diagnostics, and the output of the reproductions is recorded. `npm test --prefix tests` runs, in order: the link checker of the documentation, the documentation snippets (`docs`), every simnet suite (conformance, marketplace, project, modules, aliases, control, flow, depth, naming, stdlib, lists, natives, storage, blocks, assets), the coverage matrix check, the type checker suites (`typing`, `warnings`), the diagnostics as JSON (`messages`), the recovery after a syntax error, under a limit of time and memory (`recovery`), the formatter (`format`), doc comments in the published Clarity (`emission`), the mutation trials and the corpus. The whole run is wrapped by the concordance oracle, which compares the types inferred by the compiler with the interface Clarinet returns for every contract compiled along the way. A single suite runs with `npm run test:<name> --prefix tests` (for example `test:flow`, `test:blocks`, `test:corpus`, `test:links`, `test:docs`). [docs/testing.md](docs/testing.md) describes what each suite verifies.

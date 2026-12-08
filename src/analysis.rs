@@ -4,7 +4,7 @@
 // The sources are read through `Sources`: the texts that an editor holds open, the disk otherwise.
 use crate::diagnostics::{Diagnostic, Failure, Stage};
 use crate::{ast, check_types, failure, lint, located, lower, names, typer, typer_reports};
-use crate::{validate, Contract, Parsed};
+use crate::{Contract, Parsed};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -90,7 +90,7 @@ pub fn analyse(
 ) -> Result<Vec<Analysed>, Failure> {
     let mut known = names::Externals::default();
     for p in &parsed {
-        if !validate::valid_name(&p.name) {
+        if !names::valid_name(&p.name) {
             return Err(setup.fail(format!("invalid deployment name `{}`", p.name)));
         }
         let interface = names::Interface::from_module(&p.module);

@@ -15,6 +15,16 @@ use std::collections::{BTreeMap, BTreeSet};
 //   `_` becomes `-`, and nothing else changes (v0.11d).
 // A leading `_` marks a binding ignored on purpose; it is published as a trailing `_`.
 
+// A deployment name, as Clarinet accepts it: a letter, then letters, digits, `-` and `_`, 40 at
+// most.
+pub fn valid_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 40
+        && s.as_bytes()[0].is_ascii_alphabetic()
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
 // `[A-Z][A-Z0-9]*(_[A-Z0-9]+)*`
 pub fn is_constant(name: &str) -> bool {
     let b = name.as_bytes();

@@ -36,7 +36,8 @@
     "test:new": "node new.mjs",
     "test:links": "node links.mjs",
     "test:docs": "node docs.mjs",
-    "test:contracts": "node contracts.mjs"
+    "test:contracts": "node contracts.mjs",
+    "test:wasm": "node wasm.mjs"
   },
   "dependencies": {
     "@noble/secp256k1": "1.7.1",

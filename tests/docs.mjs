@@ -44,6 +44,8 @@
 // writes.
 //
 // Usage: node tests/docs.mjs [--list]   (--list prints each block and what was done with it)
+//        node tests/docs.mjs --programs   prints the programs it compiles, one JSON per line, and
+//                                         compiles nothing: the parity of the playground (wasm.mjs)
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
@@ -57,6 +59,17 @@ const bin = v => (v.includes('/') ? resolve(v) : v);
 const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = bin(process.env.CLARINET || 'clarinet');
 const list = process.argv.includes('--list');
+const programs = process.argv.includes('--programs');
+// The files of a folder, by their path in it, and their text.
+function snapshot(folder, prefix = '') {
+  const files = {};
+  for (const entry of readdirSync(join(folder, prefix), {withFileTypes: true})) {
+    const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) Object.assign(files, snapshot(folder, path));
+    else files[path] = readFileSync(join(folder, path), 'utf8');
+  }
+  return files;
+}
 const temporary = temporaryFolder('lucid-docs-');
 const pages = ['README.md', 'SPEC.md', ...readdirSync(join(root, 'docs')).filter(n => n.endsWith('.md')).sort().map(n => 'docs/' + n)];
 
@@ -203,6 +216,7 @@ try {
           failures.push(`${where}: a \`lucid unformatted\` block is followed by its text formatted, in a \`lucid\` block`);
           continue;
         }
+        if (programs) continue;
         const run = spawnSync(compiler, ['fmt', '-'], {input: whole(b.text) ? b.text : `contract Snippet {\n${b.text}}\n`, encoding: 'utf8'});
         counts.formatted++;
         if (list) console.log(`${where} unformatted, formatted at line ${next.line}`);
@@ -239,6 +253,11 @@ try {
       const format = shown?.info === 'json' ? ['--message-format', 'json'] : [];
       const mode = b.attributes['doc-comments'];
       const emission = mode ? ['--doc-comments', mode] : [];
+      if (programs) {
+        const program = {where, name, refused: b.kind === 'error', args: [...emission, ...dependencies(b.text, others)], files: snapshot(workspace)};
+        console.log(JSON.stringify(program));
+        continue;
+      }
       const run = spawnSync(compiler, [name, '--clarinet', clarinet, ...format, ...emission, ...dependencies(b.text, others)], {cwd: workspace, encoding: 'utf8'});
       const problem = message => failures.push(`${where}: ${message}`);
       if (b.hidden) counts.hidden++;
@@ -274,6 +293,7 @@ try {
       }
     }
   }
+  if (programs) process.exit(0);
   if (failures.length) {
     console.error(failures.join('\n\n'));
     process.exit(1);
