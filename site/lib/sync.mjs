@@ -12,7 +12,7 @@ import { DOCS, EDIT_BRANCH, GITHUB, SITE } from './paths.mjs';
 import { coverageGrid } from './pages.mjs';
 import { compilePairs } from './pairs.mjs';
 import { copyWasm, playgroundData } from './playground.mjs';
-import { clarityPrimitives, commandLine, knownContracts, warningsTable } from './reference.mjs';
+import { clarityPrimitives, commandLine, knownContracts, REF_CLOSE, REF_OPEN, warningsTable } from './reference.mjs';
 
 checkCuration();
 // Every figure the site quotes is read here first: a sentence that changed fails the build now.
@@ -106,7 +106,7 @@ for (const page of BUILT) {
 const reference = [['/reference/primitives/', clarityPrimitives], ['/reference/cli/', commandLine], ['/reference/contracts/', knownContracts]];
 for (const [route, generate] of reference) {
   const page = generate(route);
-  write(route, { title: page.title, description: page.description, editUrl: false, tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 2 } }, page.body);
+  write(route, { title: page.title, description: page.description, editUrl: false, tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 2 } }, [REF_OPEN, '', page.body, '', REF_CLOSE].join('\n'));
 }
 
 console.log(`site: ${BUILT.length} pages of docs/ (${links} lines with links rewritten) and ${reference.length} reference pages; ${pairs.length} pairs compiled; lucidc ${figures.version}, ` +

@@ -13,7 +13,8 @@ const cell = s => (s ?? '').replace(/\|/g, '\\|');
 const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 // Inline code as HTML, so that a form holding a backtick (clarity::`+`) is shown as written.
 const code = s => (s ? `<code>${esc(s)}</code>` : '');
-const generated = what => `<p class="lx-generated">Generated at build time from ${what}. Do not edit it here.</p>`;
+// A generated page sits in one block, which the stylesheet's rules for its tables name.
+export const REF_OPEN = '<div class="lx-ref">', REF_CLOSE = '</div>';
 
 // The families of the standard library, by the effect of each primitive.
 export const FAMILIES = [
@@ -32,7 +33,7 @@ export function clarityPrimitives(route) {
   const all = primitives();
   const out = [
     `The ${all.length} primitives of Clarity 7, by family, each with its form in Lucid: look up a Clarity name here to find how Lucid writes it. From [src/primitives.json](${github('src/primitives.json')}), the registry of the compiler; [Standard library](${relativeUrl(route, '/docs/stdlib/')}) explains each family, with examples.`,
-    '', generated('the registry of the compiler, src/primitives.json'), '',
+    '',
   ];
   let listed = 0;
   for (const [title, effects] of FAMILIES) {
@@ -49,7 +50,7 @@ export function clarityPrimitives(route) {
     out.push('');
   }
   if (listed !== all.length) throw new Error(`site: ${all.length - listed} primitives fall in no family: update FAMILIES in site/lib/reference.mjs`);
-  return { title: 'Clarity primitives', description: 'Each primitive of Clarity 7 and its Lucid form, generated from the compiler.', body: out.join('\n') };
+  return { title: 'Clarity primitives', description: 'Each primitive of Clarity 7 and its Lucid form.', body: out.join('\n') };
 }
 
 // The warnings of lucidc as a table, from src/lint.rs, each name linking to its section of
@@ -73,10 +74,9 @@ export function commandLine() {
   const commands = [...new Set([...main.matchAll(/^\s*(?:Usage:)?\s*lucidc ([a-z]+)\b/gm)].map(m => m[1]))];
   return {
     title: 'Command line',
-    description: 'lucidc --help and the help of each command, captured from the compiler at build time.',
+    description: 'lucidc --help and the help of each command.',
     body: [
-      `The help of \`${run(['--version'])}\`, captured when the site was built.`, '',
-      generated('the compiler, by running it'), '',
+      `The help of \`${run(['--version'])}\` and of each of its commands.`, '',
       '## `lucidc`', '', '```text', main, '```', '',
       ...commands.flatMap(c => [`## \`lucidc ${c}\``, '', '```text', run([c, '--help']), '```', '']),
     ].join('\n'),
@@ -103,7 +103,7 @@ export function knownContracts() {
   if (n !== siteFigures().knownContracts) throw new Error('site: src/contracts.json changed during the build');
   const out = [
     `The ${n} contracts that Lucid knows without their source: the boot contracts and the sBTC contracts. A project calls them with no dependency to declare, and the editor completes their functions. From [src/contracts.json](${github('src/contracts.json')}), which the compiler embeds: names and types only.`,
-    '', generated('the table of the compiler, src/contracts.json'), '',
+    '',
   ];
   for (const [id, c] of Object.entries(d.contracts)) {
     const full = id.includes('.') ? id : `${mainnet}.${id}`;
@@ -116,5 +116,5 @@ export function knownContracts() {
       `<details><summary>Public functions (${pub.length})</summary>${list(pub)}</details>`, '',
       `<details><summary>Read-only functions (${ro.length})</summary>${list(ro)}</details>`, '');
   }
-  return { title: 'Known contracts', description: 'The boot and sBTC contracts that Lucid knows by their interface, generated from the compiler.', body: out.join('\n') };
+  return { title: 'Known contracts', description: 'The boot and sBTC contracts that Lucid knows by their interface.', body: out.join('\n') };
 }

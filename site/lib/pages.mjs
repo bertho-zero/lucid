@@ -88,7 +88,7 @@ export function coverageGrid() {
   const cells = families.map(f => f.entries.map(e => `<span class="lx-px f${f.i}${e.alias_of ? ' is-alias' : ''}" title="${esc(`${e.lucid_name ?? e.clarity_name} → ${e.clarity_name}`)}"></span>`).join('')).join('');
   const keys = families.map(f => `<li><span class="lx-px f${f.i}" aria-hidden="true"></span>${esc(f.title)} <small>${f.entries.length}</small></li>`).join('');
   const label = `The ${all.length} primitives of Clarity 7: ${all.length - aliases} with a Lucid form, ${aliases} aliases of one.`;
-  return `<figure class="lx-cov not-content"><div class="lx-cov__cells" role="img" aria-label="${esc(label)}">${cells}</div><figcaption><p>One square per primitive of Clarity 7, by family; a hatched square is an alias. Generated from the registry of the compiler at build time.</p><ul class="lx-cov__keys">${keys}<li><span class="lx-px is-alias" aria-hidden="true"></span>Alias <small>${aliases}</small></li></ul></figcaption></figure>`;
+  return `<figure class="lx-cov not-content"><div class="lx-cov__cells" role="img" aria-label="${esc(label)}">${cells}</div><figcaption><p>One square per primitive of Clarity 7, by family; a hatched square is an alias.</p><ul class="lx-cov__keys">${keys}<li><span class="lx-px is-alias" aria-hidden="true"></span>Alias <small>${aliases}</small></li></ul></figcaption></figure>`;
 }
 
 // --------------------------------------------------------------------------- pages

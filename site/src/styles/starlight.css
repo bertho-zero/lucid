@@ -49,11 +49,10 @@ h1#_top { font-size: clamp(2.1rem, 1.6rem + 1.6vw, 2.9rem); line-height: 1.06; l
 .sl-markdown-content th { background: var(--lx-surface); }
 
 /* The generated reference. */
-.lx-generated { font-size: 0.875rem; color: var(--lx-ink-2); background: var(--lx-brand-soft); border-radius: 6px; padding: 8px 12px; }
-.sl-markdown-content:has(.lx-generated) td code { background: none; padding: 0; }
-.sl-markdown-content:has(.lx-generated) td:nth-child(2) code, .sl-markdown-content:has(.lx-generated) td:first-child a code { white-space: nowrap; }
-.sl-markdown-content:has(.lx-generated) td small { color: var(--lx-ink-3); }
-.sl-markdown-content:has(.lx-generated) td small code { white-space: normal; }
+.lx-ref td code { background: none; padding: 0; }
+.lx-ref td:nth-child(2) code, .lx-ref td:first-child a code { white-space: nowrap; }
+.lx-ref td small { color: var(--lx-ink-3); }
+.lx-ref td small code { white-space: normal; }
 .sl-markdown-content details { border: 1px solid var(--lx-rule); border-radius: 8px; padding: 0.5rem 0.9rem; }
 .sl-markdown-content details + details { margin-top: 0.5rem; }
 .sl-markdown-content summary { cursor: pointer; font-weight: 650; }
