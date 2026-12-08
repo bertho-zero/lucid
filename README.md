@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/bertho-zero/lucid/actions/workflows/ci.yml/badge.svg)](https://github.com/bertho-zero/lucid/actions/workflows/ci.yml)
 
-**[Docs](https://bertho-zero.github.io/lucid/docs/) · [Playground](https://bertho-zero.github.io/lucid/playground/) · [Install](#install-and-build) · [Changelog](CHANGELOG.md)**
+**[Website](https://bertho-zero.github.io/lucid/) · [Docs](https://bertho-zero.github.io/lucid/docs/) · [Playground](https://bertho-zero.github.io/lucid/playground/) · [Install](#install-and-build) · [Changelog](CHANGELOG.md)**
 
 Lucid is a language for Stacks smart contracts that compiles to Clarity 7: blocks, infix operators, explicit types and early exits, and every read, write and exit is there to find in the contract you publish.
 
