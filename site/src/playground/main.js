@@ -1,5 +1,6 @@
 // The playground: the compiler for WebAssembly (wasm/build.sh, through wasm/lucidc.mjs) compiles
-// the source on each change, and Shiki colours it (./render.js, loaded beside the compiler). The
+// the example on each change, its main file and the files it imports, each in a tab of the editor;
+// Shiki colours them (./render.js, loaded beside the compiler). The
 // Clarinet SDK for the Web validates the Clarity and runs it in a simnet: it loads in the
 // background once the page has compiled, or by a button when the browser asks to save data. The
 // page says what it has checked, and nothing more: "Compiled" is lucidc's verdict, "Validated by
@@ -15,6 +16,7 @@ const layer = $('.pg-layer');
 const gutter = $('.pg-gutter');
 const scroller = $('.pg-source .pg-scroll');
 const select = $('#pg-example');
+const srcTabs = $('[data-src-tabs]');
 const outTabs = $('[data-out-tabs]');
 const outCode = $('[data-out-code]');
 const problems = $('[data-problems]');
@@ -26,7 +28,9 @@ const WALLET = 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5';
 const ACCOUNTS = [['deployer', DEPLOYER], ['wallet_1', WALLET]];
 
 let data, lucidc, lines;
-const state = { example: null, out: null, tab: 0, verdict: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {} };
+// `files`: the text, the selection and the scroll of each file of the example that the editor
+// shows (the main file, then those it imports); `active`: the one in the editor.
+const state = { example: null, files: new Map(), active: null, out: null, tab: 0, verdict: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {} };
 window.__playground = state;
 
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -48,22 +52,33 @@ async function inflate(code) {
   const stream = new Blob([unb64(code)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   return new Response(stream).text();
 }
+// The link keeps the example and every file of it that was edited, as JSON, compressed:
+// `#example=collectible&files=…`. An unedited file is the repository's. A link of the first
+// playground, `&source=…`, carries the main file only.
+const editable = ex => [ex.file, ...ex.imports];
+const textOf = path => state.files.get(path)?.text ?? data.files[path];
 async function readHash() {
   const params = new URLSearchParams(location.hash.slice(1));
   const example = data.examples.find(e => e.slug === params.get('example')) ?? data.examples.find(e => e.slug === 'token') ?? data.examples[0];
-  let source = data.files[example.file];
-  if (params.get('source')) {
-    try { source = await inflate(params.get('source')); } catch { /* the example, as it is */ }
-  }
-  return { example, source };
+  const texts = {};
+  try {
+    if (params.get('files')) {
+      const given = JSON.parse(await inflate(params.get('files')));
+      for (const path of editable(example)) if (typeof given[path] === 'string') texts[path] = given[path];
+    } else if (params.get('source')) texts[example.file] = await inflate(params.get('source'));
+  } catch { /* the example, as it is */ }
+  return { example, texts };
+}
+async function hashFor() {
+  const ex = state.example;
+  const edited = editable(ex).filter(p => textOf(p) !== data.files[p]);
+  return `#example=${ex.slug}` + (edited.length ? `&files=${await deflate(JSON.stringify(Object.fromEntries(edited.map(p => [p, textOf(p)]))))}` : '');
 }
 let hashTimer;
 function writeHash() {
   clearTimeout(hashTimer);
   hashTimer = setTimeout(async () => {
-    const ex = state.example;
-    const changed = input.value !== data.files[ex.file];
-    const hash = `#example=${ex.slug}` + (changed ? `&source=${await deflate(input.value)}` : '');
+    const hash = await hashFor();
     if (location.hash !== hash) history.replaceState(null, '', hash);
   }, 250);
 }
@@ -94,7 +109,7 @@ function marksOf(diagnostics, file, source) {
 function paintSource() {
   const started = performance.now();
   const source = input.value;
-  const marks = state.out ? marksOf(state.out.diagnostics, state.example.file, source) : [];
+  const marks = state.out ? marksOf(state.out.diagnostics, state.active, source) : [];
   layer.innerHTML = lines(source, 'lucid', marks).join('\n') + '\n';
   const count = source.split('\n').length;
   if (Number(gutter.dataset.lines) !== count) {
@@ -132,6 +147,7 @@ function revealCaret() {
 }
 let compileTimer;
 input.addEventListener('input', () => {
+  state.files.get(state.active).text = input.value;
   paintSource();
   revealCaret();
   writeHash();
@@ -142,7 +158,8 @@ input.addEventListener('input', () => {
 input.addEventListener('keyup', revealCaret);
 input.addEventListener('click', revealCaret);
 function selectRange(d) {
-  if (!d.range || d.file !== state.example.file) return;
+  if (!d.range || !state.files.has(d.file)) return;
+  if (d.file !== state.active) show(d.file);
   const rows = input.value.split('\n');
   const offset = (line, column) => rows.slice(0, line - 1).reduce((n, r) => n + r.length + 1, 0) + charToUnit(rows[line - 1] ?? '', column);
   input.focus();
@@ -150,11 +167,52 @@ function selectRange(d) {
   revealCaret();
 }
 
+// The tabs of the files: a tablist, its tabs reached with the arrow keys, Home and End. A file
+// with an error has a mark.
+function renderTabs() {
+  const failing = new Set((state.out?.diagnostics ?? []).filter(d => d.severity === 'error').map(d => d.file));
+  srcTabs.innerHTML = editable(state.example).map((path, i) => {
+    const on = path === state.active;
+    return `<button type="button" role="tab" class="pg-tab" id="pg-file-${i}" aria-controls="pg-source-panel" aria-selected="${on}" tabindex="${on ? 0 : -1}" data-path="${esc(path)}">${esc(path)}${failing.has(path) ? '<span class="pg-tab__mark" aria-hidden="true"></span><span class="pg-sr">, with errors</span>' : ''}</button>`;
+  }).join('');
+  $('#pg-source-panel').setAttribute('aria-labelledby', srcTabs.querySelector('[aria-selected="true"]').id);
+}
+// Shows a file in the editor, with its own selection and scroll.
+function show(path) {
+  const leaving = state.files.get(state.active);
+  if (leaving) Object.assign(leaving, { start: input.selectionStart, end: input.selectionEnd, scroll: scroller.scrollTop, left: scroller.scrollLeft });
+  state.active = path;
+  const file = state.files.get(path);
+  input.value = file.text;
+  input.setAttribute('aria-label', `Lucid source, ${path}`);
+  input.setSelectionRange(file.start, file.end);
+  paintSource();
+  scroller.scrollTop = file.scroll;
+  scroller.scrollLeft = file.left;
+  renderTabs();
+}
+srcTabs.addEventListener('click', e => {
+  const tab = e.target.closest('[data-path]');
+  if (tab && tab.dataset.path !== state.active) show(tab.dataset.path);
+});
+srcTabs.addEventListener('keydown', e => {
+  const tabs = [...srcTabs.querySelectorAll('[role="tab"]')];
+  const at = tabs.indexOf(document.activeElement);
+  if (at < 0) return;
+  const to = { ArrowRight: (at + 1) % tabs.length, ArrowLeft: (at - 1 + tabs.length) % tabs.length, Home: 0, End: tabs.length - 1 }[e.key];
+  if (to === undefined) return;
+  e.preventDefault();
+  show(tabs[to].dataset.path);
+  srcTabs.querySelector(`[data-path="${CSS.escape(tabs[to].dataset.path)}"]`).focus();
+});
+
 // ---------------------------------------------------------------- compiling
 function compile() {
   const ex = state.example;
   const started = performance.now();
-  const out = lucidc.compile({ file: ex.file, source: input.value, files: data.files, dependencies: ex.dependencies, contract_name: ex.contract });
+  const files = { ...data.files };
+  for (const [path, f] of state.files) files[path] = f.text;
+  const out = lucidc.compile({ file: ex.file, source: files[ex.file], files, dependencies: ex.dependencies, contract_name: ex.contract });
   const took = performance.now() - started;
   state.out = out;
   state.timings.compile = took;
@@ -164,6 +222,7 @@ function compile() {
   else setState('lucid', 'error', `Not compiled: ${errors.length} error${errors.length === 1 ? '' : 's'}`);
   if (state.tab >= out.contracts.length) state.tab = 0;
   paintSource();
+  renderTabs();
   paintOutput();
   paintProblems();
   if (state.sdkStatus === 'ready' && out.contracts.length) scheduleValidation();
@@ -191,7 +250,7 @@ function paintProblems() {
   const own = state.out.diagnostics;
   const clarinet = state.verdict?.generation === state.generation ? state.verdict.errors : [];
   const items = [
-    ...own.map((d, i) => `<li><button type="button" data-problem="${i}"${d.range && d.file === state.example.file ? '' : ' disabled'}>
+    ...own.map((d, i) => `<li><button type="button" data-problem="${i}"${d.range && state.files.has(d.file) ? '' : ' disabled'}>
       <span class="pg-sev pg-sev--${d.severity}">${d.severity}${d.name ? ` <code>${esc(d.name)}</code>` : ''}</span>
       <span class="pg-msg">${esc(d.message)}</span>
       <span class="pg-at">${esc(d.file ?? '')}${d.range ? `:${d.range.start.line}:${d.range.start.column}` : ''} · ${esc(d.origin)}</span></button></li>`),
@@ -404,39 +463,35 @@ function call(fnName, values, sender) {
 }
 
 // ---------------------------------------------------------------- examples, link, reset
-async function open({ example, source }) {
+async function open({ example, texts = {} }) {
   state.example = example;
   state.tab = 0;
   state.run = null;
   select.value = example.slug;
-  input.value = source;
-  input.setAttribute('aria-label', `Lucid source, ${example.file}`);
-  $('[data-file]').textContent = example.file;
-  $('[data-uses]').innerHTML = example.uses.length ? `with ${example.uses.map(u => `<a href="${esc(root.dataset.repo)}examples/${esc(u)}">${esc(u)}</a>`).join(', ')}` : '';
-  scroller.scrollTop = 0;
+  state.files = new Map(editable(example).map(p => [p, { text: texts[p] ?? data.files[p], start: 0, end: 0, scroll: 0, left: 0 }]));
+  state.active = null;
+  show(example.file);
   invalidate();
   compile();
 }
 select.addEventListener('change', () => {
-  const example = data.examples.find(e => e.slug === select.value);
-  open({ example, source: data.files[example.file] });
+  open({ example: data.examples.find(e => e.slug === select.value) });
   writeHash();
 });
 $('[data-reset]').addEventListener('click', () => {
-  open({ example: state.example, source: data.files[state.example.file] });
+  open({ example: state.example });
   writeHash();
 });
 $('[data-copy-link]').addEventListener('click', async e => {
   const b = e.currentTarget;
-  const ex = state.example;
-  const changed = input.value !== data.files[ex.file];
-  const url = location.href.split('#')[0] + `#example=${ex.slug}` + (changed ? `&source=${await deflate(input.value)}` : '');
+  const url = location.href.split('#')[0] + await hashFor();
   try { await navigator.clipboard.writeText(url); b.textContent = 'Link copied'; } catch { b.textContent = 'Copy failed'; }
   setTimeout(() => (b.textContent = 'Copy link'), 1600);
 });
 addEventListener('hashchange', async () => {
   const wanted = await readHash();
-  if (wanted.example !== state.example || wanted.source !== input.value) open(wanted);
+  const same = wanted.example === state.example && editable(wanted.example).every(p => (wanted.texts[p] ?? data.files[p]) === textOf(p));
+  if (!same) open(wanted);
 });
 
 // ---------------------------------------------------------------- start

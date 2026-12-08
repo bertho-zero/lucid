@@ -9,7 +9,6 @@ import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import Site from '../layouts/Site.astro';
 import '../styles/playground.css';
-import { github } from '../../lib/curation.mjs';
 import { REPO, SITE } from '../../lib/paths.mjs';
 import { highlighter } from '../playground/render.js';
 import { SDK_LICENCES } from '../../lib/licences.mjs';
@@ -31,7 +30,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const count = source.split('\n').length;
 ---
 <Site title="Playground" description="Write Lucid in the browser: compiled by lucidc in the page, validated and run by the Clarinet SDK." full>
-  <div class="pg" data-playground data-repo={github('examples').replace(/examples$/, '')}>
+  <div class="pg" data-playground>
     <div class="pg-bar">
       <h1 class="pg-title">Playground</h1>
       <label class="pg-field pg-field--inline"><span>Example</span>
@@ -47,8 +46,10 @@ const count = source.split('\n').length;
     </div>
 
     <section class="pg-panel pg-source" aria-label="Lucid source">
-      <div class="pg-head"><span class="pg-tab" aria-selected="true" data-file>{example.file}</span><span class="pg-uses" data-uses></span></div>
-      <div class="pg-scroll">
+      <div class="pg-head" role="tablist" aria-label="Files of the example" data-src-tabs>
+        {[example.file, ...example.imports].map((path, i) => <button type="button" role="tab" class="pg-tab" id={`pg-file-${i}`} aria-controls="pg-source-panel" aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1} data-path={path}>{path}</button>)}
+      </div>
+      <div class="pg-scroll" id="pg-source-panel" role="tabpanel" aria-labelledby="pg-file-0">
         <div class="pg-stack">
           <div class="pg-gutter pg-code" aria-hidden="true" data-lines={count}>{Array.from({ length: count }, (_, i) => i + 1).join('\n')}</div>
           <div class="pg-cell">

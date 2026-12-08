@@ -12,6 +12,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deflateRawSync } from 'node:zlib';
 import { chromium } from 'playwright-core';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -104,13 +105,68 @@ try {
   const problem = page.locator('[data-problems] li').first();
   assert.match(await problem.textContent(), new RegExp(`Token\\.luc:${line}:${column}`), 'the list does not give the place of the error');
   assert.match(await problem.textContent(), /amont/);
-  await page.waitForFunction(() => location.hash.includes('source='));
+  await page.waitForFunction(() => location.hash.includes('files='));
   const link = page.url();
   const again = await (await browser.newContext()).newPage();
   await again.goto(link);
   await again.locator('[data-lucid][data-state="error"]').waitFor();
   assert.equal(await again.locator('textarea').inputValue(), broken, 'the link does not reopen the source');
   await again.context().close();
+
+  // 3b. The files an example imports have their own tab: an error in one is listed with its
+  // file, underlined in its tab and marked on it; the list switches to it; the link keeps every
+  // edited file; a link of the first playground, with the main source only, still opens.
+  await page.selectOption('#pg-example', 'collectible');
+  await lucid.and(page.locator('[data-state="ok"]')).waitFor();
+  const tabs = page.locator('[data-src-tabs] [role="tab"]');
+  assert.deepEqual(await tabs.allTextContents(), ['Collectible.luc', 'types/Sale.luc']);
+  const sale = readFileSync(join(repo, 'examples', 'types', 'Sale.luc'), 'utf8');
+  await page.click('[data-src-tabs] [data-path="types/Sale.luc"]');
+  assert.equal(await page.locator('[data-path="types/Sale.luc"]').getAttribute('aria-selected'), 'true');
+  assert.equal(await page.locator('textarea').inputValue(), sale);
+  const brokenSale = sale.replace('revision: uint,', 'revision uint,');
+  assert.notEqual(brokenSale, sale, 'types/Sale.luc changed: update tests/playground.mjs');
+  const saleLine = brokenSale.split('\n').findIndex(l => l.includes('revision uint,')) + 1;
+  const saleColumn = brokenSale.split('\n')[saleLine - 1].indexOf('uint') + 1;
+  await page.locator('textarea').fill(brokenSale);
+  await lucid.and(page.locator('[data-state="error"]')).waitFor();
+  const saleProblem = page.locator('[data-problems] li', { hasText: `types/Sale.luc:${saleLine}:${saleColumn}` });
+  assert.equal(await saleProblem.count(), 1, 'the error of types/Sale.luc is not listed with its file');
+  assert.equal(await page.locator('.pg-layer .pg-mark--error').first().textContent(), 'uint', 'the error is not underlined in its tab');
+  assert.equal(await page.locator('[data-path="types/Sale.luc"] .pg-tab__mark').count(), 1, 'the tab of the file has no error mark');
+  assert.equal(await page.locator('[data-path="Collectible.luc"] .pg-tab__mark').count(), 0);
+  // The keyboard moves between the tabs.
+  await page.locator('[data-path="types/Sale.luc"]').focus();
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await page.locator('[data-path="Collectible.luc"]').getAttribute('aria-selected'), 'true');
+  const main = readFileSync(join(repo, 'examples', 'Collectible.luc'), 'utf8');
+  assert.equal(await page.locator('textarea').inputValue(), main);
+  // From the main file, the problem opens its file and selects its range.
+  await saleProblem.locator('button').click();
+  assert.equal(await page.locator('[data-path="types/Sale.luc"]').getAttribute('aria-selected'), 'true', 'the problem does not open its file');
+  assert.equal(await page.locator('textarea').evaluate(t => t.value.slice(t.selectionStart, t.selectionEnd)), 'uint');
+  // Both files edited, then the link.
+  await page.click('[data-src-tabs] [data-path="Collectible.luc"]');
+  const editedMain = main.replace(/\n$/, '\n// edited in the playground\n');
+  await page.locator('textarea').fill(editedMain);
+  await page.waitForFunction(() => location.hash.includes('files='));
+  await page.waitForTimeout(400);
+  const both = await (await browser.newContext()).newPage();
+  await both.goto(page.url());
+  await both.locator('[data-lucid][data-state="error"]').waitFor();
+  assert.equal(await both.locator('textarea').inputValue(), editedMain, 'the link does not keep the main file');
+  await both.click('[data-src-tabs] [data-path="types/Sale.luc"]');
+  assert.equal(await both.locator('textarea').inputValue(), brokenSale, 'the link does not keep the imported file');
+  await both.context().close();
+  const old = await (await browser.newContext()).newPage();
+  const tokenEdited = source.replace('require(amount > 0, ZERO_AMOUNT);', 'require(amount >= 1, ZERO_AMOUNT);');
+  const b64url = buf => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  await old.goto(`${origin}${BASE}playground/#example=token&source=${b64url(deflateRawSync(Buffer.from(tokenEdited)))}`);
+  await old.locator('[data-lucid][data-state="ok"]').waitFor();
+  assert.equal(await old.locator('textarea').inputValue(), tokenEdited, 'an old link with the main source does not open');
+  await old.context().close();
+  await page.selectOption('#pg-example', 'token');
+  await lucid.and(page.locator('[data-state="ok"]')).waitFor();
 
   // All of the above happened while the SDK was loading.
   assert.ok(asked, 'the SDK was not requested by itself');
@@ -183,7 +239,7 @@ try {
   assert.deepEqual(errors, [], 'errors in the page');
   assert.deepEqual(outside, [], 'requests outside the site');
   const t = v => `${Math.round(v)} ms`;
-  console.log(`playground: ${slugs.length} examples compiled to the Clarity of examples/clarity/; an error underlined at Token.luc:${line}:${column} and reopened from its link; ` +
+  console.log(`playground: ${slugs.length} examples compiled to the Clarity of examples/clarity/; an error underlined at Token.luc:${line}:${column} and reopened from its link; Collectible's types/Sale.luc in its tab, its error listed, marked, opened from the list, both files kept by the link, an old link opened; ` +
     `the SDK loaded by itself while they compiled, then the token validated with no click, mint, balance and a refused mint called, a recursion refused by Clarinet; a failed load retried; nothing loaded under save-data until the button · ready in ${t(ready)} (compiler and data ${t(timings.load)}), ` +
     `a compilation ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), the SDK loaded in ${t(sdkLoad)} (on the button, nothing held back), a validation ${t(timings.validations.find(v => v.accepted).took)} (deployment of the SIP traits and the token in a new simnet)`);
 } finally {

@@ -3,7 +3,7 @@
 // deploys them, the files they import, the SIP traits that Clarinet needs beside them, and the
 // grammars and themes of the site's code blocks, which Shiki uses in the page.
 import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, posix, relative } from 'node:path';
 import { EXAMPLE_GROUPS, kebab } from './curation.mjs';
 import { clarityGrammar, lucidDark, lucidGrammar, lucidLight } from './palette.mjs';
 import { LUCID_WASM, REPO } from './paths.mjs';
@@ -21,22 +21,32 @@ export function playgroundData() {
     const file = `${name}.luc`;
     const contract = manifest.contracts.find(c => c.source === `examples/${file}`);
     if (!contract) throw new Error(`site: examples/${file} is not in lucid.json`);
-    // The contracts it imports by name (`from .name;`), and theirs, as `--dep NAME=FILE`.
+    // The files it imports (`from "./path.luc"`), and theirs: the playground edits them beside it.
+    const imports = [];
+    const importsOf = source => {
+      for (const [, path] of files[source].matchAll(/\bfrom\s+"(\.{1,2}\/[^"]+)"/g)) {
+        const target = posix.normalize(posix.join(posix.dirname(source), path));
+        if (!files[target]) throw new Error(`site: examples/${source} imports ${path}, which is not in examples/`);
+        if (target === file || imports.includes(target)) continue;
+        imports.push(target);
+        importsOf(target);
+      }
+    };
+    importsOf(file);
+    // The contracts it imports by name (`from .name;`), and theirs, as `--dep NAME=FILE`: their
+    // Clarity is shown, their source is not edited.
     const dependencies = [];
-    const uses = new Set();
     const visit = source => {
-      for (const [, path] of files[source].matchAll(/\bfrom\s+"\.\/([^"]+)"/g)) uses.add(path);
       for (const [, called] of files[source].matchAll(/\bfrom\s+\.([\w-]+)\s*;/g)) {
         const dep = called.replace(/_/g, '-');
         if (!byName.has(dep)) throw new Error(`site: examples/${source} imports .${called}, which lucid.json does not deploy`);
         if (dep === contract.name || dependencies.some(d => d.name === dep)) continue;
         dependencies.push({ name: dep, file: byName.get(dep) });
-        uses.add(byName.get(dep));
         visit(byName.get(dep));
       }
     };
     visit(file);
-    return { name, slug: kebab(name), contract: contract.name, file, dependencies, uses: [...uses].sort() };
+    return { name, slug: kebab(name), contract: contract.name, file, imports, dependencies };
   });
   // The SIP traits that the examples implement or take, deployed at their mainnet address.
   const traitDir = join(REPO, 'src', 'traits');
