@@ -2,19 +2,15 @@
 
 [![CI](https://github.com/bertho-zero/lucid/actions/workflows/ci.yml/badge.svg)](https://github.com/bertho-zero/lucid/actions/workflows/ci.yml)
 
-Lucid is a language for Stacks smart contracts that compiles to Clarity 7. It gives Clarity a syntax with blocks, infix operators, explicit types and early exits, and nothing else: every Lucid operation maps to a read, a write or an exit that you can find in the produced Clarity file, and that file is the contract you publish.
+**[Docs](https://bertho-zero.github.io/lucid/docs/) · [Playground](https://bertho-zero.github.io/lucid/playground/) · [Install](#install-and-build) · [Changelog](CHANGELOG.md)**
 
-The compiler, `lucidc`, is written in Rust. It checks names and types itself, gives its diagnostics in Lucid terms on the faulty expression, then has Clarinet validate the contract it produces.
+Lucid is a language for Stacks smart contracts that compiles to Clarity 7: blocks, infix operators, explicit types and early exits, and every read, write and exit is there to find in the contract you publish.
 
-## Why Lucid
-
-- **The published contract stays readable.** Lucid adds no runtime and no function you did not write: `require(c, ERR)` is `(asserts! c ERR)`, `m[k] = v;` is `(map-set m k v)`, `x?` is `(try! x)`. A name has one spelling in each language, `last_id` ↔ `last-id`, in both directions.
-- **Errors before deployment, in Lucid terms.** The type checker answers before Clarinet, in one or two milliseconds, at the position of the faulty expression, and never refuses a program that Clarinet accepts. Twenty warnings flag constructs that compile but often hide a defect (`x!` that aborts without an error code, `tx.sender` inside `as contract`, an ignored `insert`, the time of the current block, always `none`, a token transfer from a sender that nothing checks, `10 ^ 6` written for a power…), and the lints that Clarinet finds in the produced Clarity are relayed.
-- **Measured, not claimed.** Of the 148 entries active in Clarity 7, 146 have a dedicated Lucid form and the 2 others are aliases of one (`element-at`, `index-of`): none needs the qualified form `clarity::name(…)` any more (42 in 0.13.0), nor an embedded `clarity` block (4 in 0.11.0). The qualified form stays accepted, and names a native function for `map`, `filter` and `fold`. Every form is compiled and executed in simnet; the [coverage matrix](docs/coverage-matrix.html) shows the examples. Fourteen real contracts (DeFi lending, NFT collection, DAO, multisig, treasury, BNS resolver, and the six contracts of the Esbee DAO system, a pooled pox-5 staker with its receipts, treasury, sBTC bridge and DAO) were ported and are compared in simnet with their originals: results, events, balances and ABI, over 1,368 steps.
+The site goes live with the release of 0.15. Until then, its documentation is in [docs/](docs/README.md).
 
 ## Example
 
-[examples/Token.luc](examples/Token.luc): the deployer can mint a capped fungible token, and the contract counts the mints of each recipient. Its `///` comments document it: the compiler checks the names they give and the errors that each function returns, and can copy them into the Clarity ([Documenting a contract](docs/documentation.md)).
+[examples/Token.luc](examples/Token.luc), a capped token that only its deployer can mint:
 
 ```lucid
 /// A token with a capped supply, which only its deployer can mint, and which counts the mints of
@@ -48,7 +44,7 @@ contract Token {
 }
 ```
 
-The compiler produces [examples/clarity/token.clar](examples/clarity/token.clar):
+The Clarity that the compiler writes for it, [examples/clarity/token.clar](examples/clarity/token.clar):
 
 ```clarity
 (define-constant OWNER tx-sender)
@@ -77,7 +73,12 @@ The compiler produces [examples/clarity/token.clar](examples/clarity/token.clar)
   (ft-get-balance token who))
 ```
 
-A mistake is reported on the Lucid source, before Clarinet runs:
+## Why Lucid
+
+Lucid changes how you write Clarity, not what runs: each form becomes the Clarity you would write by hand, and that file is the contract.
+
+- **The published contract stays readable.** Lucid adds no runtime and no function you did not write: `require(c, ERR)` is `(asserts! c ERR)`, `m[k] = v;` is `(map-set m k v)`, `x?` is `(try! x)`. A name has one spelling in each language, `last_id` and `last-id`.
+- **Mistakes are caught before deployment, in Lucid terms.** The compiler checks names and types itself, on the faulty expression, before Clarinet runs:
 
 <!-- lucid program Vault.luc
 contract Vault {
@@ -94,53 +95,49 @@ Vault.luc:5:16: error: return type: `balance` is declared to return uint, but th
    |                ^^^^^^^^^^^^^
 ```
 
+- **Measured, not claimed.** Every primitive of Clarity 7 has a Lucid form, real contracts deployed on mainnet are ported and compared with their originals, and the type checker is compared with Clarinet on every contract the tests compile: [How Lucid is verified](https://bertho-zero.github.io/lucid/docs/verification/) gives the figures of this edition.
+
 ## Install and build
 
-Requirements: Linux x86-64, Rust 1.100 or later, and [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) in the `PATH` (the compiler calls it to validate each contract; `CLARINET=/path` or `--clarinet PATH` selects another binary).
+Building from a clone is what works today. It needs Linux x86-64, Rust ([rust-toolchain.toml](rust-toolchain.toml) pins the version, which rustup installs) and [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) in the `PATH`, which validates every contract the compiler writes.
 
 ```bash
-cargo build --release --locked      # produces target/release/lucidc
+git clone https://github.com/bertho-zero/lucid && cd lucid && cargo install --locked --path .
+lucidc new my-token                # a project: lucid.json and a token in src/
+cd my-token && lucidc build        # its Clarity in contracts/, validated by Clarinet
 ```
 
-## Quick start
+`cargo install --locked --git https://github.com/bertho-zero/lucid lucidc` is planned for the release. [Building a project](https://bertho-zero.github.io/lucid/docs/project/) describes the other commands: `lucidc check`, `lucidc fmt`, `lucidc deps` and a contract compiled alone. [Editors](https://bertho-zero.github.io/lucid/editors/) sets up the language server, `lucidc lsp`, in VS Code, Neovim and Helix.
 
-Compile one contract to Clarity (without `-o`, the checked contract is written to standard output):
+## What Lucid adds, and what it never adds
 
-```bash
-./target/release/lucidc examples/Token.luc --contract-name token -o token.clar
-```
+Lucid adds a syntax, and the tools that check it:
 
-Compile the nine example contracts as one Clarinet project, described by [lucid.json](lucid.json), and call the token in a console:
+- blocks, infix operators, explicit types and early exits, each the Clarity you would write by hand;
+- a type checker that answers before Clarinet, and never refuses a program that Clarinet accepts;
+- [warnings](https://bertho-zero.github.io/lucid/reference/warnings/) for code that compiles but often hides a defect, with the lints of Clarinet on the Lucid line;
+- doc comments whose names and errors the compiler checks;
+- a formatter, `lucidc fmt`, and a language server, `lucidc lsp`.
 
-```bash
-manifest=$(./target/release/lucidc build) &&
-  clarinet console -m "$manifest" -e '(contract-call? .clarity-coin get-symbol)'
-# (ok "CC")
-```
+It never adds a runtime, a hidden call or a guessed default. Tests in simnet, deployment plans and the console stay Clarinet's: `lucidc build` writes the Clarity and the `Clarinet.toml` they use. [Why Lucid](https://bertho-zero.github.io/lucid/why/) sets each form beside its Clarity, and lists what was proposed and refused.
 
-`lucidc new NAME` starts a project from one of these examples, a token, an NFT, a marketplace or a DAO ([Starting a project](docs/project.md#starting-a-project-lucidc-new)). `lucidc build` prints the path of the `Clarinet.toml` it produced, under `build/4.1/`, and writes the Clarity to publish in the `out_dir` of [lucid.json](lucid.json), `examples/clarity/`; `lucidc build --check` checks it without writing anything, and `lucidc check` checks the sources without writing anything nor comparing them. [Building a project](docs/project.md) describes the manifest, dependencies on deployed contracts and the build outputs; the [examples](docs/examples.md) page lists what each example shows. `lucidc fmt` lays out the sources in the one layout of Lucid, and `lucidc fmt --check` checks it ([Formatting](docs/formatting.md)). [Editors](docs/editors.md) describes the language server, `lucidc lsp`, the VS Code extension, its client, the configuration of Neovim and Helix, the tree-sitter grammar of Lucid, and how another editor shows the diagnostics of `lucidc check`.
+## Limits
 
-## Project status
+- One target: Clarity 7, at epoch 4.1. It is active on testnet, and on mainnet from Bitcoin block 979,500 (SIP-046). A Lucid contract can still call contracts deployed in earlier versions.
+- Clarinet 4.2.0 is required: it validates every contract the compiler writes.
+- Before 1.0, the language changes in breaking ways. A removed form is refused with a message that gives the new one, and the [changelog](CHANGELOG.md) records each change.
+- Lucid is young: no contract written in it runs on mainnet yet.
+- The compiler is built from source, on Linux x86-64.
 
-Lucid 0.14.0 targets Clarity 7 at epoch 4.1, its only target. Clarity 7 is active on testnet and activates on mainnet at Bitcoin block 979,500 (SIP-046), expected around December 9, 2026. A Lucid contract can still call contracts deployed in earlier Clarity versions.
+## Learn more
 
-The language is before 1.0 and still changes in breaking ways: a removed form is refused with a message that gives the new one, and [docs/migration.md](docs/migration.md) lists the changes. The [changelog](CHANGELOG.md) records each version with its measurements, the last one 0.14.0 (the language server `lucidc lsp`, with diagnostics while typing, hover, go to definition, completion and semantic tokens, the VS Code extension « Lucid for Stacks » as its client, a tree-sitter grammar, a Lucid form for every primitive of Clarity 7, and the Esbee DAO system in the corpus); the [roadmap](PLAN.md) gives the next version, v0.15: the typed interfaces of the contracts a project calls without their source, addresses per network, and adoption.
-
-## Documentation
-
-- [Language guide](docs/README.md): naming, values and types, storage, control flow, errors, lists, asset outflows, contracts, imports and traits, standard library, warnings.
-- [Specification](SPEC.md): grammar, typing rules and translation to Clarity.
-- [How Lucid is verified](docs/verification.md): the test suites, the documentation snippets, the coverage matrix, the concordance oracle, mutations and the corpus of real contracts ([provenance](corpus/SOURCES.md), [friction log](corpus/BACKLOG.md)); [Running the tests](docs/testing.md).
-- [Contributing](CONTRIBUTING.md): build, verification commands, continuous integration, issues and the invariants every change keeps.
-- [Security policy](SECURITY.md): a miscompilation that can lose funds is reported privately; supported versions and scope.
+- [The documentation](https://bertho-zero.github.io/lucid/docs/), in the repository as [docs/](docs/README.md): the language, the compiler, the guides from Solidity and from Clarity, and [how Lucid is verified](docs/verification.md).
+- [The playground](https://bertho-zero.github.io/lucid/playground/): the compiler in the browser, with the Clarinet SDK.
+- [The specification](SPEC.md), the [roadmap](PLAN.md) and the [changelog](CHANGELOG.md).
+- [Contributing](CONTRIBUTING.md): the build, the checks that every change passes, and the invariants it keeps. [Security](SECURITY.md): a miscompilation that can lose funds is reported privately.
 
 ## License
 
-Lucid is licensed under either of
+Lucid is licensed under either of the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)) or the MIT license ([LICENSE-MIT](LICENSE-MIT)), at your option. Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Lucid by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
 
-- the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)), or
-- the MIT license ([LICENSE-MIT](LICENSE-MIT)),
-
-at your option. Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Lucid by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
-
-The contracts of the corpus keep their own licences, listed in [corpus/SOURCES.md](corpus/SOURCES.md) (MIT licence texts in [corpus/LICENSES/](corpus/LICENSES/)). No binary is distributed: Cargo fetches the Rust dependencies with their own licences.
+The contracts of the corpus keep their own licences, listed in [corpus/SOURCES.md](corpus/SOURCES.md), with their texts in [corpus/LICENSES/](corpus/LICENSES/). [Licences](https://bertho-zero.github.io/lucid/licences/) lists those of what the site serves.

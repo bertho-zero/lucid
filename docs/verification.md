@@ -352,7 +352,7 @@ Doc comments published in the Clarity change nothing but its size and its cost. 
 
 The output shown in the guide is the output of the compiler. The suite of the documentation compiles every Lucid program of README.md, SPEC.md and docs/, and compares it with the Clarity and the diagnostics shown next to it ([Documentation snippets](testing.md#documentation-snippets)). In this edition, the 25 pages hold 69 programs compiled, 7 refused as shown, 56 programs not shown whose diagnostics are, and 3 files; 128 forms of Clarity and 51 blocks of diagnostics are compared exactly, two of them as JSON; 10 examples of [Formatting](formatting.md) are formatted as shown; 11 fragments are not compiled.
 
-Not checked, and counted with their reason: 3 blocks of Clarity after a fragment, 6 errors of the command line or the manifest, 1 error without a position as JSON, and the blocks of commands, grammar, JSON, YAML, TOML, Lua and plain text (38, among them the output of `lucidc build --check`, whose paths are absolute, and the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks).
+Not checked, and counted with their reason: 3 blocks of Clarity after a fragment, 6 errors of the command line or the manifest, 1 error without a position as JSON, and the blocks of commands, grammar, JSON, YAML, TOML, Lua and plain text (36, among them the output of `lucidc build --check`, whose paths are absolute, and the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks).
 
 ## Coverage matrix
 
