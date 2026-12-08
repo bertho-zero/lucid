@@ -83,7 +83,7 @@ function insertWarnings(body) {
 }
 
 // A source as someone may write it, ```lucid unformatted, and the block after it, its text formatted
-// (the docs suite checks the pair): on the site, labelled Before and After in place of the language.
+// (the docs suite checks the pair): on the site, titled Before and After, the language kept.
 function labelFormatted(body) {
   let after = false;
   for (let i = 0; i < body.length; i++) {

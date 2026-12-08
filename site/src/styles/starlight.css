@@ -81,29 +81,22 @@ h1#_top { font-size: clamp(2.1rem, 1.6rem + 1.6vw, 2.9rem); line-height: 1.06; l
 
 /* The language of a Lucid or Clarity block, small in its top right corner. It gives way to the copy
    button, which takes that corner on hover, and moves left of it where the button always shows. */
-.expressive-code .frame:not(.has-title):has(> pre[data-language="lucid"])::after,
-.expressive-code .frame:not(.has-title):has(> pre[data-language="clarity"])::after {
+.expressive-code .frame:has(> pre[data-language="lucid"])::after,
+.expressive-code .frame:has(> pre[data-language="clarity"])::after {
   position: absolute; top: 0.45rem; right: 0.6rem; z-index: 1; pointer-events: none;
   padding: 0 0.3rem; border-radius: 4px; background: var(--ec-codeBg);
   font: 600 0.6875rem/1.6 var(--lx-font); letter-spacing: 0.02em; color: var(--lx-ink-3);
   transition: opacity 0.15s;
 }
-.expressive-code .frame:not(.has-title):has(> pre[data-language="lucid"])::after { content: 'Lucid'; }
-.expressive-code .frame:not(.has-title):has(> pre[data-language="clarity"])::after { content: 'Clarity'; }
+.expressive-code .frame:has(> pre[data-language="lucid"])::after { content: 'Lucid'; }
+.expressive-code .frame:has(> pre[data-language="clarity"])::after { content: 'Clarity'; }
 .expressive-code .frame:is(:hover, :focus-within)::after { opacity: 0; }
 @media (hover: none) { .expressive-code .frame::after { right: 3rem; } }
-/* A titled block (Before and After on Formatting) shows its title in the same corner, the same way. */
-.expressive-code .frame.has-title:not(.is-terminal) .header {
-  position: absolute; top: 0.45rem; right: 0.6rem; z-index: 1; pointer-events: none;
-  background: none; border: 0; padding: 0; min-height: 0; transition: opacity 0.15s;
-}
+/* A titled block (Before and After on Formatting): its title on a quiet row of the code's own
+   background, not an editor's tab; the language stays in the corner. */
+.expressive-code .frame.has-title:not(.is-terminal) .header { background: var(--ec-codeBg); border-bottom: 0; }
 .expressive-code .frame.has-title:not(.is-terminal) .header::before,
-.expressive-code .frame.has-title:not(.is-terminal) .header::after,
 .expressive-code .frame.has-title:not(.is-terminal) .title::after { display: none; }
 .expressive-code .frame.has-title:not(.is-terminal) .title {
-  padding: 0 0.3rem; border: 0; border-radius: 4px; background: var(--ec-codeBg);
-  font: 600 0.6875rem/1.6 var(--lx-font); letter-spacing: 0.02em; color: var(--lx-ink-3);
+  border: 0; background: none; color: var(--lx-ink-2); font: 600 0.75rem/1.6 var(--lx-font);
 }
-.expressive-code .frame.has-title:not(.is-terminal) pre { border-radius: inherit; border-top: var(--ec-brdWd) solid var(--ec-brdCol); }
-.expressive-code .frame.has-title:not(.is-terminal):is(:hover, :focus-within) .header { opacity: 0; }
-@media (hover: none) { .expressive-code .frame.has-title .header { right: 3rem; } }
