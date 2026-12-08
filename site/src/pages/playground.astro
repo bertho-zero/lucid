@@ -25,7 +25,8 @@ const wasmDir = dirname(require.resolve('@stacks/clarinet-sdk-wasm-browser/packa
 const sdkVersion = JSON.parse(readFileSync(join(wasmDir, 'package.json'), 'utf8')).version;
 const sdkBytes = readFileSync(join(wasmDir, 'clarinet_sdk_bg.wasm'));
 const mb = n => (n / 1e6).toFixed(1) + ' MB';
-const sdkSize = `${mb(sdkBytes.length)}, ${mb(gzipSync(sdkBytes, { level: 9 }).length)} compressed`;
+const sdkGzip = mb(gzipSync(sdkBytes, { level: 9 }).length);
+const sdkSize = `${mb(sdkBytes.length)}, ${sdkGzip} compressed`;
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const count = source.split('\n').length;
 ---
@@ -70,9 +71,8 @@ const count = source.split('\n').length;
 
     <section class="pg-panel pg-run" aria-label="Clarinet">
       <div class="pg-head"><span class="pg-tab" aria-selected="true">Validate and run</span></div>
-      <div class="pg-scroll pg-runbox" data-run data-sdk-version={sdkVersion} data-sdk-size={sdkSize}>
-        <p>Clarinet validates the Clarity and runs it in a simnet, in this page: the Clarinet SDK for the Web {sdkVersion}, loaded when you ask ({sdkSize}).</p>
-        <button type="button" class="pg-btn pg-btn--primary" data-validate disabled>Validate with Clarinet</button>
+      <div class="pg-scroll pg-runbox" data-run data-sdk-version={sdkVersion} data-sdk-size={sdkSize} data-sdk-gzip={sdkGzip}>
+        <p>Clarinet validates the Clarity and runs it in a simnet, in this page, with the Clarinet SDK for the Web {sdkVersion} ({sdkSize}). It loads in the background once the compiler has compiled the example.</p>
       </div>
     </section>
 

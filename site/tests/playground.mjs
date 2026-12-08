@@ -1,7 +1,8 @@
 // The playground in a browser, on the built site (site/dist): every example compiles to the Clarity
-// of examples/clarity/; an error is underlined at its range and listed; a link with the source
-// reopens it; the Clarinet SDK validates the token and runs a public and a read-only function, and
-// refuses what only Clarinet refuses.
+// of examples/clarity/, while the Clarinet SDK loads by itself; an error is underlined at its range
+// and listed; a link with the source reopens it; the SDK validates the token with no click, runs a
+// public and a read-only function, and refuses what only Clarinet refuses; a failed load says so
+// and a retry loads it; under save-data, nothing loads until the button.
 // Prints what it measured: the loads, a compilation, the validation, a call.
 //
 // Usage: node tests/playground.mjs   (after npm run build; CHROME: the browser to drive, by
@@ -40,12 +41,21 @@ try {
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
   page.on('request', r => { if (!r.url().startsWith(origin)) outside.push(r.url()); });
   page.on('pageerror', e => errors.push(e.message));
+  // The SDK's WebAssembly module is held back until the editor and the compiler have been used,
+  // to show that they work while it loads.
+  let release, asked = false;
+  const gate = new Promise(done => (release = done));
+  await page.route('**/clarinet_sdk_bg*.wasm', async route => { asked = true; await gate; await route.continue(); });
   const started = Date.now();
   await page.goto(`${origin}${BASE}playground/`);
   const lucid = page.locator('[data-lucid]');
   const clarinet = page.locator('[data-clarinet]');
   await lucid.and(page.locator('[data-state="ok"]')).waitFor({ timeout: 30000 });
   const ready = Date.now() - started;
+  // Nobody clicks: the SDK starts loading by itself once the page has compiled.
+  await page.waitForFunction(() => window.__playground.sdkStatus === 'loading');
+  assert.match(await clarinet.textContent(), /Loading Clarinet/);
+  assert.equal(await page.locator('[data-run] button').count(), 0, 'a button in the run panel while Clarinet loads by itself');
 
   // 1–2. Every example: its Clarity is that of examples/clarity/, dependencies included.
   const slugs = await page.locator('#pg-example option').evaluateAll(os => os.map(o => o.value));
@@ -102,10 +112,15 @@ try {
   assert.equal(await again.locator('textarea').inputValue(), broken, 'the link does not reopen the source');
   await again.context().close();
 
-  // 4. Validation by the Clarinet SDK, then a public call and a read-only call.
+  // All of the above happened while the SDK was loading.
+  assert.ok(asked, 'the SDK was not requested by itself');
+  assert.equal(await page.evaluate(() => window.__playground.sdkStatus), 'loading');
+  assert.match(await clarinet.textContent(), /Loading Clarinet/);
+
+  // 4. Validation by the Clarinet SDK when it arrives, with no click, then calls.
   await page.click('[data-reset]');
   await lucid.and(page.locator('[data-state="ok"]')).waitFor();
-  await page.click('[data-validate]');
+  release();
   await clarinet.and(page.locator('[data-state="ok"]')).waitFor({ timeout: 120000 });
   assert.match(await clarinet.textContent(), /Validated by Clarinet/);
   const callWith = async (fn, args, sender = 'deployer') => {
@@ -134,13 +149,43 @@ try {
   assert.equal(await lucid.getAttribute('data-state'), 'ok', 'lucidc should compile the recursive function');
   assert.match(await page.locator('[data-problems]').textContent(), /interdependent functions/);
 
+  // 5. A load that fails says so, and a retry loads it.
+  const failing = await (await browser.newContext()).newPage();
+  let failures = 0;
+  await failing.route('**/clarinet_sdk_bg*.wasm', route => (failures++ === 0 ? route.abort('internetdisconnected') : route.continue()));
+  await failing.goto(`${origin}${BASE}playground/`);
+  await failing.locator('[data-clarinet]', { hasText: 'Not validated: Clarinet could not be loaded' }).waitFor({ timeout: 60000 });
+  assert.match(await failing.locator('[data-run]').textContent(), /could not be loaded/);
+  await failing.click('[data-run] [data-load]');
+  await failing.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
+  await failing.context().close();
+
+  // 6. A visitor who asks to save data loads nothing until the button.
+  const saver = await (await browser.newContext()).newPage();
+  await saver.addInitScript(() => Object.defineProperty(Navigator.prototype, 'connection', { configurable: true, get: () => ({ saveData: true }) }));
+  const sdkRequests = [];
+  saver.on('request', r => { if (/clarinet_sdk_bg/.test(r.url())) sdkRequests.push(r.url()); });
+  await saver.goto(`${origin}${BASE}playground/`);
+  await saver.locator('[data-lucid][data-state="ok"]').waitFor({ timeout: 30000 });
+  await saver.waitForTimeout(3000);
+  assert.deepEqual(sdkRequests, [], 'the SDK loaded although the browser asks to save data');
+  assert.equal(await saver.evaluate(() => window.__playground.sdkStatus), 'save-data');
+  const load = saver.locator('[data-run] [data-load]');
+  assert.match(await load.textContent(), /^Load Clarinet \([\d.]+ MB\)$/);
+  assert.match(await saver.locator('[data-run]').textContent(), /save data/);
+  await load.click();
+  await saver.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
+  assert.equal(sdkRequests.length, 1);
+  const sdkLoad = await saver.evaluate(() => window.__playground.timings.sdkLoad);
+  await saver.context().close();
+
   const timings = await page.evaluate(() => window.__playground.timings);
   assert.deepEqual(errors, [], 'errors in the page');
   assert.deepEqual(outside, [], 'requests outside the site');
   const t = v => `${Math.round(v)} ms`;
   console.log(`playground: ${slugs.length} examples compiled to the Clarity of examples/clarity/; an error underlined at Token.luc:${line}:${column} and reopened from its link; ` +
-    `validated by the Clarinet SDK, mint, balance and a refused mint called, a recursion refused by Clarinet · ready in ${t(ready)} (compiler and data ${t(timings.load)}), ` +
-    `a compilation ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), the SDK loaded in ${t(timings.sdkLoad)}, a validation ${t(timings.validations.find(v => v.accepted).took)} (deployment of the SIP traits and the token in a new simnet)`);
+    `the SDK loaded by itself while they compiled, then the token validated with no click, mint, balance and a refused mint called, a recursion refused by Clarinet; a failed load retried; nothing loaded under save-data until the button · ready in ${t(ready)} (compiler and data ${t(timings.load)}), ` +
+    `a compilation ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), the SDK loaded in ${t(sdkLoad)} (on the button, nothing held back), a validation ${t(timings.validations.find(v => v.accepted).took)} (deployment of the SIP traits and the token in a new simnet)`);
 } finally {
   await browser.close();
   server.close();

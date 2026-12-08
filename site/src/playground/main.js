@@ -1,7 +1,9 @@
 // The playground: the compiler for WebAssembly (wasm/build.sh, through wasm/lucidc.mjs) compiles
-// the source on each change, and Shiki colours it (./render.js, loaded beside the compiler); the Clarinet SDK for the Web validates the Clarity and runs it in a
-// simnet, loaded only when asked. The page says what it has checked, and nothing more:
-// "Compiled" is lucidc's verdict, "Validated by Clarinet" a deployment in the SDK's simnet.
+// the source on each change, and Shiki colours it (./render.js, loaded beside the compiler). The
+// Clarinet SDK for the Web validates the Clarity and runs it in a simnet: it loads in the
+// background once the page has compiled, or by a button when the browser asks to save data. The
+// page says what it has checked, and nothing more: "Compiled" is lucidc's verdict, "Validated by
+// Clarinet" a deployment in the SDK's simnet.
 import { load } from '../../../wasm/lucidc.mjs';
 import dataUrl from '../generated/playground.json?url';
 import wasmUrl from '../generated/lucidc.wasm?url';
@@ -24,7 +26,7 @@ const WALLET = 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5';
 const ACCOUNTS = [['deployer', DEPLOYER], ['wallet_1', WALLET]];
 
 let data, lucidc, lines;
-const state = { example: null, out: null, tab: 0, verdict: null, sdk: null, simnet: null, generation: 0, timings: {} };
+const state = { example: null, out: null, tab: 0, verdict: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {} };
 window.__playground = state;
 
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -164,8 +166,11 @@ function compile() {
   paintSource();
   paintOutput();
   paintProblems();
-  if (state.sdk && out.contracts.length) scheduleValidation();
-  else paintRun();
+  if (state.sdkStatus === 'ready' && out.contracts.length) scheduleValidation();
+  else {
+    if (state.sdkStatus === 'ready') setState('clarinet', 'none', 'Not validated: nothing compiled');
+    paintRun();
+  }
 }
 function paintOutput() {
   const contracts = state.out.contracts;
@@ -204,8 +209,8 @@ problems.addEventListener('click', e => {
 
 // ---------------------------------------------------------------- Clarinet
 function invalidate() {
-  if (state.verdict) { state.verdict = null; }
-  if (state.sdk) setState('clarinet', 'pending', 'Not validated: the source changed');
+  if (state.verdict) state.verdict = null;
+  if (state.sdkStatus === 'ready') setState('clarinet', 'pending', 'Not validated: the source changed');
 }
 let validationTimer;
 function scheduleValidation() {
@@ -213,9 +218,24 @@ function scheduleValidation() {
   setState('clarinet', 'pending', 'Validating…');
   validationTimer = setTimeout(validate, 250);
 }
+// The SDK loads by itself once the page is ready and has compiled, when the browser is idle; the
+// editor and the compiler work meanwhile. A visitor who asked to save data loads it by a button.
+function startSdk() {
+  if (state.sdkStatus === 'save-data') {
+    setState('clarinet', 'none', 'Not validated: Clarinet not loaded');
+    paintRun();
+    return;
+  }
+  setState('clarinet', 'pending', 'Loading Clarinet…');
+  const idle = window.requestIdleCallback ?? (f => setTimeout(f, 200));
+  idle(() => loadSdk(), { timeout: 2000 });
+}
 async function loadSdk() {
-  setState('clarinet', 'pending', 'Loading the Clarinet SDK…');
-  runBox.querySelector('[data-validate]')?.setAttribute('disabled', '');
+  if (state.sdkStatus === 'loading' || state.sdkStatus === 'ready') return;
+  state.sdkStatus = 'loading';
+  state.sdkError = null;
+  setState('clarinet', 'pending', 'Loading Clarinet…');
+  paintRun();
   const started = performance.now();
   try {
     const [sdk, transactions] = await Promise.all([import('@stacks/clarinet-sdk-browser'), import('@stacks/transactions')]);
@@ -225,11 +245,13 @@ async function loadSdk() {
     state.timings.sdkLoad = performance.now() - started;
   } catch (e) {
     state.sdk = null;
+    state.sdkStatus = 'failed';
     state.sdkError = String(e?.message ?? e);
-    setState('clarinet', 'none', 'Not validated: the Clarinet SDK did not load');
+    setState('clarinet', 'none', 'Not validated: Clarinet could not be loaded');
     paintRun();
     return;
   }
+  state.sdkStatus = 'ready';
   if (state.out?.contracts.length) await validate();
   else { setState('clarinet', 'none', 'Not validated: nothing compiled'); paintRun(); }
 }
@@ -306,10 +328,14 @@ function sample(t) {
 }
 function paintRun() {
   const v = state.verdict?.generation === state.generation ? state.verdict : null;
-  if (!state.sdk) {
-    runBox.innerHTML = `<p>Clarinet validates the Clarity and runs it in a simnet, in this page: the Clarinet SDK for the Web ${esc(runBox.dataset.sdkVersion)}, loaded when you ask (${esc(runBox.dataset.sdkSize)}).</p>
-      ${state.sdkError ? `<p class="pg-warn">It did not load here: ${esc(state.sdkError)}. The Clarity above is compiled, not validated.</p>` : ''}
-      <button type="button" class="pg-btn pg-btn--primary" data-validate>Validate with Clarinet</button>`;
+  const what = `the Clarinet SDK for the Web ${esc(runBox.dataset.sdkVersion)} (${esc(runBox.dataset.sdkSize)})`;
+  if (state.sdkStatus !== 'ready') {
+    runBox.innerHTML = {
+      'save-data': `<p>Clarinet validates the Clarity and runs it in a simnet, in this page, with ${what}. Your browser asks to save data, so it does not load by itself.</p>
+        <button type="button" class="pg-btn pg-btn--primary" data-load>Load Clarinet (${esc(runBox.dataset.sdkGzip)})</button>`,
+      failed: `<p class="pg-warn">Clarinet could not be loaded: ${esc(state.sdkError ?? '')}. The Clarity above is compiled, not validated.</p>
+        <button type="button" class="pg-btn" data-load>Retry</button>`,
+    }[state.sdkStatus] ?? `<p class="pg-loading">Loading Clarinet: ${what}. The editor and the compiler work meanwhile; the contract is validated as soon as it arrives.</p>`;
     return;
   }
   if (!v || !state.simnet) {
@@ -337,7 +363,7 @@ function logEntry(c) {
     ${c.events?.length ? `<ul class="pg-events">${c.events.map(e => `<li><code>${esc(e)}</code></li>`).join('')}</ul>` : ''}</li>`;
 }
 runBox.addEventListener('click', e => {
-  if (e.target.closest('[data-validate]')) loadSdk();
+  if (e.target.closest('[data-load]')) loadSdk();
 });
 runBox.addEventListener('change', e => {
   if (e.target.matches('[data-fn]')) { state.run = { ...state.run, fn: e.target.value }; paintRun(); }
@@ -433,6 +459,8 @@ async function start() {
   state.timings.load = performance.now() - started;
   input.readOnly = false;
   root.classList.add('is-ready');
+  state.sdkStatus = navigator.connection?.saveData ? 'save-data' : 'waiting';
   await open(await readHash());
+  startSdk();
 }
 start();
