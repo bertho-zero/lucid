@@ -82,6 +82,16 @@ function insertWarnings(body) {
   body.splice(end, 0, '', ...warningsTable());
 }
 
+// A source as someone may write it, ```lucid unformatted, and the block after it, its text formatted
+// (the docs suite checks the pair): on the site, labelled Before and After in place of the language.
+function labelFormatted(body) {
+  let after = false;
+  for (let i = 0; i < body.length; i++) {
+    if (/^```lucid unformatted\s*$/.test(body[i])) { body[i] = '```lucid title="Before"'; after = true; }
+    else if (after && /^```lucid(\s+fragment)?\s*$/.test(body[i])) { body[i] += ' title="After"'; after = false; }
+  }
+}
+
 let links = 0;
 for (const page of BUILT) {
   const lines = readFileSync(join(DOCS, page.file), 'utf8').split('\n');
@@ -98,6 +108,7 @@ for (const page of BUILT) {
     if (out !== line) links++;
     return out;
   });
+  labelFormatted(body);
   if (page.file === 'verification.md') insertGrid(body);
   if (page.file === 'warnings.md') insertWarnings(body);
   write(page.route, { title, description: description(lines.slice(h1 + 1)), editUrl: `${GITHUB}/edit/${EDIT_BRANCH}/docs/${page.file}` }, body.join('\n'));
