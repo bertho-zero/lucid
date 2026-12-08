@@ -3,21 +3,15 @@ import dao, { proposal_trait as Proposal } from .dao;
 /// An extension of the DAO: a council whose members submit proposals, which the DAO runs. The
 /// DAO alone adds and removes members, by a proposal.
 contract Council {
-    /// The caller is not the DAO.
     const NOT_DAO = err(2000);
-    /// The caller is not a member.
     const NOT_MEMBER = err(2001);
 
-    /// The members, and whether each one is still one.
     map members: Map<principal, bool>;
 
-    /// Whether `who` is a member.
     readonly fn is_member(who: principal): bool {
         return members[who] ?? false;
     }
 
-    /// Adds or removes `member`.
-    ///
     /// @error NOT_DAO
     public fn set_member(member: principal, enabled: bool): Result<bool, uint> {
         require(tx.sender == dao, NOT_DAO);

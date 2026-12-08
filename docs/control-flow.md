@@ -1,8 +1,6 @@
 # Control flow: the three-position rule
 
-Step 11c of v0.11; `return`, guards and `if` without `else` date from v0.8. `return e;` always means "leave the enclosing function with `e`". Where it can be written depends on a single rule: the position of the block it ends.
-
-Migrating from v0.10: see [Migration notes](migration.md#control-flow).
+`return e;` always means "leave the enclosing function with `e`". Where it can be written depends on a single rule: the position of the block it ends.
 
 | Block position | The block | `return e;` at its end |
 |---|---|---|
@@ -82,7 +80,7 @@ match namespace_props.namespace_manager {
 (match (get namespace-manager namespace-props) manager (asserts! (is-eq contract-caller manager) ERR_NOT_AUTHORIZED) (asserts! (is-eq contract-caller name-owner) ERR_NOT_AUTHORIZED))
 ```
 
-A branch that is a value may be a tuple, written without parentheses since v0.14: after `=>`, `{` followed by a name and `:`, or by `...`, starts a tuple, and any other brace a block. No statement starts with `name:` or `...`, so the two tokens after the brace decide. A tuple as the only content of a block keeps its own braces, `if c { { ...found, index: i } } else { found }`; where a block is required (an `if` branch, a function body), a brace followed by `name:` is refused with that form: `` a block opens here, not a tuple: `sats:` starts no statement. A tuple that is the value of the block is written inside it, `{ { sats: … } }`; a binding is written `let sats = …;` ``.
+A branch that is a value may be a tuple, written without parentheses: after `=>`, `{` followed by a name and `:`, or by `...`, starts a tuple, and any other brace a block. No statement starts with `name:` or `...`, so the two tokens after the brace decide. A tuple as the only content of a block keeps its own braces, `if c { { ...found, index: i } } else { found }`; where a block is required (an `if` branch, a function body), a brace followed by `name:` is refused with that form: `` a block opens here, not a tuple: `sats:` starts no statement. A tuple that is the value of the block is written inside it, `{ { sats: … } }`; a binding is written `let sats = …;` ``.
 
 ```lucid
 readonly fn position(stake: uint?): { sats: uint, ustx: uint } {
@@ -150,7 +148,7 @@ public fn classify(o: uint?): Result<uint, uint> {
 
 ## What the compiler produces
 
-The Clarity is the one you would write by hand; a program accepted before step 11c keeps its own byte for byte.
+The Clarity is the one you would write by hand.
 
 | Lucid form | Position | Generated Clarity form |
 |---|---|---|
@@ -161,17 +159,17 @@ The Clarity is the one you would write by hand; a program accepted before step 1
 | `if let some(v) = o { A; return e; }` followed by `rest` | Terminal | `(match o v (begin A e) rest)` (S1: the rest becomes the `none` branch); S2 beyond the depth that the simnet deploys |
 | same | Elsewhere | `(match o v (begin A (asserts! false e)) true)` (S2) |
 | `if let … { A } else { B }` as a statement | Everywhere | `(match o v (begin A true) (begin B true))`; for `ok(v)`, `(match r v (begin A true) lucid-err-N (begin B true))` |
-| Statement block of one `require`, guard or assignment, or a body or terminal branch of one of them followed by `return true;` | Everywhere | That form alone, without `begin` or `true` (since v0.13): `if let some(c) = o { require(d, e); }` gives `(match o c (asserts! d e) true)`, `if c { x = 1; }` gives `(if c (var-set x u1) true)`, the body `{ x = a; return true; }` gives `(var-set x a)`. An `asserts!`, a `var-set` and a `map-set` are `true` whenever they return; any other form, or several, keeps `(begin … true)` |
+| Statement block of one `require`, guard or assignment, or a body or terminal branch of one of them followed by `return true;` | Everywhere | That form alone, without `begin` or `true`: `if let some(c) = o { require(d, e); }` gives `(match o c (asserts! d e) true)`, `if c { x = 1; }` gives `(if c (var-set x u1) true)`, the body `{ x = a; return true; }` gives `(var-set x a)`. An `asserts!`, a `var-set` and a `map-set` are `true` whenever they return; any other form, or several, keeps `(begin … true)` |
 | Statement branch that ends with `return e` | Outside S1 | `(asserts! false e)` in place of the final `true` |
 | Branch `=> require(c, e)` | Everywhere | `(asserts! c e)` |
 | Statement `if c { i; }` | Everywhere | `(if c (begin i true) true)` |
-| Statement `if c { x?; }`, the other branch missing or empty | Everywhere | `(if c (try! x) k)` (since v0.14), `k` the constant of the type of `x?`: `true`, `u0`, `0` or `none`; `if c { } else { x?; }` gives `(if c k (try! x))`. Another type of `x?` (a principal, a sequence, a tuple, a type left to Clarinet), more than `x?;` in the branch, two branches with statements, an `else if`, `if let` and `match` keep `(begin (try! x) true)` |
+| Statement `if c { x?; }`, the other branch missing or empty | Everywhere | `(if c (try! x) k)`, `k` the constant of the type of `x?`: `true`, `u0`, `0` or `none`; `if c { } else { x?; }` gives `(if c k (try! x))`. Another type of `x?` (a principal, a sequence, a tuple, a type left to Clarinet), more than `x?;` in the branch, two branches with statements, an `else if`, `if let` and `match` keep `(begin (try! x) true)` |
 | Statement `if c { i; } else if d { j; } else { k; }` | Everywhere | `(if c (begin i true) (if d (begin j true) (begin k true)))` |
 | Value `if c { a } else if d { b } else { e }` | Everywhere | `(if c a (if d b e))` |
 
 S1 applies only in terminal position, when a single branch continues and it binds no name of the source, and while the function stays within the [depth](#depth-of-the-produced-clarity) that the simnet deploys: Clarity forbids shadowing a name, and the rest, placed in the branch, could no longer bind the same one. A branch that binds `_` or the fresh binder of an `if let ok(v)` receives the rest (`if let ok(v) = r { return ok(v); }` gives `(match r v (ok v) lucid-err-N rest)`). Elsewhere, a chain whose first branch returns flattens into successive `asserts!`, and the other forms take S2.
 
-A statement `if` whose one branch is `x?;` alone is written as hand-written Clarity writes it, the `try!` as the branch and, as the other branch, a constant of the same type, since Clarity requires the two branches of an `if` to have one type: `true` for a `bool`, `u0` for a `uint`, `0` for an `int`, `none` for an optional. The value of the statement is never read, so the constant changes nothing; Lucid refuses `x?;` whose value is a response (`ignored response`), as Clarity refuses a response left in the middle of a block. Before v0.14, the branch was `(begin (try! x) true)` and the other `true`:
+A statement `if` whose one branch is `x?;` alone is written as hand-written Clarity writes it, the `try!` as the branch and, as the other branch, a constant of the same type, since Clarity requires the two branches of an `if` to have one type: `true` for a `bool`, `u0` for a `uint`, `0` for an `int`, `none` for an optional. The value of the statement is never read, so the constant changes nothing; Lucid refuses `x?;` whose value is a response (`ignored response`), as Clarity refuses a response left in the middle of a block. For example:
 
 ```lucid
 private fn pay(amount: uint): Result<uint, uint> {
@@ -201,11 +199,11 @@ public fn settle(sats: uint, ustx: uint): Result<bool, uint> {
     (ok true)))
 ```
 
-The type is the one the type checker knows: a call of a Clarity dependency given without its interface keeps the general form, as does an `if let`, a `match` or an `else if`; a contract that Clarinet provides, such as the sBTC token, is known to the compiler since v0.15 ([The contracts that Clarinet provides](contracts.md#the-contracts-that-clarinet-provides)).
+The type is the one the type checker knows: a call of a Clarity dependency given without its interface keeps the general form, as does an `if let`, a `match` or an `else if`; a contract that Clarinet provides, such as the sBTC token, is known to the compiler ([The contracts that Clarinet provides](contracts.md#the-contracts-that-clarinet-provides)).
 
 ## Depth of the produced Clarity
 
-S1 and the terminal guard `if c { A; return e; }` place the rest of the function in a branch, so a long sequence of such guards nests the produced Clarity as deeply; so does a statement nested in the blocks of other statements. A guard without statements, `if c { return e; }`, and a chain of guards stay flat. Three limits apply, measured with Clarinet 4.2.0 and read in stacks-core 4.1.0 (step 12c of v0.12):
+S1 and the terminal guard `if c { A; return e; }` place the rest of the function in a branch, so a long sequence of such guards nests the produced Clarity as deeply; so does a statement nested in the blocks of other statements. A guard without statements, `if c { return e; }`, and a chain of guards stay flat. Three limits apply, measured with Clarinet 4.2.0 and read in stacks-core 4.1.0:
 
 | Limit | Where it applies | Lists, the `define` at 1 |
 |---|---|---|
@@ -217,7 +215,7 @@ The compiler measures the Clarity it produces, function by function:
 
 - **S1 gives way to the flat form.** When S1 would nest a function beyond what the simnet deploys, the function is lowered without it: each terminal guard with statements becomes `(asserts! (not c) (begin A e))` and each terminal `if let` the form S2, as everywhere else, with the same behaviour. Nineteen guards with statements nest 42 lists with S1, 5 flat; eighteen keep S1, at 40. Below the limit, the Clarity does not change: the corpus and the examples nest at most 12 lists.
 - **Nesting written in the source** is reported where the first list goes too deep: by the warning [`deep-nesting`](warnings.md) beyond the simnet limit, which only the simnet has, and by an error beyond 132, which a node refuses (`` the Clarity produced nests 133 lists deep here, and Clarity refuses an expression nested deeper than 132 (`AST has too deep of an expression nesting`): move part of it into a private function ``), or beyond 134 as the parser counts, for example in a `clarity` block that nests tuples `{ … }` (`` the Clarity produced nests 136 lists deep here, a tuple `{ … }` counting as two lists, and Clarity refuses an expression nested deeper than 134 … ``). The execution limit depends on the path that runs and on the callers: it is not checked.
-- **Tuples.** Since v0.13 the compiler writes a tuple with braces, `{ a: x, b: y }`, which the parser of Clarity expands into `(tuple (a x) (b y))`: one level for the checker, two for the parser. A tuple at the deepest point of a function, inside 131 or 132 lists, is therefore published, where v0.12 refused the 133rd or 134th list of `(tuple (a x))`; both counts are applied, so nothing that Clarity refuses is accepted. For the simnet and its warning, a tuple remains two lists, as the simnet stores it expanded.
+- **Tuples.** The compiler writes a tuple with braces, `{ a: x, b: y }`, which the parser of Clarity expands into `(tuple (a x) (b y))`: one level for the checker, two for the parser. A tuple at the deepest point of a function, inside 131 or 132 lists, is therefore published; both counts are applied, so nothing that Clarity refuses is accepted. For the simnet and its warning, a tuple remains two lists, as the simnet stores it expanded.
 
 The suite `tests/depth.mjs` checks the two lowerings in simnet, the warning against the simnet verdict around five kinds of values (a number, a string, a buffer, a standard principal, a contract principal), and both publication limits against `clarinet check`, a tuple `{ … }` of a `clarity` block on each side of each.
 

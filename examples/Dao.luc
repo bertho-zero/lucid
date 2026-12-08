@@ -9,34 +9,25 @@ contract Dao {
         fn execute(sender: principal): Result<bool, uint>;
     }
 
-    /// The deployer, the only principal that can [start] the DAO.
     const DEPLOYER = tx.sender;
     /// The caller is neither the DAO nor one of its extensions, or not [DEPLOYER] for [start].
     const UNAUTHORISED = err(1000);
-    /// The proposal has already run.
     const ALREADY_EXECUTED = err(1001);
-    /// The DAO has already started.
     const ALREADY_STARTED = err(1002);
 
-    /// Whether [start] has run.
     state started: bool = false;
-    /// The extensions, and whether each one is enabled.
     map extensions: Map<principal, bool>;
     /// The height of the block at which each proposal ran.
     map executed: Map<principal, uint>;
 
-    /// Whether `extension` is an enabled extension.
     readonly fn is_extension(extension: principal): bool {
         return extensions[extension] ?? false;
     }
 
-    /// The height of the block at which `proposal` ran, if it did.
     readonly fn executed_at(proposal: principal): uint? {
         return executed[proposal];
     }
 
-    /// Enables or disables `extension`.
-    ///
     /// @error UNAUTHORISED
     public fn set_extension(extension: principal, enabled: bool): Result<bool, uint> {
         require(authorised(), UNAUTHORISED);
@@ -47,7 +38,6 @@ contract Dao {
 
     /// Runs `proposal`, once, as the DAO.
     ///
-    /// @param sender The principal that submitted it, given to the proposal.
     /// @error UNAUTHORISED
     /// @error ALREADY_EXECUTED
     // A proposal acts as the DAO, with all its assets: that is what it is for.

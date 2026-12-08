@@ -32,7 +32,7 @@ A public function returns a `Result`. A `readonly` function can read the state; 
 
 ### Comments
 
-`//` starts a comment that runs to the end of the line; `/* … */` is a block comment, which can span several lines. Since v0.12, block comments nest, as in Rust: a `/*` inside a comment opens another one, closed by its own `*/`. Commenting out code that already holds a block comment keeps it whole:
+`//` starts a comment that runs to the end of the line; `/* … */` is a block comment, which can span several lines. Block comments nest, as in Rust: a `/*` inside a comment opens another one, closed by its own `*/`. Commenting out code that already holds a block comment keeps it whole:
 
 ```lucid
 contract Vault {
@@ -67,7 +67,7 @@ Vault.luc:2:5: error: unterminated comment: comments nest, and the `/*` at line 
 
 ### Commas
 
-A list that a parenthesis, a bracket or a brace closes can end with a comma, so that a list written one item per line ends like its other lines: the arguments of a call, the parameters of a function or of an interface method, `require(c, e,)`, `@allow(a, b,)`, list and tuple literals, struct fields, import items, the arguments of an allowance and the arms of a `match` (since v0.13 for the arguments, the parameters, `require`, `from_consensus_buff` and `@allow`). The comma changes nothing in the Clarity:
+A list that a parenthesis, a bracket or a brace closes can end with a comma, so that a list written one item per line ends like its other lines: the arguments of a call, the parameters of a function or of an interface method, `require(c, e,)`, `@allow(a, b,)`, list and tuple literals, struct fields, import items, the arguments of an allowance and the arms of a `match`. The comma changes nothing in the Clarity:
 
 ```lucid
 contract Escrow {
@@ -110,7 +110,7 @@ A list that no bracket closes takes no final comma (`implements A, B`, the allow
 
 ## Imports
 
-Since v0.12, a single import mechanism, in the manner of TypeScript, at the top of the file, before `contract`:
+Imports come first, at the top of the file, before `contract`, in the manner of TypeScript:
 
 ```lucid fragment
 import { Range, ERR_ZERO_PRICE as ERR_PRICE } from "./types/Errors.luc";
@@ -175,46 +175,9 @@ Market.luc:4:5: error: imports are written at the top of the file, before `contr
 
 An imported name that the file never uses gets the warning `unused-import` ([Warnings](warnings.md)): `` `Quote` is imported and never used; remove it from the import ``. A trait named only by `implements` or in a `clarity` block is used. `@allow(unused-import)` is written before the import, or before `contract` for the whole file.
 
-The forms of v0.11 are refused, with the new one ([Migration notes](migration.md#from-v011-to-v012)):
-
-<!-- lucid program Market.luc
-contract Market {
-    use Fungible from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard::sip-010-trait;
-}
--->
-<!-- lucid program Market.luc
-contract Market {
-    implements .traits::reader;
-}
--->
-<!-- lucid program Market.luc
-contract Market {
-    import type { Quote } from "./types/Sale.luc";
-}
--->
-<!-- lucid program Sale.luc
-module Sale {
-    struct Quote { seller: principal, price: uint }
-}
--->
-```text
-Market.luc:2:5: error: `use` is replaced by an import at the top of the file since v0.12: `import { sip-010-trait as Fungible } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;`, before `contract`
- 2 |     use Fungible from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard::sip-010-trait;
-   |     ^^^
-Market.luc:2:5: error: `implements` is written in the header of the contract since v0.12: `contract Market implements .traits::reader {`
- 2 |     implements .traits::reader;
-   |     ^^^^^^^^^^
-Market.luc:2:5: error: `import type` is written `import` since v0.12, at the top of the file: `import { Quote } from "./types/Sale.luc";`
- 2 |     import type { Quote } from "./types/Sale.luc";
-   |     ^^^^^^
-Sale.luc:1:1: error: `module` no longer exists since v0.12: a file without `contract` is a module. Write its structs and constants at the top level of the file, without `module … {` and its closing `}`
- 1 | module Sale {
-   | ^^^^^^
-```
-
 ## Modules: sharing structs and constants
 
-Any `.luc` file can be imported. A file without `contract`, a module, holds only structs, type aliases and constants, for other files; a contract file shares its own as well. A type alias (`type Memo = Buff<34>?;`, v0.12, see [Type aliases](types.md#type-aliases)) is imported like a struct and replaced by its type in the importing contract; one that holds a `Trait<I>` is not shared. The collection publishes an offer, and the marketplace accepts that offer at purchase. Its price, seller and revision are defined together in [Sale.luc](../examples/types/Sale.luc):
+Any `.luc` file can be imported. A file without `contract`, a module, holds only structs, type aliases and constants, for other files; a contract file shares its own as well. A type alias (`type Memo = Buff<34>?;`, see [Type aliases](types.md#type-aliases)) is imported like a struct and replaced by its type in the importing contract; one that holds a `Trait<I>` is not shared. The collection publishes an offer, and the marketplace accepts that offer at purchase. Its price, seller and revision are defined together in [Sale.luc](../examples/types/Sale.luc):
 
 ```lucid file=types/Sale.luc
 // The terms of a sale, shared by the collection and the marketplace: a file without `contract`
@@ -289,7 +252,7 @@ Market.luc:1:10: warning[unused-import]: `ERR_ZERO_PRICE` is imported and never 
    |          ^^^^^^^^^^^^^^
 ```
 
-**The type of a shared constant does not depend on the importer.** Since v0.9, an integer literal written without a suffix is an `int`, unless its context wants a `uint`, and the uses of a constant without annotation are part of that context: `const ERR_X = err(7);` is `(err u7)` in a contract that returns it from a `Result<bool, uint>` function, `(err 7)` in another. Copied into two contracts, the same constant would get two types. An imported constant therefore gives the type of its literals: a `u` suffix (`err(7u)`), or an annotation, which fixes every literal of the value and which no use changes (`const PRICES: Range = { low: 1, … }`). A literal without either is refused at the import, rather than typed by its file alone, where `err(7)` would silently become an `int` error code. Here, two more constants of `types/Errors.luc`, `const OWNER = tx.sender;` (line 8) and `const LOOSE = err(7);` (line 9), are imported:
+**The type of a shared constant does not depend on the importer.** An integer literal written without a suffix is an `int`, unless its context wants a `uint`, and the uses of a constant without annotation are part of that context: `const ERR_X = err(7);` is `(err u7)` in a contract that returns it from a `Result<bool, uint>` function, `(err 7)` in another. Copied into two contracts, the same constant would get two types. An imported constant therefore gives the type of its literals: a `u` suffix (`err(7u)`), or an annotation, which fixes every literal of the value and which no use changes (`const PRICES: Range = { low: 1, … }`). A literal without either is refused at the import, rather than typed by its file alone, where `err(7)` would silently become an `int` error code. Here, two more constants of `types/Errors.luc`, `const OWNER = tx.sender;` (line 8) and `const LOOSE = err(7);` (line 9), are imported:
 
 <!-- lucid file types/Errors.luc
 // types/Errors.luc: error codes and limits shared by the contracts of a project.
@@ -379,11 +342,11 @@ How dependencies are declared, including Clarity contracts already deployed in a
 
 **From a `readonly` function**, an imported contract can be called when the function it calls is read-only: the call is written with the literal, which Clarity reads as static. A constant that holds a contract literal, `const ORACLE = .oracle;`, is still accepted, and `ORACLE.price(1)` gives `(contract-call? ORACLE price u1)`; but Clarity takes a name there for a trait, whose call is dynamic and counts as a write, whatever the function called. The compiler refuses such a call in a `readonly` function and gives the import ([Read-only functions](types.md#read-only-functions-what-clarity-counts-as-a-write)).
 
-The type checker types the call ([SPEC.md, "Typing rules"](../SPEC.md#typing-rules-v09), **External calls**): a function of a Lucid contract of the same project has the inferred type of its body, the called contract being typed before the caller; for a Clarity dependency, the parameters are read from its declaration, the result of a public function is a response with unknown sides, and that of a read-only function is unknown, unless the interface of the contract is kept beside its source (v0.15, [Dependencies](project.md#dependencies)), which gives the result of each function.
+The type checker types the call ([SPEC.md, "Typing rules"](../SPEC.md#typing-rules-v09), **External calls**): a function of a Lucid contract of the same project has the inferred type of its body, the called contract being typed before the caller; for a Clarity dependency, the parameters are read from its declaration, the result of a public function is a response with unknown sides, and that of a read-only function is unknown, unless the interface of the contract is kept beside its source ([Dependencies](project.md#dependencies)), which gives the result of each function.
 
 ### The contracts that Clarinet provides
 
-The compiler knows the contracts that Clarinet resolves without any declaration (v0.15): the 14 boot contracts, `bns`, `cost-voting`, `costs` to `costs-4`, `lockup`, `pox` to `pox-5`, `signers` and `signers-voting`, at the mainnet boot address `SP000000000000000000002Q6VF78` and at the testnet one `ST000000000000000000002AMW42H`, and the three sBTC contracts that Clarinet embeds, `sbtc-token`, `sbtc-registry` and `sbtc-deposit`, at `SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4`. A source imports them by their identifier, and nothing declares them: their functions, with the parameters and the result of each, their tokens and their traits are known, as those of a contract of the project are. A literal next to a result is typed by it, a misspelt function or a missing argument is refused at its position, and a lone `x?` in a branch takes the form of hand-written Clarity ([Control flow](control-flow.md#what-the-compiler-produces)):
+The compiler knows the contracts that Clarinet resolves without any declaration: the 14 boot contracts, `bns`, `cost-voting`, `costs` to `costs-4`, `lockup`, `pox` to `pox-5`, `signers` and `signers-voting`, at the mainnet boot address `SP000000000000000000002Q6VF78` and at the testnet one `ST000000000000000000002AMW42H`, and the three sBTC contracts that Clarinet embeds, `sbtc-token`, `sbtc-registry` and `sbtc-deposit`, at `SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4`. A source imports them by their identifier, and nothing declares them: their functions, with the parameters and the result of each, their tokens and their traits are known, as those of a contract of the project are. A literal next to a result is typed by it, a misspelt function or a missing argument is refused at its position, and a lone `x?` in a branch takes the form of hand-written Clarity ([Control flow](control-flow.md#what-the-compiler-produces)):
 
 ```lucid
 import pox_5 from 'SP000000000000000000002Q6VF78.pox-5;
@@ -490,7 +453,7 @@ These outputs come from compiling the three sources with `--dep traits=traits.cl
 
 - `interface` gives `define-trait`. Trait methods keep their ordered types and their response; their name is converted.
 - `import { payments as Payments } from .traits;` gives `(use-trait Payments .traits.payments)` when a type of the contract names `Payments`, in Lucid (`Trait<Payments>`) or in a `clarity` block (`<Payments>`); an alias that only `implements` names gives none, as in `Service`. The alias is kept; the contract and the trait are resolved against the actual names, the trait written with its hyphens (`sip-010-trait`) or in snake_case.
-- `contract X implements Payments, .other::trait {` gives one `(impl-trait …)` per trait, first in the contract: an imported alias, or the path of the trait, `contract::trait`, as `implements` was written until v0.11 (`'SP3FB….sip-010-trait-ft-standard::sip-010-trait`).
+- `contract X implements Payments, .other::trait {` gives one `(impl-trait …)` per trait, first in the contract: an imported alias, or the path of the trait, `contract::trait` (`'SP3FB….sip-010-trait-ft-standard::sip-010-trait`).
 - `Trait<I>` is written `<I>` in Clarity. A `Trait<I>` parameter admits a `Trait<I>` value or a contract (literal or imported), and Clarinet checks that the contract implements the trait; it does not admit just any `principal`.
 - `.other.pay(x)` and `other.pay(x)`, with `import other from .other;`, give `(contract-call? .other pay L(x))`; `target.pay(x)`, with `target: Trait<I>`, gives `(contract-call? target pay L(x))`. Two other receivers are contracts: a binding `let same = target;` that renames a `Trait<I>` parameter, and a constant initialised with a contract literal (`const COIN = .clarity_coin;`), whose call emits `(contract-call? COIN pay L(x))`. Any other receiver is a value, and `x.m(…)` on a value must be a value method of the [standard library](stdlib.md); it is never lowered to `contract-call?`.
 - A method of a trait parameter is resolved against the methods of the trait `I`, and has the signature of its declaration.

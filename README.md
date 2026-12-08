@@ -20,22 +20,13 @@ The compiler, `lucidc`, is written in Rust. It checks names and types itself, gi
 /// A token with a capped supply, which only its deployer can mint, and which counts the mints of
 /// each recipient.
 contract Token {
-    /// The deployer, the only principal allowed to call [mint].
     const OWNER = tx.sender;
-    /// The caller is not [OWNER].
     const OWNER_ONLY = err(100);
-    /// The amount to mint is zero.
     const ZERO_AMOUNT = err(101);
 
-    /// The token, its supply capped at 1,000,000 units.
     fungible token: Token(max_supply: 1_000_000);
-    /// The number of mints that each recipient received.
     map mints: Map<principal, uint>;
 
-    /// Mints `amount` units for `to`, and counts the mint in [mints].
-    ///
-    /// @param to Receiver of the units.
-    /// @param amount Units to mint; more than zero.
     /// @error OWNER_ONLY
     /// @error ZERO_AMOUNT
     public fn mint(to: principal, amount: uint): Result<bool, uint> {
@@ -47,12 +38,10 @@ contract Token {
         return ok(true);
     }
 
-    /// Returns the number of mints that [who] received.
     readonly fn count(who: principal): uint {
         return mints[who] ?? 0;
     }
 
-    /// Returns the balance of [who].
     readonly fn balance(who: principal): uint {
         return token.balance_of(who);
     }
@@ -141,7 +130,7 @@ The language is before 1.0 and still changes in breaking ways: a removed form is
 
 - [Language guide](docs/README.md): naming, values and types, storage, control flow, errors, lists, asset outflows, contracts, imports and traits, standard library, warnings.
 - [Specification](SPEC.md): grammar, typing rules and translation to Clarity.
-- [Testing and verification](docs/testing.md): the test suites, the documentation snippets, the coverage matrix, the concordance oracle, mutations and the corpus of real contracts ([provenance](corpus/SOURCES.md), [friction log](corpus/BACKLOG.md)).
+- [How Lucid is verified](docs/verification.md): the test suites, the documentation snippets, the coverage matrix, the concordance oracle, mutations and the corpus of real contracts ([provenance](corpus/SOURCES.md), [friction log](corpus/BACKLOG.md)); [Running the tests](docs/testing.md).
 - [Contributing](CONTRIBUTING.md): build, verification commands, continuous integration, issues and the invariants every change keeps.
 - [Security policy](SECURITY.md): a miscompilation that can lose funds is reported privately; supported versions and scope.
 

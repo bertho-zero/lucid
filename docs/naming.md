@@ -1,8 +1,6 @@
 # Naming: a Lucid name, a Clarity name
 
-Every contract is written with Lucid names and publishes Clarity names in kebab-case. Names are written in snake_case, and the conversion is automatic, without directive or backticks: each `_` becomes `-`, and nothing else. Since v0.11, a name has one spelling only: a reference repeats exactly the spelling of its declaration, the standard library is written in snake_case, and `@name("…")` publishes another name when needed. A capital letter in a name, which would change the published name, is an error that gives the spelling to use (see [A capital letter is an error](#a-capital-letter-is-an-error)).
-
-Migrating from v0.10 or earlier: see [Migration notes](migration.md#naming).
+Every contract is written with Lucid names and publishes Clarity names in kebab-case. Names are written in snake_case, and the conversion is automatic, without directive or backticks: each `_` becomes `-`, and nothing else. A name has one spelling only: a reference repeats exactly the spelling of its declaration, the standard library is written in snake_case, and `@name("…")` publishes another name when needed. A capital letter in a name, which would change the published name, is an error that gives the spelling to use (see [A capital letter is an error](#a-capital-letter-is-an-error)).
 
 ```lucid
 contract Vault {
@@ -40,7 +38,7 @@ contract Vault {
 | Class | Positions | Form | Clarity name |
 |---|---|---|---|
 | Constant | `const` | `[A-Z][A-Z0-9]*(_[A-Z0-9]+)*`: `ERR_NOT_FOUND`, `WALLET_1`, `OWNER` | As written, the convention of Clarity and Clarinet |
-| Type name | `struct`, `type` alias (v0.12), trait alias (`import { reader as Reader } from .traits;`), struct and type alias imported under `as`, `contract` label | PascalCase, without `_`: `Quote`, `Sip010Trait`, `T`; one capital per word for the `contract` label (`NftMarket`) | Never emitted for a struct or a type alias; as written in `use-trait` for a trait alias; the `contract` label gives the deployment name of a contract compiled alone (see [Deployment name](#deployment-name)) |
+| Type name | `struct`, `type` alias, trait alias (`import { reader as Reader } from .traits;`), struct and type alias imported under `as`, `contract` label | PascalCase, without `_`: `Quote`, `Sip010Trait`, `T`; one capital per word for the `contract` label (`NftMarket`) | Never emitted for a struct or a type alias; as written in `use-trait` for a trait alias; the `contract` label gives the deployment name of a contract compiled alone (see [Deployment name](#deployment-name)) |
 | Any other name | Functions, parameters, `state`, maps, tokens, fields, bindings, `interface` and its methods, a contract imported by name (`import coin from .clarity_coin;`, never emitted) | snake_case, `[a-z][a-z0-9]*(_[a-z0-9]+)*`: lowercase letters, digits and a single `_` between two words; starts with a letter; no trailing `_` and no `__`. A leading `_` marks an ignored binding (`_total_due`) | Converted: each `_` becomes `-` |
 
 The three classes are read from the case: all capitals for a constant, an initial capital for a type, lowercase for everything else, with `_` separating words everywhere. This is the case triplet of Rust. A constant and another name are never confused: all capitals are reserved for constants, and the conversion produces only lowercase letters. A trait alias is emitted as written: converted, the alias `Reader` would become `reader`, already taken in `tests/stdlib/Stdlib.luc` by the parameter `reader: Trait<Reader>`. The Clarinet 4.2 linter reports these aliases (`case_trait`, "trait names should be kebab-case"), a lint that `lucidc` does not relay ([Lints of Clarinet](warnings.md#lints-of-clarinet)); this is the only deliberate deviation, with no effect on the ABI.
@@ -143,7 +141,7 @@ In a `clarity { … }` or `clarity<T> { … }` block, the text is Clarity: Clari
 
 ## A capital letter is an error
 
-One principle decides between naming diagnostics: a spelling that changes the published name, or makes it ambiguous, is an error. A capital letter in a name other than a constant or a type is one: the `_` ↔ `-` conversion cannot write it in Clarity, and guessing it would change the ABI without warning (would `getNFTById` publish `get-nft-by-id` or `get-n-f-t-by-id`?). There is therefore no style warning: a name has one spelling only. The `non-camel-case` warning of step 11a, which reported snake_case when Lucid was written in camelCase, no longer exists (see [Migration notes](migration.md#naming)).
+One principle decides between naming diagnostics: a spelling that changes the published name, or makes it ambiguous, is an error. A capital letter in a name other than a constant or a type is one: the `_` ↔ `-` conversion cannot write it in Clarity, and guessing it would change the ABI without warning (would `getNFTById` publish `get-nft-by-id` or `get-n-f-t-by-id`?). There is therefore no style warning: a name has one spelling only.
 
 The error gives the exact spelling: the words of the name, split at camelCase humps and at runs of capitals, in lowercase, joined by `_`. An acronym becomes a word: `getBalance` → `get_balance`, `getNFTById` → `get_nft_by_id`, `tokenURI` → `token_uri`, `lastId` → `last_id`, `NFTs` → `nfts`. It applies to a declaration, which can also publish another name with `@name`, as well as to a reference:
 
@@ -207,7 +205,7 @@ On an external name (method, field, trait, contract), the message names the clos
 
 ## A reference repeats the declared spelling
 
-A variable declared `last_id` is written `last_id`, everywhere. `lastId` is refused (capital letter), as are `LAST_ID` and `Last_id`; the comparison that ignores case and separators now only serves the suggestion. The same holds for functions, maps, tokens, traits, parameters, bindings, and for fields declared in Lucid. The `inexact-reference` warning of v0.9 has become this error.
+A variable declared `last_id` is written `last_id`, everywhere. `lastId` is refused (capital letter), as are `LAST_ID` and `Last_id`; the comparison that ignores case and separators only serves the suggestion. The same holds for functions, maps, tokens, traits, parameters, bindings, and for fields declared in Lucid.
 
 <!-- lucid program Vault.luc
 contract Vault {
@@ -240,9 +238,9 @@ Vault.luc:9:16: error: `TOTAL` is not declared; close name: state variable `tota
    |                ^^^^^
 ```
 
-The particular resolution order of v0.8, which looked for a constant under the exact spelling before anything else, is gone: `OWNER` is a constant by its form, `owner` another name.
+`OWNER` is a constant by its form, `owner` another name.
 
-**Standard library.** The roots (`stx.`, `block.`, `chain.`, `contract.`, `tx.`, and since v0.14 `secp256k1.`, `secp256r1.`, `ed25519.`, `bitcoin.`, `principal.`), the value methods, the token and map methods, the allocations, the token parameter and the qualified natives are written in snake_case, one way only: `balance_of`, `burn_height`, `index_of`, `as_max_len`, `all_assets_unsafe`, `max_supply`, `clarity::bit_and`. `coin.balanceOf(who)` is refused: `` `coin.balanceOf`: write `coin.balance_of` (the standard library is written one way only, in snake_case) ``.
+**Standard library.** The roots (`stx.`, `block.`, `chain.`, `contract.`, `tx.`, `secp256k1.`, `secp256r1.`, `ed25519.`, `bitcoin.`, `principal.`), the value methods, the token and map methods, the allocations, the token parameter and the qualified natives are written in snake_case, one way only: `balance_of`, `burn_height`, `index_of`, `as_max_len`, `all_assets_unsafe`, `max_supply`, `clarity::bit_and`. `coin.balanceOf(who)` is refused: `` `coin.balanceOf`: write `coin.balance_of` (the standard library is written one way only, in snake_case) ``.
 
 **Backticks.** `` `name` `` designates only a name that has no Lucid spelling: an actual name with a capital letter (`` `getRawValue` ``) or a `_` (`` `error_code` ``, which the spelling `error_code` would publish as `error-code`), with a hyphen in capitals (`` `ERR-AUTH` ``), a `?`, a `/` or an operator (`` clarity::`sha512/256` ``), or a word of the language (`` x.`principal` ``). A name that has one is written without them:
 
@@ -279,7 +277,7 @@ Vault.luc:9:25: error: `` clarity::`bit-shift-left` ``: backticks designate a na
    |                         ^^^^^^^^^^^^^^^^
 ```
 
-Backticks no longer declare a name, except on a struct or tuple field, which keeps them (`` { `Raw_Field`: uint } ``): to publish a chosen name, use `@name("…")`.
+Backticks do not declare a name, except on a struct or tuple field, which keeps them (`` { `Raw_Field`: uint } ``): to publish a chosen name, use `@name("…")`.
 
 ## The `_` prefix: a binding ignored on purpose
 
@@ -293,7 +291,7 @@ private fn record(_memo: Buff<34>?, amount: uint): uint { … }
 public fn transfer(_amount: uint, _sender: principal, _recipient: principal, _memo: Buff<34>?): Result<bool, uint> { … }
 ```
 
-A binding marked ignored is not read: `` `_receipt` is marked ignored: remove the `_` from its declaration (line 4) to read it ``. Since v0.14, a parameter of a `public` or `readonly` function takes the prefix too, and its name in the ABI is the one written: `_memo` publishes `memo_`, as on a private function, which is how a SIP-010 `transfer` that always refuses keeps the names of its original, `(amount_ uint) (sender_ principal) (recipient_ principal) (memo_ (optional (buff 34)))`. Until v0.13 it was refused, and such a function took one `@name("amount_")` per parameter. `unused-binding` never reports a parameter, prefixed or not. A function, a variable or a field does not take a leading `_`, and a trailing `_` stays refused everywhere: `memo_` is written `_memo`, so that each Clarity name has one Lucid spelling.
+A binding marked ignored is not read: `` `_receipt` is marked ignored: remove the `_` from its declaration (line 4) to read it ``. A parameter of a `public` or `readonly` function takes the prefix too, and its name in the ABI is the one written: `_memo` publishes `memo_`, as on a private function, which is how a SIP-010 `transfer` that always refuses keeps the names of its original, `(amount_ uint) (sender_ principal) (recipient_ principal) (memo_ (optional (buff 34)))`. `unused-binding` never reports a parameter, prefixed or not. A function, a variable or a field does not take a leading `_`, and a trailing `_` stays refused everywhere: `memo_` is written `_memo`, so that each Clarity name has one Lucid spelling.
 
 ## `@name("…")`: publishing another name
 
@@ -383,11 +381,11 @@ Client.luc:3:31: error: `getRawValue`: capital letter in a name, which is writte
    |                               ^^^^^^^^^^^
 ```
 
-The ambiguity of v0.8 (`get-owner` and `getOwner` in the same contract) is gone: `get_owner` designates `get-owner`, `` `getOwner` `` the other. Paths are read with their hyphens, as in Clarity: `.clarity-coin`, `.BNS-V2`, `'SP3FB….sip-010-trait-ft-standard::sip-010-trait`. A name written with its hyphens is an exact Clarity name.
+`get-owner` and `getOwner` in the same contract are told apart: `get_owner` designates `get-owner`, `` `getOwner` `` the other. Paths are read with their hyphens, as in Clarity: `.clarity-coin`, `.BNS-V2`, `'SP3FB….sip-010-trait-ft-standard::sip-010-trait`. A name written with its hyphens is an exact Clarity name.
 
 **Names unknown at compile time.** When the compiler does not know the set of names, it applies the conversion (or keeps as written a name written with hyphens) and lets Clarinet decide. This is the case for:
 
-- a published contract `'ADDRESS.name` that is neither declared as a dependency nor known to the compiler (since v0.15, the boot contracts and the sBTC contracts that Clarinet provides are known: [The contracts that Clarinet provides](contracts.md#the-contracts-that-clarinet-provides)), its traits and its methods;
+- a published contract `'ADDRESS.name` that is neither declared as a dependency nor known to the compiler (the boot contracts and the sBTC contracts that Clarinet provides are known: [The contracts that Clarinet provides](contracts.md#the-contracts-that-clarinet-provides)), its traits and its methods;
 - a contract principal used as a plain value, for example `contract.caller == .marketplace`, unless a known contract differs from its conversion only by case or separators: `.bns_v2` is then refused;
 - a trait declared by `use-trait` in a `clarity` block, or a dependency whose file is not readable.
 
@@ -409,11 +407,11 @@ Clarity has only one namespace per contract and allows no shadowing. The compile
 | Two bindings visible at the same place | ``duplicate binding `my_val` `` |
 | A parameter or a binding takes the name of a declaration of the contract | ``the binding `total` takes the Clarity name `total`, already held by the state variable `total` (line 2). Clarity forbids shadowing a definition of the contract: rename the binding`` |
 | The name is a native function or a keyword of Clarity | ``Vault.luc:2:17: error: `is_ok` becomes `is-ok`, a name reserved by Clarity (native function): the deployment would fail; rename the declaration`` |
-| A Lucid keyword in name position | `` `principal` is a Lucid keyword, not a name. To publish `principal`, write @name("principal") before the parameter, which takes a Lucid name: for example `@name("principal") principal_value` ``. `type`, `state` and `from` are not concerned: they are words only where a declaration or an import expects them, and names everywhere else (`state` and `from` since v0.14), a field `from`, a parameter `state`, as the ABIs of deployed contracts have them |
-| A name imported twice, or a declaration under the name of an import (v0.12) | `` duplicate import `Quote`: the name is already imported (line 1); import it under another name with `as` ``; `` `ERR_AUTH` takes the Clarity name `ERR_AUTH`, already held by the imported constant `ERR_AUTH` (line 1); rename the declaration, or import `ERR_AUTH` under another name with `as` `` |
-| A parameter or a binding named like a contract imported by name (v0.12) | `` the parameter `coin` takes the name of the imported contract `coin` (line 1), which a reference could not tell from it: rename the parameter `` |
-| A declaration, a parameter, a binding or an imported contract bears the name of a context root: `tx`, `contract`, `stx`, `block`, `chain`, and since v0.14 `secp256k1`, `secp256r1`, `ed25519`, `bitcoin` (`principal` is a keyword) | `` `block` is a reserved root of Lucid (block.height, block.time, block.burn_height, block.tenure_height, block.info(height).property, block.tenure_info(height).property, block.burn_info(burn_height).property); rename the binding ``; on a parameter or a published declaration, since v0.14, the `@name` that keeps the name in the ABI: `` `tx` is a reserved root of Lucid (tx.sender, tx.sponsor), not a name. To publish `tx`, write @name("tx") before the parameter, which takes a Lucid name: for example `@name("tx") tx_value` `` |
-| A declaration, a parameter, a binding or an imported contract bears the name of a function of the standard library (v0.12): `from_consensus_buff`, `to_consensus_buff` | `` `to_consensus_buff` is a reserved function of Lucid (`to_consensus_buff(value)`); rename the binding ``; on a parameter or a published declaration, the `@name` that publishes it, as for a root |
+| A Lucid keyword in name position | `` `principal` is a Lucid keyword, not a name. To publish `principal`, write @name("principal") before the parameter, which takes a Lucid name: for example `@name("principal") principal_value` ``. `type`, `state` and `from` are not concerned: they are words only where a declaration or an import expects them, and names everywhere else (`state` and `from`), a field `from`, a parameter `state`, as the ABIs of deployed contracts have them |
+| A name imported twice, or a declaration under the name of an import | `` duplicate import `Quote`: the name is already imported (line 1); import it under another name with `as` ``; `` `ERR_AUTH` takes the Clarity name `ERR_AUTH`, already held by the imported constant `ERR_AUTH` (line 1); rename the declaration, or import `ERR_AUTH` under another name with `as` `` |
+| A parameter or a binding named like a contract imported by name | `` the parameter `coin` takes the name of the imported contract `coin` (line 1), which a reference could not tell from it: rename the parameter `` |
+| A declaration, a parameter, a binding or an imported contract bears the name of a context root: `tx`, `contract`, `stx`, `block`, `chain`, `secp256k1`, `secp256r1`, `ed25519`, `bitcoin` (`principal` is a keyword) | `` `block` is a reserved root of Lucid (block.height, block.time, block.burn_height, block.tenure_height, block.info(height).property, block.tenure_info(height).property, block.burn_info(burn_height).property); rename the binding ``; on a parameter or a published declaration, the `@name` that keeps the name in the ABI: `` `tx` is a reserved root of Lucid (tx.sender, tx.sponsor), not a name. To publish `tx`, write @name("tx") before the parameter, which takes a Lucid name: for example `@name("tx") tx_value` `` |
+| A declaration, a parameter, a binding or an imported contract bears the name of a function of the standard library: `from_consensus_buff`, `to_consensus_buff` | `` `to_consensus_buff` is a reserved function of Lucid (`to_consensus_buff(value)`); rename the binding ``; on a parameter or a published declaration, the `@name` that publishes it, as for a root |
 | External reference not found | `` `get_asset_prise` becomes `get-asset-prise`, absent from the public and readonly functions of `.legacy-oracle`; close actual name: get-asset-price; write `get_asset_price` `` |
 | Called contract absent from the project | `` unknown contract `legacy_oracles` (`legacy-oracles`): neither a contract of the project nor a dependency of this name; close actual name: legacy-oracle; write `.legacy_oracle`. A dependency is declared with --dep NAME=file.clar or in `dependencies` of the manifest `` |
 
@@ -421,4 +419,4 @@ Clarity has only one namespace per contract and allows no shadowing. The compile
 
 ## Deployment name
 
-Without `--contract-name`, a contract compiled alone is deployed under the name of its `contract` label, converted: a `-` before each capital that does not open the label, then everything in lowercase. `contract ClarityCoin` gives `clarity-coin` (`claritycoin` until v0.7), `contract Sip010Token` gives `sip010-token`. The label is written like a type name, in PascalCase, with one capital per word so that this conversion is exact: `contract clarity_coin` and `contract NFTMarket` are refused with the spelling `ClarityCoin` or `NftMarket`, like a name between backticks. In project mode, the name comes from the manifest.
+Without `--contract-name`, a contract compiled alone is deployed under the name of its `contract` label, converted: a `-` before each capital that does not open the label, then everything in lowercase. `contract ClarityCoin` gives `clarity-coin`, `contract Sip010Token` gives `sip010-token`. The label is written like a type name, in PascalCase, with one capital per word so that this conversion is exact: `contract clarity_coin` and `contract NFTMarket` are refused with the spelling `ClarityCoin` or `NftMarket`, like a name between backticks. In project mode, the name comes from the manifest.

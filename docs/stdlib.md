@@ -1,6 +1,6 @@
 # Standard library: STX, context, blocks, encoding, lists, value methods, conversions, operators, signatures and Bitcoin
 
-Added in v0.8. The common primitives of Clarity are written in Lucid, without a `clarity` block or `clarity::`. Since v0.12, so are the blocks read at a height and the consensus encoding: no active primitive of Clarity 7 needs a `clarity` block any more. Since v0.14, the hashes, the conversions, the integer square root and logarithm and the principals are value methods ([Hashes, conversions, integers and principals](#hashes-conversions-integers-and-principals)), and so are `r.ok()` and `r.err()`, which read either side of a `Result` ([The value or the error of a Result](#the-value-or-the-error-of-a-result-rok-and-rerr)); the bitwise primitives and `pow` are operators ([Bitwise operators and powers](#bitwise-operators-and-powers)); the signatures, Bitcoin, the hash of a contract and the construction of a principal are members of roots ([Signatures, Bitcoin and principals](#signatures-bitcoin-and-principals)).
+Every active primitive of Clarity is written in Lucid, without a `clarity` block or `clarity::`. The context roots give STX, the contract, the transaction and the chain; the hashes, the conversions, the integer square root and logarithm and the principals are value methods ([Hashes, conversions, integers and principals](#hashes-conversions-integers-and-principals)), and so are `r.ok()` and `r.err()`, which read either side of a `Result` ([The value or the error of a Result](#the-value-or-the-error-of-a-result-rok-and-rerr)); the bitwise primitives and `pow` are operators ([Bitwise operators and powers](#bitwise-operators-and-powers)); the signatures, Bitcoin, the hash of a contract and the construction of a principal are members of roots ([Signatures, Bitcoin and principals](#signatures-bitcoin-and-principals)). This page is the reference of each one, with the Clarity it gives.
 
 ```lucid
 contract Tips {
@@ -57,7 +57,7 @@ The "Clarity" column gives the first Clarity version that has the primitive. All
 | `contract.self` | `current-contract` | 4 | `principal` of the contract |
 | `contract.caller` | `contract-caller` | 1 | `principal` |
 | `contract.of(t)` | `(contract-of t)` | 1 | `principal`; `t` is a `Trait<I>` parameter |
-| `contract.hash(p)` | `(contract-hash? p)` | 4 | `Result<Buff<32>, uint>`, the hash of the code of the contract (v0.14; [Signatures, Bitcoin and principals](#signatures-bitcoin-and-principals)) |
+| `contract.hash(p)` | `(contract-hash? p)` | 4 | `Result<Buff<32>, uint>`, the hash of the code of the contract ([Signatures, Bitcoin and principals](#signatures-bitcoin-and-principals)) |
 | `block.height` | `stacks-block-height` | 3 | `uint` |
 | `block.time` | `stacks-block-time` | 4 | `uint`, seconds |
 | `block.burn_height` | `burn-block-height` | 1 | `uint` |
@@ -72,11 +72,11 @@ Members have a single spelling, in snake_case, like the methods of tokens: `bloc
 
 Blocks read at a height (`block.info(h).time`…) are described in [Blocks read at a height](#blocks-read-at-a-height).
 
-`tx`, `contract`, `stx`, `block` and `chain`, and since v0.14 `secp256k1`, `secp256r1`, `ed25519` and `bitcoin` ([Signatures, Bitcoin and principals](#signatures-bitcoin-and-principals)), are reserved as roots: a declaration, a parameter, a binding or a contract imported by name with that name is refused at the position of the name (see the [collision table](naming.md#collisions-detected-before-clarinet)). Tuple fields are not affected (`entry.block`, `{ stx: 1u }`). To publish such a name, write `@name("block") state block_count: uint = 0;`, or for a parameter `@name("tx") raw_tx: Buff<1024>`, which the message gives since v0.14 (`` `tx` is a reserved root of Lucid (tx.sender, tx.sponsor), not a name. To publish `tx`, write @name("tx") before the parameter, which takes a Lucid name: for example `@name("tx") tx_value` ``); unlike `state` and `from`, a root stays reserved, since `tx.sender` would otherwise be ambiguous; `` `block` `` between backticks designates an ordinary name, distinct from the root, for example one defined in a `clarity` block. **Migration**: rename functions, variables and bindings named `stx`, `block` or `chain`.
+`tx`, `contract`, `stx`, `block`, `chain`, `secp256k1`, `secp256r1`, `ed25519` and `bitcoin` ([Signatures, Bitcoin and principals](#signatures-bitcoin-and-principals)), are reserved as roots: a declaration, a parameter, a binding or a contract imported by name with that name is refused at the position of the name (see the [collision table](naming.md#collisions-detected-before-clarinet)). Tuple fields are not affected (`entry.block`, `{ stx: 1u }`). To publish such a name, write `@name("block") state block_count: uint = 0;`, or for a parameter `@name("tx") raw_tx: Buff<1024>`, which the message gives (`` `tx` is a reserved root of Lucid (tx.sender, tx.sponsor), not a name. To publish `tx`, write @name("tx") before the parameter, which takes a Lucid name: for example `@name("tx") tx_value` ``); unlike `state` and `from`, a root stays reserved, since `tx.sender` would otherwise be ambiguous; `` `block` `` between backticks designates an ordinary name, distinct from the root, for example one defined in a `clarity` block. **Migration**: rename functions, variables and bindings named `stx`, `block` or `chain`.
 
 ## Blocks read at a height
 
-Added in v0.12. A block other than the current one is read one property at a time, under the root `block`: the family of the Clarity function, called with a height, then the property, written as in Clarity with each `-` turned into `_`. Each read is one Clarity call, with the height evaluated at that call, and returns an optional: `none` when the block cannot be read.
+A block other than the current one is read one property at a time, under the root `block`: the family of the Clarity function, called with a height, then the property, written as in Clarity with each `-` turned into `_`. Each read is one Clarity call, with the height evaluated at that call, and returns an optional: `none` when the block cannot be read.
 
 ```lucid
 contract PriceFeed {
@@ -175,7 +175,7 @@ These facts were read in stacks-core 4.1.0 and run in simnet (Clarinet 4.2.0, ep
 
 ## Consensus encoding
 
-Added in v0.12. `from_consensus_buff<T>(b)` decodes the buffer `b` (SIP-005, the consensus serialization of Clarity) into a value of type `T`, and `to_consensus_buff(x)` encodes `x`. The type to decode is written once, in Lucid, between angle brackets; a struct gives its tuple.
+`from_consensus_buff<T>(b)` decodes the buffer `b` (SIP-005, the consensus serialization of Clarity) into a value of type `T`, and `to_consensus_buff(x)` encodes `x`. The type to decode is written once, in Lucid, between angle brackets; a struct gives its tuple.
 
 ```lucid
 contract SignedOrder {
@@ -280,7 +280,7 @@ Feed.luc:7:16: error: return type: `encode` is declared to return Buff<200>?, bu
    |                ^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
-`from_consensus_buff` and `to_consensus_buff` are reserved, like the roots: a declaration, a parameter, a binding or a contract imported by name cannot take these names (`` `to_consensus_buff` is a reserved function of Lucid (`to_consensus_buff(value)`); rename the binding ``; for a parameter or a published declaration, since v0.14, the message gives the `@name` that publishes the name, as for a root). The qualified form ``clarity::`to-consensus-buff?`(x)`` remains, with the same type.
+`from_consensus_buff` and `to_consensus_buff` are reserved, like the roots: a declaration, a parameter, a binding or a contract imported by name cannot take these names (`` `to_consensus_buff` is a reserved function of Lucid (`to_consensus_buff(value)`); rename the binding ``; for a parameter or a published declaration, the message gives the `@name` that publishes the name, as for a root). The qualified form ``clarity::`to-consensus-buff?`(x)`` remains, with the same type.
 
 ## Forcing a value: `x!`
 
@@ -308,7 +308,7 @@ The suffix is placed like `?`: `proposals[id]!.script`, `(if c { ok(1u) } else {
 
 `map`, `filter`, `fold`, `as_max_len` and brackets `xs[i]` are described in [Lists](lists.md).
 
-A chain of `concat` is one call, `concat` being variadic in Clarity 7, whatever its operands (since v0.14; until then, only when the last one had no effect). Its operands are evaluated in the order written either way, and `concat` cannot fail once Clarity has accepted it: the bound of the result, the sum of the bounds, is checked at deployment, and each value stays within its bound. A nesting written on the right, `xs.concat(ys.concat(zs))`, stays as written.
+A chain of `concat` is one call, `concat` being variadic, whatever its operands. Its operands are evaluated in the order written either way, and `concat` cannot fail once Clarity has accepted it: the bound of the result, the sum of the bounds, is checked at deployment, and each value stays within its bound. A nesting written on the right, `xs.concat(ys.concat(zs))`, stays as written.
 
 ```lucid
 readonly fn label(name: Ascii<8>, id: uint): Ascii<52> {
@@ -321,9 +321,9 @@ readonly fn label(name: Ascii<8>, id: uint): Ascii<52> {
   (concat "nft-" name (int-to-ascii id)))
 ```
 
-Since v0.9, the type of the receiver decides. A token and a map, which are names and not values, keep their own methods (`coin.balance_of(who)`, `ledger.set(k, v)`). A value of type `Trait<I>` receives the methods of its trait, whether it is a parameter, a binding `let same = token;` or the content of a `match` on a `Trait<I>?`. A contract literal, a contract imported by name (`import ledger from .ledger;`, then `ledger.credit()`, v0.12), or a constant whose value is a contract literal (`const LEDGER = .ledger;`, then `const SAME = LEDGER;`) receives the functions of that contract. Any other value receives the value methods. The receiver can be any expression: `market[id].is_none()`, `proposal.approvals.len()`, `"abc".len()`, `source().is_ok()`. The type checker then checks the type of the receiver, at its position: `` `.is_some()` applies to an optional value (T?), found uint ``.
+The type of the receiver decides. A token and a map, which are names and not values, keep their own methods (`coin.balance_of(who)`, `ledger.set(k, v)`). A value of type `Trait<I>` receives the methods of its trait, whether it is a parameter, a binding `let same = token;` or the content of a `match` on a `Trait<I>?`. A contract literal, a contract imported by name (`import ledger from .ledger;`, then `ledger.credit()`), or a constant whose value is a contract literal (`const LEDGER = .ledger;`, then `const SAME = LEDGER;`) receives the functions of that contract. Any other value receives the value methods. The receiver can be any expression: `market[id].is_none()`, `proposal.approvals.len()`, `"abc".len()`, `source().is_ok()`. The type checker then checks the type of the receiver, at its position: `` `.is_some()` applies to an optional value (T?), found uint ``.
 
-Any other method on a value is refused by the compiler, at the position of the method, with the methods that apply to the type of the value when the compiler knows it (since v0.14):
+Any other method on a value is refused by the compiler, at the position of the method, with the methods that apply to the type of the value when the compiler knows it:
 
 <!-- lucid program Vault.luc
 contract Vault {
@@ -342,7 +342,7 @@ There is no `push`: a Clarity list cannot be modified, and `xs.append(x)` return
 
 ## Hashes, conversions, integers and principals
 
-Added in v0.14. Each primitive below is a method of the value it reads, which Clarity takes as its first argument: `x.m()` is `(f x)`, one call, as the table writes it. Before v0.14 they were written `clarity::sha256(x)`, `` clarity::`string-to-uint?`(s) ``, which stays accepted.
+Each primitive below is a method of the value it reads, which Clarity takes as its first argument: `x.m()` is `(f x)`, one call, as the table writes it. `clarity::sha256(x)`, `` clarity::`string-to-uint?`(s) `` say the same.
 
 ```lucid
 contract Ids {
@@ -443,7 +443,7 @@ Vault.luc:3:16: error: `.to_uint()` applies to an int, found Ascii<12>; to read 
 
 ## The value or the error of a Result: `r.ok()` and `r.err()`
 
-Added in v0.14. `r.ok()` is the value of a `Result` as an optional, `some` for `ok(…)` and `none` for `err(…)`; `r.err()` is its error. With `!`, `??` and `?? return`, they read the error side of a `Result`, which `r!`, `r?` and `r ?? return e` do not:
+`r.ok()` is the value of a `Result` as an optional, `some` for `ok(…)` and `none` for `err(…)`; `r.err()` is its error. With `!`, `??` and `?? return`, they read the error side of a `Result`, which `r!`, `r?` and `r ?? return e` do not:
 
 ```lucid
 contract Escrow {
@@ -497,7 +497,7 @@ contract Escrow {
 
 ## Bitwise operators and powers
 
-Added in v0.14. The bitwise primitives of Clarity and `pow` are operators, as in Rust, Solidity and TypeScript, on an `int` or a `uint`:
+The bitwise primitives of Clarity and `pow` are operators, as in Rust, Solidity and TypeScript, on an `int` or a `uint`:
 
 ```lucid
 contract Roles {
@@ -580,7 +580,7 @@ What to know:
 
 ## Signatures, Bitcoin and principals
 
-Added in v0.14. The primitives that check a signature, read a Bitcoin transaction, hash the code of a contract or build a principal are members of a root, their arguments in the order Clarity takes them:
+The primitives that check a signature, read a Bitcoin transaction, hash the code of a contract or build a principal are members of a root, their arguments in the order Clarity takes them:
 
 ```lucid
 contract Claims {
@@ -668,11 +668,11 @@ What to know:
 | `[a, b, c]` | `(list a b c)` | 1 |
 | `[]` | `(list)` | 1 |
 
-A trailing comma is allowed. The empty list is accepted: like `none`, it takes its type from the place where it is used (`state queue: List<uint, 5> = [];`, an argument, a field, `[].len()`). In the rare positions where Clarity cannot infer it, for example `[].index_of(1u)`, the type checker refuses it before Clarinet: `` `.index_of(item)` on a list that is always empty: the type of its elements is undetermined `` (Clarinet would report `type of expression cannot be determined`). Brackets after the name of a map read it (`ledger[k]`); after any other expression, they read an element of a sequence (`xs[i]`, since v0.10; `xs.element_at(i)` says the same thing).
+A trailing comma is allowed. The empty list is accepted: like `none`, it takes its type from the place where it is used (`state queue: List<uint, 5> = [];`, an argument, a field, `[].len()`). In the rare positions where Clarity cannot infer it, for example `[].index_of(1u)`, the type checker refuses it before Clarinet: `` `.index_of(item)` on a list that is always empty: the type of its elements is undetermined `` (Clarinet would report `type of expression cannot be determined`). Brackets after the name of a map read it (`ledger[k]`); after any other expression, they read an element of a sequence (`xs[i]`; `xs.element_at(i)` says the same thing).
 
 ## `clarity::` for any function with evaluated arguments
 
-`clarity::name(args…)` emits `(name args…)`. Since v0.14, most of the primitives it served have a Lucid form ([Hashes, conversions, integers and principals](#hashes-conversions-integers-and-principals)); it stays accepted, and it names a native function for `map`, `filter` and `fold` ([Lists](lists.md)), which a method cannot. The form is accepted when the registry [primitives.json](../src/primitives.json) classifies the function as `"args": "evaluated"`: each argument is an ordinary expression, evaluated once, in order, before the operation. The previous criterion was the dispatch mode of the engine (`Native`). It excluded 24 functions that stacks-core lists among its "special" functions although they evaluate all their arguments: `stx-transfer?`, `stx-transfer-memo?`, `stx-burn?`, `stx-get-balance`, `stx-account`, `list`, `concat`, `append`, `slice?`, `replace-at?`, `print`, `<`, `<=`, `>`, `>=`, `is-standard`, `principal-of?`, `principal-construct?`, `principal-destruct?`, `contract-hash?`, `secp256k1-recover?`, `secp256k1-verify`, `secp256r1-verify` and `to-ascii?`. The classification was established by reading the implementation and the typing rule of each function at the registry's commit, then checked by running each one through `clarity::` on both targets of the time.
+`clarity::name(args…)` emits `(name args…)`. The primitives have a Lucid form ([Hashes, conversions, integers and principals](#hashes-conversions-integers-and-principals)); it stays accepted, and it names a native function for `map`, `filter` and `fold` ([Lists](lists.md)), which a method cannot. The form is accepted when the registry [primitives.json](../src/primitives.json) classifies the function as `"args": "evaluated"`: each argument is an ordinary expression, evaluated once, in order, before the operation. 24 functions that stacks-core lists among its "special" functions evaluate all their arguments, and are accepted: `stx-transfer?`, `stx-transfer-memo?`, `stx-burn?`, `stx-get-balance`, `stx-account`, `list`, `concat`, `append`, `slice?`, `replace-at?`, `print`, `<`, `<=`, `>`, `>=`, `is-standard`, `principal-of?`, `principal-construct?`, `principal-destruct?`, `contract-hash?`, `secp256k1-recover?`, `secp256k1-verify`, `secp256r1-verify` and `to-ascii?`. The classification was read in the implementation and the typing rule of each function, and checked by running each one through `clarity::`.
 
 ```lucid
 readonly fn digest(a: { x: uint, y: uint }, b: { y: uint, z: uint }, text: Ascii<8>): Ascii<8>? {
@@ -681,7 +681,7 @@ readonly fn digest(a: { x: uint, y: uint }, b: { y: uint, z: uint }, text: Ascii
 }
 ```
 
-A plain name after `clarity::` is a Lucid name: the name from the Clarity documentation, each `-` written `_`, converted back: `clarity::merge`, `clarity::is_standard`, `clarity::buff_to_uint_be`, `clarity::secp256k1_verify`; a word of the language is also read as a name there (`clarity::ok`, `clarity::if`). A capital letter is refused with the spelling: `` `clarity::bitAnd`: capital letter in a name. A primitive is written as in Clarity, each `-` turned into `_`: write `clarity::bit_and` ``. Backticks give the exact name, which is required with `?`, `!`, `/` or an operator, and since v0.11 reserved for these names: `` clarity::`bit-and` `` is refused (``write `clarity::bit_and` ``). An unknown name suggests the close names: ``unknown Clarity primitive `slice`; close names: slice?``.
+A plain name after `clarity::` is a Lucid name: the name from the Clarity documentation, each `-` written `_`, converted back: `clarity::merge`, `clarity::is_standard`, `clarity::buff_to_uint_be`, `clarity::secp256k1_verify`; a word of the language is also read as a name there (`clarity::ok`, `clarity::if`). A capital letter is refused with the spelling: `` `clarity::bitAnd`: capital letter in a name. A primitive is written as in Clarity, each `-` turned into `_`: write `clarity::bit_and` ``. Backticks give the exact name, which is required with `?`, `!`, `/` or an operator, and reserved for these names: `` clarity::`bit-and` `` is refused (``write `clarity::bit_and` ``). An unknown name suggests the close names: ``unknown Clarity primitive `slice`; close names: slice?``.
 
 The 45 true special forms remain refused, with the form to use:
 
@@ -692,4 +692,4 @@ The 45 true special forms remain refused, with the form to use:
 `tx-sender` requires its Clarity syntactic position (keyword: write it without parentheses)
 ```
 
-They are: the forms with a name or a binding (`let`, `match`, `get`, `tuple`, `var-get`, `var-set`, `map-get?`, `map-set`, `map-insert`, `map-delete`, `contract-call?`, `contract-of`, the nine `ft-*` and `nft-*`), the lazy forms (`if`, `and`, `or`, `asserts!`), the forms with a callback function (`map`, `filter`, `fold`), with a literal type or property (`from-consensus-buff?`, `as-max-len?`, `get-burn-block-info?`, `get-stacks-block-info?`, `get-tenure-info?`, and the historical `get-block-info?`), with a context or permissions (`as-contract?`, `restrict-assets?`, the seven `with-*`, and the historical `as-contract` and `at-block`). All of them have a Lucid form; the last four that were written in a block, `from-consensus-buff?`, `get-burn-block-info?`, `get-stacks-block-info?` and `get-tenure-info?`, have one since v0.12 ([Blocks read at a height](#blocks-read-at-a-height), [Consensus encoding](#consensus-encoding)).
+They are: the forms with a name or a binding (`let`, `match`, `get`, `tuple`, `var-get`, `var-set`, `map-get?`, `map-set`, `map-insert`, `map-delete`, `contract-call?`, `contract-of`, the nine `ft-*` and `nft-*`), the lazy forms (`if`, `and`, `or`, `asserts!`), the forms with a callback function (`map`, `filter`, `fold`), with a literal type or property (`from-consensus-buff?`, `as-max-len?`, `get-burn-block-info?`, `get-stacks-block-info?`, `get-tenure-info?`, and the historical `get-block-info?`), with a context or permissions (`as-contract?`, `restrict-assets?`, the seven `with-*`, and the historical `as-contract` and `at-block`). All of them have a Lucid form, the reads of a block at a height and the decoding included ([Blocks read at a height](#blocks-read-at-a-height), [Consensus encoding](#consensus-encoding)).

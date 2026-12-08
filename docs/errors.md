@@ -46,7 +46,7 @@ contract Vault {
 |---|---|---|
 | `require(c, e);` | `(asserts! c e)` | If `c` is false, the function returns `e`. `e` is evaluated only in that case. |
 | `x ?? return e` | `(unwrap! x e)` if `e` is inert, otherwise `(let ((lucid-x-0 x)) (asserts! (is-some lucid-x-0) e) (unwrap-panic lucid-x-0))`, `is-ok` for a `Result` | If `x` is `none` or an `err(…)`, the function returns `e`. `e` is evaluated only in that case. Otherwise the expression is the content of `some(…)` or `ok(…)`. |
-| `x ?? d` | `(default-to d x)` if `d` is inert, otherwise `(match x v v d)` | Fallback value, and the function continues. `default-to` evaluates `d` even for `some`, so it takes only a `d` without effect (since v0.13, the rule of `?? return` below); any other `d` is evaluated only for `none`. |
+| `x ?? d` | `(default-to d x)` if `d` is inert, otherwise `(match x v v d)` | Fallback value, and the function continues. `default-to` evaluates `d` even for `some`, so it takes only a `d` without effect, as for `?? return` below; any other `d` is evaluated only for `none`. |
 | `x?` | `(try! x)` | Propagates the error of `x` (or `none`) without replacing it. |
 | `if c { return e; }` | `(asserts! (not c) e)` | Guard: same exit as `require(!c, e)`. |
 
@@ -54,7 +54,7 @@ contract Vault {
 
 `x ?? return e` is accepted wherever an expression is: in a `let`, an argument, an operand, an assignment, the block of an `if let`. This is possible because `unwrap!` and `asserts!` exit the function from any position in Clarity, like `try!`. `??` remains the operator with the lowest precedence and `e` extends to the end of the expression: `a ?? return b + 1u` returns `b + 1u`, and `(a ?? return b) + 1u` needs parentheses. The form is refused outside a function, in the initialisation of a constant for example.
 
-**Exit value evaluated only on exit (v0.10.1 fix).** `unwrap!` is a native function of Clarity: the VM evaluates both its arguments before the call. The compiler therefore passes it only an inert exit value, whose evaluation can neither write, emit an event, call a function, exit the function nor fail: literal, constant, parameter, binding, read of a `state` variable or of a map, keyword such as `tx.sender`, and `ok(…)`, `err(…)`, `some(…)`, tuple, list, comparison or `a ?? b` of inert values. This is the case for every exit of the examples and of the corpus, whose Clarity is unchanged. Any other exit value (function call, arithmetic, which can overflow, `x!`, `?`, `if`…) is evaluated behind `asserts!`, a special form:
+**The exit value is evaluated only on exit.** `unwrap!` is a native function of Clarity: the VM evaluates both its arguments before the call. The compiler therefore passes it only an inert exit value, whose evaluation can neither write, emit an event, call a function, exit the function nor fail: literal, constant, parameter, binding, read of a `state` variable or of a map, keyword such as `tx.sender`, and `ok(…)`, `err(…)`, `some(…)`, tuple, list, comparison or `a ?? b` of inert values. Any other exit value (function call, arithmetic, which can overflow, `x!`, `?`, `if`…) is evaluated behind `asserts!`, a special form:
 
 <!-- lucid context: private fn refuse(code: uint): Result<uint, uint> { print(code); return err(code); } -->
 ```lucid
@@ -72,11 +72,11 @@ public fn take(o: uint?): Result<uint, uint> {
     (ok v)))
 ```
 
-Up to v0.10.0, this code gave `(unwrap! o (refuse u7))`: `refuse` was called even when `o` held a value, and its writes remained if the function then returned `ok`. The generated `unwrap-panic` cannot fail, since `asserts!` has already exited the function for `none` or `err(…)`, and it does not trigger the warning of the same name, which is about `x!` in the source. The choice of `is-some` or `is-ok` follows the type of `x`; when the type checker does not know it (result of a function of a Clarity dependency or of a `clarity` block), an exit value that is not inert is refused, and the message suggests a constant or a terminal `match`.
+The generated `unwrap-panic` cannot fail, since `asserts!` has already exited the function for `none` or `err(…)`, and it does not trigger the warning of the same name, which is about `x!` in the source. The choice of `is-some` or `is-ok` follows the type of `x`; when the type checker does not know it (result of a function of a Clarity dependency or of a `clarity` block), an exit value that is not inert is refused, and the message suggests a constant or a terminal `match`.
 
 In a public function, the VM rolls back the writes that precede an `err` exit and keeps those that precede an `ok` exit. In a private function, only that function is exited: the caller receives `e` and carries on.
 
-**Migrating from v0.7.** `require(c, CODE)` used to wrap the code in `err`. This shortcut no longer exists: declare `const OWNER_ONLY = err(100u);` instead of `const OWNER_ONLY = 100u;`, keep `require(c, OWNER_ONLY)`, and replace `err(OWNER_ONLY)` with `OWNER_ONLY`. A one-off code is written `require(c, err(5u))`. Since v0.9, the compiler's type checker checks the type of `e` against the declared return type, before Clarinet and at the position of the value (see [Values and types](types.md)). The most common case, a plain value passed in a function that returns a `Result`, has its own message:
+**An exit value of the wrong type.** A one-off code is written `require(c, err(5u))`, and a constant is declared as an error value, `const OWNER_ONLY = err(100u);`. The type checker checks the type of `e` against the declared return type, before Clarinet and at the position of the value (see [Values and types](types.md)). A plain value passed in a function that returns a `Result` has its own message:
 
 <!-- lucid program Vault.luc
 contract Vault {
@@ -105,7 +105,7 @@ An exit value of another type is refused in the same way. A constant `err(true)`
 
 ## Clarity Coin, identical to the Stacks Cookbook
 
-[ClarityCoin.luc](../examples/ClarityCoin.luc) is now written like its reference:
+[ClarityCoin.luc](../examples/ClarityCoin.luc) is written like its reference:
 
 <!-- lucid context: const ERR_NOT_TOKEN_OWNER = err(4); fungible clarity_coin: Token; public fn mint(amount: uint): Result<bool, uint> { return clarity_coin.mint(amount, tx.sender); } -->
 ```lucid

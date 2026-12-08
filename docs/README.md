@@ -1,6 +1,6 @@
 # Lucid documentation
 
-The language guide describes Lucid 0.12 topic by topic, with the Clarity each form produces and the messages the compiler gives. The [specification](../SPEC.md) states the grammar and the translation rules in one place.
+The guides start from what you know; the language guide describes Lucid topic by topic, with the Clarity each form produces and the messages the compiler gives; the pages on the compiler cover projects, deployment, formatting and editors. The [specification](../SPEC.md) states the grammar and the translation rules in one place.
 
 ## Guides
 
@@ -36,14 +36,14 @@ The language guide describes Lucid 0.12 topic by topic, with the Clarity each fo
 | [Editors](editors.md) | The language server `lucidc lsp`, the VS Code extension, its client, the configuration of Neovim and Helix, the tree-sitter grammar and how an editor uses it, the diagnostics of `lucidc check` and `lucidc fmt -` in any editor |
 | [The examples](examples.md) | The nine example contracts, and the cost of the Clarity Coin transfer compared with the Stacks Cookbook |
 | [Selling an NFT for Clarity Coin](../examples/SALE.md) | The marketplace example: listing, buying, rollback, error codes |
-| [Migration notes](migration.md) | From v0.11 to v0.12, from v0.10 to v0.11, and from v0.7 to v0.8 |
 
 ## Verification
 
 | Page | Content |
 |---|---|
-| [Testing and verification](testing.md) | The test suites, the documentation snippets, the coverage matrix, the concordance oracle, mutations, the corpus |
-| [Coverage matrix](coverage-matrix.html) | For each Clarity primitive, its Lucid form and the examples executed on Clarity 7 (open the file locally) |
+| [How Lucid is verified](verification.md) | What each suite checks and what was measured: the Rust tests, the suites, the documentation, the coverage matrix, the concordance oracle, mutations, the corpus |
+| [Running the tests](testing.md) | The commands, for a contributor, and how to write a snippet that the suite checks |
+| [Coverage matrix](coverage-matrix.html) | For each Clarity primitive, its Lucid form and the examples that run it (open the file locally) |
 | [Corpus provenance](../corpus/SOURCES.md) | The fourteen real contracts ported to Lucid (eight, then the six of the Esbee DAO system), their sources and licences |
 | [Friction log](../corpus/BACKLOG.md) | What porting the corpus revealed, measured version after version |
 

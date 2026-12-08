@@ -1,6 +1,6 @@
 # Asset outflows: `as contract`, `restrict assets` and `burn`
 
-Added in v0.8, for Clarity 4 and later. A contract that pays from its own balance writes `as contract`, and the list of what may leave follows `with`. The body is ordinary Lucid: statements, guards `if c { return e; }` (since step 11c of v0.11), `require`, `?`, `??`, contract calls.
+A contract that pays from its own balance writes `as contract`, and the list of what may leave follows `with`. The body is ordinary Lucid: statements, guards `if c { return e; }`, `require`, `?`, `??`, contract calls.
 
 ```lucid
 contract Vault {
@@ -48,26 +48,26 @@ contract Vault {
     (ok received)))
 ```
 
-| Lucid form | Generated Clarity form | Clarity |
-|---|---|---:|
-| `as contract with a, b { body }` | `(as-contract? (a b) body…)` | 4 |
-| `as contract { body }` | `(as-contract? () body…)`: nothing may leave | 4 |
-| `restrict assets of owner with a, b { body }` | `(restrict-assets? owner (a b) body…)` | 4 |
-| `restrict assets of owner { body }` | `(restrict-assets? owner () body…)` | 4 |
-| `coin.burn(amount, owner)` for a `fungible` token of the contract | `(ft-burn? coin amount owner)` | 1 |
-| `art.burn(id, owner)` for a `nonfungible` token of the contract | `(nft-burn? art id owner)` | 1 |
+| Lucid form | Generated Clarity form |
+|---|---|
+| `as contract with a, b { body }` | `(as-contract? (a b) body…)` |
+| `as contract { body }` | `(as-contract? () body…)`: nothing may leave |
+| `restrict assets of owner with a, b { body }` | `(restrict-assets? owner (a b) body…)` |
+| `restrict assets of owner { body }` | `(restrict-assets? owner () body…)` |
+| `coin.burn(amount, owner)` for a `fungible` token of the contract | `(ft-burn? coin amount owner)` |
+| `art.burn(id, owner)` for a `nonfungible` token of the contract | `(nft-burn? art id owner)` |
 
-| Allocation | Clarity form | Clarity | What is allowed |
-|---|---|---:|---|
-| `stx(amount)` | `(with-stx amount)` | 4 | Outflow of at most `amount` µSTX, transfers and burns combined |
-| `ft(contract, name, amount)` | `(with-ft contract name amount)` | 4 | At most `amount` units of the fungible token `name` defined by `contract`. `name` is the Clarity name of the token, or `"*"` for a cap per token of that contract. |
-| `ft(token, amount)` | `(with-ft current-contract "token" amount)` | 4 | The same, for a `fungible` token declared in this contract: the compiler writes its Clarity name |
-| `nft(contract, name, ids)` | `(with-nft contract name ids)` | 4 | The NFTs of `name` whose identifier is in the list `ids` (at most 128). `"*"` covers every collection of the contract. |
-| `nft(token, ids)` | `(with-nft current-contract "token" ids)` | 4 | The same, for a `nonfungible` token declared in this contract |
-| `staking(amount)` | `(with-staking amount)` | 6 | Staking (PoX) of at most `amount` µSTX |
-| `pox` | `(with-pox)` | 6 | The PoX actions that modify a position |
-| `stacking(amount)` | `(with-stacking amount)` | 4 and 5 | Former name of `staking`. Refused in Clarity 7, with the name to use. |
-| `all_assets_unsafe` | `(with-all-assets-unsafe)` | 4 | **Everything**, without limit. Alone in the list, and only with `as contract`. |
+| Allocation | Clarity form | What is allowed |
+|---|---|---|
+| `stx(amount)` | `(with-stx amount)` | Outflow of at most `amount` µSTX, transfers and burns combined |
+| `ft(contract, name, amount)` | `(with-ft contract name amount)` | At most `amount` units of the fungible token `name` defined by `contract`. `name` is the Clarity name of the token, or `"*"` for a cap per token of that contract. |
+| `ft(token, amount)` | `(with-ft current-contract "token" amount)` | The same, for a `fungible` token declared in this contract: the compiler writes its Clarity name |
+| `nft(contract, name, ids)` | `(with-nft contract name ids)` | The NFTs of `name` whose identifier is in the list `ids` (at most 128). `"*"` covers every collection of the contract. |
+| `nft(token, ids)` | `(with-nft current-contract "token" ids)` | The same, for a `nonfungible` token declared in this contract |
+| `staking(amount)` | `(with-staking amount)` | Staking (PoX) of at most `amount` µSTX |
+| `pox` | `(with-pox)` | The PoX actions that modify a position |
+| `stacking(amount)` | | Refused, with the name to write, `staking(amount)` |
+| `all_assets_unsafe` | `(with-all-assets-unsafe)` | **Everything**, without limit. Alone in the list, and only with `as contract`. |
 
 > **`all_assets_unsafe` removes all protection.** The code run in the body, including any contract it calls, can then drain the contract of its STX, its tokens and its NFTs. Write it only if the called contract is fixed or checked by other means (a list of approved contracts, for example), and prefer allocations with explicit amounts whenever possible. The word is long on purpose: it must stand out on review.
 
@@ -87,7 +87,7 @@ The result is handled like any `Result`: `…}?` propagates the index as the err
 Three rules come directly from Clarity and were checked in simnet at epoch 4.1:
 
 - **The body does not end with a response.** Clarity wraps the value in `ok(…)` itself and refuses a response at that place: write `stx.transfer(…)?`, not `stx.transfer(…)`, and `true`, not `ok(true)`. The type checker reports it as soon as the value of the body is of type `Result`, whatever its form: `ok(…)`, a transfer, a function that returns a `Result`, an `if` whose branches return one. A call whose result is not a response, for example a readonly function of another contract that returns a `uint`, may end the body.
-- **`return` does not end the body.** The value of the body is not the result of the function: it is a block whose value is read, and no Clarity form would honour "`return` exits the function" at its end. Before the end, a guard `if c { return e; }`, `require(c, e)`, `x?` and `x ?? return e` are accepted there and do exit the enclosing function, as everywhere else (since step 11c for the guard, see [Control flow](control-flow.md)).
+- **`return` does not end the body.** The value of the body is not the result of the function: it is a block whose value is read, and no Clarity form would honour "`return` exits the function" at its end. Before the end, a guard `if c { return e; }`, `require(c, e)`, `x?` and `x ?? return e` are accepted there and do exit the enclosing function, as everywhere else ([Control flow](control-flow.md)).
 - **An exit from the body goes through the allocation check.** If an allocation is already exceeded when the body exits the function, or if the body aborts on an `x!`, Clarity rolls back the body, drops the exit and gives the block the value `err(i)`: the function continues after the block. Handling the result of the block therefore also covers this case.
 
 In the body of `as contract`, `tx.sender` and `contract.caller` both designate the contract. To pay the caller, read its identity before the block: `let recipient = tx.sender;`. The body of `restrict assets` keeps the identities of the call. The owner of `restrict assets`, then the allocations, are evaluated once, in order, before the body and outside its context.

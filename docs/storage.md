@@ -1,6 +1,6 @@
 # Storage: assigning a map entry, completing a tuple, capping a token
 
-Step 11b of v0.11. A map entry is assigned like a variable, a numeric variable is updated with `+=`, a tuple is completed with a spread, and the supply cap of a token carries its name. Each form lowers to the Clarity primitive one would write by hand: the corpus ports changed their spelling without changing a single byte.
+A map entry is assigned like a variable, a numeric variable is updated with `+=`, a tuple is completed with a spread, and the supply cap of a token carries its name. Each form lowers to the Clarity primitive one would write by hand.
 
 ```lucid
 contract Ledger {
@@ -49,7 +49,7 @@ contract Ledger {
 |---|---|---|
 | `m[k] = v;` | `(map-set m k v)` | Writes the entry, whether the key is new or present; `k` is evaluated before `v`. Statement only. |
 | `x = e;` | `(var-set x e)` | Unchanged. |
-| `x += e;`, `x -= e;`, `x *= e;`, `x /= e;`, `x %= e;`; since v0.14 `x &= e;`, `x \|= e;`, `x ^= e;`, `x <<= e;`, `x >>= e;` | `(var-set x (+ (var-get x) e))`, with `-`, `*`, `/`, `mod`, `bit-and`, `bit-or`, `xor`, `bit-shift-left`, `bit-shift-right` | Exactly `x = x + e`: same Clarity, same VM abort on overflow. A `state` variable of type `int` or `uint`; the amount of a shift is a `uint`. |
+| `x += e;`, `x -= e;`, `x *= e;`, `x /= e;`, `x %= e;`; `x &= e;`, `x \|= e;`, `x ^= e;`, `x <<= e;`, `x >>= e;` | `(var-set x (+ (var-get x) e))`, with `-`, `*`, `/`, `mod`, `bit-and`, `bit-or`, `xor`, `bit-shift-left`, `bit-shift-right` | Exactly `x = x + e`: same Clarity, same VM abort on overflow. A `state` variable of type `int` or `uint`; the amount of a shift is a `uint`. |
 | `{ ...base, f: x, g: y }` | `(merge base { f: x, g: y })` | The value of `base`, a tuple, with the named fields replaced or added; `base` is evaluated first, then the fields in order. |
 | `m.set(k, v)` | `(map-set m k v)` | Expression that always returns `true`. Still accepted, like `xs.element_at(i)` next to `xs[i]`. |
 | `m.insert(k, v)` | `(map-insert m k v)` | `true` and a write if the key is new; `false` and **no write** otherwise. As a statement: warning `unchecked-insert`. |
@@ -57,15 +57,13 @@ contract Ledger {
 | `fungible gold: Token(max_supply: 1_000_000);` | `(define-fungible-token gold u1000000)` | Supply cap: the supply starts at 0, a mint beyond the cap aborts the transaction. |
 | `fungible gold: Token;` | `(define-fungible-token gold)` | No supply cap. |
 
-Migrating from v0.10: see [Migration notes](migration.md#storage).
-
 ## Assigning a map entry
 
 `m[k] = v;` is written for a map declared by the contract, in Lucid or in a `clarity` block, like the read `m[k]`: the name is what makes it a map (see [Brackets: map or sequence](lists.md#brackets-map-or-sequence)). The key must be accepted by `K`, the value by `V`, and their literals without a suffix take the declared type: `balances[who] = 0;` stores `u0`. `m[k]` reads a `V?` and is written with a `V`. On a `Map<K, V?>`, `notes[id] = none;` stores `none`: the entry exists, `notes[id]` is `some(none)`, and nothing is deleted; to delete the entry, write `notes.delete(id)`.
 
 `map-set` always returns `true`, whether the key is new or already present: its result tells nothing. The examples and the corpus therefore write `m[k] = v;` wherever they wrote `m.set(k, v);` without reading the result (15 sites, same Clarity); ExecutorDao keeps its two `extensions.set(…)` whose result it returns, `ok(extensions.set(…))` and `return extensions.set(…)`, like the original.
 
-An assignment in a `readonly` function is refused by the compiler, on the statement, instead of the Clarinet message (`expecting read-only statements, detected a writing operation`); since v0.12, so are `m.set`, `m.insert`, `m.delete` and a call of a function that writes (see [Read-only functions](types.md#read-only-functions-what-clarity-counts-as-a-write)):
+An assignment in a `readonly` function is refused by the compiler, on the statement, instead of the Clarinet message (`expecting read-only statements, detected a writing operation`); so are `m.set`, `m.insert`, `m.delete` and a call of a function that writes (see [Read-only functions](types.md#read-only-functions-what-clarity-counts-as-a-write)):
 
 <!-- lucid program Vault.luc
 contract Vault {
@@ -104,7 +102,7 @@ The field of a variable or of an entry has no shortcut, on purpose. `config.fee 
 
 ## Compound assignments
 
-`x += e`, `x -= e`, `x *= e`, `x /= e` and `x %= e`, and since v0.14 `x &= e`, `x |= e`, `x ^= e`, `x <<= e` and `x >>= e` ([Bitwise operators and powers](stdlib.md#bitwise-operators-and-powers)), are written on a `state` variable of type `int` or `uint` (including one declared in a `clarity` block), and mean `x = x op e`, `%` giving `mod`: same Clarity, same VM abort on overflow or division by zero. A literal without a suffix takes the type of the variable: `total += 1;` gives `(var-set total (+ (var-get total) u1))`. The seven `x = x ± e` of the examples and the corpus (StxDefi 3, DaoMultisig 1, Fallback 3) are written this way, without changing their Clarity; `x = x + e` remains valid.
+`x += e`, `x -= e`, `x *= e`, `x /= e`, `x %= e`, `x &= e`, `x |= e`, `x ^= e`, `x <<= e` and `x >>= e` ([Bitwise operators and powers](stdlib.md#bitwise-operators-and-powers)), are written on a `state` variable of type `int` or `uint` (including one declared in a `clarity` block), and mean `x = x op e`, `%` giving `mod`: same Clarity, same VM abort on overflow or division by zero. A literal without a suffix takes the type of the variable: `total += 1;` gives `(var-set total (+ (var-get total) u1))`. `x = x + e` is valid too.
 
 They are refused elsewhere: on a binding or a constant (messages above), on a variable that is not numeric (`` `paused += …`: `+=` applies to a numeric state variable (int or uint), but `paused` is declared bool ``), and on a map entry, which may be absent:
 
@@ -128,9 +126,9 @@ Bank.luc:7:9: error: `balances[who]` is of type uint? (the key may be absent): w
 
 ## Completing a tuple: the spread
 
-`{ ...base, f: x }` is the value of `base`, a tuple, with field `f` replaced by `x`, or added. It is `(merge base { f: x })`, which used to be written `clarity::merge(base, { f: x })`. The three `clarity::merge` of the corpus became spreads (DaoMultisig 2, Megapont 1), with the same Clarity, and the corpus no longer has any `clarity::` form. `clarity::merge` remains available, like any function with evaluated arguments, to join two whole tuples.
+`{ ...base, f: x }` is the value of `base`, a tuple, with field `f` replaced by `x`, or added. It is `(merge base { f: x })`. `clarity::merge` remains available, like any function with evaluated arguments, to join two whole tuples.
 
-- **A single spread, first or last.** Since v0.14 the spread may come after the fields: `{ topic: "deposit", ...result }` is `(merge { topic: "deposit" } result)`, the fields written, which those of `result` replace or complete; this is how an event names its topic before the record it prints, as hand-written Clarity does. Either way the later part wins, as in `merge`: `{ ...config, paused: true }` sets `paused`, `{ paused: true, ...config }` keeps the `paused` of `config`. A spread between fields is refused with the nested form that says the same in the order written (`` a spread is written first or last in a tuple, not between fields. Read in order, each part replacing the fields before it, this tuple is `{ ...{ paused: true, ...config }, fee: 2 }` ``), and so is a second spread (`` a single spread per tuple, first or last: … To join two whole tuples: `clarity::merge(config, other)` ``) and `{ ...config }` alone (`` `{ ...config }` changes nothing: write `config` ``).
+- **A single spread, first or last.** The spread may come after the fields: `{ topic: "deposit", ...result }` is `(merge { topic: "deposit" } result)`, the fields written, which those of `result` replace or complete; this is how an event names its topic before the record it prints, as hand-written Clarity does. Either way the later part wins, as in `merge`: `{ ...config, paused: true }` sets `paused`, `{ paused: true, ...config }` keeps the `paused` of `config`. A spread between fields is refused with the nested form that says the same in the order written (`` a spread is written first or last in a tuple, not between fields. Read in order, each part replacing the fields before it, this tuple is `{ ...{ paused: true, ...config }, fee: 2 }` ``), and so is a second spread (`` a single spread per tuple, first or last: … To join two whole tuples: `clarity::merge(config, other)` ``) and `{ ...config }` alone (`` `{ ...config }` changes nothing: write `config` ``).
 - **The base is a tuple.** An optional base is refused with a hint: `` the base of a spread is optional: `proposals[id]` is of type { executed: bool, votes: uint }?. Handle the absence first: `let entry = proposals[id] ?? return ERR;` then `{ ...entry, … }` ``.
 - **The type of the result** is the one Clarity gives to `merge`: the fields of the base, with the named ones replaced or added. A replaced field may change type. Written last, the base keeps its fields and their types, and a field written that it also has is replaced. The type checker infers it, and the concordance oracle compares it with the interface reported by Clarinet.
 - **A literal takes the type of the field it replaces**: `{ ...entry, amount: 0 }` keeps `amount` a `uint`. With `clarity::merge(entry, { amount: 0 })`, the field becomes an `int`, and the tuple is no longer accepted by the map `entry` comes from.
@@ -186,7 +184,7 @@ Vault.luc:9:9: warning[unchecked-insert]: `owners.insert(id, tx.sender)` writes 
 
 ## Supply cap of a token
 
-`fungible gold: Token(max_supply: 1_000_000);` gives `(define-fungible-token gold u1000000)`. The supply cap is a `uint`: a literal, a constant (`Token(max_supply: CAP)` gives `(define-fungible-token gold CAP)`) or another expression, type-checked with the message introduced in v0.9 (`` supply cap of token `gold`: expected uint, found int ``). **It is not an initial supply**: the supply starts at 0, `gold.mint(n, to)` creates units up to the cap, and a mint beyond it aborts the transaction (`SupplyOverflow`) instead of returning an error. The v0.10 spelling `Token = cap` suggested an initial supply: it is refused.
+`fungible gold: Token(max_supply: 1_000_000);` gives `(define-fungible-token gold u1000000)`. The supply cap is a `uint`: a literal, a constant (`Token(max_supply: CAP)` gives `(define-fungible-token gold CAP)`) or another expression, type-checked (`` supply cap of token `gold`: expected uint, found int ``). **It is not an initial supply**: the supply starts at 0, `gold.mint(n, to)` creates units up to the cap, and a mint beyond it aborts the transaction (`SupplyOverflow`) instead of returning an error. `Token = cap`, which reads as an initial supply, is refused.
 
 | Written | Message |
 |---|---|
