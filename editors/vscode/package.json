@@ -1,19 +1,26 @@
 {
   "name": "lucid",
   "displayName": "Lucid for Stacks",
-  "description": "Lucid, a language for Stacks smart contracts that compiles to readable Clarity: highlighting, and the language server of lucidc: its errors and warnings while you type, those of Clarinet on save, formatting",
+  "description": "Lucid, a language for Stacks smart contracts that compiles to readable Clarity: highlighting, and the language server of lucidc: its errors and warnings while you type, those of Clarinet on save, hover, completion, formatting",
   "version": "0.15.0-dev",
-  "publisher": "unpublished",
+  "publisher": "bertho-zero",
   "license": "MIT OR Apache-2.0",
+  "icon": "images/icon.png",
+  "galleryBanner": {
+    "color": "#081519",
+    "theme": "dark"
+  },
+  "pricing": "Free",
   "repository": {
     "type": "git",
     "url": "https://github.com/bertho-zero/lucid.git",
     "directory": "editors/vscode"
   },
-  "homepage": "https://github.com/bertho-zero/lucid/blob/main/docs/editors.md",
+  "homepage": "https://bertho-zero.github.io/lucid/editors/",
   "bugs": {
     "url": "https://github.com/bertho-zero/lucid/issues"
   },
+  "qna": "https://github.com/bertho-zero/lucid/issues",
   "engines": {
     "vscode": "^1.91.0"
   },
@@ -26,7 +33,9 @@
     "lucid",
     "clarity",
     "stacks",
-    "smart contracts"
+    "smart contracts",
+    "clarinet",
+    "bitcoin"
   ],
   "main": "./src/extension.js",
   "activationEvents": [],
@@ -113,11 +122,11 @@
     }
   },
   "scripts": {
-    "test": "node --test \"test/*.test.js\" && npm run test:grammar && tsc -p jsconfig.json",
+    "test": "node scripts/icon.mjs --check && node --test \"test/*.test.js\" && npm run test:grammar && tsc -p jsconfig.json",
     "test:grammar": "vscode-tmgrammar-test --grammar syntaxes/lucid.tmLanguage.json \"test/grammar/*.luc\"",
     "test:e2e": "node e2e/run.js",
     "vscode:prepublish": "node scripts/licence.mjs",
-    "package": "vsce package"
+    "package": "vsce package --baseContentUrl https://github.com/bertho-zero/lucid/blob/HEAD/editors/vscode --baseImagesUrl https://github.com/bertho-zero/lucid/raw/HEAD/editors/vscode"
   },
   "dependencies": {
     "vscode-languageclient": "12.0.0"
@@ -127,6 +136,7 @@
     "@types/vscode": "1.91.0",
     "@vscode/test-electron": "3.1.0",
     "@vscode/vsce": "4.1.1",
+    "ovsx": "1.4.0",
     "typescript": "5.9.3",
     "vscode-oniguruma": "1.7.0",
     "vscode-textmate": "7.0.4",

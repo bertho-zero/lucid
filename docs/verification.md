@@ -323,7 +323,8 @@ The extension speaks to the real language server as VS Code does. `npm test --pr
 
 - 7 tests of node:test. They find the program that `lucid.path` names, the version that has `lucidc lsp`, a program that cannot be started and the real `lucidc` that can. They speak to the real `lucidc lsp` (`target/release/lucidc`, or `LUCIDC`) as the client of the extension does, through vscode-jsonrpc: its capabilities (the hover, the definition, the symbols, the completion and the semantic tokens); the error of a name that names nothing in a document not saved, with the declaration close to it; the warning that replaces it once fixed, with its link and faded; formatting; and its exit with status 0 after `shutdown` and `exit`. They check that the versions of `package.json` and `package-lock.json` are that of `Cargo.toml`. Each reserved word of `src/names.rs` and word of the tree-sitter grammar must be coloured as a word of the language by the TextMate grammar, in a line where the language uses it; each root of `src/ast.rs` (`ROOTS`) as a root before a member; and `principal` stays a type in a signature.
 - The TextMate grammar itself: 144 assertions in `test/grammar/*.luc` (`vscode-tmgrammar-test`), among them `state` and `from` coloured as names where they are.
-- `tsc` checks the types of the JavaScript of the extension against the API of VS Code 1.91.
+- `tsc` checks the types of the JavaScript of the extension and of its scripts against the API of VS Code 1.91.
+- `scripts/icon.mjs --check`: the icon of the package is the one drawn from the logo of the site.
 
 `npm run test:e2e --prefix editors/vscode` starts VS Code itself, with the extension of the folder or the one of a `.vsix` ([The editors](testing.md#the-editors)). In it, [e2e/suite.js](../editors/vscode/e2e/suite.js):
 

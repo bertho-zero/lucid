@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "types": ["node", "vscode"]
   },
-  "include": ["src/**/*.js", "e2e/**/*.js"]
+  "include": ["src/**/*.js", "e2e/**/*.js", "scripts/**/*.js", "scripts/**/*.mjs"]
 }

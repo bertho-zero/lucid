@@ -1,0 +1,122 @@
+# Publishes the VS Code extension (editors/vscode), « Lucid for Stacks », on the Visual Studio
+# Marketplace and on Open VSX: on a release tag, or by hand. It builds and tests the package as the
+# CI does (ci.yml, step VS Code extension), the end-to-end test included, then publishes that
+# package, under the publisher of editors/vscode/package.json, with the tokens VSCE_PAT and
+# OVSX_PAT (CONTRIBUTING.md, Publishing the VS Code extension). It publishes only on a tag
+# `vX.Y.Z` that is the version of the extension, which has no pre-release suffix: a run on a branch
+# builds and tests the package, and keeps it as an artifact, but publishes nothing.
+name: Extension
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CLARINET_VERSION: 4.2.0
+  # SHA-256 of clarinet-linux-x64-glibc.tar.gz, as listed in the checksums.txt of the release.
+  CLARINET_SHA256: 464225ed27a3d60dc7d6d6cb0147d4e69e8ff84bac54ec4ae9261dd28a7fd4dd
+
+# One publication at a time, and none cancelled halfway.
+concurrency:
+  group: extension
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build, test and publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - name: Cache Cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+
+      # The version of the extension, which is that of lucidc (its tests check it), and whether
+      # this run publishes it: on the tag of that version, and only for a release.
+      - name: Version
+        id: version
+        working-directory: editors/vscode
+        run: |
+          version=$(node -p "require('./package.json').version")
+          extension=$(node -p "const p = require('./package.json'); p.publisher + '.' + p.name")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "::notice::$extension $version: a run on $GITHUB_REF_NAME, not a tag, publishes nothing"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::the tag $GITHUB_REF_NAME is not the version of the extension, v$version"
+            exit 1
+          elif ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$version is a pre-release, which the Marketplace does not take"
+            exit 1
+          else
+            echo "::notice::publishing $extension $version"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Clarinet
+        run: |
+          archive="$RUNNER_TEMP/clarinet-linux-x64-glibc.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/stx-labs/clarinet/releases/download/v$CLARINET_VERSION/clarinet-linux-x64-glibc.tar.gz"
+          echo "$CLARINET_SHA256  $archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/clarinet"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/clarinet" clarinet
+          echo "$RUNNER_TEMP/clarinet" >> "$GITHUB_PATH"
+
+      # The tests of the extension run this lucidc.
+      - run: cargo build --release --locked
+
+      # As in ci.yml, but the links of the README and of the changelog point at the tag (at the
+      # commit for a run on a branch). vsce and ovsx are those of the lockfile.
+      - name: Package and test
+        working-directory: editors/vscode
+        run: |
+          npm ci --ignore-scripts
+          npm test
+          if [ "$GITHUB_REF_TYPE" = tag ]; then ref=$GITHUB_REF_NAME; else ref=$GITHUB_SHA; fi
+          npx --no vsce package --out "$RUNNER_TEMP/lucid-vscode.vsix" \
+            --baseContentUrl "https://github.com/$GITHUB_REPOSITORY/blob/$ref/editors/vscode" \
+            --baseImagesUrl "https://github.com/$GITHUB_REPOSITORY/raw/$ref/editors/vscode"
+          LUCID_VSIX="$RUNNER_TEMP/lucid-vscode.vsix" xvfb-run -a npm run test:e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lucid-vscode-${{ steps.version.outputs.version }}
+          path: ${{ runner.temp }}/lucid-vscode.vsix
+          if-no-files-found: error
+
+      - name: Publish on the Visual Studio Marketplace
+        if: steps.version.outputs.publish == 'true'
+        working-directory: editors/vscode
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: npx --no vsce publish --packagePath "$RUNNER_TEMP/lucid-vscode.vsix"
+      - name: Publish on Open VSX
+        if: steps.version.outputs.publish == 'true'
+        working-directory: editors/vscode
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: npx --no ovsx publish --packagePath "$RUNNER_TEMP/lucid-vscode.vsix"

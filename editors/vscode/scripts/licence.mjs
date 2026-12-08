@@ -5,7 +5,7 @@ import {readFileSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 
 const root = resolve(import.meta.dirname, '../../..');
-const text = name => readFileSync(join(root, name), 'utf8').trimEnd();
+const text = (/** @type {string} */ name) => readFileSync(join(root, name), 'utf8').trimEnd();
 writeFileSync(join(import.meta.dirname, '..', 'LICENSE'), `Lucid for Stacks is licensed under either of
 
 - the MIT licence (below), or
