@@ -95,15 +95,15 @@ Vault.luc:5:16: error: return type: `balance` is declared to return uint, but th
 
 ## Install and build
 
-Building from a clone is what works today. It needs Linux x86-64, Rust ([rust-toolchain.toml](rust-toolchain.toml) pins the version, which rustup installs) and [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) in the `PATH`, which validates every contract the compiler writes.
+It needs Linux x86-64, Rust 1.100 or later (from [rustup](https://rustup.rs)) and [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) in the `PATH`, which validates every contract the compiler writes.
 
 ```bash
-git clone https://github.com/bertho-zero/lucid && cd lucid && cargo install --locked --path .
+cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.15.0 lucidc
 lucidc new my-token                # a project: lucid.json and a token in src/
 cd my-token && lucidc build        # its Clarity in contracts/, validated by Clarinet
 ```
 
-`cargo install --locked --git https://github.com/bertho-zero/lucid lucidc` is planned for the release. [Building a project](https://bertho-zero.github.io/lucid/docs/project/) describes the other commands: `lucidc check`, `lucidc fmt`, `lucidc deps` and a contract compiled alone. [Editors](https://bertho-zero.github.io/lucid/editors/) sets up the language server, `lucidc lsp`, in VS Code, Neovim and Helix.
+To build from a clone instead: `git clone https://github.com/bertho-zero/lucid && cd lucid && cargo install --locked --path .`, with the Rust that [rust-toolchain.toml](rust-toolchain.toml) pins. [Building a project](https://bertho-zero.github.io/lucid/docs/project/) describes the other commands: `lucidc check`, `lucidc fmt`, `lucidc deps` and a contract compiled alone. [Editors](https://bertho-zero.github.io/lucid/editors/) sets up the language server, `lucidc lsp`, in VS Code, Neovim and Helix.
 
 ## What Lucid adds, and what it never adds
 

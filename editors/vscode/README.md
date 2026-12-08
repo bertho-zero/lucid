@@ -13,10 +13,10 @@ The extension runs the compiler; it does not ship it.
 
 ## Installing lucidc
 
-Build it from a clone of the repository. Rust comes from [rustup](https://rustup.rs), which installs the version that the repository pins:
+With Rust 1.100 or later, from [rustup](https://rustup.rs):
 
 ```bash
-git clone https://github.com/bertho-zero/lucid && cd lucid && cargo install --locked --path .
+cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.15.0 lucidc
 ```
 
 `cargo install` puts `lucidc` in `~/.cargo/bin`, which rustup adds to the `PATH`. [Install and build](../../README.md#install-and-build) gives the details, and [Building a project](https://bertho-zero.github.io/lucid/docs/project/) what `lucidc` does.

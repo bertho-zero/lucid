@@ -55,7 +55,7 @@ export const home = {
     install: {
       title: 'Or install it.',
       steps: [
-        { name: 'Install', cmd: 'cargo install --locked --git https://github.com/bertho-zero/lucid lucidc', placeholder: 'Planned for the release. Until then, build from a clone: [Install and build](repo:README.md#install-and-build).' },
+        { name: 'Install', cmd: 'cargo install --locked --git https://github.com/bertho-zero/lucid --tag v{version} lucidc' },
         { name: 'Start', cmd: 'lucidc new my-token' },
         { name: 'Build', cmd: 'cd my-token && lucidc build' },
       ],

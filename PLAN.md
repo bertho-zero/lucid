@@ -177,7 +177,7 @@ Decided in the study: the named result types of the Esbee port (`Registration`, 
 **Open items recorded during v0.15**, to settle in v0.16 or later:
 
 - Publishing the extension: on the Visual Studio Marketplace by Trusted Publishing, from the tag; on Open VSX once the namespace `Bertho` is claimed, which needs the extension on the Marketplace, then the repository variable `OPEN_VSX`.
-- `cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.15.0 lucidc` should work once the tag is pushed, with Rust 1.100 or later (it does not read `rust-toolchain.toml`): to try then, before the README and the home page of the site, which call it planned, say so.
+- *Done after the release:* `cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.15.0 lucidc` installs 0.15.0 (tried with Rust 1.100.1); the README, the extension's README and the home page of the site give it.
 - `lucidc` stopped by a signal while Clarinet validates leaves its workspace of about 80 KB in the temporary folder of the system.
 - In the playground, an import written with `../` is resolved by the path as written, with no folder to resolve it against; the examples and the guide use none.
 
