@@ -92,13 +92,17 @@ h1#_top { font-size: clamp(2.1rem, 1.6rem + 1.6vw, 2.9rem); line-height: 1.06; l
 .expressive-code .frame:has(> pre[data-language="clarity"])::after { content: 'Clarity'; }
 .expressive-code .frame:is(:hover, :focus-within)::after { opacity: 0; }
 @media (hover: none) { .expressive-code .frame::after { right: 3rem; } }
-/* A titled block (Before and After on Formatting): its title on a quiet row of the code's own
-   background, not an editor's tab; the language stays in the corner. */
+/* A titled block (Before and After on Formatting): a title bar, as a file's header on GitHub. The
+   title on the left; on the right the language, then the copy button, which stays in the bar. */
 .expressive-code .frame.has-title:not(.is-terminal) .header {
-  background: var(--ec-codeBg); border: var(--ec-brdWd) solid var(--ec-brdCol); border-bottom: 0;
+  display: flex; align-items: center; min-height: 2.6rem; padding: 0 1rem; box-sizing: border-box;
+  background: var(--ec-codeBg); border: var(--ec-brdWd) solid var(--ec-brdCol);
 }
 .expressive-code .frame.has-title:not(.is-terminal) .header::before,
 .expressive-code .frame.has-title:not(.is-terminal) .title::after { display: none; }
 .expressive-code .frame.has-title:not(.is-terminal) .title {
-  border: 0; background: none; color: var(--lx-ink-2); font: 600 0.75rem/1.6 var(--lx-font);
+  padding: 0; border: 0; background: none; color: var(--lx-ink); font: 600 0.8125rem/1.4 var(--lx-font);
 }
+.expressive-code .frame.has-title:not(.is-terminal) .copy { inset-block-start: 0.3rem; }
+.expressive-code .frame.has-title:not(.is-terminal)::after { top: 0.75rem; right: 3.1rem; }
+.expressive-code .frame.has-title:not(.is-terminal):is(:hover, :focus-within)::after { opacity: 1; }
