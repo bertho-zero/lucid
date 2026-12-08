@@ -42,8 +42,6 @@ export function siteFigures() {
   if (cache) return cache;
   const all = primitives();
   const aliases = all.filter(e => e.alias_of);
-  const examples = [...read('docs/examples.md').matchAll(/^\| \[\w+\.luc\]\(\.\.\/examples\/\w+\.luc\) \|/gm)].length;
-  if (!examples) throw new Error('site: the table of docs/examples.md not found');
   const sources = read('corpus/SOURCES.md');
   // The ports of the corpus: a folder each in its first table, a .luc each in the table of Esbee.
   const corpus = [...sources.matchAll(/^\| `[^`]+\/` \|/gm)].length + [...sources.matchAll(/^\| `[^`]+` \| `\w+\.luc` \|/gm)].length;
@@ -60,7 +58,7 @@ export function siteFigures() {
     warnings: warnings().length,
     primitives: all.length, primitiveForms: all.length - aliases.length, primitiveAliases: aliases.length,
     aliases: aliases.map(e => e.clarity_name),
-    examples, corpus,
+    corpus,
     knownContracts: Object.keys(JSON.parse(read('src/contracts.json')).contracts).length,
     oracle: { contracts, functions, types, identical, leftToClarinet: left, mismatches: 0 },
     mutations: { trials, mutated, refusedByBoth, clarinetOnly, stayedValid, shape, falsePositives: 0 },

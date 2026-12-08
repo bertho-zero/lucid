@@ -229,7 +229,7 @@ Not followed: a field of a parameter as a sender (`quote.seller`, which `settle_
 
 A name imported that the file never uses: a struct, a type alias or a constant of a file, a contract imported by name, a trait. It stands at the name in the import, in a contract as in a file without `contract`.
 
-Not flagged: a trait named only by `implements` or by `<Alias>` in a `clarity` block. A constant used only by another imported constant counts as unused, though it is copied anyway ([Imports](contracts.md#imports)).
+Not flagged: a trait named only by `implements` or by `<Alias>` in a `clarity` block. A constant used only by another imported constant counts as unused, though it is copied anyway ([Imports](imports.md#imports)).
 
 ### `unused-doc`
 

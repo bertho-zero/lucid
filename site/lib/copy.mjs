@@ -32,9 +32,9 @@ export const home = {
   },
   showcase: {
     title: 'Start from an example.',
-    lede: '{Examples} contracts of the repository, each compiled by the test suite. `lucidc new` starts a project from them.',
+    lede: 'Contracts of the repository, each compiled by the test suite. `lucidc new` starts a project from them.',
     pick: ['Dao', 'ClarityCoin', 'Collectible'],
-    link: { text: 'All {examples} examples', href: '/examples/' },
+    link: { text: 'All the examples', href: '/examples/' },
   },
   proof: {
     title: 'Measured, not claimed.',
@@ -112,7 +112,7 @@ export const why = {
 
 export const examplesPage = {
   title: 'Examples',
-  lede: '{Examples} contracts of the repository, each compiled by the test suite and validated by Clarinet. Their Clarity is the file of `examples/clarity/`, byte for byte, and `lucidc new` starts a project from them.',
+  lede: 'Contracts of the repository, each compiled by the test suite and validated by Clarinet. Their Clarity is the file of `examples/clarity/`, byte for byte, and `lucidc new` starts a project from them.',
 };
 
 export const editors = {

@@ -42,7 +42,7 @@ Released on 2026-12-06, in five steps after Publication. **Summary**, from 0.11.
 - *Lints of Clarinet relayed*: the `Clarinet.toml` of a build configures them (`[linter]`), without those that Lucid reports itself or that flag its own Clarity; the others are warnings `clarinet:<lint>`, at the Lucid declaration, controlled by `@allow`, `allow` and `--deny-warnings` ([Lints of Clarinet](docs/warnings.md#lints-of-clarinet)).
 - *Documentation snippets compiled*: `tests/docs.mjs` compiles the Lucid of README.md, SPEC.md and docs/, and compares the Clarity or the diagnostic shown next to it; info strings `lucid`, `lucid error`, `lucid fragment`, `lucid file=PATH`, and the program of a diagnostic in an HTML comment when the page does not show it ([Testing](docs/testing.md#documentation-snippets)).
 
-**Unified imports — done (step 12d).** One import mechanism, at the top of the file, in the manner of TypeScript ([Contracts, imports and traits](docs/contracts.md#imports)):
+**Unified imports — done (step 12d).** One import mechanism, at the top of the file, in the manner of TypeScript ([Contracts, imports and traits](docs/imports.md#imports)):
 
 - a file is a module: any `.luc` file shares its structs and its pure constants, `import { Quote, ERR_X } from "./types/Sale.luc";`; a constant is copied into each contract that imports it, the constants it uses first, and its integer literals carry their type, so that it does not depend on the importer;
 - a contract is imported by its name, `import coin from .clarity_coin;`, each use being the contract literal: a read-only function of an imported contract can be called from a `readonly` function, which a call through a constant cannot (ST5);

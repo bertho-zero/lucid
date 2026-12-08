@@ -29,7 +29,7 @@ contract Pool {
 }
 ```
 
-The compiler knows `pox-5`, `sbtc-token` and the SIP-010 trait ([The contracts that Clarinet provides](contracts.md#the-contracts-that-clarinet-provides)); `sbtc-withdrawal` is a [dependency](project.md#dependencies) of `lucid.json`, given by its mainnet source, which `lucidc deps add` fetches. `lucidc build` validates the contract in the simnet of Clarinet, which holds the mainnet contracts. A testnet id is not there, and the build fails:
+The compiler knows `pox-5`, `sbtc-token` and the SIP-010 trait ([The contracts that Clarinet provides](imports.md#the-contracts-that-clarinet-provides)); `sbtc-withdrawal` is a [dependency](project.md#dependencies) of `lucid.json`, given by its mainnet source, which `lucidc deps add` fetches. `lucidc build` validates the contract in the simnet of Clarinet, which holds the mainnet contracts. A testnet id is not there, and the build fails:
 
 ```lucid error
 import sbtc_token from 'SN3VMHXEN64ZZF71JQ5VESXDWTR301XTTXGF4J8F1.sbtc-token;

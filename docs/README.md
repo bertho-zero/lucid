@@ -28,10 +28,11 @@
 | [Reporting errors](errors.md) | Error constants and `require`, `?? return`, `?`, a default with `??`, forcing with `!`, and what an exit undoes |
 | [Control flow](control-flow.md) | `if`, guards, statements in branches, `if let`, where `return` can end a block, guards in `as contract`, the depth of the produced Clarity |
 | [Lists](lists.md) | `map`, `filter` and `fold` with a named function, a list of responses, `as_max_len`, reading an element |
-| [Asset outflows](assets.md) | `as contract`, `restrict assets`, allowances and `burn` |
-| [Contracts, imports and traits](contracts.md) | The `contract` block, comments, commas, imports (the structs, type aliases and constants of a file, a contract and its traits by name), calling other contracts, traits |
-| [Naming](naming.md) | Lucid names and Clarity names: the three classes of names, the conversion rule, `@name("…")`, external names, collisions, deployment names |
-| [Documenting a contract](documentation.md) | Doc comments: `///` before a declaration, Markdown, the summary, `[name]` links, the tags `@param` and `@error`, the errors that each function returns, the warnings `unused-doc`, `doc-tag`, `doc-reference` and `doc-errors` |
+| [Asset outflows](assets.md) | `as contract` and `restrict assets`: the allowances, `all_assets_unsafe`, the value of the block, the end of its body |
+| [Contracts](contracts.md) | The `contract` block and its declarations, public, read-only and private functions, comments, trailing commas |
+| [Imports and traits](imports.md) | Imports, calling another contract, the contracts that Clarinet provides, traits, a trait as a parameter, sharing structs and constants between files |
+| [Naming](naming.md) | Names in snake_case published in kebab-case, constants and type names, `@name("…")`, ignored bindings, the names of other contracts, collisions, deployment names |
+| [Documenting a contract](documentation.md) | `///` doc comments, the tags `@param` and `@error`, links, the errors a function returns, doc comments in the published Clarity |
 
 ## Using the compiler
 

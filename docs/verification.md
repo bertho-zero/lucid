@@ -349,7 +349,15 @@ The compiler built for WebAssembly gives what the native compiler gives, Clarine
 
 ### Doc comments in the published Clarity
 
-Doc comments published in the Clarity change nothing but its size and its cost. `tests/emission.mjs` compiles [tests/emission/ClarityCoin.luc](../tests/emission/ClarityCoin.luc), the Clarity Coin of the examples documented, with `--doc-comments none`, `summary` and `full`. `none` gives [examples/clarity/clarity-coin.clar](../examples/clarity/clarity-coin.clar) byte for byte, and `summary` and `full` the two `.clar` files beside the source. The suite deploys the three in simnet and runs the 17 SIP-010 scenarios of `tests/costs.mjs` on each. They give the same results, events and balances, and on each call exactly one runtime unit and one byte of `read_length` more per byte of comment, the other dimensions equal. The suite prints the sizes and the costs, which [Documenting a contract](documentation.md#doc-comments-in-the-published-clarity) gives. It then:
+Doc comments published in the Clarity change nothing but its size and its cost. `tests/emission.mjs` compiles [tests/emission/ClarityCoin.luc](../tests/emission/ClarityCoin.luc), the Clarity Coin of the examples documented, with `--doc-comments none`, `summary` and `full`. `none` gives [examples/clarity/clarity-coin.clar](../examples/clarity/clarity-coin.clar) byte for byte, and `summary` and `full` the two `.clar` files beside the source. The suite deploys the three in simnet and runs the 17 SIP-010 scenarios of `tests/costs.mjs` on each. They give the same results, events and balances, and on each call exactly one runtime unit and one byte of `read_length` more per byte of comment, the other dimensions equal. The suite prints the sizes and the costs ([Doc comments in the published Clarity](documentation.md#doc-comments-in-the-published-clarity)):
+
+| Mode | Bytes | Transfer without memo, runtime units | The 17 calls |
+|---|---:|---:|---:|
+| `none` | 1,344 | 3,770 | — |
+| `summary` | 1,743 (+399, +30 %) | 4,169 (+10.6 %) | +6.8 % to +22.5 % |
+| `full` | 2,584 (+1,240, +92 %) | 5,010 (+32.9 %) | +21.0 % to +69.9 % |
+
+The suite then:
 
 - compiles, in each mode, a contract with a documented trait, a constant imported with the doc of its file, links, parameters and a private function, whose forms are those of `none`, comments aside;
 - refuses 8 lines that cannot be published, at their position, in the modes that publish them only: a character outside printable ASCII, `#[`, `@format-ignore`, in the source and in an imported file;

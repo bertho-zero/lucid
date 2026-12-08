@@ -33,7 +33,7 @@ The default is the token: one contract, the most common first one, which the mar
 
 `lucidc build` compiles every contract of `lucid.json`, has Clarinet validate them together, and prints the absolute path of the generated `Clarinet.toml` on standard output. It needs Clarinet 4.2.0 on the `PATH` ([download](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0)), or named by `--clarinet PATH` or the `CLARINET` environment variable.
 
-The repository is a project itself: its [lucid.json](../lucid.json) builds the nine example contracts. From the repository root, on Linux x86-64, build the compiler with `cargo build --release --locked` (Rust 1.100 or later), then:
+The repository is a project itself: its [lucid.json](../lucid.json) builds the example contracts. From the repository root, on Linux x86-64, build the compiler with `cargo build --release --locked` (Rust 1.100 or later), then:
 
 ```bash
 ./target/release/lucidc build
@@ -101,7 +101,7 @@ The text file `build/<epoch>/CURRENT` holds the name of the active generation. T
 
 **Simultaneous builds.** Builds validate their contracts in parallel and publish one at a time. From the creation of its generation to the removal of the older ones, a build holds an exclusive lock on the file `build/<epoch>/.lock`, so that no build removes a generation that another is still writing. Two simultaneous compilations each get their own folder, and each prints the path of its own result. Both folders stay, the one published last as the active one and the other as the previous one. The lock goes with the process: a build that stops leaves none behind. A project pins one version of the compiler ([below](#pinning-the-compiler)), so that two versions do not build it at once. `lucidc check` and `lucidc build --check` write no generation and take no lock.
 
-**The files to publish.** The folder `build/` changes name at each build and is not meant to be committed. With `"out_dir"` in the manifest, `lucidc build` also writes each contract of `contracts` there, as `<name>.clar`, once the generation is published: the Clarity to commit and to deploy. `"out_dir": "contracts"` writes into the `contracts/` folder of a Clarinet project ([Deploying on testnet](testnet.md)). A file that already holds those bytes is not rewritten. The dependencies are not written there, and a file of `out_dir` that the manifest does not name is left as it is. A published file that would replace an input of the build is refused. The repository publishes its nine examples in [examples/clarity](../examples/clarity).
+**The files to publish.** The folder `build/` changes name at each build and is not meant to be committed. With `"out_dir"` in the manifest, `lucidc build` also writes each contract of `contracts` there, as `<name>.clar`, once the generation is published: the Clarity to commit and to deploy. `"out_dir": "contracts"` writes into the `contracts/` folder of a Clarinet project ([Deploying on testnet](testnet.md)). A file that already holds those bytes is not rewritten. The dependencies are not written there, and a file of `out_dir` that the manifest does not name is left as it is. A published file that would replace an input of the build is refused. The repository publishes its examples in [examples/clarity](../examples/clarity).
 
 ## Checking the published Clarity: `lucidc build --check`
 
@@ -165,7 +165,7 @@ The SIP-010 and SIP-009 traits that these contracts implement need no `--dep`: t
 
 ## Dependencies
 
-A contract names in its imports the contracts it calls and the traits it uses (`import coin from .clarity_coin;`, `import oracle, { price_source as PriceSource } from .oracle;`), and in `implements` the traits it implements ([Imports](contracts.md#imports)). The names of contracts, traits and methods are resolved against the actual names of the dependencies ([Contracts, traits and external methods](naming.md#contracts-traits-and-external-methods)). A dependency is given by its source:
+A contract names in its imports the contracts it calls and the traits it uses (`import coin from .clarity_coin;`, `import oracle, { price_source as PriceSource } from .oracle;`), and in `implements` the traits it implements ([Imports](imports.md#imports)). The names of contracts, traits and methods are resolved against the actual names of the dependencies ([Names of other contracts](naming.md#names-of-other-contracts)). A dependency is given by its source:
 
 - for a local contract, `--dep service=contracts/service.clar`;
 - for a published contract, `--dep ADDRESS.name=path/name.clar`;
@@ -193,7 +193,7 @@ lucidc: error: <path>/dep.json: this interface does not match the source beside 
 
 A `.json` without `functions` is read for the epoch and the version only.
 
-**The contracts that Clarinet provides**, the boot contracts and the sBTC contracts it embeds, are not declared: the compiler knows them ([The contracts that Clarinet provides](contracts.md#the-contracts-that-clarinet-provides)). Declared, one is refused:
+**The contracts that Clarinet provides**, the boot contracts and the sBTC contracts it embeds, are not declared: the compiler knows them ([The contracts that Clarinet provides](imports.md#the-contracts-that-clarinet-provides)). Declared, one is refused:
 
 ```text
 lucidc: error: `SP000000000000000000002Q6VF78.pox-5` is known to the compiler, and Clarinet provides it: remove it from the dependencies

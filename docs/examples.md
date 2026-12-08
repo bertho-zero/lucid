@@ -1,6 +1,6 @@
 # The examples
 
-Nine contracts written in Lucid, each compiled into [`examples/clarity/`](../examples/clarity/) and tested; `lucidc new` starts a project from them.
+Contracts written in Lucid, each compiled into [`examples/clarity/`](../examples/clarity/) and tested; `lucidc new` starts a project from them.
 
 | Lucid source | What the contract shows |
 |---|---|
@@ -14,6 +14,6 @@ Nine contracts written in Lucid, each compiled into [`examples/clarity/`](../exa
 | [Council.luc](../examples/Council.luc) | An extension of the DAO whose members submit proposals, the members being the DAO's to set. A member is the immediate caller, `contract.caller`, not `tx.sender`: a contract that a member is led to call cannot submit in the member's name. A contract and its trait imported together. |
 | [Bootstrap.luc](../examples/Bootstrap.luc) | The first proposal of the DAO: it enables the council and makes the deployer its first member. |
 
-The contracts that the examples are compared with are recorded in the [provenance of the examples](../examples/standards/SOURCES.md), and the SIP traits that the examples implement, which the compiler ships, in [src/traits/SOURCES.md](../src/traits/SOURCES.md). The nine files in [`examples/clarity/`](../examples/clarity/) are the outputs of the compiler. `lucidc new` starts a project from these examples ([Starting a project](project.md#starting-a-project-lucidc-new)). The sale between Collectible and Marketplace is walked through in [examples/SALE.md](../examples/SALE.md).
+The contracts that the examples are compared with are recorded in the [provenance of the examples](../examples/standards/SOURCES.md), and the SIP traits that the examples implement, which the compiler ships, in [src/traits/SOURCES.md](../src/traits/SOURCES.md). The files in [`examples/clarity/`](../examples/clarity/) are the outputs of the compiler. `lucidc new` starts a project from these examples ([Starting a project](project.md#starting-a-project-lucidc-new)). The sale between Collectible and Marketplace is walked through in [examples/SALE.md](../examples/SALE.md).
 
 The cost of the Clarity Coin transfer, compared with the contract of the Stacks Cookbook, is measured in [How Lucid is verified](verification.md#cost-of-the-clarity-coin-transfer).

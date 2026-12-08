@@ -28,7 +28,9 @@ readonly fn fee(amount: uint): uint {
 <!-- lucid context: state count: uint = 0; state log: uint = 0; -->
 ```lucid
 public fn deposit(amount: uint): Result<uint, uint> {
-    if amount == 0 { return err(1); }
+    if amount == 0 {
+        return err(1);
+    }
     count += amount;
     if amount > 100 {
         log = amount;
@@ -154,10 +156,14 @@ Vault.luc:3:24: error: return ends a block whose value is read (here: the value 
 public fn classify(o: uint?): Result<uint, uint> {
     match o {
         some(v) => {
-            if v > 10 { return err(v); }
+            if v > 10 {
+                return err(v);
+            }
             return ok(v);
         },
-        none => { return ok(0); },
+        none => {
+            return ok(0);
+        },
     }
 }
 ```
@@ -180,7 +186,9 @@ The body of `as contract` and of `restrict assets` is a block whose value is rea
 ```lucid
 public fn pay(amount: uint, to: principal): Result<bool, uint> {
     return as contract with stx(amount) {
-        if amount == 0 { return ERR_ZERO; }
+        if amount == 0 {
+            return ERR_ZERO;
+        }
         stx.transfer(amount, contract.self, to)?
     };
 }

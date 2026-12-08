@@ -33,7 +33,7 @@ contract Counter {
   (var-get count))
 ```
 
-More: [Contracts, imports and traits](contracts.md#a-contract), [Naming](naming.md).
+More: [Contracts](contracts.md#a-contract), [Naming](naming.md).
 
 ## Maps
 
@@ -215,7 +215,7 @@ contract Desk {
   (contract-call? token get-balance current-contract))
 ```
 
-`trait feed { … }` declares a trait, and `contract Coin implements Sip010 {` implements one. The compiler knows the SIP traits and the contracts that Clarinet provides, such as `pox-5` and `sbtc-token`. More: [Contracts, imports and traits](contracts.md).
+`trait feed { … }` declares a trait, and `contract Coin implements Sip010 {` implements one. The compiler knows the SIP traits and the contracts that Clarinet provides, such as `pox-5` and `sbtc-token`. More: [Imports and traits](imports.md).
 
 ## Doc comments
 
@@ -264,4 +264,4 @@ Claims.luc:5:9: warning[unchecked-insert]: `owners.insert(id, tx.sender)` writes
 
 ## What the tour leaves out
 
-The [standard library](stdlib.md) gives the context of a call (`tx.sender`, `contract.caller`, `block.height`), STX transfers, hashes, conversions and signatures. A file without `contract` shares structs, type aliases and constants with the files that import it ([Modules](contracts.md#modules-sharing-structs-and-constants)). A `clarity { … }` block holds Clarity written as is.
+The [standard library](stdlib.md) gives the context of a call (`tx.sender`, `contract.caller`, `block.height`), STX transfers, hashes, conversions and signatures. A file without `contract` shares structs, type aliases and constants with the files that import it ([Modules](imports.md#modules-sharing-structs-and-constants)). A `clarity { … }` block holds Clarity written as is.
