@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import * as secp from '@noble/secp256k1';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initSimnet } from '@stacks/clarinet-sdk';
 import { Cl, cvToString } from '@stacks/transactions';
+import { temporaryFolder } from './temporary.mjs';
 
 // The primitives that v0.14 writes in Lucid (group B): hashes, conversions, integers,
 // principals and `r.ok()` / `r.err()` as value methods (step B1), the bitwise operators and `**`
@@ -24,7 +24,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const binaryPath = value => value.includes('/') ? resolve(value) : value;
 const compiler = binaryPath(process.env.LUCIDC || join(root, 'target', 'release', 'lucidc'));
 const clarinet = binaryPath(process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-natives-'));
+const temporary = temporaryFolder('lucid-natives-');
 const ABORT = Symbol('abort');
 const folder = join(root, 'tests', 'natives');
 const run = (binary, args) =>

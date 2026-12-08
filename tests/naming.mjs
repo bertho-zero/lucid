@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initSimnet } from '@stacks/clarinet-sdk';
 import { Cl } from '@stacks/transactions';
+import { temporaryFolder } from './temporary.mjs';
 
 // Naming. Two Lucid contracts and a Clarity dependency are compiled by `lucidc build`, then
 // run in simnet under their Clarity names: kebab-case conversion (v0.8), @name and external
@@ -22,7 +22,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const binaryPath = value => value.includes('/') ? resolve(value) : value;
 const compiler = binaryPath(process.env.LUCIDC || join(root, 'target', 'release', 'lucidc'));
 const clarinet = binaryPath(process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-naming-'));
+const temporary = temporaryFolder('lucid-naming-');
 const project = join(temporary, 'naming');
 const u = Cl.uint, who = Cl.principal, ok = Cl.ok;
 

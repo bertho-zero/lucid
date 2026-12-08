@@ -17,16 +17,16 @@
 //      position.
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {existsSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {temporaryFolder} from './temporary.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const bin = v => (v.includes('/') ? resolve(v) : v);
 const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-recovery-'));
+const temporary = temporaryFolder('lucid-recovery-');
 const absent = join(temporary, 'clarinet-absent');
 const run = (args, options = {}) => spawnSync(compiler, args, {encoding: 'utf8', cwd: root, ...options});
 // The first line of each diagnostic of a human output.

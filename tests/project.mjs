@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { initSimnet } from '@stacks/clarinet-sdk';
 import { Cl } from '@stacks/transactions';
+import { temporaryFolder } from './temporary.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const compiler = resolve(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = process.env.CLARINET?.includes('/') ? resolve(process.env.CLARINET) : (process.env.CLARINET || 'clarinet');
-const scratch = mkdtempSync(join(tmpdir(), 'lucid project '));
+const scratch = temporaryFolder('lucid project ');
 const project = join(scratch, 'with spaces');
 const manifest = join(project, 'lucid.json');
 const args = ['build', '--manifest', manifest, '--clarinet', clarinet];

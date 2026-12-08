@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initSimnet } from '@stacks/clarinet-sdk';
 import { Cl, cvToString } from '@stacks/transactions';
+import { temporaryFolder } from './temporary.mjs';
 
 // Storage (v0.11, step 11b): m[k] = v, compound assignments, spread, supply cap of a token.
 //   1. storage/Storage.luc is compiled (without warning) and its Clarity checked form by
@@ -27,7 +27,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const binaryPath = value => value.includes('/') ? resolve(value) : value;
 const compiler = binaryPath(process.env.LUCIDC || join(root, 'target', 'release', 'lucidc'));
 const clarinet = binaryPath(process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-storage-'));
+const temporary = temporaryFolder('lucid-storage-');
 const folder = join(root, 'tests', 'storage');
 const run = (binary, args) =>
   execFileSync(binary, args, { cwd: temporary, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });

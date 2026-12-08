@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Cl, cvToString} from '@stacks/transactions';
@@ -10,6 +9,7 @@ import {expressions} from './coverage/cases.mjs';
 import {declarations, names, buildSources} from './coverage/fixtures.mjs';
 import {renderMatrix} from './coverage/report.mjs';
 import {qualified} from './names.mjs';
+import {temporaryFolder} from './temporary.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const bin=v=>v.includes('/')?resolve(v):v;
@@ -19,7 +19,7 @@ const args=process.argv.slice(2);
 const exportProjects=args.length===2 && args[0]==='--examples' && args[1];
 assert.ok(args.length===0 || (args.length===1 && args[0]==='--write') || exportProjects,
   'Usage: node tests/coverage.mjs [--write | --examples NEW_DIRECTORY]');
-const work=mkdtempSync(join(tmpdir(),'lucid-coverage-'));
+const work=temporaryFolder('lucid-coverage-');
 const registry=JSON.parse(readFileSync(join(root,'src','primitives.json'),'utf8'));
 const get=(cmd,args)=>execFileSync(cmd,args,{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
 const byName=new Map(registry.entries.map(r=>[r.clarity_name,r]));

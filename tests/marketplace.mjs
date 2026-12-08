@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initSimnet, tx as blockTx } from '@stacks/clarinet-sdk';
 import { Cl } from '@stacks/transactions';
 import { checkPublishedABI } from './abi.mjs';
+import { temporaryFolder } from './temporary.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const compiler = process.env.LUCIDC ? resolve(process.env.LUCIDC) : join(root, 'target/release/lucidc');
 const clarinet = process.env.CLARINET?.includes('/') ? resolve(process.env.CLARINET) : (process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-sale-'));
+const temporary = temporaryFolder('lucid-sale-');
 const coin = 'clarity-coin', nft = 'collectible', market = 'marketplace';
 const u = Cl.uint, who = Cl.principal, ok = Cl.ok, yes = ok(Cl.bool(true));
 const err = code => Cl.error(u(code));

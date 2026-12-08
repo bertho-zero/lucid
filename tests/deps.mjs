@@ -15,16 +15,16 @@
 //   - a dependency file missing: the build names `lucidc deps add`; curl missing: said so.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {temporaryFolder} from './temporary.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const bin = v => (v.includes('/') ? resolve(v) : v);
 const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = bin(process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-deps-'));
+const temporary = temporaryFolder('lucid-deps-');
 const api = join(temporary, 'node');
 const url = pathToFileURL(api).href;
 

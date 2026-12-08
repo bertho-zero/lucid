@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initSimnet } from '@stacks/clarinet-sdk';
 import { Cl, cvToString } from '@stacks/transactions';
 import { qualified } from './names.mjs';
+import { temporaryFolder } from './temporary.mjs';
 
 // Lists: map, filter and fold with named functions, as_max_len, brackets on a sequence,
 // slice and replace_at; a chain of `concat` as one call (v0.14, E11).
@@ -23,7 +23,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const binaryPath = value => value.includes('/') ? resolve(value) : value;
 const compiler = binaryPath(process.env.LUCIDC || join(root, 'target', 'release', 'lucidc'));
 const clarinet = binaryPath(process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-lists-'));
+const temporary = temporaryFolder('lucid-lists-');
 const folder = join(root, 'tests', 'lists');
 const run = (binary, args) =>
   execFileSync(binary, args, { cwd: temporary, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });

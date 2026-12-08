@@ -13,17 +13,18 @@
 // inferred types with the interface given by Clarinet.
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {mkdtempSync, readdirSync, readFileSync, rmSync} from 'node:fs';
-import {availableParallelism, tmpdir} from 'node:os';
+import {readdirSync, readFileSync, rmSync} from 'node:fs';
+import {availableParallelism} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {temporaryFolder} from './temporary.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const bin = v => (v.includes('/') ? resolve(v) : v);
 const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = bin(process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-typing-'));
+const temporary = temporaryFolder('lucid-typing-');
 const run = (args, env = {}) => new Promise(done => {
   execFile(compiler, args, {encoding: 'utf8', env: {...process.env, ...env}}, (error, stdout, stderr) => {
     done({status: error ? error.code ?? 1 : 0, stdout, stderr});

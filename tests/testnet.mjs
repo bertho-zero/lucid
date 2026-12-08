@@ -15,17 +15,17 @@
 // Usage: node tests/testnet.mjs   (npm run test:testnet --prefix tests)
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {temporaryFolder} from './temporary.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const bin = v => (v.includes('/') ? resolve(v) : v);
 const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = bin(process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-testnet-'));
+const temporary = temporaryFolder('lucid-testnet-');
 
 // The fenced blocks of the page, by their info string, in order.
 const page = readFileSync(join(root, 'docs/testnet.md'), 'utf8');

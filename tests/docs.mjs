@@ -46,10 +46,10 @@
 // Usage: node tests/docs.mjs [--list]   (--list prints each block and what was done with it)
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {temporaryFolder} from './temporary.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -57,7 +57,7 @@ const bin = v => (v.includes('/') ? resolve(v) : v);
 const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = bin(process.env.CLARINET || 'clarinet');
 const list = process.argv.includes('--list');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-docs-'));
+const temporary = temporaryFolder('lucid-docs-');
 const pages = ['README.md', 'SPEC.md', ...readdirSync(join(root, 'docs')).filter(n => n.endsWith('.md')).sort().map(n => 'docs/' + n)];
 
 // The dependencies a snippet may name: a local contract `.name`, or a published one

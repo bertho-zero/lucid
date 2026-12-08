@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initSimnet, tx } from '@stacks/clarinet-sdk';
 import { Cl, cvToString, serializeCV } from '@stacks/transactions';
+import { temporaryFolder } from './temporary.mjs';
 
 // Blocks read at a height and consensus encoding (v0.12, step 12b): block.info(h).time,
 // block.tenure_info(h).vrf_seed, block.burn_info(bh).header_hash, from_consensus_buff<T>(b) and
@@ -29,7 +29,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const binaryPath = value => value.includes('/') ? resolve(value) : value;
 const compiler = binaryPath(process.env.LUCIDC || join(root, 'target', 'release', 'lucidc'));
 const clarinet = binaryPath(process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-blocks-'));
+const temporary = temporaryFolder('lucid-blocks-');
 const folder = join(root, 'tests', 'blocks');
 const run = (binary, args) =>
   execFileSync(binary, args, { cwd: temporary, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });

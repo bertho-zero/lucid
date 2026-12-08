@@ -10,17 +10,17 @@
 // `// --dep NAME=file.clar` at the top of a file: a dependency, relative to its folder.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync, readdirSync, readFileSync, rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {readdirSync, readFileSync, rmSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {temporaryFolder} from './temporary.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const bin = v => (v.includes('/') ? resolve(v) : v);
 const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = bin(process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-aliases-'));
+const temporary = temporaryFolder('lucid-aliases-');
 const dependencies = file => readFileSync(file, 'utf8').split('\n').filter(l => l.startsWith('// --dep '))
   .flatMap(l => { const [name, path] = l.slice(9).trim().split('='); return ['--dep', name + '=' + join(dirname(file), path)]; });
 const files = dir => readdirSync(join(here, 'aliases', dir)).filter(n => n.endsWith('.luc')).sort()

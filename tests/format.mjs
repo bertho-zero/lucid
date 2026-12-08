@@ -21,16 +21,16 @@
 //   8. The help, and the errors of the command line.
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {temporaryFolder} from './temporary.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const bin = v => (v.includes('/') ? resolve(v) : v);
 const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-format-'));
+const temporary = temporaryFolder('lucid-format-');
 const fmt = (args, options = {}) => spawnSync(compiler, ['fmt', ...args], {cwd: temporary, encoding: 'utf8', ...options});
 const write = (name, text) => {
   const path = join(temporary, name);

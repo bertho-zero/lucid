@@ -11,17 +11,17 @@
 //   - a proposal that disables the council: its members can no longer have proposals run.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {copyFileSync, cpSync, readFileSync, rmSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {initSimnet} from '@stacks/clarinet-sdk';
 import {Cl} from '@stacks/transactions';
+import {temporaryFolder} from './temporary.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const compiler = process.env.LUCIDC ? resolve(process.env.LUCIDC) : join(root, 'target/release/lucidc');
 const clarinet = process.env.CLARINET?.includes('/') ? resolve(process.env.CLARINET) : (process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-dao-'));
+const temporary = temporaryFolder('lucid-dao-');
 const who = Cl.principal, yes = Cl.ok(Cl.bool(true));
 const err = code => Cl.error(Cl.uint(code));
 

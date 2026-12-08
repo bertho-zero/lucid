@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initSimnet } from '@stacks/clarinet-sdk';
 import { Cl } from '@stacks/transactions';
+import { temporaryFolder } from './temporary.mjs';
 
 // Asset outflows: `as contract`, `restrict assets`, allocations and burn. The Clarity produced is
 // run in simnet at epoch 4.1 (Clarity 7). Each scenario checks the result, the STX and token
@@ -14,7 +14,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const binaryPath = value => value.includes('/') ? resolve(value) : value;
 const compiler = binaryPath(process.env.LUCIDC || join(root, 'target', 'release', 'lucidc'));
 const clarinet = binaryPath(process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-assets-'));
+const temporary = temporaryFolder('lucid-assets-');
 const folder = join(root, 'tests', 'assets');
 const deps = ['--dep', 'taker=' + join(folder, 'taker.clar')];
 const run = (binary, args) =>

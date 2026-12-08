@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initSimnet } from '@stacks/clarinet-sdk';
 import { Cl } from '@stacks/transactions';
+import { temporaryFolder } from './temporary.mjs';
 
 const project = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const examples = join(project, 'examples');
 const traitName = 'sip-010-trait-ft-standard';
 const traitId = 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.' + traitName;
 const clarinet = process.env.CLARINET || 'clarinet';
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-costs-'));
+const temporary = temporaryFolder('lucid-costs-');
 
 async function createVM(epoch, kind) {
   const name = kind + epoch.replace('.', '');

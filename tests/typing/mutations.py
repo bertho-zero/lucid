@@ -32,6 +32,7 @@ By default 300 trials, seed 1. -v lists the errors that only Clarinet saw. --onl
 only the sources whose path contains TEXT (--only=List for the lists). Outside of `npm test`
 (about twenty seconds): npm run test:mutations --prefix tests.
 """
+import atexit
 import concurrent.futures
 import json
 import os
@@ -247,7 +248,10 @@ only = [a.split('=', 1)[1] for a in sys.argv[1:] if a.startswith('--only=')]
 if only:
     SRC = [(path, args) for path, args in SRC if any(text in path for text in only)]
     assert SRC, 'no source matches --only'
-work = tempfile.mkdtemp(prefix='lucid-mutations-')
+work = tempfile.mkdtemp(prefix=f'lucid-mutations-{os.getpid()}-')
+# Removed however the script ends, a failed assertion included; on a signal, by the next run of a
+# suite (tests/temporary.mjs).
+atexit.register(shutil.rmtree, work, ignore_errors=True)
 jobs = []
 for i in range(N):
     path, args = random.choice(SRC)

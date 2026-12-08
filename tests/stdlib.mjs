@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initSimnet } from '@stacks/clarinet-sdk';
 import { Cl } from '@stacks/transactions';
+import { temporaryFolder } from './temporary.mjs';
 
 // Standard library: stx.*, contract.*, block.*, chain.*, tx.sponsor, x!, value methods, list
 // literals and the extended clarity::. The Clarity produced is run in simnet on both epochs,
@@ -15,7 +15,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const binaryPath = value => value.includes('/') ? resolve(value) : value;
 const compiler = binaryPath(process.env.LUCIDC || join(root, 'target', 'release', 'lucidc'));
 const clarinet = binaryPath(process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-stdlib-'));
+const temporary = temporaryFolder('lucid-stdlib-');
 const folder = join(root, 'tests', 'stdlib');
 const dependencies = ['reader-trait', 'echo'];
 const run = (binary, args) =>

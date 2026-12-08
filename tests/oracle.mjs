@@ -25,11 +25,11 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync} from 'node:fs';
 import {dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {initSimnet} from '@stacks/clarinet-sdk';
+import {temporaryFolder} from './temporary.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -39,12 +39,15 @@ if (running) {
   // node oracle.mjs --run [FOLDER] -- command…; without FOLDER, a temporary folder.
   const split = args.indexOf('--');
   assert.ok((split === 1 || split === 2) && args.length > split + 1, 'Usage: node oracle.mjs --run [FOLDER] -- command…');
-  folder = split === 2 ? resolve(args[1]) : mkdtempSync(join(tmpdir(), 'lucid-oracle-'));
-  rmSync(folder, {recursive: true, force: true});
-  mkdirSync(folder, {recursive: true});
+  if (split === 2) {
+    folder = resolve(args[1]);
+    rmSync(folder, {recursive: true, force: true});
+    mkdirSync(folder, {recursive: true});
+  } else {
+    folder = temporaryFolder('lucid-oracle-');  // removed at exit, a failed run included
+  }
   const run = spawnSync(args[split + 1], args.slice(split + 2), {stdio: 'inherit', env: {...process.env, LUCID_ORACLE: folder}});
   if (run.status !== 0) process.exit(run.status ?? 1);
-  if (split === 1) process.on('exit', () => rmSync(folder, {recursive: true, force: true}));
 } else {
   assert.equal(args.length, 1, 'Usage: node oracle.mjs FOLDER | node oracle.mjs --run [FOLDER] -- command…');
   folder = resolve(args[0]);

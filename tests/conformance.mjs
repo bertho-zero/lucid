@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initSimnet } from '@stacks/clarinet-sdk';
 import { Cl } from '@stacks/transactions';
 import { checkCoin, checkNFTAndReader, installStandards } from './standards.mjs';
 import { checkPublishedABI } from './abi.mjs';
+import { temporaryFolder } from './temporary.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const binaryPath = value => value.includes('/') ? resolve(value) : value;
 const compiler = binaryPath(process.env.LUCIDC || join(root, 'target', 'release', 'lucidc'));
 const clarinet = binaryPath(process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-tests-'));
+const temporary = temporaryFolder('lucid-tests-');
 const examples = join(root, 'examples');
 const run = (binary, args, dir = temporary) =>
   execFileSync(binary, args, { cwd: dir, encoding: 'utf8', stdio: ['ignore','pipe','pipe'] });

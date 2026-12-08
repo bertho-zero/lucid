@@ -15,17 +15,17 @@
 // repository, which produce none.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {temporaryFolder} from './temporary.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const bin = v => (v.includes('/') ? resolve(v) : v);
 const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = bin(process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-warnings-'));
+const temporary = temporaryFolder('lucid-warnings-');
 const run = (args, cwd) => spawnSync(compiler, [...args, '--clarinet', clarinet], {encoding: 'utf8', cwd});
 const NAMES = ['unwrap-panic', 'sender-in-as-contract', 'all-assets-unsafe', 'unused-binding', 'unused-private',
   'allocation-id-type', 'unchecked-responses', 'unchecked-insert', 'fold-order', 'unreadable-height', 'height-domain',

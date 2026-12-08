@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initSimnet } from '@stacks/clarinet-sdk';
 import { Cl } from '@stacks/transactions';
+import { temporaryFolder } from './temporary.mjs';
 
 // Imports (v0.12). A file is a module: it shares its structs and its pure constants
 // (`import { Quote, ERR_X } from "./types/Sale.luc";`); a deployed contract is imported by
@@ -30,7 +30,7 @@ import { Cl } from '@stacks/transactions';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const compiler = resolve(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = process.env.CLARINET?.includes('/') ? resolve(process.env.CLARINET) : (process.env.CLARINET || 'clarinet');
-const tmp = mkdtempSync(join(tmpdir(), 'lucid modules '));
+const tmp = temporaryFolder('lucid modules ');
 const app = join(tmp, 'project'), types = join(app, 'types');
 const options = { cwd: tmp, encoding: 'utf8' };
 const write = (file, source) => writeFileSync(join(app, file), source);

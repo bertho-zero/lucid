@@ -10,11 +10,11 @@
 //        node contracts.mjs --write    writes it
 // The SDK answers offline: its simnet embeds these contracts.
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {initSimnet} from '@stacks/clarinet-sdk';
+import {temporaryFolder} from './temporary.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const table = resolve(here, '..', 'src', 'contracts.json');
@@ -91,7 +91,7 @@ function kept(face, source) {
   };
 }
 
-const project = mkdtempSync(join(tmpdir(), 'lucid known contracts '));
+const project = temporaryFolder('lucid known contracts ');
 let generated;
 try {
   writeFileSync(join(project, 'Clarinet.toml'), '[project]\nname = "known-contracts"\n');

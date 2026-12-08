@@ -24,17 +24,18 @@
 //      reads every human diagnostic of the suite as its JSON says.
 import assert from 'node:assert/strict';
 import {execFile, spawnSync} from 'node:child_process';
-import {existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {availableParallelism, tmpdir} from 'node:os';
+import {existsSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {availableParallelism} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {temporaryFolder} from './temporary.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const bin = v => (v.includes('/') ? resolve(v) : v);
 const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = bin(process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-messages-'));
+const temporary = temporaryFolder('lucid-messages-');
 const absent = join(temporary, 'clarinet-absent');
 const run = (args, options = {}) => new Promise(done => {
   execFile(compiler, args, {encoding: 'utf8', ...options}, (error, stdout, stderr) => {

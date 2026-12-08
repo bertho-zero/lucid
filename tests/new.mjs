@@ -5,16 +5,16 @@
 // template.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {temporaryFolder} from './temporary.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const bin = v => (v.includes('/') ? resolve(v) : v);
 const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = bin(process.env.CLARINET || 'clarinet');
-const temporary = mkdtempSync(join(tmpdir(), 'lucid-new-'));
+const temporary = temporaryFolder('lucid-new-');
 const run = (args, cwd) => spawnSync(compiler, args, {cwd, encoding: 'utf8'});
 const files = folder => readdirSync(folder, {recursive: true, withFileTypes: true})
   .filter(f => f.isFile()).map(f => relative(folder, join(f.parentPath, f.name))).sort();

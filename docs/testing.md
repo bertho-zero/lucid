@@ -4,6 +4,8 @@ How to run the tests of Lucid: the suites of `tests/`, the Rust tests, the edito
 
 The suites use `target/release/lucidc` by default; the `LUCIDC` variable designates another binary.
 
+A suite creates its temporary folders with `temporaryFolder('lucid-…')` of [tests/temporary.mjs](../tests/temporary.mjs), which removes them when the suite exits. A folder left by an interrupted suite is removed by the next run.
+
 ## The suites
 
 `npm test --prefix tests` runs the suites below in this order, then the [concordance oracle](verification.md#concordance-oracle) on every contract they compiled. Each suite can also run alone.
