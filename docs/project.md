@@ -62,7 +62,7 @@ The manifest lists the contracts of the project and the settings of its build. T
 
 ```json
 {
-  "lucidc": "0.15.0-dev",
+  "lucidc": "0.15.0",
   "epoch": "4.1",
   "out_dir": "examples/clarity",
   "contracts": [
@@ -85,7 +85,7 @@ The manifest lists the contracts of the project and the settings of its build. T
 | `allow` | Optional list of warning names (`["unused-private"]`), empty by default. Each one is silenced in every contract of the project, as by an `@allow(name)` before each `contract`, and `deny_warnings` does not block on it. A relayed lint of Clarinet is named `clarinet:<lint>` (`"clarinet:unused_const"`, [Lints of Clarinet](warnings.md#lints-of-clarinet)). An unknown name is an error that gives the close name and the list of warnings; `non-camel-case`, and a lint of Clarinet that Lucid does not relay, get the reason. |
 | `out_dir` | Optional folder, relative to the manifest. `lucidc build` also writes each contract there as `<name>.clar`, the Clarity to publish, and `lucidc build --check` compares it ([Build outputs](#build-outputs)). |
 | `doc_comments` | Optional, `"none"` by default: what the published Clarity holds of the `///` doc comments. `"summary"` keeps the first paragraph of each declaration that Clarity defines, `"full"` all of it ([Doc comments in the published Clarity](documentation.md#doc-comments-in-the-published-clarity)). `lucidc build --check` compiles with it. `lucidc build` refuses `--doc-comments`, which sets the mode of a contract compiled alone. Another value is an error. |
-| `lucidc` | Optional exact version of the compiler that builds the project, `"0.14.0"`. Any other version refuses the manifest, so that the published Clarity can be rebuilt byte for byte ([Pinning the compiler](#pinning-the-compiler)). |
+| `lucidc` | Optional exact version of the compiler that builds the project, `"0.15.0"`. Any other version refuses the manifest, so that the published Clarity can be rebuilt byte for byte ([Pinning the compiler](#pinning-the-compiler)). |
 
 Keys are written in snake_case, like those of the generated `Clarinet.toml` and of the `.json` beside a dependency. An unknown key is an error. Relative paths are resolved from the folder of the manifest. Each contract and each dependency is declared once, in any order: Clarinet checks the references between contracts on the whole project, and the manifest of the examples declares Marketplace before Clarity Coin and Collectible, which it calls. Diagnostics give the file, the line and the column, also when an error in a dependency prevents the analysis of another contract.
 
@@ -118,9 +118,9 @@ lucidc: error: 1 published file is not the Clarity compiled now: `lucidc build` 
 
 ### Pinning the compiler
 
-Another version of `lucidc` may write other Clarity for the same sources. Only the compiler decides it: Clarinet validates and lints, it writes nothing. To rebuild the published Clarity byte for byte, a project names the exact version that builds it, `"lucidc": "0.14.0"`. Any other version refuses the manifest before reading a source: `` lucidc: error: <path>/lucid.json: this project pins lucidc 0.13.0, and this is lucidc 0.14.0: another version may produce other Clarity. Build it with lucidc 0.13.0, or change the pin and review the differences with `lucidc build --check` ``.
+Another version of `lucidc` may write other Clarity for the same sources. Only the compiler decides it: Clarinet validates and lints, it writes nothing. To rebuild the published Clarity byte for byte, a project names the exact version that builds it, `"lucidc": "0.15.0"`. Any other version refuses the manifest before reading a source: `` lucidc: error: <path>/lucid.json: this project pins lucidc 0.14.0, and this is lucidc 0.15.0: another version may produce other Clarity. Build it with lucidc 0.14.0, or change the pin and review the differences with `lucidc build --check` ``.
 
-The value is a version, `MAJOR.MINOR.PATCH` with an optional pre-release; a range (`^0.13`, `~0.13.0`) is refused. A build between two releases is a pre-release, `0.15.0-dev` for the development of 0.15, which no project pinned to a release accepts. `lucidc build` does not ask for a pin. `--check` suggests one when it finds a difference in a project without it, at the end of the count: `` …rewrites it; the manifest pins no compiler: pin this one, `"lucidc": "0.14.0"`, so that the published Clarity can always be rebuilt byte for byte ``.
+The value is a version, `MAJOR.MINOR.PATCH` with an optional pre-release; a range (`^0.13`, `~0.13.0`) is refused. A build between two releases is a pre-release, `0.16.0-dev` for the development of 0.16, which no project pinned to a release accepts. `lucidc build` does not ask for a pin. `--check` suggests one when it finds a difference in a project without it, at the end of the count: `` …rewrites it; the manifest pins no compiler: pin this one, `"lucidc": "0.15.0"`, so that the published Clarity can always be rebuilt byte for byte ``.
 
 ## Checking the sources without writing: `lucidc check`
 

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "lucid_version": "0.15.0-dev",
+  "lucid_version": "0.15.0",
   "upstream": {
     "repository": "https://github.com/stacks-network/stacks-core",
     "tag": "4.1.0",

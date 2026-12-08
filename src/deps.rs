@@ -587,8 +587,8 @@ mod tests {
                 "{\n  \"contracts\": [],\n  \"dependencies\": [\n    ENTRY\n  ]\n}\n",
             ),
             (
-                "{\n  \"lucidc\": \"0.15.0-dev\",\n  \"contracts\": [\n    { \"name\": \"a\", \"source\": \"A.luc\" }\n  ]\n}\n",
-                "{\n  \"lucidc\": \"0.15.0-dev\",\n  \"contracts\": [\n    { \"name\": \"a\", \"source\": \"A.luc\" }\n  ],\n  \"dependencies\": [\n    ENTRY\n  ]\n}\n",
+                "{\n  \"lucidc\": \"0.15.0\",\n  \"contracts\": [\n    { \"name\": \"a\", \"source\": \"A.luc\" }\n  ]\n}\n",
+                "{\n  \"lucidc\": \"0.15.0\",\n  \"contracts\": [\n    { \"name\": \"a\", \"source\": \"A.luc\" }\n  ],\n  \"dependencies\": [\n    ENTRY\n  ]\n}\n",
             ),
             (
                 "{\"contracts\": [{\"name\": \"a]\", \"source\": \"dependencies\"}]}",

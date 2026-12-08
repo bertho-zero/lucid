@@ -49,7 +49,7 @@ body:
     attributes:
       label: lucidc version
       description: The output of `lucidc --version`.
-      placeholder: lucidc 0.14.0
+      placeholder: lucidc 0.15.0
     validations:
       required: true
   - type: input

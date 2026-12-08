@@ -2,6 +2,19 @@
 
 How to move a project to a newer version of Lucid. Since v0.11, an abandoned form is refused with a message that gives the new one, so the compiler points at each place to change; these notes collect the rules. What each version changed, and why, is in [CHANGELOG.md](../CHANGELOG.md).
 
+## From v0.14 to v0.15
+
+v0.15 gives the compiler the types of the contracts a project calls without their source, and adds what helps to start: `lucidc new`, `lucidc deps`, the guides, the site and the playground. The language does not change. Three things that 0.14 accepted are refused or reported, and one rule of 0.14 reaches more calls, never changing what the Clarity does ([CHANGELOG](../CHANGELOG.md#0150--contracts-without-source-adoption)).
+
+| v0.14 | v0.15 | See |
+|---|---|---|
+| A boot contract (`SP000000000000000000002Q6VF78.pox-5`…), an sBTC contract that Clarinet embeds, or a SIP trait, declared in `dependencies` or by `--dep` | Refused: `` `…` is known to the compiler, and Clarinet provides it: remove it from the dependencies `` (for a SIP trait, `and the compiler gives Clarinet its source`). Remove it: a source imports it by its identifier, with nothing to declare | [The contracts that Clarinet provides](contracts.md#the-contracts-that-clarinet-provides), [Dependencies](project.md#dependencies) |
+| The `.json` beside the `.clar` of a dependency, read for its epoch and its version only | When it holds `functions`, it is the contract's interface: its types are read, and an interface that does not match the source beside it, or a type that Clarinet does not write, is refused | [The interface beside the source](project.md#dependencies) |
+| `x!` reported by `unwrap-panic` whatever its type | Silent when the error type of `x` is `none`, the result of a function that returns no `err`: an `@allow(unwrap-panic)` there silences nothing, and `unused-allow` reports it. Remove it | [`unwrap-panic`](warnings.md#unwrap-panic), [`unused-allow`](warnings.md#unused-allow) |
+| A statement `if` whose one branch is `x?;` alone, on a call of a boot or sBTC contract: `(if c (begin (try! x) true) true)`, its type unknown | `(if c (try! x) k)`, `k` the constant of the type of `x?`, now that the compiler knows the type of the call, as 0.14 already wrote it for the other calls: the same results, events and errors | [What the compiler produces](control-flow.md#what-the-compiler-produces) |
+
+A project pinned to 0.14.0 keeps its published Clarity. To move it: remove the contracts that the compiler knows from its dependencies, pin `"lucidc": "0.15.0"`, review the differences with `lucidc build --check` (only the sites of the last row change), then rewrite with `lucidc build`. The VS Code extension 0.15 goes with `lucidc` 0.15 ([Editors](editors.md)).
+
 ## From v0.13 to v0.14
 
 v0.14 is for the editor: the language server `lucidc lsp` and the VS Code extension « Lucid for Stacks » are new, and the language changes little. Nothing that 0.13 accepted is refused but `` `from` `` and `` `state` `` between backticks, and two rules change the published Clarity, never what it does ([CHANGELOG](../CHANGELOG.md#0140--editor)).
