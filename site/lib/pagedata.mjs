@@ -101,8 +101,8 @@ async function build() {
   const editorsPage = read('docs/editors.md');
   const configs = {
     vscode: await block(blockAfter(editorsPage, '## VS Code', 'bash', 'docs/editors.md'), 'bash'),
-    neovim: await block(blockAfter(editorsPage, '### Neovim and Helix', 'lua', 'docs/editors.md'), 'lua'),
-    helix: await block(blockAfter(editorsPage, '### Neovim and Helix', 'toml', 'docs/editors.md'), 'toml'),
+    neovim: await block(blockAfter(editorsPage, '## Neovim and Helix', 'lua', 'docs/editors.md'), 'lua'),
+    helix: await block(blockAfter(editorsPage, '## Neovim and Helix', 'toml', 'docs/editors.md'), 'toml'),
   };
 
   // The proposals that Lucid refused, and why: the table of PLAN.md.

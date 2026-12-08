@@ -4,8 +4,8 @@
 // The info string of a fenced block says what it is:
 //   ```lucid                 a program, compiled by lucidc and validated by Clarinet; a snippet
 //                            without `contract` (functions, declarations) is compiled inside
-//                            `contract Snippet { … }`. Without a diagnostic after it, it compiles
-//                            without any warning.
+//                            `contract Snippet { … }`. Without a diagnostic after it (alone or
+//                            followed by its Clarity), it compiles without any warning.
 //   ```lucid error           a program that the compiler refuses.
 //   ```lucid fragment        a part of a program (statements, `…`), not compiled.
 //   ```lucid unformatted     a source as someone may write it, not compiled: the ```lucid (or
@@ -271,6 +271,11 @@ try {
         if (run.status !== 0) { problem(`does not compile:\n${run.stderr}`); continue; }
       }
       if (list) console.log(`${where} ${b.kind || 'program'} ${name}${shown ? ' + ' + shown.info : ''}`);
+      // A program shown with its Clarity, or alone, compiles without a warning: a warning it
+      // gives is shown in a block of diagnostics.
+      if (b.kind !== 'error' && !b.hidden && shown?.info !== 'text' && shown?.info !== 'json' && run.stderr !== '') {
+        problem(`warnings that the page does not show:\n${run.stderr}`);
+      }
       if (shown && shown.info === 'clarity' && mode) {
         counts.forms++;
         if (!run.stdout.includes(shown.text)) problem(`the Clarity block (line ${shown.line}) is not in the Clarity produced with --doc-comments ${mode}:\n${shown.text}--- produced:\n${run.stdout}`);
@@ -288,8 +293,6 @@ try {
         pending += run.stderr.endsWith('\n') ? run.stderr : run.stderr + '\n';
       } else if (b.hidden) {
         problem('a hidden program is followed by the diagnostics it gives');
-      } else if (b.kind !== 'error' && run.stderr !== '') {
-        problem(`warnings that the page does not show:\n${run.stderr}`);
       }
     }
   }

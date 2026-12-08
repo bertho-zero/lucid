@@ -25,7 +25,7 @@ readonly fn fee(amount: uint): uint {
 
 `if c { return e; }` leaves the function with `e` when `c` holds: the same exit as `require(!c, e)`. The branch may run statements before its `return`.
 
-<!-- lucid context: state count: uint = 0; state log: uint = 0; -->
+<!-- lucid context: state count: uint = 0; state log: uint = 0; readonly fn last_log(): uint { return log; } -->
 ```lucid
 public fn deposit(amount: uint): Result<uint, uint> {
     if amount == 0 {

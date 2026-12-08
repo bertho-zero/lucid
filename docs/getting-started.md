@@ -29,7 +29,7 @@ cd my-token
 - `src/ClarityCoin.luc`, the token;
 - a README and a `.gitignore`.
 
-`--template nft`, `marketplace` or `dao` starts from another example ([Starting a project](project.md#starting-a-project-lucidc-new)).
+`--template nft`, `marketplace` or `dao` starts from another example ([Starting a project](project.md#starting-a-project)).
 
 ## Build
 
@@ -64,7 +64,7 @@ That file is the contract you deploy. [Auditing the produced Clarity](guide-audi
 
 ## Check
 
-`lucidc check` runs every check of `lucidc build`, Clarinet included, and writes nothing: each error stands on its Lucid line ([Checking the sources](project.md#checking-the-sources-without-writing-lucidc-check)).
+`lucidc check` runs every check of `lucidc build`, Clarinet included, and writes nothing: each error stands on its Lucid line ([Checking without writing](project.md#checking-without-writing)).
 
 ## Editors
 
@@ -72,7 +72,7 @@ The compiler is also a language server, `lucidc lsp`, which gives errors as you 
 
 ## Where to go next
 
-- **New to Lucid and to Clarity**: [A tour of Lucid](tour.md), then the language pages, from [Values and types](types.md).
+- **New to Lucid and to Clarity**: [A tour of Lucid](tour.md), then the language pages, from [Contracts](contracts.md).
 - **From Solidity or TypeScript**: [Lucid for Solidity and TypeScript developers](guide-solidity.md).
 - **From Clarity**: [From Clarity to Lucid](guide-clarity.md), which also brings an existing project over.
 - **Auditing a contract**: [Auditing the produced Clarity](guide-audit.md).

@@ -357,10 +357,11 @@ fn report_warnings(
     let refusal = Diagnostic::error(
         Stage::Lint,
         format!(
-            "compilation refused: {} warning{s} with --deny-warnings; fix them, or silence an \
+            "compilation refused: {} warning{s} with --deny-warnings; fix {them}, or silence an \
              intended warning with `@allow(name)`",
             all.len(),
-            s = if all.len() > 1 { "s" } else { "" }
+            s = if all.len() > 1 { "s" } else { "" },
+            them = if all.len() > 1 { "them" } else { "it" }
         ),
     );
     all.push(refusal);
@@ -4515,7 +4516,7 @@ mod tests {
                 .to_string(),
             format!(
                 "{}\nlucidc: error: compilation refused: 1 warning with --deny-warnings; fix \
-                 them, or silence an intended warning with `@allow(name)`",
+                 it, or silence an intended warning with `@allow(name)`",
                 warnings[0]
             )
         );

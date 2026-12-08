@@ -18,6 +18,10 @@ contract Vault {
         paused = true;
         return ok(true);
     }
+
+    readonly fn is_paused(): bool {
+        return paused;
+    }
 }
 ```
 
@@ -169,6 +173,8 @@ Registry.luc:10:16: warning[unwrap-panic]: `!` aborts the transaction without an
  10 |         return owners[id]!;
     |                ^^^^^^^^^^^
 ```
+
+`!=` is read first: `x!=y` is the comparison `x != y`. To compare the forced value, write `x! == y`.
 
 ## What an exit undoes
 

@@ -392,7 +392,12 @@ fn check(path: &Path, api: Option<&str>) -> Result<(), Failure> {
         }
     }
     if problems.is_empty() {
-        println!("{checked} dependencies of {}, as deployed", path.display());
+        let noun = if checked == 1 {
+            "dependency"
+        } else {
+            "dependencies"
+        };
+        println!("{checked} {noun} of {}, as deployed", path.display());
         return Ok(());
     }
     Err(Failure(

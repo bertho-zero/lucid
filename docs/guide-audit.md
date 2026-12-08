@@ -90,12 +90,12 @@ contract Points {
 
 ## Before deploying
 
-- **The compiler is pinned.** `"lucidc": "VERSION"` in `lucid.json`: another version refuses the project, and the published Clarity is rebuilt byte for byte by the one that wrote it ([The compiler pinned](project.md#checking-the-published-clarity-lucidc-build---check)).
+- **The compiler is pinned.** `"lucidc": "VERSION"` in `lucid.json`: another version refuses the project, and the published Clarity is rebuilt byte for byte by the one that wrote it ([Pinning the compiler](project.md#pinning-the-compiler)).
 - **The published files are those of the sources.** `lucidc build --check` fails on a file of `out_dir` that differs from the Clarity compiled now, at its first difference: run it in the continuous integration.
 - **No warning is left unread.** `"deny_warnings": true` stops the build on any warning; each `@allow(…)` silences one on purpose: read why ([Warnings](warnings.md)).
 - **What may leave the contract.** Each `as contract with …` lists the assets that may leave the contract's balance; `with all_assets_unsafe` lets every one leave, a warning, `all-assets-unsafe`. Each `restrict assets of … with …` lists what a call may take ([Asset outflows](assets.md)).
 - **Who may call.** A check on `tx.sender` accepts any contract that the signer calls; `contract.caller` is the immediate caller ([`contract.caller` and `tx.sender`](guide-solidity.md#contractcaller-is-msgsender-txsender-is-txorigin)).
-- **The dependencies are those deployed.** `lucidc deps check` compares the files of the dependencies with the contracts that a node serves ([Dependencies](project.md#dependencies)).
+- **The dependencies are those deployed.** `lucidc deps check` compares the files of the dependencies with the contracts that a node serves ([Fetching a deployed contract](project.md#fetching-a-deployed-contract)).
 - **The network.** The sources name the mainnet ids; on testnet, Clarinet replaces some of them and needs a line for the others ([Deploying on testnet](testnet.md)).
 
 ## Comparing two builds

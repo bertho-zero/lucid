@@ -219,7 +219,7 @@ A function returns the error of each `require`, `?? return` and `return`, and of
 
 ## Doc comments in the published Clarity
 
-By default, doc comments stay out of the Clarity, which is the same, byte for byte, with or without them. A project can publish them as `;;` comments with `"doc_comments"` in [`lucid.json`](project.md#the-manifest-lucidjson), and a contract compiled alone with `--doc-comments`:
+By default, doc comments stay out of the Clarity, which is the same, byte for byte, with or without them. A project can publish them as `;;` comments with `"doc_comments"` in [`lucid.json`](project.md#the-manifest), and a contract compiled alone with `--doc-comments`:
 
 | Mode | The Clarity holds |
 |---|---|

@@ -608,18 +608,16 @@ The following forms lower to an exact primitive of the target. "Since" is the fi
 <!-- lucid context: const OWNER = tx.sender; const ERR_NOT_OWNER = err(100); -->
 ```lucid
 public fn withdraw(amount: uint, recipient: principal): Result<bool, uint> {
-    require(tx.sender == OWNER, ERR_NOT_OWNER);
-    return as contract with stx(amount) {
-        stx.transfer(amount, tx.sender, recipient)?
-    };
+    require(contract.caller == OWNER, ERR_NOT_OWNER);
+    return as contract with stx(amount) { stx.transfer(amount, contract.self, recipient)? };
 }
 ```
 
 ```clarity
 (define-public (withdraw (amount uint) (recipient principal))
   (begin
-    (asserts! (is-eq tx-sender OWNER) ERR_NOT_OWNER)
-    (as-contract? ((with-stx amount)) (try! (stx-transfer? amount tx-sender recipient)))))
+    (asserts! (is-eq contract-caller OWNER) ERR_NOT_OWNER)
+    (as-contract? ((with-stx amount)) (try! (stx-transfer? amount current-contract recipient)))))
 ```
 
 **Form and type.** `(as-contract? (allowance…) body₁ … bodyₙ)` and `(restrict-assets? owner (allowance…) body₁ … bodyₙ)`, with at least one body expression. The type is `(response A uint)`, `A` being the type of the last expression. The type checker refuses a response for **any** expression of the body, the last one included (`intermediary responses in consecutive statements must be checked`): the value of a body therefore cannot be `ok(…)`. In Lucid, the block has the type `Result<T, uint>`.

@@ -173,9 +173,7 @@ A contract pays from its own balance inside `as contract`, and `with` lists what
 ```lucid
 public fn pay(amount: uint, to: principal): Result<bool, uint> {
     require(contract.caller == OWNER, ERR_OWNER_ONLY);
-    return as contract with stx(amount) {
-        stx.transfer(amount, contract.self, to)?
-    };
+    return as contract with stx(amount) { stx.transfer(amount, contract.self, to)? };
 }
 ```
 

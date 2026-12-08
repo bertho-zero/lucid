@@ -88,9 +88,7 @@ Inside a contract, `restrict assets` gives the same guarantee to a call into cod
 ```lucid
 contract Swapper {
     public fn swap(amount: uint): Result<uint, uint> {
-        let received = restrict assets of tx.sender with stx(amount) {
-            .dex.swap(amount)?
-        }?;
+        let received = restrict assets of tx.sender with stx(amount) { .dex.swap(amount)? }?;
         return ok(received);
     }
 }
@@ -117,6 +115,10 @@ contract Vault {
         require(contract.caller == OWNER, NOT_OWNER);
         paused = true;
         return ok(true);
+    }
+
+    readonly fn is_paused(): bool {
+        return paused;
     }
 }
 ```
@@ -196,7 +198,7 @@ contract Shop {
     (ok (var-get stock))))
 ```
 
-`sold` is written before the check, and an `err(1)` undoes it. `x!` aborts the transaction with no error code; Lucid warns on it ([`unwrap-panic`](warnings.md)).
+`sold` is written before the check, and an `err(1)` undoes it. `x!` aborts the transaction with no error code; Lucid warns on it ([`unwrap-panic`](warnings.md#unwrap-panic)).
 
 ## Integers: `uint` and `int`, no decimals
 
@@ -218,5 +220,7 @@ contract Tip {
 (define-public (tip (to principal) (amount uint))
   (stx-transfer? amount tx-sender to))
 ```
+
+`stx.transfer` moves STX only from `tx.sender`. A token's `transfer`, by contrast, moves the tokens of whatever principal it names, with no approval to spend: the contract must check the caller first ([Tokens](storage.md#tokens)), and the compiler warns when it does not ([`unchecked-sender`](warnings.md#unchecked-sender)).
 
 The standard library lists the rest: block and chain data, hashes, signatures, conversions ([Standard library](stdlib.md)).

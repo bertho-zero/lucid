@@ -114,6 +114,9 @@ try {
   const same = run(['deps', 'check', '--api', url], closure.folder);
   assert.equal(same.status, 0, same.stderr);
   assert.equal(same.stdout, '2 dependencies of lucid.json, as deployed\n');
+  const one = run(['deps', 'check', '--api', url], alone.folder);
+  assert.equal(one.status, 0, one.stderr);
+  assert.equal(one.stdout, '1 dependency of lucid.json, as deployed\n');
   deploy('price-feed', feedSource.replace('u100', 'u200'), [uint], 41);
   const changed = run(['deps', 'check', '--api', url], closure.folder);
   assert.equal(changed.status, 1);

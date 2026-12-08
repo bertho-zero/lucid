@@ -1,50 +1,23 @@
 # Formatting
 
-`lucidc fmt` lays out Lucid sources in one way, which has no options, in the manner of `gofmt`, `rustfmt` and `zig fmt`: the layout of a contract stops being a matter of taste, and a review reads what changed. It changes only spaces, line breaks and trailing commas, so the compiler reads the same tokens: the Clarity it produces is the same, byte for byte, and so are its warnings and errors, whose positions follow the tokens.
+`lucidc fmt` lays out Lucid sources in the one layout of Lucid, which has no options. It changes only spaces, line breaks and trailing commas, so the Clarity that the compiler produces stays the same, byte for byte.
 
-## Using it
+## Formatting files
+
+`lucidc fmt` rewrites in place each file that changes, and prints nothing when all goes well:
 
 ```bash
-lucidc fmt examples/Token.luc examples/Collectible.luc   # rewrites the files that change
-lucidc fmt contracts                                     # the .luc files of a folder, at any depth
-lucidc fmt                                               # the project of lucid.json
-lucidc fmt --check                                       # writes nothing, fails if a file would change
-lucidc fmt - < Token.luc                                 # standard input to standard output
+lucidc fmt                  # the project of lucid.json, and the files it imports
+lucidc fmt src/Token.luc    # files
+lucidc fmt src              # the .luc files of a folder, at any depth
+lucidc fmt - < Token.luc    # standard input to standard output, for an editor
 ```
 
-- `lucidc fmt FILE.luc…` rewrites each file that changes in place, all at once (the new text is written beside the file with its permissions, then moved over it; a link is followed, and stays a link), and leaves the others untouched. It prints nothing when all goes well.
-- A folder stands for the `.luc` files below it, at any depth, but those of hidden folders and of `node_modules`. `--exclude PATH` leaves out a file, or the files of a folder, written as on the command line, relative to the current folder; a `*` in it stands for any part of a name, and the option can be repeated: `lucidc fmt --check tests --exclude 'tests/*/invalid'`. It selects files; it changes nothing in the layout.
-- Without a file, it formats the project of `lucid.json` (or of `--manifest PATH`): the sources of its `contracts`, and the files they import, and those that these import. The Clarity dependencies are not touched. A project that pins another version of the compiler (`"lucidc"` in the manifest) is refused, as by `lucidc build`: another version may lay out the sources otherwise.
-- `--check` writes nothing. Each file that is not formatted is an error at the first line that would change, underlined to the end of that line, then the count; the exit status is 1. `--message-format json` gives these errors as JSON, like any diagnostic ([Diagnostics as JSON](project.md#diagnostics-as-json)), and the problem matcher of GitHub Actions reads them ([Annotations](project.md#annotations-in-github-actions)).
-- `-` reads a source on standard input and writes it formatted on standard output, for an editor; with `--check`, the error names `<stdin>`.
-- A file that the parser refuses is not formatted: `lucidc fmt` gives the errors that `lucidc` gives (each declaration that does not parse), goes on with the other files, and its exit status is 1.
-- Before it writes anything, the formatter reads its own output again and checks that it holds the same tokens, a trailing comma aside, and the same comments in the same order, and that the parser accepts it. A file that fails this check is left as it is, with an error that says so: it would be a fault of `lucidc`, to report.
+A file that the parser refuses is left as it is, with the errors that `lucidc` gives, and the exit status is 1. `--exclude PATH` leaves out a file or the files of a folder. A project that pins another version of the compiler is refused, as by `lucidc build`: another version may lay out the sources otherwise.
 
-`--check` on the `Counter` of the first example below:
+## The layout
 
-```text
-$ lucidc fmt --check Counter.luc
-Counter.luc:1:1: error: not formatted from this line on: `lucidc fmt` rewrites it
- 1 | contract Counter{
-   | ^^^^^^^^^^^^^^^^^
-lucidc: error: 1 file is not formatted: `lucidc fmt` rewrites it
-```
-
-In continuous integration, after the build:
-
-```yaml
-- run: target/release/lucidc fmt --check
-```
-
-The repository of Lucid checks its own sources so, all but the programs that the compiler refuses on purpose and the reproductions, whose text is the test: `lucidc fmt --check examples corpus tests --exclude corpus/repro --exclude 'tests/*/invalid'` ([CONTRIBUTING.md](../CONTRIBUTING.md#verification)).
-
-## What changes and what stays
-
-The formatter keeps every token as it is written: names, numbers (`1_000_000`), strings, principals, parentheses (none is added or removed) and the `;` after an `if` or a `match` used as a statement. It keeps every comment, its text unchanged but for the spaces at the end of its lines, and the blank lines between declarations, imports, statements and `match` arms, at most one in a row. It decides everything else: indentation, spaces, line breaks, and the trailing comma of a list that it breaks over several lines, which it adds, or removes from a list that fits on one line. A `clarity` block is written as it is (below).
-
-## The rules
-
-Four spaces per level; a line holds at most 100 characters, unless it holds something that cannot break (a long name, string, principal or comment, an import of one item). One space around an infix operator, after a comma and a colon, and inside the braces of a tuple; none after a prefix operator, before a postfix one (`x?`, `x!`, `.f`, `[i]`, `(…)`) or inside angle brackets. `@allow(…)` stands on its own line, `@name("…")` before what it names.
+Four spaces per level, at most 100 characters per line, one space around an infix operator, after a comma and a colon, and inside the braces of a tuple:
 
 ```lucid unformatted
 contract Counter{
@@ -68,7 +41,31 @@ contract Counter {
 }
 ```
 
-**Blank lines.** One blank line is kept between two items, two or more become one; none stays after `{`, before `}`, at the start or at the end of the file.
+Every token stays as written: names, numbers such as `1_000_000`, strings and parentheses, none added or removed. Every comment stays, its text unchanged. A line longer than 100 characters stays when nothing in it can break, a long string or comment.
+
+## Checking the layout
+
+`lucidc fmt --check` writes nothing, and fails on each file that `lucidc fmt` would change, at its first line that changes. On the first `Counter` above:
+
+```text
+$ lucidc fmt --check Counter.luc
+Counter.luc:1:1: error: not formatted from this line on: `lucidc fmt` rewrites it
+ 1 | contract Counter{
+   | ^^^^^^^^^^^^^^^^^
+lucidc: error: 1 file is not formatted: `lucidc fmt` rewrites it
+```
+
+In a continuous integration, after the build:
+
+```yaml
+- run: lucidc fmt --check
+```
+
+`--message-format json` gives these errors as JSON, like any diagnostic ([Diagnostics as JSON](project.md#diagnostics-as-json)).
+
+## Blank lines
+
+One blank line is kept between two items, and two or more become one. None stays after `{`, before `}`, or at the start and the end of the file.
 
 ```lucid unformatted
 contract Ledger {
@@ -101,7 +98,9 @@ contract Ledger {
 }
 ```
 
-**Blocks.** The body of a function always breaks, and so does a block that holds a statement (a `;` or a `return`): one statement per line. A block that holds only a value stays on one line when it fits, `if c { a } else { b }`, the arm of a `match` or the body of an asset block; the blocks of an `if` chain are all on one line, or all broken. `} else {` is written on the line of `}`.
+## Blocks
+
+A function body always breaks, one statement per line, and so does any block that holds a statement. A block that holds only a value stays on one line when it fits: `if c { a } else { b }`, an arm of `match`, the body of an asset block.
 
 ```lucid unformatted
 readonly fn total(a: uint, b: uint): uint { return a + b; }
@@ -124,7 +123,9 @@ readonly fn smaller(a: uint, b: uint): uint {
 }
 ```
 
-**`match`** always breaks: one arm per line, each followed by a comma, a block arm too.
+## `match`
+
+A `match` always breaks: one arm per line, each followed by a comma.
 
 ```lucid unformatted
 readonly fn or_zero(o: uint?): uint { return match o { some(v) => v, none => 0 }; }
@@ -139,7 +140,9 @@ readonly fn or_zero(o: uint?): uint {
 }
 ```
 
-**Lists.** The parameters of a function, the arguments of a call, a list, a tuple, the fields of a struct, the items of an import and of `@allow(…)` stand on one line when they fit; otherwise one item per line, each followed by a comma, the closing bracket on the line of what opened the list. A trailing comma written in a list that fits is removed. When the last argument of a call is a tuple, a list, an `if`, a `match` or an asset block, it breaks alone if that is enough: `print({` … `})`.
+## Lists
+
+Parameters, arguments, a list, a tuple or the fields of a struct stand on one line when they fit. Otherwise they break one item per line, each followed by a comma, and the closing bracket goes on its own line. A tuple, a list, an `if` or a `match` that is the last argument of a call breaks alone if that is enough: `print({` … `})`.
 
 ```lucid unformatted
 struct Point { x: int, y: int, }
@@ -168,7 +171,11 @@ public fn register(
 }
 ```
 
-**Operators.** A chain of operators of one precedence that does not fit breaks before each of them, the continuation indented one level; `x ?? return e` breaks before `??`. Nothing breaks after `=`. When the condition of an `if` breaks, `{` goes on its own line, so that the body does not stand at the indentation of the condition.
+A trailing comma written in a list that fits on one line is removed.
+
+## Operators
+
+A chain of operators that does not fit breaks before each operator, the continuation one level deeper, and `x ?? return e` breaks before `??`. When the condition of an `if` breaks, its `{` goes on a line of its own, so that the body does not line up with the condition.
 
 ```lucid unformatted
 contract Vault {
@@ -211,7 +218,9 @@ contract Vault {
 }
 ```
 
-**Parentheses.** A parenthesis stays on one line when it fits. When it does not, or when it holds a comment on its own line or at the end of a line, it breaks like the arguments of a call: its content one level deeper, `)` on its own line at the indentation of the line that opened it; a chain of operators that is all it holds keeps its operators at the indentation of its first operand. After a parenthesis that a comment breaks, an operator follows `)`; so does the `{` of an `if` or a `match` whose condition starts with a parenthesis that breaks: `) && size == 20`, `) {`. The index of `a[i]` breaks the same way. A tuple, a list, an `if`, a `match` or an asset block between parentheses breaks alone, as the last argument of a call: `(match x {` … `})`.
+## Parentheses
+
+A parenthesis that does not fit, or that holds a comment, breaks like the arguments of a call: its content one level deeper, and `)` on its own line, followed by what comes after it.
 
 ```lucid unformatted
 readonly fn is_provable(version: Buff<1>, size: uint): bool {
@@ -253,7 +262,9 @@ readonly fn keyhash_size(version: Buff<1>): uint {
 }
 ```
 
-**Types** stay on one line, but the fields of a `struct` or of the tuple of a `type` alias, and a return type that does not fit on the line `): Type {` once the parameters are broken: those break one field per line.
+## Types
+
+A type stays on one line. The fields of a `struct`, or of the tuple of a `type` alias, break one per line when they do not fit.
 
 ```lucid unformatted
 struct Quote { asset: principal, price: uint, decimals: uint, updated_at: uint, source: Ascii<16>, confidence: uint }
@@ -274,7 +285,9 @@ readonly fn price_of(asset: principal): Result<{ price: uint, decimals: uint }, 
 }
 ```
 
-**Comments.** A comment on its own line stays on its own line, at the indentation of the code that follows it; before a `}`, at that of the code before it. A comment at the end of a line stays at the end of that line, after one space: aligned comments are not kept aligned. A block comment on the line of a token, before it, stays before it (`/* why */ x`). A `//` comment ends its line, so the list, the parenthesis or the expression that holds one breaks there. `///` comments are kept like the others, on their own line before what they document.
+## Comments
+
+A comment on its own line stays on its own line, at the indentation of the code that follows it. A comment at the end of a line stays there, one space after the code: comments aligned by hand do not stay aligned. A `//` comment ends its line, so the list or the expression that holds one breaks there.
 
 ```lucid unformatted
 contract Fees {
@@ -305,7 +318,9 @@ contract Fees {
 }
 ```
 
-**`clarity` blocks** are written as they are, from `{` to `}`, the indentation of their lines included: their text goes into the published Clarity as written, so re-indenting it would change the contract. Only the line of `clarity {` follows the indentation of the contract; write the block at that indentation.
+## `clarity` blocks
+
+A `clarity` block is kept as written, the indentation of its lines included, since its text goes into the published Clarity. Only the line of `clarity {` follows the indentation of the contract, so write the block at that indentation.
 
 ```lucid unformatted
 contract Raw {

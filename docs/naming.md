@@ -285,4 +285,4 @@ The roots of the standard library, `tx`, `contract`, `stx`, `block`, `chain`, `s
 
 ## Deployment name
 
-A contract of a project deploys under its `name` in [`lucid.json`](project.md#the-manifest-lucidjson). Compiled alone, it deploys under `--contract-name`, or else under its label converted: `contract ClarityCoin` deploys as `clarity-coin`, `contract Sip010Token` as `sip010-token`. The label has one capital per word so that the conversion is exact: `NftMarket`, not `NFTMarket`.
+A contract of a project deploys under its `name` in [`lucid.json`](project.md#the-manifest). Compiled alone, it deploys under `--contract-name`, or else under its label converted: `contract ClarityCoin` deploys as `clarity-coin`, `contract Sip010Token` as `sip010-token`. The label has one capital per word so that the conversion is exact: `NftMarket`, not `NFTMarket`.

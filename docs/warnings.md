@@ -1,8 +1,8 @@
 # Warnings
 
-A warning flags code that compiles and that Clarity accepts, but that often hides a mistake. This page lists the twenty warnings of Lucid, then how to make them blocking, how to silence one on purpose, and the lints of Clarinet that Lucid relays.
+A warning flags code that compiles and that Clarity accepts, but that often hides a mistake. Each warning has a name, which `@allow(name)` takes to silence it where the code is meant.
 
-Warnings are written to standard error once Clarinet has validated the contract. They take the format of errors, with `warning[name]:` where an error has `error:` ([Error messages](project.md#error-messages)). The compilation succeeds, and the Clarity is the same with or without warnings. When a compilation fails, its warnings follow its errors. They are computed whatever the errors, except `deep-nesting`, which needs the produced Clarity.
+The compiler writes its warnings to standard error, in the format of its errors, with `warning[name]:` where an error has `error:` ([Error messages](project.md#error-messages)). The compilation succeeds, and the Clarity is the same with or without them:
 
 <!-- lucid program Vault.luc
 contract Vault {
@@ -31,89 +31,230 @@ Vault.luc:10:49: warning[sender-in-as-contract]: in the body of `as contract`, t
     |                                                 ^^^^^^^^^
 ```
 
-## The twenty warnings
+When a compilation fails, its warnings follow its errors.
 
-Each warning has a stable name, which `@allow(…)` and the `allow` field of `lucid.json` take.
+## The warnings
+
+Each section gives what the warning flags, an example and its message, which says what to write instead.
 
 ### `unwrap-panic`
 
-`x!` aborts the transaction when `x` is `none` or `err(…)`, with no error code that the caller can read. So does `r.err()!` on `ok(…)`.
+`x!` aborts the transaction when `x` is `none` or an `err`, and the caller gets no error code. `?? return err(…)`, `?` and `match` leave with an error that the caller can read ([Forcing a value](errors.md#forcing-a-value)).
 
-Not flagged: `x ?? default`, `x ?? return e`, `x?` and `match`. Nor `x!` on a response whose error type is `none`, such as the result of a function that returns no `err` (`sbtc_token.get_balance(who)`, a private function that only returns `ok(…)`): it cannot abort on that side.
+<!-- lucid program Registry.luc
+contract Registry {
+    map owners: Map<uint, principal>;
+
+    public fn claim(id: uint): Result<bool, uint> {
+        owners[id] = tx.sender;
+        return ok(true);
+    }
+
+    readonly fn owner_of(id: uint): principal {
+        return owners[id]!;
+    }
+}
+-->
+```text
+Registry.luc:10:16: warning[unwrap-panic]: `!` aborts the transaction without an error code if the value is none or err(…): the caller will not know why. Prefer `?? return err(…)`, `?` or `match`; if the failure is impossible, say so with `@allow(unwrap-panic)`
+ 10 |         return owners[id]!;
+    |                ^^^^^^^^^^^
+```
+
+`x!` on a response that is never an `err`, such as the result of `sbtc_token.get_balance(who)`, is not flagged.
 
 ### `sender-in-as-contract`
 
-`tx.sender` or `contract.caller` read in the body of an `as contract`, where both are the contract itself. A withdrawal `stx.transfer(amount, contract.self, tx.sender)` there pays the contract back.
+`tx.sender` or `contract.caller` read in the body of `as contract`, where both are the contract itself. A withdrawal that pays `tx.sender` there pays the contract back ([Paying from the contract](assets.md#paying-from-the-contract-as-contract)).
 
-Not flagged: the caller bound before the block (`let caller = tx.sender;`), `contract.self`, the allocations, which are evaluated before the sender changes, and `restrict assets`, which does not change the sender.
+<!-- lucid program Vault.luc
+contract Vault {
+    map balances: Map<principal, uint>;
+
+    public fn withdraw(amount: uint): Result<bool, uint> {
+        let balance = balances[tx.sender] ?? 0;
+        require(amount <= balance, err(1));
+        balances[tx.sender] = balance - amount;
+        return as contract with stx(amount) { stx.transfer(amount, contract.self, tx.sender)? };
+    }
+}
+-->
+```text
+Vault.luc:8:83: warning[sender-in-as-contract]: in the body of `as contract`, tx.sender is the contract itself, not the caller. For the caller, bind it before the block (`let caller = tx.sender;`); for the contract, write contract.self
+ 8 |         return as contract with stx(amount) { stx.transfer(amount, contract.self, tx.sender)? };
+   |                                                                                   ^^^^^^^^^
+```
+
+The allowances after `with` are evaluated before the sender changes, and are not flagged.
 
 ### `all-assets-unsafe`
 
-The allocation `all_assets_unsafe`, which removes every limit on the assets that leave the block.
+The allowance `all_assets_unsafe`, which lets the block move every asset of the contract ([Allowing everything](assets.md#allowing-everything-all_assets_unsafe)).
 
-Not flagged: allocations listed one by one, and a block without allocation.
+<!-- lucid program Treasury.luc
+contract Treasury {
+    const OWNER = tx.sender;
+
+    public fn pay(amount: uint, to: principal): Result<bool, uint> {
+        require(contract.caller == OWNER, err(100));
+        return as contract with all_assets_unsafe { stx.transfer(amount, contract.self, to)? };
+    }
+}
+-->
+```text
+Treasury.luc:6:33: warning[all-assets-unsafe]: `all_assets_unsafe` lets the block move out all the assets of the contract, without limit: the protection of `as contract` is gone. List the allocations (stx(…), ft(…), nft(…)); if this is intended, say so with `@allow(all-assets-unsafe)`
+ 6 |         return as contract with all_assets_unsafe { stx.transfer(amount, contract.self, to)? };
+   |                                 ^^^^^^^^^^^^^^^^^
+```
 
 ### `unused-binding`
 
-A `let`, or a binder of `match` or `if let`, that nothing reads. To ignore a value on purpose, prefix its name with `_` rather than write `@allow`: `let _receipt = …;`, `err(_) => false` ([The `_` prefix](naming.md#the-_-prefix-a-binding-ignored-on-purpose); `_receipt` is published `receipt_`).
+A `let`, or a binder of `match` or `if let`, that nothing reads: often a value computed and then forgotten. To ignore a value on purpose, name it `_` or start its name with `_` ([The `_` prefix](naming.md#the-_-prefix-a-binding-ignored-on-purpose)).
 
-Not flagged: a name prefixed with `_`, `_` alone, a parameter of any function, and a binding read in a `clarity` block.
+<!-- lucid program Shop.luc
+contract Shop {
+    const SELLER = tx.sender;
+
+    public fn buy(price: uint): Result<uint, uint> {
+        let fee = price / 100;
+        stx.transfer(price, tx.sender, SELLER)?;
+        return ok(price);
+    }
+}
+-->
+```text
+Shop.luc:5:13: warning[unused-binding]: `fee` is never read; to ignore the value on purpose, write `_fee` or `_`
+ 5 |         let fee = price / 100;
+   |             ^^^
+```
+
+A parameter is never flagged: it belongs to the interface of the function.
 
 ### `unused-private`
 
 A `private` function that nothing in the contract calls.
 
-Not flagged: a function called by another one, by a constant or an initial value, given to `map`, `filter` or `fold` (`xs.map(double)`), or named in a `clarity` block; `public` and `readonly` functions.
+<!-- lucid program Shop.luc
+contract Shop {
+    const SELLER = tx.sender;
+
+    private fn fee_of(price: uint): uint {
+        return price / 100;
+    }
+
+    public fn buy(price: uint): Result<uint, uint> {
+        stx.transfer(price, tx.sender, SELLER)?;
+        return ok(price);
+    }
+}
+-->
+```text
+Shop.luc:4:16: warning[unused-private]: private function `fee_of` is called nowhere in the contract; remove it, or keep it with `@allow(unused-private)`
+ 4 |     private fn fee_of(price: uint): uint {
+   |                ^^^^^^
+```
+
+A function given to `map`, `filter` or `fold`, or named in a `clarity` block, is called.
 
 ### `allocation-id-type`
 
-The identifiers of an allocation `nft(token, ids)`, or `nft(contract.self, "name", ids)`, whose type is not that of the token: `nft(art, [1, 2])` on a `Token<uint>` is a list of `int`. Clarity accepts it, but it matches no token. The allocation then authorises nothing, and the block returns `err(…)` at the first outflow.
+The identifiers of an allowance `nft(token, ids)` of another type than those of the token. Clarity accepts them, but they match no token: the allowance lets nothing out, and the block fails at the first transfer.
 
-Not flagged: identifiers of the token's type (`[1u, 2u]`), an empty list, `"*"`, and the token of another contract, whose type is not known.
+<!-- lucid program Gallery.luc
+contract Gallery {
+    const OWNER = tx.sender;
 
-It is a warning and not an error because Clarity accepts identifiers of any type here, and the type checker refuses nothing that Clarinet accepts. A literal is a `uint` only where its position requires one, so `[1, 2]` stays a list of `int`. The message says what to write, and `--deny-warnings` makes it blocking.
+    nonfungible art: Token<uint>;
+
+    public fn mint(id: uint): Result<bool, uint> {
+        require(contract.caller == OWNER, err(100));
+        return art.mint(id, contract.self);
+    }
+
+    public fn give(to: principal): Result<bool, uint> {
+        require(contract.caller == OWNER, err(100));
+        return as contract with nft(art, [1, 2]) { art.transfer(1, contract.self, to)? };
+    }
+}
+-->
+```text
+Gallery.luc:13:42: warning[allocation-id-type]: the identifiers of this allocation are of type int, but the token `art` is a Token<uint>: no identifier can match, the allocation lets no token out. A literal without suffix is an int here, as Clarity accepts identifiers of any type: write `[1u, 2u]`
+ 13 |         return as contract with nft(art, [1, 2]) { art.transfer(1, contract.self, to)? };
+    |                                          ^^^^^^
+```
 
 ### `unchecked-responses`
 
-A statement whose value is a list of responses that nothing handles: `amounts.map(pay);` when `pay` returns a `Result`. Clarity refuses a response left in the middle of a block, but not a list of them, so the failure of one element would go unnoticed.
+A statement whose value is a list of responses that nothing handles. Clarity refuses a response left in the middle of a block, but not a list of them, so an element that fails goes unnoticed ([A list of responses](lists.md#a-list-of-responses)).
 
-Not flagged: the list reduced then handled (`amounts.map(pay).fold(first_error, ok(true))?`), returned, or bound by `let` (`let _ = …;` ignores it on purpose); a list of other values.
+<!-- lucid program Payroll.luc
+contract Payroll {
+    const TREASURY = tx.sender;
+
+    private fn pay(amount: uint): Result<bool, uint> {
+        return stx.transfer(amount, tx.sender, TREASURY);
+    }
+
+    public fn pay_all(amounts: List<uint, 5>): Result<bool, uint> {
+        amounts.map(pay);
+        return ok(true);
+    }
+}
+-->
+```text
+Payroll.luc:9:9: warning[unchecked-responses]: this statement returns a list of responses, of type List<Result<bool, uint>, 5>, that nothing handles: an err(…) returned for an element would go unnoticed, without aborting the transaction. Reduce the list with `.fold(f, ok(true))`, where f keeps the first error, then handle the result with `?`; to ignore it on purpose, `let _ = … ;`
+ 9 |         amounts.map(pay);
+   |         ^^^^^^^^^^^^^^^^
+```
 
 ### `unchecked-insert`
 
-A statement `m.insert(k, v);` on a map of the contract, declared in Lucid or in a `clarity` block. `map-insert` writes nothing when the key exists, and then returns `false`, which nothing reads. The message gives the spelling for each intent: `m[k] = v;`, `require(m.insert(k, v), ERR)` or `let _ = m.insert(k, v);`.
+A statement `m.insert(k, v);`. `insert` writes nothing when the key exists, and its result, `false` then, is the only sign of it ([Insert and delete](storage.md#insert-and-delete)).
 
-Not flagged: the result required, bound (`let _ = …;`), returned or combined; `m[k] = v;` and `m.set(k, v);`, which always write; `m.delete(k);`, after which the entry is absent in every case.
+<!-- lucid program Names.luc
+contract Names {
+    map owners: Map<Ascii<32>, principal>;
+
+    public fn register(name: Ascii<32>): Result<bool, uint> {
+        owners.insert(name, tx.sender);
+        return ok(true);
+    }
+
+    readonly fn owner_of(name: Ascii<32>): principal? {
+        return owners[name];
+    }
+}
+-->
+```text
+Names.luc:5:9: warning[unchecked-insert]: `owners.insert(name, tx.sender)` writes nothing if the key already exists, and its result (false in that case) is ignored. To write in every case: `owners[name] = tx.sender;`; to require a new key: `require(owners.insert(name, tx.sender), ERR)`; to ignore it on purpose: `let _ = owners.insert(name, tx.sender);`
+ 5 |         owners.insert(name, tx.sender);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
 
 ### `fold-order`
 
-`xs.fold(f, initial)` when `f` seems written for a `reduce`, which passes the accumulator first. Clarity passes the element first. Flagged:
+`xs.fold(f, initial)` where `f` looks written for a `reduce`, the accumulator first. Clarity passes the element first ([`fold`](lists.md#fold)). The warning reads the names of the parameters (`acc`, `total`, `item`…), or a native function that is not commutative, such as `clarity::pow`.
 
-- a function of the contract whose reversed parameter order also type-checks, and whose first parameter has an accumulator name (`acc`, `accum`, `accumulator`, `total`, `sum`, `carry`, `memo`, `prev`, `previous`, `prior`, `running`, `agg`) or whose second parameter has an element name (`x`, `item`, `element`, `elem`, `el`, `entry`, `current`, `cur`), ignoring case and a leading `_`;
-- a native function that is not commutative: `` clarity::`-` ``, `` clarity::`/` ``, `clarity::mod`, `clarity::pow`, `clarity::bit_shift_left`, `clarity::bit_shift_right`.
+<!-- lucid program Budget.luc
+contract Budget {
+    private fn subtract(acc: uint, cost: uint): uint {
+        return acc - cost;
+    }
 
-The message gives the declaration in Clarity's order, or the function to write.
-
-Not flagged: `(n, acc)`, `(a, b)`, `(result, prior)`, `(byte, acc)`, which follow Clarity's order or say nothing; an accumulator named `acc` whose type forbids the swap; a commutative native function (`+`, `*`, `and`, `or`…).
+    readonly fn remaining(budget: uint, costs: List<uint, 10>): uint {
+        return costs.fold(subtract, budget);
+    }
+}
+-->
+```text
+Budget.luc:7:27: warning[fold-order]: `subtract` is called as subtract(element, accumulator), but its first parameter is named `acc`: Clarity passes the element first, the reverse of reduce. Both have the type uint: the swap compiles. Declare `fn subtract(cost: uint, acc: uint)`, or @allow(fold-order)
+ 7 |         return costs.fold(subtract, budget);
+   |                           ^^^^^^^^
+```
 
 ### `unreadable-height`
 
-A block read at a height that Clarity never reads, whose result is always `none`. Clarity reads only the Stacks blocks before the current one, and the Bitcoin blocks up to the current one. Flagged: `block.info(block.height)` (any property), `block.tenure_info(block.height)`, `block.height` plus a literal (`block.height + 1`, `0 + block.height`), and `block.burn_info(block.burn_height + k)` with a literal `k` above 0. Directly or through a `let`: `let now = block.height; block.info(now).time`.
-
-Not flagged: `block.info(block.height - 1)`; `block.burn_info(block.burn_height)`, as the current Bitcoin block is readable; a parameter, a state variable or a constant (`const START = block.height;` is the height of the deployment); a height computed otherwise (`block.height - n`).
-
-### `height-domain`
-
-A height of another kind than the one the function takes:
-
-- `block.tenure_height` or `block.burn_height` given to `block.info` or `block.tenure_info`, which take a Stacks block height. `block.tenure_info(h)` is the tenure of block `h`, not tenure number `h`.
-- `block.height` or `block.tenure_height` given to `block.burn_info`, which takes a Bitcoin block height.
-
-In simnet, the three heights advance together and a test does not reveal the mistake. On mainnet, they diverge.
-
-Not flagged: the right kind (`block.tenure_info(block.height - 1)`), a parameter, a height computed otherwise (`block.burn_height - start + offset`, which may be a deliberate conversion).
-
-Both warnings on heights read only the height that the source states: a member of `block`, alone or plus or minus an integer literal, written in place or bound by a `let`. So they report nothing that could be intended. Both mistakes were found in mainnet contracts: 52 read the time of the current block, which is always `none` (often hidden by a default of 0), and two pass `tenure-height` to `get-tenure-info?` ([Blocks read at a height](stdlib.md#what-can-be-read)).
+A block read at a height that Clarity never reads, so that the result is always `none`: the current block, or a later one ([The current block is never readable](stdlib.md#blocks-read-at-a-height)).
 
 <!-- lucid program Feed.luc
 contract Feed {
@@ -121,27 +262,36 @@ contract Feed {
         let now = block.info(block.height).time ?? 0;
         return block.time - now;
     }
-    readonly fn seed(): Buff<32>? {
-        return block.tenure_info(block.tenure_height).vrf_seed;
-    }
 }
 -->
 ```text
 Feed.luc:3:30: warning[unreadable-height]: `block.info(block.height).time` is always none: Clarity reads only the blocks before the current one, whose heights are below `block.height`. The time of the current block is `block.time`; the last readable block is `block.height - 1`
  3 |         let now = block.info(block.height).time ?? 0;
    |                              ^^^^^^^^^^^^
-Feed.luc:7:34: warning[height-domain]: `block.tenure_height` is a tenure count, but `block.tenure_info(height)` takes a Stacks block height, such as `block.height - 1`. The two differ on mainnet, where a tenure holds several blocks
- 7 |         return block.tenure_info(block.tenure_height).vrf_seed;
+```
+
+The warning reads the height that the source writes, a member of `block` plus or minus a literal, in place or through a `let`. A height computed otherwise, a parameter or a variable is not flagged.
+
+### `height-domain`
+
+A height of another kind than the one the read takes: a tenure count or a Bitcoin height given to `block.info` or `block.tenure_info`, which take a Stacks block height, or a Stacks height given to `block.burn_info` ([Three kinds of height](stdlib.md#blocks-read-at-a-height)). In simnet the three heights advance together, and a test does not reveal the mistake.
+
+<!-- lucid program Lottery.luc
+contract Lottery {
+    readonly fn seed(): Buff<32>? {
+        return block.tenure_info(block.tenure_height).vrf_seed;
+    }
+}
+-->
+```text
+Lottery.luc:3:34: warning[height-domain]: `block.tenure_height` is a tenure count, but `block.tenure_info(height)` takes a Stacks block height, such as `block.height - 1`. The two differ on mainnet, where a tenure holds several blocks
+ 3 |         return block.tenure_info(block.tenure_height).vrf_seed;
    |                                  ^^^^^^^^^^^^^^^^^^^
 ```
 
 ### `deep-nesting`
 
-A function whose Clarity nests deeper than the simnet of Clarinet 4.2.0 deploys in a function body: 41 lists around a name, a number, a bool or `none`, 40 around a buffer or a standard principal, 39 around a string or a contract principal, the `define` counting as 1. The simnet refuses the contract (`Failed to deserialize vm.Value`), while `clarinet check` and a Stacks node accept up to 132 lists. The warning stands where the first list goes too deep.
-
-Not flagged: a function within the limit; the terminal guards that S1 would nest, which the compiler lowers flat instead ([Depth](control-flow.md#depth-of-the-produced-clarity)); constants and initial values, which the simnet does not store that way. Beyond 132 lists, it is an error.
-
-It is a warning because the contract is valid: only its tests in the simnet cannot run. The limit belongs to the simnet, a WebAssembly build of Clarinet. `clarinet check`, `clarinet console` and a Stacks node do not have it. The warning gives the position, which the error of the simnet does not:
+A function whose Clarity nests deeper than the simnet of Clarinet 4.2.0 deploys, about 40 lists. The contract is valid, and a Stacks node accepts it, but its tests in simnet cannot run; the error of the simnet does not say where, the warning does.
 
 <!-- lucid program DeepNesting.luc
 contract DeepNesting {
@@ -180,13 +330,11 @@ DeepNesting.luc:25:13: warning[deep-nesting]: the Clarity of `numbers` nests 42 
     |             ^^^^^
 ```
 
-It is computed on the Clarity, after the lowering. So `@allow(deep-nesting)` goes before the function or before `contract`, not before a statement.
+The warning is computed on the Clarity, so its `@allow` goes before the function or `contract`, not before a statement. Guards are lowered flat and do not nest ([Depth of the produced Clarity](control-flow.md#depth-of-the-produced-clarity)).
 
 ### `unchecked-sender`
 
-A token of the contract moved or burned from a parameter of a public function, with no check of the caller before it. For example `coin.transfer(amount, sender, recipient)` or `art.burn(id, owner)`, where `sender` or `owner` is a parameter, a `let` that holds it or the content of an optional parameter, directly or through a private function or a `map`, `filter` or `fold`.
-
-`stx.transfer` refuses a sender other than `tx.sender`, but `ft-transfer?`, `nft-transfer?`, `ft-burn?` and `nft-burn?` move the tokens of whatever principal they are given (checked in simnet). The SIP-010 template of StxScript has this hole. A transfer that does not check its sender lets anyone move anyone's tokens:
+A public function that moves or burns tokens of the contract from a principal given as a parameter, with no check of the caller before it. Unlike `stx.transfer`, `coin.transfer` and `art.burn` move the tokens of whatever principal they name ([Tokens](storage.md#tokens)), so such a function lets anyone move anyone's tokens:
 
 ```lucid
 contract Token {
@@ -210,125 +358,190 @@ Token.luc:10:31: warning[unchecked-sender]: `sender` is a parameter of `transfer
     |                               ^^^^^^
 ```
 
-Who may move the tokens is the token's decision: the holder, an allowance, an escrow, a controller or an admin are all legitimate. The warning looks only for a transfer or a burn that no check of the caller guards, whatever the form of the check:
+A check of the caller is a `require`, a guard or an exit before the operation whose condition names `tx.sender` or `contract.caller`:
 
-- **A check comes before the operation, on its path:** `require(c, e)`, the test of a statement `if` one of whose branches returns, the test of an `if`, `if let` or `match` around the operation, or the operand of `?`, `?? return` or `!` in an earlier statement. A payment, a transfer, a burn or a mint is no check, even when it names both principals. Each operand of `&&` is a check of its own; an operand of `||` is not.
-- **A check of the caller names `tx.sender` or `contract.caller`**, a `let` of one of them, or a value computed from them and from no parameter (`let admin = admins[contract.caller] ?? false;`, and the binders of an `if let` or a `match` on it). It may also call a function of the contract whose body reads one, outside `as contract`, where both are the contract.
-- **It covers the parameters that it names**, or a binding of them: `require(tx.sender == sender, …)`, `require(tx.sender == sender || contract.caller == sender, …)`, `if sender != tx.sender { return … }`, an allowance read at `{ owner: sender, spender: tx.sender }`, a private function that checks it. `require(tx.sender == recipient, …)` before moving the tokens of `sender` is still reported: checking the wrong parameter is almost always a typo.
-- **A check of the caller that names no parameter is a role check**, and covers them all: `require(contract.caller == CONTROLLER, …)`, the caller compared with a constant or a data variable by `==` or `!=`, `admins[contract.caller] ?? false`, `is_admin()`, `require(contract.caller == CONTROLLER && amount > 0, …)`, or `authorize()?` when `authorize` checks the caller. In a condition, a read of another contract that names the caller is a role check too (`require(dao.is_extension(contract.caller), …)`). Once the contract restricts its caller to a principal or a role, which holders that caller may touch is the contract's decision. So an owner check (`require(tx.sender == OWNER, …)` before `coin.transfer(amount, holder, …)`) is silent.
-- **Where it cannot tell, it reports.** A condition that names a parameter checks that parameter only: `contract.caller == CONTROLLER || amount > 0` covers `amount`. A field of a parameter (`args.owner`) names the parameter. A value computed from a parameter, even with the caller (`let o = owners[id] ?? return …;` then `require(tx.sender == o, …)`), is neither a sender nor a role, so comparing the caller with it covers nothing. In the operand of `?`, `?? return` or `!`, a call of another contract restricts nobody, even when it is given the caller (`vault.deposit(tx.sender)?;`). It still covers a parameter that it names with the caller.
-- **A private function is followed.** It is summarised once, by the parameters that reach a sender with no check in its body; a role check there covers them all. The public function that passes one of its own parameters is reported at the argument, with the chain (`given to `move` (line 30), which moves tokens out of it with `art.transfer(id, sender, recipient)` (line 31)…`). The helper of [Collectible.luc](../examples/Collectible.luc), called after `require(contract.caller == sender, SENDER_ONLY)`, stays silent.
+- one that also names the parameter covers it: `require(tx.sender == sender, …)`;
+- one that names no parameter is a role check, and covers them all: `require(contract.caller == ADMIN, …)`, or a function of the contract that checks the caller;
+- a private function that receives the parameter is followed, with its own checks.
 
-Not flagged: a sender that is not a parameter (`tx.sender`, `contract.self`, a constant, a value read from storage, a field of a parameter), and the token of another contract.
-
-Not followed: a field of a parameter as a sender (`quote.seller`, which `settle_sale` of Collectible checks against storage), a value computed from a parameter as a sender, a `clarity` block, and a check written after the operation. In a public function, an `err` then rolls the transfer back, but the warning asks for the check first.
-
-`@allow(unchecked-sender)` is for an authorisation that names no caller: a holder who signed, or who opened its tokens to anyone; a lapsed pass that anyone may burn.
+Checking another parameter than the sender, `require(tx.sender == recipient, …)`, is still flagged. When something else authorises the call, a signature or an allowance, say so with `@allow(unchecked-sender)`.
 
 ### `unused-import`
 
-A name imported that the file never uses: a struct, a type alias or a constant of a file, a contract imported by name, a trait. It stands at the name in the import, in a contract as in a file without `contract`.
+A name imported that the file never uses: a struct, a type alias, a constant, a contract imported by name or a trait.
 
-Not flagged: a trait named only by `implements` or by `<Alias>` in a `clarity` block. A constant used only by another imported constant counts as unused, though it is copied anyway ([Imports](imports.md#imports)).
+<!-- lucid program Desk.luc
+import oracle from .oracle;
+
+contract Desk {
+    readonly fn quote(quantity: uint): uint {
+        return quantity * 100;
+    }
+}
+-->
+```text
+Desk.luc:1:8: warning[unused-import]: `oracle` is imported and never used; remove it from the import
+ 1 | import oracle from .oracle;
+   |        ^^^^^^
+```
+
+A trait named only by `implements` is used.
 
 ### `unused-doc`
 
-A `///` doc comment that documents no declaration: in a function body, at the end of a block, after code on the same line, before an import, a parameter, a field of a tuple type or a `clarity` block, or at the end of the contract or of the file. The message says where the text belongs.
+A `///` doc comment that documents no declaration: inside a function, before an import or a parameter, after code on its line ([Doc comments](documentation.md#doc-comments)).
 
-Not flagged: a doc comment before a declaration, among its attributes, before a field of a struct or a method of a trait ([Documenting a contract](documentation.md)); `////`, `//` and `/* … */` comments.
+<!-- lucid program Vault.luc
+contract Vault {
+    state total: uint = 0;
+
+    public fn deposit(amount: uint): Result<uint, uint> {
+        /// Adds the amount to the total.
+        total += amount;
+        return ok(total);
+    }
+}
+-->
+```text
+Vault.luc:5:9: warning[unused-doc]: this doc comment documents nothing: a `///` comment documents a declaration; inside a function, write `//`
+ 5 |         /// Adds the amount to the total.
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
 
 ### `doc-tag`
 
-A doc comment whose tags or text Lucid does not read as written:
+A doc comment that Lucid does not read as written: a tag of another convention (`@notice`, `@dev`, `@returns`), a separator after the name of a tag, a paragraph after the tags, `/** … */` before a declaration ([Tags](documentation.md#tags-param-and-error)).
 
-- a tag of another convention (`@notice`, `@dev`, `@returns`, `@desc`, `@params`, `@throws`…), with the form to write;
-- `@param` outside the doc of a function or of a trait method, `@error` outside the doc of a function;
-- a separator after the name of a tag (`@param amount: text`);
-- a paragraph after the tags, or a `# Errors`, `# Parameters` or `# Arguments` section;
-- `/** … */` before a declaration, `//!` at the top of a file.
+<!-- lucid program Vault.luc
+contract Vault {
+    state total: uint = 0;
 
-Not flagged: `@param name text` and `@error ERR_NAME text` where they apply, after the prose; a line of a fenced block of code; `/** … */` elsewhere.
+    /// Adds `amount` to the total.
+    ///
+    /// @notice Anyone may deposit.
+    public fn deposit(amount: uint): Result<uint, uint> {
+        total += amount;
+        return ok(total);
+    }
+}
+-->
+```text
+Vault.luc:6:9: warning[doc-tag]: `@notice` is not a Lucid doc tag: the first paragraph of a doc comment is its summary; remove `@notice`
+ 6 |     /// @notice Anyone may deposit.
+   |         ^^^^^^^
+```
 
 ### `doc-reference`
 
-A tag or a link of a doc comment that names nothing:
+A `@param`, an `@error` or a `[link]` of a doc comment that names nothing: a misspelt parameter, a constant that is not an error, a declaration that does not exist ([Links](documentation.md#links)).
 
-- `@param` with a name that is not a parameter of the function or of the trait method, twice, without text or without a name. The message gives the parameters and the closest one, and the Lucid spelling for a Clarity one such as `token-id`.
-- `@error` with a name that is no constant, a constant whose value is not `err(…)`, an imported constant under its name in its file, twice or without a name.
-- `[name]` that names nothing, a missing member `[Quote.prise]`, a member of what is neither a struct nor a trait, the Clarity spelling of a name.
+<!-- lucid program Vault.luc
+contract Vault {
+    state total: uint = 0;
 
-Not flagged: the names of the file (declarations, the contract, imports by their local name, definitions of a `clarity` block), the parameters of the documented function, `Struct.field`, `trait.method`; a constant whose value is another error constant; brackets that are no link (`[text](url)`, `xs[i]`, `\[`, `[1, 2]`, a code span).
+    /// Adds `amount` to the total.
+    ///
+    /// @param amout The amount, in µSTX.
+    public fn deposit(amount: uint): Result<uint, uint> {
+        total += amount;
+        return ok(total);
+    }
+}
+-->
+```text
+Vault.luc:6:16: warning[doc-reference]: `@param amout` names no parameter of `deposit`: its parameter is `amount`; did you mean `amount`?
+ 6 |     /// @param amout The amount, in µSTX.
+   |                ^^^^^
+```
 
 ### `doc-errors`
 
-Once the doc of a function lists one `@error`, the list is compared with the error constants that the function returns ([The errors a function returns](documentation.md#the-errors-a-function-returns)). Flagged:
+Once the doc of a function lists one `@error`, the list must be the error constants that the function returns: a constant it leaves out, or one that the function never returns, is flagged ([The errors a function returns](documentation.md#the-errors-a-function-returns)).
 
-- a constant that the function returns and that the list leaves out, reported at the last `@error` with the line of the exit. The function returns a constant through `require`, `?? return`, `return`, the branches of its value, or a function of the contract whose response it propagates or returns (`check(…)?`).
-- a constant of the list that the function never returns.
+<!-- lucid program Vault.luc
+contract Vault {
+    const OWNER = tx.sender;
+    const ERR_OWNER_ONLY = err(100);
+    const ERR_PAUSED = err(101);
+    const ERR_ZERO = err(102);
 
-Not flagged: a function without `@error`; the errors of native operations and of other contracts, which are no constants. When the function may return an error that no constant names (`err(e)` rebuilt by a `match`, a binding that holds a response), the list is only checked for what it leaves out.
+    state paused: bool = false;
+    state total: uint = 0;
+
+    public fn pause(): Result<bool, uint> {
+        require(contract.caller == OWNER, ERR_OWNER_ONLY);
+        paused = true;
+        return ok(true);
+    }
+
+    /// Adds `amount` to the total.
+    ///
+    /// @error ERR_ZERO The amount is zero.
+    public fn deposit(amount: uint): Result<uint, uint> {
+        require(!paused, ERR_PAUSED);
+        require(amount > 0, ERR_ZERO);
+        total += amount;
+        return ok(total);
+    }
+}
+-->
+```text
+Vault.luc:18:9: warning[doc-errors]: the doc of `deposit` lists its errors but not `ERR_PAUSED`, which `deposit` returns at line 20 (`require(!paused, ERR_PAUSED);`): add `@error ERR_PAUSED`
+ 18 |     /// @error ERR_ZERO The amount is zero.
+    |         ^^^^^^
+```
+
+A function without `@error` is not checked, nor are the errors of native operations and of other contracts, which are no constants.
 
 ### `xor-power`
 
-`a ^ b` whose left operand is the literal `2` or `10`, or whose two operands are literals. `^` is an exclusive or, as in Rust, Solidity and JavaScript: `10 ^ 6` is 12, not a million (Slither's `incorrect-exp`). The message gives the power, `10 ** 6`.
+`a ^ b` whose left operand is `2` or `10`, or whose two operands are literals. `^` is an exclusive or, as in Rust, Solidity and JavaScript: `10 ^ 6` is 12, not a million ([Bitwise operators and powers](stdlib.md#bitwise-operators-and-powers)).
 
-Not flagged: a mask or a name on the left (`flags ^ 255`, `x ^ y`), another literal on the left with a name on the right (`7 ^ x`), `**`.
+<!-- lucid program Coin.luc
+contract Coin {
+    const DECIMALS = 6;
+
+    readonly fn one_token(): uint {
+        return 10 ^ DECIMALS;
+    }
+}
+-->
+```text
+Coin.luc:5:16: warning[xor-power]: `10 ^ DECIMALS` is an exclusive or, not a power: for 10 to the power DECIMALS, write `10 ** DECIMALS`; if the exclusive or is meant, say so with `@allow(xor-power)`
+ 5 |         return 10 ^ DECIMALS;
+   |                ^^^^^^^^^^^^^
+```
 
 ### `unused-allow`
 
-An `@allow(name)` before a statement, a function, an import or `contract` that silences no warning where it is written: `` `@allow(unwrap-panic)` silences no warning where it is written: remove it ``. An `@allow` left behind after a fix would later silence a new warning without review; Rust's `#[expect]` works the same way. When several `@allow` name a warning, the closest silences it. So the `@allow` of a function that the `@allow` of a statement replaces everywhere is reported. `@allow(unused-allow)` keeps an `@allow` on purpose.
+An `@allow(name)` that silences no warning where it is written. Left behind after a fix, it would later silence a new warning without review.
 
-Not flagged: the `allow` field of `lucid.json`, a setting of the project that not every contract needs.
+<!-- lucid program Vault.luc
+contract Vault {
+    map balances: Map<principal, uint>;
 
-## Making warnings blocking
+    public fn deposit(amount: uint): Result<bool, uint> {
+        balances[tx.sender] = (balances[tx.sender] ?? 0) + amount;
+        return ok(true);
+    }
 
-`--deny-warnings`, on `lucidc FILE.luc` as on `lucidc build`, fails the compilation when a warning remains. Nothing is written, and the active generation of a project stays. `"deny_warnings": true` in `lucid.json` does the same for the whole project; the spelling `"denyWarnings"` is refused. A compilation that an error already refuses writes its warnings without this refusal.
-
-```text
-$ lucidc Vault.luc -o vault.clar --deny-warnings
-…
-lucidc: error: compilation refused: 3 warnings with --deny-warnings; fix them, or silence an intended warning with `@allow(name)`
-```
-
-## Silencing an intended warning
-
-`@allow(name)` silences a warning where it is written:
-
-- before a statement, for that statement and its blocks;
-- before a function, for that function;
-- before an import, for that import, which only `unused-import` concerns;
-- before `contract`, for the whole contract, its imports included.
-
-A warning carried by a declaration outside a function (a variable, a map, a struct…) is silenced before `contract`. When several `@allow` apply, the closest one silences the warning. `@allow` takes several names, can be repeated, and combines with `@name("…")` in any order. A name that is not a warning is an error, and so is an `@allow` before another kind of declaration: a typo cannot silently disable a check.
-
-```lucid fragment
-public fn approve(id: uint): Result<bool, uint> {
-    // Unknown proposal: unwrap-panic of the original.
     @allow(unwrap-panic)
-    let proposal = proposals[id]!;
-    …
+    readonly fn balance_of(who: principal): uint {
+        return balances[who] ?? 0;
+    }
 }
+-->
+```text
+Vault.luc:9:12: warning[unused-allow]: `@allow(unwrap-panic)` silences no warning where it is written: remove it. An @allow without purpose would later silence, unreviewed, a new warning
+ 9 |     @allow(unwrap-panic)
+   |            ^^^^^^^^^^^^
 ```
 
-**For the whole project.** `"allow": ["name", …]` in `lucid.json` is worth an `@allow(name)` before each `contract`, without `unused-allow`. `deny_warnings` does not block on a warning allowed this way, and still blocks on the others. It suits a project that keeps, for example, private functions called only from a `clarity` block of another tool: `"allow": ["unused-private"]`. An unknown name is an error of the manifest: `` lucid.json: unknown warning `unused_private` in `allow`; close name: unused-private; warnings: unwrap-panic, … ``. A removed warning gives the reason, in `allow` as in `@allow(…)`: `` unknown warning `non-camel-case` in `allow` (removed in 0.11: names are written in snake_case) ``.
-
-Silencing is always written in the sources of the project. No option disables a warning from the command line, and a contract compiled alone has only its own `@allow`.
-
-```lucid fragment
-// An approved proposal acts on behalf of the DAO, without asset limits: that is its role.
-@allow(all-assets-unsafe)
-public fn execute(proposal: Trait<ProposalTrait>, sender: principal): Result<bool, uint> {
-    …
-    return as contract with all_assets_unsafe { proposal.execute(sender)? };
-}
-
-@allow(unwrap-panic, unused-private)
-contract Legacy { … }
-```
+The `allow` field of `lucid.json` is not flagged: not every contract of a project needs what it allows.
 
 ## Lints of Clarinet
 
-Lucid relays some of the lints that Clarinet finds in the produced Clarity, as warnings named `clarinet:<lint>`. They come among the warnings of Lucid, in the order of the source, at the Lucid that produced them:
+Clarinet lints the Clarity that the compiler writes, and Lucid relays some of its lints as warnings named `clarinet:<lint>`, at the Lucid that produced the flagged Clarity and in Lucid terms:
 
 ```lucid
 contract Lint {
@@ -349,59 +562,51 @@ Lint.luc:5:16: warning[clarinet:noop]: `x + 0`: adding zero has no effect; write
    |                ^^^^^
 ```
 
-The Clarinet project that `lucidc build` writes sets this up in a `[linter]` section. Only the contracts written in Lucid are linted. The lints that Lucid reports itself, or that flag the Clarity it writes on purpose, are off.
+| Lint of Clarinet | What it flags |
+|---|---|
+| `unused_const`, `unused_map`, `unused_token`, `unused_trait` | A declaration that nothing uses, a map never read or never written, a token never minted |
+| `unused_data_var` | A `state` variable never read, or never assigned: a `const` would do |
+| `error_const` | Two error constants with the same value |
+| `noop` | An operation without effect: `x + 0`, `c && true` |
+| `unnecessary_as_max_len` | `xs.as_max_len(n)` with a bound that the list already has |
+| `unnecessary_tuple` | A tuple of one field, or a struct of one field |
 
-- **A lint on a declaration** that its message names (a constant, a state variable, a map, a token, an imported trait) stands at the name of that declaration, under its Lucid name. A map published as `ledger` with `@name` is named `entries`, as the source declares it.
-- **Any other lint** stands at the Lucid that produced the flagged Clarity: the expression (`x + 0`, `xs.as_max_len(5)`, `{ a: 1u }`), a tuple type at its braces, the text of a `clarity` block as written. A struct of one field is reported once, at the braces of its declaration, whatever the types that name it.
-- **The message is in Lucid terms**: `&&`, `||`, `!`, `==` and `0u` where Clarinet writes `and`, `or`, `not`, `is-eq` and `u0`; the operand to keep as the source writes it (`write `x``); `state variable` and `is never assigned: a `const` would do` for `data variable … never modified`.
-- **A message that Lucid does not know**, from another version of Clarinet, is relayed as Clarinet writes it, with its place in the generated contract: line, column and text. So is a lint in a constant imported from another file, which stands at the import.
+The other lints are not relayed: `panic`, `unused_binding` and `unused_private_fn` repeat warnings of Lucid, and `flatten_variadic`, `unnecessary_public` and the `case_*` lints flag the Clarity or the names that Lucid writes on purpose.
 
-<!-- lucid program Placed.luc
-contract Placed {
-    struct Owner { who: principal }
-    map deposits: Map<Owner, uint>;
-    map holders: Map<{ owner: principal }, Owner>;
+## Making warnings blocking
 
-    public fn deposit(amount: uint): Result<bool, uint> {
-        deposits[{ who: tx.sender }] = amount;
-        holders[{ owner: tx.sender }] = { who: tx.sender };
-        return ok(true);
-    }
-    readonly fn flag(c: bool): bool { return c && true; }
-}
--->
+`--deny-warnings`, or `"deny_warnings": true` in `lucid.json`, refuses a compilation that has a warning, and writes nothing:
+
 ```text
-Placed.luc:2:18: warning[clarinet:unnecessary_tuple]: `{ who: principal }` is a tuple type of a single field: use the type of its field directly
- 2 |     struct Owner { who: principal }
-   |                  ^^^^^^^^^^^^^^^^^^
-Placed.luc:3:9: warning[clarinet:unused_map]: map `deposits` is written but never read
- 3 |     map deposits: Map<Owner, uint>;
-   |         ^^^^^^^^
-Placed.luc:4:9: warning[clarinet:unused_map]: map `holders` is written but never read
- 4 |     map holders: Map<{ owner: principal }, Owner>;
-   |         ^^^^^^^
-Placed.luc:4:22: warning[clarinet:unnecessary_tuple]: `{ owner: principal }` is a tuple type of a single field: use the type of its field directly
- 4 |     map holders: Map<{ owner: principal }, Owner>;
-   |                      ^^^^^^^^^^^^^^^^^^^^
-Placed.luc:11:46: warning[clarinet:noop]: `c && true`: `true` is the identity element for `&&` and has no effect; write `c`
- 11 |     readonly fn flag(c: bool): bool { return c && true; }
-    |                                              ^^^^^^^^^
+$ lucidc Shop.luc -o shop.clar --deny-warnings
+Shop.luc:4:16: warning[unused-private]: private function `fee_of` is called nowhere in the contract; remove it, or keep it with `@allow(unused-private)`
+ 4 |     private fn fee_of(price: uint): uint {
+   |                ^^^^^^
+lucidc: error: compilation refused: 1 warning with --deny-warnings; fix it, or silence an intended warning with `@allow(name)`
 ```
 
-| Lint of Clarinet | Verdict | Why |
-|---|---|---|
-| `unused_const`, `unused_data_var`, `unused_map`, `unused_token`, `unused_trait` | Relayed at the declaration | A declaration that nothing uses, or a variable never written (a constant would do), a map never read or never written, a token never minted, a trait alias named only in private functions. `unused_const` is not relayed for an imported constant, which `unused-import` reports |
-| `error_const` | Relayed at the declaration | Two `ERR_` constants with the same error value, or an `ERR_` constant that is not an `err(…)` |
-| `noop` | Relayed at the expression, one message excepted | An operation without effect: adding zero, `&& true`… Its claim that `(- x)` has no effect is false (`(- 5)` is -5 in Clarity, checked in `clarinet console`) and flags every `-x` of Lucid: that message is not relayed |
-| `unnecessary_as_max_len` | Relayed at the expression | `xs.as_max_len(n)` with a bound that the list already has |
-| `unnecessary_tuple` | Relayed at the expression or the type | A tuple of one field, written in the source (`{ a: x }`, `{ owner: principal }`, a struct of one field); the spread `{ ...b, f: x }`, `(merge b { f: x })`, is not flagged, nor `{ f: x, ...b }`, `(merge { f: x } b)` |
-| `at_block`, `renamed_builtin` | Relayed, never seen | `at-block` and the renamed names are refused in Clarity 7, or not flagged (`element-at`, `index-of`): no Lucid contract triggers them |
-| `panic`, `unused_binding`, `unused_private_fn` | Not relayed | Lucid reports them as `unwrap-panic`, `unused-binding` and `unused-private`; Clarinet's `unused_binding` also flags a parameter, which Lucid never reports (a parameter belongs to the ABI) |
-| `flatten_variadic` | Not relayed | It flags a nesting that Lucid keeps on purpose: `a && b && c` is `(and a b c)` and `a + b + c` is `(+ a b c)` when `c` is inert, but `a + b + f(x)` stays `(+ (+ a b) (f x))`, where `a + b` is checked before the call, and so does a right nesting `a + (b + c)`, which the source writes |
-| `unnecessary_public` | Not relayed | It flags a public function that only prints events (an event is only recorded by a transaction, which calls a public function) or that a trait requires public |
-| `case_binding`, `case_const`, `case_data_var`, `case_fn`, `case_map`, `case_token`, `case_trait` | Not relayed | Style: Lucid sets the Clarity names (naming rule, `@name`); `case_trait` would flag every trait alias in PascalCase |
-| `call_checker` | Error | Not a lint: an error of the generated contract, reported as such |
+A project that `lucidc new` writes sets `"deny_warnings": true`.
 
-**Silencing a lint of Clarinet.** A relayed lint is a warning like the others. `--deny-warnings` and `deny_warnings` block on it. `@allow(clarinet:unused_const)` before `contract` or a function silences it there, and `"allow": ["clarinet:unused_const"]` in `lucid.json` silences it in the whole project. A lint at an expression is also silenced by an `@allow` before the statement that holds it, the closest `@allow` winning: `@allow(clarinet:noop)` before `let y = x * 1;` silences that statement only. A lint on a declaration (`unused_const`, `unused_data_var`, `unused_map`, `unused_token`, `unused_trait`, `error_const`) is silenced before `contract` or a function only. No lint of Clarinet is silenced before an import. Those `@allow` are refused, with the reason. An `@allow(clarinet:…)` that silences nothing is reported by `unused-allow`. A lint that Lucid does not relay, or an unknown one, is refused in `@allow` and in `allow`, with the reason or the list of relayed lints: `` the Clarinet lint `panic` in `@allow(…)` is not relayed by Lucid: Lucid reports `x!` as `unwrap-panic` ``.
+## Silencing a warning
 
-Lucid filters the lints itself. It never writes Clarinet's `;; #[allow(…)]` comments into the Clarity: each would cost runtime at every call ([Cost of the Clarity Coin transfer](verification.md#cost-of-the-clarity-coin-transfer)).
+`@allow(name)` silences a warning where it is written: before a statement, a function, an import or `contract`. A comment says why, for the reviewer:
+
+<!-- lucid context: const ERR_NOT_APPROVED = err(403); trait proposal { fn execute(): Result<bool, uint>; } map approved: Map<principal, bool>; public fn approve(target: principal): Result<bool, uint> { approved[target] = true; return ok(true); } -->
+```lucid
+// An approved proposal acts for the DAO, with all its assets: that is its role.
+@allow(all-assets-unsafe)
+public fn execute(target: Trait<proposal>): Result<bool, uint> {
+    require(approved[contract.of(target)] ?? false, ERR_NOT_APPROVED);
+    return as contract with all_assets_unsafe { target.execute()? };
+}
+```
+
+The closest `@allow` silences the warning, and one that silences nothing is flagged by [`unused-allow`](#unused-allow). A warning on a declaration outside a function, a variable or a map, is silenced before `contract`. `@allow` takes several names, and a name that is no warning is an error. A lint of Clarinet is silenced the same way, `@allow(clarinet:noop)`.
+
+For a whole project, the `allow` field of `lucid.json` silences a warning in every contract, and `deny_warnings` no longer blocks on it:
+
+```json
+"allow": ["unused-private"]
+```
+
+No option of the command line silences a warning: what is silenced is written in the sources of the project.
