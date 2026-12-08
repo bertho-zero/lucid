@@ -111,7 +111,7 @@ Lucid adds a syntax, and the tools that check it:
 
 - blocks, infix operators, explicit types and early exits, each the Clarity you would write by hand;
 - a type checker that answers before Clarinet, and never refuses a program that Clarinet accepts;
-- [warnings](https://bertho-zero.github.io/lucid/reference/warnings/) for code that compiles but often hides a defect, with the lints of Clarinet on the Lucid line;
+- [warnings](https://bertho-zero.github.io/lucid/docs/warnings/) for code that compiles but often hides a defect, with the lints of Clarinet on the Lucid line;
 - doc comments whose names and errors the compiler checks;
 - a formatter, `lucidc fmt`, and a language server, `lucidc lsp`.
 

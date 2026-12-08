@@ -61,6 +61,9 @@ h1#_top { font-size: clamp(2.1rem, 1.6rem + 1.6vw, 2.9rem); line-height: 1.06; l
 .lx-sigs li { margin: 0.2rem 0 !important; }
 .lx-sigs code { background: none !important; padding: 0 !important; white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* The table of the warnings, at the head of Warnings (lib/sync.mjs): each name on one line. */
+.lx-warnings td:first-child code { white-space: nowrap; }
+
 /* The primitives of Clarity 7, one square each, in How Lucid is verified (lib/sync.mjs). */
 .lx-cov { margin: 1.5rem 0 0; }
 .lx-cov__cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(17px, 1fr)); gap: 5px; }

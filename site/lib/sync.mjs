@@ -12,7 +12,7 @@ import { DOCS, EDIT_BRANCH, GITHUB, SITE } from './paths.mjs';
 import { coverageGrid } from './pages.mjs';
 import { compilePairs } from './pairs.mjs';
 import { copyWasm, playgroundData } from './playground.mjs';
-import { commandLine, knownContracts, stdlib, warningsIndex } from './reference.mjs';
+import { clarityPrimitives, commandLine, knownContracts, warningsTable } from './reference.mjs';
 
 checkCuration();
 // Every figure the site quotes is read here first: a sentence that changed fails the build now.
@@ -71,6 +71,17 @@ function insertGrid(body) {
   body.splice(end, 0, '', coverageGrid());
 }
 
+// The table of the warnings, from the compiler, after the first paragraph of « Warnings »: the site
+// has no second page about them. On GitHub the page keeps its own text.
+function insertWarnings(body) {
+  let start = 0;
+  while (start < body.length && !body[start].trim()) start++;
+  if (start === body.length || /^(#|```|<!--|\||<)/.test(body[start])) throw new Error('docs/warnings.md: no first paragraph, after which the site inserts the table of the warnings');
+  let end = start;
+  while (end < body.length && body[end].trim()) end++;
+  body.splice(end, 0, '', ...warningsTable());
+}
+
 let links = 0;
 for (const page of BUILT) {
   const lines = readFileSync(join(DOCS, page.file), 'utf8').split('\n');
@@ -88,10 +99,11 @@ for (const page of BUILT) {
     return out;
   });
   if (page.file === 'verification.md') insertGrid(body);
+  if (page.file === 'warnings.md') insertWarnings(body);
   write(page.route, { title, description: description(lines.slice(h1 + 1)), editUrl: `${GITHUB}/edit/${EDIT_BRANCH}/docs/${page.file}` }, body.join('\n'));
 }
 
-const reference = [['/reference/stdlib/', stdlib], ['/reference/warnings/', warningsIndex], ['/reference/cli/', commandLine], ['/reference/contracts/', knownContracts]];
+const reference = [['/reference/primitives/', clarityPrimitives], ['/reference/cli/', commandLine], ['/reference/contracts/', knownContracts]];
 for (const [route, generate] of reference) {
   const page = generate(route);
   write(route, { title: page.title, description: page.description, editUrl: false, tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 2 } }, page.body);

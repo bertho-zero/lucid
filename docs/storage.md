@@ -1,164 +1,132 @@
-# Storage: assigning a map entry, completing a tuple, capping a token
+# Storage
 
-A map entry is assigned like a variable, a numeric variable is updated with `+=`, a tuple is completed with a spread, and the supply cap of a token carries its name. Each form lowers to the Clarity primitive one would write by hand.
+A contract keeps its data in `state` variables, maps and tokens, each declared in the contract. Every read and every write is one Clarity primitive, the one you would write by hand.
+
+## State variables
+
+`state` declares a variable with its type and its initial value. Assigning it writes it; its name reads it.
 
 ```lucid
-contract Ledger {
-    const ERR_UNKNOWN = err(404);
-    const ERR_DONE = err(409);
+contract Config {
+    const OWNER = tx.sender;
+    const ERR_OWNER_ONLY = err(100);
 
-    struct Proposal { executed: bool, votes: uint }
+    state fee: uint = 25;
 
-    map balances: Map<principal, uint>;
-    map proposals: Map<uint, Proposal>;
-    state total: uint = 0;
-    fungible gold: Token(max_supply: 1_000_000);
-
-    public fn credit(who: principal, amount: uint): Result<uint, uint> {
-        balances[who] = (balances[who] ?? 0) + amount;
-        total += amount;
-        return ok(total);
-    }
-
-    public fn execute(id: uint): Result<bool, uint> {
-        let proposal = proposals[id] ?? return ERR_UNKNOWN;
-        require(!proposal.executed, ERR_DONE);
-        proposals[id] = { ...proposal, executed: true };
-        return ok(true);
+    public fn set_fee(value: uint): Result<uint, uint> {
+        require(contract.caller == OWNER, ERR_OWNER_ONLY);
+        fee = value;
+        return ok(fee);
     }
 }
 ```
 
 ```clarity
-(define-fungible-token gold u1000000)
+(define-data-var fee uint u25)
 
-(define-public (credit (who principal) (amount uint))
+(define-public (set-fee (value uint))
   (begin
-    (map-set balances who (+ (default-to u0 (map-get? balances who)) amount))
-    (var-set total (+ (var-get total) amount))
-    (ok (var-get total))))
-
-(define-public (execute (id uint))
-  (let ((proposal (unwrap! (map-get? proposals id) ERR_UNKNOWN)))
-    (asserts! (not (get executed proposal)) ERR_DONE)
-    (map-set proposals id (merge proposal { executed: true }))
-    (ok true)))
+    (asserts! (is-eq contract-caller OWNER) ERR_OWNER_ONLY)
+    (var-set fee value)
+    (ok (var-get fee))))
 ```
 
-| Lucid form | Generated Clarity form | Effect |
-|---|---|---|
-| `m[k] = v;` | `(map-set m k v)` | Writes the entry, whether the key is new or present; `k` is evaluated before `v`. Statement only. |
-| `x = e;` | `(var-set x e)` | Unchanged. |
-| `x += e;`, `x -= e;`, `x *= e;`, `x /= e;`, `x %= e;`; `x &= e;`, `x \|= e;`, `x ^= e;`, `x <<= e;`, `x >>= e;` | `(var-set x (+ (var-get x) e))`, with `-`, `*`, `/`, `mod`, `bit-and`, `bit-or`, `xor`, `bit-shift-left`, `bit-shift-right` | Exactly `x = x + e`: same Clarity, same VM abort on overflow. A `state` variable of type `int` or `uint`; the amount of a shift is a `uint`. |
-| `{ ...base, f: x, g: y }` | `(merge base { f: x, g: y })` | The value of `base`, a tuple, with the named fields replaced or added; `base` is evaluated first, then the fields in order. |
-| `m.set(k, v)` | `(map-set m k v)` | Expression that always returns `true`. Still accepted, like `xs.element_at(i)` next to `xs[i]`. |
-| `m.insert(k, v)` | `(map-insert m k v)` | `true` and a write if the key is new; `false` and **no write** otherwise. As a statement: warning `unchecked-insert`. |
-| `m.delete(k)` | `(map-delete m k)` | `true` if the entry existed, `false` otherwise. |
-| `fungible gold: Token(max_supply: 1_000_000);` | `(define-fungible-token gold u1000000)` | Supply cap: the supply starts at 0, a mint beyond the cap aborts the transaction. |
-| `fungible gold: Token;` | `(define-fungible-token gold)` | No supply cap. |
-
-## Assigning a map entry
-
-`m[k] = v;` is written for a map declared by the contract, in Lucid or in a `clarity` block, like the read `m[k]`: the name is what makes it a map (see [Brackets: map or sequence](lists.md#brackets-map-or-sequence)). The key must be accepted by `K`, the value by `V`, and their literals without a suffix take the declared type: `balances[who] = 0;` stores `u0`. `m[k]` reads a `V?` and is written with a `V`. On a `Map<K, V?>`, `notes[id] = none;` stores `none`: the entry exists, `notes[id]` is `some(none)`, and nothing is deleted; to delete the entry, write `notes.delete(id)`.
-
-`map-set` always returns `true`, whether the key is new or already present: its result tells nothing. The examples and the corpus therefore write `m[k] = v;` wherever they wrote `m.set(k, v);` without reading the result (15 sites, same Clarity); ExecutorDao keeps its two `extensions.set(…)` whose result it returns, `ok(extensions.set(…))` and `return extensions.set(…)`, like the original.
-
-An assignment in a `readonly` function is refused by the compiler, on the statement, instead of the Clarinet message (`expecting read-only statements, detected a writing operation`); so are `m.set`, `m.insert`, `m.delete` and a call of a function that writes (see [Read-only functions](types.md#read-only-functions-what-clarity-counts-as-a-write)):
-
-<!-- lucid program Vault.luc
-contract Vault {
-    map seen: Map<principal, bool>;
-    readonly fn seen_before(who: principal): bool {
-        return seen[who] ?? false;
-    }
-    readonly fn mark(who: principal): bool {
-        seen[who] = true;
-        return true;
-    }
-}
--->
-```text
-Vault.luc:7:9: error: `seen[who] = …` writes to a map, but `mark` is declared readonly: a readonly function writes nothing. Declare it `public` or `private`
- 7 |         seen[who] = true;
-   |         ^^^^^^^^^^^^^^^^
-```
-
-## What cannot be assigned
-
-Only a `state` variable (`x = v;`, `x += v;`) or a map entry (`m[k] = v;`) receives an assignment. Any other target is refused, with the rewrite in the names of the source. These messages replace the former "assignment requires a storage name" and "must be a state variable":
-
-| Target | Message |
-|---|---|
-| Parameter or binding | `` `amount = …`: `amount` is a parameter, immutable: Clarity has no mutable local variable. Bind the new value under another name, `let other_name = …;`. Only a state variable (`x = v;`, `x += v;`) or a map entry (`m[k] = v;`) receives an assignment `` |
-| Constant | `` `LIMIT = …`: `LIMIT` is a constant, fixed at deployment. For a value that changes, declare a state variable: `state name: T = …;` `` |
-| Element of a `state` list | `` `journal[i] = …`: a list is a value and is not modified in place: write `journal = journal.replace_at(i, value) ?? return ERR;`, which returns none if the index is out of bounds `` |
-| Field of a `state` variable | `` `config.fee = …`: Clarity always rewrites the whole value of a state variable: write `config = { ...config, fee: fee };` ``; a nested field gives a nested spread: `config = { ...config, limits: { ...config.limits, high: high } };` |
-| Field of a map entry | `` `proposals[id].executed = …`: the entry may be absent and Clarity rewrites it whole: write `let entry = proposals[id] ?? return ERR; proposals[id] = { ...entry, executed: true };` `` |
-| Whole map | `` `balances = …`: `balances` is a map; an entry is written `balances[key] = value;` `` |
-| `_` | `` `_` receives no assignment: to ignore a value, write `let _ = …;` `` |
-| Other expression | `` `g() = …`: this expression receives no assignment. Only a state variable (`x = v;`, `x += v;`) or a map entry (`m[k] = v;`) receives an assignment `` |
-
-The field of a variable or of an entry has no shortcut, on purpose. `config.fee = x` would hide a read and a rewrite of the whole value: with a value that has effects, the write made during the computation would be lost (see "Evaluation order" in [Completing a tuple: the spread](#completing-a-tuple-the-spread)). `proposals[id].executed = true` would have to choose, for an absent key, between a VM abort, a silently lost write and an exit from the function: `?? return` states it in the source.
+Only a `state` variable and a map entry can be assigned. Parameters, `let` bindings and constants are fixed: bind a new value under another name, `let next = …;`.
 
 ## Compound assignments
 
-`x += e`, `x -= e`, `x *= e`, `x /= e`, `x %= e`, `x &= e`, `x |= e`, `x ^= e`, `x <<= e` and `x >>= e` ([Bitwise operators and powers](stdlib.md#bitwise-operators-and-powers)), are written on a `state` variable of type `int` or `uint` (including one declared in a `clarity` block), and mean `x = x op e`, `%` giving `mod`: same Clarity, same VM abort on overflow or division by zero. A literal without a suffix takes the type of the variable: `total += 1;` gives `(var-set total (+ (var-get total) u1))`. `x = x + e` is valid too.
+`x += e` is `x = x + e`, with the same Clarity. It applies to a `state` variable of type `int` or `uint`, and so do `-=`, `*=`, `/=`, `%=` and the bitwise `&=`, `|=`, `^=`, `<<=`, `>>=` ([Bitwise operators and powers](stdlib.md#bitwise-operators-and-powers)).
 
-They are refused elsewhere: on a binding or a constant (messages above), on a variable that is not numeric (`` `paused += …`: `+=` applies to a numeric state variable (int or uint), but `paused` is declared bool ``), and on a map entry, which may be absent:
+<!-- lucid context: state total: uint = 0; state count: uint = 0; -->
+```lucid
+public fn record(amount: uint): Result<uint, uint> {
+    total += amount;
+    count += 1;
+    return ok(total);
+}
+```
 
-<!-- lucid program Bank.luc
+```clarity
+(define-public (record (amount uint))
+  (begin
+    (var-set total (+ (var-get total) amount))
+    (var-set count (+ (var-get count) u1))
+    (ok (var-get total))))
+```
+
+An overflow, an underflow or a division by zero aborts the transaction, as with `x = x + e`. The literal `1` takes the type of the variable, hence `u1`.
+
+## Maps
+
+`map` declares a map from a key type to a value type. `m[k]` reads an entry: an optional, `none` when the key is absent. `m[k] = v;` writes it, whether the key is new or present.
+
+```lucid
 contract Bank {
     map balances: Map<principal, uint>;
-    public fn deposit(who: principal, amount: uint): Result<bool, uint> {
-        require(amount > 0, err(1));
-        // Credit the account.
+
+    public fn deposit(amount: uint): Result<bool, uint> {
         stx.transfer(amount, tx.sender, contract.self)?;
-        balances[who] += amount;
+        balances[tx.sender] = (balances[tx.sender] ?? 0) + amount;
         return ok(true);
     }
-}
--->
-```text
-Bank.luc:7:9: error: `balances[who]` is of type uint? (the key may be absent): write `balances[who] = (balances[who] ?? 0) + amount;`
- 7 |         balances[who] += amount;
-   |         ^^^^^^^^^^^^^
-```
 
-## Completing a tuple: the spread
-
-`{ ...base, f: x }` is the value of `base`, a tuple, with field `f` replaced by `x`, or added. It is `(merge base { f: x })`. `clarity::merge` remains available, like any function with evaluated arguments, to join two whole tuples.
-
-- **A single spread, first or last.** The spread may come after the fields: `{ topic: "deposit", ...result }` is `(merge { topic: "deposit" } result)`, the fields written, which those of `result` replace or complete; this is how an event names its topic before the record it prints, as hand-written Clarity does. Either way the later part wins, as in `merge`: `{ ...config, paused: true }` sets `paused`, `{ paused: true, ...config }` keeps the `paused` of `config`. A spread between fields is refused with the nested form that says the same in the order written (`` a spread is written first or last in a tuple, not between fields. Read in order, each part replacing the fields before it, this tuple is `{ ...{ paused: true, ...config }, fee: 2 }` ``), and so is a second spread (`` a single spread per tuple, first or last: … To join two whole tuples: `clarity::merge(config, other)` ``) and `{ ...config }` alone (`` `{ ...config }` changes nothing: write `config` ``).
-- **The base is a tuple.** An optional base is refused with a hint: `` the base of a spread is optional: `proposals[id]` is of type { executed: bool, votes: uint }?. Handle the absence first: `let entry = proposals[id] ?? return ERR;` then `{ ...entry, … }` ``.
-- **The type of the result** is the one Clarity gives to `merge`: the fields of the base, with the named ones replaced or added. A replaced field may change type. Written last, the base keeps its fields and their types, and a field written that it also has is replaced. The type checker infers it, and the concordance oracle compares it with the interface reported by Clarinet.
-- **A literal takes the type of the field it replaces**: `{ ...entry, amount: 0 }` keeps `amount` a `uint`. With `clarity::merge(entry, { amount: 0 })`, the field becomes an `int`, and the tuple is no longer accepted by the map `entry` comes from.
-- **A new field is allowed**, as with `merge`: `print({ ...listing, a: "list-in-ustx", id: id })` (Megapont). Stored into typed storage, a misspelled field would be a new field: the type checker refuses it, on the field, and names the close field:
-
-<!-- lucid program Dao.luc
-contract Dao {
-    struct Proposal { executed: bool, votes: uint }
-    const ERR_UNKNOWN = err(404);
-    map proposals: Map<uint, Proposal>;
-
-    public fn execute(id: uint): Result<bool, uint> {
-        let proposal = proposals[id] ?? return ERR_UNKNOWN;
-        // Mark it executed.
-        proposals[id] = { ...proposal, executd: true };
-        return ok(true);
+    readonly fn balance_of(who: principal): uint {
+        return balances[who] ?? 0;
     }
 }
--->
-```text
-Dao.luc:9:40: error: `executd` is not a field of the values of map `proposals` (did you mean `executed`?); a spread keeps the fields of its base and adds the ones it names
- 9 |         proposals[id] = { ...proposal, executd: true };
-   |                                        ^^^^^^^
 ```
 
-**Evaluation order.** The parts are evaluated in the order written. With the spread first, the base is evaluated before the fields: in `config = { ...config, paused: true, fee: bump() };`, `config` is read before the call, and if `bump` writes `config`, its write is lost, as in `(var-set config (merge (var-get config) { paused: true, fee: (bump) }))`. To keep it, compute first: `let fee = bump(); config = { ...config, paused: true, fee: fee };`. With the spread last, the fields come first: `{ round: bump(), paused: true, ...config }` reads `config` after the call, its write included, `(merge { round: (bump), paused: true } (var-get config))`. The suite `tests/storage.mjs` runs both cases next to the same program written by hand.
+```clarity
+(define-map balances principal uint)
 
-## insert: warning `unchecked-insert`
+(define-public (deposit (amount uint))
+  (begin
+    (try! (stx-transfer? amount tx-sender current-contract))
+    (map-set balances tx-sender (+ (default-to u0 (map-get? balances tx-sender)) amount))
+    (ok true)))
 
-`m.insert(k, v)` writes nothing if the key already exists, and then returns `false`. Left as a statement, its result is lost, and so is the write, with nothing to say so. The warning `unchecked-insert` reports it and gives the three spellings, depending on the intent:
+(define-read-only (balance-of (who principal))
+  (default-to u0 (map-get? balances who)))
+```
+
+`?? 0` is the value of an absent entry ([Reporting errors](errors.md)). `+=` does not apply to a map entry, since the entry may be absent: the compiler asks for the form above.
+
+## Insert and delete
+
+`m.insert(k, v)` writes only when the key is new, and says whether it wrote: `true`, or `false` with nothing written when the key was already there. `m.delete(k)` removes an entry and returns `true` if it existed.
+
+```lucid
+contract Registry {
+    const ERR_TAKEN = err(409);
+    const ERR_NOT_OWNER = err(403);
+
+    map owners: Map<uint, principal>;
+
+    public fn claim(id: uint): Result<bool, uint> {
+        require(owners.insert(id, tx.sender), ERR_TAKEN);
+        return ok(true);
+    }
+
+    public fn release(id: uint): Result<bool, uint> {
+        require(owners[id] == some(tx.sender), ERR_NOT_OWNER);
+        return ok(owners.delete(id));
+    }
+}
+```
+
+```clarity
+(define-public (claim (id uint))
+  (begin
+    (asserts! (map-insert owners id tx-sender) ERR_TAKEN)
+    (ok true)))
+
+(define-public (release (id uint))
+  (begin
+    (asserts! (is-eq (map-get? owners id) (some tx-sender)) ERR_NOT_OWNER)
+    (ok (map-delete owners id))))
+```
+
+An `insert` written as a statement drops its result, and with it the only sign that nothing was written. The compiler warns, and gives the spelling for each intent:
 
 <!-- lucid program Vault.luc
 contract Vault {
@@ -180,21 +148,92 @@ Vault.luc:9:9: warning[unchecked-insert]: `owners.insert(id, tx.sender)` writes 
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
-`m.delete(k);` as a statement is not reported: the entry is absent after the call, whatever its result. Neither is `m.set(k, v);`: it always writes.
+`m.set(k, v)`, which older code writes, is the write of `m[k] = v;` as an expression that always returns `true`.
 
-## Supply cap of a token
+## Completing a tuple: the spread
 
-`fungible gold: Token(max_supply: 1_000_000);` gives `(define-fungible-token gold u1000000)`. The supply cap is a `uint`: a literal, a constant (`Token(max_supply: CAP)` gives `(define-fungible-token gold CAP)`) or another expression, type-checked (`` supply cap of token `gold`: expected uint, found int ``). **It is not an initial supply**: the supply starts at 0, `gold.mint(n, to)` creates units up to the cap, and a mint beyond it aborts the transaction (`SupplyOverflow`) instead of returning an error. `Token = cap`, which reads as an initial supply, is refused.
+A stored record is rewritten whole. To change one field, read the record, then write it back with a spread: `{ ...base, f: x }` is the tuple `base` with its field `f` replaced, or added.
 
-| Written | Message |
-|---|---|
-| `fungible gold: Token = 1_000_000;` | `` the supply cap is not an initial supply: the supply starts at 0 and a mint beyond it aborts the transaction; write `Token(max_supply: 1_000_000)` `` |
-| `Token(1_000_000)` | `` name the supply cap: `Token(max_supply: 1_000_000)` `` |
-| `Token(supply: 5)` | `` unknown parameter `supply`: only max_supply exists, the supply cap of the token: `Token(max_supply: 5)` `` |
-| `fungible gold: Token<uint>;` | `` a fungible token has no identifier type; `Token<…>` is used with `nonfungible` `` |
-| `nonfungible art: Token;` | `` `nonfungible` requires the type of its identifiers: `Token<uint>` `` |
-| `nonfungible art: Token<uint>(max_supply: 5);` | `` a non-fungible token has no supply cap: `max_supply` is written with `fungible` `` |
+```lucid
+contract Dao {
+    const ERR_UNKNOWN = err(404);
+    const ERR_DONE = err(409);
 
-## Indexing through an absent entry
+    struct Proposal { executed: bool, votes: uint }
 
-`history[who][0]`, on a `Map<principal, List<uint, 10>>`, remains refused: `history[who]` is a `List<uint, 10>?`. The message gives the rewrite, in the names of the source: `` the value is optional: handle the absence first, for example `(history[who] ?? [])[0]`, or with `?? return e`, `!` or `match` ``. The default is `0x` for a buffer, `""` for a string.
+    map proposals: Map<uint, Proposal>;
+
+    public fn execute(id: uint): Result<bool, uint> {
+        let proposal = proposals[id] ?? return ERR_UNKNOWN;
+        require(!proposal.executed, ERR_DONE);
+        proposals[id] = { ...proposal, executed: true };
+        return ok(true);
+    }
+}
+```
+
+```clarity
+(define-public (execute (id uint))
+  (let ((proposal (unwrap! (map-get? proposals id) ERR_UNKNOWN)))
+    (asserts! (not (get executed proposal)) ERR_DONE)
+    (map-set proposals id (merge proposal { executed: true }))
+    (ok true)))
+```
+
+There is no `proposals[id].executed = true`: the entry may be absent, and `?? return` says what happens then.
+
+The spread can also come last: `{ topic: "deposit", ...record }` is `(merge { topic: "deposit" } record)`, which is how an event names its topic before the record it prints. Either way the later part wins, as in `merge`: `{ ...config, paused: true }` sets `paused`, and `{ paused: true, ...config }` keeps the one of `config`.
+
+A field that the base does not have is added. Stored into a map, a misspelled field would be a new one, so the compiler refuses it and names the close field:
+
+<!-- lucid program Dao.luc
+contract Dao {
+    struct Proposal { executed: bool, votes: uint }
+    const ERR_UNKNOWN = err(404);
+    map proposals: Map<uint, Proposal>;
+
+    public fn execute(id: uint): Result<bool, uint> {
+        let proposal = proposals[id] ?? return ERR_UNKNOWN;
+        // Mark it executed.
+        proposals[id] = { ...proposal, executd: true };
+        return ok(true);
+    }
+}
+-->
+```text
+Dao.luc:9:40: error: `executd` is not a field of the values of map `proposals` (did you mean `executed`?); a spread keeps the fields of its base and adds the ones it names
+ 9 |         proposals[id] = { ...proposal, executd: true };
+   |                                        ^^^^^^^
+```
+
+## Tokens
+
+`fungible` declares a fungible token, and `max_supply` caps its supply. `nonfungible` declares an NFT, with the type of its identifiers.
+
+```lucid
+contract Gold {
+    const OWNER = tx.sender;
+    const ERR_OWNER_ONLY = err(100);
+
+    fungible gold: Token(max_supply: 1_000_000);
+    nonfungible badge: Token<uint>;
+
+    public fn mint(amount: uint, to: principal): Result<bool, uint> {
+        require(contract.caller == OWNER, ERR_OWNER_ONLY);
+        return gold.mint(amount, to);
+    }
+
+    public fn award(id: uint, to: principal): Result<bool, uint> {
+        require(contract.caller == OWNER, ERR_OWNER_ONLY);
+        return badge.mint(id, to);
+    }
+}
+```
+
+```clarity
+(define-fungible-token gold u1000000)
+
+(define-non-fungible-token badge uint)
+```
+
+The cap is not an initial supply. The supply starts at 0, `gold.mint` creates units up to the cap, and a mint beyond it aborts the transaction instead of returning an error. The cap is a `uint`: a literal, a constant or another expression. Without `(max_supply: …)`, the supply has no cap. Minting, transferring and burning are methods of the token: [Values and types](types.md#pattern-matching-propagation-and-token-operations), [Asset outflows](assets.md).

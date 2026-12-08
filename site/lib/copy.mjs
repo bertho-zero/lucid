@@ -15,7 +15,7 @@ export const home = {
   title: ['Write Lucid.', 'Publish Clarity you can read.'],
   lede: 'Lucid is a language for Stacks smart contracts that compiles to Clarity 7. It adds blocks, infix operators, explicit types and early exits, and nothing else: every read, write and exit is there to find in the contract you publish.',
   actions: [
-    { text: 'Get started', link: '/docs/project/#starting-a-project-lucidc-new', primary: true },
+    { text: 'Get started', link: '/docs/getting-started/', primary: true },
     { text: 'Open the playground', link: '/playground/' },
   ],
   facts: 'Lucid {version}. MIT or Apache-2.0.',
@@ -60,7 +60,7 @@ export const home = {
         { name: 'Build', cmd: 'cd my-token && lucidc build' },
       ],
       needs: 'Needs Rust 1.100 or later, and Clarinet 4.2.0, which validates every contract.',
-      link: { text: 'Starting a project', href: '/docs/project/#starting-a-project-lucidc-new' },
+      link: { text: 'Getting started', href: '/docs/getting-started/' },
     },
   },
 };
@@ -129,6 +129,6 @@ export const editors = {
   vscode: { title: 'VS Code', text: '« Lucid for Stacks » is the client of `lucidc lsp`. It is not yet on the Visual Studio Marketplace or Open VSX: install the `.vsix` that each run of the continuous integration builds, or build it.', after: '`lucid.path` names the compiler; `lucid.clarinetOnSave` runs Clarinet on save.' },
   neovim: { title: 'Neovim', text: 'Neovim 0.11 or later, with its own client, in `init.lua`.' },
   helix: { title: 'Helix', text: 'In `languages.toml`, the server, then the language that uses it.' },
-  more: 'All the details, the tree-sitter grammar and the other editors: [Language server and editors](/docs/editors/) in the guide. The Neovim and Helix configurations follow the documentation of each editor; they have not been tried in either.',
+  more: 'All the details, the tree-sitter grammar and the other editors: [Editors](/docs/editors/) in the docs. The Neovim and Helix configurations follow the documentation of each editor; they have not been tried in either.',
   completionNote: 'After `token.`, the methods of a token, each with the Clarity it becomes.',
 };

@@ -143,10 +143,10 @@ The v0.10 spellings to change; the linked sections give the rules and the messag
 | Published name declared between backticks: ``state `lastId`: uint``, ``nonfungible `Megapont-Ape-Club`: Token<uint>``, parameter `` `principal` `` | `@name("lastId") state last_id: uint`, `@name("Megapont-Ape-Club") nonfungible megapont_ape_club: Token<uint>`, `@name("principal") loan_principal`; references use the Lucid name | [`@name("…")`: publishing another name](naming.md#name-publishing-another-name) |
 | Backticks around a name that has a Lucid spelling (`` `last-id` ``), `.bnsV2` for `.BNS-V2` | `last_id`, `.BNS-V2`; backticks only designate a name that has no Lucid spelling (`` `getRawValue` ``) | [Contracts, traits and external methods](naming.md#contracts-traits-and-external-methods) |
 | Ignored binding `_x`, published `x`; `_memo` on a `public` or `readonly` parameter | Published `x_`; on a published parameter, refused: write `memo` | [The `_` prefix](naming.md#the-_-prefix-a-binding-ignored-on-purpose) |
-| `fungible gold: Token = 1_000_000;` | `fungible gold: Token(max_supply: 1_000_000);`; the old spelling is refused, the cap not being an initial supply | [Supply cap of a token](storage.md#supply-cap-of-a-token) |
+| `fungible gold: Token = 1_000_000;` | `fungible gold: Token(max_supply: 1_000_000);`; the old spelling is refused, the cap not being an initial supply | [Tokens](storage.md#tokens) |
 | `m.set(k, v);`, `x = x + e;`, `clarity::merge(p, { f: x })` | Optional: `m[k] = v;`, `x += e;`, `{ ...p, f: x }`, with the same Clarity | [Storage](storage.md) |
-| `m.insert(k, v);` whose result is ignored | Warning `unchecked-insert`: `m[k] = v;`, `require(m.insert(k, v), ERR);` or `let _ = m.insert(k, v);`, depending on the intent | [`unchecked-insert`](storage.md#insert-warning-unchecked-insert) |
-| Assignment in a `readonly` function, refused by Clarinet | Refused by the compiler, on the statement | [Assigning a map entry](storage.md#assigning-a-map-entry) |
+| `m.insert(k, v);` whose result is ignored | Warning `unchecked-insert`: `m[k] = v;`, `require(m.insert(k, v), ERR);` or `let _ = m.insert(k, v);`, depending on the intent | [Insert and delete](storage.md#insert-and-delete) |
+| Assignment in a `readonly` function, refused by Clarinet | Refused by the compiler, on the statement | [Read-only functions](types.md#read-only-functions-what-clarity-counts-as-a-write) |
 | Control flow | Nothing to change: each new form (guard in any block, `if let … else`, statement `match`) was refused; a few messages change | [Control flow](control-flow.md) |
 | `xs.fold(f, …)` with a function `f(acc, x)` written for a `reduce`, whose reverse order also type-checks | Warning `fold-order`: declare `f(x, acc)`, the element first | [Lists, pitfalls](lists.md#pitfalls) |
 | `@allow(inexact-reference)` | Remove it: the warning no longer exists | [Warnings](warnings.md) |
@@ -192,7 +192,7 @@ The v0.4 directive limited the conversion to exported functions. It is still acc
 
 ### Storage
 
-The breaking change comes down to one spelling: the supply cap of a token. The other forms are added next to the old ones, and both the examples and the corpus have migrated, with the same Clarity. Rules and messages: [Storage](storage.md).
+The breaking change comes down to one spelling: the supply cap of a token. The other forms are added next to the old ones, and both the examples and the corpus have migrated, with the same Clarity. Rules: [Storage](storage.md), and [SPEC.md, section 3](../SPEC.md#3-core-grammar).
 
 | v0.10 spelling | v0.11 spelling |
 |---|---|

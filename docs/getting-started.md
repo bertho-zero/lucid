@@ -1,0 +1,80 @@
+# Getting started
+
+This page installs the compiler, `lucidc`, starts a project, builds it into Clarity and checks it. To try Lucid without installing anything, open the [playground](https://bertho-zero.github.io/lucid/playground/): it runs the same compiler in the browser, and the Clarinet SDK runs the contract in a simnet.
+
+## Install
+
+`lucidc` is built from source with Cargo, on Linux x86-64, with Rust 1.100 or later from [rustup](https://rustup.rs):
+
+```bash
+cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.15.0 lucidc
+```
+
+`lucidc --version` then prints `lucidc 0.15.0`.
+
+## Clarinet
+
+`lucidc` has [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) validate every contract it writes, so Clarinet must be in the `PATH`: a build fails without it. `--clarinet PATH`, or the `CLARINET` variable, names another binary. Clarinet also does what comes after the build: tests in simnet, the console, deployment plans.
+
+## Start a project
+
+```bash
+lucidc new my-token
+cd my-token
+```
+
+`lucidc new` writes a project to start from, here a SIP-010 token:
+
+- `lucid.json`, the manifest: the contracts of the project, the version of `lucidc` that builds it, and the folder of the published Clarity;
+- `src/ClarityCoin.luc`, the token;
+- a README and a `.gitignore`.
+
+`--template nft`, `marketplace` or `dao` starts from another example ([Starting a project](project.md#starting-a-project-lucidc-new)).
+
+## Build
+
+```bash
+lucidc build
+```
+
+`lucidc build` compiles each contract of `lucid.json`, has Clarinet validate them together, and writes the Clarity to publish into `contracts/`, here `contracts/clarity-coin.clar`. It prints the path of the `Clarinet.toml` it generated under `build/` ([Build outputs](project.md#build-outputs)).
+
+## Read the Clarity
+
+Each function becomes the Clarity function you would write by hand. `mint`, in `src/ClarityCoin.luc`:
+
+<!-- lucid context: fungible clarity_coin: Token; const ERR_OWNER_ONLY = err(100); const CONTRACT_OWNER = tx.sender; -->
+```lucid
+public fn mint(amount: uint, recipient: principal): Result<bool, uint> {
+    require(tx.sender == CONTRACT_OWNER, ERR_OWNER_ONLY);
+    return clarity_coin.mint(amount, recipient);
+}
+```
+
+and in `contracts/clarity-coin.clar`:
+
+```clarity
+(define-public (mint (amount uint) (recipient principal))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (ft-mint? clarity-coin amount recipient)))
+```
+
+That file is the contract you deploy. [Auditing the produced Clarity](guide-audit.md) shows how to read it against its source.
+
+## Check
+
+`lucidc check` runs every check of `lucidc build`, Clarinet included, and writes nothing: each error stands on its Lucid line ([Checking the sources](project.md#checking-the-sources-without-writing-lucidc-check)).
+
+## Editors
+
+The compiler is also a language server, `lucidc lsp`, which gives errors as you type, hover, completion and formatting. [Editors](editors.md) sets it up in VS Code, Neovim, Helix and other editors.
+
+## Where to go next
+
+- **New to Lucid and to Clarity**: [A tour of Lucid](tour.md), then the language pages, from [Values and types](types.md).
+- **From Solidity or TypeScript**: [Lucid for Solidity and TypeScript developers](guide-solidity.md).
+- **From Clarity**: [From Clarity to Lucid](guide-clarity.md), which also brings an existing project over.
+- **Auditing a contract**: [Auditing the produced Clarity](guide-audit.md).
+- **Deploying**: [Deploying on testnet](testnet.md).
+- **Reading real contracts**: the examples of the repository, from a [capped token](../examples/Token.luc) to a [DAO](../examples/Dao.luc).

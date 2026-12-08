@@ -1,6 +1,7 @@
 // The reference, generated from the compiler at each build, so that it cannot drift from it:
-// the standard library (src/primitives.json), the warnings (src/lint.rs), the command line
-// (lucidc --help) and the known contracts (src/contracts.json). Each is a Markdown page.
+// the primitives of Clarity (src/primitives.json), the command line (lucidc --help) and the known
+// contracts (src/contracts.json), each a Markdown page; and the table of the warnings
+// (src/lint.rs), which lib/sync.mjs inserts into the page Warnings.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -26,10 +27,11 @@ export const FAMILIES = [
   ['Declarations', ['declaration']],
 ];
 
-export function stdlib(route) {
+// The primitives of Clarity 7 and their Lucid forms, by family: where a Clarity name is looked up.
+export function clarityPrimitives(route) {
   const all = primitives();
   const out = [
-    `Every primitive of Clarity 7 and its form in Lucid: ${all.length} entries, from [src/primitives.json](${github('src/primitives.json')}). [Standard library](${relativeUrl(route, '/docs/stdlib/')}) in the guide explains each family, with examples.`,
+    `The ${all.length} primitives of Clarity 7, by family, each with its form in Lucid: look up a Clarity name here to find how Lucid writes it. From [src/primitives.json](${github('src/primitives.json')}), the registry of the compiler; [Standard library](${relativeUrl(route, '/docs/stdlib/')}) explains each family, with examples.`,
     '', generated('the registry of the compiler, src/primitives.json'), '',
   ];
   let listed = 0;
@@ -47,25 +49,20 @@ export function stdlib(route) {
     out.push('');
   }
   if (listed !== all.length) throw new Error(`site: ${all.length - listed} primitives fall in no family: update FAMILIES in site/lib/reference.mjs`);
-  return { title: 'Standard library index', description: 'Every primitive of Clarity 7 and its Lucid form, generated from the compiler.', body: out.join('\n') };
+  return { title: 'Clarity primitives', description: 'Each primitive of Clarity 7 and its Lucid form, generated from the compiler.', body: out.join('\n') };
 }
 
-export function warningsIndex(route) {
-  const list = warnings();
-  return {
-    title: 'Warnings index',
-    description: `The ${list.length} warnings of lucidc, generated from the compiler.`,
-    body: [
-      `The ${list.length} warnings of \`lucidc\`, from the table \`WARNINGS\` of [src/lint.rs](${github('src/lint.rs')}). \`@allow(name)\` silences one, \`--deny-warnings\` makes them errors. [Warnings](${relativeUrl(route, '/docs/warnings/')}) in the guide shows each one with an example, and what it does not flag.`,
-      '', generated('the compiler, src/lint.rs'), '',
-      '| Name | What it reports |', '|---|---|',
-      ...list.map(w => `| [\`${w.name}\`](${relativeUrl(route, '/docs/warnings/')}#${w.name}) | ${cell(w.summary)} |`),
-      '',
-      '## Lints of Clarinet',
-      '',
-      `The lints that Clarinet reports on the produced Clarity are relayed as \`clarinet:<lint>\`, at the position of the Lucid source: see [Lints of Clarinet](${relativeUrl(route, '/docs/warnings/')}#lints-of-clarinet).`,
-    ].join('\n'),
-  };
+// The warnings of lucidc as a table, from src/lint.rs, each name linking to its section of
+// docs/warnings.md: lib/sync.mjs inserts it at the head of that page on the site, where it cannot
+// drift from the compiler. On GitHub the page keeps its own text. Markdown lines, in a <div> that
+// starts and ends its own HTML block.
+export function warningsTable() {
+  return [
+    '<div class="lx-warnings">', '',
+    '| Warning | What it reports |', '|---|---|',
+    ...warnings().map(w => `| [\`${w.name}\`](#${w.name}) | ${cell(w.summary)} |`),
+    '', '</div>',
+  ];
 }
 
 export function commandLine() {
