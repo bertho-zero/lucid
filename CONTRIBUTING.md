@@ -60,12 +60,12 @@ The Lucid sources of the repository are formatted by `lucidc fmt` ([Formatting](
 What the maintainer does once, with their own accounts:
 
 1. **Visual Studio Marketplace.** On the page of the publisher `Bertho` ([marketplace.visualstudio.com/manage/publishers/Bertho](https://marketplace.visualstudio.com/manage/publishers/Bertho)), *Trusted Publishing*, then *Create*: the repository owner `bertho-zero`, the repository `lucid`, the workflow `extension.yml`, and no environment (unless the job `publish` is given one). No token is stored: `vsce publish --oidc` exchanges the run's OIDC token for a session of a few minutes.
-2. **Open VSX.**
+2. **The first release.** Pushing its tag publishes the extension on the Marketplace alone: the step of Open VSX waits for the repository variable `OPEN_VSX`, and says so in the run.
+3. **Open VSX**, whose namespace is claimed with the extension already on the Marketplace.
    - Log in at [open-vsx.org](https://open-vsx.org) with GitHub, link an Eclipse account, and sign the Open VSX Publisher Agreement in the settings.
-   - Create an access token in the settings, and with it, on your own machine, the namespace: `npx ovsx create-namespace Bertho -p <token>`. Its creator is a contributor; claim its ownership, which Trusted Publishing needs, with a public issue on [EclipseFdn/open-vsx.org](https://github.com/EclipseFdn/open-vsx.org/issues/new/choose).
-   - Open VSX takes Trusted Publishing only for an extension that already has a version, published with a token. For the first release, add the token to the repository's secrets as `OVSX_PAT`, which the job then uses. Without it, that first run publishes on the Marketplace and fails on Open VSX; publish its artifact by hand, `npx ovsx publish lucid-vscode.vsix -p <token>`.
-   - Then, as owner, in the settings, *Trusted Publishers*: the namespace `Bertho`, GitHub Actions, the owner `bertho-zero`, the repository `lucid`, the workflow `extension.yml`. Remove `OVSX_PAT`: the next releases publish without a token.
-3. Then pushing the tag of a release publishes the extension on both.
+   - Create an access token in the settings, and with it, on your own machine, the namespace: `npx ovsx create-namespace Bertho -p <token>`. Its creator is a contributor; claim its ownership, which Trusted Publishing needs, with a public issue on [EclipseFdn/open-vsx.org](https://github.com/EclipseFdn/open-vsx.org/issues/new/choose), citing the extension on the Marketplace.
+   - Open VSX takes Trusted Publishing only for an extension that already has a version, published with a token. Add the token to the repository's secrets as `OVSX_PAT`, set the repository variable `OPEN_VSX` to `true`, and run the workflow by hand on the tag of the release: the Marketplace skips the version it has (`--skip-duplicate`), and Open VSX gets it.
+   - Then, as owner, in the settings, *Trusted Publishers*: the namespace `Bertho`, GitHub Actions, the owner `bertho-zero`, the repository `lucid`, the workflow `extension.yml`. Remove `OVSX_PAT`: the next releases publish on both without a token.
 
 ## Invariants
 

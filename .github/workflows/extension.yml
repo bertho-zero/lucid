@@ -143,18 +143,26 @@ jobs:
       # Trusted Publishing: the policy of the publisher names this repository and this workflow.
       - name: Publish on the Visual Studio Marketplace
         working-directory: editors/vscode
-        run: npx --no vsce publish --oidc --packagePath "$RUNNER_TEMP/lucid-vscode.vsix"
-      # Trusted Publishing, which Open VSX allows once a first version is out. That first version
-      # is published with a token of the namespace, OVSX_PAT, which can then be removed.
+        run: npx --no vsce publish --oidc --skip-duplicate --packagePath "$RUNNER_TEMP/lucid-vscode.vsix"
+      # Open VSX, once its namespace is ready: the repository variable OPEN_VSX set to true. Its
+      # ownership is claimed with the extension on the Marketplace, so the first release publishes
+      # there alone, and a run by hand on the same tag then adds Open VSX (the Marketplace skips the
+      # version it has). Trusted Publishing, which Open VSX allows once a first version is out; that
+      # first version is published with a token of the namespace, OVSX_PAT, then removed.
       - name: Publish on Open VSX
+        if: vars.OPEN_VSX == 'true'
         working-directory: editors/vscode
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: |
           if [ -n "$OVSX_PAT" ]; then
             echo "::notice::Open VSX: published with the token OVSX_PAT"
-            npx --no ovsx publish --packagePath "$RUNNER_TEMP/lucid-vscode.vsix"
+            npx --no ovsx publish --skip-duplicate --packagePath "$RUNNER_TEMP/lucid-vscode.vsix"
           else
             unset OVSX_PAT
-            npx --no ovsx publish --trusted-publishing --packagePath "$RUNNER_TEMP/lucid-vscode.vsix"
+            npx --no ovsx publish --trusted-publishing --skip-duplicate --packagePath "$RUNNER_TEMP/lucid-vscode.vsix"
           fi
+      - name: Open VSX not yet
+        if: vars.OPEN_VSX != 'true'
+        run: |
+          echo "::notice::Open VSX skipped: set the repository variable OPEN_VSX to true once its namespace is ready (CONTRIBUTING.md)"
