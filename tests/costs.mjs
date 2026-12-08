@@ -21,8 +21,9 @@ async function createVM(epoch, kind) {
   const manifest = join(dir, 'Clarinet.toml');
   const requirements = join(dir, '.cache', 'requirements');
   mkdirSync(requirements, { recursive: true });
+  // The SIP-010 trait as the compiler ships it (src/traits), for the Clarity Coin of the Cookbook.
   for (const ext of ['clar', 'json']) {
-    copyFileSync(join(examples, 'standards', traitName + '.' + ext), join(requirements, traitId + '.' + ext));
+    copyFileSync(join(project, 'src', 'traits', traitId + '.' + ext), join(requirements, traitId + '.' + ext));
   }
   const originalPath = join(examples, 'standards', 'clarity-coin.clar');
   const input = kind === 'original' ? originalPath : join(examples, 'clarity', 'clarity-coin.clar');

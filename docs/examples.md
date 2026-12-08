@@ -9,7 +9,7 @@
 | [Token.luc](../examples/Token.luc) | Token with capped supply, a counter per recipient and error propagation with `?`. |
 | [Fallback.luc](../examples/Fallback.luc) | Lazy fallback value with `??`, and rollback of writes when a public function returns an error. |
 
-The sources used for the comparison and the identifiers of the contracts deployed on Stacks are recorded in the [provenance of the examples and traits](../examples/standards/SOURCES.md). The six files in [`examples/clarity/`](../examples/clarity/) are the outputs of the binary for Clarity 7. The sale between Collectible and Marketplace is walked through in [examples/SALE.md](../examples/SALE.md).
+The sources used for the comparison are recorded in the [provenance of the examples](../examples/standards/SOURCES.md), and the SIP traits that the examples implement, which the compiler ships, in [src/traits/SOURCES.md](../src/traits/SOURCES.md). The six files in [`examples/clarity/`](../examples/clarity/) are the outputs of the binary for Clarity 7. The sale between Collectible and Marketplace is walked through in [examples/SALE.md](../examples/SALE.md).
 
 ## Cost of the Clarity Coin transfer
 

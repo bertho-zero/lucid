@@ -34,10 +34,6 @@ The manifest of the examples:
     { "name": "collectible", "source": "examples/Collectible.luc" },
     { "name": "token", "source": "examples/Token.luc" },
     { "name": "fallback", "source": "examples/Fallback.luc" }
-  ],
-  "dependencies": [
-    { "name": "SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard", "source": "examples/standards/sip-010-trait-ft-standard.clar" },
-    { "name": "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait", "source": "examples/standards/nft-trait.clar" }
   ]
 }
 ```
@@ -103,16 +99,13 @@ lucidc check Token.luc --dep coin=Coin.luc         # one contract, with the opti
 On Linux x86-64, install Clarinet 4.2.0 and put it on the `PATH`. First build the compiler with `cargo build --release --locked`; it is produced in `target/release/lucidc`. Then run the following commands from the repository root. [Download Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0)
 
 ```bash
-ft=SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard
-nft=SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait
-ft_dep="$ft=examples/standards/sip-010-trait-ft-standard.clar"
-nft_dep="$nft=examples/standards/nft-trait.clar"
-
-./target/release/lucidc examples/ClarityCoin.luc --contract-name clarity-coin --dep "$ft_dep" -o clarity-coin.clar
-./target/release/lucidc examples/Collectible.luc --contract-name collectible --dep "$nft_dep" -o collectible.clar
-./target/release/lucidc examples/Marketplace.luc --contract-name marketplace --dep "$ft_dep" --dep "$nft_dep" --dep clarity-coin=examples/ClarityCoin.luc --dep collectible=examples/Collectible.luc -o marketplace.clar
-./target/release/lucidc examples/AssetReader.luc --contract-name asset-reader --dep "$ft_dep" --dep "$nft_dep" -o asset-reader.clar
+./target/release/lucidc examples/ClarityCoin.luc --contract-name clarity-coin -o clarity-coin.clar
+./target/release/lucidc examples/Collectible.luc --contract-name collectible -o collectible.clar
+./target/release/lucidc examples/Marketplace.luc --contract-name marketplace --dep clarity-coin=examples/ClarityCoin.luc --dep collectible=examples/Collectible.luc -o marketplace.clar
+./target/release/lucidc examples/AssetReader.luc --contract-name asset-reader -o asset-reader.clar
 ```
+
+The SIP-010 and SIP-009 traits that these contracts implement need no `--dep`: the compiler ships them ([below](#dependencies)).
 
 The target is Clarity 7 at epoch 4.1, the only one (`--epoch 4.0` is refused since v0.8). To use a Clarinet binary from another location, set `CLARINET` or pass `--clarinet PATH`. Without `-o` (`--output`), the compiler writes the checked Clarity to standard output; with `-o OUTPUT.clar --check`, it writes nothing and compares the Clarity with `OUTPUT.clar` ([Checking the published Clarity](#checking-the-published-clarity-lucidc-build---check)). Without `--contract-name`, the deployment name is the name of the `contract` block converted to kebab-case: `contract ClarityCoin` deploys as `clarity-coin` (see [Naming](naming.md)). `--dep` can be repeated. `--doc-comments summary` or `--doc-comments full` copies the `///` doc comments into the Clarity, as `doc_comments` does in a project ([Doc comments in the published Clarity](documentation.md#doc-comments-in-the-published-clarity)). `lucidc --help` and `lucidc build --help` list the options; `lucidc --version` prints the version.
 
@@ -148,7 +141,7 @@ A `.json` without `functions` is read as before, for the epoch and the version o
 lucidc: error: `SP000000000000000000002Q6VF78.pox-5` is known to the compiler, and Clarinet provides it: remove it from the dependencies
 ```
 
-Copies of the two standard traits (SIP-009 and SIP-010) and their metadata are included in [examples/standards](../examples/standards), so that Clarinet can resolve the original identifiers locally. The compiled contracts keep these identifiers.
+**The SIP traits** (v0.15), SIP-009 (`SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait`), SIP-010 (`SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard`) and the two of SIP-013 (`SPDBEG5X8XD50SPM1JJH0E5CTXGDV5NJTKAKKR5V.sip013-semi-fungible-token-trait` and `.sip013-transfer-many-trait`), ship with the compiler, as published on mainnet ([provenance and licence](../src/traits/SOURCES.md)): a contract imports them with no dependency, and the compiler gives Clarinet the source of each one that a contract of the build or a dependency names, in the cache of the generation, so that Clarinet resolves it without the network. The compiled contracts keep their identifiers. Declared, one is refused as above, `` `SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait` is known to the compiler, and the compiler gives Clarinet its source: remove it from the dependencies ``. Until v0.15, the examples declared copies of the first two, in `examples/standards/`.
 
 ## How a build is validated
 

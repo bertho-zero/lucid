@@ -333,6 +333,29 @@ pub fn validate(
         }
         dependency(&dir, &mut manifest, id, path, epoch).map_err(|e| setup.fail(e))?;
     }
+    // The SIP traits that the compiler ships (v0.15), given to Clarinet when a contract of the
+    // build or a dependency names one: in its cache, offline, and as a requirement.
+    let sources: Vec<String> = deps
+        .iter()
+        .filter_map(|(_, path)| fs::read_to_string(path).ok())
+        .collect();
+    for (id, source, metadata) in crate::names::SHIPPED {
+        let named = contracts
+            .iter()
+            .any(|c| c.built().program.text.contains(id))
+            || sources.iter().any(|s| s.contains(id));
+        if !named || names.contains(id) {
+            continue;
+        }
+        let cache = dir.join(".cache/requirements");
+        fs::create_dir_all(&cache).map_err(|e| clarinet(e.to_string()))?;
+        fs::write(cache.join(format!("{id}.clar")), source).map_err(|e| clarinet(e.to_string()))?;
+        fs::write(cache.join(format!("{id}.json")), metadata)
+            .map_err(|e| clarinet(e.to_string()))?;
+        manifest.push_str(&format!(
+            "\n[[project.requirements]]\ncontract_id = \"{id}\"\n"
+        ));
+    }
     manifest.push_str(&linter(contracts));
     fs::write(dir.join("Clarinet.toml"), manifest).map_err(|e| clarinet(e.to_string()))?;
     write_contracts(&dir, contracts, false).map_err(clarinet)?;

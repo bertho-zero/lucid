@@ -95,11 +95,11 @@ pub fn analyse(
         known.contracts.entry(name.clone()).or_insert(None);
     }
     for (id, path) in deps {
-        // A contract that Clarinet provides, whose interface the compiler knows (v0.15).
-        if names::is_known(id) {
+        // A contract that the compiler knows (v0.15): Clarinet provides it, or the compiler gives
+        // Clarinet its source.
+        if let Some(reason) = names::provided(id) {
             return Err(setup.fail(format!(
-                "`{id}` is known to the compiler, and Clarinet provides it: remove it from the \
-                 dependencies"
+                "`{id}` is known to the compiler, and {reason}: remove it from the dependencies"
             )));
         }
         let interface = sources

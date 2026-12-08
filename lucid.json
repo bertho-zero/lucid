@@ -9,9 +9,5 @@
     { "name": "collectible", "source": "examples/Collectible.luc" },
     { "name": "token", "source": "examples/Token.luc" },
     { "name": "fallback", "source": "examples/Fallback.luc" }
-  ],
-  "dependencies": [
-    { "name": "SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard", "source": "examples/standards/sip-010-trait-ft-standard.clar" },
-    { "name": "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait", "source": "examples/standards/nft-trait.clar" }
   ]
 }

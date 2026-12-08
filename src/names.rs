@@ -760,15 +760,65 @@ fn known() -> &'static BTreeMap<String, &'static str> {
         index
     })
 }
-// Whether the compiler knows the contract `id` (`ADDRESS.name`).
-pub fn is_known(id: &str) -> bool {
-    known().contains_key(id)
+// The SIP traits that the compiler ships (v0.15, step 15a-4), at their mainnet identifiers: the
+// source of each as deployed, and the epoch and the version of Clarity that Clarinet keeps beside
+// a requirement. Their documents are CC0-1.0; src/traits/SOURCES.md gives their provenance.
+pub const SHIPPED: &[(&str, &str, &str)] = &[
+    (
+        "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait",
+        include_str!("traits/SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait.clar"),
+        include_str!("traits/SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait.json"),
+    ),
+    (
+        "SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard",
+        include_str!(
+            "traits/SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard.clar"
+        ),
+        include_str!(
+            "traits/SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard.json"
+        ),
+    ),
+    (
+        "SPDBEG5X8XD50SPM1JJH0E5CTXGDV5NJTKAKKR5V.sip013-semi-fungible-token-trait",
+        include_str!(
+            "traits/SPDBEG5X8XD50SPM1JJH0E5CTXGDV5NJTKAKKR5V.sip013-semi-fungible-token-trait.clar"
+        ),
+        include_str!(
+            "traits/SPDBEG5X8XD50SPM1JJH0E5CTXGDV5NJTKAKKR5V.sip013-semi-fungible-token-trait.json"
+        ),
+    ),
+    (
+        "SPDBEG5X8XD50SPM1JJH0E5CTXGDV5NJTKAKKR5V.sip013-transfer-many-trait",
+        include_str!(
+            "traits/SPDBEG5X8XD50SPM1JJH0E5CTXGDV5NJTKAKKR5V.sip013-transfer-many-trait.clar"
+        ),
+        include_str!(
+            "traits/SPDBEG5X8XD50SPM1JJH0E5CTXGDV5NJTKAKKR5V.sip013-transfer-many-trait.json"
+        ),
+    ),
+];
+fn shipped(id: &str) -> Option<&'static str> {
+    SHIPPED
+        .iter()
+        .find(|(i, ..)| *i == id)
+        .map(|(_, source, _)| *source)
+}
+// Whether the compiler knows the contract `id` (`ADDRESS.name`): what gives Clarinet the
+// contract, when it does.
+pub fn provided(id: &str) -> Option<&'static str> {
+    if known().contains_key(id) {
+        Some("Clarinet provides it")
+    } else if shipped(id).is_some() {
+        Some("the compiler gives Clarinet its source")
+    } else {
+        None
+    }
 }
 
 // Contracts whose real names are known while compiling: the contracts of the project and
 // the dependencies. Keys are `name` for a contract of the same deployer, `ADDRESS.name`
-// for a published one. The contracts known to the compiler come after them, each read once,
-// when asked for.
+// for a published one. The contracts known to the compiler (the table, the shipped traits) come
+// after them, each read once, when asked for.
 #[derive(Debug)]
 pub struct Externals {
     pub contracts: BTreeMap<String, Option<Interface>>,
@@ -780,7 +830,9 @@ impl Default for Externals {
             contracts: BTreeMap::new(),
             known: known()
                 .keys()
-                .map(|id| (id.as_str(), std::cell::OnceCell::new()))
+                .map(String::as_str)
+                .chain(SHIPPED.iter().map(|(id, ..)| *id))
+                .map(|id| (id, std::cell::OnceCell::new()))
                 .collect(),
         }
     }
@@ -811,8 +863,14 @@ impl Externals {
         }
         let cell = self.known.get(id.as_str())?;
         Some(cell.get_or_init(|| {
-            let json = serde_json::from_str(known()[&id]).expect("contracts.json");
-            Interface::from_contract_interface(&json).expect("contracts.json")
+            match known().get(&id) {
+                Some(line) => {
+                    let json = serde_json::from_str(line).expect("contracts.json");
+                    Interface::from_contract_interface(&json).expect("contracts.json")
+                }
+                None => Interface::from_clarity(shipped(&id).expect("a shipped trait"))
+                    .expect("a shipped trait"),
+            }
         }))
     }
 }
@@ -1402,11 +1460,15 @@ mod tests {
             let [a, b] = [main, test].map(|address| known.interface(Some(address), name).unwrap());
             assert!(!a.functions.is_empty(), "{name}");
             assert_eq!(a.functions, b.functions, "{name}");
-            assert!(is_known(&format!("{main}.{name}")) && is_known(&format!("{test}.{name}")));
+            for address in [main, test] {
+                assert_eq!(
+                    provided(&format!("{address}.{name}")),
+                    Some("Clarinet provides it")
+                );
+            }
         }
-        assert!(
-            !is_known(&format!("{main}.sip-031")) && !is_known(&format!("{sbtc}.sbtc-withdrawal"))
-        );
+        assert!(provided(&format!("{main}.sip-031")).is_none());
+        assert!(provided(&format!("{sbtc}.sbtc-withdrawal")).is_none());
         let signature = |address, contract, function: &str| {
             let s = &known
                 .interface(Some(address), contract)
@@ -1442,6 +1504,66 @@ mod tests {
         declared.contracts.insert(format!("{main}.pox-5"), None);
         assert!(declared.interface(Some(main), "pox-5").is_none());
         assert_eq!(declared.names(Some(main)).len(), boot.len());
+    }
+    // The SIP traits shipped with the compiler (v0.15, step 15a-4): known at their mainnet ids,
+    // their traits typed from their sources.
+    #[test]
+    fn the_sip_traits_are_shipped() {
+        let known = Externals::default();
+        for (id, source, metadata) in SHIPPED {
+            assert_eq!(provided(id), Some("the compiler gives Clarinet its source"));
+            let (address, name) = id.split_once('.').unwrap();
+            assert!(
+                known.names(Some(address)).contains(&name.to_owned()),
+                "{id}"
+            );
+            let interface = known.interface(Some(address), name).unwrap();
+            assert!(
+                interface.functions.is_empty() && interface.traits.len() == 1,
+                "{id}"
+            );
+            assert!(
+                source.is_ascii() && source.contains("(define-trait "),
+                "{id}"
+            );
+            let metadata: serde_json::Value = serde_json::from_str(metadata).unwrap();
+            assert_eq!(metadata["clarity_version"], "Clarity1", "{id}");
+        }
+        let methods = |id: &str, t: &str| {
+            let (address, name) = id.split_once('.').unwrap();
+            let interface = known.interface(Some(address), name).unwrap();
+            interface.signatures.traits[t]
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            methods(
+                "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait",
+                "nft-trait"
+            ),
+            [
+                "get-last-token-id",
+                "get-owner",
+                "get-token-uri",
+                "transfer"
+            ]
+        );
+        assert_eq!(
+            methods(
+                "SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard",
+                "sip-010-trait"
+            )
+            .len(),
+            7
+        );
+        assert_eq!(
+            methods(
+                "SPDBEG5X8XD50SPM1JJH0E5CTXGDV5NJTKAKKR5V.sip013-transfer-many-trait",
+                "sip013-transfer-many-trait"
+            ),
+            ["transfer-many", "transfer-many-memo"]
+        );
     }
     #[test]
     fn hints_prefer_close_names() {

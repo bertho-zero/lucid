@@ -41,25 +41,23 @@ const matchProbe = `contract MatchProbe {
     }
 }`;
 
-// Both VMs receive the exact same historical trait sources, IDs and language versions.
+// Both VMs receive the exact same historical trait sources, IDs and language versions: those
+// that the compiler ships (src/traits), which the examples need no dependency for (v0.15).
 export function installStandards({ project, kind, epoch, examples, compile }) {
   const sources = join(examples, 'standards');
+  const traitSources = join(examples, '..', 'src', 'traits');
   const cache = join(project, '.cache', 'requirements');
   mkdirSync(cache, { recursive: true });
   let manifest = '';
-  const deps = {};
-  for (const [type, id] of Object.entries(traits)) {
-    const name = id.split('.')[1];
-    const path = join(sources, name + '.clar');
-    copyFileSync(path, join(cache, id + '.clar'));
-    copyFileSync(join(sources, name + '.json'), join(cache, id + '.json'));
+  for (const id of Object.values(traits)) {
+    copyFileSync(join(traitSources, id + '.clar'), join(cache, id + '.clar'));
+    copyFileSync(join(traitSources, id + '.json'), join(cache, id + '.json'));
     manifest += '\n[[project.requirements]]\ncontract_id = "' + id + '"\n';
-    deps[type] = id + '=' + path;
   }
   const inputs = [
-    ['clarity-coin', 'ClarityCoin.luc', [deps.ft]],
-    ['collectible', 'Collectible.luc', [deps.nft]],
-    ['asset-reader', 'AssetReader.luc', [deps.ft, deps.nft]],
+    ['clarity-coin', 'ClarityCoin.luc', []],
+    ['collectible', 'Collectible.luc', []],
+    ['asset-reader', 'AssetReader.luc', []],
     ['relay', null, []],
     ['match-probe', null, []],
   ];

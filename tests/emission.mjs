@@ -31,14 +31,13 @@ const clarinet = bin(process.env.CLARINET || 'clarinet');
 const temporary = mkdtempSync(join(tmpdir(), 'lucid-emission-'));
 const traitName = 'sip-010-trait-ft-standard';
 const traitId = 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.' + traitName;
-const traitDep = traitId + '=' + join(root, 'examples', 'standards', traitName + '.clar');
 const run = (args, cwd = temporary) => spawnSync(compiler, [...args, '--clarinet', clarinet], {encoding: 'utf8', cwd});
 const MODES = ['none', 'summary', 'full'];
 
 // The Clarity of the documented Clarity Coin in a mode.
 function coin(mode) {
   const out = join(temporary, `clarity-coin.${mode}.clar`);
-  const built = run([join(here, 'emission', 'ClarityCoin.luc'), '--contract-name', 'clarity-coin', '--dep', traitDep,
+  const built = run([join(here, 'emission', 'ClarityCoin.luc'), '--contract-name', 'clarity-coin',
     '--doc-comments', mode, '--deny-warnings', '-o', out]);
   assert.equal(built.status, 0, mode + ': ' + built.stderr);
   assert.equal(built.stderr, '', mode);
@@ -53,8 +52,9 @@ async function simnet(mode, source) {
   const manifest = join(dir, 'Clarinet.toml');
   const requirements = join(dir, '.cache', 'requirements');
   mkdirSync(requirements, {recursive: true});
+  // The SIP-010 trait as the compiler ships it (src/traits).
   for (const ext of ['clar', 'json']) {
-    copyFileSync(join(root, 'examples', 'standards', traitName + '.' + ext), join(requirements, traitId + '.' + ext));
+    copyFileSync(join(root, 'src', 'traits', traitId + '.' + ext), join(requirements, traitId + '.' + ext));
   }
   writeFileSync(join(dir, 'contracts', 'clarity-coin.clar'), source);
   writeFileSync(join(dir, 'contracts', 'relay.clar'), `(define-constant controller tx-sender)
@@ -107,7 +107,7 @@ try {
     assert.equal(sources[mode], readFileSync(join(here, 'emission', `clarity-coin.${mode}.clar`), 'utf8'), mode);
   }
   // Without --doc-comments, the mode none.
-  const plain = run([join(here, 'emission', 'ClarityCoin.luc'), '--contract-name', 'clarity-coin', '--dep', traitDep]);
+  const plain = run([join(here, 'emission', 'ClarityCoin.luc'), '--contract-name', 'clarity-coin']);
   assert.equal(plain.status, 0, plain.stderr);
   assert.equal(plain.stdout, sources.none);
   const bytes = Object.fromEntries(MODES.map(mode => [mode, Buffer.byteLength(sources[mode])]));
@@ -314,11 +314,9 @@ contract Market {
   const project = join(temporary, 'project');
   mkdirSync(project);
   copyFileSync(join(here, 'emission', 'ClarityCoin.luc'), join(project, 'ClarityCoin.luc'));
-  copyFileSync(join(root, 'examples', 'standards', traitName + '.clar'), join(project, 'trait.clar'));
-  copyFileSync(join(root, 'examples', 'standards', traitName + '.json'), join(project, 'trait.json'));
+  // The SIP-010 trait needs no dependency: the compiler ships it (v0.15).
   const save = extra => writeFileSync(join(project, 'lucid.json'), JSON.stringify({
-    out_dir: 'published', contracts: [{name: 'clarity-coin', source: 'ClarityCoin.luc'}],
-    dependencies: [{name: traitId, source: 'trait.clar'}], ...extra,
+    out_dir: 'published', contracts: [{name: 'clarity-coin', source: 'ClarityCoin.luc'}], ...extra,
   }));
   const build = (...extra) => run(['build', ...extra], project);
   save({doc_comments: 'full'});

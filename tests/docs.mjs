@@ -61,14 +61,10 @@ const temporary = mkdtempSync(join(tmpdir(), 'lucid-docs-'));
 const pages = ['README.md', 'SPEC.md', ...readdirSync(join(root, 'docs')).filter(n => n.endsWith('.md')).sort().map(n => 'docs/' + n)];
 
 // The dependencies a snippet may name: a local contract `.name`, or a published one
-// `'ADDRESS.name` (its .json beside it).
+// `'ADDRESS.name` (its .json beside it). The SIP traits need none: the compiler ships them (v0.15).
 const depsFolder = join(here, 'docs', 'deps');
-const standards = join(root, 'examples', 'standards');
 const known = [
   ...readdirSync(depsFolder).filter(n => n.endsWith('.clar')).map(n => ({name: n.slice(0, -5), path: join(depsFolder, n)})),
-  // The two SIP traits, by their published identifiers.
-  {name: 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard', path: join(standards, 'sip-010-trait-ft-standard.clar')},
-  {name: 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait', path: join(standards, 'nft-trait.clar')},
 ];
 // A contract of the page brings the dependencies that its own text names.
 function dependencies(text, page, seen = new Set()) {

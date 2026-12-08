@@ -219,6 +219,31 @@ contract Next {
   const malformed = spawnSync(compiler, ['build', '--manifest', typedManifest, '--clarinet', clarinet], opts);
   assert.equal(malformed.status, 1);
   assert.match(malformed.stderr, /^lucidc: error: .*\/dep\.json: unknown type `"uint256"` in the result of `get-x`$/m);
+  // The SIP traits shipped with the compiler (v0.15): imported with no dependency, given to
+  // Clarinet in the cache of the generation, offline (a proxy that refuses every connection),
+  // and only those that a contract names; a dependency for one is refused.
+  const sipDir = join(scratch, 'sip project');
+  mkdirSync(sipDir);
+  const sft = 'SPDBEG5X8XD50SPM1JJH0E5CTXGDV5NJTKAKKR5V.sip013-semi-fungible-token-trait';
+  writeFileSync(join(sipDir, 'reader.luc'), `import { sip013-semi-fungible-token-trait as Sft } from '${sft};
+contract Reader {
+    public fn balance(token: Trait<Sft>, id: uint, who: principal): Result<uint, uint> {
+        return token.get_balance(id, who);
+    }
+}
+`);
+  const sipManifest = join(sipDir, 'lucid.json');
+  writeFileSync(sipManifest, JSON.stringify({contracts: [{name: 'reader', source: 'reader.luc'}]}));
+  const offline = {...opts, env: {...process.env, HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9'}};
+  const sipBuilt = execFileSync(compiler, ['build', '--manifest', sipManifest, '--clarinet', clarinet], offline).trim();
+  assert.match(text(sipBuilt), new RegExp(`\\[\\[project\\.requirements\\]\\]\\ncontract_id = "${sft}"\\n`));
+  assert.doesNotMatch(text(sipBuilt), /sip013-transfer-many-trait/);
+  assert.equal(text(join(dirname(sipBuilt), '.cache', 'requirements', sft + '.clar')), text(join(root, 'src', 'traits', sft + '.clar')));
+  assert.match(text(join(dirname(sipBuilt), 'contracts', 'reader.clar')), new RegExp(`\\(use-trait Sft '${sft}\\.sip013-semi-fungible-token-trait\\)`));
+  writeFileSync(sipManifest, JSON.stringify({contracts: [{name: 'reader', source: 'reader.luc'}], dependencies: [{name: sft, source: 'sft.clar'}]}));
+  const sipRefused = spawnSync(compiler, ['build', '--manifest', sipManifest, '--clarinet', clarinet], opts);
+  assert.equal(sipRefused.status, 1);
+  assert.match(sipRefused.stderr, new RegExp(`^lucidc: error: \`${sft}\` is known to the compiler, and the compiler gives Clarinet its source: remove it from the dependencies$`, 'm'));
   // The published files (v0.13): `out_dir`, `lucidc build --check`, the compiler pinned.
   const pub = join(scratch, 'published project');
   mkdirSync(pub);
@@ -349,7 +374,7 @@ contract Next {
   assert.equal(singleChecked.status, 1);
   assert.match(singleChecked.stderr, /single\.clar:\d+:1: error: differs from the Clarity compiled from .*service\.luc\n/);
   assert.ok(text(singleOut).endsWith(';; edited\n'));
-  console.log('Project mode · transitive dependencies, epoch 4.1 only, local dependency in Clarity 2, the interface beside a dependency, diagnostics, failures and concurrency, generations kept and removed, out_dir, build --check, lucidc check and the pinned compiler validated');
+  console.log('Project mode · transitive dependencies, epoch 4.1 only, local dependency in Clarity 2, the interface beside a dependency, the SIP traits shipped, diagnostics, failures and concurrency, generations kept and removed, out_dir, build --check, lucidc check and the pinned compiler validated');
 } finally {
   rmSync(scratch, {recursive: true, force: true});
 }

@@ -35,6 +35,6 @@ grep -q '\.BNS-V2\.' bns-zonefile-resolver/ZonefileResolver.luc
 sed "s/\.BNS-V2\./'$A.BNS-V2./g" bns-zonefile-resolver/ZonefileResolver.luc > "$tmp/ZonefileResolver.luc"
 "$L" "$tmp/ZonefileResolver.luc" --contract-name zonefile-resolver \
   --dep "$A.BNS-V2=$PWD/deps/bns-v2-real/BNS-V2.clar" --dep "$A.commission-trait=$PWD/deps/bns-v2-real/commission-trait.clar" \
-  --dep "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait=$PWD/deps/nft-trait.clar" -o "$tmp/out.clar"
+  -o "$tmp/out.clar"
 echo "ok  zonefile-resolver against the real BNS-V2"
 rm -r "$tmp"

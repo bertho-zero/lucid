@@ -15,7 +15,7 @@ done > "$out"
   echo "## 13 local Clarity 2 dependency (real BNS-V2, adjacent .json present)"
   (cd ../bns-zonefile-resolver && "$L" ZonefileResolver.luc --contract-name zonefile-resolver \
     --dep BNS-V2=../deps/bns-v2-real/BNS-V2.clar --dep commission-trait=../deps/bns-v2-real/commission-trait.clar \
-    --dep "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait=$PWD/../deps/nft-trait.clar" 2>&1 > /dev/null) && echo "compiles"
+    2>&1 > /dev/null) && echo "compiles"
 } >> "$out"
 if [ "${1:-}" = --check ]; then
   diff -u outputs-v0.8.txt "$out" && echo "ok  reproductions: outputs identical to repro/outputs-v0.8.txt"; s=$?; rm "$out"; exit $s
