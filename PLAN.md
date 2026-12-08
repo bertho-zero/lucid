@@ -208,6 +208,7 @@ Decided in the study: hover and completion stay out of the playground, for later
 - Tests written in Lucid, compiled to the conventions of Rendezvous and clarunit, run by the VM.
 - `lucidc doc`, with an error catalogue built from the `ERR_` constants.
 - Hover and completion in the playground (decided in the design of v0.16): the data layer of the module, about 20 KB gzip, and a presentation of its own.
+- Every contract of mainnet in Lucid, to find what Lucid cannot express. A survey of December 8, 2026 (block 9,676,252) counts 140,621 successful deployments, 112,605 distinct up to the names they choose and 20,950 up to their literals too, the families of a template; the sources are kept, outside the repository, with the scripts that fetch the newer ones. A converter from Clarity to Lucid would port each of them and the suites would compare the result with the original, as the corpus does; until then, the survey of the primitives each one uses is a first measure.
 
 ## Rejected after review
 
