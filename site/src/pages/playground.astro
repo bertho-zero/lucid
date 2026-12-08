@@ -1,0 +1,9 @@
+---
+// The playground's place, until step 15d-3 brings it: its layout with the token example, marked as
+// not live (lib/pages.mjs).
+import Site from '../layouts/Site.astro';
+import { pageData } from '../../lib/pagedata.mjs';
+import { playgroundHtml } from '../../lib/pages.mjs';
+const html = playgroundHtml(await pageData(), import.meta.env.BASE_URL);
+---
+<Site title="Playground" description="The playground of Lucid, which arrives with step 15d-3." full><Fragment set:html={html} /></Site>

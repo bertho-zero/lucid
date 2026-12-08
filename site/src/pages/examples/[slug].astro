@@ -1,0 +1,12 @@
+---
+// One example: its source and the Clarity of examples/clarity/, read at build time (lib/pages.mjs).
+import Site from '../../layouts/Site.astro';
+import { pageData } from '../../../lib/pagedata.mjs';
+import { exampleHtml, exampleRoutes } from '../../../lib/pages.mjs';
+export async function getStaticPaths() {
+  return exampleRoutes(await pageData()).map(e => ({ params: { slug: e.slug }, props: e }));
+}
+const { slug, name, description } = Astro.props;
+const html = exampleHtml(await pageData(), import.meta.env.BASE_URL, slug);
+---
+<Site title={`${name}, an example`} description={description}><Fragment set:html={html} /></Site>

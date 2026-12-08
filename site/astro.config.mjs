@@ -1,9 +1,10 @@
 // The site of Lucid: Astro with Starlight. Starlight builds the documentation that lib/sync.mjs
-// prepares from docs/ and the compiler; the free pages are in src/pages. Hosted on GitHub Pages
-// as a project page, under /lucid/.
+// prepares from docs/ and the compiler; the free pages (home, why, examples, editors, playground)
+// are in src/pages, with their own layout and the same header. Hosted on GitHub Pages as a project
+// page, under /lucid/.
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
-import { NAVIGATION } from './lib/curation.mjs';
+import { DOCS_INDEX, NAVIGATION } from './lib/curation.mjs';
 import { clarityGrammar, lucidDark, lucidGrammar, lucidLight } from './lib/palette.mjs';
 import { GITHUB } from './lib/paths.mjs';
 
@@ -38,7 +39,10 @@ export default defineConfig({
           frames: { shadowColor: 'transparent', frameBoxShadowCssValue: 'none' },
         },
       },
-      sidebar: NAVIGATION.map(g => ({ label: g.label, items: g.items.map(i => ({ label: i.title, link: i.route })) })),
+      sidebar: [
+        { label: DOCS_INDEX.title, link: DOCS_INDEX.route },
+        ...NAVIGATION.map(g => ({ label: g.label, items: g.items.map(i => ({ label: i.title, link: i.route })) })),
+      ],
     }),
   ],
 });

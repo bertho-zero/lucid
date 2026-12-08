@@ -1,0 +1,52 @@
+/* The frame of the free pages: the page, the header (the documentation's is Starlight's, styled
+   alike in starlight.css), the footer and the search dialog. */
+html { background: var(--lx-bg); color-scheme: light; scroll-padding-top: 4rem; }
+html[data-theme='dark'] { color-scheme: dark; }
+body.lx-site { margin: 0; background: var(--lx-bg); color: var(--lx-ink); font-family: var(--lx-font); --lx-header: 4rem; padding-top: var(--lx-header); }
+.lx-site :focus-visible { outline: 2px solid var(--lx-brand); outline-offset: 2px; }
+.lx-skip { position: absolute; left: -999px; top: 8px; }
+.lx-skip:focus { left: 8px; z-index: 3; background: var(--lx-bg); padding: 8px 12px; }
+
+/* Fixed to the viewport and opaque, as Starlight's header is. */
+.lx-top { position: fixed; top: 0; left: 0; right: 0; z-index: 2; height: var(--lx-header); display: flex; align-items: center; gap: 1rem; padding: 0 1.5rem; background: var(--lx-bg); border-bottom: 1px solid var(--lx-rule); box-sizing: border-box; }
+.lx-top__brand { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 720; font-size: 1.125rem; letter-spacing: -0.01em; color: var(--lx-ink); text-decoration: none; }
+.lx-logo-dark, [data-theme='dark'] .lx-logo-light { display: none; }
+[data-theme='dark'] .lx-logo-dark { display: block; }
+.lx-top__search { display: inline-flex; align-items: center; gap: 0.5rem; margin-left: 1.5rem; height: 2.5rem; padding: 0 0.75rem; min-width: 14rem; border: 1px solid var(--lx-rule); border-radius: 8px; background: var(--lx-surface); color: var(--lx-ink-2); font: 500 0.875rem var(--lx-font); cursor: pointer; }
+.lx-top__search kbd { margin-left: auto; font: 0.75rem var(--lx-font); color: var(--lx-ink-3); border: 1px solid var(--lx-rule); border-radius: 4px; padding: 1px 5px; background: var(--lx-bg); }
+.lx-top__nav { margin-left: auto; display: flex; gap: 1.25rem; }
+.lx-top__nav a { color: var(--lx-ink); font-weight: 600; font-size: 0.9375rem; text-decoration: none; }
+.lx-top__nav a:hover, .lx-top__nav a[aria-current='page'] { color: var(--lx-brand); }
+.lx-top__tools { display: flex; align-items: center; gap: 0.25rem; padding-left: 1rem; border-left: 1px solid var(--lx-rule); }
+.lx-top__icon { display: inline-grid; place-items: center; width: 2.5rem; height: 2.5rem; border: 0; background: none; color: var(--lx-ink-2); border-radius: 6px; cursor: pointer; }
+.lx-top__icon:hover { color: var(--lx-ink); background: var(--lx-surface); }
+.lx-i-moon, [data-theme='dark'] .lx-i-sun { display: none; }
+[data-theme='dark'] .lx-i-moon { display: block; }
+.lx-top__menu { display: none; position: relative; }
+.lx-top__menu summary { list-style: none; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; cursor: pointer; color: var(--lx-ink); }
+.lx-top__menu summary::-webkit-details-marker { display: none; }
+.lx-top__menu nav { position: absolute; right: 0; top: 2.75rem; display: grid; min-width: 12rem; padding: 0.5rem; background: var(--lx-bg); border: 1px solid var(--lx-rule); border-radius: 10px; box-shadow: var(--lx-shadow); }
+.lx-top__menu nav a { padding: 0.6rem 0.75rem; color: var(--lx-ink); text-decoration: none; font-weight: 600; border-radius: 6px; }
+.lx-top__menu nav a:hover { background: var(--lx-surface); }
+.lx-top__menu nav a[aria-current='page'] { color: var(--lx-brand); }
+@media (max-width: 960px) {
+  .lx-top { padding: 0 1rem; }
+  .lx-top__nav { display: none; }
+  .lx-top__search { margin-left: auto; min-width: 0; width: 2.5rem; padding: 0; justify-content: center; border: 0; background: none; }
+  .lx-top__search span, .lx-top__search kbd { display: none; }
+  .lx-top__tools { border-left: 0; padding-left: 0; }
+  .lx-top__menu { display: block; }
+}
+.lx-main { display: block; }
+
+.lx-btn--small { min-height: 34px; padding: 0 12px; font-size: 0.875rem; border-radius: 6px; }
+.lx-search { border: 0; padding: 0; background: transparent; width: min(42rem, calc(100vw - 2rem)); margin: 10vh auto auto; }
+.lx-search::backdrop { background: oklch(0.2 0.02 220 / 0.5); }
+.lx-search__box { background: var(--lx-bg); color: var(--lx-ink); border: 1px solid var(--lx-rule); border-radius: 12px; padding: 1rem; display: grid; gap: 0.75rem; justify-items: end; }
+.lx-search__box > div { width: 100%; --pagefind-ui-scale: 0.85; --pagefind-ui-primary: var(--lx-brand); --pagefind-ui-text: var(--lx-ink); --pagefind-ui-background: var(--lx-bg); --pagefind-ui-border: var(--lx-rule); --pagefind-ui-tag: var(--lx-surface); --pagefind-ui-font: var(--lx-font); }
+
+.lx-sitefoot { margin-top: clamp(64px, 9vw, 120px); border-top: 1px solid var(--lx-rule); }
+.lx-foot { padding-block: 28px 40px; color: var(--lx-ink-3); font-size: 0.875rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+.lx-foot a { color: var(--lx-ink-2); }
+/* The home ends on its night band. */
+body:has(.lx-closing) .lx-sitefoot { margin-top: 0; }

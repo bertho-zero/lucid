@@ -1,0 +1,100 @@
+---
+// The layout of the free pages (home, why, the examples, editors, playground): the header of the
+// documentation, with the same links (lib/copy.mjs, also in HeaderLinks.astro), the same theme
+// preference as Starlight's (localStorage 'starlight-theme') and the search over the same Pagefind
+// index. Fixed and opaque, as Starlight's header is: a sticky header drew its content one device
+// pixel higher or lower from one scroll step to the next at a pixel ratio of 1.25 or 1.5.
+import '@fontsource-variable/atkinson-hyperlegible-next';
+import '@fontsource-variable/atkinson-hyperlegible-mono';
+import '../styles/tokens.css';
+import '../styles/components.css';
+import '../styles/site.css';
+import logo from '../assets/logo.svg';
+import logoDark from '../assets/logo-dark.svg';
+import { nav } from '../../lib/copy.mjs';
+import { github } from '../../lib/curation.mjs';
+import { GITHUB } from '../../lib/paths.mjs';
+interface Props { title: string; description: string; full?: boolean }
+const { title, description, full = false } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const path = Astro.url.pathname.slice(base.length - 1);
+const current = (to: string) => (to === '/docs/' ? /^\/(docs|guides|reference)\//.test(path) : path.startsWith(to)) ? 'page' : undefined;
+---
+<!doctype html>
+<html lang="en" dir="ltr" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title === 'Lucid' ? 'Lucid' : `${title} | Lucid`}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
+    <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
+    <script is:inline>
+      (() => {
+        const stored = localStorage.getItem('starlight-theme');
+        const theme = stored === 'light' || stored === 'dark' ? stored : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+        document.documentElement.dataset.theme = theme;
+      })();
+    </script>
+  </head>
+  <body class="lx-site">
+    <a class="lx-skip" href="#main">Skip to content</a>
+    <header class="lx-top">
+      <a class="lx-top__brand" href={base}><img class="lx-logo-light" src={logo.src} alt="" width="26" height="26" /><img class="lx-logo-dark" src={logoDark.src} alt="" width="26" height="26" />Lucid</a>
+      <button class="lx-top__search" type="button" data-search aria-label="Search the documentation"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" d="M21.7 20.3 18 16.6A9 9 0 1 0 16.6 18l3.7 3.7a1 1 0 0 0 1.4-1.4ZM11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14Z"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
+      <nav class="lx-top__nav" aria-label="Site">
+        {nav.map(([text, to]) => <a href={base + to.slice(1)} aria-current={current(to)}>{text}</a>)}
+      </nav>
+      <div class="lx-top__tools">
+        <a class="lx-top__icon" href={GITHUB} aria-label="Lucid on GitHub"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path fill="currentColor" d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2 0 1.9 1.2 1.9 1.2 1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.2.5-2.3 1.3-3.1-.2-.4-.6-1.6 0-3.2 0 0 1-.3 3.4 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8 0 3.2.9.8 1.3 1.9 1.3 3.2 0 4.6-2.8 5.6-5.5 5.9.5.4.9 1 .9 2.2v3.3c0 .3.1.7.8.6A12 12 0 0 0 12 .3"/></svg></a>
+        <button class="lx-top__icon" type="button" data-theme-toggle aria-label="Switch between light and dark"><svg class="lx-i-sun" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path fill="currentColor" d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0-5a1 1 0 0 1 1 1v1a1 1 0 1 1-2 0V3a1 1 0 0 1 1-1Zm0 18a1 1 0 0 1 1 1v1a1 1 0 1 1-2 0v-1a1 1 0 0 1 1-1ZM4.2 4.2a1 1 0 0 1 1.4 0l.7.7a1 1 0 0 1-1.4 1.4l-.7-.7a1 1 0 0 1 0-1.4Zm13.5 13.5a1 1 0 0 1 1.4 0l.7.7a1 1 0 0 1-1.4 1.4l-.7-.7a1 1 0 0 1 0-1.4ZM2 12a1 1 0 0 1 1-1h1a1 1 0 1 1 0 2H3a1 1 0 0 1-1-1Zm18 0a1 1 0 0 1 1-1h1a1 1 0 1 1 0 2h-1a1 1 0 0 1-1-1ZM4.9 19.1a1 1 0 0 1 0-1.4l.7-.7A1 1 0 0 1 7 18.4l-.7.7a1 1 0 0 1-1.4 0ZM17 7a1 1 0 0 1 0-1.4l.7-.7a1 1 0 1 1 1.4 1.4l-.7.7A1 1 0 0 1 17 7Z"/></svg><svg class="lx-i-moon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path fill="currentColor" d="M21 14.5A9 9 0 0 1 9.5 3a1 1 0 0 0-1.3-1.2A11 11 0 1 0 22.2 15.8a1 1 0 0 0-1.2-1.3Z"/></svg></button>
+        <details class="lx-top__menu">
+          <summary aria-label="Menu"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path fill="currentColor" d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg></summary>
+          <nav aria-label="Site, menu">{nav.map(([text, to]) => <a href={base + to.slice(1)} aria-current={current(to)}>{text}</a>)}</nav>
+        </details>
+      </div>
+    </header>
+    <main id="main" class="lx-main"><slot /></main>
+    {!full && (
+      <footer class="lx lx-sitefoot"><div class="lx-wrap lx-foot">
+        <span>Lucid is licensed under MIT or Apache-2.0, at your option. An independent project, not affiliated with the Stacks Foundation.</span>
+        <span><a href={GITHUB}>GitHub</a> · <a href={github('CHANGELOG.md')}>Changelog</a></span>
+      </div></footer>
+    )}
+    <dialog class="lx-search" aria-label="Search the documentation">
+      <div class="lx-search__box"><div id="lx-pagefind"></div><button type="button" class="lx-btn lx-btn--secondary lx-btn--small" data-close>Close</button></div>
+    </dialog>
+    <script>
+      // Copy buttons.
+      for (const b of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
+        b.addEventListener('click', async () => {
+          try { await navigator.clipboard.writeText(b.dataset.copy ?? ''); b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 1400); } catch {}
+        });
+      }
+      // Theme: the same preference as Starlight's selector.
+      document.querySelector('[data-theme-toggle]')?.addEventListener('click', () => {
+        const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = next;
+        localStorage.setItem('starlight-theme', next);
+      });
+      // Search: Pagefind's UI over the index that Starlight builds, loaded on first use (absent in `astro dev`).
+      const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+      const dialog = document.querySelector<HTMLDialogElement>('dialog.lx-search')!;
+      let loaded = false;
+      async function open() {
+        dialog.showModal();
+        if (loaded) return;
+        loaded = true;
+        try {
+          document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `${base}pagefind/pagefind-ui.css` }));
+          await import(/* @vite-ignore */ `${base}pagefind/pagefind-ui.js`);
+          // @ts-expect-error: set by pagefind-ui.js
+          new window.PagefindUI({ element: '#lx-pagefind', baseUrl: base, bundlePath: `${base}pagefind/`, showSubResults: true, showImages: false, autofocus: true });
+        } catch { document.querySelector('#lx-pagefind')!.textContent = 'Search is available in the built site.'; }
+      }
+      document.querySelector('[data-search]')?.addEventListener('click', open);
+      addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'k') { e.preventDefault(); open(); } });
+      dialog.querySelector('[data-close]')?.addEventListener('click', () => dialog.close());
+    </script>
+  </body>
+</html>

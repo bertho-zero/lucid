@@ -1,0 +1,9 @@
+---
+// The editors: what the language server gives, and the configuration of each editor, read from
+// docs/editors.md (lib/pages.mjs).
+import Site from '../layouts/Site.astro';
+import { pageData } from '../../lib/pagedata.mjs';
+import { editorsHtml } from '../../lib/pages.mjs';
+const html = editorsHtml(await pageData(), import.meta.env.BASE_URL);
+---
+<Site title="Editors" description="The language server of Lucid, lucidc lsp, in VS Code, Neovim and Helix."><Fragment set:html={html} /></Site>

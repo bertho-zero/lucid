@@ -67,3 +67,24 @@ export function siteFigures() {
   };
   return cache;
 }
+
+// The copy of the free pages names its figures by token: `{warnings}` writes the number in words,
+// `{Warnings}` capitalised, `{#oracle.types}` in figures; a text figure (`{aliasNames}`) as it is.
+// A token that names no figure fails the build.
+const WORDS = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+const words = n => n < 20 ? WORDS[n] : n < 100 ? TENS[Math.floor(n / 10) - 2] + (n % 10 ? '-' + WORDS[n % 10] : '') : n.toLocaleString('en');
+export function fill(text) {
+  const f = { ...siteFigures(), aliasNames: siteFigures().aliases.map(a => '`' + a + '`').join(' and ') };
+  return text.replace(/\{(#?)([A-Za-z][\w.]*)\}/g, (m, digits, key) => {
+    const path = (key[0].toLowerCase() + key.slice(1)).split('.');
+    const v = path.reduce((o, k) => (o == null ? undefined : o[k]), f);
+    if (v === undefined || typeof v === 'object') throw new Error(`site: the copy names a figure that does not exist: ${m}`);
+    if (typeof v === 'string') return v;
+    if (digits) return v.toLocaleString('en');
+    const w = words(v);
+    return key[0] === key[0].toUpperCase() ? w[0].toUpperCase() + w.slice(1) : w;
+  });
+}
+export const fillDeep = o => typeof o === 'string' ? fill(o) : Array.isArray(o) ? o.map(fillDeep)
+  : o && typeof o === 'object' ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, fillDeep(v)])) : o;

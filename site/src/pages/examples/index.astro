@@ -1,0 +1,8 @@
+---
+// The examples, by group, each card with the function that shows it best (lib/pages.mjs).
+import Site from '../../layouts/Site.astro';
+import { pageData } from '../../../lib/pagedata.mjs';
+import { examplesHtml } from '../../../lib/pages.mjs';
+const html = examplesHtml(await pageData(), import.meta.env.BASE_URL);
+---
+<Site title="Examples" description="The example contracts of Lucid, each with the Clarity the compiler writes for it."><Fragment set:html={html} /></Site>

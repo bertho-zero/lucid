@@ -18,7 +18,7 @@ npm ci --prefix tests               # once: Clarinet SDK 4.2.0, @stacks/transact
 npm ci --prefix editors/tree-sitter-lucid   # once: the tree-sitter CLI, pinned
 npm ci --ignore-scripts --prefix editors/vscode   # once: the client and the tooling of the VS Code extension
 npm ci --ignore-scripts --prefix site   # once: Astro and Starlight, for the site
-npm run build --prefix site            # the site in site/dist, from docs/ and target/release/lucidc
+npm run build --prefix site            # the site in site/dist, from docs/ and target/release/lucidc (Clarinet in the PATH)
 ```
 
 The suites use `target/release/lucidc`: rebuild it before running them.

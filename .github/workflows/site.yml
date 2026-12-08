@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # As in ci.yml: the build compiles the pairs of Why Lucid, and lucidc has Clarinet validate them.
+  CLARINET_VERSION: 4.2.0
+  # SHA-256 of clarinet-linux-x64-glibc.tar.gz, as listed in the checksums.txt of the release.
+  CLARINET_SHA256: 464225ed27a3d60dc7d6d6cb0147d4e69e8ff84bac54ec4ae9261dd28a7fd4dd
+
 # One deployment at a time, and none cancelled halfway.
 concurrency:
   group: pages
@@ -45,6 +51,16 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: site/package-lock.json
+
+      - name: Install Clarinet
+        run: |
+          archive="$RUNNER_TEMP/clarinet-linux-x64-glibc.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/stx-labs/clarinet/releases/download/v$CLARINET_VERSION/clarinet-linux-x64-glibc.tar.gz"
+          echo "$CLARINET_SHA256  $archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/clarinet"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/clarinet" clarinet
+          echo "$RUNNER_TEMP/clarinet" >> "$GITHUB_PATH"
 
       # The command-line reference is the help of this lucidc.
       - run: cargo build --release --locked

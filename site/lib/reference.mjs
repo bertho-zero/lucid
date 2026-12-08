@@ -15,7 +15,7 @@ const code = s => (s ? `<code>${esc(s)}</code>` : '');
 const generated = what => `<p class="lx-generated">Generated at build time from ${what}. Do not edit it here.</p>`;
 
 // The families of the standard library, by the effect of each primitive.
-const FAMILIES = [
+export const FAMILIES = [
   ['Values and operators', ['value']],
   ['Storage', ['state-read', 'state-write']],
   ['Assets', ['asset-write', 'allowance']],

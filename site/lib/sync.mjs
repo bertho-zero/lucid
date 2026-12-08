@@ -9,6 +9,8 @@ import { dirname, join } from 'node:path';
 import { BUILT, checkCuration, mapLink } from './curation.mjs';
 import { siteFigures } from './figures.mjs';
 import { DOCS, EDIT_BRANCH, GITHUB, SITE } from './paths.mjs';
+import { coverageGrid } from './pages.mjs';
+import { compilePairs } from './pairs.mjs';
 import { commandLine, knownContracts, stdlib, warningsIndex } from './reference.mjs';
 
 checkCuration();
@@ -17,6 +19,12 @@ const figures = siteFigures();
 
 const content = join(SITE, 'src', 'content', 'docs');
 rmSync(content, { recursive: true, force: true });
+// What the free pages need from the compiler, which Astro does not run: the pairs of Why Lucid.
+const generated = join(SITE, 'src', 'generated');
+rmSync(generated, { recursive: true, force: true });
+mkdirSync(generated, { recursive: true });
+const pairs = compilePairs();
+writeFileSync(join(generated, 'pairs.json'), JSON.stringify(pairs, null, 2) + '\n');
 // Astro keeps rendered Markdown in a cache that a change of the code theme does not invalidate.
 for (const cache of [join(SITE, '.astro'), join(SITE, 'node_modules', '.astro')]) rmSync(cache, { recursive: true, force: true });
 
@@ -47,6 +55,17 @@ function description(lines) {
   return (text.match(/^.*?[.!?](?=\s|$)/) ?? [text])[0];
 }
 
+// The primitives of Clarity 7 as a grid, after the first paragraph of « Coverage matrix »: the figure
+// belongs to the page that states the counts, and the site has no second page about verification.
+function insertGrid(body) {
+  const at = body.indexOf('## Coverage matrix');
+  if (at < 0) throw new Error('docs/verification.md: the section « Coverage matrix » not found, where the site inserts the grid of the primitives');
+  let end = at + 1;
+  while (end < body.length && !body[end].trim()) end++;
+  while (end < body.length && body[end].trim()) end++;
+  body.splice(end, 0, '', coverageGrid());
+}
+
 let links = 0;
 for (const page of BUILT) {
   const lines = readFileSync(join(DOCS, page.file), 'utf8').split('\n');
@@ -63,6 +82,7 @@ for (const page of BUILT) {
     if (out !== line) links++;
     return out;
   });
+  if (page.file === 'verification.md') insertGrid(body);
   write(page.route, { title, description: description(lines.slice(h1 + 1)), editUrl: `${GITHUB}/edit/${EDIT_BRANCH}/docs/${page.file}` }, body.join('\n'));
 }
 
@@ -72,5 +92,5 @@ for (const [route, generate] of reference) {
   write(route, { title: page.title, description: page.description, editUrl: false, tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 2 } }, page.body);
 }
 
-console.log(`site: ${BUILT.length} pages of docs/ (${links} lines with links rewritten) and ${reference.length} reference pages; lucidc ${figures.version}, ` +
+console.log(`site: ${BUILT.length} pages of docs/ (${links} lines with links rewritten) and ${reference.length} reference pages; ${pairs.length} pairs compiled; lucidc ${figures.version}, ` +
   `${figures.warnings} warnings, ${figures.primitives} primitives, ${figures.knownContracts} known contracts`);

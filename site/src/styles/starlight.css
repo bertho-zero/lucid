@@ -60,3 +60,19 @@ h1#_top { font-size: clamp(2.1rem, 1.6rem + 1.6vw, 2.9rem); line-height: 1.06; l
 .lx-sigs { list-style: none; padding: 0 !important; margin: 0.5rem 0 0 !important; font-size: 0.84rem; }
 .lx-sigs li { margin: 0.2rem 0 !important; }
 .lx-sigs code { background: none !important; padding: 0 !important; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* The primitives of Clarity 7, one square each, in How Lucid is verified (lib/sync.mjs). */
+.lx-cov { margin: 1.5rem 0 0; }
+.lx-cov__cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(17px, 1fr)); gap: 5px; }
+.lx-px { display: block; aspect-ratio: 1; border-radius: 4px; background: var(--fam, var(--lx-ink-3)); }
+.lx-px.f0 { --fam: var(--lx-fam-0); } .lx-px.f1 { --fam: var(--lx-fam-1); } .lx-px.f2 { --fam: var(--lx-fam-2); } .lx-px.f3 { --fam: var(--lx-fam-3); }
+.lx-px.f4 { --fam: var(--lx-fam-4); } .lx-px.f5 { --fam: var(--lx-fam-5); } .lx-px.f6 { --fam: var(--lx-fam-6); } .lx-px.f7 { --fam: var(--lx-fam-7); }
+.lx-px.is-alias { background: repeating-linear-gradient(135deg, var(--fam, var(--lx-ink-3)) 0 2px, transparent 2px 5px); box-shadow: inset 0 0 0 1.5px var(--fam, var(--lx-ink-3)); }
+.lx-cov figcaption p { margin: 1rem 0 0; color: var(--lx-ink-2); font-size: 0.9375rem; }
+.lx-cov__keys { list-style: none; display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0.75rem 0 0; padding: 0; font-size: 0.875rem; color: var(--lx-ink-2); }
+.lx-cov__keys li { display: inline-flex; align-items: center; gap: 8px; margin: 0 !important; }
+.lx-cov__keys .lx-px { width: 12px; height: 12px; border-radius: 3px; }
+.lx-cov__keys small { color: var(--lx-ink-3); font-variant-numeric: tabular-nums; }
+
+/* In the mobile menu, the links of the site take a line of their own, above GitHub and the theme. */
+.mobile-preferences .lx-sl-nav { flex-basis: 100%; flex-wrap: wrap; gap: 0.75rem 1.25rem; padding-block: 0.75rem 0.25rem; margin: 0; }
