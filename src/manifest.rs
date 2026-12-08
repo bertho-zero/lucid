@@ -8,6 +8,7 @@ use crate::diagnostics::{Diagnostic, Severity, Stage};
 use crate::{clarity_version, Failure, Parsed};
 use serde::Deserialize;
 use serde_json::error::Category;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
@@ -284,6 +285,264 @@ fn json_range(text: &str, e: &serde_json::Error) -> Option<Range> {
             ending.or_else(|| places.iter().map(|p| p.value).find(|range| range.0 == at))
         }
     }
+}
+
+// The edits of a manifest's text that keep its layout (v0.15 for `lucidc deps add`; v0.16, step
+// 16b-2, for the playground's files): an entry added to a list, a value set, an entry removed.
+// The rest of the text is kept byte for byte, and each result is read again: an edit that does
+// not give the manifest with this change, and nothing else, is refused.
+//
+// The manifest `text` with `entries` added to its list `list` (`contracts`, `dependencies`),
+// written as its entries are: on their own lines at their indentation, or on the line of the
+// list; the list added after the last key when there is none, its entries on their own lines
+// when the keys are.
+pub fn with_entries(text: &str, list: &str, entries: &[String]) -> Result<String, String> {
+    // The keys of the root object: where the last one starts, where the list `list` opens and
+    // closes, where the value of the last key ends, and where the object closes.
+    let bytes = text.as_bytes();
+    let (mut depth, mut string, mut escaped) = (0usize, false, false);
+    let mut quote = None;
+    let mut last_key = None;
+    let mut pending = None;
+    let mut found: Option<(usize, usize, Option<usize>)> = None;
+    let mut value_end = None;
+    let mut root_end = None;
+    for (i, &b) in bytes.iter().enumerate() {
+        if string {
+            match b {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => {
+                    string = false;
+                    if let Some(start) = quote.take() {
+                        if text[i + 1..].trim_start().starts_with(':') {
+                            last_key = Some(start);
+                            pending = (&text[start + 1..i] == list).then_some(start);
+                        } else {
+                            value_end = Some(i);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => {
+                string = true;
+                if depth == 1 {
+                    quote = Some(i);
+                    pending = None;
+                }
+            }
+            b'[' | b'{' => {
+                if depth == 1 {
+                    if let (b'[', Some(start)) = (b, pending) {
+                        found = Some((start, i, None));
+                    }
+                    pending = None;
+                }
+                depth += 1;
+            }
+            b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                match depth {
+                    0 => {
+                        root_end = Some(i);
+                        break;
+                    }
+                    1 => {
+                        value_end = Some(i);
+                        if let Some((start, open, None)) = found {
+                            found = Some((start, open, Some(i)));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            b',' | b':' => {}
+            _ if depth == 1 && !b.is_ascii_whitespace() => {
+                value_end = Some(i);
+                pending = None;
+            }
+            _ => {}
+        }
+    }
+    root_end.ok_or("its root is not an object")?;
+    // The spaces before `at` on its line, when nothing else is before it.
+    let indent_of = |at: usize| -> Option<&str> {
+        let line = text[..at].rfind('\n').map_or(0, |n| n + 1);
+        let prefix = &text[line..at];
+        prefix.trim().is_empty().then_some(prefix)
+    };
+    let lines = |indent: &str| -> String {
+        entries
+            .iter()
+            .map(|entry| format!("\n{indent}{entry}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let out = match found {
+        Some((_, open, Some(close))) if !text[open + 1..close].trim().is_empty() => {
+            let inside = &text[open + 1..close];
+            let first = open + 1 + (inside.len() - inside.trim_start().len());
+            let last = text[..close].trim_end().len();
+            let added = match indent_of(first) {
+                Some(indent) => format!(",{}", lines(indent).trim_start_matches(',')),
+                None => format!(", {}", entries.join(", ")),
+            };
+            format!("{}{added}{}", &text[..last], &text[last..])
+        }
+        Some((start, open, Some(close))) => {
+            let added = match indent_of(start) {
+                Some(indent) => format!("{}\n{indent}", lines(&format!("{indent}  "))),
+                None => format!(" {} ", entries.join(", ")),
+            };
+            format!("{}{added}{}", &text[..open + 1], &text[close..])
+        }
+        Some((_, _, None)) => return Err(format!("its `{list}` is not closed")),
+        None => {
+            let end = value_end.ok_or("it has no key")? + 1;
+            let added = match last_key.and_then(indent_of) {
+                Some(indent) => format!(
+                    ",\n{indent}\"{list}\": [{}\n{indent}]",
+                    lines(&format!("{indent}  "))
+                ),
+                None => format!(", \"{list}\": [ {} ]", entries.join(", ")),
+            };
+            format!("{}{added}{}", &text[..end], &text[end..])
+        }
+    };
+    // The manifest with these entries, and nothing else changed.
+    let mut expected: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let added = entries
+        .iter()
+        .map(|e| serde_json::from_str::<Value>(e).map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    match expected.get_mut(list) {
+        Some(Value::Array(values)) => values.extend(added),
+        _ => expected[list] = Value::Array(added),
+    }
+    read_again(&out, &expected)
+}
+
+// The manifest `text` with the value at `path` set to `value`, written on one line; a key that
+// the root object lacks (`lucidc`, for the pin) is added before its first key, on its own line
+// when the keys are.
+pub fn with_value(text: &str, path: &[Step], value: &Value) -> Result<String, String> {
+    let mut expected: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let written = value.to_string();
+    let places = places(text);
+    let out = match places.iter().find(|p| p.path == path) {
+        Some(place) => {
+            let (start, end) = place.value;
+            format!("{}{written}{}", &text[..start], &text[end..])
+        }
+        None => {
+            let ([Step::Key(name)], Value::Object(_)) = (path, &expected) else {
+                return Err("it has no such value".into());
+            };
+            let member = format!("{}: {written}", Value::from(name.as_str()));
+            let open = places
+                .iter()
+                .find(|p| p.path.is_empty())
+                .map(|p| p.value.0 + 1)
+                .ok_or("its root is not an object")?;
+            let first = places
+                .iter()
+                .filter(|p| p.path.len() == 1)
+                .filter_map(|p| p.key)
+                .map(|(start, _)| start)
+                .min();
+            match first {
+                Some(at) => {
+                    let line = text[..at].rfind('\n').map_or(0, |n| n + 1);
+                    let indent = &text[line..at];
+                    let gap = if line >= open && indent.trim().is_empty() {
+                        format!(",\n{indent}")
+                    } else {
+                        ", ".into()
+                    };
+                    format!("{}{member}{gap}{}", &text[..at], &text[at..])
+                }
+                None => format!("{}{member}{}", &text[..open], &text[open..]),
+            }
+        }
+    };
+    let target = match path.split_last() {
+        Some((Step::Key(name), [])) => expected
+            .as_object_mut()
+            .map(|root| root.entry(name.clone()).or_insert(Value::Null)),
+        _ => value_at(&mut expected, path),
+    };
+    *target.ok_or("it has no such value")? = value.clone();
+    read_again(&out, &expected)
+}
+
+// The manifest `text` without the entry at `path`, an index in a list: the entries after it keep
+// their place, and the last one its separator.
+pub fn without(text: &str, path: &[Step]) -> Result<String, String> {
+    let Some((&Step::Index(index), list)) = path.split_last() else {
+        return Err("it has no such entry".into());
+    };
+    let mut expected: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let places = places(text);
+    let range = |i: usize| {
+        places
+            .iter()
+            .find(|p| {
+                p.path.len() == path.len()
+                    && p.path.starts_with(list)
+                    && p.path[list.len()] == Step::Index(i)
+            })
+            .map(|p| p.value)
+    };
+    let whole = places
+        .iter()
+        .find(|p| p.path == list)
+        .map(|p| p.value)
+        .ok_or("it has no such list")?;
+    let this = range(index).ok_or("it has no such entry")?;
+    let out = match (index.checked_sub(1).and_then(range), range(index + 1)) {
+        (_, Some(next)) => format!("{}{}", &text[..this.0], &text[next.0..]),
+        (Some(previous), None) => format!("{}{}", &text[..previous.1], &text[this.1..]),
+        (None, None) => format!("{}{}", &text[..whole.0 + 1], &text[whole.1 - 1..]),
+    };
+    match value_at(&mut expected, list) {
+        Some(Value::Array(values)) if index < values.len() => {
+            values.remove(index);
+        }
+        _ => return Err("it has no such entry".into()),
+    }
+    read_again(&out, &expected)
+}
+
+// An entry of a list of the manifest, on one line, as `lucidc new` and `lucidc deps add` write
+// them: `{ "name": "vault", "source": "src/Vault.luc" }`.
+pub fn entry_text(entry: &serde_json::Map<String, Value>) -> String {
+    if entry.is_empty() {
+        return "{}".into();
+    }
+    let members: Vec<String> = entry
+        .iter()
+        .map(|(k, v)| format!("{}: {v}", Value::from(k.as_str())))
+        .collect();
+    format!("{{ {} }}", members.join(", "))
+}
+// The value at `path` in `value`.
+fn value_at<'a>(value: &'a mut Value, path: &[Step]) -> Option<&'a mut Value> {
+    path.iter().try_fold(value, |value, step| match step {
+        Step::Key(name) => value.get_mut(name.as_str()),
+        Step::Index(i) => value.get_mut(*i),
+    })
+}
+// `out`, an edit of a manifest, if it reads as `expected`.
+fn read_again(out: &str, expected: &Value) -> Result<String, String> {
+    let written: Value = serde_json::from_str(out).map_err(|e| e.to_string())?;
+    if written != *expected {
+        return Err("it could not be edited in place".into());
+    }
+    Ok(out.to_owned())
 }
 
 // The version of this compiler, as `lucidc --version` prints it.
@@ -773,5 +1032,126 @@ mod tests {
         // Deeper than serde_json reads: no place, and no overflow.
         let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
         assert!(places(&deep).is_empty());
+    }
+    // The entries added as the others are written: on their lines, inline, in an empty list, in
+    // a list added after the last key, on its lines or inline; a bracket or a key in a string.
+    #[test]
+    fn the_manifest_keeps_its_layout() {
+        let entry =
+            r#"{ "name": "SP2.x", "source": "deps/SP2.x.clar", "publish_height": 7 }"#.to_owned();
+        let cases = [
+            (
+                "{ \"contracts\": [ { \"name\": \"a\", \"source\": \"A.luc\" } ],\n  \"dependencies\": [\n    { \"name\": \"b\", \"source\": \"b.clar\" } ] }\n",
+                "{ \"contracts\": [ { \"name\": \"a\", \"source\": \"A.luc\" } ],\n  \"dependencies\": [\n    { \"name\": \"b\", \"source\": \"b.clar\" },\n    ENTRY ] }\n",
+            ),
+            (
+                "{\"contracts\": [], \"dependencies\": [{\"name\": \"b\", \"source\": \"b.clar\"}]}",
+                "{\"contracts\": [], \"dependencies\": [{\"name\": \"b\", \"source\": \"b.clar\"}, ENTRY]}",
+            ),
+            (
+                "{\n  \"contracts\": [],\n  \"dependencies\": []\n}\n",
+                "{\n  \"contracts\": [],\n  \"dependencies\": [\n    ENTRY\n  ]\n}\n",
+            ),
+            (
+                "{\n  \"lucidc\": \"0.16.0-dev\",\n  \"contracts\": [\n    { \"name\": \"a\", \"source\": \"A.luc\" }\n  ]\n}\n",
+                "{\n  \"lucidc\": \"0.16.0-dev\",\n  \"contracts\": [\n    { \"name\": \"a\", \"source\": \"A.luc\" }\n  ],\n  \"dependencies\": [\n    ENTRY\n  ]\n}\n",
+            ),
+            (
+                "{\"contracts\": [{\"name\": \"a]\", \"source\": \"dependencies\"}]}",
+                "{\"contracts\": [{\"name\": \"a]\", \"source\": \"dependencies\"}], \"dependencies\": [ ENTRY ]}",
+            ),
+        ];
+        for (before, after) in cases {
+            let edited = with_entries(before, "dependencies", std::slice::from_ref(&entry));
+            assert_eq!(
+                edited.as_deref(),
+                Ok(after.replace("ENTRY", &entry).as_str()),
+                "{before}"
+            );
+        }
+        // Two entries on the lines of the list.
+        let two = [entry.clone(), entry.replace("SP2.x", "SP2.y")];
+        let edited = with_entries(
+            "{\n  \"contracts\": [],\n  \"dependencies\": []\n}\n",
+            "dependencies",
+            &two,
+        );
+        assert_eq!(
+            edited.as_deref(),
+            Ok(format!(
+                "{{\n  \"contracts\": [],\n  \"dependencies\": [\n    {},\n    {}\n  ]\n}}\n",
+                two[0], two[1]
+            )
+            .as_str())
+        );
+    }
+
+    // A contract added to `contracts` as `lucidc new` writes them, then its source renamed, then
+    // entries removed: the first, the last, the only one; a pin set and added, on the lines of
+    // the keys or inline. Each edit leaves the rest of the text as it was.
+    #[test]
+    fn the_edits_of_the_playground_keep_the_layout() {
+        let new = "{\n  \"lucidc\": \"0.16.0-dev\",\n  \"out_dir\": \"contracts\",\n  \"deny_warnings\": true,\n  \"contracts\": [\n    { \"name\": \"clarity-coin\", \"source\": \"src/ClarityCoin.luc\" }\n  ]\n}\n";
+        let mut entry = serde_json::Map::new();
+        entry.insert("name".into(), "vault".into());
+        entry.insert("source".into(), "src/Vault.luc".into());
+        let entry = entry_text(&entry);
+        assert_eq!(entry, r#"{ "name": "vault", "source": "src/Vault.luc" }"#);
+        let added = with_entries(new, "contracts", std::slice::from_ref(&entry)).unwrap();
+        assert_eq!(
+            added,
+            new.replace(
+                "ClarityCoin.luc\" }\n",
+                "ClarityCoin.luc\" },\n    { \"name\": \"vault\", \"source\": \"src/Vault.luc\" }\n"
+            )
+        );
+        let source = [key("contracts"), Step::Index(1), key("source")];
+        let renamed = with_value(&added, &source, &"src/Safe.luc".into()).unwrap();
+        assert_eq!(renamed, added.replace("src/Vault.luc", "src/Safe.luc"));
+        let first = without(&renamed, &[key("contracts"), Step::Index(0)]).unwrap();
+        assert_eq!(
+            first,
+            new.replace(
+                "{ \"name\": \"clarity-coin\", \"source\": \"src/ClarityCoin.luc\" }",
+                "{ \"name\": \"vault\", \"source\": \"src/Safe.luc\" }"
+            )
+        );
+        let last = without(&renamed, &[key("contracts"), Step::Index(1)]).unwrap();
+        assert_eq!(last, new);
+        let none = without(new, &[key("contracts"), Step::Index(0)]).unwrap();
+        assert_eq!(
+            none,
+            "{\n  \"lucidc\": \"0.16.0-dev\",\n  \"out_dir\": \"contracts\",\n  \"deny_warnings\": true,\n  \"contracts\": []\n}\n"
+        );
+        let inline = r#"{"contracts": [{"name": "a", "source": "A.luc"}, {"name": "b", "source": "B.luc"}, {"name": "c", "source": "C.luc"}]}"#;
+        let middle = without(inline, &[key("contracts"), Step::Index(1)]).unwrap();
+        assert_eq!(
+            middle,
+            inline.replace(r#"{"name": "b", "source": "B.luc"}, "#, "")
+        );
+        assert!(without(inline, &[key("contracts"), Step::Index(3)]).is_err());
+        assert!(without("{\"contracts\": [", &[key("contracts"), Step::Index(0)]).is_err());
+        // The pin: set where it is, added before the first key where it is not.
+        let pin = [key("lucidc")];
+        let version = Value::from("0.16.0");
+        assert_eq!(
+            with_value(new, &pin, &version).unwrap(),
+            new.replace("0.16.0-dev", "0.16.0")
+        );
+        let unpinned = new.replace("  \"lucidc\": \"0.16.0-dev\",\n", "");
+        assert_eq!(
+            with_value(&unpinned, &pin, &version).unwrap(),
+            new.replace("0.16.0-dev", "0.16.0")
+        );
+        assert_eq!(
+            with_value(r#"{"contracts": []}"#, &pin, &version).unwrap(),
+            r#"{"lucidc": "0.16.0", "contracts": []}"#
+        );
+        assert_eq!(
+            with_value("{}", &pin, &version).unwrap(),
+            r#"{"lucidc": "0.16.0"}"#
+        );
+        assert!(with_value("[]", &pin, &version).is_err());
+        assert!(with_value(new, &[key("contracts"), Step::Index(4)], &version).is_err());
     }
 }

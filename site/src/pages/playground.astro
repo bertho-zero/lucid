@@ -1,9 +1,9 @@
 ---
-// The playground: lucidc compiled to WebAssembly compiles the source in the page; the Clarinet SDK
-// for the Web validates the Clarity and runs it in a simnet, loaded only when asked
-// (src/playground/main.js). The first paint is the token example, highlighted at build time by
-// the same code as in the browser.
-import { readFileSync, statSync } from 'node:fs';
+// The playground: a small project, built in the page by lucidc compiled to WebAssembly as `lucidc
+// build` builds it; the Clarinet SDK for the Web validates its Clarity and runs it in a simnet,
+// loaded in the background (src/playground/main.js). The first paint is the example Token,
+// its files listed and its source highlighted at build time by the same code as in the browser.
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -11,13 +11,17 @@ import Site from '../layouts/Site.astro';
 import '../styles/playground.css';
 import { REPO, SITE } from '../../lib/paths.mjs';
 import { highlighter } from '../playground/render.js';
+import { about, fileOptions, fileRows, kindOf, listed, readManifest } from '../playground/project.js';
 import { SDK_LICENCES } from '../../lib/licences.mjs';
 
 const data = JSON.parse(readFileSync(join(SITE, 'src', 'generated', 'playground.json'), 'utf8'));
-const example = data.examples.find(e => e.slug === 'token');
-const source = data.files[example.file];
+const example = data.examples.find(e => e.key === 'example=token');
+const files = new Map(Object.entries(example.files).map(([path, i]) => [path, data.texts[i]]));
+const active = example.open;
+const source = files.get(active);
 const lines = highlighter(data);
-const clarity = readFileSync(join(REPO, 'examples', 'clarity', `${example.contract}.clar`), 'utf8');
+const kind = kindOf(active, source, listed(readManifest(files.get('lucid.json'))));
+const clarity = readFileSync(join(REPO, 'examples', 'clarity', `${kind.name}.clar`), 'utf8');
 // The weight of the SDK, read from the package the build ships.
 const require = createRequire(join(SITE, 'package.json'));
 const wasmDir = dirname(require.resolve('@stacks/clarinet-sdk-wasm-browser/package.json'));
@@ -28,57 +32,106 @@ const sdkGzip = mb(gzipSync(sdkBytes, { level: 9 }).length);
 const sdkSize = `${mb(sdkBytes.length)}, ${sdkGzip} compressed`;
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const count = source.split('\n').length;
+const label = key => data.examples.find(e => e.key === key).label;
 ---
-<Site title="Playground" description="Write Lucid in the browser: compiled by lucidc in the page, validated and run by the Clarinet SDK." full>
+<Site title="Playground" description="Write a Lucid project in the browser: built by lucidc in the page, validated and run by the Clarinet SDK." full>
   <div class="pg" data-playground>
     <div class="pg-bar">
       <h1 class="pg-title">Playground</h1>
       <label class="pg-field pg-field--inline"><span>Example</span>
-        <select id="pg-example">{data.examples.map(e => <option value={e.slug} selected={e.slug === example.slug}>{e.name}</option>)}</select>
+        <select id="pg-example">{data.groups.map(([group, keys]) => <optgroup label={group}>{keys.map(key => <option value={key} selected={key === example.key}>{label(key)}</option>)}</optgroup>)}</select>
       </label>
+      <div class="pg-status" data-status data-origin="example" role="status"></div>
       <div class="pg-states" aria-live="polite">
         <span class="pg-state" data-lucid data-state="pending"><span class="pg-dot" aria-hidden="true"></span><span data-text>Loading the compiler…</span></span>
         <span class="pg-state" data-clarinet data-state="none"><span class="pg-dot" aria-hidden="true"></span><span data-text>Not validated</span></span>
       </div>
       <span class="pg-grow"></span>
-      <button type="button" class="pg-btn" data-copy-link>Copy link</button>
-      <button type="button" class="pg-btn" data-reset>Reset</button>
+      <div class="pg-actions">
+        <button type="button" class="pg-btn" data-copy-link aria-describedby="pg-link-note" data-ready disabled>Copy link</button>
+        <button type="button" class="pg-btn" data-download data-ready disabled>Download project</button>
+        <button type="button" class="pg-btn" data-reset disabled>Reset</button>
+      </div>
+      <p class="pg-linknote" id="pg-link-note" data-link-note hidden></p>
     </div>
 
-    <section class="pg-panel pg-source" aria-label="Lucid source">
-      <div class="pg-head" role="tablist" aria-label="Files of the example" data-src-tabs>
-        {[example.file, ...example.imports].map((path, i) => <button type="button" role="tab" class="pg-tab" id={`pg-file-${i}`} aria-controls="pg-source-panel" aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1} data-path={path}>{path}</button>)}
+    <section class="pg-panel pg-files" aria-labelledby="pg-files-title" data-hides>
+      <div class="pg-head"><h2 class="pg-files__title" id="pg-files-title">Files</h2></div>
+      <p class="pg-about" data-about set:html={about(example)} />
+      <label class="pg-filepick"><span class="pg-sr">File in the editor</span>
+        <select id="pg-file" set:html={fileOptions(files, active)} />
+      </label>
+      <ul class="pg-filelist" role="list" aria-labelledby="pg-files-title" data-files set:html={fileRows(files, active)} />
+      <div class="pg-files__actions" data-hidden-by-form>
+        <button type="button" class="pg-btn pg-btn--small" data-new-contract data-ready disabled>New contract</button>
+        <button type="button" class="pg-btn pg-btn--small" data-new-file data-ready disabled>New file</button>
       </div>
-      <div class="pg-scroll" id="pg-source-panel" role="tabpanel" aria-labelledby="pg-file-0">
+      <form class="pg-form" data-new hidden>
+        <label class="pg-form__label" for="pg-new-input" data-form-label>New contract</label>
+        <input class="pg-form__input" id="pg-new-input" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="pg-new-hint pg-new-error">
+        <p class="pg-form__hint" id="pg-new-hint" data-form-hint></p>
+        <p class="pg-form__error" id="pg-new-error" data-form-error role="alert" hidden></p>
+        <div class="pg-form__actions">
+          <button type="submit" class="pg-btn pg-btn--primary pg-btn--small">Create</button>
+          <button type="button" class="pg-btn pg-btn--small" data-form-cancel>Cancel</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="pg-panel pg-source" aria-label="Editor">
+      <div class="pg-head pg-filehead" data-hides>
+        <span class="pg-filehead__path" data-file-path data-hidden-by-form>{active}</span>
+        <span class="pg-filehead__kind" data-file-kind data-hidden-by-form>{kind.text}</span>
+        <span class="pg-grow" data-hidden-by-form></span>
+        <span class="pg-filehead__actions" data-file-actions data-hidden-by-form>
+          <button type="button" class="pg-btn pg-btn--small" data-rename-file data-ready disabled>Rename</button>
+          <button type="button" class="pg-btn pg-btn--small" data-delete-file data-ready disabled>Delete</button>
+        </span>
+        <form class="pg-form pg-form--inline" data-rename hidden>
+          <label class="pg-sr" for="pg-rename-input" data-form-label>Rename</label>
+          <input class="pg-form__input" id="pg-rename-input" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="pg-rename-hint pg-rename-error">
+          <button type="submit" class="pg-btn pg-btn--primary pg-btn--small">Rename</button>
+          <button type="button" class="pg-btn pg-btn--small" data-form-cancel>Cancel</button>
+          <p class="pg-form__hint" id="pg-rename-hint" data-form-hint></p>
+          <p class="pg-form__error" id="pg-rename-error" data-form-error role="alert" hidden></p>
+        </form>
+      </div>
+      <div class="pg-offer" data-offer hidden>
+        <p data-offer-text></p>
+        <button type="button" class="pg-btn pg-btn--small" data-add>Add to lucid.json</button>
+      </div>
+      <div class="pg-scroll" id="pg-source-panel">
         <div class="pg-stack">
           <div class="pg-gutter pg-code" aria-hidden="true" data-lines={count}>{Array.from({ length: count }, (_, i) => i + 1).join('\n')}</div>
           <div class="pg-cell">
             <pre class="pg-code pg-layer" aria-hidden="true" set:html={lines(source, 'lucid').join('\n') + '\n'} />
-            <textarea class="pg-code pg-input" aria-label={`Lucid source, ${example.file}`} spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" readonly>{source}</textarea>
+            <textarea class="pg-code pg-input" aria-label={`Lucid source, ${active}`} spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" readonly>{source}</textarea>
           </div>
         </div>
       </div>
     </section>
 
     <section class="pg-panel pg-output" aria-label="Clarity">
-      <div class="pg-head" role="tablist" data-out-tabs><span class="pg-tab" aria-selected="true">{example.contract}.clar</span></div>
+      <div class="pg-head" role="tablist" aria-label="Contracts compiled" data-out-tabs><span class="pg-tab" aria-selected="true">{kind.name}.clar</span></div>
+      <p class="pg-outnote" data-out-note hidden>The Clarity of the last build: lucidc refuses the project as it is now.</p>
       <div class="pg-scroll"><pre class="pg-code" data-out-code set:html={lines(clarity.replace(/\n$/, ''), 'clarity').join('\n') + '\n'} /></div>
     </section>
 
     <section class="pg-panel pg-problems" aria-label="Problems">
       <div class="pg-head"><span class="pg-tab" aria-selected="true">Problems <span data-problems-count></span></span></div>
-      <div class="pg-scroll"><ul class="pg-list" data-problems></ul><p class="pg-empty" data-problems-empty>No problem: lucidc reports its errors and warnings here, at their place in the source.</p></div>
+      <div class="pg-scroll"><ul class="pg-list" data-problems></ul><p class="pg-empty" data-problems-empty>No problem: lucidc reports its errors and warnings here, each at its place in a file of the project.</p></div>
     </section>
 
     <section class="pg-panel pg-run" aria-label="Clarinet">
       <div class="pg-head"><span class="pg-tab" aria-selected="true">Validate and run</span></div>
       <div class="pg-scroll pg-runbox" data-run data-sdk-version={sdkVersion} data-sdk-size={sdkSize} data-sdk-gzip={sdkGzip}>
-        <p>Clarinet validates the Clarity and runs it in a simnet, in this page, with the Clarinet SDK for the Web {sdkVersion} ({sdkSize}). It loads in the background once the compiler has compiled the example.</p>
+        <p>Clarinet validates the Clarity and runs it in a simnet, in this page, with the Clarinet SDK for the Web {sdkVersion} ({sdkSize}). It loads in the background once the compiler has built the project.</p>
       </div>
     </section>
 
     <p class="pg-foot">
-      Compiled in your browser by lucidc {data.version}, built for WebAssembly: the same compiler as the command line.
+      Built in your browser by lucidc {data.version}, compiled to WebAssembly: the compiler of the command line, which builds the project as <code>lucidc build</code> does.
+      Your changes stay in this browser, a draft for each example; a link carries them, and <i>Download project</i> gives the project as <code>lucidc new</code> writes it.
       Validated and run by the <a href={SDK_LICENCES[0].home}>Clarinet SDK for the Web</a> {sdkVersion}, under the GPL-3.0 (<a href={`${base}${SDK_LICENCES[0].file}`}>its licence</a>; <a href={`${base}licences/`}>the others it bundles</a>).
       Clarinet's lints are not run here: <code>lucidc build</code> reports them.
       <noscript>The playground needs JavaScript and WebAssembly.</noscript>

@@ -1,6 +1,7 @@
-// Code as HTML for the playground: Shiki's fine-grained core with the two grammars and the two
-// themes of the site's code blocks (lib/palette.mjs, carried by the playground's data) and its
-// JavaScript regular expression engine, so the colours are those of the documentation. Each
+// Code as HTML for the playground: Shiki's fine-grained core with the grammars and the two themes
+// of the site's code blocks (lib/palette.mjs, carried by the playground's data: Lucid, Clarity,
+// and JSON for the manifest) and its JavaScript regular expression engine, so the colours are
+// those of the documentation; any other file is plain text (`text`). Each
 // token carries its colour in both themes (--l, --d); the ranges of the diagnostics are
 // underlined. The page is rendered with it at build time and in the browser.
 import { createHighlighterCoreSync } from 'shiki/core';
@@ -11,7 +12,7 @@ const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&
 export function highlighter(data) {
   const shiki = createHighlighterCoreSync({
     themes: [data.themes.light, data.themes.dark],
-    langs: [data.grammars.lucid, data.grammars.clarity],
+    langs: [data.grammars.lucid, data.grammars.clarity, data.grammars.json],
     engine: createJavaScriptRegexEngine(),
   });
   const themes = { light: data.themes.light.name, dark: data.themes.dark.name };

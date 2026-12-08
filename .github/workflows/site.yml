@@ -62,8 +62,8 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/clarinet" clarinet
           echo "$RUNNER_TEMP/clarinet" >> "$GITHUB_PATH"
 
-      # The command-line reference is the help of this lucidc; the playground runs it built for
-      # WebAssembly.
+      # The command-line reference is the help of this lucidc, and the templates of the playground
+      # are written by its `lucidc new`; the playground runs it built for WebAssembly.
       - run: cargo build --release --locked
       - name: Build lucidc for WebAssembly
         run: wasm/build.sh

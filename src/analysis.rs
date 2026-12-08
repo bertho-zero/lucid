@@ -146,13 +146,38 @@ pub fn analyse(
             );
             return Err(refused("dependencies", Some(i), message));
         }
-        let interface = sources
-            .read(path)
+        // A file that the dependency lacks refuses the build here, in the module as natively,
+        // where Clarinet's workspace found it missing (v0.16, step 16b-2): its source, and the
+        // interface of a deployed contract, which `lucidc deps add` fetches with it. At the
+        // dependency's `source` in the manifest.
+        let source = sources.read(path);
+        let beside = path.with_extension("json");
+        let fetched = |file: &Path| {
+            format!(
+                "{}: missing; `lucidc deps add {id}` fetches the source and the interface of the \
+                 deployed contract",
+                file.display()
+            )
+        };
+        let missing = match (&source, id.contains('.')) {
+            (Err(e), false) => Some(format!("{}: {e}", path.display())),
+            (Err(_), true) => Some(fetched(path)),
+            (Ok(_), true) if sources.read(&beside).is_err() => Some(fetched(&beside)),
+            _ => None,
+        };
+        if let Some(message) = missing {
+            return Err(match manifest {
+                Some(manifest) => manifest
+                    .entry_error("dependencies", i, "source", message)
+                    .into(),
+                None => setup.fail(message),
+            });
+        }
+        let interface = source
             .ok()
             .and_then(|source| names::Interface::from_clarity(&source));
         // The `.json` beside the source types its results when it is the contract's interface,
         // which holds `functions` (v0.15); without them, it gives the epoch and the version only.
-        let beside = path.with_extension("json");
         let typed = sources
             .read(&beside)
             .ok()

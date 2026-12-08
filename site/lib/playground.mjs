@@ -1,53 +1,134 @@
 // What the playground needs, prepared by lib/sync.mjs at each build into src/generated/: the
-// compiler for WebAssembly (wasm/build.sh), and one JSON file with the examples as lucid.json
-// deploys them, the files they import, the SIP traits that Clarinet needs beside them, and the
-// grammars and themes of the site's code blocks, which Shiki uses in the page.
-import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, posix, relative } from 'node:path';
+// compiler for WebAssembly (wasm/build.sh), and one JSON file with the examples, each a project as
+// `lucidc new` writes it, the SIP traits that Clarinet needs beside them, and the grammars and
+// themes of the site's code blocks, which Shiki uses in the page.
+//
+// The examples (v0.16, step 16b-2): the templates of `lucidc new`, written here by running it, and
+// Token, Asset Reader and Fallback, each a project of one contract laid out as the template
+// `token` is. A project is its files by their path from the folder of its manifest (`lucid.json`,
+// `src/…`), what the page edits and builds, and the files that `lucidc new` adds beside them
+// (`.gitignore`, `README.md`), which only the download holds.
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, sep } from 'node:path';
+import json from '@shikijs/langs/json';
 import { EXAMPLE_GROUPS, kebab } from './curation.mjs';
 import { clarityGrammar, lucidDark, lucidGrammar, lucidLight } from './palette.mjs';
-import { LUCID_WASM, REPO } from './paths.mjs';
+import { LUCID_WASM, LUCIDC, REPO } from './paths.mjs';
 
 const read = f => readFileSync(join(REPO, f), 'utf8');
-const lucidFiles = dir => readdirSync(join(REPO, dir), { withFileTypes: true }).flatMap(e =>
-  e.isDirectory() ? lucidFiles(join(dir, e.name)) : e.name.endsWith('.luc') ? [join(dir, e.name)] : []);
+// The files of a folder, by their path from it, with `/` whatever the system.
+const filesOf = dir => Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true })
+  .filter(e => e.isFile())
+  .map(e => {
+    const path = join(e.parentPath, e.name);
+    return [relative(dir, path).split(sep).join('/'), readFileSync(path, 'utf8')];
+  }));
+// What the page edits: the manifest and the sources; the rest is what the download adds.
+const isProject = path => path === 'lucid.json' || path.startsWith('src/');
+const split = files => {
+  const project = {}, extras = {};
+  for (const [path, text] of Object.entries(files)) (isProject(path) ? project : extras)[path] = text;
+  return { project, extras };
+};
+
+// The templates of `lucidc new`, written into a temporary folder by the compiler of the site.
+function templates() {
+  if (!existsSync(LUCIDC)) throw new Error(`site: ${LUCIDC} not found: build the compiler first (cargo build --release --locked), or set LUCIDC`);
+  const help = execFileSync(LUCIDC, ['new', '--help'], { encoding: 'utf8' });
+  const names = help.match(/--template ([a-z|]+)\]/)?.[1].split('|');
+  if (!names?.length) throw new Error('site: the templates are not in `lucidc new --help`');
+  const top = tmpdir();
+  const folder = mkdtempSync(join(top, 'lucid-playground-'));
+  if (!folder.startsWith(join(top, 'lucid-playground-'))) throw new Error(`site: unexpected temporary folder ${folder}`);
+  try {
+    return names.map(name => {
+      execFileSync(LUCIDC, ['new', name, '--template', name], { cwd: folder, encoding: 'utf8' });
+      const files = filesOf(join(folder, name));
+      const what = files['README.md']?.match(/from the template `[a-z]+` of `lucidc new`: (.+)\.\n/)?.[1];
+      if (!what) throw new Error(`site: the README of the template ${name} does not say what it holds`);
+      return { name, what, files };
+    });
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
 
 export function playgroundData() {
   const manifest = JSON.parse(read('lucid.json'));
-  // Every source of examples/, by its path from that folder: the compiler reads what it imports.
-  const files = Object.fromEntries(lucidFiles('examples').map(f => [relative('examples', f), read(f)]));
-  const byName = new Map(manifest.contracts.map(c => [c.name, relative('examples', c.source)]));
-  const examples = EXAMPLE_GROUPS.flatMap(([, names]) => names).map(name => {
-    const file = `${name}.luc`;
-    const contract = manifest.contracts.find(c => c.source === `examples/${file}`);
-    if (!contract) throw new Error(`site: examples/${file} is not in lucid.json`);
-    // The files it imports (`from "./path.luc"`), and theirs: the playground edits them beside it.
-    const imports = [];
-    const importsOf = source => {
-      for (const [, path] of files[source].matchAll(/\bfrom\s+"(\.{1,2}\/[^"]+)"/g)) {
-        const target = posix.normalize(posix.join(posix.dirname(source), path));
-        if (!files[target]) throw new Error(`site: examples/${source} imports ${path}, which is not in examples/`);
-        if (target === file || imports.includes(target)) continue;
-        imports.push(target);
-        importsOf(target);
-      }
-    };
-    importsOf(file);
-    // The contracts it imports by name (`from .name;`), and theirs, as `--dep NAME=FILE`: their
-    // Clarity is shown, their source is not edited.
-    const dependencies = [];
-    const visit = source => {
-      for (const [, called] of files[source].matchAll(/\bfrom\s+\.([\w-]+)\s*;/g)) {
-        const dep = called.replace(/_/g, '-');
-        if (!byName.has(dep)) throw new Error(`site: examples/${source} imports .${called}, which lucid.json does not deploy`);
-        if (dep === contract.name || dependencies.some(d => d.name === dep)) continue;
-        dependencies.push({ name: dep, file: byName.get(dep) });
-        visit(byName.get(dep));
-      }
-    };
-    visit(file);
-    return { name, slug: kebab(name), contract: contract.name, file, imports, dependencies };
+  const written = templates();
+  const token = written.find(t => t.name === 'token');
+  if (!token) throw new Error('site: `lucidc new` has no template token');
+  // The pin of the templates is the compiler's version, which the module of the page has too.
+  const version = JSON.parse(token.files['lucid.json']).lucidc;
+  if (version !== manifest.lucidc) throw new Error(`site: lucidc new pins ${version}, lucid.json ${manifest.lucidc}: rebuild the compiler`);
+  // The first file the editor shows: the contract named as the template (Marketplace, Dao), or
+  // the first contract.
+  const opened = (files, name) => {
+    const sources = JSON.parse(files['lucid.json']).contracts.map(c => c.source);
+    return sources.find(s => s === `src/${name.replace(/(^|-)([a-z])/g, (m, d, c) => c.toUpperCase())}.luc`) ?? sources[0];
+  };
+  const examples = written.map(t => {
+    const { project, extras } = split(t.files);
+    const what = `${t.what[0].toUpperCase()}${t.what.slice(1)}.`;
+    return { kind: 'template', slug: t.name, label: t.name, what, files: project, extras, open: opened(project, t.name) };
   });
+  // Token, Asset Reader and Fallback: the project of the template token, its contract replaced.
+  const [coin] = JSON.parse(token.files['lucid.json']).contracts;
+  const coinEntry = `{ "name": "${coin.name}", "source": "${coin.source}" }`;
+  const singles = ['Token', 'AssetReader', 'Fallback'];
+  for (const name of singles) {
+    const contract = manifest.contracts.find(c => c.source === `examples/${name}.luc`);
+    if (!contract) throw new Error(`site: examples/${name}.luc is not in lucid.json`);
+    const source = `src/${name}.luc`;
+    const lucidJson = token.files['lucid.json'].replace(coinEntry, `{ "name": "${contract.name}", "source": "${source}" }`);
+    if (lucidJson === token.files['lucid.json']) throw new Error('site: the manifest of the template token changed: update lib/playground.mjs');
+    const label = name.replace(/([a-z])([A-Z])/g, '$1 $2');
+    const slug = kebab(name);
+    const intro = /^# token\n\nA Lucid project from the template `token` of `lucidc new`: [^\n]+\n/;
+    if (!intro.test(token.files['README.md'])) throw new Error('site: the README of the template token changed: update lib/playground.mjs');
+    const readme = token.files['README.md'].replace(intro, `# ${slug}\n\nA Lucid project from the playground of Lucid: the example ${label}.\n`);
+    // What it is: the first sentence of the doc comment of its contract.
+    const text = read(`examples/${name}.luc`);
+    const doc = text.match(/((?:^\/\/\/.*\n)+)contract /m)?.[1].replace(/^\/\/\/ ?/gm, '').replace(/\s+/g, ' ').trim();
+    const what = doc?.match(/^.*?\.(?=\s|$)/)?.[0];
+    if (!what) throw new Error(`site: examples/${name}.luc has no doc comment before its contract`);
+    examples.push({
+      kind: 'example', slug, label, what,
+      files: { 'lucid.json': lucidJson, [source]: text },
+      extras: { ...split(token.files).extras, 'README.md': readme },
+      open: source,
+    });
+  }
+  for (const e of examples) {
+    e.key = `${e.kind}=${e.slug}`;
+    // Every file of a project builds from its folder: an import out of it would not.
+    for (const [path, text] of Object.entries(e.files)) {
+      for (const [, imported] of text.matchAll(/\bfrom\s+"(\.{1,2}\/[^"]+)"/g)) {
+        const target = new URL(imported, `file:///p/${path}`).pathname.slice(3);
+        if (!(target in e.files)) throw new Error(`site: ${e.key}: ${path} imports ${imported}, which the project does not hold`);
+      }
+    }
+  }
+  // The links of the playground before v0.16, `#example=collectible&files=…`: each example of
+  // examples/ by its slug, with the project that holds it, the smallest, and its file there. The
+  // paths of such a link are from examples/, those of a project from its manifest's folder, `src/`.
+  const legacy = {};
+  for (const name of EXAMPLE_GROUPS.flatMap(([, names]) => names)) {
+    const file = `src/${name}.luc`;
+    const home = examples.filter(e => file in e.files).sort((a, b) => Object.keys(a.files).length - Object.keys(b.files).length)[0];
+    if (!home) throw new Error(`site: examples/${name}.luc is in no project of the playground`);
+    legacy[kebab(name)] = { key: home.key, open: file };
+  }
+  // The texts once: the projects share their sources.
+  const texts = [];
+  const index = new Map();
+  const shared = files => Object.fromEntries(Object.entries(files).map(([path, text]) => {
+    if (!index.has(text)) { index.set(text, texts.length); texts.push(text); }
+    return [path, index.get(text)];
+  }));
+  for (const e of examples) { e.files = shared(e.files); e.extras = shared(e.extras); }
   // The SIP traits that the examples implement or take, deployed at their mainnet address.
   const traitDir = join(REPO, 'src', 'traits');
   const traits = readdirSync(traitDir).filter(f => f.endsWith('.clar')).map(f => {
@@ -58,11 +139,21 @@ export function playgroundData() {
     return { id, source: readFileSync(join(traitDir, f), 'utf8'), version, epoch };
   });
   return {
-    version: manifest.lucidc,
-    examples, files, traits,
-    grammars: { lucid: lucidGrammar(), clarity: clarityGrammar() },
+    version, examples, legacy, texts, traits,
+    // The examples of the select, in its groups.
+    groups: [['Templates of lucidc new', examples.filter(e => e.kind === 'template').map(e => e.key)], ['Examples', examples.filter(e => e.kind === 'example').map(e => e.key)]],
+    grammars: { lucid: lucidGrammar(), clarity: clarityGrammar(), json: json[0] },
     themes: { light: lucidLight, dark: lucidDark },
   };
+}
+
+// The link of the playground that opens an example of examples/, by its slug: the project that
+// holds it, and its file when the project opens another first (`#template=dao&file=src/Council.luc`).
+export function playgroundLink(data, slug) {
+  const home = data.legacy[slug];
+  if (!home) throw new Error(`site: the example ${slug} is in no project of the playground`);
+  const project = data.examples.find(e => e.key === home.key);
+  return `#${home.key}${home.open === project.open ? '' : `&file=${home.open}`}`;
 }
 
 // The module of wasm/build.sh, copied beside the data; the build fails without it.

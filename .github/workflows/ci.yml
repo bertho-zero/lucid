@@ -202,8 +202,8 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/clarinet" clarinet
           echo "$RUNNER_TEMP/clarinet" >> "$GITHUB_PATH"
 
-      # The command-line reference is the help of this lucidc; the playground runs it built for
-      # WebAssembly.
+      # The command-line reference is the help of this lucidc, and the templates of the playground
+      # are written by its `lucidc new`; the playground runs it built for WebAssembly.
       - run: cargo build --release --locked
       - name: Build lucidc for WebAssembly
         run: wasm/build.sh
@@ -211,6 +211,7 @@ jobs:
       - run: npm ci --ignore-scripts --prefix site
       - run: npm run build --prefix site
       - run: npm run check-links --prefix site
-      # The playground in the Chrome of the runner: the examples compiled, an error at its range,
-      # a link that keeps the source, a validation by the Clarinet SDK and calls.
+      # The playground in the Chrome of the runner: the examples built, errors at their range, the
+      # files and the manifest edited, links and drafts, a download built by lucidc build, a
+      # validation by the Clarinet SDK and calls.
       - run: npm test --prefix site

@@ -323,7 +323,7 @@ fn add(path: &Path, id: &str, api: Option<&str>) -> Result<(), Failure> {
             contract.id, contract.publish_height
         ));
     }
-    let edited = with_dependencies(&text, &entries).map_err(|e| {
+    let edited = manifest::with_entries(&text, "dependencies", &entries).map_err(|e| {
         project(format!(
             "{}: {e}; add to its `dependencies`: {}",
             path.display(),
@@ -421,145 +421,6 @@ fn check(path: &Path, api: Option<&str>) -> Result<(), Failure> {
     Err(Failure(problems))
 }
 
-// The manifest `text` with `entries` added to its `dependencies`, written as its entries are: on
-// their own lines at their indentation, or on the line of the list; the list added after the
-// last key when there is none, its entries on their own lines when the keys are. The rest of
-// the text is kept byte for byte. The result is read again: an edit that does not give the
-// manifest with these entries, and nothing else, is refused.
-fn with_dependencies(text: &str, entries: &[String]) -> Result<String, String> {
-    // The keys of the root object: where the last one starts, where the list of `dependencies`
-    // opens and closes, where the value of the last key ends, and where the object closes.
-    let bytes = text.as_bytes();
-    let (mut depth, mut string, mut escaped) = (0usize, false, false);
-    let mut quote = None;
-    let mut last_key = None;
-    let mut pending = None;
-    let mut list: Option<(usize, usize, Option<usize>)> = None;
-    let mut value_end = None;
-    let mut root_end = None;
-    for (i, &b) in bytes.iter().enumerate() {
-        if string {
-            match b {
-                _ if escaped => escaped = false,
-                b'\\' => escaped = true,
-                b'"' => {
-                    string = false;
-                    if let Some(start) = quote.take() {
-                        if text[i + 1..].trim_start().starts_with(':') {
-                            last_key = Some(start);
-                            pending = (&text[start + 1..i] == "dependencies").then_some(start);
-                        } else {
-                            value_end = Some(i);
-                        }
-                    }
-                }
-                _ => {}
-            }
-            continue;
-        }
-        match b {
-            b'"' => {
-                string = true;
-                if depth == 1 {
-                    quote = Some(i);
-                    pending = None;
-                }
-            }
-            b'[' | b'{' => {
-                if depth == 1 {
-                    if let (b'[', Some(start)) = (b, pending) {
-                        list = Some((start, i, None));
-                    }
-                    pending = None;
-                }
-                depth += 1;
-            }
-            b']' | b'}' => {
-                depth = depth.saturating_sub(1);
-                match depth {
-                    0 => {
-                        root_end = Some(i);
-                        break;
-                    }
-                    1 => {
-                        value_end = Some(i);
-                        if let Some((start, open, None)) = list {
-                            list = Some((start, open, Some(i)));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            b',' | b':' => {}
-            _ if depth == 1 && !b.is_ascii_whitespace() => {
-                value_end = Some(i);
-                pending = None;
-            }
-            _ => {}
-        }
-    }
-    root_end.ok_or("its root is not an object")?;
-    // The spaces before `at` on its line, when nothing else is before it.
-    let indent_of = |at: usize| -> Option<&str> {
-        let line = text[..at].rfind('\n').map_or(0, |n| n + 1);
-        let prefix = &text[line..at];
-        prefix.trim().is_empty().then_some(prefix)
-    };
-    let lines = |indent: &str| -> String {
-        entries
-            .iter()
-            .map(|entry| format!("\n{indent}{entry}"))
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    let out = match list {
-        Some((_, open, Some(close))) if !text[open + 1..close].trim().is_empty() => {
-            let inside = &text[open + 1..close];
-            let first = open + 1 + (inside.len() - inside.trim_start().len());
-            let last = text[..close].trim_end().len();
-            let added = match indent_of(first) {
-                Some(indent) => format!(",{}", lines(indent).trim_start_matches(',')),
-                None => format!(", {}", entries.join(", ")),
-            };
-            format!("{}{added}{}", &text[..last], &text[last..])
-        }
-        Some((start, open, Some(close))) => {
-            let added = match indent_of(start) {
-                Some(indent) => format!("{}\n{indent}", lines(&format!("{indent}  "))),
-                None => format!(" {} ", entries.join(", ")),
-            };
-            format!("{}{added}{}", &text[..open + 1], &text[close..])
-        }
-        Some((_, _, None)) => return Err("its `dependencies` is not closed".into()),
-        None => {
-            let end = value_end.ok_or("it has no key")? + 1;
-            let added = match last_key.and_then(indent_of) {
-                Some(indent) => format!(
-                    ",\n{indent}\"dependencies\": [{}\n{indent}]",
-                    lines(&format!("{indent}  "))
-                ),
-                None => format!(", \"dependencies\": [ {} ]", entries.join(", ")),
-            };
-            format!("{}{added}{}", &text[..end], &text[end..])
-        }
-    };
-    // The manifest with these entries, and nothing else changed.
-    let mut expected: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let added = entries
-        .iter()
-        .map(|e| serde_json::from_str::<Value>(e).map_err(|e| e.to_string()))
-        .collect::<Result<Vec<_>, _>>()?;
-    match expected.get_mut("dependencies") {
-        Some(Value::Array(list)) => list.extend(added),
-        _ => expected["dependencies"] = Value::Array(added),
-    }
-    let written: Value = serde_json::from_str(&out).map_err(|e| e.to_string())?;
-    if written != expected {
-        return Err("it could not be edited in place".into());
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -582,56 +443,6 @@ mod tests {
                 "SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard",
                 "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.registry",
             ]
-        );
-    }
-
-    // The entries added as the others are written: on their lines, inline, in an empty list, in
-    // a list added after the last key, on its lines or inline; a bracket or a key in a string.
-    #[test]
-    fn the_manifest_keeps_its_layout() {
-        let entry =
-            r#"{ "name": "SP2.x", "source": "deps/SP2.x.clar", "publish_height": 7 }"#.to_owned();
-        let cases = [
-            (
-                "{ \"contracts\": [ { \"name\": \"a\", \"source\": \"A.luc\" } ],\n  \"dependencies\": [\n    { \"name\": \"b\", \"source\": \"b.clar\" } ] }\n",
-                "{ \"contracts\": [ { \"name\": \"a\", \"source\": \"A.luc\" } ],\n  \"dependencies\": [\n    { \"name\": \"b\", \"source\": \"b.clar\" },\n    ENTRY ] }\n",
-            ),
-            (
-                "{\"contracts\": [], \"dependencies\": [{\"name\": \"b\", \"source\": \"b.clar\"}]}",
-                "{\"contracts\": [], \"dependencies\": [{\"name\": \"b\", \"source\": \"b.clar\"}, ENTRY]}",
-            ),
-            (
-                "{\n  \"contracts\": [],\n  \"dependencies\": []\n}\n",
-                "{\n  \"contracts\": [],\n  \"dependencies\": [\n    ENTRY\n  ]\n}\n",
-            ),
-            (
-                "{\n  \"lucidc\": \"0.16.0-dev\",\n  \"contracts\": [\n    { \"name\": \"a\", \"source\": \"A.luc\" }\n  ]\n}\n",
-                "{\n  \"lucidc\": \"0.16.0-dev\",\n  \"contracts\": [\n    { \"name\": \"a\", \"source\": \"A.luc\" }\n  ],\n  \"dependencies\": [\n    ENTRY\n  ]\n}\n",
-            ),
-            (
-                "{\"contracts\": [{\"name\": \"a]\", \"source\": \"dependencies\"}]}",
-                "{\"contracts\": [{\"name\": \"a]\", \"source\": \"dependencies\"}], \"dependencies\": [ ENTRY ]}",
-            ),
-        ];
-        for (before, after) in cases {
-            let edited = with_dependencies(before, std::slice::from_ref(&entry));
-            assert_eq!(
-                edited.as_deref(),
-                Ok(after.replace("ENTRY", &entry).as_str()),
-                "{before}"
-            );
-        }
-        // Two entries on the lines of the list.
-        let two = [entry.clone(), entry.replace("SP2.x", "SP2.y")];
-        let edited =
-            with_dependencies("{\n  \"contracts\": [],\n  \"dependencies\": []\n}\n", &two);
-        assert_eq!(
-            edited.as_deref(),
-            Ok(format!(
-                "{{\n  \"contracts\": [],\n  \"dependencies\": [\n    {},\n    {}\n  ]\n}}\n",
-                two[0], two[1]
-            )
-            .as_str())
         );
     }
 }

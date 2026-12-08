@@ -1,25 +1,38 @@
-// The playground in a browser, on the built site (site/dist): every example compiles to the Clarity
-// of examples/clarity/, while the Clarinet SDK loads by itself; an error is underlined at its range
-// and listed; a link with the source reopens it; the SDK validates the token with no click, runs a
-// public and a read-only function, and refuses what only Clarinet refuses; a failed load says so
-// and a retry loads it; under save-data, nothing loads until the button.
-// Prints what it measured: the loads, a compilation, the validation, a call.
+// The playground in a browser, on the built site (site/dist): a project built in the page as
+// `lucidc build` builds it (v0.16, step 16b-2). Every example, the templates of `lucidc new`
+// included, opens with its files and builds to the Clarity of examples/clarity/, while the
+// Clarinet SDK loads by itself; an error is underlined at its range and listed with its file, in a
+// contract, in a module and in lucid.json; New contract adds its entry to lucid.json, a contract
+// written by hand is offered to it, a file is renamed and deleted with the manifest; links open in
+// both directions, those of the playground before v0.16 included; past 8,000 characters the link
+// gives way to the download, whose .zip is laid out as `lucidc new` writes it, pinned, and built
+// by `lucidc build` to the page's Clarity; a draft is kept, and a link does not replace it until
+// an edit; the SDK validates every contract of a project and runs a call on one of them, and
+// refuses what only Clarinet refuses; a failed load says so and a retry loads it; under
+// save-data, nothing loads until the button.
+// Prints what it measured: the loads, the first compilation, a keystroke, the validations.
 //
 // Usage: node tests/playground.mjs   (after npm run build; CHROME: the browser to drive, by
-// default the Chrome that Playwright finds as the channel "chrome")
+// default the Chrome that Playwright finds as the channel "chrome"; LUCIDC and CLARINET as for
+// the build of the site)
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deflateRawSync } from 'node:zlib';
+import { crc32, deflateRawSync } from 'node:zlib';
 import { chromium } from 'playwright-core';
+import { LUCIDC } from '../lib/paths.mjs';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repo = join(site, '..');
 const dist = join(site, 'dist');
 const BASE = '/lucid/';
 assert.ok(existsSync(join(dist, 'playground', 'index.html')), 'site/dist has no playground: run npm run build first');
+const read = path => readFileSync(join(repo, path), 'utf8');
+const clarityOf = name => read(`examples/clarity/${name}.clar`);
 
 // The built site under its base, as GitHub Pages serves it.
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml' };
@@ -34,21 +47,77 @@ const server = createServer((req, res) => {
 });
 await new Promise(done => server.listen(0, '127.0.0.1', done));
 const origin = `http://127.0.0.1:${server.address().port}`;
+const playground = `${origin}${BASE}playground/`;
+const b64url = buf => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const packed = value => b64url(deflateRawSync(Buffer.from(typeof value === 'string' ? value : JSON.stringify(value))));
 
+// The entries of a .zip, each checked against its CRC-32: stored, as the page writes them.
+function unzip(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const end = bytes.length - 22;
+  assert.equal(view.getUint32(end, true), 0x06054b50, 'no end record at the end of the .zip');
+  const count = view.getUint16(end + 10, true);
+  let at = view.getUint32(end + 16, true);
+  const entries = new Map();
+  for (let i = 0; i < count; i++) {
+    assert.equal(view.getUint32(at, true), 0x02014b50, 'not an entry of the central directory');
+    const [method, crc, size, nameLength, local] = [view.getUint16(at + 10, true), view.getUint32(at + 16, true), view.getUint32(at + 20, true), view.getUint16(at + 28, true), view.getUint32(at + 42, true)];
+    const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    assert.equal(method, 0, `${name}: not stored`);
+    assert.equal(view.getUint32(local, true), 0x04034b50, `${name}: no local header`);
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    const data = bytes.subarray(start, start + size);
+    assert.equal(crc32(data), crc, `${name}: its CRC-32 differs`);
+    entries.set(name, new TextDecoder().decode(data));
+    at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+  }
+  return entries;
+}
+
+// The templates of `lucidc new` and the download, written in a temporary folder, removed at the end.
+const scratch = mkdtempSync(join(tmpdir(), 'lucid-playground-test-'));
+assert.ok(scratch.startsWith(join(tmpdir(), 'lucid-playground-test-')));
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
 const outside = [];
 const errors = [];
-try {
-  const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+const watch = page => {
   page.on('request', r => { if (!r.url().startsWith(origin)) outside.push(r.url()); });
   page.on('pageerror', e => errors.push(e.message));
+  return page;
+};
+// A page in a context of its own (its own drafts), at `hash`, once the project is built.
+const fresh = async (hash = '', state = 'ok') => {
+  const page = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
+  await page.goto(`${playground}${hash}`);
+  await page.locator(`[data-lucid][data-state="${state}"]`).waitFor({ timeout: 30000 });
+  return page;
+};
+const built = page => page.evaluate(() => window.__playground.out);
+const filesOf = page => page.locator('[data-files] [data-path]').evaluateAll(rows => rows.map(r => r.dataset.path));
+const textOf = page => page.locator('textarea').inputValue();
+const open = (page, path) => page.click(`[data-files] [data-path="${path}"]`);
+// The page waits for a change to be built: its generation moves.
+const rebuilt = async (page, change) => {
+  const before = await page.evaluate(() => window.__playground.generation);
+  await change();
+  await page.waitForFunction(g => window.__playground.generation > g, before);
+};
+const lineOf = (text, part) => text.split('\n').findIndex(l => l.includes(part)) + 1;
+const columnOf = (text, part) => text.split('\n')[lineOf(text, part) - 1].indexOf(part) + 1;
+const marked = page => page.locator('.pg-layer .pg-mark--error').first();
+// The text underlined as an error, across the tokens that it spans.
+const underlined = async page => (await page.locator('.pg-layer .pg-mark--error').allTextContents()).join('');
+
+try {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = watch(await context.newPage());
   // The SDK's WebAssembly module is held back until the editor and the compiler have been used,
   // to show that they work while it loads.
   let release, asked = false;
   const gate = new Promise(done => (release = done));
   await page.route('**/clarinet_sdk_bg*.wasm', async route => { asked = true; await gate; await route.continue(); });
   const started = Date.now();
-  await page.goto(`${origin}${BASE}playground/`);
+  await page.goto(playground);
   const lucid = page.locator('[data-lucid]');
   const clarinet = page.locator('[data-clarinet]');
   await lucid.and(page.locator('[data-state="ok"]')).waitFor({ timeout: 30000 });
@@ -58,22 +127,44 @@ try {
   assert.match(await clarinet.textContent(), /Loading Clarinet/);
   assert.equal(await page.locator('[data-run] button').count(), 0, 'a button in the run panel while Clarinet loads by itself');
 
-  // 1–2. Every example: its Clarity is that of examples/clarity/, dependencies included.
-  const slugs = await page.locator('#pg-example option').evaluateAll(os => os.map(o => o.value));
-  for (const slug of slugs) {
-    await page.selectOption('#pg-example', slug);
+  // 1. Every example: its files listed, the manifest first; the Clarity of each contract that of
+  // examples/clarity/; a template as `lucidc new` writes it; the Clarity pane on the contract in
+  // the editor.
+  const keys = await page.locator('#pg-example option').evaluateAll(os => os.map(o => o.value));
+  assert.deepEqual(keys, ['template=token', 'template=nft', 'template=marketplace', 'template=dao', 'example=token', 'example=asset-reader', 'example=fallback']);
+  const contractsBuilt = new Set();
+  for (const key of keys) {
+    await rebuilt(page, () => page.selectOption('#pg-example', key));
     await lucid.and(page.locator('[data-state="ok"]')).waitFor();
-    const out = await page.evaluate(() => window.__playground.out);
-    assert.ok(out.contracts.length, `${slug}: no contract`);
+    const out = await built(page);
+    assert.ok(out.contracts.length, `${key}: no contract`);
     for (const c of out.contracts) {
-      assert.equal(c.clarity, readFileSync(join(repo, 'examples', 'clarity', `${c.name}.clar`), 'utf8'), `${slug}: the Clarity of ${c.name} differs from examples/clarity/`);
+      assert.equal(c.clarity, clarityOf(c.name), `${key}: the Clarity of ${c.name} differs from examples/clarity/`);
+      contractsBuilt.add(c.name);
     }
-    const shown = await page.locator('[data-out-code]').textContent();
-    assert.equal(shown, out.contracts[0].clarity, `${slug}: the Clarity pane does not show the compiled Clarity`);
+    const files = await filesOf(page);
+    assert.equal(files[0], 'lucid.json', `${key}: the manifest is not first`);
+    const [kind, slug] = key.split('=');
+    if (kind === 'template') {
+      execFileSync(LUCIDC, ['new', slug, '--template', slug], { cwd: scratch });
+      const manifest = readFileSync(join(scratch, slug, 'lucid.json'), 'utf8');
+      const sources = JSON.parse(manifest).contracts.map(c => c.source);
+      for (const path of files) assert.equal(await page.evaluate(p => window.__playground.files.get(p).text, path), readFileSync(join(scratch, slug, path), 'utf8'), `${key}: ${path} is not as lucidc new writes it`);
+      assert.ok(sources.every(s => files.includes(s)), `${key}: a contract of the template is missing`);
+    }
+    const active = await page.evaluate(() => window.__playground.active);
+    const contract = out.contracts.find(c => c.file === active);
+    assert.ok(contract, `${key}: the editor does not open a contract`);
+    assert.equal(await page.locator('[data-out-code]').textContent(), contract.clarity, `${key}: the Clarity pane does not show the contract in the editor`);
+    assert.equal(await page.locator('[data-out-tabs] [aria-selected="true"]').textContent(), `${contract.name}.clar`);
   }
-  // The highlighting of each keystroke, on the largest example: Shiki on the whole source.
-  await page.selectOption('#pg-example', 'collectible');
-  await lucid.and(page.locator('[data-state="ok"]')).waitFor();
+  assert.equal(contractsBuilt.size, 9, 'the examples do not build the 9 contracts of examples/clarity/');
+  assert.match(await page.locator('[data-about]').textContent(), /lazy fallback/);
+  await page.selectOption('#pg-example', 'template=nft');
+  assert.match(await page.locator('[data-about]').textContent(), /^Template nft of lucidc new\. A SIP-009 NFT/);
+  assert.deepEqual(await page.locator('[data-files] .pg-file__kind').allTextContents(), ['manifest', 'contract collectible', 'module']);
+
+  // The highlighting of each keystroke, on the largest source: Shiki on the whole file.
   await page.locator('textarea').focus();
   await page.keyboard.press('Control+End');
   const strokes = [];
@@ -82,20 +173,21 @@ try {
     strokes.push(await page.evaluate(() => window.__playground.timings.highlight));
   }
   strokes.sort((a, b) => a - b);
-  await page.selectOption('#pg-example', 'token');
-  await lucid.and(page.locator('[data-state="ok"]')).waitFor();
+  await page.click('[data-reset]');
+  await page.waitForFunction(() => window.__playground.origin === 'example');
 
-  // 3. An error, at its range in the editor and in the list; the link keeps the source.
-  const source = await page.locator('textarea').inputValue();
-  const broken = source.replace('require(amount > 0, ZERO_AMOUNT);', 'require(amont > 0, ZERO_AMOUNT);');
-  assert.notEqual(broken, source, 'the token example changed: update tests/playground.mjs');
-  const line = broken.split('\n').findIndex(l => l.includes('amont')) + 1;
-  const column = broken.split('\n')[line - 1].indexOf('amont') + 1;
+  // 2. An error in a contract, at its range in the editor and in the list, with its file; the
+  // link keeps it and opens it again in another browser.
+  await page.selectOption('#pg-example', 'example=token');
+  await lucid.and(page.locator('[data-state="ok"]')).waitFor();
+  const token = await textOf(page);
+  const broken = token.replace('require(amount > 0, ZERO_AMOUNT);', 'require(amont > 0, ZERO_AMOUNT);');
+  assert.notEqual(broken, token, 'the token example changed: update tests/playground.mjs');
+  const line = lineOf(broken, 'amont'), column = columnOf(broken, 'amont');
   await page.locator('textarea').fill(broken);
   await lucid.and(page.locator('[data-state="error"]')).waitFor();
-  const mark = page.locator('.pg-layer .pg-mark--error').first();
-  assert.equal(await mark.textContent(), 'amont', 'the error is not underlined on `amont`');
-  const markLine = await mark.evaluate(m => {
+  assert.equal(await marked(page).textContent(), 'amont', 'the error is not underlined on `amont`');
+  const markLine = await marked(page).evaluate(m => {
     const range = document.createRange();
     range.setStart(m.closest('.pg-layer'), 0);
     range.setEnd(m, 0);
@@ -103,83 +195,257 @@ try {
   });
   assert.equal(markLine, line, 'the underline is not on the line of the error');
   const problem = page.locator('[data-problems] li').first();
-  assert.match(await problem.textContent(), new RegExp(`Token\\.luc:${line}:${column}`), 'the list does not give the place of the error');
-  assert.match(await problem.textContent(), /amont/);
-  await page.waitForFunction(() => location.hash.includes('files='));
+  assert.match(await problem.textContent(), new RegExp(`src/Token\\.luc:${line}:${column}`), 'the list does not give the place of the error');
+  assert.match(await page.locator('[data-files] [data-path="src/Token.luc"]').textContent(), /1 error/);
+  // A refused build keeps the last Clarity, greyed, and says so.
+  assert.equal(await page.locator('[data-out-code]').textContent(), clarityOf('token'));
+  assert.ok(await page.locator('[data-out-note]').isVisible(), 'a refused build does not say that the Clarity is the last one');
+  await page.waitForFunction(() => location.hash.includes('edits='));
   const link = page.url();
-  const again = await (await browser.newContext()).newPage();
-  await again.goto(link);
-  await again.locator('[data-lucid][data-state="error"]').waitFor();
-  assert.equal(await again.locator('textarea').inputValue(), broken, 'the link does not reopen the source');
+  assert.match(link, /#example=token&edits=/);
+  const again = await fresh(link.slice(playground.length), 'error');
+  assert.equal(await textOf(again), broken, 'the link does not reopen the source');
+  assert.equal(await again.evaluate(() => window.__playground.origin), 'link');
   await again.context().close();
-
-  // 3b. The files an example imports have their own tab: an error in one is listed with its
-  // file, underlined in its tab and marked on it; the list switches to it; the link keeps every
-  // edited file; a link of the first playground, with the main source only, still opens.
-  await page.selectOption('#pg-example', 'collectible');
+  await page.click('[data-reset]');
   await lucid.and(page.locator('[data-state="ok"]')).waitFor();
-  const tabs = page.locator('[data-src-tabs] [role="tab"]');
-  assert.deepEqual(await tabs.allTextContents(), ['Collectible.luc', 'types/Sale.luc']);
-  const sale = readFileSync(join(repo, 'examples', 'types', 'Sale.luc'), 'utf8');
-  await page.click('[data-src-tabs] [data-path="types/Sale.luc"]');
-  assert.equal(await page.locator('[data-path="types/Sale.luc"]').getAttribute('aria-selected'), 'true');
-  assert.equal(await page.locator('textarea').inputValue(), sale);
+
+  // 3. A module of a template: its error listed with its file, underlined in it, its row marked;
+  // the list opens it from a problem and moves with the arrows.
+  await page.selectOption('#pg-example', 'template=nft');
+  await lucid.and(page.locator('[data-state="ok"]')).waitFor();
+  const sale = read('examples/types/Sale.luc');
+  await open(page, 'src/types/Sale.luc');
+  assert.equal(await page.locator('[data-path="src/types/Sale.luc"]').getAttribute('aria-current'), 'true');
+  assert.equal(await textOf(page), sale);
   const brokenSale = sale.replace('revision: uint,', 'revision uint,');
   assert.notEqual(brokenSale, sale, 'types/Sale.luc changed: update tests/playground.mjs');
-  const saleLine = brokenSale.split('\n').findIndex(l => l.includes('revision uint,')) + 1;
-  const saleColumn = brokenSale.split('\n')[saleLine - 1].indexOf('uint') + 1;
+  const saleLine = lineOf(brokenSale, 'revision uint,'), saleColumn = brokenSale.split('\n')[saleLine - 1].indexOf('uint') + 1;
   await page.locator('textarea').fill(brokenSale);
   await lucid.and(page.locator('[data-state="error"]')).waitFor();
-  const saleProblem = page.locator('[data-problems] li', { hasText: `types/Sale.luc:${saleLine}:${saleColumn}` });
-  assert.equal(await saleProblem.count(), 1, 'the error of types/Sale.luc is not listed with its file');
-  assert.equal(await page.locator('.pg-layer .pg-mark--error').first().textContent(), 'uint', 'the error is not underlined in its tab');
-  assert.equal(await page.locator('[data-path="types/Sale.luc"] .pg-tab__mark').count(), 1, 'the tab of the file has no error mark');
-  assert.equal(await page.locator('[data-path="Collectible.luc"] .pg-tab__mark').count(), 0);
-  // The keyboard moves between the tabs.
-  await page.locator('[data-path="types/Sale.luc"]').focus();
-  await page.keyboard.press('ArrowLeft');
-  assert.equal(await page.locator('[data-path="Collectible.luc"]').getAttribute('aria-selected'), 'true');
-  const main = readFileSync(join(repo, 'examples', 'Collectible.luc'), 'utf8');
-  assert.equal(await page.locator('textarea').inputValue(), main);
-  // From the main file, the problem opens its file and selects its range.
+  const saleProblem = page.locator('[data-problems] li', { hasText: `src/types/Sale.luc:${saleLine}:${saleColumn}` });
+  assert.equal(await saleProblem.count(), 1, 'the error of the module is not listed with its file');
+  assert.equal(await marked(page).textContent(), 'uint', 'the error is not underlined in the module');
+  assert.match(await page.locator('[data-path="src/types/Sale.luc"]').textContent(), /module · 1 error/);
+  assert.doesNotMatch(await page.locator('[data-path="src/Collectible.luc"]').textContent(), /error/);
+  await page.locator('[data-path="src/types/Sale.luc"]').focus();
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await page.locator('[data-path="src/Collectible.luc"]').getAttribute('aria-current'), 'true');
+  assert.equal(await textOf(page), read('examples/Collectible.luc'));
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.path), 'src/Collectible.luc', 'the focus does not follow the arrow');
   await saleProblem.locator('button').click();
-  assert.equal(await page.locator('[data-path="types/Sale.luc"]').getAttribute('aria-selected'), 'true', 'the problem does not open its file');
+  assert.equal(await page.locator('[data-path="src/types/Sale.luc"]').getAttribute('aria-current'), 'true', 'the problem does not open its file');
   assert.equal(await page.locator('textarea').evaluate(t => t.value.slice(t.selectionStart, t.selectionEnd)), 'uint');
-  // Both files edited, then the link.
-  await page.click('[data-src-tabs] [data-path="Collectible.luc"]');
-  const editedMain = main.replace(/\n$/, '\n// edited in the playground\n');
-  await page.locator('textarea').fill(editedMain);
-  await page.waitForFunction(() => location.hash.includes('files='));
-  await page.waitForTimeout(400);
-  const both = await (await browser.newContext()).newPage();
-  await both.goto(page.url());
-  await both.locator('[data-lucid][data-state="error"]').waitFor();
-  assert.equal(await both.locator('textarea').inputValue(), editedMain, 'the link does not keep the main file');
-  await both.click('[data-src-tabs] [data-path="types/Sale.luc"]');
-  assert.equal(await both.locator('textarea').inputValue(), brokenSale, 'the link does not keep the imported file');
-  await both.context().close();
-  const old = await (await browser.newContext()).newPage();
-  const tokenEdited = source.replace('require(amount > 0, ZERO_AMOUNT);', 'require(amount >= 1, ZERO_AMOUNT);');
-  const b64url = buf => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  await old.goto(`${origin}${BASE}playground/#example=token&source=${b64url(deflateRawSync(Buffer.from(tokenEdited)))}`);
-  await old.locator('[data-lucid][data-state="ok"]').waitFor();
-  assert.equal(await old.locator('textarea').inputValue(), tokenEdited, 'an old link with the main source does not open');
-  await old.context().close();
-  await page.selectOption('#pg-example', 'token');
+  await page.locator('textarea').fill(sale);
   await lucid.and(page.locator('[data-state="ok"]')).waitFor();
+
+  // 4. lucid.json: coloured as JSON; an unknown key underlined at itself and listed; a Clarity
+  // dependency that the project lacks, at its source.
+  await open(page, 'lucid.json');
+  const manifest = await textOf(page);
+  assert.ok(await page.locator('.pg-layer [style]').count() > 5, 'lucid.json is not coloured');
+  assert.equal(await page.locator('textarea').getAttribute('aria-label'), 'Manifest, lucid.json');
+  await page.locator('textarea').fill(manifest.replace('"deny_warnings"', '"deny_warning"'));
+  await lucid.and(page.locator('[data-state="error"]')).waitFor();
+  assert.equal(await underlined(page), '"deny_warning"', 'the error of the manifest is not underlined at its key');
+  assert.match(await page.locator('[data-problems] li').first().textContent(), new RegExp(`unknown field \`deny_warning\`[^]*lucid\\.json:${lineOf(manifest, 'deny_warnings')}:3 · project`));
+  assert.match(await page.locator('[data-path="lucid.json"]').textContent(), /manifest · 1 error/);
+  const lacking = manifest.replace('\n  ]\n}', '\n  ],\n  "dependencies": [\n    { "name": "oracle", "source": "deps/oracle.clar" }\n  ]\n}');
+  await rebuilt(page, () => page.locator('textarea').fill(lacking));
+  assert.equal(await underlined(page), '"deps/oracle.clar"', 'a dependency that the project lacks is not underlined at its source');
+  assert.match(await page.locator('[data-problems] li').first().textContent(), /deps\/oracle\.clar: No such file or directory/);
+  await page.locator('textarea').fill(manifest);
+  await lucid.and(page.locator('[data-state="ok"]')).waitFor();
+
+  // 5. New contract: its source, and its entry at the end of `contracts`, in the manifest's layout.
+  await page.click('[data-new-contract]');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'pg-new-input', 'the form does not take the focus');
+  await page.fill('#pg-new-input', 'vault');
+  await page.click('[data-new] [type="submit"]');
+  assert.equal(await page.getAttribute('#pg-new-input', 'aria-invalid'), 'true');
+  assert.match(await page.locator('[data-new] [data-form-error]').textContent(), /PascalCase/);
+  await page.fill('#pg-new-input', 'Vault');
+  assert.match(await page.locator('[data-new] [data-form-hint]').textContent(), /src\/Vault\.luc, added to lucid\.json as vault/);
+  await rebuilt(page, () => page.press('#pg-new-input', 'Enter'));
+  assert.equal(await page.evaluate(() => window.__playground.active), 'src/Vault.luc');
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), 'TEXTAREA', 'the editor does not take the focus');
+  const withVault = manifest.replace('" }\n  ]', '" },\n    { "name": "vault", "source": "src/Vault.luc" }\n  ]');
+  assert.notEqual(withVault, manifest);
+  assert.equal(await page.evaluate(() => window.__playground.files.get('lucid.json').text), withVault, 'the entry is not added in the layout of the manifest');
+  assert.deepEqual((await built(page)).contracts.map(c => c.name), ['collectible', 'vault']);
+  assert.match(await page.locator('[data-path="src/Vault.luc"]').textContent(), /contract vault/);
+
+  // 6. A contract written by hand in a new file: offered to lucid.json, never added by itself.
+  await page.click('[data-new-file]');
+  await page.fill('#pg-new-input', 'src/Safe.luc');
+  await page.press('#pg-new-input', 'Enter');
+  await rebuilt(page, () => page.locator('textarea').fill('contract Safe {\n    readonly fn answer(): uint {\n        return 42;\n    }\n}\n'));
+  assert.match(await page.locator('[data-path="src/Safe.luc"]').textContent(), /contract, not in lucid\.json/);
+  assert.match(await page.locator('[data-offer]').textContent(), /Safe is not in lucid\.json/);
+  assert.deepEqual((await built(page)).contracts.map(c => c.name), ['collectible', 'vault'], 'a contract written by hand is built without its entry');
+  assert.equal(await page.evaluate(() => window.__playground.files.get('lucid.json').text), withVault);
+  await rebuilt(page, () => page.click('[data-add]'));
+  assert.deepEqual((await built(page)).contracts.map(c => c.name), ['collectible', 'vault', 'safe']);
+  assert.ok(await page.locator('[data-offer]').isHidden());
+  const withSafe = withVault.replace('Vault.luc" }\n', 'Vault.luc" },\n    { "name": "safe", "source": "src/Safe.luc" }\n');
+  assert.equal(await page.evaluate(() => window.__playground.files.get('lucid.json').text), withSafe);
+
+  // 7. Rename and delete, the manifest with them; a deletion undone.
+  await page.click('[data-rename-file]');
+  assert.equal(await page.inputValue('#pg-rename-input'), 'src/Safe.luc');
+  await page.fill('#pg-rename-input', 'src/Strongbox.luc');
+  await rebuilt(page, () => page.press('#pg-rename-input', 'Enter'));
+  assert.equal(await page.evaluate(() => window.__playground.files.get('lucid.json').text), withSafe.replace('src/Safe.luc', 'src/Strongbox.luc'));
+  assert.deepEqual(await filesOf(page), ['lucid.json', 'src/Collectible.luc', 'src/Strongbox.luc', 'src/Vault.luc', 'src/types/Sale.luc']);
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.renameFile), '', 'the focus does not come back to Rename');
+  await rebuilt(page, () => page.click('[data-delete-file]'));
+  assert.equal(await page.evaluate(() => window.__playground.files.get('lucid.json').text), withVault);
+  assert.ok(!(await filesOf(page)).includes('src/Strongbox.luc'));
+  assert.match(await page.locator('[data-status]').textContent(), /Deleted src\/Strongbox\.luc/);
+  await rebuilt(page, () => page.click('[data-status] [data-undo]'));
+  assert.ok((await filesOf(page)).includes('src/Strongbox.luc'), 'the deletion is not undone');
+  await rebuilt(page, () => page.click('[data-delete-file]'));
+  await page.click('[data-files] [data-path="src/Vault.luc"]');
+  await rebuilt(page, () => page.click('[data-delete-file]'));
+  assert.equal(await page.evaluate(() => window.__playground.files.get('lucid.json').text), manifest, 'the manifest is not given back');
+
+  // 8. Links, both ways: the new link of a project with a file added, edited and deleted; the
+  // links of the playground before v0.16, with the files of an example, with its main source
+  // only, and with an example alone.
+  await page.click('[data-new-file]');
+  await page.fill('#pg-new-input', 'src/lib/Notes.luc');
+  await page.press('#pg-new-input', 'Enter');
+  await page.locator('textarea').fill('const NOTE = 1;\n');
+  await open(page, 'src/Collectible.luc');
+  const editedCollectible = read('examples/Collectible.luc').replace(/\n$/, '\n// edited in the playground\n');
+  await page.locator('textarea').fill(editedCollectible);
+  await page.waitForFunction(() => location.hash.includes('edits='));
+  await page.waitForTimeout(400);
+  const project = await fresh(page.url().slice(playground.length));
+  assert.deepEqual(await filesOf(project), await filesOf(page), 'the link does not give the files of the project');
+  assert.equal(await project.evaluate(() => window.__playground.files.get('src/lib/Notes.luc').text), 'const NOTE = 1;\n');
+  assert.equal(await project.evaluate(() => window.__playground.files.get('src/Collectible.luc').text), editedCollectible);
+  await project.context().close();
+  const brokenOldSale = sale.replace('revision: uint,', 'revision uint,');
+  const old = await fresh(`#example=collectible&files=${packed({ 'Collectible.luc': editedCollectible, 'types/Sale.luc': brokenOldSale })}`, 'error');
+  assert.equal(await old.locator('#pg-example').inputValue(), 'template=nft', 'an old link of Collectible does not open the template nft');
+  assert.equal(await old.evaluate(() => window.__playground.files.get('src/types/Sale.luc').text), brokenOldSale, 'an old link does not keep its module');
+  assert.equal(await textOf(old), editedCollectible, 'an old link does not open its main file');
+  await old.context().close();
+  const tokenEdited = token.replace('require(amount > 0, ZERO_AMOUNT);', 'require(amount >= 1, ZERO_AMOUNT);');
+  const first = await fresh(`#example=token&source=${packed(tokenEdited)}`);
+  assert.equal(await textOf(first), tokenEdited, 'a link of the first playground does not open');
+  await first.context().close();
+  for (const hash of ['#example=council', '#template=dao&file=src/Council.luc']) {
+    const council = await fresh(hash);
+    assert.equal(await council.locator('#pg-example').inputValue(), 'template=dao', `${hash} does not open the template dao`);
+    assert.equal(await council.evaluate(() => window.__playground.active), 'src/Council.luc', `${hash} does not open Council.luc`);
+    await council.context().close();
+  }
+  // The button of an example's page opens it.
+  const examplePage = readFileSync(join(dist, 'examples', 'council', 'index.html'), 'utf8');
+  assert.match(examplePage, /href="\/lucid\/playground\/#template=dao&amp;file=src\/Council\.luc"/, 'the page of Council does not open it in the playground');
+
+  // 9. Past 8,000 characters, the link holds the example alone and the page offers the download:
+  // a .zip laid out as `lucidc new` writes it, pinned to the page's compiler, which `lucidc build`
+  // builds to the Clarity of the page.
+  await open(page, 'src/lib/Notes.luc');
+  let noise = '', seed = 7;
+  for (let i = 0; i < 9000; i++) { seed = (seed * 1103515245 + 12345) % 2147483648; noise += String.fromCharCode(33 + (seed >> 16) % 90); }
+  await page.locator('textarea').fill(`// ${noise}\nconst NOTE = 1;\n`);
+  await page.waitForFunction(() => window.__playground.link?.fits === false);
+  const length = await page.evaluate(() => window.__playground.link.length);
+  assert.ok(length > 8000, 'the link is not past its limit');
+  assert.equal(await page.evaluate(() => location.hash), '#template=nft', 'a link too long is written');
+  assert.equal(await page.locator('[data-copy-link]').isDisabled(), true);
+  assert.match(await page.locator('[data-link-note]').textContent(), /more than 8,000: download the project/);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('[data-download]')]);
+  assert.equal(download.suggestedFilename(), 'nft.zip');
+  const zip = unzip(readFileSync(await download.path()));
+  const version = JSON.parse(read('lucid.json')).lucidc;
+  assert.deepEqual([...zip.keys()].sort(), ['nft/.gitignore', 'nft/README.md', 'nft/lucid.json', 'nft/src/Collectible.luc', 'nft/src/lib/Notes.luc', 'nft/src/types/Sale.luc']);
+  assert.equal(JSON.parse(zip.get('nft/lucid.json')).lucidc, version, 'the project is not pinned to the compiler of the page');
+  assert.equal(zip.get('nft/lucid.json'), readFileSync(join(scratch, 'nft', 'lucid.json'), 'utf8'), 'the manifest is not as lucidc new writes it');
+  assert.equal(zip.get('nft/README.md'), readFileSync(join(scratch, 'nft', 'README.md'), 'utf8'));
+  assert.equal(zip.get('nft/.gitignore'), readFileSync(join(scratch, 'nft', '.gitignore'), 'utf8'));
+  assert.equal(zip.get('nft/src/Collectible.luc'), editedCollectible);
+  const unzipped = join(scratch, 'unzipped');
+  for (const [path, text] of zip) {
+    mkdirSync(dirname(join(unzipped, path)), { recursive: true });
+    writeFileSync(join(unzipped, path), text);
+  }
+  execFileSync(LUCIDC, ['build'], { cwd: join(unzipped, 'nft'), stdio: ['ignore', 'pipe', 'pipe'] });
+  const collectible = (await built(page)).contracts.find(c => c.name === 'collectible');
+  assert.equal(readFileSync(join(unzipped, 'nft', 'contracts', 'collectible.clar'), 'utf8'), collectible.clarity, 'lucidc build does not give the Clarity of the page');
+  // Unpinned, the download pins it again.
+  await open(page, 'lucid.json');
+  await page.locator('textarea').fill(manifest.replace(`  "lucidc": "${version}",\n`, ''));
+  await lucid.and(page.locator('[data-state="ok"]')).waitFor();
+  const [unpinned] = await Promise.all([page.waitForEvent('download'), page.click('[data-download]')]);
+  assert.equal(unzip(readFileSync(await unpinned.path())).get('nft/lucid.json'), manifest, 'the download does not pin the compiler again');
+  await page.click('[data-reset]');
+  await page.waitForFunction(() => window.__playground.origin === 'example');
+
+  // 10. Drafts: kept for each example; a link opened beside one does not replace it until an
+  // edit, and offers it; Reset forgets it, Undo brings it back.
+  const drafts = await fresh('#example=fallback');
+  const fallback = await textOf(drafts);
+  const mine = fallback.replace(/\n$/, '\n// my draft\n');
+  await drafts.locator('textarea').fill(mine);
+  await drafts.waitForFunction(() => window.__playground.origin === 'draft');
+  assert.match(await drafts.locator('[data-status]').textContent(), /Your draft, saved in this browser/);
+  await drafts.goto(`${playground}#example=token`);
+  await drafts.reload();
+  await drafts.locator('[data-lucid][data-state="ok"]').waitFor();
+  await drafts.selectOption('#pg-example', 'example=fallback');
+  assert.equal(await textOf(drafts), mine, 'the draft is not kept');
+  const theirs = fallback.replace(/\n$/, '\n// their version\n');
+  await drafts.goto(`${playground}#example=fallback&edits=${packed({ 'src/Fallback.luc': theirs })}`);
+  await drafts.reload();
+  await drafts.locator('[data-lucid][data-state="ok"]').waitFor();
+  assert.equal(await textOf(drafts), theirs, 'the link does not open its files');
+  assert.match(await drafts.locator('[data-status]').textContent(), /From a link; your draft is kept until you edit/);
+  const stored = () => drafts.evaluate(() => JSON.parse(localStorage.getItem('lucid-playground:example=fallback')).edits['src/Fallback.luc']);
+  assert.equal(await stored(), mine, 'the link replaced the draft before an edit');
+  await drafts.goto(`${playground}#example=fallback`);
+  await drafts.reload();
+  await drafts.locator('[data-lucid][data-state="ok"]').waitFor();
+  assert.equal(await textOf(drafts), mine, 'the draft does not open without a link');
+  await drafts.goto(`${playground}#example=fallback&edits=${packed({ 'src/Fallback.luc': theirs })}`);
+  await drafts.reload();
+  await drafts.locator('[data-lucid][data-state="ok"]').waitFor();
+  await drafts.click('[data-status] [data-own]');
+  assert.equal(await textOf(drafts), mine, 'Open your draft does not open it');
+  await drafts.goto(`${playground}#example=fallback&edits=${packed({ 'src/Fallback.luc': theirs })}`);
+  await drafts.reload();
+  await drafts.locator('[data-lucid][data-state="ok"]').waitFor();
+  await drafts.locator('textarea').press('Control+End');
+  await drafts.keyboard.type('// and mine');
+  await drafts.waitForFunction(() => window.__playground.origin === 'draft');
+  assert.equal(await stored(), `${theirs}// and mine`, 'an edit of a link does not replace the draft');
+  await drafts.click('[data-reset]');
+  assert.equal(await textOf(drafts), fallback);
+  assert.equal(await drafts.evaluate(() => localStorage.getItem('lucid-playground:example=fallback')), null, 'Reset keeps the draft');
+  assert.equal(await drafts.evaluate(() => document.activeElement.dataset.undo), '', 'the focus is not on Undo after Reset');
+  await drafts.click('[data-status] [data-undo]');
+  assert.equal(await textOf(drafts), `${theirs}// and mine`, 'Undo does not bring the draft back');
+  assert.equal(await stored(), `${theirs}// and mine`);
+  await drafts.context().close();
 
   // All of the above happened while the SDK was loading.
   assert.ok(asked, 'the SDK was not requested by itself');
   assert.equal(await page.evaluate(() => window.__playground.sdkStatus), 'loading');
   assert.match(await clarinet.textContent(), /Loading Clarinet/);
 
-  // 4. Validation by the Clarinet SDK when it arrives, with no click, then calls.
-  await page.click('[data-reset]');
+  // 11. Validation by the Clarinet SDK when it arrives, with no click, then calls; every contract
+  // of a project validated, and a call to one that is not the first.
+  await page.selectOption('#pg-example', 'example=token');
   await lucid.and(page.locator('[data-state="ok"]')).waitFor();
   release();
   await clarinet.and(page.locator('[data-state="ok"]')).waitFor({ timeout: 120000 });
   assert.match(await clarinet.textContent(), /Validated by Clarinet/);
-  const callWith = async (fn, args, sender = 'deployer') => {
+  const callWith = async (fn, args, sender = 'deployer', contract) => {
+    if (contract) await page.selectOption('[data-contract]', contract);
     await page.selectOption('[data-fn]', fn);
     for (const [i, v] of args.entries()) await page.fill(`[data-arg="${i}"]`, v);
     await page.selectOption('[data-sender]', { label: sender });
@@ -192,36 +458,49 @@ try {
   const minted = await callWith('mint', [`'${wallet}`, 'u100']);
   assert.equal(await minted.locator('.pg-log__result').textContent(), '(ok true)');
   assert.match(await minted.textContent(), /ft_mint_event/);
-  const read = await callWith('balance', [`'${wallet}`]);
-  assert.equal(await read.locator('.pg-log__result').textContent(), 'u100');
+  const balance = await callWith('balance', [`'${wallet}`]);
+  assert.equal(await balance.locator('.pg-log__result').textContent(), 'u100');
   const refused = await callWith('mint', [`'${wallet}`, 'u100'], 'wallet_1');
   assert.equal(await refused.locator('.pg-log__result').textContent(), '(err u100)');
+  await page.selectOption('#pg-example', 'template=marketplace');
+  await clarinet.and(page.locator('[data-state="ok"]')).waitFor({ timeout: 60000 });
+  const market = await page.evaluate(() => window.__playground.timings.validations.at(-1));
+  assert.equal(market.contracts, 3);
+  assert.deepEqual(await page.locator('[data-contract] option').allTextContents(), ['clarity-coin', 'collectible', 'marketplace']);
+  assert.equal(await page.inputValue('[data-contract]'), 'marketplace', 'the run panel is not on the contract in the editor');
+  const nft = await callWith('mint', [], 'wallet_1', 'collectible');
+  assert.equal(await nft.locator('.pg-log__result').textContent(), '(ok u1)');
+  assert.match(await nft.textContent(), /collectible, by wallet_1/);
+  const owner = await callWith('get-owner', ['u1'], 'deployer', 'collectible');
+  assert.equal(await owner.locator('.pg-log__result').textContent(), `(ok (some '${wallet}))`);
 
   // What only Clarinet refuses (a function that calls itself) is validated again on the change,
   // and refused.
-  const recursive = source.replace(/\n\}\s*$/, '\n\n    private fn count_down(n: uint): uint {\n        if n == 0 {\n            return 0;\n        }\n        return count_down(n - 1);\n    }\n}\n');
+  await page.selectOption('#pg-example', 'example=token');
+  await clarinet.and(page.locator('[data-state="ok"]')).waitFor({ timeout: 60000 });
+  const recursive = token.replace(/\n\}\s*$/, '\n\n    private fn count_down(n: uint): uint {\n        if n == 0 {\n            return 0;\n        }\n        return count_down(n - 1);\n    }\n}\n');
   await page.locator('textarea').fill(recursive);
   await clarinet.and(page.locator('[data-state="error"]')).waitFor({ timeout: 30000 });
   assert.equal(await lucid.getAttribute('data-state'), 'ok', 'lucidc should compile the recursive function');
   assert.match(await page.locator('[data-problems]').textContent(), /interdependent functions/);
 
-  // 5. A load that fails says so, and a retry loads it.
-  const failing = await (await browser.newContext()).newPage();
+  // 12. A load that fails says so, and a retry loads it.
+  const failing = watch(await (await browser.newContext()).newPage());
   let failures = 0;
   await failing.route('**/clarinet_sdk_bg*.wasm', route => (failures++ === 0 ? route.abort('internetdisconnected') : route.continue()));
-  await failing.goto(`${origin}${BASE}playground/`);
+  await failing.goto(playground);
   await failing.locator('[data-clarinet]', { hasText: 'Not validated: Clarinet could not be loaded' }).waitFor({ timeout: 60000 });
   assert.match(await failing.locator('[data-run]').textContent(), /could not be loaded/);
   await failing.click('[data-run] [data-load]');
   await failing.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
   await failing.context().close();
 
-  // 6. A visitor who asks to save data loads nothing until the button.
-  const saver = await (await browser.newContext()).newPage();
+  // 13. A visitor who asks to save data loads nothing until the button.
+  const saver = watch(await (await browser.newContext()).newPage());
   await saver.addInitScript(() => Object.defineProperty(Navigator.prototype, 'connection', { configurable: true, get: () => ({ saveData: true }) }));
   const sdkRequests = [];
   saver.on('request', r => { if (/clarinet_sdk_bg/.test(r.url())) sdkRequests.push(r.url()); });
-  await saver.goto(`${origin}${BASE}playground/`);
+  await saver.goto(playground);
   await saver.locator('[data-lucid][data-state="ok"]').waitFor({ timeout: 30000 });
   await saver.waitForTimeout(3000);
   assert.deepEqual(sdkRequests, [], 'the SDK loaded although the browser asks to save data');
@@ -239,10 +518,14 @@ try {
   assert.deepEqual(errors, [], 'errors in the page');
   assert.deepEqual(outside, [], 'requests outside the site');
   const t = v => `${Math.round(v)} ms`;
-  console.log(`playground: ${slugs.length} examples compiled to the Clarity of examples/clarity/; an error underlined at Token.luc:${line}:${column} and reopened from its link; Collectible's types/Sale.luc in its tab, its error listed, marked, opened from the list, both files kept by the link, an old link opened; ` +
-    `the SDK loaded by itself while they compiled, then the token validated with no click, mint, balance and a refused mint called, a recursion refused by Clarinet; a failed load retried; nothing loaded under save-data until the button · ready in ${t(ready)} (compiler and data ${t(timings.load)}), ` +
-    `a compilation ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), the SDK loaded in ${t(sdkLoad)} (on the button, nothing held back), a validation ${t(timings.validations.find(v => v.accepted).took)} (deployment of the SIP traits and the token in a new simnet)`);
+  const token1 = timings.validations.find(v => v.accepted && v.contracts === 1);
+  console.log(`playground: ${keys.length} examples (4 templates of lucidc new) built to the 9 contracts of examples/clarity/; errors underlined and listed with their file in a contract (src/Token.luc:${line}:${column}), a module and lucid.json, a missing dependency at its source; ` +
+    `New contract and Add to lucid.json in the manifest's layout, a rename and a deletion with it, undone; a project's link and 3 links of the old playground opened; a link of ${length.toLocaleString('en')} characters given up for a .zip built by lucidc build to the page's Clarity; a draft kept, not replaced by a link until an edit, reset and undone; ` +
+    `the SDK loaded by itself while they compiled, then the token validated with no click, mint, balance and a refused mint called, the marketplace validated (3 contracts) and collectible called, a recursion refused by Clarinet; a failed load retried; nothing loaded under save-data until the button · ` +
+    `ready in ${t(ready)} (compiler and data ${t(timings.load)}, first build ${t(timings.firstCompile)} after the navigation), a build ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), ` +
+    `the SDK loaded in ${t(sdkLoad)} (on the button, nothing held back), a validation ${t(token1.took)} (the SIP traits and the token in a new simnet), ${t(market.took)} for the marketplace`);
 } finally {
   await browser.close();
   server.close();
+  rmSync(scratch, { recursive: true, force: true });
 }

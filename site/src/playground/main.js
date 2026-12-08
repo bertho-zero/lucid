@@ -1,13 +1,21 @@
-// The playground: the compiler for WebAssembly (wasm/build.sh, through wasm/lucidc.mjs) compiles
-// the example on each change, its main file and the files it imports, each in a tab of the editor;
-// Shiki colours them (./render.js, loaded beside the compiler). The
-// Clarinet SDK for the Web validates the Clarity and runs it in a simnet: it loads in the
-// background once the page has compiled, or by a button when the browser asks to save data. The
-// page says what it has checked, and nothing more: "Compiled" is lucidc's verdict, "Validated by
-// Clarinet" a deployment in the SDK's simnet.
+// The playground: a small project, built on each change by the compiler for WebAssembly
+// (wasm/build.sh, through wasm/lucidc.mjs) as `lucidc build` builds it, Clarinet apart (v0.16,
+// step 16b-2). The project is its files, `lucid.json` first; the list beside the editor shows what
+// each one is (./project.js), and Shiki colours them (./render.js, loaded beside the compiler).
+// The Clarinet SDK for the Web validates the Clarity of every contract and runs it in a simnet:
+// it loads in the background once the page has compiled, or by a button when the browser asks to
+// save data. The page says what it has checked, and nothing more: "Compiled" is lucidc's verdict,
+// "Validated by Clarinet" a deployment in the SDK's simnet.
+//
+// An example opens as `lucidc new` writes it. What the visitor changes is the example's draft,
+// one per example, kept in this browser (localStorage), and its link, which carries the files
+// changed, added or deleted, compressed, up to 8,000 characters; beyond, the page offers the
+// download. A link opened never replaces the draft of its example until the visitor edits.
 import { load } from '../../../wasm/lucidc.mjs';
 import dataUrl from '../generated/playground.json?url';
 import wasmUrl from '../generated/lucidc.wasm?url';
+import { about, allowed, counted, deployed, esc, fileOptions, fileRows, kindOf, language, listed, nameProblem, ordered, plain, problemsText, readManifest } from './project.js';
+import { zip } from './zip.js';
 
 const root = document.querySelector('[data-playground]');
 const $ = sel => root.querySelector(sel);
@@ -16,9 +24,19 @@ const layer = $('.pg-layer');
 const gutter = $('.pg-gutter');
 const scroller = $('.pg-source .pg-scroll');
 const select = $('#pg-example');
-const srcTabs = $('[data-src-tabs]');
+const fileList = $('[data-files]');
+const fileSelect = $('#pg-file');
+const newForm = $('[data-new]');
+const renameForm = $('[data-rename]');
+const offer = $('[data-offer]');
+const statusBox = $('[data-status]');
+const linkNote = $('[data-link-note]');
+const copyButton = $('[data-copy-link]');
+const downloadButton = $('[data-download]');
+const resetButton = $('[data-reset]');
 const outTabs = $('[data-out-tabs]');
 const outCode = $('[data-out-code]');
+const outNote = $('[data-out-note]');
 const problems = $('[data-problems]');
 const runBox = $('[data-run]');
 
@@ -26,22 +44,29 @@ const runBox = $('[data-run]');
 const DEPLOYER = 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM';
 const WALLET = 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5';
 const ACCOUNTS = [['deployer', DEPLOYER], ['wallet_1', WALLET]];
+// The example of a page opened without one, and the longest link the page writes.
+const FIRST = 'example=token';
+const LINK_LIMIT = 8000;
 
 let data, lucidc, lines;
-// `files`: the text, the selection and the scroll of each file of the example that the editor
-// shows (the main file, then those it imports); `active`: the one in the editor.
-const state = { example: null, files: new Map(), active: null, out: null, tab: 0, verdict: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {} };
+// `files`: the text, the selection and the scroll of each file of the project; `active`: the one
+// in the editor; `origin`: what the page shows, the example as it is (`example`), the visitor's
+// draft (`draft`) or the files of a link (`link`); `shown`: the contracts of the last build that
+// gave Clarity, `tab` the one shown.
+const state = { example: null, files: new Map(), active: null, origin: 'example', out: null, shown: [], tab: null, verdict: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, undo: null, note: null, link: null };
 window.__playground = state;
 
-const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const ms = t => (t < 10 ? t.toFixed(1) : Math.round(t)) + ' ms';
 function setState(which, kind, text) {
   const el = $(`[data-${which}]`);
   el.dataset.state = kind;
   el.querySelector('[data-text]').textContent = text;
 }
+const textOf = path => state.files.get(path)?.text;
+const lists = () => listed(readManifest(textOf('lucid.json')));
+const texts = () => new Map([...state.files].map(([path, f]) => [path, f.text]));
 
-// ---------------------------------------------------------------- the link: example and source
+// ---------------------------------------------------------------- the link and the draft
 const b64 = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function deflate(text) {
@@ -52,36 +77,146 @@ async function inflate(code) {
   const stream = new Blob([unb64(code)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   return new Response(stream).text();
 }
-// The link keeps the example and every file of it that was edited, as JSON, compressed:
-// `#example=collectible&files=…`. An unedited file is the repository's. A link of the first
-// playground, `&source=…`, carries the main file only.
-const editable = ex => [ex.file, ...ex.imports];
-const textOf = path => state.files.get(path)?.text ?? data.files[path];
-async function readHash() {
+// What the visitor changed: each file edited or added, by its text, and each deleted, null.
+function edits() {
+  const out = {};
+  for (const [path, f] of state.files) if (state.example.files[path] !== f.text) out[path] = f.text;
+  for (const path of Object.keys(state.example.files)) if (!state.files.has(path)) out[path] = null;
+  return out;
+}
+const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+
+// The link: `#template=nft` or `#example=token`, and `&edits=` the changes as JSON, compressed;
+// `&file=src/Council.luc` opens that file first. The links of the playground before v0.16 still
+// open: `#example=collectible&files=…`, its paths
+// from examples/, and the first one, `&source=…`, the main file only.
+async function fromHash() {
   const params = new URLSearchParams(location.hash.slice(1));
-  const example = data.examples.find(e => e.slug === params.get('example')) ?? data.examples.find(e => e.slug === 'token') ?? data.examples[0];
-  const texts = {};
-  try {
-    if (params.get('files')) {
-      const given = JSON.parse(await inflate(params.get('files')));
-      for (const path of editable(example)) if (typeof given[path] === 'string') texts[path] = given[path];
-    } else if (params.get('source')) texts[example.file] = await inflate(params.get('source'));
-  } catch { /* the example, as it is */ }
-  return { example, texts };
+  const byKey = key => data.examples.find(e => e.key === key);
+  let example, changes = null, active;
+  if (params.has('template')) example = byKey(`template=${params.get('template')}`);
+  else if (params.has('example')) {
+    const slug = params.get('example');
+    const old = data.legacy[slug];
+    if (old && (params.has('files') || params.has('source') || !byKey(`example=${slug}`))) {
+      example = byKey(old.key);
+      active = old.open;
+      try {
+        const given = params.get('files') ? JSON.parse(await inflate(params.get('files')))
+          : params.get('source') ? { [old.open.slice('src/'.length)]: await inflate(params.get('source')) } : {};
+        changes = {};
+        for (const [path, text] of Object.entries(given ?? {})) {
+          const moved = `src/${plain(path)}`;
+          if (typeof text === 'string' && moved in example.files) changes[moved] = text;
+        }
+      } catch { changes = null; /* the example, as it is */ }
+    } else example = byKey(`example=${slug}`);
+  }
+  if (example && params.get('edits')) {
+    try {
+      const given = JSON.parse(await inflate(params.get('edits')));
+      changes = {};
+      for (const [path, text] of Object.entries(given ?? {})) if (allowed(path) && (typeof text === 'string' || text === null)) changes[path] = text;
+    } catch { changes = null; }
+  }
+  if (allowed(params.get('file'))) active = params.get('file');
+  return { example: example ?? byKey(FIRST) ?? data.examples[0], changes: changes && Object.keys(changes).length ? changes : null, active };
 }
-async function hashFor() {
-  const ex = state.example;
-  const edited = editable(ex).filter(p => textOf(p) !== data.files[p]);
-  return `#example=${ex.slug}` + (edited.length ? `&files=${await deflate(JSON.stringify(Object.fromEntries(edited.map(p => [p, textOf(p)]))))}` : '');
+// The link of the project, and its length: the example alone when its changes are too long.
+async function linkFor() {
+  const changes = edits();
+  const bare = `#${state.example.key}`;
+  if (!Object.keys(changes).length) return { hash: bare, length: bare.length, fits: true };
+  const full = `${bare}&edits=${await deflate(JSON.stringify(changes))}`;
+  return full.length <= LINK_LIMIT ? { hash: full, length: full.length, fits: true } : { hash: bare, length: full.length, fits: false };
 }
-let hashTimer;
-function writeHash() {
+let hashTimer, hashRun = 0;
+function writeHash(now = false) {
   clearTimeout(hashTimer);
+  const run = ++hashRun;
   hashTimer = setTimeout(async () => {
-    const hash = await hashFor();
-    if (location.hash !== hash) history.replaceState(null, '', hash);
-  }, 250);
+    const link = await linkFor();
+    if (run !== hashRun) return;
+    state.link = link;
+    if (location.hash !== link.hash) history.replaceState(null, '', link.hash);
+    paintLink();
+  }, now ? 0 : 250);
 }
+function paintLink() {
+  const fits = state.link?.fits !== false;
+  copyButton.disabled = !fits;
+  copyButton.textContent = fits ? 'Copy link' : 'Link too long';
+  downloadButton.classList.toggle('pg-btn--primary', !fits);
+  linkNote.hidden = fits;
+  if (!fits) linkNote.textContent = `The changes make a link of ${state.link.length.toLocaleString('en')} characters, more than ${LINK_LIMIT.toLocaleString('en')}: download the project to share it.`;
+}
+
+// One draft per example, in this browser: the changes and the file in the editor.
+const draftKey = example => `lucid-playground:${example.key}`;
+function readDraft(example) {
+  try {
+    const draft = JSON.parse(localStorage.getItem(draftKey(example)));
+    return draft?.edits && typeof draft.edits === 'object' ? draft : null;
+  } catch { return null; }
+}
+function storedDraft(example) {
+  try { return localStorage.getItem(draftKey(example)); } catch { return null; }
+}
+function store(example, raw) {
+  try { raw === null ? localStorage.removeItem(draftKey(example)) : localStorage.setItem(draftKey(example), raw); } catch { /* no storage: the link only */ }
+}
+function saveDraft() {
+  const changes = edits();
+  store(state.example, Object.keys(changes).length ? JSON.stringify({ edits: changes, active: state.active }) : null);
+}
+
+// What the page shows, beside the example: a draft, a link, an action to undo.
+function paintStatus() {
+  const own = state.origin === 'link' && readDraft(state.example);
+  let html = '';
+  if (state.undo) html = `<span>${esc(state.undo.label)}</span><button type="button" class="pg-link" data-undo>Undo</button>`;
+  else if (state.note) html = `<span class="pg-status__note">${esc(state.note)}</span>`;
+  else if (state.origin === 'draft') html = '<span class="pg-status__mark" aria-hidden="true"></span><span>Your draft, saved in this browser</span>';
+  else if (state.origin === 'link') html = `<span class="pg-status__mark" aria-hidden="true"></span><span>From a link${own ? '; your draft is kept until you edit' : ''}</span>${own ? '<button type="button" class="pg-link" data-own>Open your draft</button>' : ''}`;
+  if (statusBox.innerHTML !== html) statusBox.innerHTML = html;
+  statusBox.dataset.origin = state.origin;
+  resetButton.disabled = !Object.keys(edits()).length;
+}
+// After a change of the files: the draft replaced, the link written.
+function changed() {
+  state.undo = null;
+  state.note = null;
+  state.origin = Object.keys(edits()).length ? 'draft' : 'example';
+  saveDraft();
+  writeHash();
+  paintStatus();
+}
+// What an action that removes something keeps, to undo it.
+function snapshot(label) {
+  return { label, files: new Map([...state.files].map(([p, f]) => [p, { ...f }])), active: state.active, origin: state.origin, stored: storedDraft(state.example), example: state.example };
+}
+function undo() {
+  const s = state.undo;
+  if (!s || s.example !== state.example) return;
+  state.files = s.files;
+  state.origin = s.origin;
+  state.undo = null;
+  store(s.example, s.stored);
+  state.active = null;
+  show(s.active);
+  invalidate();
+  compile();
+  writeHash();
+  paintStatus();
+  input.focus();
+}
+statusBox.addEventListener('click', e => {
+  if (e.target.closest('[data-undo]')) undo();
+  if (e.target.closest('[data-own]')) {
+    const draft = readDraft(state.example);
+    if (draft) { open(state.example, { changes: draft.edits, active: draft.active, origin: 'draft' }); writeHash(); input.focus(); }
+  }
+});
 
 // ---------------------------------------------------------------- the editor
 function charToUnit(text, column) {
@@ -90,11 +225,12 @@ function charToUnit(text, column) {
   for (const ch of text) { if (chars >= column) break; units += ch.length; chars++; }
   return units + Math.max(0, column - chars);
 }
+const fileOf = d => (d.file ? plain(d.file) : null);
 function marksOf(diagnostics, file, source) {
   const rows = source.split('\n');
   const marks = [];
   for (const d of diagnostics) {
-    if (!d.range || d.file !== file) continue;
+    if (!d.range || fileOf(d) !== file) continue;
     const kind = d.severity === 'error' ? 'error' : 'warning';
     const { start, end } = d.range;
     for (let line = start.line; line <= end.line; line++) {
@@ -110,7 +246,7 @@ function paintSource() {
   const started = performance.now();
   const source = input.value;
   const marks = state.out ? marksOf(state.out.diagnostics, state.active, source) : [];
-  layer.innerHTML = lines(source, 'lucid', marks).join('\n') + '\n';
+  layer.innerHTML = lines(source, language(state.active), marks).join('\n') + '\n';
   const count = source.split('\n').length;
   if (Number(gutter.dataset.lines) !== count) {
     gutter.textContent = Array.from({ length: count }, (_, i) => i + 1).join('\n');
@@ -123,12 +259,13 @@ function insert(text) {
 }
 let escaped = false;
 input.addEventListener('keydown', e => {
+  const unit = state.active?.endsWith('.json') ? '  ' : '    ';
   if (e.key === 'Escape') { escaped = true; return; }
-  if (e.key === 'Tab' && !e.shiftKey && !escaped && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); insert('    '); }
+  if (e.key === 'Tab' && !e.shiftKey && !escaped && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); insert(unit); }
   else if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
     const before = input.value.slice(0, input.selectionStart);
     const line = before.slice(before.lastIndexOf('\n') + 1);
-    const indent = line.match(/^ */)[0] + (/[{(\[]\s*$/.test(line) ? '    ' : '');
+    const indent = line.match(/^ */)[0] + (/[{(\[]\s*$/.test(line) ? unit : '');
     e.preventDefault();
     insert('\n' + indent);
   }
@@ -139,27 +276,30 @@ function revealCaret() {
   const style = getComputedStyle(input);
   const lineHeight = parseFloat(style.lineHeight);
   const top = parseFloat(style.paddingTop);
-  const before = input.value.slice(0, input.selectionEnd);
-  const row = before.split('\n').length - 1;
+  const row = input.value.slice(0, input.selectionEnd).split('\n').length - 1;
   const y = top + row * lineHeight;
   if (y < scroller.scrollTop) scroller.scrollTop = y - 4;
   else if (y + lineHeight > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = y + lineHeight - scroller.clientHeight + 8;
 }
 let compileTimer;
+function scheduleCompile() {
+  clearTimeout(compileTimer);
+  compileTimer = setTimeout(compile, 120);
+}
 input.addEventListener('input', () => {
   state.files.get(state.active).text = input.value;
   paintSource();
   revealCaret();
-  writeHash();
+  changed();
   invalidate();
-  clearTimeout(compileTimer);
-  compileTimer = setTimeout(compile, 120);
+  scheduleCompile();
 });
 input.addEventListener('keyup', revealCaret);
 input.addEventListener('click', revealCaret);
 function selectRange(d) {
-  if (!d.range || !state.files.has(d.file)) return;
-  if (d.file !== state.active) show(d.file);
+  const file = fileOf(d);
+  if (!d.range || !state.files.has(file)) return;
+  if (file !== state.active) show(file);
   const rows = input.value.split('\n');
   const offset = (line, column) => rows.slice(0, line - 1).reduce((n, r) => n + r.length + 1, 0) + charToUnit(rows[line - 1] ?? '', column);
   input.focus();
@@ -167,62 +307,253 @@ function selectRange(d) {
   revealCaret();
 }
 
-// The tabs of the files: a tablist, its tabs reached with the arrow keys, Home and End. A file
-// with an error has a mark.
-function renderTabs() {
-  const failing = new Set((state.out?.diagnostics ?? []).filter(d => d.severity === 'error').map(d => d.file));
-  srcTabs.innerHTML = editable(state.example).map((path, i) => {
-    const on = path === state.active;
-    return `<button type="button" role="tab" class="pg-tab" id="pg-file-${i}" aria-controls="pg-source-panel" aria-selected="${on}" tabindex="${on ? 0 : -1}" data-path="${esc(path)}">${esc(path)}${failing.has(path) ? '<span class="pg-tab__mark" aria-hidden="true"></span><span class="pg-sr">, with errors</span>' : ''}</button>`;
-  }).join('');
-  $('#pg-source-panel').setAttribute('aria-labelledby', srcTabs.querySelector('[aria-selected="true"]').id);
+// ---------------------------------------------------------------- the files
+// The errors and the warnings of each file, from the last build.
+function problemsByFile() {
+  const found = new Map();
+  for (const d of state.out?.diagnostics ?? []) {
+    const file = fileOf(d);
+    if (!file) continue;
+    const c = found.get(file) ?? { errors: 0, warnings: 0 };
+    c[d.severity === 'error' ? 'errors' : 'warnings']++;
+    found.set(file, c);
+  }
+  return found;
 }
-// Shows a file in the editor, with its own selection and scroll.
+let painted = '';
+function paintFiles() {
+  const counts = problemsByFile();
+  const files = texts();
+  const rows = fileRows(files, state.active, counts);
+  if (rows !== painted) {
+    const focused = document.activeElement?.closest?.('[data-files] [data-path]')?.dataset.path;
+    fileList.innerHTML = rows;
+    fileSelect.innerHTML = fileOptions(files, state.active, counts);
+    painted = rows;
+    if (focused) fileList.querySelector(`[data-path="${CSS.escape(state.files.has(focused) ? focused : state.active)}"]`)?.focus();
+  }
+  // The head of the editor: the file, what it is, its actions; a contract that the manifest does
+  // not list is offered to it.
+  const kind = kindOf(state.active, textOf(state.active), lists());
+  $('[data-file-path]').textContent = state.active;
+  $('[data-file-kind]').textContent = `${kind.text}${counts.get(state.active) ? `, ${problemsText(counts.get(state.active))}` : ''}`;
+  $('[data-file-actions]').hidden = state.active === 'lucid.json';
+  offer.hidden = kind.kind !== 'unlisted';
+  if (kind.kind === 'unlisted') $('[data-offer-text]').textContent = `${kind.contract} is not in lucid.json, so the build leaves it out.`;
+}
+// Shows a file in the editor, with its own selection and scroll; the Clarity of a contract.
 function show(path) {
   const leaving = state.files.get(state.active);
   if (leaving) Object.assign(leaving, { start: input.selectionStart, end: input.selectionEnd, scroll: scroller.scrollTop, left: scroller.scrollLeft });
   state.active = path;
   const file = state.files.get(path);
   input.value = file.text;
-  input.setAttribute('aria-label', `Lucid source, ${path}`);
+  const what = { lucid: 'Lucid source', clarity: 'Clarity source', json: path === 'lucid.json' ? 'Manifest' : 'JSON' }[language(path)] ?? 'File';
+  input.setAttribute('aria-label', `${what}, ${path}`);
   input.setSelectionRange(file.start, file.end);
   paintSource();
   scroller.scrollTop = file.scroll;
   scroller.scrollLeft = file.left;
-  renderTabs();
+  paintFiles();
+  const entry = lists().get(path);
+  if (entry?.list === 'contracts' && entry.name !== state.tab && state.shown.some(c => c.name === entry.name)) {
+    state.tab = entry.name;
+    paintOutput();
+  }
 }
-srcTabs.addEventListener('click', e => {
-  const tab = e.target.closest('[data-path]');
-  if (tab && tab.dataset.path !== state.active) show(tab.dataset.path);
+fileList.addEventListener('click', e => {
+  const row = e.target.closest('[data-path]');
+  if (row && row.dataset.path !== state.active) show(row.dataset.path);
 });
-srcTabs.addEventListener('keydown', e => {
-  const tabs = [...srcTabs.querySelectorAll('[role="tab"]')];
-  const at = tabs.indexOf(document.activeElement);
+// The keyboard in the list: up and down, Home and End, each file opened as it is reached.
+fileList.addEventListener('keydown', e => {
+  const rows = [...fileList.querySelectorAll('[data-path]')];
+  const at = rows.indexOf(document.activeElement);
   if (at < 0) return;
-  const to = { ArrowRight: (at + 1) % tabs.length, ArrowLeft: (at - 1 + tabs.length) % tabs.length, Home: 0, End: tabs.length - 1 }[e.key];
+  const to = { ArrowDown: Math.min(at + 1, rows.length - 1), ArrowUp: Math.max(at - 1, 0), Home: 0, End: rows.length - 1 }[e.key];
   if (to === undefined) return;
   e.preventDefault();
-  show(tabs[to].dataset.path);
-  srcTabs.querySelector(`[data-path="${CSS.escape(tabs[to].dataset.path)}"]`).focus();
+  show(rows[to].dataset.path);
+  fileList.querySelector(`[data-path="${CSS.escape(rows[to].dataset.path)}"]`)?.focus();
 });
+fileSelect.addEventListener('change', () => show(fileSelect.value));
+
+// The edits of the manifest that the files ask for, made by the compiler in its text (as `lucidc
+// deps add` does); when it cannot be edited, the files change and the page says why.
+function editManifest(change) {
+  const manifest = textOf('lucid.json');
+  if (manifest === undefined) return 'the project has no lucid.json';
+  const out = lucidc.edit({ manifest, ...change });
+  if (out.error) return out.error.replace(/^lucid\.json: /, '');
+  state.files.get('lucid.json').text = out.manifest;
+  if (state.active === 'lucid.json') { input.value = out.manifest; paintSource(); }
+  return null;
+}
+function addContract(path, contract) {
+  const refusal = editManifest({ add: ['contracts', { name: deployed(contract), source: path }] });
+  return refusal && `lucid.json could not be edited (${refusal}): add ${path} to its contracts by hand.`;
+}
+// A new file, its first text, and the editor on it.
+function create(path, text, caret = text.length) {
+  state.files.set(path, { text, start: caret, end: caret, scroll: 0, left: 0 });
+  show(path);
+  changed();
+  invalidate();
+  compile();
+  input.focus();
+}
+
+// The forms of the files, inline: a new contract or a new file in the list, a new path in the
+// head of the editor. Each checks what it is given before anything changes.
+let opener = null;
+function openForm(form, mode, value = '') {
+  closeForms();
+  opener = document.activeElement;
+  form.dataset.mode = mode;
+  form.hidden = false;
+  const field = form.querySelector('input');
+  const label = form.querySelector('[data-form-label]');
+  if (label) label.textContent = { contract: 'New contract', file: 'New file' }[mode] ?? `Rename ${state.active}`;
+  field.value = value;
+  field.removeAttribute('aria-invalid');
+  form.querySelector('[data-form-error]').hidden = true;
+  form.querySelector('[data-form-hint]').hidden = false;
+  form.closest('[data-hides]')?.querySelectorAll('[data-hidden-by-form]').forEach(el => (el.hidden = true));
+  hint(form);
+  field.focus();
+  field.setSelectionRange(value.length, value.length);
+}
+function closeForms(restore = false) {
+  for (const form of [newForm, renameForm]) {
+    if (form.hidden) continue;
+    form.hidden = true;
+    form.closest('[data-hides]')?.querySelectorAll('[data-hidden-by-form]').forEach(el => (el.hidden = false));
+    $('[data-file-actions]').hidden = state.active === 'lucid.json';
+  }
+  if (restore && opener?.isConnected) opener.focus();
+  opener = null;
+}
+// What a form would do, or why it cannot.
+function check(mode, value) {
+  if (mode === 'contract') {
+    const problem = nameProblem(value);
+    if (problem) return { problem };
+    const path = `src/${value}.luc`;
+    if (state.files.has(path)) return { problem: `${path} is already in the project.` };
+    const name = deployed(value);
+    if ([...lists().values()].some(e => e.name === name)) return { problem: `lucid.json already deploys a contract named ${name}.` };
+    return { path, text: `Written to ${path}, added to lucid.json as ${name}.` };
+  }
+  const path = value.trim();
+  if (mode === 'rename' && path === state.active) return { path };
+  if (!allowed(path)) return { problem: 'Give a path in the project, such as src/lib/Math.luc, ending with .luc, .clar or .json.' };
+  if (path === 'lucid.json' || (state.files.has(path) && (mode === 'file' || path !== state.active))) return { problem: `${path} is already in the project.` };
+  const listedHere = mode === 'rename' && lists().get(state.active);
+  return { path, text: listedHere ? 'Its entry in lucid.json changes with it.' : path.endsWith('.luc') ? 'A module, or a contract to add to lucid.json.' : path.endsWith('.clar') ? 'A Clarity contract, a dependency once lucid.json names it.' : 'JSON, the interface of a dependency beside its .clar.' };
+}
+function hint(form) {
+  const field = form.querySelector('input');
+  const value = field.value.trim();
+  const out = value ? check(form.dataset.mode, value) : null;
+  form.querySelector('[data-form-hint]').textContent = (out?.problem ? null : out?.text) ?? { contract: 'Its name in PascalCase, such as Vault: written to src/Vault.luc and added to lucid.json.', file: 'A path in the project, such as src/lib/Math.luc.', rename: 'Its new path in the project.' }[form.dataset.mode];
+}
+for (const form of [newForm, renameForm]) {
+  const field = form.querySelector('input');
+  field.addEventListener('input', () => {
+    field.removeAttribute('aria-invalid');
+    form.querySelector('[data-form-error]').hidden = true;
+    form.querySelector('[data-form-hint]').hidden = false;
+    hint(form);
+  });
+  form.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); closeForms(true); }
+  });
+  form.querySelector('[data-form-cancel]').addEventListener('click', () => closeForms(true));
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const mode = form.dataset.mode;
+    const value = field.value.trim();
+    const out = check(mode, value);
+    if (out.problem) {
+      field.setAttribute('aria-invalid', 'true');
+      const error = form.querySelector('[data-form-error]');
+      error.textContent = out.problem;
+      error.hidden = false;
+      form.querySelector('[data-form-hint]').hidden = true;
+      field.focus();
+      return;
+    }
+    closeForms();
+    if (mode === 'contract') {
+      const refusal = addContract(out.path, value);
+      create(out.path, `contract ${value} {\n    \n}\n`, `contract ${value} {\n    `.length);
+      if (refusal) { state.note = refusal; paintStatus(); }
+    } else if (mode === 'file') create(out.path, '');
+    else rename(state.active, out.path);
+  });
+}
+$('[data-new-contract]').addEventListener('click', () => openForm(newForm, 'contract'));
+$('[data-new-file]').addEventListener('click', () => openForm(newForm, 'file', 'src/'));
+$('[data-rename-file]').addEventListener('click', () => openForm(renameForm, 'rename', state.active));
+$('[data-delete-file]').addEventListener('click', () => remove(state.active));
+$('[data-add]').addEventListener('click', () => {
+  const kind = kindOf(state.active, textOf(state.active), lists());
+  const refusal = kind.kind === 'unlisted' && addContract(state.active, kind.contract);
+  changed();
+  if (refusal) { state.note = refusal; paintStatus(); }
+  invalidate();
+  compile();
+  input.focus();
+});
+function rename(from, to) {
+  if (from === to) return;
+  const entry = lists().get(from);
+  const file = state.files.get(from);
+  const refusal = entry && editManifest({ set: [[entry.list, entry.index, 'source'], to] });
+  state.files.delete(from);
+  state.files.set(to, file);
+  state.active = to;
+  show(to);
+  changed();
+  if (refusal) { state.note = `lucid.json could not be edited (${refusal}): it still names ${from}.`; paintStatus(); }
+  invalidate();
+  compile();
+  $('[data-rename-file]').focus();
+}
+function remove(path) {
+  if (path === 'lucid.json') return;
+  const kept = snapshot(`Deleted ${path}.`);
+  const entry = lists().get(path);
+  const refusal = entry && editManifest({ remove: [entry.list, entry.index] });
+  const order = ordered(state.files.keys());
+  const next = order[order.indexOf(path) + 1] ?? order[order.indexOf(path) - 1];
+  state.files.delete(path);
+  state.active = null;
+  show(next);
+  changed();
+  state.undo = kept;
+  if (refusal) state.note = `lucid.json could not be edited (${refusal}): it still names ${path}.`;
+  paintStatus();
+  invalidate();
+  compile();
+  statusBox.querySelector('[data-undo]')?.focus();
+}
 
 // ---------------------------------------------------------------- compiling
 function compile() {
-  const ex = state.example;
+  clearTimeout(compileTimer);
   const started = performance.now();
-  const files = { ...data.files };
-  for (const [path, f] of state.files) files[path] = f.text;
-  const out = lucidc.compile({ file: ex.file, source: files[ex.file], files, dependencies: ex.dependencies, contract_name: ex.contract });
+  const out = lucidc.build({ files: Object.fromEntries(texts()) });
   const took = performance.now() - started;
   state.out = out;
   state.timings.compile = took;
+  state.timings.firstCompile ??= performance.now();
   state.generation++;
   const errors = out.diagnostics.filter(d => d.severity === 'error');
   if (out.contracts.length) setState('lucid', 'ok', `Compiled in ${ms(took)}`);
-  else setState('lucid', 'error', `Not compiled: ${errors.length} error${errors.length === 1 ? '' : 's'}`);
-  if (state.tab >= out.contracts.length) state.tab = 0;
+  else setState('lucid', 'error', `Not compiled: ${counted(errors.length, 'error')}`);
   paintSource();
-  renderTabs();
+  paintFiles();
   paintOutput();
   paintProblems();
   if (state.sdkStatus === 'ready' && out.contracts.length) scheduleValidation();
@@ -231,29 +562,41 @@ function compile() {
     paintRun();
   }
 }
+let paintedClarity = null;
 function paintOutput() {
-  const contracts = state.out.contracts;
-  outTabs.innerHTML = contracts.map((c, i) => `<button type="button" role="tab" class="pg-tab" aria-selected="${i === state.tab}" data-tab="${i}">${esc(c.name)}.clar</button>`).join('')
+  const fresh = state.out.contracts.length > 0;
+  if (fresh) state.shown = state.out.contracts;
+  const shown = state.shown;
+  if (!shown.some(c => c.name === state.tab)) {
+    const entry = lists().get(state.active);
+    state.tab = (entry?.list === 'contracts' && shown.some(c => c.name === entry.name) ? entry.name : shown[0]?.name) ?? null;
+  }
+  const tabs = shown.map(c => `<button type="button" role="tab" class="pg-tab" aria-selected="${c.name === state.tab}" data-tab="${esc(c.name)}">${esc(c.name)}.clar</button>`).join('')
     || '<span class="pg-tab" aria-selected="true">Clarity</span>';
-  const c = contracts[state.tab];
-  outCode.innerHTML = c ? lines(c.clarity.replace(/\n$/, ''), 'clarity').join('\n') + '\n'
-    : '<span class="pg-empty">No Clarity: lucidc refused the program. Its errors are under Problems.</span>';
-  root.classList.toggle('is-refused', !c);
+  if (outTabs.innerHTML !== tabs) outTabs.innerHTML = tabs;
+  const c = shown.find(c => c.name === state.tab);
+  if (c?.clarity !== paintedClarity || !c) {
+    outCode.innerHTML = c ? lines(c.clarity.replace(/\n$/, ''), 'clarity').join('\n') + '\n'
+      : '<span class="pg-empty">No Clarity: lucidc refused the project. Its errors are under Problems.</span>';
+    paintedClarity = c?.clarity ?? null;
+  }
+  outNote.hidden = fresh || !c;
+  root.classList.toggle('is-refused', !fresh);
 }
 outTabs.addEventListener('click', e => {
   const tab = e.target.closest('[data-tab]');
   if (!tab) return;
-  state.tab = Number(tab.dataset.tab);
+  state.tab = tab.dataset.tab;
   paintOutput();
 });
 function paintProblems() {
   const own = state.out.diagnostics;
   const clarinet = state.verdict?.generation === state.generation ? state.verdict.errors : [];
   const items = [
-    ...own.map((d, i) => `<li><button type="button" data-problem="${i}"${d.range && state.files.has(d.file) ? '' : ' disabled'}>
+    ...own.map((d, i) => `<li><button type="button" data-problem="${i}"${d.range && state.files.has(fileOf(d)) ? '' : ' disabled'}>
       <span class="pg-sev pg-sev--${d.severity}">${d.severity}${d.name ? ` <code>${esc(d.name)}</code>` : ''}</span>
       <span class="pg-msg">${esc(d.message)}</span>
-      <span class="pg-at">${esc(d.file ?? '')}${d.range ? `:${d.range.start.line}:${d.range.start.column}` : ''} · ${esc(d.origin)}</span></button></li>`),
+      <span class="pg-at">${esc(fileOf(d) ?? '')}${d.range ? `:${d.range.start.line}:${d.range.start.column}` : ''} · ${esc(d.origin)}</span></button></li>`),
     ...clarinet.map(e => `<li><div class="pg-clarinet-error"><span class="pg-sev pg-sev--error">error</span>
       <span class="pg-msg">${esc(e.message)}</span><span class="pg-at">${esc(e.contract)}.clar · Clarinet</span></div></li>`),
   ];
@@ -269,12 +612,13 @@ problems.addEventListener('click', e => {
 // ---------------------------------------------------------------- Clarinet
 function invalidate() {
   if (state.verdict) state.verdict = null;
-  if (state.sdkStatus === 'ready') setState('clarinet', 'pending', 'Not validated: the source changed');
+  if (state.sdkStatus === 'ready') setState('clarinet', 'pending', 'Not validated: the project changed');
 }
 let validationTimer;
 function scheduleValidation() {
   clearTimeout(validationTimer);
   setState('clarinet', 'pending', 'Validating…');
+  paintRun();
   validationTimer = setTimeout(validate, 250);
 }
 // The SDK loads by itself once the page is ready and has compiled, when the browser is idle; the
@@ -314,21 +658,36 @@ async function loadSdk() {
   if (state.out?.contracts.length) await validate();
   else { setState('clarinet', 'none', 'Not validated: nothing compiled'); paintRun(); }
 }
-// The order of deployment: each contract after those it names (`.name`).
+// The order of deployment: the contracts in the order of the manifest, each after those it calls
+// or whose trait it uses (`contract-call? .name`, `impl-trait .name.trait`); a principal written
+// `.name` does not need its contract deployed, and two contracts may name each other so.
 function deploymentOrder(contracts) {
-  const names = new Set(contracts.map(c => c.name));
   const done = [], seen = new Set();
   const visit = c => {
     if (seen.has(c.name)) return;
     seen.add(c.name);
-    for (const [, name] of c.clarity.matchAll(/(?<![\w'])\.([a-zA-Z][\w-]*)/g)) {
+    for (const [, name] of c.clarity.matchAll(/(?:contract-call\?|impl-trait|use-trait\s+[\w-]+)\s+\.([a-zA-Z][\w-]*)/g)) {
       const dep = contracts.find(d => d.name === name);
-      if (dep && names.has(name)) visit(dep);
+      if (dep) visit(dep);
     }
     done.push(c);
   };
   contracts.forEach(visit);
   return done;
+}
+// The Clarity dependencies of the manifest, as Clarinet deploys them: a deployed contract at its
+// address, any other by the deployer; the version of Clarity of the `.json` beside, or 7.
+function dependencies() {
+  const manifest = readManifest(textOf('lucid.json'));
+  return (Array.isArray(manifest?.dependencies) ? manifest.dependencies : []).flatMap(d => {
+    const path = plain(d?.source ?? '');
+    const source = textOf(path);
+    if (typeof d?.name !== 'string' || source === undefined) return [];
+    const meta = readManifest(textOf(path.replace(/\.clar$/, '.json')));
+    const version = Number(String(meta?.clarity_version ?? '').replace(/^Clarity/, '')) || 7;
+    const dot = d.name.indexOf('.');
+    return [dot > 0 ? { issuer: d.name.slice(0, dot), name: d.name.slice(dot + 1), source, version } : { issuer: DEPLOYER, name: d.name, source, version }];
+  });
 }
 async function validate() {
   const generation = state.generation;
@@ -342,24 +701,29 @@ async function validate() {
   simnet.setLocalAccounts(ACCOUNTS.map(([, a]) => a));
   for (const [, a] of ACCOUNTS) simnet.mintSTX(a, 100_000_000_000_000n);
   const errors = [];
+  const refusal = e => String(e?.message ?? e).replace(/^Contract deployment runtime error: /, '');
   // The SIP traits, at their mainnet address, in the epoch the session starts in (2.05).
   for (const t of data.traits) {
     const [issuer, name] = t.id.split('.');
     try { simnet.deployContract(name, t.source, { clarityVersion: t.version }, issuer); }
-    catch (e) { errors.push({ contract: t.id, message: String(e?.message ?? e) }); }
+    catch (e) { errors.push({ contract: t.id, message: refusal(e) }); }
   }
   simnet.setEpoch('4.1');
+  for (const d of dependencies()) {
+    try { simnet.deployContract(d.name, d.source, { clarityVersion: d.version }, d.issuer); }
+    catch (e) { errors.push({ contract: d.issuer === DEPLOYER ? d.name : `${d.issuer}.${d.name}`, message: refusal(e) }); }
+  }
   for (const c of deploymentOrder(contracts)) {
     try { simnet.deployContract(c.name, c.clarity, { clarityVersion: 7 }, DEPLOYER); }
-    catch (e) { errors.push({ contract: c.name, message: String(e?.message ?? e).replace(/^Contract deployment runtime error: /, '') }); }
+    catch (e) { errors.push({ contract: c.name, message: refusal(e) }); }
   }
   const took = performance.now() - started;
-  if (generation !== state.generation) return; // the source changed meanwhile
+  if (generation !== state.generation) return; // the project changed meanwhile
   state.timings.validate = took;
-  (state.timings.validations ??= []).push({ took, accepted: !errors.length });
+  (state.timings.validations ??= []).push({ took, accepted: !errors.length, contracts: contracts.length });
   state.simnet = errors.length ? null : simnet;
   state.verdict = { generation, errors, took, calls: [] };
-  if (errors.length) setState('clarinet', 'error', `Refused by Clarinet: ${errors.length} error${errors.length === 1 ? '' : 's'}`);
+  if (errors.length) setState('clarinet', 'error', `Refused by Clarinet: ${counted(errors.length, 'error')}`);
   else setState('clarinet', 'ok', `Validated by Clarinet in ${ms(took)}`);
   paintProblems();
   paintRun();
@@ -385,6 +749,13 @@ function sample(t) {
   if (t?.optional) return 'none';
   return '';
 }
+// The contract of the run panel: the one chosen, or the contract in the editor, or the first.
+function runContract(contracts) {
+  const names = contracts.map(c => c.name);
+  if (names.includes(state.run?.contract)) return state.run.contract;
+  const entry = lists().get(state.active);
+  return entry?.list === 'contracts' && names.includes(entry.name) ? entry.name : names[0];
+}
 function paintRun() {
   const v = state.verdict?.generation === state.generation ? state.verdict : null;
   const what = `the Clarinet SDK for the Web ${esc(runBox.dataset.sdkVersion)} (${esc(runBox.dataset.sdkSize)})`;
@@ -394,22 +765,24 @@ function paintRun() {
         <button type="button" class="pg-btn pg-btn--primary" data-load>Load Clarinet (${esc(runBox.dataset.sdkGzip)})</button>`,
       failed: `<p class="pg-warn">Clarinet could not be loaded: ${esc(state.sdkError ?? '')}. The Clarity above is compiled, not validated.</p>
         <button type="button" class="pg-btn" data-load>Retry</button>`,
-    }[state.sdkStatus] ?? `<p class="pg-loading">Loading Clarinet: ${what}. The editor and the compiler work meanwhile; the contract is validated as soon as it arrives.</p>`;
+    }[state.sdkStatus] ?? `<p class="pg-loading">Loading Clarinet: ${what}. The editor and the compiler work meanwhile; the contracts are validated as soon as it arrives.</p>`;
     return;
   }
   if (!v || !state.simnet) {
-    runBox.innerHTML = v ? '<p>Clarinet refused the contract: its errors are under Problems. Nothing runs until it accepts it.</p>'
-      : `<p>${state.out?.contracts.length ? 'Validating…' : 'Nothing to run: lucidc refused the program.'}</p>`;
+    runBox.innerHTML = v ? '<p>Clarinet refused the project: its errors are under Problems. Nothing runs until it accepts every contract.</p>'
+      : `<p>${state.out?.contracts.length ? 'Validating…' : 'Nothing to run: lucidc refused the project.'}</p>`;
     return;
   }
-  const id = `${DEPLOYER}.${state.example.contract}`;
-  const iface = state.simnet.getContractsInterfaces().get(id);
+  const contracts = state.out.contracts;
+  const contract = runContract(contracts);
+  const iface = state.simnet.getContractsInterfaces().get(`${DEPLOYER}.${contract}`);
   const fns = (iface?.functions ?? []).filter(f => f.access === 'public' || f.access === 'read_only');
   const fnSel = state.run?.fn && fns.find(f => f.name === state.run.fn) ? state.run.fn : fns[0]?.name;
   const fn = fns.find(f => f.name === fnSel);
   runBox.innerHTML = `<form class="pg-call" data-call>
-      <label class="pg-field"><span>Function of ${esc(state.example.contract)}</span><select data-fn>${fns.map(f => `<option value="${esc(f.name)}"${f.name === fnSel ? ' selected' : ''}>${esc(f.name)} · ${f.access === 'public' ? 'public' : 'read-only'}</option>`).join('')}</select></label>
-      ${(fn?.args ?? []).map((a, i) => `<label class="pg-field"><span>${esc(a.name)} <small>${esc(typeText(a.type))}</small></span><input class="pg-input-arg" data-arg="${i}" value="${esc(state.run?.args?.[fn.name]?.[i] ?? sample(a.type))}" spellcheck="false" autocomplete="off"></label>`).join('')}
+      ${contracts.length > 1 ? `<label class="pg-field"><span>Contract</span><select data-contract>${contracts.map(c => `<option value="${esc(c.name)}"${c.name === contract ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}
+      <label class="pg-field"><span>Function of ${esc(contract)}</span><select data-fn>${fns.map(f => `<option value="${esc(f.name)}"${f.name === fnSel ? ' selected' : ''}>${esc(f.name)} · ${f.access === 'public' ? 'public' : 'read-only'}</option>`).join('')}</select></label>
+      ${(fn?.args ?? []).map((a, i) => `<label class="pg-field"><span>${esc(a.name)} <small>${esc(typeText(a.type))}</small></span><input class="pg-input-arg" data-arg="${i}" value="${esc(state.run?.args?.[`${contract}.${fn.name}`]?.[i] ?? sample(a.type))}" spellcheck="false" autocomplete="off"></label>`).join('')}
       <label class="pg-field"><span>Sender</span><select data-sender>${ACCOUNTS.map(([n, a]) => `<option value="${a}"${(state.run?.sender ?? DEPLOYER) === a ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
       <button class="pg-btn pg-btn--primary" type="submit"${fn ? '' : ' disabled'}>Call</button>
     </form>
@@ -417,7 +790,7 @@ function paintRun() {
 }
 function logEntry(c) {
   return `<li class="${c.ok ? 'is-ok' : 'is-error'}"><code class="pg-log__call">${esc(c.call)}</code>
-    <span class="pg-log__by">by ${esc(c.by)}${c.took !== undefined ? ` · ${ms(c.took)}` : ''}</span>
+    <span class="pg-log__by">${c.ok ? '' : '<span class="pg-sr">Error, </span>'}${esc(c.contract)}, by ${esc(c.by)}${c.took !== undefined ? ` · ${ms(c.took)}` : ''}</span>
     <code class="pg-log__result">${esc(c.result)}</code>
     ${c.events?.length ? `<ul class="pg-events">${c.events.map(e => `<li><code>${esc(e)}</code></li>`).join('')}</ul>` : ''}</li>`;
 }
@@ -425,26 +798,27 @@ runBox.addEventListener('click', e => {
   if (e.target.closest('[data-load]')) loadSdk();
 });
 runBox.addEventListener('change', e => {
-  if (e.target.matches('[data-fn]')) { state.run = { ...state.run, fn: e.target.value }; paintRun(); }
+  if (e.target.matches('[data-contract]')) { state.run = { ...state.run, contract: e.target.value, fn: null }; paintRun(); }
+  if (e.target.matches('[data-fn]')) { state.run = { ...state.run, contract: runContract(state.out.contracts), fn: e.target.value }; paintRun(); }
   if (e.target.matches('[data-sender]')) state.run = { ...state.run, sender: e.target.value };
 });
 runBox.addEventListener('submit', e => {
   e.preventDefault();
   const form = e.target;
+  const contract = runContract(state.out.contracts);
   const fnName = form.querySelector('[data-fn]').value;
   const sender = form.querySelector('[data-sender]').value;
   const values = [...form.querySelectorAll('[data-arg]')].map(i => i.value.trim());
-  state.run = { ...state.run, fn: fnName, sender, args: { ...state.run?.args, [fnName]: values } };
-  call(fnName, values, sender);
+  state.run = { ...state.run, contract, fn: fnName, sender, args: { ...state.run?.args, [`${contract}.${fnName}`]: values } };
+  call(contract, fnName, values, sender);
 });
-function call(fnName, values, sender) {
+function call(contract, fnName, values, sender) {
   const { Cl } = state.sdk;
   const simnet = state.simnet;
-  const id = `${DEPLOYER}.${state.example.contract}`;
+  const id = `${DEPLOYER}.${contract}`;
   const fn = simnet.getContractsInterfaces().get(id).functions.find(f => f.name === fnName);
   const by = ACCOUNTS.find(([, a]) => a === sender)?.[0] ?? sender;
-  const text = `(${fnName}${values.map(v => ' ' + v).join('')})`;
-  const entry = { call: text, by };
+  const entry = { call: `(${fnName}${values.map(v => ' ' + v).join('')})`, contract, by };
   try {
     const args = values.map(v => Cl.parse(v.replace(/^\.(?=[a-zA-Z])/, `'${DEPLOYER}.`)));
     const started = performance.now();
@@ -458,40 +832,94 @@ function call(fnName, values, sender) {
     entry.result = String(e?.message ?? e);
   }
   state.verdict.calls.unshift(entry);
-  const log = runBox.querySelector('[data-log]');
-  if (log) log.insertAdjacentHTML('afterbegin', logEntry(entry));
+  runBox.querySelector('[data-log]')?.insertAdjacentHTML('afterbegin', logEntry(entry));
 }
 
-// ---------------------------------------------------------------- examples, link, reset
-async function open({ example, texts = {} }) {
+// ---------------------------------------------------------------- examples, link, reset, download
+function open(example, { changes = null, active = null, origin = 'example' } = {}) {
+  closeForms();
   state.example = example;
-  state.tab = 0;
+  state.origin = origin;
+  state.undo = null;
+  state.note = null;
+  state.tab = null;
+  state.shown = [];
   state.run = null;
-  select.value = example.slug;
-  state.files = new Map(editable(example).map(p => [p, { text: texts[p] ?? data.files[p], start: 0, end: 0, scroll: 0, left: 0 }]));
+  select.value = example.key;
+  const files = { ...example.files };
+  for (const [path, text] of Object.entries(changes ?? {})) {
+    if (text === null) delete files[path];
+    else files[path] = text;
+  }
+  state.files = new Map(Object.entries(files).map(([path, text]) => [path, { text, start: 0, end: 0, scroll: 0, left: 0 }]));
+  if (!state.files.size) state.files.set('lucid.json', { text: example.files['lucid.json'], start: 0, end: 0, scroll: 0, left: 0 });
+  $('[data-about]').innerHTML = about(example);
   state.active = null;
-  show(example.file);
+  show([active, example.open, ...ordered(state.files.keys())].find(p => state.files.has(p)));
   invalidate();
   compile();
+  paintStatus();
+}
+// The page as a link or the address asks: the files of a link, or the draft of its example
+// when they are the same or when the link has none, or the example.
+async function openAddress() {
+  const link = await fromHash();
+  const draft = readDraft(link.example);
+  if (link.changes) {
+    const own = draft && same(draft.edits, link.changes);
+    open(link.example, { changes: link.changes, active: link.active ?? (own ? draft.active : null), origin: own ? 'draft' : 'link' });
+  } else if (draft) open(link.example, { changes: draft.edits, active: link.active ?? draft.active, origin: 'draft' });
+  else open(link.example, { active: link.active });
 }
 select.addEventListener('change', () => {
-  open({ example: data.examples.find(e => e.slug === select.value) });
-  writeHash();
+  const example = data.examples.find(e => e.key === select.value);
+  const draft = readDraft(example);
+  open(example, draft ? { changes: draft.edits, active: draft.active, origin: 'draft' } : {});
+  writeHash(true);
 });
-$('[data-reset]').addEventListener('click', () => {
-  open({ example: state.example });
-  writeHash();
+resetButton.addEventListener('click', () => {
+  const kept = snapshot('Reset to the example.');
+  store(state.example, null);
+  open(state.example);
+  state.undo = kept;
+  paintStatus();
+  writeHash(true);
+  statusBox.querySelector('[data-undo]')?.focus();
 });
-$('[data-copy-link]').addEventListener('click', async e => {
+copyButton.addEventListener('click', async e => {
   const b = e.currentTarget;
-  const url = location.href.split('#')[0] + await hashFor();
-  try { await navigator.clipboard.writeText(url); b.textContent = 'Link copied'; } catch { b.textContent = 'Copy failed'; }
-  setTimeout(() => (b.textContent = 'Copy link'), 1600);
+  const link = await linkFor();
+  if (!link.fits) { state.link = link; paintLink(); return; }
+  try { await navigator.clipboard.writeText(location.href.split('#')[0] + link.hash); b.textContent = 'Link copied'; } catch { b.textContent = 'Copy failed'; }
+  setTimeout(() => paintLink(), 1600);
+});
+// The project as `lucidc new` writes it, in a folder named after the example, pinned to the
+// compiler of this page: `lucidc build` there gives the Clarity of the page, or refuses another
+// version of lucidc.
+function archive() {
+  const folder = state.example.slug;
+  const files = texts();
+  if (files.has('lucid.json')) {
+    const pinned = lucidc.edit({ manifest: files.get('lucid.json'), set: [['lucidc'], data.version] });
+    if (pinned.manifest) files.set('lucid.json', pinned.manifest);
+  }
+  const entries = [...ordered(files.keys()).map(path => [path, files.get(path)]), ...Object.entries(state.example.extras)];
+  return { name: `${folder}.zip`, bytes: zip(entries.map(([path, text]) => [`${folder}/${path}`, text])) };
+}
+downloadButton.addEventListener('click', () => {
+  const { name, bytes } = archive();
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 addEventListener('hashchange', async () => {
-  const wanted = await readHash();
-  const same = wanted.example === state.example && editable(wanted.example).every(p => (wanted.texts[p] ?? data.files[p]) === textOf(p));
-  if (!same) open(wanted);
+  const link = await fromHash();
+  if (link.example === state.example && same(link.changes ?? {}, edits())) return;
+  await openAddress();
+  writeHash(true);
 });
 
 // ---------------------------------------------------------------- start
@@ -504,6 +932,7 @@ async function start() {
       import('./render.js'),
     ]);
     data = d;
+    for (const e of data.examples) for (const part of ['files', 'extras']) e[part] = Object.fromEntries(Object.entries(e[part]).map(([path, i]) => [path, data.texts[i]]));
     lucidc = module;
     lines = render.highlighter(data);
   } catch (e) {
@@ -513,9 +942,11 @@ async function start() {
   }
   state.timings.load = performance.now() - started;
   input.readOnly = false;
+  for (const button of root.querySelectorAll('[data-ready]')) button.disabled = false;
   root.classList.add('is-ready');
   state.sdkStatus = navigator.connection?.saveData ? 'save-data' : 'waiting';
-  await open(await readHash());
+  await openAddress();
+  writeHash(true);
   startSdk();
 }
 start();

@@ -3,9 +3,13 @@
 // src/pages insert them; their data comes from lib/pagedata.mjs, their text from lib/copy.mjs with
 // its figures filled (lib/figures.mjs). Every link is a route of the site under its base, or the
 // repository on GitHub at the ref being built.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import * as rawCopy from './copy.mjs';
 import { exampleRoute, github } from './curation.mjs';
 import { fillDeep, primitives } from './figures.mjs';
+import { SITE } from './paths.mjs';
+import { playgroundLink } from './playground.mjs';
 import { FAMILIES } from './reference.mjs';
 
 const { editors, examplesPage, home, why } = fillDeep({ ...rawCopy });
@@ -217,6 +221,8 @@ export function examplesHtml(d, base) {
 </div>`;
 }
 
+// The data of the playground, which lib/sync.mjs writes before Astro builds the pages.
+const playground = () => (playground.data ??= JSON.parse(readFileSync(join(SITE, 'src', 'generated', 'playground.json'), 'utf8')));
 export function exampleHtml(d, base, slug) {
   const L = linker(base);
   const e = d.examples.find(x => x.slug === slug);
@@ -228,7 +234,7 @@ export function exampleHtml(d, base, slug) {
         <h1>${esc(e.name)}</h1>
         <p>${L.inline(e.description)}</p>
         <div class="lx-actions">
-          <a class="lx-btn lx-btn--primary" href="${L.url('/playground/')}#example=${e.slug}">Open in the playground</a>
+          <a class="lx-btn lx-btn--primary" href="${esc(L.url('/playground/') + playgroundLink(playground(), e.slug))}">Open in the playground</a>
           <a class="lx-btn lx-btn--secondary" href="${github(e.file)}">Source on GitHub</a>
         </div>
       </header>

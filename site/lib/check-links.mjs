@@ -39,17 +39,22 @@ for (const page of pages) {
     const file = resolved.pathname === url.pathname ? page : target(resolved.pathname);
     if (!file) { broken.push(`${relative(dist, page)}: ${raw} names no file`); continue; }
     const hash = decodeURIComponent(resolved.hash.slice(1));
-    // The playground reads its state from the fragment (`#example=token`): an example it has.
+    // The playground reads its state from the fragment (`#template=dao&file=src/Council.luc`):
+    // an example it has, and a file of it.
     if (hash.includes('=')) {
-      const example = new URLSearchParams(hash).get('example');
-      if (!file.endsWith(join('playground', 'index.html')) || !example || !playgroundExamples().has(example)) broken.push(`${relative(dist, page)}: ${raw} names no example of the playground`);
+      const params = new URLSearchParams(hash);
+      const kind = ['template', 'example'].find(k => params.has(k));
+      const project = kind && playgroundExamples().get(`${kind}=${params.get(kind)}`);
+      const named = params.get('file');
+      if (!file.endsWith(join('playground', 'index.html')) || !project) broken.push(`${relative(dist, page)}: ${raw} names no example of the playground`);
+      else if (named !== null && !(named in project.files)) broken.push(`${relative(dist, page)}: ${raw} names no file of ${kind} ${params.get(kind)}`);
       continue;
     }
     if (hash && file.endsWith('.html') && !anchors(file).has(hash)) broken.push(`${relative(dist, page)}: ${raw} names no anchor of ${relative(dist, file)}`);
   }
 }
 function playgroundExamples() {
-  playgroundExamples.cache ??= new Set(JSON.parse(readFileSync(join(SITE, 'src', 'generated', 'playground.json'), 'utf8')).examples.map(e => e.slug));
+  playgroundExamples.cache ??= new Map(JSON.parse(readFileSync(join(SITE, 'src', 'generated', 'playground.json'), 'utf8')).examples.map(e => [e.key, e]));
   return playgroundExamples.cache;
 }
 for (const b of broken) console.error(b);

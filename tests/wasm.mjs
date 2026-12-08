@@ -3,7 +3,8 @@
 // imports and the contracts it calls, and on every Lucid program that tests/docs.mjs compiles
 // (`docs.mjs --programs`), through `compile`; and through `build` (v0.16, step 16a), on every
 // project: each manifest of the repository, with the files it reaches (`../deps` included), the
-// templates of `lucidc new`, and manifests broken or unusual.
+// templates of `lucidc new`, and manifests broken or unusual; and through `edit` (v0.16, step
+// 16b-2), the manifests of `lucidc new` edited in place.
 //
 // The native compiler runs each program with Clarinet and `--message-format json`, and builds
 // each project, copied into a folder of its own, with `lucidc build`. The module must give, with
@@ -234,6 +235,10 @@ const made = {
   'an invalid deployment name': {'lucid.json': '{"contracts": [{"name": "Al pha", "source": "A.luc"}]}', 'A.luc': A},
   'a dependency named twice': {'lucid.json': `{"contracts": [${alpha}], "dependencies": [{"name": "service", "source": "deps/service.clar"}, {"name": "service", "source": "deps/service.clar"}]}`, 'A.luc': A, 'deps/service.clar': SERVICE},
   'a name with accents': {'lucid.json': '{\n  "contracts": [\n    {"name": "\u00e9t\u00e9", "source": "A.luc"}\n  ]\n}\n', 'A.luc': A},
+  // A Clarity dependency that the project lacks, refused at its source in the manifest, in the
+  // module as natively (v0.16, step 16b-2): its source, or the interface of a deployed contract.
+  'a Clarity dependency that the project lacks': {'lucid.json': '{\n  "contracts": [\n    {"name": "theta", "source": "T.luc"}\n  ],\n  "dependencies": [\n    {"name": "service", "source": "deps/service.clar"}\n  ]\n}\n', 'T.luc': CALLER},
+  'a deployed contract without its interface': {'lucid.json': `{"contracts": [${alpha}], "dependencies": [{"name": "SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.service", "source": "deps/service.clar"}]}`, 'A.luc': A, 'deps/service.clar': SERVICE},
 };
 for (const [where, given] of Object.entries(made)) {
   const top = projectFolder();
@@ -323,6 +328,24 @@ for (const [i, p] of projects.entries()) {
   }
 }
 
+// The manifests of `lucid new` edited as the playground edits them (v0.16, step 16b-2), their
+// layout kept: a contract added after the others, its source renamed, then removed again.
+let edits = 0;
+for (const p of projects.filter(p => p.where.startsWith('lucidc new'))) {
+  const text = readFileSync(join(p.dir, 'lucid.json'), 'utf8');
+  const problem = message => failures.push(`${p.where} (edit): ${message}`);
+  const count = JSON.parse(text).contracts.length;
+  const entry = '{ "name": "vault", "source": "src/Vault.luc" }';
+  const added = lucidc.edit({manifest: text, add: ['contracts', {name: 'vault', source: 'src/Vault.luc'}]}).manifest;
+  if (added !== text.replace(/ \}\n  \]\n\}\n$/, ` },\n    ${entry}\n  ]\n}\n`)) problem(`the contract is not added after the others:\n${added}`);
+  const renamed = lucidc.edit({manifest: added, set: [['contracts', count, 'source'], 'src/Safe.luc']}).manifest;
+  if (renamed !== added.replace('src/Vault.luc', 'src/Safe.luc')) problem(`the source is not renamed in place:\n${renamed}`);
+  const removed = lucidc.edit({manifest: renamed, remove: ['contracts', count]}).manifest;
+  if (removed !== text) problem(`the contract removed does not give the manifest back:\n${removed}`);
+  edits += 3;
+}
+if (lucidc.edit({manifest: '{"contracts": [', remove: ['contracts', 0]}).error === undefined) failures.push('a manifest that is not JSON is edited');
+
 if (failures.length) {
   console.error(failures.join('\n\n'));
   process.exit(1);
@@ -340,4 +363,4 @@ console.log(`wasm: ${projects.length} projects (${manifests.length} manifests of
   `${tally.placed} errors of a manifest at their place in it · ` +
   `${tally.clarity} built, ${tally.contracts} contracts with the same Clarity (${tally.published} published in the repository), ` +
   `${tally.refused} refused, ${tally.clarinet} refused by Clarinet only · build: lucid.json ${ms(buildTimes['lucid.json'])}, ` +
-  `Esbee ${ms(buildTimes[join('corpus', 'esbee-bond-staker', 'lucid.json')])}`);
+  `Esbee ${ms(buildTimes[join('corpus', 'esbee-bond-staker', 'lucid.json')])} · ${edits} edits of the manifests of lucidc new, their layout kept`);
