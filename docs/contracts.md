@@ -419,7 +419,7 @@ contract Pool {
     (ok true)))
 ```
 
-Their interfaces are in [src/contracts.json](../src/contracts.json), generated from the Clarinet SDK that the tests pin (4.2.0) by [tests/contracts.mjs](../tests/contracts.mjs), which the continuous integration runs to compare them: names and types only, no code. Another contract deployed at one of these addresses, such as `sbtc-withdrawal`, is a dependency like any other ([Building a project](project.md#dependencies)); a dependency named after a contract the compiler knows is refused, since Clarinet provides it. The compiler also ships the traits of SIP-009, SIP-010 and SIP-013, which Clarinet does not embed: they are imported the same way, with no dependency, and the compiler gives Clarinet their sources ([Building a project](project.md#dependencies)).
+Their interfaces are in [src/contracts.json](../src/contracts.json), generated from the Clarinet SDK that the tests pin (4.2.0) by [tests/contracts.mjs](../tests/contracts.mjs), which the continuous integration runs to compare them: names and types only, no code. Another contract deployed at one of these addresses, such as `sbtc-withdrawal`, is a dependency like any other ([Building a project](project.md#dependencies)); a dependency named after a contract the compiler knows is refused, since Clarinet provides it. The compiler also ships the traits of SIP-009, SIP-010 and SIP-013, which Clarinet does not embed: they are imported the same way, with no dependency, and the compiler gives Clarinet their sources ([Building a project](project.md#dependencies)). A source names these contracts by their mainnet ids, which Clarinet replaces when it deploys on testnet ([Deploying on testnet](testnet.md)).
 
 ## Traits
 

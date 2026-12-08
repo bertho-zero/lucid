@@ -151,7 +151,9 @@ Give Lucid the types of the contracts a project calls without their source, and 
 
 Decided in the study: the named result types of the Esbee port (`Registration`, `Unstaked`, `RegistrationUpdate`) stay, now checked by Lucid: all six uses are in published signatures, and a type form naming an external result would hide the ABI. A contract that Clarinet does not embed keeps its source in the project, with its interface beside it as Clarinet's JSON (without its source, Clarinet downloads it at every build and fails offline; measured).
 
-**15b, deploying on testnet.** A page of the guide, without a change of the compiler: the sources name the mainnet ids, which the simnet validates; Clarinet remaps the sBTC contracts by itself at a testnet deployment, and two `[remaps]` lines cover the boot address and `sbtc-withdrawal` (measured with Clarinet 4.2.0). Lucid writing the Clarity of each network (`--network`) is for later.
+**15b, deploying on testnet.** A page of the guide, without a change of the compiler. Lucid writing the Clarity of each network (`--network`) is for later.
+
+- *15b-1 — done.* [Deploying on testnet](docs/testnet.md): the sources name the mainnet ids, which the simnet validates; Clarinet replaces by itself the boot address and the sBTC token, registry and deposit; one `[remaps]` line for `sbtc-withdrawal`; the SIP traits copied under the deployer, their `clarity-version` raised to 7 in the plan; the addresses on both networks. Measured with Clarinet 4.2.0, what it publishes against a stand-in node: the boot address needs no line, unlike what 15a-0 read from the plan alone. `tests/testnet.mjs` checks the plan offline ([changelog](CHANGELOG.md)).
 
 **15c, dependencies fetched.** `lucidc deps add ID [--api URL]`: the source and the interface of a deployed contract from a Stacks node, through `curl` (no TLS stack in `lucidc`), the contracts it calls fetched with it, written to `deps/` with their provenance; `lucidc deps check` fetches them again and compares. The only commands that use the network.
 

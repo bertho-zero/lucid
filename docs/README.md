@@ -23,6 +23,7 @@ The language guide describes Lucid 0.12 topic by topic, with the Clarity each fo
 | Page | Content |
 |---|---|
 | [Building a project](project.md) | `lucidc build`, the `lucid.json` manifest, build outputs, compiling a single contract, dependencies, validation by Clarinet, error messages |
+| [Deploying on testnet](testnet.md) | The mainnet ids in the sources, what Clarinet replaces on testnet by itself, `[remaps]` for the other contracts, the copies of the SIP traits, the addresses on both networks |
 | [Formatting](formatting.md) | `lucidc fmt`: the one layout of Lucid, its rules, `--check` for continuous integration, standard input for an editor |
 | [Editors](editors.md) | The language server `lucidc lsp`, the VS Code extension, its client, the configuration of Neovim and Helix, the tree-sitter grammar and how an editor uses it, the diagnostics of `lucidc check` and `lucidc fmt -` in any editor |
 | [The examples](examples.md) | The six example contracts, and the cost of the Clarity Coin transfer compared with the Stacks Cookbook |
