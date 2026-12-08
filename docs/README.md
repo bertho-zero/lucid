@@ -2,6 +2,14 @@
 
 The language guide describes Lucid 0.12 topic by topic, with the Clarity each form produces and the messages the compiler gives. The [specification](../SPEC.md) states the grammar and the translation rules in one place.
 
+## Guides
+
+| Page | Content |
+|---|---|
+| [Lucid for Solidity and TypeScript developers](guide-solidity.md) | What carries over, and what differs on Stacks: calls back into a contract, loops, post-conditions, `contract.caller` and `tx.sender`, maps, responses, integers, principals |
+| [From Clarity to Lucid](guide-clarity.md) | The Lucid of each Clarity form, and how to bring an existing project over |
+| [Auditing the produced Clarity](guide-audit.md) | Where the Clarity is, how to read it against its source, what to check before deploying, how to compare two builds |
+
 ## Language guide
 
 | Page | Content |
