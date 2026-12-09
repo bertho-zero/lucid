@@ -19,7 +19,8 @@
 // (v0.17, step 17j), one of *Your projects*, named, renamed and deleted, kept in this browser too;
 // *New project* starts one, empty, from a deployed contract or from a Clarity file. A link that
 // carries files opens as a new project, or as the project of this browser that holds them, never
-// over a draft or a project; a storage full is said, and the changes stay in the page.
+// over a draft or a project; a storage full is said, and the changes stay in the page. A project
+// or a draft changed in another tab of this browser is shown as it is there (step 17k).
 //
 // A deployed contract is fetched as `lucidc deps add` fetches it (v0.16, step 16b-3), from the API
 // of Hiro of its network, which answers any origin: the module decides what to fetch and what to
@@ -153,10 +154,13 @@ const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringi
 // The link: `#template=nft` or `#example=token`, and `&edits=` the changes as JSON, compressed;
 // `&file=src/Council.luc` opens that file first. A project of the visitor (v0.17, step 17j):
 // `#project=ID`, its id in this browser, then the example it started from, its name and its
-// changes, `#project=k2…&example=empty&name=Vault&edits=…`. A link that carries changes opens as
-// a project: this browser's that holds them, or a new one; the draft of an example opens only from
-// a link that carries what it holds. `#deployed=SP….name` opens the form of *From a deployed
-// contract…*, the id in its field: nothing is asked of Hiro's API until the reader fetches it. The links of the playground before v0.16 still open:
+// changes, `#project=k2…&example=empty&name=Vault&edits=…`, none when it has none; a project whose
+// changes are too long for a link, its id and its name only, `#project=k2…&name=Vault`, which says
+// what it is but not what it holds (step 17k). A link that carries changes, or a project's, opens
+// as a project: this browser's that holds them, or a new one; the draft of an example opens only
+// from a link that carries what it holds, or from its own address reloaded. `#deployed=SP….name`
+// opens the form of *From a deployed contract…*, the id in its field: nothing is asked of Hiro's API
+// until the reader fetches it. The links of the playground before v0.16 still open:
 // `#example=collectible&files=…`, its paths from examples/, and the first one, `&source=…`, the
 // main file only.
 async function fromHash() {
@@ -193,18 +197,27 @@ async function fromHash() {
   }
   if (allowed(params.get('file'))) active = params.get('file');
   const project = params.get('project'), name = params.get('name')?.trim() || null;
-  return { example: example ?? byKey(FIRST) ?? data.examples[0], changes: changes && Object.keys(changes).length ? changes : null, active, asked, project, name };
+  // Whether the link says what the project holds: the example it started from, with its changes.
+  const holds = Boolean(example) && (changes !== null || !params.has('edits'));
+  return { example: example ?? byKey(FIRST) ?? data.examples[0], changes: changes && Object.keys(changes).length ? changes : null, active, asked, project, name, holds };
 }
-// The link of the project, and its length: the example or the project alone when its changes are
-// too long.
+// The link of the project, and its length: the example alone, or the project by its id and its
+// name, when its changes are too long. The file in the editor, when the link would open another
+// (step 17k): the contract fetched or converted, not the empty src/Main.luc nor lucid.json.
 async function linkFor() {
   const changes = edits();
   const p = state.project;
-  const bare = p ? `#project=${p.id}&${state.example.key}&name=${encodeURIComponent(p.name)}` : `#${state.example.key}`;
-  if (!Object.keys(changes).length) return { hash: bare, length: bare.length, fits: true };
-  const full = `${bare}&edits=${await deflate(JSON.stringify(changes))}`;
-  return full.length <= LINK_LIMIT ? { hash: full, length: full.length, fits: true } : { hash: bare, length: full.length, fits: false };
+  const name = p && `&name=${encodeURIComponent(p.name)}`;
+  const bare = p ? `#project=${p.id}&${state.example.key}${name}` : `#${state.example.key}`;
+  const file = state.active === [state.example.open, ...ordered(state.files.keys())].find(path => state.files.has(path)) ? '' : `&file=${state.active}`;
+  if (!Object.keys(changes).length) return { hash: bare + file, length: (bare + file).length, fits: true };
+  const full = `${bare}&edits=${await deflate(JSON.stringify(changes))}${file}`;
+  return full.length <= LINK_LIMIT ? { hash: full, length: full.length, fits: true } : { hash: p ? `#project=${p.id}${name}` : bare, length: full.length, fits: false };
 }
+// The address that the page wrote last in this tab (sessionStorage): found again by a reload or in
+// the history, it is the page's own, which follows a change by 250 ms, and the draft of its example
+// is newer than it (step 17k).
+const ADDRESS = 'lucid-playground:address';
 let hashTimer, hashRun = 0;
 function writeHash(now = false) {
   clearTimeout(hashTimer);
@@ -214,6 +227,7 @@ function writeHash(now = false) {
     if (run !== hashRun) return;
     state.link = link;
     if (location.hash !== link.hash) history.replaceState(null, '', link.hash);
+    try { sessionStorage.setItem(ADDRESS, link.hash); } catch { /* a reload opens the link as another's */ }
     paintLink();
   }, now ? 0 : 250);
 }
@@ -604,7 +618,7 @@ function paintFiles() {
   input.readOnly = !state.ready || fixed;
 }
 // Shows a file in the editor, with its own selection and scroll; the Clarity of a contract, as
-// soon as the build gives it (step 17k).
+// soon as the build gives it (step 17k); the link on that file.
 function show(path) {
   const leaving = state.files.get(state.active);
   if (leaving) Object.assign(leaving, { start: input.selectionStart, end: input.selectionEnd, scroll: scroller.scrollTop, left: scroller.scrollLeft });
@@ -623,6 +637,7 @@ function show(path) {
     state.tab = entry.name;
     if (state.out) paintOutput();
   }
+  writeHash();
 }
 fileList.addEventListener('click', e => {
   if (offerFetch(e)) return;
@@ -1963,7 +1978,8 @@ function open(example, { changes = null, active = null, origin = 'example', aske
   state.project = project;
   state.origin = origin;
   state.asked = asked;
-  state.message = null;
+  // What the page said of the last one: its message, its link, a write refused (step 17k).
+  Object.assign(state, { message: null, link: null, unsaved: null });
   state.tab = null;
   state.shown = [];
   const files = { ...example.files };
@@ -1996,25 +2012,27 @@ function openExample(example, active = null) {
   const draft = readDraft(example);
   open(example, draft ? { changes: draft.edits, active: active ?? draft.active, origin: 'draft' } : { active });
 }
-// The page as the address asks: a project of this browser; a link that carries changes as a
-// project, this browser's that holds them or a new one, unless they are the draft of its example;
-// a project to start, as a new project; `#deployed=…`, the form of *From a deployed contract…*
-// over the first example; an example, its draft if it has one.
-async function openAddress() {
+// The page as the address asks: a project of this browser; a link that carries changes, or a
+// project's, as a project, this browser's that holds them or a new one, unless they are the draft
+// of its example; a project to start, as a new project; `#deployed=…`, the form of *From a deployed
+// contract…* over the first example; an example, its draft if it has one. `own`: the address is
+// the one that the page wrote last (`ADDRESS`), whose example's draft is newer than it.
+async function openAddress(own = false) {
   const link = await fromHash();
   if (link.project && openProject(link.project, link.active)) return;
+  const first = data.examples.find(e => e.key === FIRST) ?? data.examples[0];
   if (link.asked !== undefined) {
-    openExample(data.examples.find(e => e.key === FIRST) ?? data.examples[0]);
+    openExample(first);
     startDeployed(link.asked);
     return;
   }
   const start = link.example.kind === 'start';
   if (link.changes || link.project || start) {
     const draft = !link.project && !start && readDraft(link.example);
-    if (draft && same(draft.edits, link.changes)) { open(link.example, { changes: draft.edits, active: link.active ?? draft.active, origin: 'draft' }); return; }
-    if (link.project && !link.changes) {
+    if (draft && (own || same(draft.edits, link.changes))) { open(link.example, { changes: draft.edits, active: link.active ?? draft.active, origin: 'draft' }); return; }
+    if (link.project && !link.holds) {
       // A project of another browser whose changes were too long for its link.
-      openExample(link.example, link.active);
+      openExample(first);
       say(`The project of this link, ${link.name ?? 'without a name'}, is not in this browser, and its link holds no files.`, { tone: 'warn' });
       return;
     }
@@ -2155,6 +2173,25 @@ addEventListener('hashchange', async () => {
   await openAddress();
   writeHash(true);
 });
+// Another tab of this browser changed what this one shows (step 17k): the project or the draft
+// taken as it is stored there, so that neither tab writes over the other's change; a project
+// deleted there leaves this tab too, with *Undo*. The list of the projects follows. A change that
+// this tab could not store stays.
+addEventListener('storage', e => {
+  if (!state.ready || e.storageArea !== localStorage) return;
+  if (e.key === null || e.key.startsWith(PROJECT)) paintSelect();
+  if (e.key !== storedKey() || state.unsaved) return;
+  const p = state.project;
+  if (p && e.newValue === null) {
+    openExample(data.examples.find(x => x.key === FIRST) ?? data.examples[0]);
+    say(`The project ${p.name} was deleted in another tab.`, { tone: 'warn', undo: { run: () => { store(e.key, e.oldValue); openProject(p.id); writeHash(true); } } });
+  } else {
+    if (p) openProject(p.id, state.active);
+    else openExample(state.example, state.active);
+    say(p ? `The project ${state.project.name} changed in another tab.` : `Your draft of ${state.example.label} changed in another tab.`);
+  }
+  writeHash(true);
+});
 
 // ---------------------------------------------------------------- start
 async function start() {
@@ -2181,7 +2218,9 @@ async function start() {
   for (const button of root.querySelectorAll('[data-ready]')) button.disabled = false;
   root.classList.add('is-ready');
   state.checkStatus = state.sdkStatus = navigator.connection?.saveData ? 'save-data' : 'waiting';
-  await openAddress();
+  let own = false;
+  try { own = sessionStorage.getItem(ADDRESS) === location.hash; } catch { /* none */ }
+  await openAddress(own);
   writeHash(true);
   startClarinet();
 }

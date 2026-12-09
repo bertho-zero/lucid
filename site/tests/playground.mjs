@@ -45,8 +45,11 @@
 // the dependencies under their heading, read-only, their interfaces out of the list; the Clarity
 // pane on the contract converted, the function of the run panel kept; From a deployed contract… a
 // form over the project shown, cancelled leaving nothing, a project made once fetched and named
-// after the contract, and a project opening as it is, whatever it started from. No request leaves
-// the test.
+// after the contract, and a project opening as it is, whatever it started from. The life of a
+// project (step 17k): each kind, from an example to a project whose link is too long, opened again
+// by the select, after another, reloaded, by its link, through the history, by an unknown id, in
+// another browser, with a storage full and in two tabs, as it was; a change reloaded at once; a
+// deletion undone, in another tab too, and gone after a reload. No request leaves the test.
 // Prints what it measured: the loads, the first compilation, a keystroke, the validations, and the
 // time from the navigation to the first validation.
 //
@@ -1842,6 +1845,251 @@ try {
   assert.equal(hereBuild.status, 0, hereBuild.stderr);
   await here.context().close();
 
+  // 21. The life of a project across visits (step 17k). Each kind of project, made once, then
+  // opened again in each way that a visitor comes back to it: by the select, after another project,
+  // reloaded, by its link, through the history (a link typed, a page left), by a link of an id that
+  // this browser does not know, in another browser, with a storage full, and in two tabs. Each
+  // opens as it was: the same project and files, the file in the editor, its link, no form, the
+  // message line at rest, the select on it, the Clarity pane on the same contract. Elsewhere, its
+  // link opens a project of the same name and files, a draft's included, and a link too long for
+  // the files says so; in two tabs, an edit in one is shown in the other, and neither writes over
+  // the other. A project deleted: Undo; deleted in another tab, left there with Undo; gone after a
+  // reload, and its link a new project. Hiro's API, routed as in section 15, is asked nothing once
+  // the projects are made; Clarinet's check is left out, which no cell needs.
+  const matrixStarted = Date.now();
+  const lifeContext = async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await context.route('**/clarinet_bg*.wasm', route => route.abort());
+    await context.route(HIRO, hiro);
+    return context;
+  };
+  const life = await lifeContext();
+  const home = watch(await life.newPage());
+  // What a visitor sees of a project: which one, its files, the file in the editor, its link, a
+  // form open, the message line, the select, and the tab of the Clarity pane.
+  const seen = page => page.evaluate(() => {
+    const s = window.__playground, q = sel => document.querySelector(sel);
+    return {
+      id: s.project?.id ?? null, project: s.project?.name ?? null, example: s.example.key, origin: s.origin, active: s.active,
+      files: Object.fromEntries([...s.files].map(([path, f]) => [path, f.text]).sort()),
+      hash: location.hash.replace(/^#project=[a-z0-9]+/, '#project=ID'),
+      select: q('#pg-example option:checked')?.textContent ?? null,
+      forms: ['[data-new]', '[data-rename]', '[data-convert-form]', '[data-project-form]'].filter(f => !q(f).hidden).length,
+      status: q('[data-status]').textContent, tab: q('[data-out-tabs] [aria-selected="true"]').textContent,
+    };
+  });
+  // The page once it has opened what it was asked: built, its link written.
+  const reopened = async (page, action) => {
+    const generation = await page.evaluate(() => { window.__mark = true; return window.__playground?.generation ?? -1; });
+    await action();
+    await page.waitForFunction(g => { const s = window.__playground; return s?.ready && (!window.__mark || s.generation > g) && s.link; }, generation, { timeout: 30000 });
+  };
+  const choose = (page, value) => reopened(page, () => page.selectOption('#pg-example', value));
+  // A comment typed at the end of `path`, or of the file in the editor.
+  const typeIn = async (page, text, path = null) => {
+    await page.bringToFront();
+    if (path && await page.evaluate(() => window.__playground.active) !== path) await open(page, path);
+    const active = await page.evaluate(() => window.__playground.active);
+    await page.locator('textarea').focus();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(`\n${active.endsWith('.clar') ? ';;' : '//'} ${text}\n`);
+  };
+  const fetchInto = async id => {
+    await home.selectOption('#pg-example', 'new=deployed');
+    await home.fill('#pg-new-input', id);
+    await reopened(home, () => home.press('#pg-new-input', 'Enter'));
+  };
+  const convertedTo = path => home.waitForFunction(p => window.__playground.active === p, path, { timeout: 60000 });
+  const AT_REST = { project: 'Your project, saved in this browser', draft: 'Your draft, saved in this browser', example: '' };
+  // The kinds of project: how each is made, and the file that an edit goes to when the one in the
+  // editor is read-only.
+  let clarityOption;
+  const kinds = [
+    { name: 'an example', make: () => choose(home, 'template=nft') },
+    { name: 'a draft', make: async () => { await choose(home, 'example=asset-reader'); await typeIn(home, 'my draft'); } },
+    { name: 'an example saved as a project', make: () => reopened(home, () => home.click('[data-save-project]')) },
+    { name: 'an empty project', make: () => choose(home, 'new=empty') },
+    { name: 'a project from a deployed contract', make: () => fetchInto(ORACLE), edit: 'src/Main.luc' },
+    { name: 'the same, converted in it', make: async () => { await fetchInto(ORACLE); await home.click('[data-convert]'); await home.click('[data-convert-here]'); await convertedTo('src/PriceOracle.luc'); } },
+    { name: 'a project from a Clarity file', make: async () => { await choose(home, 'new=clarity'); clarityOption = await home.inputValue('#pg-example'); await home.click('[data-convert-form] [data-form-cancel]'); } },
+    { name: 'the same, converted in it', make: async () => { await choose(home, 'new=clarity'); await home.click('[data-convert-here]'); await convertedTo('src/Contract.luc'); } },
+    { name: 'a project converted to a new one', make: async () => { await choose(home, clarityOption); await home.click('[data-convert]'); await reopened(home, () => home.click('[data-convert-new]')); } },
+    { name: 'a project with a dependency added', make: async () => { await choose(home, 'new=empty'); await home.click('[data-add-dependency]'); await home.fill('#pg-new-input', FEED); await rebuilt(home, () => home.press('#pg-new-input', 'Enter')); }, edit: 'src/Main.luc' },
+    { name: 'a renamed project', make: async () => { await choose(home, 'new=empty'); await home.click('[data-rename-project]'); await home.fill('#pg-project-name', 'Vault'); await home.press('#pg-project-name', 'Enter'); } },
+    { name: 'a project whose link is too long', make: async () => { await choose(home, 'new=empty'); await home.locator('textarea').fill(`contract Main {\n    // ${noise}\n}\n`); await home.waitForFunction(() => window.__playground.link?.fits === false); } },
+  ];
+  await reopened(home, () => home.goto(`${playground}#template=dao`));
+  for (const kind of kinds) {
+    await kind.make();
+    // The link of the last change written.
+    await home.waitForTimeout(400);
+    const now = await seen(home);
+    kind.url = await home.evaluate(() => location.href);
+    kind.option = await home.inputValue('#pg-example');
+    kind.label = await home.evaluate(() => window.__playground.example.label);
+    kind.tooLong = await home.evaluate(() => window.__playground.link.fits === false);
+    // At rest, once what made it is said: the project or the draft kept, or its link too long.
+    kind.expected = { ...now, status: kind.tooLong ? now.status : AT_REST[now.origin] };
+    if (kind.tooLong) assert.match(now.status, /^Link too long: [\d,]+ characters/);
+    assert.equal(now.forms, 0, `${kind.name}: a form stays open`);
+    // In another browser: a project of the same name and files, a draft's as a project; a project
+    // whose files its link does not hold, the first example, said.
+    const { id, ...elsewhere } = kind.expected;
+    const name = now.project ?? (now.origin === 'draft' ? kind.label : null);
+    kind.elsewhere = kind.tooLong
+      ? { project: null, example: 'example=token', origin: 'example', select: 'Token', hash: '#example=token', forms: 0, status: `The project of this link, ${name}, is not in this browser, and its link holds no files.` }
+      : now.origin === 'draft'
+        ? { ...elsewhere, project: name, origin: 'project', select: name, status: AT_REST.project, hash: now.hash.replace(/^#([^&]+)/, `#project=ID&$1&name=${encodeURIComponent(name)}`) }
+        : elsewhere;
+  }
+  const fetched = toHiro.length;
+  const cells = new Map(kinds.map(k => [k, []]));
+  const check = async (page, kind, way, expected = kind.expected) => {
+    const got = await seen(page);
+    assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, got[key]])), expected, `${kind.name}, ${way}: not as it was`);
+    cells.get(kind).push(way);
+  };
+  // A storage full, in a browser of its own: the project of a link shown, not stored, said.
+  const fullContext = await lifeContext();
+  const full = watch(await fullContext.newPage());
+  await reopened(full, () => full.goto(`${playground}#example=fallback`));
+  await full.evaluate(() => {
+    for (const size of [256 * 1024, 16 * 1024, 1024, 64, 1]) {
+      try { for (let n = 0; ; n++) localStorage.setItem(`filler-${size}-${n}`, 'x'.repeat(size)); } catch { /* full */ }
+    }
+  });
+  const returns = {
+    'the select': async kind => {
+      await home.goto('about:blank');
+      await reopened(home, () => home.goto(`${playground}#template=dao`));
+      await choose(home, kind.option);
+      await check(home, kind, 'the select');
+    },
+    'after another project': async kind => {
+      await choose(home, 'template=dao');
+      await choose(home, kind.option);
+      await check(home, kind, 'after another project');
+    },
+    reloaded: async kind => {
+      await reopened(home, () => home.reload());
+      await check(home, kind, 'reloaded');
+    },
+    'its link': async kind => {
+      await home.goto('about:blank');
+      await reopened(home, () => home.goto(kind.url));
+      await check(home, kind, 'its link');
+    },
+    'the history': async kind => {
+      // A link typed, then Back; the page left for another, then Back.
+      await reopened(home, () => home.goto(`${playground}#template=dao`));
+      await reopened(home, () => home.goBack());
+      await check(home, kind, 'Back from a link typed');
+      await home.goto(`${origin}${BASE}docs/`);
+      await home.goBack();
+      await home.waitForFunction(() => window.__playground?.ready && window.__playground.link, null, { timeout: 30000 });
+      await check(home, kind, 'Back from another page');
+    },
+    'an unknown id': async kind => {
+      if (!kind.expected.id) return;
+      // The project of this browser that holds the same name and files, or the link said.
+      await home.goto('about:blank');
+      await reopened(home, () => home.goto(kind.url.replace(kind.expected.id, 'zz0unknown')));
+      await check(home, kind, 'an unknown id', kind.tooLong ? kind.elsewhere : kind.expected);
+    },
+    'another browser': async kind => {
+      const context = await lifeContext();
+      const page = watch(await context.newPage());
+      await reopened(page, () => page.goto(kind.url));
+      await check(page, kind, 'another browser', kind.elsewhere);
+      await context.close();
+    },
+    'a storage full': async kind => {
+      await full.goto('about:blank');
+      await reopened(full, () => full.goto(kind.url));
+      const unsaved = kind.elsewhere.origin === 'project' ? 'Not saved: the storage of this browser is full, and your changes are only in this page.' : kind.elsewhere.status;
+      await check(full, kind, 'a storage full', { ...kind.elsewhere, status: unsaved });
+    },
+    'two tabs': async kind => {
+      await home.goto('about:blank');
+      await reopened(home, () => home.goto(kind.url));
+      const other = watch(await life.newPage());
+      await reopened(other, () => other.goto(kind.url));
+      await check(other, kind, 'two tabs');
+      const has = (page, text) => page.waitForFunction(t => [...window.__playground.files.values()].some(f => f.text.includes(t)), text, { timeout: 30000 });
+      await typeIn(home, 'from the first tab', kind.edit);
+      await has(other, 'from the first tab');
+      const told = kind.expected.project ? `The project ${kind.expected.project} changed in another tab.` : `Your draft of ${kind.label} changed in another tab.`;
+      assert.equal(await other.locator('[data-status]').textContent(), told, `${kind.name}: the other tab does not say that it changed`);
+      await typeIn(other, 'from the second tab', kind.edit);
+      await has(home, 'from the second tab');
+      const both = await home.evaluate(() => {
+        const s = window.__playground;
+        return localStorage.getItem(s.project ? `lucid-playground:project:${s.project.id}` : `lucid-playground:${s.example.key}`);
+      });
+      assert.ok(both.includes('from the first tab') && both.includes('from the second tab'), `${kind.name}: a tab wrote over the other`);
+      assert.deepEqual((await seen(home)).files, (await seen(other)).files, `${kind.name}: the two tabs differ`);
+      await other.close();
+      cells.get(kind).push('two tabs, edited in each');
+    },
+  };
+  for (const kind of kinds) for (const way of Object.values(returns)) await way(kind);
+  // A change reloaded at once, before the link follows it (250 ms): the draft, newer than its link,
+  // not a project of the link.
+  await choose(home, 'example=asset-reader');
+  const projectsBefore = await storedProjects(home);
+  await typeIn(home, 'reloaded at once');
+  await reopened(home, () => home.reload());
+  assert.deepEqual(await home.evaluate(() => [window.__playground.origin, window.__playground.project]), ['draft', null], 'a draft reloaded at once opens as a project');
+  assert.ok((await textOf(home)).includes('reloaded at once'), 'a change reloaded at once is lost');
+  assert.equal(await storedProjects(home), projectsBefore, 'a draft reloaded at once makes a project');
+  cells.get(kinds[1]).push('reloaded at once');
+  // A storage full is said of the project that could not be stored, not of the next one (step 17k).
+  await choose(full, 'template=nft');
+  assert.equal(await full.locator('[data-status]').textContent(), '', 'the message of a storage full stays on an example');
+  await fullContext.close();
+  // A project deleted: Undo gives it back. Deleted in another tab: that one leaves it, its select
+  // without it, with Undo, which gives it back to both. Deleted, then reloaded: no Undo, the select
+  // without it, and its link, which holds it, a new project of the same name and files.
+  await choose(home, 'new=empty');
+  await typeIn(home, 'to delete');
+  await home.waitForTimeout(400);
+  const doomed = { name: 'a deleted project', ...(await seen(home)), url: await home.evaluate(() => location.href) };
+  doomed.expected = { ...doomed, status: AT_REST.project };
+  delete doomed.expected.name; delete doomed.expected.url;
+  const named = page => page.locator('#pg-example optgroup').first().evaluate(g => g.label === 'Your projects' ? [...g.querySelectorAll('option')].map(o => o.textContent) : []);
+  cells.set(doomed, []);
+  await reopened(home, () => home.click('[data-delete-project]'));
+  assert.match(await home.locator('[data-status]').textContent(), new RegExp(`^Deleted the project ${doomed.project}\\.\\s*Undo$`));
+  assert.ok(!(await named(home)).includes(doomed.project));
+  await reopened(home, () => home.click('[data-status] [data-undo]'));
+  await check(home, doomed, 'Undo');
+  const second = watch(await life.newPage());
+  await reopened(second, () => second.goto(doomed.url));
+  await reopened(second, () => home.click('[data-delete-project]'));
+  assert.equal(await second.locator('[data-status]').textContent(), `The project ${doomed.project} was deleted in another tab.Undo`);
+  assert.equal(await second.locator('[data-status]').getAttribute('data-tone'), 'warn');
+  assert.ok(!(await named(second)).includes(doomed.project), 'the other tab still lists the project deleted');
+  cells.get(doomed).push('deleted in another tab');
+  await reopened(second, () => second.click('[data-status] [data-undo]'));
+  await check(second, doomed, 'its Undo in the other tab');
+  await home.waitForFunction(p => [...document.querySelectorAll('#pg-example option')].some(o => o.textContent === p), doomed.project);
+  await second.close();
+  await choose(home, `project=${doomed.id}`);
+  await reopened(home, () => home.click('[data-delete-project]'));
+  await reopened(home, () => home.reload());
+  assert.equal(await home.locator('[data-status] [data-undo]').count(), 0, 'Undo after a reload');
+  assert.ok(!(await named(home)).includes(doomed.project), 'a project deleted is listed after a reload');
+  cells.get(doomed).push('reloaded');
+  await home.goto('about:blank');
+  await reopened(home, () => home.goto(doomed.url));
+  const { id: doomedId, ...recreated } = doomed.expected;
+  await check(home, doomed, 'its link', recreated);
+  assert.notEqual(await home.evaluate(() => window.__playground.project.id), doomedId);
+  assert.equal(toHiro.length, fetched, 'opening a project asks Hiro\'s API');
+  await life.close();
+  const matrixTook = Date.now() - matrixStarted;
+  const cellCount = [...cells.values()].reduce((n, done) => n + done.length, 0);
+
   const timings = await page.evaluate(() => window.__playground.timings);
   assert.deepEqual(errors, [], 'errors in the page');
   assert.deepEqual(outside, [], 'requests outside the site');
@@ -1857,6 +2105,7 @@ try {
     `a new empty project built with no warning and validated with no lint, its link and its download built by lucidc build; a new project from a deployed contract in one step from the select and called at once, apart from the empty one, and from a link #deployed=…, which asks nothing of Hiro's API before the reader fetches; ` +
     `Convert to Lucid to a new project on the deployed contract fetched, with no request more, the project of lucidc import and the original beside it at its id, validated, both called, its link and Back (${t(oracleTimings.took)}, by the module loaded with the page), the same after a reload, its contracts fetched again, then on Clarity pasted into a Clarity file, its version asked, its clarity block with its reason, both called, its download built by lucidc build (${t(fileTimings.took)}), and at-block refused at its line, the project untouched; a trap of lucidc in the import and in a build said where each says its failures, lucidc started again from its module, not downloaded, then a build, a format and the conversion; ` +
     `an example saved as a project, renamed, a name taken refused, deleted and undone, a storage full said and the change kept until there is room, its link a new project once in another browser; Convert in this project as lucidc import --into converts it, a Clarity file under its name, undone, and a deployed dependency at its id, refused while an older one calls it, the oracle then the feed converted at their ids, validated and called in the run panel, its download built by lucidc build; ` +
+    `the life of a project, ${kinds.length + 1} kinds opened again ${cellCount} times as they were, by the select, after another, reloaded, by their link, through the history, by an unknown id, in another browser, with a storage full and in two tabs, edited in each (${t(matrixTook)}); ` +
     `a contract formatted as lucidc fmt formats it by the button (${formatModule.toFixed(1)} ms in the module, ${t(formatTook)} for the click), the caret at its token, carried by the draft and a link, undone by Ctrl+Z and by Undo, formatted by Shift+Alt+F, a formatted file left as it is, a syntax error refused as lucidc fmt refuses it, no Format for lucid.json and a Clarity file · ` +
     `ready in ${t(ready)} (compiler and data ${t(timings.load)}, first build ${t(timings.firstCompile)} after the navigation), a build ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), ` +
     `Clarinet's check loaded in ${t(checkLoad)}, then the SDK in ${t(sdkLoad)} while the check validates (on the button, nothing held back), a validation ${t(token1.took)} (the SIP traits and the token checked, then given to lucidc), ${t(market.took)} for the marketplace, ` +
