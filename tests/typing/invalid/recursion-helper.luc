@@ -1,0 +1,15 @@
+// Invalid program: a public function and the private helper it uses call each other; the cycle
+// is reported at the call that closes it, in the helper.
+// expected 13:16: error: recursive call `settle → next → settle`
+
+contract Invalid {
+    state left: uint = 3;
+
+    public fn settle(): Result<uint, uint> {
+        return ok(next());
+    }
+    private fn next(): uint {
+        left -= 1;
+        return settle()!;
+    }
+}

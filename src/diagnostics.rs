@@ -54,7 +54,8 @@ pub enum Stage {
     // The translation into Clarity (lower.rs): a form refused, the depth of the Clarity
     // produced, a doc comment that cannot be published.
     Lowering,
-    // The type checker (typer.rs), effects of `readonly` functions included.
+    // The type checker (typer.rs), effects of `readonly` functions included, and the cycles of
+    // definitions that Clarity refuses (recursion.rs, v0.16).
     Types,
     // The warnings of Lucid (lint.rs, docs.rs), and the refusal of `--deny-warnings`.
     Lint,

@@ -1,0 +1,14 @@
+// Invalid program: two functions that call each other, refused at the call that closes the cycle.
+// expected 12:17: error: recursive call `is_even → is_odd → is_even`
+
+contract Invalid {
+    readonly fn is_even(n: uint): bool {
+        if n == 0 {
+            return true;
+        }
+        return is_odd(n - 1);
+    }
+    readonly fn is_odd(n: uint): bool {
+        return !is_even(n);
+    }
+}

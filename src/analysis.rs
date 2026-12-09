@@ -4,7 +4,9 @@
 // The sources are read through `Sources`: the texts that an editor holds open, the disk otherwise.
 use crate::diagnostics::{Diagnostic, Failure, Stage};
 use crate::manifest::Setup;
-use crate::{ast, check_types, failure, lint, located, lower, names, typer, typer_reports};
+use crate::{
+    ast, check_types, failure, lint, located, lower, names, recursion, typer, typer_reports,
+};
 use crate::{Contract, Parsed};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -201,9 +203,12 @@ pub fn analyse(
         let built = lower::lower(&p.source, version, &p.module, Some(&known), &typed);
         let errors = match &built {
             Err(e) => failure(Stage::Lowering, &p.path, &p.source, e).0,
-            Ok(_) if typer_reports() => typed
+            // The type errors, then the cycles that Clarity would refuse (v0.16, step 16e),
+            // found in the Clarity of the contract.
+            Ok(built) if typer_reports() => typed
                 .errors
                 .iter()
+                .chain(&recursion::check(&p.module, &built.program))
                 .map(|d| located(&p.path, &p.source, d))
                 .collect(),
             Ok(_) => vec![],

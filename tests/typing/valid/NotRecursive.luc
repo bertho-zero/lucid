@@ -1,0 +1,45 @@
+// --dep ledger=ledger.clar
+// Names that look like a recursion and are none, for Clarity either: a function of another
+// contract called from a function of the same name (`contract-call?` names it in that contract),
+// maps and variables named like functions, tuple keys and fields named like functions, a function
+// named like a property that it does not read, and two paths to one function.
+
+contract NotRecursive {
+    struct Entry { total: uint, balance: uint }
+
+    map balances: Map<principal, uint>;
+    state totals: uint = 0;
+
+    public fn deposit(amount: uint): Result<bool, uint> {
+        balances[tx.sender] = balance(tx.sender) + amount;
+        totals += amount;
+        return ok(true);
+    }
+    readonly fn balance(who: principal): uint {
+        return .ledger.balance(who) + (balances[who] ?? 0);
+    }
+    readonly fn total(who: principal): Entry {
+        return { total: balance(who), balance: totals };
+    }
+    readonly fn entry_total(who: principal): uint {
+        return total(who).total;
+    }
+    readonly fn time(): uint {
+        return 0;
+    }
+    readonly fn block_time(height: uint): uint? {
+        return block.info(height).time;
+    }
+    private fn double(n: uint): uint {
+        return n * 2;
+    }
+    private fn left(n: uint): uint {
+        return double(n) + 1;
+    }
+    private fn right(n: uint): uint {
+        return double(n) + 2;
+    }
+    readonly fn both(n: uint): uint {
+        return left(n) + right(n) + [n].map(double).len() + time();
+    }
+}

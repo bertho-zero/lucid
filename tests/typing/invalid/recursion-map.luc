@@ -1,0 +1,12 @@
+// Invalid program: a cycle through `map`, the function mapped calling the one that maps; the
+// cycle is reported at the call that closes it, walking from the first function.
+// expected 10:16: error: recursive call `lengths → width → lengths`
+
+contract Invalid {
+    readonly fn lengths(rows: List<List<uint, 4>, 4>): List<uint, 4> {
+        return rows.map(width);
+    }
+    private fn width(row: List<uint, 4>): uint {
+        return lengths([row]).len();
+    }
+}

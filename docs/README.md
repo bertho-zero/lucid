@@ -23,7 +23,7 @@
 
 | Page | Content |
 |---|---|
-| [Contracts](contracts.md) | The `contract` block and its declarations, public, read-only and private functions, comments, trailing commas |
+| [Contracts](contracts.md) | The `contract` block and its declarations, public, read-only and private functions, recursion, comments, trailing commas |
 | [Values and types](types.md) | The types and their Clarity, integer literals, optionals and responses, `match`, type aliases, what the type checker checks, read-only functions |
 | [Storage](storage.md) | `state`, maps and tokens: assignment, compound assignments, `insert` and `delete`, the tuple spread, supply caps, the operations of a token |
 | [Reporting errors](errors.md) | Error constants and `require`, `?? return`, `?`, a default with `??`, forcing with `!`, and what an exit undoes |

@@ -1,0 +1,10 @@
+// Invalid program: a constant whose value calls a function that reads the constant.
+// expected 8:16: error: circular definition `LIMIT → limit → LIMIT`: Clarity defines each declaration after the ones it reads, so none can read itself, directly or through others
+
+contract Invalid {
+    const LIMIT: uint = limit() + 1;
+
+    readonly fn limit(): uint {
+        return LIMIT;
+    }
+}

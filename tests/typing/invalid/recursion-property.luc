@@ -1,0 +1,9 @@
+// Invalid program: a function named like the property it reads, which Clarity reads as the
+// function: a recursion for Clarity, refused at the property.
+// expected 7:35: error: Clarity reads the property `time` as the function `time` (line 6), and so sees a recursion, `time → time`, which it refuses: rename the function, `block_time` for example
+
+contract Invalid {
+    readonly fn time(height: uint): uint? {
+        return block.info(height).time;
+    }
+}

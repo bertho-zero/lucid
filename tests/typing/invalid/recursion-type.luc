@@ -1,0 +1,10 @@
+// Invalid program: a function named `optional` with a parameter of type `uint?`, which Clarity
+// writes `(optional uint)` and reads as the function: a recursion for Clarity, refused at the
+// name of the function.
+// expected 7:17: error: Clarity reads `optional` in the type `(optional uint)` as the function `optional` (line 7), and so sees a recursion, `optional → optional`, which it refuses: rename the function
+
+contract Invalid {
+    readonly fn optional(x: uint?): uint {
+        return x ?? 0;
+    }
+}

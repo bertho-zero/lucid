@@ -1,0 +1,11 @@
+// Invalid program: a function given to `fold` that calls back the function that folds.
+// expected 9:24: error: recursive call `add → total → add`
+
+contract Invalid {
+    private fn add(x: uint, acc: uint): uint {
+        return acc + total([x]);
+    }
+    readonly fn total(xs: List<uint, 10>): uint {
+        return xs.fold(add, 0);
+    }
+}

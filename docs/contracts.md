@@ -102,6 +102,49 @@ contract Shop {
 
 A public function returns a `Result`: `ok` keeps what it wrote, `err` undoes it all ([What an exit undoes](errors.md#what-an-exit-undoes)). A read-only function writes nothing, nor does anything it calls; the compiler checks it ([Read-only functions](types.md#read-only-functions)). A private function returns any type; when it returns an `err`, what it wrote stands, unless the public function that called it returns an `err` too.
 
+## Recursion
+
+Clarity has no recursion: a function cannot call itself, directly or through other functions. The compiler refuses the call that closes the cycle, and names the cycle:
+
+```lucid error
+contract Ladder {
+    readonly fn steps(n: uint): uint {
+        if n == 0 {
+            return 0;
+        }
+        return 1 + down(n);
+    }
+
+    private fn down(n: uint): uint {
+        return steps(n - 1);
+    }
+}
+```
+
+```text
+Ladder.luc:10:16: error: recursive call `steps → down → steps`: Clarity has no recursion, and refuses a function that calls itself, directly or through other functions; a list is walked with `map`, `filter` or `fold`
+ 10 |         return steps(n - 1);
+    |                ^^^^^^^^^^^^
+```
+
+A list is walked with `map`, `filter` and `fold` instead ([Lists](lists.md)); a function given to them counts as called. A constant, a `state` or the supply cap of a token cannot read itself either, through a function that reads it: `const LIMIT: uint = limit();`, with `limit` returning `LIMIT`, is a circular definition.
+
+Clarity finds the cycles by the names that each definition writes, wherever they stand, and some of those names are no call. A function named like the property of a block that it reads, or `optional` with a parameter of type `uint?`, which Clarity writes `(optional uint)`, is a recursion for Clarity. The compiler says so, and another name is enough:
+
+```lucid error
+contract Clock {
+    readonly fn time(height: uint): uint? {
+        return block.info(height).time;
+    }
+}
+```
+
+```text
+Clock.luc:3:35: error: Clarity reads the property `time` as the function `time` (line 2), and so sees a recursion, `time → time`, which it refuses: rename the function, `block_time` for example
+ 3 |         return block.info(height).time;
+   |                                   ^^^^
+```
+
 ## Comments
 
 `//` starts a comment that runs to the end of the line, and `/* … */` a block comment. Block comments nest, as in Rust, so that code that already holds one can be commented out whole. Comments are not copied to the Clarity; `///` documents the declaration that follows it ([Documenting a contract](documentation.md)).

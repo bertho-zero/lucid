@@ -1544,12 +1544,12 @@ impl<'a> Checker<'a> {
     // Whether a function of the contract writes, followed through the functions it calls:
     // what it does first that writes ("writes to map `seen` at line 14", "calls `save` (line
     // 18), which …"), and why Clarity counts it. Clarity has no recursion: a cycle, which
-    // Clarinet refuses, writes nothing here.
+    // recursion.rs refuses, writes nothing here.
     fn writes(&mut self, key: &str) -> Option<(String, Reason)> {
         if let Some(known) = self.writing.get(key) {
             return known.clone();
         }
-        // A function whose body is being checked: a recursion, refused by Clarinet.
+        // A function whose body is being checked: a recursion, refused by recursion.rs.
         if !self.effects.contains_key(key) && !self.bodies.contains_key(key) {
             return None;
         }
@@ -5694,7 +5694,7 @@ mod tests {
             &with("readonly fn f(): List<int, 2> { return [1, 2].filter(positive); } private fn positive(n: int): bool { return n > 0; }"),
             // A list of responses is not a response: nothing to handle.
             &with("public fn f(): Result<bool, uint> { xs.map(checked); xs.map(double); return ok(true); }"),
-            // A function that applies itself has no type yet: Clarinet reports the cycle.
+            // A function that applies itself has no type yet: recursion.rs reports the cycle.
             &with("private fn again(n: uint): uint { return xs.map(again).len(); }"),
         ]);
         for (body, underlined, message) in [

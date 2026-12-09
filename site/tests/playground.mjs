@@ -571,16 +571,19 @@ try {
   const owner = await callWith('get-owner', ['1'], 'deployer', 'collectible');
   assert.equal(await owner.locator('.pg-log__result').textContent(), `ok(some('${wallet}))`);
 
-  // What only Clarinet refuses (a function that calls itself) is validated again on the change,
-  // and refused.
+  // A function that calls itself, which Clarinet refuses without a position: lucidc refuses it
+  // first, at the call that closes the cycle, listed at its line and underlined.
   await page.selectOption('#pg-example', 'example=token');
   await clarinet.and(page.locator('[data-state="ok"]')).waitFor({ timeout: 60000 });
   const recursive = token.replace(/\n\}\s*$/, '\n\n    private fn count_down(n: uint): uint {\n        if n == 0 {\n            return 0;\n        }\n        return count_down(n - 1);\n    }\n}\n');
   await page.locator('textarea').fill(recursive);
-  await clarinet.and(page.locator('[data-state="error"]')).waitFor({ timeout: 30000 });
-  assert.equal(await lucid.getAttribute('data-state'), 'ok', 'lucidc should compile the recursive function');
-  assert.match(await page.locator('[data-problems]').textContent(), /interdependent functions/);
-  assert.match(await page.locator('[data-run]').textContent(), /Clarinet refused the project/);
+  await lucid.and(page.locator('[data-state="error"]')).waitFor({ timeout: 30000 });
+  const recursionAt = `src/Token.luc:${lineOf(recursive, 'return count_down(n - 1)')}:${columnOf(recursive, 'count_down(n - 1)')}`;
+  const recursion = await page.locator('[data-problems] li').allTextContents();
+  assert.equal(recursion.length, 1, `Problems does not list the recursion alone: ${recursion}`);
+  assert.match(recursion[0], new RegExp(`^\\s*error\\s+recursive call \`count_down → count_down\`: Clarity has no recursion[^]*${recursionAt.replace(/\./g, '\\.')} · types`));
+  assert.equal(await underlined(page), 'count_down(n - 1)', 'the recursion is not underlined at the call');
+  assert.match(await page.locator('[data-run]').textContent(), /Nothing to run: lucidc refused the project/);
 
   // 12. A load that fails says so, and a retry loads it: Clarinet's check, then the SDK, which
   // the validation does not need.
@@ -1118,7 +1121,7 @@ try {
   console.log(`playground: ${keys.length} examples in ${groups.length} groups (4 templates of lucidc new, without deny_warnings) built to the 9 contracts of examples/clarity/, the select within a narrow screen; errors underlined and listed with their file in a contract (src/Token.luc:${line}:${column}), a module and lucid.json, a missing dependency at its source; ` +
     `a warning listed with the Clarity built (${warningAt}), refused once lucid.json denies warnings; ` +
     `New contract and Add to lucid.json in the manifest's layout, a rename and a deletion with it, undone; a project's link and 3 links of the old playground opened; a link of ${length.toLocaleString('en')} characters given up for a .zip built by lucidc build to the page's Clarity; a draft kept, not replaced by a link until an edit, reset and undone, and one that denies warnings kept; ` +
-    `Clarinet's check loaded by itself while they compiled, then the token validated with no click and the SDK loaded, mint, balance and a refused mint called, the marketplace validated (3 contracts) and collectible called, a recursion refused by Clarinet; a failed load of each retried; nothing loaded under save-data until the button; ` +
+    `Clarinet's check loaded by itself while they compiled, then the token validated with no click and the SDK loaded, mint, balance and a refused mint called, the marketplace validated (3 contracts) and collectible called, a recursion refused by lucidc at its call (${recursionAt}); a failed load of each retried; nothing loaded under save-data until the button; ` +
     `a lint of Clarinet at its Lucid line (${lintAt}), silenced by @allow, an error of a clarity block at its line (${blockAt}), two contracts refused at once; ` +
     `a dependency added with the contract that it calls (${fetchTimings.contracts} contracts in ${t(fetchTimings.took)}, routed) as lucidc deps add adds it, called from Lucid, validated and called, undone and added again, carried by a link, another fetched from its error into the source that lucid.json gives, a known contract refused, a 404 on testnet, the network gone, a 429 and a cancel leaving the project as it was; ` +
     `the run panel in Lucid, a call with an argument of each kind (uint, int, a checkbox, a principal from the list and one typed, a string, a buffer, an optional, a list, a struct), its result in Lucid then in Clarity, the switch kept after a reload, arguments refused at their field in Clarity and in Lucid, an STX transfer by wallet_1 with its cost and the balances it changed, 10 blocks advanced, a call refused, 4 calls and an advance replayed after a change; ` +

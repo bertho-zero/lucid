@@ -34,6 +34,7 @@ mod parser;
 pub mod playground;
 #[cfg(feature = "cli")]
 mod project;
+mod recursion;
 #[cfg(feature = "cli")]
 mod semantic;
 mod typer;

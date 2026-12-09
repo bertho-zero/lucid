@@ -1,0 +1,14 @@
+// Invalid program: a cycle through three functions, refused at the call that closes it.
+// expected 12:16: error: recursive call `first → second → third → first`
+
+contract Invalid {
+    private fn first(n: uint): uint {
+        return second(n) + 1;
+    }
+    private fn second(n: uint): uint {
+        return third(n) * 2;
+    }
+    private fn third(n: uint): uint {
+        return first(n / 2);
+    }
+}

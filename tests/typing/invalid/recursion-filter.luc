@@ -1,0 +1,11 @@
+// Invalid program: a cycle through `filter`, the predicate calling the function that filters.
+// expected 9:26: error: recursive call `positive → kept → positive`
+
+contract Invalid {
+    private fn positive(n: int): bool {
+        return n > 0 && kept([n]).len() > 0;
+    }
+    readonly fn kept(xs: List<int, 5>): List<int, 5> {
+        return xs.filter(positive);
+    }
+}

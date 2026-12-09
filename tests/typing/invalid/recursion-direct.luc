@@ -1,0 +1,11 @@
+// Invalid program: a function that calls itself, refused before Clarinet at the call.
+// expected 9:16: error: recursive call `count_down → count_down`: Clarity has no recursion, and refuses a function that calls itself, directly or through other functions; a list is walked with `map`, `filter` or `fold`
+
+contract Invalid {
+    private fn count_down(n: uint): uint {
+        if n == 0 {
+            return 0;
+        }
+        return count_down(n - 1);
+    }
+}

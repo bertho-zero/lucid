@@ -240,6 +240,8 @@ Vault.luc:17:9: error: ignored response: this statement returns a Result<bool, u
 
 Every value a function can return is checked against its declared type: the final value, each branch, and each early exit of `require`, `?? return`, a guard or `?`. The declared type is then erased, since a Clarity function declares none: the published interface gives the type that Clarity infers from the body. `private fn name(): Ascii<32> { return "lucid"; }` is an `Ascii<5>` for its callers.
 
+It also refuses a recursion, at the call that closes the cycle ([Recursion](contracts.md#recursion)).
+
 The type checker never refuses a program that Clarinet accepts. What it cannot see, it leaves to Clarinet, which validates the whole Clarity afterwards: the content of a `clarity` block, the result of a Clarity dependency given without its interface, the conformance of a contract to a trait.
 
 ## Read-only functions

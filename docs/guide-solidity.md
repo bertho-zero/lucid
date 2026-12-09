@@ -60,7 +60,7 @@ contract Totals {
   (fold add items u0))
 ```
 
-A function that calls itself, directly or through others, is refused before deployment:
+A function that calls itself, directly or through others, is refused before deployment, at the call that closes the cycle ([Recursion](contracts.md#recursion)):
 
 ```lucid error
 contract Countdown {
@@ -74,9 +74,9 @@ contract Countdown {
 ```
 
 ```text
-Countdown.luc:2:5: error: generated contract: detected interdependent functions (count)
- 2 |     private fn count(n: uint): uint {
-   |     ^^^^^^^
+Countdown.luc:6:16: error: recursive call `count → count`: Clarity has no recursion, and refuses a function that calls itself, directly or through other functions; a list is walked with `map`, `filter` or `fold`
+ 6 |         return count(n - 1);
+   |                ^^^^^^^^^^^^
 ```
 
 ## Post-conditions

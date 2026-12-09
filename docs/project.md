@@ -309,7 +309,7 @@ contract Counter {
 | `"imports"` | The files that a source imports |
 | `"names"` | A name that names nothing in scope, or that is not written as declared |
 | `"lowering"` | The translation into Clarity: a form refused, the depth of the Clarity, a doc comment that cannot be published |
-| `"types"` | The type checker |
+| `"types"` | The type checker, recursion included |
 | `"lint"` | The warnings of Lucid, and the refusal of `--deny-warnings` |
 | `"clarinet"` | Clarinet: an error in the generated contract or a dependency, a relayed lint, a failure to run it |
 | `"check"` | `--check` of `lucidc`, `lucidc build` and `lucidc fmt`: a file that differs |
