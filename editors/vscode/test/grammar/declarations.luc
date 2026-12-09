@@ -47,6 +47,10 @@ contract Token implements Sip010, .traits::reader {
 //  ^^^^^^ keyword.declaration.struct.lucid
 //         ^^^^^ entity.name.type.lucid
 //                                   ^^^^^^^^^^^ variable.other.quoted.lucid
+    struct Flags { MASK: uint, L: Map<uint, { MAX: uint }> }
+//                 ^^^^ variable.other.property.lucid
+//                             ^ variable.other.property.lucid
+//                                            ^^^ variable.other.property.lucid
     type Memo = Buff<34>?;
 //  ^^^^ keyword.declaration.type.lucid
 //       ^^^^ entity.name.type.lucid

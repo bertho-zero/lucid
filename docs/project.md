@@ -160,7 +160,7 @@ deps/SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal.clar: SM3VDXK3WZZ
 
 It writes the source and the interface beside it, and keeps the rest of `lucid.json` as it is. The node is Hiro's for the network of the address, or the one of `--api URL`.
 
-A source may name a contract that was never deployed, as a value that it compares or stores: a token names the pool that will list it, a contract its next version. Clarity lets it, and so does `lucidc deps add`, which records the contract in `dependencies` instead of fetching it:
+A source may name a contract that was never deployed, as a value that it compares or stores: a token names the pool that will list it, a contract its next version. Clarity lets it, and so does `lucidc deps add`, which records the contract in `dependencies` instead of fetching it, wherever the source names it, a value or an argument of a call, since the chain deployed that source without the contract:
 
 ```text
 SP….token-pool: not deployed, named by SP….token: recorded in `dependencies`, not fetched
@@ -170,7 +170,7 @@ SP….token-pool: not deployed, named by SP….token: recorded in `dependencies`
 { "name": "SP….token-pool", "deployed": false }
 ```
 
-The build does not give it to Clarinet, which needs only the contracts that a source calls. A contract that a source calls, or the one you ask for, must be deployed: otherwise nothing is written. A contract given to a call counts as called, wherever it stands in the arguments, `{ pool: 'SP….pool, … }` included: Clarity checks it at deployment against a parameter that is a trait, and the contract must then exist. When a dependency names one of the contracts of the project at the address that deploys the project in Clarinet's simnet (`ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM`), the build gives Clarinet the contract being built at that id, not the version that the node has.
+The build does not give it to Clarinet, which needs only the contracts that a source calls. Only the contract that you ask for must be deployed: otherwise nothing is written. The contracts named inside a tuple are followed too, `{ pool: 'SP….pool, … }`. When a dependency names one of the contracts of the project at the address that deploys the project in Clarinet's simnet (`ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM`), the build gives Clarinet the contract being built at that id, not the version that the node has.
 
 `lucidc deps check` fetches the dependencies again, compares them with their files, writes nothing, and fails if a file differs from what is deployed, or if a contract recorded as not deployed has been deployed since:
 

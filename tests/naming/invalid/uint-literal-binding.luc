@@ -1,0 +1,10 @@
+// Rule 8: a name that Clarity reads as a uint literal, `u` and a digit, is not declared; the
+// message suggests a name (v0.17, step 17i).
+// expected 7:13: error: `u2_share` becomes `u2-share`, which is read by Clarity as a uint literal, `u` and a digit: the deployment would fail; rename the binding, for example `u_2_share`
+
+contract Invalid {
+    readonly fn f(amount: uint): uint {
+        let u2_share = amount / 2;
+        return u2_share;
+    }
+}

@@ -40,6 +40,27 @@ pub fn contract_id(id: &str) -> bool {
         && issuer.bytes().all(|c| alphabet.contains(&c))
 }
 
+// Whether Clarity reads a name as a uint literal: `u` and a digit (v0.17, step 17i). Its lexer
+// reads the digits after `u` as a number and refuses any other character before a separator,
+// `u33d-er` at its `d`; Clarity 1's took `u[0-9]+` first too. No name that a source defines,
+// binds or reads, no field and no contract in a reference can be spelled so; a deployment name
+// can, which no source then names: `.u1-token` reads as `.` and a uint.
+pub fn uint_literal(clarity: &str) -> bool {
+    let b = clarity.as_bytes();
+    b.len() > 1 && b[0] == b'u' && b[1].is_ascii_digit()
+}
+// A spelling that Clarity does not read as a uint literal: `_` after the `u` (`u33d_er` gives
+// `u_33d_er`, published `u-33d-er`), a leading `_` kept.
+pub fn not_uint_literal(lucid: &str) -> String {
+    let (prefix, body) = match lucid.strip_prefix('_') {
+        Some(body) => ("_", body),
+        None => ("", lucid),
+    };
+    match body.strip_prefix('u') {
+        Some(rest) if rest.starts_with(|c: char| c.is_ascii_digit()) => format!("{prefix}u_{rest}"),
+        _ => lucid.to_owned(),
+    }
+}
 // `[A-Z][A-Z0-9]*(_[A-Z0-9]+)*`
 pub fn is_constant(name: &str) -> bool {
     let b = name.as_bytes();

@@ -74,6 +74,12 @@ contract Expressions {
 //                                    ^^^^^ variable.language.root.lucid
 //                                          ^^^^ entity.name.function.member.lucid
 //                                                  ^^^^ variable.other.property.lucid
+        let k = { MASK: LIMIT, L: h.x }.MASK + flags().L + clarity::bit_and(1, 2);
+//                ^^^^ variable.other.property.lucid
+//                      ^^^^^ variable.other.constant.lucid
+//                             ^ variable.other.property.lucid
+//                                      ^^^^ variable.other.property.lucid
+//                                                     ^ variable.other.property.lucid
         a + b * c - d % e + f + g + h + type + `getRawValue`
 //            ^ keyword.operator.arithmetic.lucid
 //                                      ^^^^ variable.other.lucid

@@ -7,7 +7,7 @@ tests/modules/invalid/implements-duplicate.luc
 tests/modules/invalid/implements-unknown-alias.luc
 tests/modules/invalid/import-duplicate-contract.luc
 
-# naming: the spelling of a name, or @name (35)
+# naming: the spelling of a name, or @name (37)
 corpus/repro/04-kebab-without-backticks.luc
 corpus/repro/18-exact-name-converted-reference.luc
 corpus/repro/19-principal-parameter.luc
@@ -43,6 +43,8 @@ tests/naming/invalid/reference-function.luc
 tests/naming/invalid/reference-parameter.luc
 tests/naming/invalid/trailing-underscore.luc
 tests/naming/invalid/type-name.luc
+tests/naming/invalid/uint-literal-field.luc
+tests/naming/invalid/uint-literal-name.luc
 
 # placement and form: what an import, a file or a form may hold (1)
 tests/modules/invalid/import-contract-in-library.luc

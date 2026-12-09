@@ -1292,6 +1292,53 @@ mod tests {
             assert!(position.starts_with(at), "{body} : {position}");
         }
     }
+    // A name that Clarity reads as a uint literal, `u` and a digit (step 17i), refused where it
+    // is declared, of every kind that publishes it, and at a reference to a contract so named,
+    // which a deployment name can be; `@name` keeps a Lucid name so spelled out of the Clarity.
+    #[test]
+    fn names_read_as_uint_literals_are_refused_at_the_name() {
+        let read = "read by Clarity as a uint literal, `u` and a digit: the deployment would fail";
+        for (body, at, message) in [
+            ("readonly fn f(a: uint): uint { let u33d_er = a; return u33d_er; }", "u33d_er = a",
+             format!("`u33d_er` becomes `u33d-er`, which is {read}; rename the binding, for example `u_33d_er`")),
+            ("readonly fn f(o: uint?): uint { return match o { some(u1) => u1, none => 0u }; }", "u1) =>",
+             format!("`u1` is {read}; rename the binding, for example `u_1`")),
+            ("readonly fn f(_u1: uint): uint { return 1u; }", "_u1:",
+             format!("`_u1` becomes `u1_`, which is {read}; rename the parameter, for example `_u_1`")),
+            ("readonly fn u2x(): uint { return 1u; }", "u2x()", format!("`u2x` is {read}; rename the declaration")),
+            ("state u3: uint = 0u;", "u3:", format!("`u3` is {read}; rename the declaration")),
+            ("map u4_m: Map<uint, uint>;", "u4_m:", format!("`u4_m` becomes `u4-m`, which is {read}")),
+            ("fungible u5t: Token;", "u5t:", format!("`u5t` is {read}")),
+            ("nonfungible u5n: Token<uint>;", "u5n:", format!("`u5n` is {read}")),
+            ("trait u6t { fn f(): Result<uint, uint>; }", "u6t {", format!("`u6t` is {read}; rename the trait")),
+            ("trait t { fn u7f(): Result<uint, uint>; }", "u7f()", format!("`u7f` is {read}; rename the method")),
+            ("struct S { u9: uint }", "u9:", format!("`u9` is {read}; rename the field, for example `u_9`")),
+            ("readonly fn f(a: { u8x: uint }): uint { return 1u; }", "u8x:", format!("`u8x` is {read}; rename the field")),
+            ("readonly fn f(): uint { return { u8_x: 1u }.u8_x; }", "u8_x: 1u", format!("`u8_x` becomes `u8-x`, which is {read}")),
+            ("readonly fn f(a: { `u8X`: uint }): uint { return 1u; }", "`u8X`", format!("`` `u8X` `` is {read}; rename the field")),
+            ("@name(\"u1x\") state total: uint = 0u;", "\"u1x\")",
+             "@name(\"u1x\"): Clarity reads `u1x` as a uint literal, `u` and a digit: no Clarity name starts so".to_owned()),
+            ("readonly fn f(): principal { return .u1_token; }", "u1_token;",
+             "the contract `u1-token` cannot be named in Clarity: Clarity reads `.u1-token` as `.` and a uint literal".to_owned()),
+            ("readonly fn f(): principal { return 'SP000000000000000000002Q6VF78.u1-token; }", "u1-token;",
+             "the contract `u1-token` cannot be named in Clarity".to_owned()),
+        ] {
+            let (found, position) = failure(&crate::ast::example(body), None);
+            assert!(found.contains(&message), "{body} : {found}");
+            assert!(position.starts_with(at), "{body} : {position}");
+        }
+        for body in [
+            "readonly fn f(@name(\"U1x\") u1x: uint): uint { return u1x; }",
+            "@name(\"U2x\") readonly fn u2x(): uint { return 1u; }",
+            "readonly fn f(a: { U1X: uint }): uint { return a.U1X; }",
+            "const U1: uint = 1u; readonly fn f(u_1: uint): uint { let u_33d_er = u_1; return u_33d_er + U1; }",
+            "readonly fn f(): Utf8<2> { return u\"ab\"; }",
+        ] {
+            if let Err(e) = lower::compile(&crate::ast::example(body), 7) {
+                panic!("{body}: {}", e.message);
+            }
+        }
+    }
     #[test]
     fn names_reserved_by_clarity_are_refused_at_the_name() {
         for (body, at, message) in [

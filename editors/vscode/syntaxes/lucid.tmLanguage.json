@@ -562,6 +562,14 @@
           "match": "(?<![.\\w`])\\b(?:Buff|Ascii|Utf8|List|Result|Trait|Map|Token)\\b"
         },
         {
+          "match": "(?<![.\\w`])\\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)\\s*(?=:(?!:))",
+          "captures": {
+            "1": {
+              "name": "variable.other.property.lucid"
+            }
+          }
+        },
+        {
           "name": "variable.other.constant.lucid",
           "match": "(?<![.\\w`])\\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*\\b"
         },

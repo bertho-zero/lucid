@@ -78,8 +78,8 @@ pub struct File {
 impl Original {
     // A deployed contract, once `adding` (`fetch::Add::import`) has fetched it with the contracts
     // that its source names, as `lucidc deps add` fetches them: the contract and its interface, and
-    // each one that a source names, a contract that a source names as a value and that the node
-    // does not have recorded as not deployed (D13).
+    // each one that a source names, a contract that a source names and that the node does not
+    // have recorded as not deployed (D13, step 17i).
     pub fn fetched(id: &str, api: Option<&str>, adding: &fetch::Add) -> Result<Original, String> {
         let (contract, named) = adding.imported().expect("the contract imported, fetched");
         let version = clarity_version(&contract.interface["clarity_version"]).ok_or_else(|| {

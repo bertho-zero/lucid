@@ -98,6 +98,7 @@ A contract of the same deployer, `.feed` in the original, is written `'SP….fee
 
 - **The published names.** Functions, parameters, variables, maps and tokens keep their Clarity names, through `@name("…")` where Lucid spells the name otherwise, `@name("getBalance") readonly fn get_balance`, `@name("TOTAL") state total`; a field keeps its name, between backticks when Lucid has no spelling for it; a contract, a function or a trait of another contract is written as that contract publishes it, `'SP….zvstBTC.getBalance()` ([Naming](naming.md)).
 - **The constants** take the spelling of Lucid, `err-too-big` becoming `ERR_TOO_BIG`, a name without a separator uppercased whole, `sBTC` becoming `SBTC`: no other contract reads them. One whose spelling another constant or definition takes keeps its Clarity name through `@name`, `@name("sBTC") const SBTC_2`; `IMPORT.md` lists them all. `--keep-names` keeps every Clarity name, through `@name`.
+- **The bindings** keep their names, in snake_case when they have capitals, `totalAmount` becoming `total_amount`; one that would start with `u` and a digit takes a `_` after the `u`, `U33dER` becoming `u_33d_er`, since Clarity reads `u33d-er` as a number ([Naming](naming.md#names-in-snake_case)).
 - **The return types** come from the interface. Without one, the type checker infers them, the calls to another contract typed by that contract's interface; a function whose result nothing types stays Clarity.
 - **The comments**, as `//` before the declaration or the statement that held them.
 
@@ -115,7 +116,7 @@ A form of Clarity 1 to 3 that Clarity 7 writes otherwise is migrated, and noted:
 
 In a `clarity` block, they are written in Clarity 7: `tenure-height`, `current-contract`, `as-contract?`.
 
-What has no exact form in Clarity 7 refuses the import, at its line, and nothing is written: `at-block`, which no Clarity since version 5 has; `get-block-info?` in Clarity 1 and 2, whose height is a tenure height since epoch 3.0, which no later form reads; `with-stacking`; a definition under a name that Clarity 7 reserves; a parameter or a binding named like a definition.
+What has no exact form in Clarity 7 refuses the import, at its line, and nothing is written: `at-block`, which no Clarity since version 5 has; `get-block-info?` in Clarity 1 and 2, whose height is a tenure height since epoch 3.0, which no later form reads; `with-stacking`; a definition under a name that Clarity 7 reserves; a parameter or a binding named like a definition; a word that Clarity reads as a number, `u` and a digit, which only a file can hold (`u1x`), or a contract so named, `.u1-token`, which Clarity 1 named and Clarity 7 cannot.
 
 ```text
 $ lucidc import SP….old

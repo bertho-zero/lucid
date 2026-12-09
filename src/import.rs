@@ -366,6 +366,30 @@ fn clarity7_refuses(message: &str) -> bool {
     let always_ok = message.starts_with("`?` on a response that is always `ok(…)`");
     arity || tuples || always_ok
 }
+// Why a word of the source is a name that Clarity reads as a uint literal, `u` and a digit (step
+// 17i): `u1x`, which no version of Clarity reads as a name, so that only a file holds one; or a
+// contract so named in a reference, `.u1-token`, which Clarity 1 read and Clarity 7 reads as `.`
+// and a uint. The import itself renames the bindings that it would spell so.
+fn uint_name(text: &str) -> Option<String> {
+    // `,` and `:` separate, as Clarity's lexer reads them.
+    text.split([',', ':']).find_map(|word| {
+        if word.starts_with(['\'', '.']) {
+            let contract = word.split('.').skip(1).find(|s| names::uint_literal(s))?;
+            return Some(format!(
+                "`{word}`: Clarity 7 reads `.{contract}` as `.` and a uint literal, `u` and a \
+                 digit, and no form of Clarity 7 names this contract"
+            ));
+        }
+        // `u12` is a uint; `word[1..]` follows an ASCII `u`.
+        let name = names::uint_literal(word) && !word[1..].bytes().all(|c| c.is_ascii_digit());
+        name.then(|| {
+            format!(
+                "`{word}`: Clarity reads a word that starts with `u` and a digit as a uint \
+                 literal, and refuses this one: no version of Clarity deploys the source"
+            )
+        })
+    })
+}
 fn refusal(line: Option<usize>, reason: impl Into<String>) -> Refusal {
     Refusal {
         line,
@@ -665,6 +689,10 @@ impl<'a> Plan<'a> {
                     return;
                 }
                 let at = Some(lines.line(s.at));
+                if let Some(reason) = is_atom(s).then(|| uint_name(&s.text)).flatten() {
+                    found = Some(refusal(at, reason));
+                    return;
+                }
                 match head(s) {
                     "at-block" => {
                         found = Some(refusal(
@@ -2107,7 +2135,9 @@ impl<'p> Pass<'p> {
                 let base = names::snake_case(clarity)
                     .trim_start_matches('_')
                     .to_owned();
-                self.fresh_binding(&base)
+                // A binding publishes its spelling: `U33dER` would be `u33d_er`, `u33d-er` in
+                // Clarity, a uint literal there (step 17i).
+                self.fresh_binding(&names::not_uint_literal(&base))
             }
         };
         self.scope
@@ -4606,5 +4636,46 @@ mod tests {
             2,
         );
         assert!(renamed.contains("let tenure_height_2 = x;"), "{renamed}");
+    }
+
+    // A name that Clarity reads as a uint literal, `u` and a digit (step 17i). A binding in
+    // capitals, `U33dER`, which Clarity reads as a name, is renamed `u_33d_er`, where its
+    // snake_case would publish `u33d-er`, a uint that fails at its `d`; a parameter keeps its name
+    // through `@name`. A word so spelled, which only a file can hold, and a contract so named,
+    // which Clarity 1 could name, refuse the import at their line.
+    #[test]
+    fn a_name_read_as_a_uint_literal_is_renamed_or_refused() {
+        let src = "(define-read-only (f (U1x uint))\n  (let ((U33dER (+ U1x u1)) (U7 u2)) (+ U33dER U7)))";
+        let out = lucid(src, 4);
+        assert!(out.contains("@name(\"U1x\") u1x: uint"), "{out}");
+        assert!(out.contains("let u_33d_er = "), "{out}");
+        assert!(out.contains("let u_7 = "), "{out}");
+        for (src, line, reason) in [
+            (
+                "(define-data-var n uint u0)\n(define-read-only (f) (let ((u1x u2)) u1x))",
+                2,
+                "`u1x`: Clarity reads a word that starts with `u` and a digit as a uint literal, \
+                 and refuses this one: no version of Clarity deploys the source",
+            ),
+            (
+                "(define-read-only (f) {u2a: u1})",
+                1,
+                "`u2a`: Clarity reads a word that starts with `u` and a digit",
+            ),
+            (
+                "(define-read-only (f (p principal))\n  (is-eq p .u1-token))",
+                2,
+                "`.u1-token`: Clarity 7 reads `.u1-token` as `.` and a uint literal, `u` and a \
+                 digit, and no form of Clarity 7 names this contract",
+            ),
+        ] {
+            let refused = imported(src, 1, false).expect_err(src);
+            assert!(
+                refused.reason.starts_with(reason),
+                "{src}\n{}",
+                refused.reason
+            );
+            assert_eq!(refused.line, Some(line), "{src}");
+        }
     }
 }

@@ -46,6 +46,22 @@ A digit stays where it is written, and an acronym is a word like any other. To m
 | `sip_010_trait`, `sip010_trait` | `sip-010-trait`, `sip010-trait` |
 | `amount_1`, `amount1` | `amount-1`, `amount1` |
 
+A name does not start with `u` and a digit: Clarity reads `u2` as a number, and `u2-share` as a number that fails at its `-`, so that the deployment would fail. Such a name is refused where it is declared, a field or `@name("…")` included, with a spelling that Clarity reads as a name, `u_2_share` (→ `u-2-share`). A contract may be deployed under such a name, but no Clarity source can name it, and a reference to it is refused too:
+
+<!-- lucid program Vault.luc
+contract Vault {
+    readonly fn half(amount: uint): uint {
+        let u2_share = amount / 2;
+        return u2_share;
+    }
+}
+-->
+```text
+Vault.luc:3:13: error: `u2_share` becomes `u2-share`, which is read by Clarity as a uint literal, `u` and a digit: the deployment would fail; rename the binding, for example `u_2_share`
+ 3 |         let u2_share = amount / 2;
+   |             ^^^^^^^^
+```
+
 A name has one spelling. A capital letter would change the published name, so it is an error, where the name is declared or where it is read, and the message gives the spelling to write; the standard library is written in snake_case too, `coin.balance_of`:
 
 <!-- lucid program Vault.luc

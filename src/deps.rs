@@ -20,11 +20,11 @@ written to deps/ADDRESS.name.clar beside the manifest, and its interface, writte
 as .json, which types its results. Each contract that its source names, but those that the
 compiler knows, is fetched with it, with its epoch and its Clarity version but no
 interface. Each one is added to the `dependencies` of the manifest, with the height of the
-block that published it. A contract that a source names only as a value and that the node
-does not have is recorded there as not deployed, its `deployed` false, and not fetched. A
-contract that the compiler knows, a contract that the node does not have when it is the one
-asked for or when a source calls it, and a source that does not declare what its interface
-says are refused: nothing is written then.
+block that published it. A contract that a source names and that the node does not have is
+recorded there as not deployed, its `deployed` false, and not fetched: the chain deployed
+the source without it. A contract that the compiler knows, the contract asked for when the
+node does not have it, and a source that does not declare what its interface says are
+refused: nothing is written then.
 
 `lucidc deps check` fetches the dependencies of the manifest again and compares them with
 their files: the source byte for byte, the interface or the epoch and version, the height;

@@ -428,6 +428,9 @@ deploy('price-oracle', ";; The feed of its deployer, the SIP-010 trait and the s
   [price, {name: 'supply', access: 'read_only', args: [], outputs: {type: {response: {ok: 'uint128', error: 'none'}}}}], 42);
 deploy('price-index', '(define-read-only (get-price) (contract-call? .price-oracle get-price))\n(define-read-only (direct) (contract-call? .price-feed get-price))\n', [price, {...price, name: 'direct'}], 43);
 deploy('liar', '(define-read-only (get-price) (ok u1))\n', [price, {...price, name: 'set-price', access: 'public'}], 44);
+// A pool never deployed, given to a call in a tuple (step 17i): recorded, as a value is.
+deploy('price-router', '(define-private (check (entry {pool: principal, fee: uint})) (ok (get pool entry)))\n(define-public (route) (check {pool: .price-pool, fee: u3}))\n',
+  [{name: 'route', access: 'public', args: [], outputs: {type: {response: {ok: 'principal', error: 'none'}}}}], 45);
 const reader = '{\n  "contracts": [\n    { "name": "reader", "source": "Reader.luc" }\n  ]\n}\n';
 // The module, the node's answers read from its files: what to write, or a refusal, and the
 // contracts asked for, in order.
@@ -451,6 +454,7 @@ for (const [label, id, before] of [
   ['a closure, a contract named twice fetched once', `${issuer}.price-index`, reader],
   ['a closure, what the manifest has left out', `${issuer}.price-index`, reader.replace('  ]\n}', `  ],\n  "dependencies": [{"name": "${issuer}.price-feed", "source": "feed.clar"}]\n}`)],
   ['a contract that the node does not have', `${issuer}.nowhere`, reader],
+  ['a contract never deployed, given to a call, recorded', `${issuer}.price-router`, reader],
   ['a contract that the compiler knows', 'SP000000000000000000002Q6VF78.pox-4', reader],
   ['a trait that the compiler gives Clarinet', 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait', reader],
   ['a source that does not declare its interface', `${issuer}.liar`, reader],
@@ -474,7 +478,8 @@ for (const [label, id, before] of [
     if (`${out.written.join('\n')}\n` !== added.stdout) problem(`the lines differ:\n--- native:\n${added.stdout}--- wasm:\n${out.written.join('\n')}`);
     fetchedTally.added++;
     fetchedTally.contracts += out.asked.length;
-    const fetchedIds = out.written.map(l => l.split(': ')[1].split(',')[0]);
+    // `deps/ID.clar: ID, published…`, or `ID: not deployed, …`.
+    const fetchedIds = out.written.map(l => (/^[^ ]+: not deployed, /.test(l) ? l.split(':')[0] : l.split(': ')[1].split(',')[0]));
     if (JSON.stringify(fetchedIds) !== JSON.stringify(out.asked)) problem(`asked ${out.asked}, wrote ${fetchedIds}`);
   } else {
     fetchedTally.refused++;
@@ -861,7 +866,8 @@ const formatTimes = Object.fromEntries(['examples/Collectible.luc', 'corpus/esbe
 // and once without; then a node on disk (`--api file://…`), its answers given to the module as the
 // page gives it those of Hiro's API: a contract and the feed of its deployer that it calls, a
 // refusal at its line, an interface that differs, refused then written with `allow_abi_change`,
-// and a contract that the node does not have. The same files, byte for byte, the same report
+// a contract that gives one never deployed to a call, which is recorded (step 17i), and a contract
+// that the node does not have. The same files, byte for byte, the same report
 // (`--message-format json`, but its folder), or the same diagnostics.
 const importCases = join(root, 'tests', 'import');
 const importNode = join(temporary, 'import-node');
@@ -968,6 +974,7 @@ const nodeContracts = {
     '(define-read-only (price) (contract-call? .feed get-price))\n(define-read-only (is-pool (who principal)) (is-eq who .pool))\n(define-read-only (age) (- block-height (var-get opened)))\n'],
   old: [42, ';; Reads the past (Clarity 2).\n(define-data-var n uint u0)\n(define-read-only (then) (at-block 0x0101010101010101010101010101010101010101010101010101010101010101 (var-get n)))\n'],
   narrow: [43, ';; Its interface, served below, gives its variable another type (Clarity 2).\n(define-data-var size uint u1)\n(define-read-only (get-size) (var-get size))\n'],
+  router: [44, ';; Gives the pool, never deployed, to a call (Clarity 2).\n(define-private (check (entry {pool: principal, fee: uint})) (ok (get pool entry)))\n(define-public (route) (check {pool: .pool, fee: u3}))\n'],
 };
 const nodeSimnet = await getSDK();
 await nodeSimnet.initEmptySession({enabled: false, api_url: '', initial_height: null});
@@ -991,6 +998,7 @@ for (const [label, id, extra] of [
   ['an interface that differs, refused', `${nodeIssuer}.narrow`, []],
   ['an interface that differs, written', `${nodeIssuer}.narrow`, ['--allow-abi-change']],
   ['a contract that the node does not have', `${nodeIssuer}.nowhere`, []],
+  ['a contract that gives one never deployed to a call (step 17i)', `${nodeIssuer}.router`, []],
   ['a contract that the compiler knows, which the node does not have', 'SP000000000000000000002Q6VF78.pox-4', []],
 ]) {
   const input = {import: id, api: nodeApi, ...(extra.includes('--keep-names') && {keep_names: true}), ...(extra.includes('--allow-abi-change') && {allow_abi_change: true})};

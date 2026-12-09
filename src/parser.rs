@@ -1088,6 +1088,15 @@ impl<'a> Parser<'a> {
                     ),
                 );
             }
+            if names::uint_literal(&text) {
+                return fail(
+                    at,
+                    format!(
+                        "@name(\"{text}\"): Clarity reads `{text}` as a uint literal, `u` and a \
+                         digit: no Clarity name starts so"
+                    ),
+                );
+            }
             self.expect(")")?;
             if into.name.is_some() {
                 return fail(start, "duplicate `@name(\"…\")`: only one published name");
@@ -1245,16 +1254,35 @@ impl<'a> Parser<'a> {
                 n
             }
         };
-        if name.exact {
-            return Ok(name);
-        }
         let text = name.text.as_str();
         let problem = match place {
+            _ if name.exact => None,
             Place::Constant => names::constant_problem(text),
             Place::Type(what) => names::type_problem(text, what),
             Place::Label => names::label_problem(text),
             _ => Self::other(place, &name),
         };
+        // A field has no `@name`: what it publishes is known here (step 17i). The other names are
+        // checked where `@name` may replace them (lower.rs, `legal`).
+        let problem = problem.or_else(|| {
+            let key = name.key();
+            (place == Place::Field && names::uint_literal(&key)).then(|| {
+                let subject = if key == name.text {
+                    format!("{} is", names::code(&name.to_string()))
+                } else {
+                    format!("`{name}` becomes `{key}`, which is")
+                };
+                let instead = if name.exact {
+                    String::new()
+                } else {
+                    format!(", for example `{}`", names::not_uint_literal(text))
+                };
+                format!(
+                    "{subject} read by Clarity as a uint literal, `u` and a digit: the deployment \
+                     would fail; rename the field{instead}"
+                )
+            })
+        });
         match problem {
             Some(message) => fail(at, message),
             None => Ok(name),

@@ -229,7 +229,8 @@ fn silent_failure(
                 || called == *id;
             if calls && !known {
                 causes.push(format!(
-                    "`{id}` calls `{called}`, which is not among the dependencies                      (`lucidc deps add {called}` fetches it)"
+                    "`{id}` calls `{called}`, which is not among the dependencies (`lucidc deps \
+                     add {called}` fetches it, unless the manifest records it as not deployed)"
                 ));
             }
         }

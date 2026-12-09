@@ -1,0 +1,6 @@
+// Rule 7: @name cannot publish a name that Clarity reads as a uint literal.
+// expected 5:11: error: @name("u2-share"): Clarity reads `u2-share` as a uint literal, `u` and a digit: no Clarity name starts so
+
+contract Invalid {
+    @name("u2-share") state share: uint = 0;
+}

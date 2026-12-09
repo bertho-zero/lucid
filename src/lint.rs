@@ -891,7 +891,12 @@ impl<'a> Lint<'a> {
         }
     }
     // A Clarity fragment reads the bindings and calls the functions it names.
+    // A form of a `clarity` block, its tuples split as `lucidc import` reads a source (step
+    // 17i): `{a: x, b: y}` reads `x` and `y`, which the reader of blocks keeps as `x,` and `y`.
     fn native(&mut self, form: &Sexp, locals: &Locals) {
+        self.native_split(&crate::lexer::split(form.clone()), locals);
+    }
+    fn native_split(&mut self, form: &Sexp, locals: &Locals) {
         if form.items.is_empty() {
             // `<Alias>`: a trait reference.
             let text = form
@@ -906,7 +911,7 @@ impl<'a> Lint<'a> {
             }
         }
         for item in &form.items {
-            self.native(item, locals);
+            self.native_split(item, locals);
         }
     }
     fn block(&mut self, b: &'a Block, parent: &Locals) {
@@ -3015,6 +3020,8 @@ mod tests {
         silent(&[
             "readonly fn f(a: uint, unused_parameter: uint): uint { let fee = a / 100u; return fee; }",
             "readonly fn f(a: uint): uint { let fee = a; return clarity<uint> { (+ fee u1) }; }",
+            // A tuple of a block is read split, `fee,` and `a:b` as Clarity reads them (step 17i).
+            "readonly fn f(a: uint): { x: uint, y: uint } { let fee = a; let b = a; return clarity<{ x: uint, y: uint }> { {x: fee, y:b} }; }",
             "readonly fn f(a: uint): uint { let fee = a; return if a > 0u { let twice = fee * 2u; twice } else { 0u }; }",
             "readonly fn f(a: uint): uint { let _fee = a / 100u; let _ = a; return a; }",
             "readonly fn f(r: Result<uint, uint>): bool { return match r { ok(_v) => true, err(_) => false }; }",

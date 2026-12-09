@@ -370,8 +370,8 @@ fn gaps(items: &[Sexp], from: At, to: At, each: &mut dyn FnMut(At, At)) {
     each(at, to);
 }
 // A form whose tuples hold their names and values apart: an item of a tuple cut at each `:` and
-// `,`.
-fn split(form: Sexp) -> Sexp {
+// `,`. The lint reads a `clarity` block so too (lint.rs, `native`, step 17i).
+pub fn split(form: Sexp) -> Sexp {
     let tuple = form.text.starts_with('{');
     let mut items = vec![];
     for x in form.items {

@@ -1000,6 +1000,23 @@ impl<'a> Lower<'a> {
     // checked its form.
     fn legal(&self, n: &Name, clarity: &str, what: &str) -> Result<()> {
         self.lucid_name(n, what)?;
+        // `u33d_er` publishes `u33d-er`, a uint literal to Clarity (step 17i). `@name` with such
+        // a name is refused where it is written (parser.rs).
+        if names::uint_literal(clarity) {
+            let subject = if clarity == n.text {
+                format!("`{n}` is")
+            } else {
+                format!("`{n}` becomes `{clarity}`, which is")
+            };
+            return fail_on(
+                &n,
+                format!(
+                    "{subject} read by Clarity as a uint literal, `u` and a digit: the deployment \
+                     would fail; rename the {what}, for example `{}`",
+                    names::not_uint_literal(&n.text)
+                ),
+            );
+        }
         let Some(row) = self.natives.get(clarity) else {
             return Ok(());
         };
@@ -1373,6 +1390,17 @@ impl<'a> Lower<'a> {
             }
             _ => unresolved(n),
         };
+        // A deployment name may start with `u` and a digit, which no source can then name: Clarity
+        // reads `.u1-token` as `.` and a uint literal (step 17i).
+        if names::uint_literal(&name) {
+            return Err(Self::names_error(
+                n,
+                format!(
+                    "the contract `{name}` cannot be named in Clarity: Clarity reads `.{name}` as \
+                     `.` and a uint literal, `u` and a digit, and the deployment would fail"
+                ),
+            ));
+        }
         let interface = self.env.and_then(|env| env.interface(address, &name));
         Ok((format!("{prefix}.{name}"), interface))
     }

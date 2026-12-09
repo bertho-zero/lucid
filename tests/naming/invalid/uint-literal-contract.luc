@@ -1,0 +1,9 @@
+// Rule 8: a contract whose deployment name starts with `u` and a digit cannot be named in
+// Clarity, where `.u1-token` reads as `.` and a uint literal.
+// expected 7:17: error: the contract `u1-token` cannot be named in Clarity: Clarity reads `.u1-token` as `.` and a uint literal, `u` and a digit, and the deployment would fail
+
+contract Invalid {
+    readonly fn token(): principal {
+        return .u1_token;
+    }
+}

@@ -110,11 +110,12 @@ pub fn metadata(interface: &Value) -> String {
 // blocks keeps as `'SP….pool,`. Each with whether the source calls it (v0.17): `contract-call?` on
 // its literal or on a constant that holds it, one of its traits (`use-trait`, `impl-trait`), or
 // the literal given to a call, `contract-call?` or a function of the contract, anywhere in its
-// arguments (in a tuple, a list…), the literal or a constant that holds it: Clarity checks it at
-// deployment against a parameter that is a trait (step 17h), and the contract must then exist. A
-// contract named only as a value otherwise, a principal compared or stored, may never have been
-// deployed. Without a deployer (`lucidc import FILE.clar`, step 17e), `.token` is given by its
-// name, `token`.
+// arguments (in a tuple, a list…), the literal or a constant that holds it, which Clarity checks
+// at deployment against a parameter that is a trait (step 17h). A contract named only as a value
+// otherwise, a principal compared or stored, may never have been deployed. What is called says
+// what a file must be given (`lucidc import FILE.clar`), which no chain has deployed; a deployed
+// source needs none of what the node lacks (`Add`, step 17i). Without a deployer (`lucidc import
+// FILE.clar`, step 17e), `.token` is given by its name, `token`.
 pub fn references(source: &str, deployer: Option<&str>) -> Vec<(String, bool)> {
     // The contract that an atom names, and whether it names one of its traits.
     let contract = |text: &str| -> Option<(String, bool)> {
@@ -281,9 +282,12 @@ pub enum Refused {
 
 // A dependency being added, fetched one contract at a time by the caller: the contract asked
 // for, then each one that a fetched source names, but those that the compiler knows and those
-// that the manifest already has, each with the contract that names it. A contract that a source
-// names only as a value and that the node does not have is recorded as not deployed, and the
-// addition goes on (v0.17): 11.7% of the contracts of mainnet name one, a token its future DEX.
+// that the manifest already has, each with the contract that names it. A contract that a fetched
+// source names and that the node does not have is recorded as not deployed, and the addition goes
+// on (v0.17): 11.7% of the contracts of mainnet name one, a token its future DEX. Wherever the
+// source names it (step 17i): the chain deployed that source without it, which proves it was not
+// needed there, as a value or as an argument; only the contract asked for must be deployed. 17h
+// made one given to a call an error, for a contract that a copy of the node lacked, not the chain.
 pub struct Add {
     // The dependency that the manifest already names and whose files the project lacks, fetched
     // into them (the playground's *Fetch*): its index in `dependencies`, its source, and whether
@@ -292,8 +296,7 @@ pub struct Add {
     seen: BTreeSet<String>,
     queue: VecDeque<(String, Option<String>)>,
     fetched: Vec<(Fetched, Option<String>)>,
-    // Each contract that a fetched source calls, with that source: Clarity checked at its
-    // deployment that it existed, and its absence from the node is an error.
+    // Each contract that a fetched source calls, with that source: its line says `called by`.
     calls: Vec<(String, String)>,
     // The contracts not deployed, each with the contract that names it.
     absent: Vec<(String, String)>,
@@ -413,14 +416,10 @@ impl Add {
         let done = self.fetched.len() + self.absent.len();
         (done, done + self.queue.len())
     }
-    // The fetched source that calls `id`, when one does.
-    fn called(&self, id: &str) -> Option<&str> {
-        let caller = self.calls.iter().find(|(_, called)| called == id);
-        caller.map(|(caller, _)| caller.as_str())
-    }
     // The answers of the node `base` for the contract to fetch next (`read`): each contract that
     // its source names and that remains to fetch, queued. A contract that the node does not have,
-    // named by a fetched source that does not call it, is recorded as not deployed.
+    // named by a fetched source, is recorded as not deployed (step 17i); the one asked for is an
+    // error.
     pub fn take(
         &mut self,
         base: &str,
@@ -428,24 +427,15 @@ impl Add {
         body: Option<&[u8]>,
     ) -> Result<(), String> {
         let (next, caller) = self.queue.pop_front().expect("a contract to fetch");
-        let missing = served.is_none() || body.is_none();
-        if missing {
-            if let Some(caller) = caller.as_ref().filter(|_| self.called(&next).is_none()) {
-                self.absent.push((next, caller.clone()));
+        if served.is_none() || body.is_none() {
+            if let Some(caller) = caller {
+                self.absent.push((next, caller));
                 return Ok(());
             }
         }
-        let contract = read(&next, base, served, body).map_err(|e| match self.called(&next) {
-            Some(caller) if missing => format!("{e}, and `{caller}` calls it"),
-            _ => e,
-        })?;
+        let contract = read(&next, base, served, body)?;
         for (id, calls) in named(&contract) {
             if calls {
-                if self.absent.iter().any(|(absent, _)| *absent == id) {
-                    return Err(format!(
-                        "`{id}` is not deployed: {base} does not have it, and `{next}` calls it"
-                    ));
-                }
                 self.calls.push((next.clone(), id.clone()));
             }
             if self.seen.insert(id.clone()) {
@@ -513,8 +503,10 @@ impl Add {
             entry.insert("name".into(), id.as_str().into());
             entry.insert("deployed".into(), false.into());
             written.entries.push(entry);
+            let calls = (self.calls.iter()).any(|(by, called)| by == caller && called == id);
             written.lines.push(format!(
-                "{id}: not deployed, named by {caller}: recorded in `dependencies`, not fetched"
+                "{id}: not deployed, {} by {caller}: recorded in `dependencies`, not fetched",
+                if calls { "called" } else { "named" }
             ));
         }
         written
@@ -894,7 +886,8 @@ mod tests {
 
     // A contract that a fetched source names as a value and that the node does not have, a DEX
     // that its token names before it is deployed: recorded as not deployed, and the addition goes
-    // on (v0.17). One that a fetched source calls, or the one asked for, stays an error.
+    // on (v0.17). One that a fetched source calls or gives to a call too, which the chain deployed
+    // without it (step 17i); the contract asked for stays an error.
     #[test]
     fn a_contract_never_deployed_is_recorded() {
         let manifest = "{\"contracts\": [{\"name\": \"token-dex\", \"source\": \"Dex.luc\"}]}";
@@ -939,8 +932,12 @@ mod tests {
         );
         assert!(Add::new(&recorded, &dex).is_err());
 
-        // Called by a fetched source: the node lacks it, an error, which names the caller.
-        let calling = format!("{source}(define-public (route) (contract-call? .router swap))\n");
+        // Called by a fetched source, or given to a call in a tuple (step 17i): the source was
+        // deployed without them, both recorded, each line saying how the source names it.
+        let pool = format!("{DEPLOYER}.pool");
+        let calling = format!(
+            "{source}(define-public (route) (contract-call? .router swap {{pool: .pool, n: u1}}))\n"
+        );
         let route = serde_json::json!([{"name": "is-dex", "access": "read_only",
             "args": [{"name": "p", "type": "principal"}], "outputs": {"type": "bool"}},
             {"name": "route", "access": "public", "args": [],
@@ -948,10 +945,24 @@ mod tests {
         let mut adding = Add::new(manifest, &token).ok().unwrap();
         let (served, body) = answers(&calling, route, 50);
         adding.take(&base, Some(served), Some(&body)).unwrap();
-        assert_eq!(adding.next(), Some(&(router.clone(), Some(token.clone()))));
+        let queued = [&pool, &router, &dex].map(|id| (id.to_string(), Some(token.clone())));
+        for queued in queued {
+            assert_eq!(adding.next(), Some(&queued));
+            adding.take(&base, None, None).unwrap();
+        }
+        assert_eq!((adding.next(), adding.count()), (None, (4, 4)));
+        let written = adding.written();
+        let entries: Vec<String> = written.entries.iter().map(manifest::entry_text).collect();
         assert_eq!(
-            adding.take(&base, None, None).err().unwrap(),
-            format!("`{router}` is not deployed: {base} does not have it, and `{token}` calls it")
+            entries[1..],
+            [&pool, &router, &dex]
+                .map(|id| format!("{{ \"name\": \"{id}\", \"deployed\": false }}"))
+        );
+        assert_eq!(
+            written.lines[1..],
+            [(&pool, "called"), (&router, "called"), (&dex, "named")].map(|(id, how)| format!(
+                "{id}: not deployed, {how} by {token}: recorded in `dependencies`, not fetched"
+            ))
         );
         // The contract asked for.
         let mut adding = Add::new(manifest, &dex).ok().unwrap();

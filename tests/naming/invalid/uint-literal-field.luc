@@ -1,0 +1,8 @@
+// Rule 8: likewise for a field, in a type or in a tuple.
+// expected 5:24: error: `u1st` is read by Clarity as a uint literal, `u` and a digit: the deployment would fail; rename the field, for example `u_1st`
+
+contract Invalid {
+    readonly fn f(a: { u1st: uint }): uint {
+        return 1;
+    }
+}
