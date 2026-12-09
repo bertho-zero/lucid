@@ -1,7 +1,7 @@
 // @ts-check
 // Run in the VS Code that e2e/run.js starts: a Lucid file opened, the diagnostic of the real
 // `lucidc lsp` while it is typed, not saved, a hover, a definition, a completion, the semantic
-// tokens and a signature help, then formatting, then two restarts asked at once; last, a module
+// tokens, an inlay hint and a signature help, then formatting, then two restarts asked at once; last, a module
 // edited on disk while the contract that imports it is open.
 'use strict';
 
@@ -80,6 +80,10 @@ async function run() {
     rows.push([line, column, legend.tokenTypes[semantic.data[i + 3]]].join(' '));
   }
   assert.ok(rows.includes('4 15 variable'), rows.join(', '));
+  // The inlay hints (v0.17): the type of a binding written without one, after its name.
+  /** @type {vscode.InlayHint[]} */
+  const inlays = await vscode.commands.executeCommand('vscode.executeInlayHintProvider', uri, new vscode.Range(0, 0, document.lineCount, 0));
+  assert.deepEqual(inlays.map(h => [h.position.line, h.position.character, h.label, h.kind]), [[3, 18, ': int', vscode.InlayHintKind.Type]]);
   // The signature help of a call being typed (v0.15): a function of the standard library, at its
   // third argument.
   await editor.edit(edit => edit.replace(document.lineAt(4).range, '        stx.transfer(1, tx.sender, '));

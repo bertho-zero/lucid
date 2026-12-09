@@ -83,6 +83,34 @@ pub struct Declared {
     // result of a function, when the checker gave it: what the completion proposes after it
     // (v0.14, step 14b-8).
     pub value: Option<Ty>,
+    // What a public or read-only function publishes, when it is not the type it declares.
+    pub publishes: Option<Published>,
+}
+
+// The type that a public or read-only function publishes, when it is not the type it declares
+// (v0.17, step 17c): Clarity infers the type of a function from its body, which can leave a side
+// undetermined or a bound narrower than the one declared; that type is the interface of the
+// contract, what Clarinet gives and what other contracts call.
+#[derive(Clone, Debug)]
+pub struct Published {
+    // The signature as declared: `(amount: uint): Result<bool, uint>`.
+    pub declared: String,
+    // The type published, as Lucid writes it: `Result<bool, _>`.
+    pub ty: String,
+    // Why, in one line.
+    pub why: String,
+}
+
+// A type that the editor shows inside the text (v0.17, step 17c): after the return type of a
+// public or read-only function that publishes another type, or after the name of a `let` or a
+// `const` written without a type.
+#[derive(Clone, Debug)]
+pub struct Hint {
+    pub at: At,
+    // `⇒ Result<bool, _>` after a return type, `: uint` after a name.
+    pub label: String,
+    // The explanation of a type published; `None` for a binding.
+    pub why: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -93,6 +121,8 @@ pub struct Index {
     // Where each parameter and each binding can be read: from its end, or the end of its `let`,
     // to the end of its block; by the key of its declaration.
     pub scopes: Vec<(At, At, At)>,
+    // The types shown inside the text, in its order, when the checker gave them.
+    pub hints: Vec<Hint>,
 }
 impl Index {
     // The innermost name at `offset`, its end included.
@@ -156,6 +186,8 @@ type Locals = BTreeMap<String, (String, String, At)>;
 struct Walker<'a> {
     src: &'a str,
     typed: Option<&'a Typed>,
+    // Where the return type of each function ends (`Module::results`).
+    results: &'a [(At, At)],
     globals: BTreeMap<String, Global>,
     renamed: BTreeMap<String, String>,
     types: BTreeMap<String, At>,
@@ -167,6 +199,7 @@ pub fn index(module: &Module, typed: Option<&Typed>) -> Index {
     let mut w = Walker {
         src: &module.source,
         typed,
+        results: &module.results,
         globals: BTreeMap::new(),
         renamed: BTreeMap::new(),
         types: BTreeMap::new(),
@@ -188,6 +221,7 @@ pub fn index(module: &Module, typed: Option<&Typed>) -> Index {
         w.body(d);
     }
     let mut out = w.out;
+    out.hints.sort_by_key(|h| h.at);
     out.uses.sort_by_key(|u| (u.at, u.end));
     out.uses
         .dedup_by(|a, b| a.at == b.at && a.end == b.end && a.target == b.target);
@@ -245,6 +279,32 @@ impl Walker<'_> {
             }
             _ => None,
         };
+        // A public or read-only function of the file: the type it publishes, when it is another
+        // one, and its hint after the return type.
+        let publishes = match (&d.kind, self.typed) {
+            (Fn(visibility, n, ..), Some(typed))
+                if visibility != "private" && d.origin == Origin::Source =>
+            {
+                let key = n.clarity();
+                let signature = typed.written.get(&key);
+                match (typed.returns.get(&key), signature, typed.values.get(&key)) {
+                    (Some(declared), Some(signature), Some(found)) => {
+                        published_type(declared, found).map(|(ty, why)| Published {
+                            declared: signature.clone(),
+                            ty,
+                            why,
+                        })
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let (Some(p), Fn(_, n, ..)) = (&publishes, &d.kind) {
+            if let Some(&(_, end)) = self.results.iter().find(|(at, _)| *at == n.at) {
+                self.hint(end, format!("⇒ {}", p.ty), Some(p.why.clone()));
+            }
+        }
         let doc = d.doc.as_ref().map(|doc| {
             doc.lines
                 .iter()
@@ -264,6 +324,7 @@ impl Walker<'_> {
                 doc,
                 goes: None,
                 value,
+                publishes,
             },
         );
         if d.origin == Origin::Source && at < end {
@@ -392,6 +453,7 @@ impl Walker<'_> {
                         doc: None,
                         goes: Some(Target::Shared(path.clone(), item.name.text.clone())),
                         value: None,
+                        publishes: None,
                     },
                 );
             }
@@ -502,9 +564,23 @@ impl Walker<'_> {
                 doc: None,
                 goes: None,
                 value,
+                publishes: None,
             },
         );
         self.push(n.at, n.end(), Target::Declared(n.at));
+    }
+    // A type shown inside the text, when it is in the text.
+    fn hint(&mut self, at: At, label: String, why: Option<String>) {
+        if at <= self.src.len() && self.src.is_char_boundary(at) {
+            self.out.hints.push(Hint { at, label, why });
+        }
+    }
+    // The type of a `let` or a `const` written without one, after its name, when the checker
+    // gave it.
+    fn inferred(&mut self, n: &Name, ty: Option<&Ty>) {
+        if let Some(ty) = ty.filter(|ty| !ty.is_unknown() && !n.placeholder()) {
+            self.hint(n.end(), format!(": {}", written(ty)), None);
+        }
     }
     // Where a block ends: just after its `}`, the first one after what it holds; at the end of
     // what it holds for an arm written without braces.
@@ -548,7 +624,14 @@ impl Walker<'_> {
         use DeclKind::*;
         let none = Locals::new();
         match &d.kind {
-            Const(_, _, e) | State(_, _, e) | Ft(_, Some(e)) => self.expr(e, &none),
+            Const(n, annotation, e) => {
+                if annotation.is_none() {
+                    let ty = self.typed.and_then(|typed| typed.values.get(&n.clarity()));
+                    self.inferred(n, ty);
+                }
+                self.expr(e, &none);
+            }
+            State(_, _, e) | Ft(_, Some(e)) => self.expr(e, &none),
             Fn(_, _, params, _, body) => {
                 let mut locals = Locals::new();
                 for (n, _) in params {
@@ -564,9 +647,12 @@ impl Walker<'_> {
         let end = self.block_end(b);
         for s in &b.stmts {
             match s {
-                Stmt::Let(_, n, _, e) => {
+                Stmt::Let(_, n, annotation, e) => {
                     self.expr(e, &locals);
                     self.bind(&mut locals, n, "binding", (e.end, end));
+                    if annotation.is_none() {
+                        self.inferred(n, self.typed.map(|typed| typed.binding(n)));
+                    }
                 }
                 Stmt::Store(_, place, _, value) => {
                     self.expr(place, &locals);
@@ -752,6 +838,139 @@ pub fn stdlib(key: &str) -> Vec<&'static Value> {
             None => entry["lucid_name"].as_str().is_some_and(named),
         })
         .collect()
+}
+
+// How the type that a function publishes, `found`, differs from the one it declares (v0.17, step
+// 17c): the type published, as Lucid writes it, and why, from the parts that differ; `None` when
+// both publish the same type, or when what the checker leaves to Clarinet may make them so. The
+// type published is the one of the interface that the checker infers (`Typed::interface`), which
+// `tests/oracle.mjs` compares with Clarinet's.
+fn published_type(declared: &Ty, found: &Ty) -> Option<(String, String)> {
+    let mut why = vec![];
+    if !differs(declared, found, &mut vec![], false, &mut why) {
+        return None;
+    }
+    let why = format!("Clarity infers it from the body: {}.", why.join("; "));
+    Some((written(found), why))
+}
+// Whether a part of the type published, `found`, is sure to differ from the one declared, each
+// reason added to `why`. `part` is where it stands, from the outside in, each step the text around
+// it: `ok(` and `)`; `bounded` is set inside a type that the checker only bounds, whose lengths are
+// upper bounds and whose sides may be undetermined.
+fn differs(
+    declared: &Ty,
+    found: &Ty,
+    part: &mut Vec<(String, &'static str)>,
+    bounded: bool,
+    why: &mut Vec<String>,
+) -> bool {
+    use Ty::*;
+    // The part as a value that holds it: `ok(some(…))`, `[err(…)]`, `{ a: … }`.
+    let held = |part: &[(String, &str)]| {
+        let mut out: String = part.iter().map(|(open, _)| open.as_str()).collect();
+        out.push('…');
+        out.extend(part.iter().rev().map(|(_, close)| *close));
+        format!("`{out}`")
+    };
+    let within = |part: &[(String, &str)]| match part {
+        [] => String::new(),
+        _ => format!(" in {}", held(part)),
+    };
+    let at_most = if bounded { "at most " } else { "" };
+    let mut nested = |open: String, close, d: &Ty, f: &Ty, why: &mut Vec<String>| {
+        part.push((open, close));
+        let differ = differs(d, f, part, bounded, why);
+        part.pop();
+        differ
+    };
+    match (declared, found) {
+        (Unknown | No | Sub(_), _) | (_, Unknown) => false,
+        (_, Sub(bound)) => differs(declared, bound, part, true, why),
+        (_, No) if bounded => false,
+        (_, No) => {
+            why.push(match part.as_slice() {
+                [] => "the result never constructed".to_owned(),
+                _ => format!("{} never constructed", held(part)),
+            });
+            true
+        }
+        (Int, Int) | (Uint, Uint) | (Bool, Bool) => false,
+        (Buff(m), Buff(n)) | (Ascii(m), Ascii(n)) | (Utf8(m), Utf8(n)) => {
+            if n < m {
+                why.push(format!(
+                    "a bound narrower than declared{}, {at_most}{found} for {declared}",
+                    within(part)
+                ));
+            }
+            n < m || (n != m && !bounded)
+        }
+        (List(item, m), List(found_item, n)) => {
+            if matches!(**found_item, No) && !bounded {
+                why.push(format!("the list always empty{}", within(part)));
+                return true;
+            }
+            let items = nested("[".to_owned(), "]", item, found_item, why);
+            if n < m {
+                why.push(format!(
+                    "a bound narrower than declared{}, {at_most}{} for {declared}",
+                    within(part),
+                    written(found)
+                ));
+            }
+            items || n < m || (n != m && !bounded)
+        }
+        (Optional(d), Optional(f)) => nested("some(".to_owned(), ")", d, f, why),
+        (Response(dok, derr), Response(fok, ferr)) => {
+            let ok = nested("ok(".to_owned(), ")", dok, fok, why);
+            let err = nested("err(".to_owned(), ")", derr, ferr, why);
+            ok || err
+        }
+        (Tuple(dfields), Tuple(ffields))
+            if dfields.len() == ffields.len()
+                && dfields
+                    .iter()
+                    .zip(ffields.iter())
+                    .all(|(a, b)| a.name == b.name) =>
+        {
+            let mut differ = false;
+            for (d, f) in dfields.iter().zip(ffields.iter()) {
+                let open = format!("{{ {}: ", d.shown);
+                differ |= nested(open, " }", &d.ty, &f.ty, why);
+            }
+            differ
+        }
+        // Another type: what the interface writes tells, a contract literal being a principal.
+        _ if bounded => false,
+        _ => {
+            let differ = crate::types::interface(declared) != crate::types::interface(found);
+            if differ {
+                why.push(format!(
+                    "{}{} where {declared} is declared",
+                    written(found),
+                    within(part)
+                ));
+            }
+            differ
+        }
+    }
+}
+// A type as an editor shows it inside the text: as Lucid writes it (`_` undetermined, `…` left to
+// Clarinet), a part that the checker only bounds written `≤` its bound.
+fn written(ty: &Ty) -> String {
+    match ty {
+        Ty::Sub(bound) => format!("≤{bound}"),
+        Ty::List(item, n) => format!("List<{}, {n}>", written(item)),
+        Ty::Optional(inner) => format!("{}?", written(inner)),
+        Ty::Response(ok, err) => format!("Result<{}, {}>", written(ok), written(err)),
+        Ty::Tuple(fields) => {
+            let fields: Vec<String> = fields
+                .iter()
+                .map(|f| format!("{}: {}", f.shown, written(&f.ty)))
+                .collect();
+            format!("{{ {} }}", fields.join(", "))
+        }
+        other => other.to_string(),
+    }
 }
 
 // A declaration of the outline of a file (document symbols): its name, its kind, its range and
@@ -966,6 +1185,83 @@ mod tests {
         assert!(differences.is_empty(), "{}", differences.join("\n"));
         assert!(beyond.is_empty(), "{}", beyond.join("\n"));
         assert!(contracts > 100 && compared > 5000, "{contracts} {compared}");
+    }
+
+    // The hints of the repository's contracts (v0.17, step 17c): a published type after the
+    // return type of a public or read-only function, the body's `{` next; a binding's type after
+    // its name, `=` next; the published type the one of the interface, and another than the type
+    // declared.
+    #[test]
+    fn hints_stand_after_a_return_type_or_a_name() {
+        let (mut functions, mut published, mut bindings) = (0, 0, 0);
+        let (mut unknown, mut bounded, mut constants) = (0, 0, 0);
+        let mut files = std::collections::BTreeSet::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
+        for a in analysed() {
+            if a.built.is_none() || !seen.insert(a.path.clone()) {
+                continue;
+            }
+            files.insert(a.path.clone());
+            let index = index(&a.module, Some(&a.typed));
+            let functions_of = a.typed.interface["functions"].as_array().unwrap();
+            for d in a.module.decls.iter().filter(|d| d.origin == Origin::Source) {
+                let DeclKind::Fn(visibility, n, ..) = &d.kind else {
+                    continue;
+                };
+                if visibility == "private" {
+                    continue;
+                }
+                functions += 1;
+                let declared = index.declaration(n.at).expect("a declaration");
+                let Some(p) = &declared.publishes else {
+                    continue;
+                };
+                published += 1;
+                // The type of the interface, which Clarinet gives.
+                let key = n.clarity();
+                let entry = functions_of.iter().find(|f| f["name"] == key).unwrap();
+                let found = &a.typed.values[&key];
+                assert_eq!(entry["outputs"]["type"], crate::types::interface(found));
+                let declared_ty = &a.typed.returns[&key];
+                assert_ne!(
+                    crate::types::interface(declared_ty),
+                    entry["outputs"]["type"],
+                    "{key}"
+                );
+                // The functions by what makes the difference, one function under several.
+                let kinds = ["never constructed", "narrower", "always empty"];
+                for kind in kinds.iter().filter(|kind| p.why.contains(*kind)) {
+                    *reasons.entry(kind.to_string()).or_default() += 1;
+                }
+                if !kinds.iter().any(|kind| p.why.contains(kind)) {
+                    *reasons.entry(p.why.clone()).or_default() += 1;
+                }
+                let (_, end) = *a.module.results.iter().find(|(at, _)| *at == n.at).unwrap();
+                let hint = index.hints.iter().find(|h| h.at == end).expect("a hint");
+                assert_eq!(hint.label, format!("⇒ {}", p.ty));
+                assert!(a.source[end..].trim_start().starts_with('{'), "{key}");
+                assert!(!a.source[..end].ends_with(char::is_whitespace), "{key}");
+            }
+            for h in index.hints.iter().filter(|h| h.why.is_none()) {
+                bindings += 1;
+                let rest = a.source[h.at..].trim_start();
+                assert!(rest.starts_with('='), "{}: {}", a.path.display(), h.at);
+                assert!(h.label.starts_with(": "), "{}", h.label);
+                unknown += usize::from(h.label.contains('…'));
+                bounded += usize::from(h.label.contains('≤'));
+                let before =
+                    a.source[..h.at].trim_end_matches(|c: char| c == '_' || c.is_alphanumeric());
+                constants += usize::from(before.trim_end().ends_with("const"));
+            }
+        }
+        eprintln!(
+            "hints: {} files; {functions} public or read-only functions, {published} publish \
+             another type ({reasons:?}); {bindings} bindings ({constants} constants, {unknown} \
+             with a part left to Clarinet, {bounded} bounded)",
+            files.len()
+        );
+        assert!(functions > 500 && published > 0 && bindings > 500);
     }
 
     // Every name of an index designates a declaration that it holds, within the text.

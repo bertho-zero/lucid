@@ -154,6 +154,8 @@ pub struct Parser<'a> {
     errors: Vec<Error>,
     // The type names written (v0.14, step 14b-7): `Module::types`.
     types: Vec<Name>,
+    // Where the return type of each function ends (v0.17, step 17c): `Module::results`.
+    results: Vec<(At, At)>,
 }
 // The words that start a declaration and nothing else: a line that starts with one of them is
 // where the parser resumes after an error (`recover`). `state`, `map` and `type` are also names:
@@ -344,6 +346,7 @@ impl<'a> Parser<'a> {
             strays,
             emission: crate::docs::Mode::None,
             types: std::mem::take(&mut p.types),
+            results: std::mem::take(&mut p.results),
         })
     }
     fn new(src: &'a str) -> Result<Self> {
@@ -362,6 +365,7 @@ impl<'a> Parser<'a> {
             recovering: false,
             errors: vec![],
             types: vec![],
+            results: vec![],
         };
         p.gap(p.t.gap, p.t.at);
         Ok(p)
@@ -1525,6 +1529,7 @@ impl<'a> Parser<'a> {
                 })?;
                 self.expect(":")?;
                 let t = self.ty()?;
+                self.results.push((name.at, self.t.gap));
                 Fn(tag, name, p, t, self.block()?)
             }
             "struct" => {

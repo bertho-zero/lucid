@@ -134,6 +134,7 @@ pub fn run(connection: &Connection, tool: PathBuf) -> Result<(), String> {
         hover_provider: Some(lsp::HoverProviderCapability::Simple(true)),
         definition_provider: Some(lsp::OneOf::Left(true)),
         document_symbol_provider: Some(lsp::OneOf::Left(true)),
+        inlay_hint_provider: Some(lsp::OneOf::Left(true)),
         completion_provider: Some(lsp::CompletionOptions {
             trigger_characters: Some(vec![".".to_owned()]),
             ..Default::default()
@@ -205,9 +206,24 @@ pub fn run(connection: &Connection, tool: PathBuf) -> Result<(), String> {
     if let Some(root) = params.root_uri.as_ref().and_then(path_of) {
         roots.push(root);
     }
-    // The options of the client (v0.14, step 14b-6): `clarinetOnSave`, `true` unless `false`.
+    // Whether the client asks again for the inlay hints of its documents when the server says
+    // they changed (v0.17, step 17c).
+    let refresh = params
+        .capabilities
+        .workspace
+        .as_ref()
+        .and_then(|w| w.inlay_hint.as_ref())
+        .and_then(|i| i.refresh_support)
+        .unwrap_or(false);
+    // The options of the client (v0.14, step 14b-6): `clarinetOnSave`, `true` unless `false`; the
+    // inlay hints of each kind (v0.17, step 17c), `inlayHints.published` and
+    // `inlayHints.bindings`, likewise.
     let options = params.initialization_options.unwrap_or_default();
     let clarinet_on_save = options["clarinetOnSave"].as_bool().unwrap_or(true);
+    let hints = Hints {
+        published: options["inlayHints"]["published"].as_bool().unwrap_or(true),
+        bindings: options["inlayHints"]["bindings"].as_bool().unwrap_or(true),
+    };
     let (jobs, queue) = unbounded::<Job>();
     let (finished, results) = unbounded::<Done>();
     let worker = std::thread::spawn(move || clarinet(&tool, queue, finished));
@@ -224,6 +240,10 @@ pub fn run(connection: &Connection, tool: PathBuf) -> Result<(), String> {
         generation: 0,
         jobs: Some(jobs),
         clarinet_on_save,
+        hints,
+        refresh,
+        refreshes: 0,
+        touched: BTreeSet::new(),
         shutdown: false,
         indexes: BTreeMap::new(),
         places: BTreeMap::new(),
@@ -234,6 +254,14 @@ pub fn run(connection: &Connection, tool: PathBuf) -> Result<(), String> {
     server.jobs = None;
     let _ = worker.join();
     served
+}
+
+// The kinds of inlay hints that the client wants (v0.17, step 17c): the type that a function
+// publishes when it is another one, the type of a `let` or a `const` written without one.
+#[derive(Clone, Copy)]
+struct Hints {
+    published: bool,
+    bindings: bool,
 }
 
 struct Server {
@@ -256,6 +284,13 @@ struct Server {
     jobs: Option<Sender<Job>>,
     // Whether a save runs Clarinet (the option `clarinetOnSave` of the client).
     clarinet_on_save: bool,
+    // The inlay hints that the client wants; whether it asks for them again on
+    // `workspace/inlayHint/refresh`, and how many times it was asked to; the documents changed
+    // since the last analysis, whose hints the client asks for anyway.
+    hints: Hints,
+    refresh: bool,
+    refreshes: u64,
+    touched: BTreeSet<PathBuf>,
     shutdown: bool,
     // The index of the names of each contract of the last analysis of its scope, with the text
     // it read (v0.14, step 14b-7): the hover and the go to definition answer from it while the
@@ -407,6 +442,10 @@ impl Server {
                         }))
                     })
                 }
+                "textDocument/inlayHint" => self
+                    .answer(request, |server, p: lsp::InlayHintParams| {
+                        server.inlay_hints(&p)
+                    }),
                 "textDocument/documentSymbol" => {
                     self.answer(request, |server, p: lsp::DocumentSymbolParams| {
                         path_of(&p.text_document.uri)
@@ -436,6 +475,7 @@ impl Server {
     // A document opened or changed (`Some` text), or closed: its scope, the one it had, and those
     // that read it (v0.15: a contract alone that imports it), to analyse again.
     fn changed(&mut self, path: PathBuf, text: Option<String>) {
+        self.touched.insert(path.clone());
         let before = self.scopes.remove(&path);
         let readers = self.read.iter().filter(|(_, read)| read.contains(&path));
         self.dirty.extend(readers.map(|(scope, _)| scope.clone()));
@@ -533,6 +573,10 @@ impl Server {
     // After a batch of messages: each scope that changed analysed, its diagnostics published;
     // each scope saved validated by Clarinet when Lucid accepts it.
     fn flush(&mut self) -> Result<(), String> {
+        // Whether an open document that did not change was analysed again: the types of its
+        // inlay hints may have changed.
+        let touched = std::mem::take(&mut self.touched);
+        let mut stale = false;
         for scope in std::mem::take(&mut self.dirty) {
             let still = self.scopes.values().any(|s| *s == scope);
             let saved = self.saved.remove(&scope);
@@ -561,6 +605,7 @@ impl Server {
                 .filter(|(_, s)| **s == scope)
                 .map(|(path, _)| path.clone())
                 .collect();
+            stale |= documents.iter().any(|d| !touched.contains(d));
             let analysis = analyse(&scope, &sources, &documents);
             let accepted = analysis.accepted;
             // The index of a file that does not parse now stays, for the completion of a line
@@ -621,6 +666,12 @@ impl Server {
             for file in files {
                 self.publish(&file)?;
             }
+        }
+        if stale && self.refresh {
+            self.refreshes += 1;
+            let id = format!("lucid-inlay-hints-{}", self.refreshes);
+            let request = Request::new(id.into(), "workspace/inlayHint/refresh".into(), ());
+            self.send(request.into())?;
         }
         Ok(())
     }
@@ -924,6 +975,40 @@ impl Server {
                 position(&text, found.end),
             )),
         })
+    }
+
+    // The types shown inside a range of a document (v0.17, step 17c), from the index that the
+    // hover reads: those of the last analysis of its text, none while it does not parse; the
+    // kinds that the client did not turn off.
+    fn inlay_hints(&self, p: &lsp::InlayHintParams) -> Option<Vec<lsp::InlayHint>> {
+        let path = path_of(&p.text_document.uri)?;
+        let (text, index) = self.view(&path)?;
+        let (from, to) = (offset(&text, p.range.start), offset(&text, p.range.end));
+        let shown: Vec<&index::Hint> = index
+            .hints
+            .iter()
+            .filter(|h| from <= h.at && h.at <= to)
+            .filter(|h| match h.why {
+                Some(_) => self.hints.published,
+                None => self.hints.bindings,
+            })
+            .collect();
+        let places = positions(&text, shown.iter().map(|h| h.at));
+        let hints = shown
+            .into_iter()
+            .zip(places)
+            .map(|(h, position)| lsp::InlayHint {
+                position,
+                label: lsp::InlayHintLabel::String(h.label.clone()),
+                kind: Some(lsp::InlayHintKind::TYPE),
+                text_edits: None,
+                tooltip: h.why.clone().map(lsp::InlayHintTooltip::String),
+                padding_left: h.why.as_ref().map(|_| true),
+                padding_right: None,
+                data: None,
+            })
+            .collect();
+        Some(hints)
     }
 
     // Where a name is declared: in the file, in a file it imports, in a contract of the project
@@ -1453,18 +1538,26 @@ fn stdlib_signatures(key: &str) -> Vec<lsp::SignatureInformation> {
         })
         .collect()
 }
+// The hover of a declaration of a Lucid file: what it is, its name and its type, then its doc
+// comment. A public or read-only function that publishes another type than the one it declares
+// (v0.17, step 17c): its signature as declared, then the type published and why.
 fn described(d: &index::Declared) -> String {
-    let shown = match (&d.ty, d.kind) {
-        (Some(ty), kind) if kind.ends_with(" fn") => format!("{kind} {}{ty}", d.name),
-        (Some(ty), "parameter" | "binding") => format!("({}) {}: {ty}", d.kind, d.name),
-        (None, "parameter" | "binding") => format!("({}) {}", d.kind, d.name),
-        (Some(ty), kind) => format!("{kind} {}: {ty}", d.name),
-        (None, kind) => format!("{kind} {}", d.name),
+    let shown = match (&d.ty, d.kind, &d.publishes) {
+        (_, kind, Some(p)) => format!("{kind} {}{}", d.name, p.declared),
+        (Some(ty), kind, None) if kind.ends_with(" fn") => format!("{kind} {}{ty}", d.name),
+        (Some(ty), "parameter" | "binding", _) => format!("({}) {}: {ty}", d.kind, d.name),
+        (None, "parameter" | "binding", _) => format!("({}) {}", d.kind, d.name),
+        (Some(ty), kind, _) => format!("{kind} {}: {ty}", d.name),
+        (None, kind, _) => format!("{kind} {}", d.name),
     };
-    match &d.doc {
-        Some(doc) => format!("```lucid\n{shown}\n```\n\n{doc}"),
-        None => format!("```lucid\n{shown}\n```"),
+    let mut out = format!("```lucid\n{shown}\n```");
+    if let Some(p) = &d.publishes {
+        out.push_str(&format!("\n\nPublished: `{}`  \n{}", p.ty, p.why));
     }
+    if let Some(doc) = &d.doc {
+        out.push_str(&format!("\n\n{doc}"));
+    }
+    out
 }
 // A name in scope, as the completion proposes it.
 fn named(d: &index::Declared) -> complete::Item {
@@ -1893,6 +1986,25 @@ fn position(text: &str, offset: usize) -> lsp::Position {
         before[start..].encode_utf16().count() as u32,
     )
 }
+// The positions of LSP of offsets of `text` in their order, read in one pass (v0.17, step 17c):
+// the inlay hints of a whole file.
+fn positions(text: &str, offsets: impl Iterator<Item = usize>) -> Vec<lsp::Position> {
+    let (mut line, mut line_start, mut scanned) = (0, 0, 0);
+    offsets
+        .map(|at| {
+            let at = at.clamp(scanned, text.len());
+            for (i, c) in text[scanned..at].char_indices() {
+                if c == '\n' {
+                    line += 1;
+                    line_start = scanned + i + 1;
+                }
+            }
+            scanned = at;
+            let column = text[line_start..at].encode_utf16().count();
+            lsp::Position::new(line, column as u32)
+        })
+        .collect()
+}
 // The byte of `text` at a position of LSP, inside the text: the end of its line for a column
 // beyond it, the end of the text for a line beyond it.
 fn offset(text: &str, at: lsp::Position) -> usize {
@@ -2136,6 +2248,7 @@ mod tests {
                 "hoverProvider": true,
                 "definitionProvider": true,
                 "documentSymbolProvider": true,
+                "inlayHintProvider": true,
                 "completionProvider": {"triggerCharacters": ["."]},
                 "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
                 "semanticTokensProvider": {
@@ -3082,6 +3195,193 @@ mod tests {
         assert_eq!(found, Value::Null);
         client.stop();
     }
+
+    // The inlay hints of a range of a document, as `(line, character, label)`, and their
+    // tooltips.
+    fn hints(client: &mut Client, path: &Path, range: Value) -> Vec<(u64, u64, String, String)> {
+        let params = json!({"textDocument": {"uri": uri_of(&key(path)).unwrap()}, "range": range});
+        let found = client.request("textDocument/inlayHint", params);
+        found
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| {
+                assert_eq!(h["kind"], 1, "{h}");
+                (
+                    h["position"]["line"].as_u64().unwrap(),
+                    h["position"]["character"].as_u64().unwrap(),
+                    h["label"].as_str().unwrap().to_owned(),
+                    h["tooltip"].as_str().unwrap_or("").to_owned(),
+                )
+            })
+            .collect()
+    }
+    fn lines(from: u32, to: u32) -> Value {
+        json!({"start": {"line": from, "character": 0}, "end": {"line": to, "character": 0}})
+    }
+    const HINTED: &str = "contract Hints {\n    const LIMIT = 10;\n    const CAP: uint = 5;\n    \
+                          state total: uint = 0;\n\n    /// Adds to the total.\n    \
+                          public fn deposit(amount: uint): Result<bool, uint> {\n        \
+                          let next = total + amount;\n        total = next;\n        \
+                          return ok(true);\n    }\n\n    \
+                          readonly fn checked(): Result<uint, uint> {\n        \
+                          require(total > CAP, err(1));\n        return ok(total + LIMIT);\n    \
+                          }\n\n    readonly fn name(): Ascii<32> {\n        return \"coin\";\n    \
+                          }\n\n    @allow(unused-private)\n    \
+                          private fn helper(): Result<bool, uint> {\n        let done: bool = \
+                          true;\n        return ok(done);\n    }\n}\n";
+
+    // The inlay hints (v0.17, step 17c): the type that a public or read-only function publishes
+    // after its return type when it is another one, with why; the type of a `let` and of a
+    // `const` written without one; none for a private function, for a function that publishes
+    // what it declares, for an annotated binding. The hover of such a function gives its
+    // signature as declared, then the type published. A range gives the hints inside it; an
+    // edit moves them; a syntax error removes them.
+    #[test]
+    fn inlay_hints_show_the_published_type_and_the_bindings() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Hints.luc");
+        fs::write(&file, HINTED).unwrap();
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
+        client.notify("textDocument/didOpen", opened(&file, HINTED));
+        assert!(client.diagnostics(&file, |_| true).is_empty());
+        let error = "Clarity infers it from the body: `err(…)` never constructed.";
+        let narrower = "Clarity infers it from the body: a bound narrower than declared, Ascii<4> \
+                        for Ascii<32>.";
+        let all = hints(&mut client, &file, lines(0, 99));
+        // Where `after` ends in the text, and the hint there.
+        let expected = [
+            ("const LIMIT", ": uint", ""),
+            ("Result<bool, uint>", "⇒ Result<bool, _>", error),
+            ("let next", ": uint", ""),
+            ("name(): Ascii<32>", "⇒ Ascii<4>", narrower),
+        ];
+        let expected: Vec<(u64, u64, String, String)> = expected
+            .iter()
+            .map(|(after, label, why)| {
+                let p = position(HINTED, HINTED.find(after).unwrap() + after.len());
+                let (line, character) = (p.line.into(), p.character.into());
+                (line, character, label.to_string(), why.to_string())
+            })
+            .collect();
+        assert_eq!(all, expected);
+        // Inside a range: the function `deposit` only, its signature and its body.
+        assert_eq!(hints(&mut client, &file, lines(6, 10)), expected[1..3]);
+        // The hover of `deposit`: its declaration, the type published and why, its doc comment;
+        // `checked`, which publishes what it declares, and `helper`, private, as before.
+        let hover = |client: &mut Client, needle: &str| -> String {
+            let found = client.request("textDocument/hover", at(&file, HINTED, needle, 0, 0));
+            found["contents"]["value"].as_str().unwrap_or("").to_owned()
+        };
+        assert_eq!(
+            hover(&mut client, "deposit"),
+            format!(
+                "```lucid\npublic fn deposit(amount: uint): Result<bool, uint>\n```\n\n\
+                 Published: `Result<bool, _>`  \n{error}\n\nAdds to the total."
+            )
+        );
+        assert_eq!(
+            hover(&mut client, "checked"),
+            "```lucid\nreadonly fn checked(): Result<uint, uint>\n```"
+        );
+        assert_eq!(
+            hover(&mut client, "helper"),
+            "```lucid\nprivate fn helper(): Result<bool, _>\n```"
+        );
+        // Two lines inserted at the top: the hints move with the text.
+        let moved = format!("// Hints.\n\n{HINTED}");
+        client.notify("textDocument/didChange", changed(&file, 2, &moved));
+        let shifted: Vec<(u64, u64, String, String)> = expected
+            .iter()
+            .map(|(l, c, label, why)| (l + 2, *c, label.clone(), why.clone()))
+            .collect();
+        assert_eq!(hints(&mut client, &file, lines(0, 99)), shifted);
+        // A syntax error: no hint, whatever the last analysis had.
+        let broken = moved.replace("return ok(true);", "return ok(true;");
+        client.notify("textDocument/didChange", changed(&file, 3, &broken));
+        assert_eq!(hints(&mut client, &file, lines(0, 99)), []);
+        // A client that did not say it can refresh its hints is never asked to.
+        let refresh = |r: &Request| r.method == "workspace/inlayHint/refresh";
+        assert!(!client.requests.iter().any(refresh));
+        client.stop();
+
+        // Each kind of hint turned off by the options of the client.
+        for (options, kept) in [
+            (json!({"inlayHints": {"bindings": false}}), [1, 3]),
+            (json!({"inlayHints": {"published": false}}), [0, 2]),
+        ] {
+            let mut client = Client::with(dir.path(), Path::new(NO_CLARINET), &[], options);
+            client.notify("textDocument/didOpen", opened(&file, HINTED));
+            client.diagnostics(&file, |_| true);
+            let found = hints(&mut client, &file, lines(0, 99));
+            assert_eq!(found, kept.map(|i| expected[i].clone()));
+            client.stop();
+        }
+    }
+
+    // A client that asks for the hints again when told (v0.17, step 17c): a change of one contract
+    // of a project analyses the other, open, whose hints may change; the server says so.
+    #[test]
+    fn a_change_of_another_contract_refreshes_the_hints() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, text).unwrap();
+            path
+        };
+        write(
+            "lucid.json",
+            r#"{"contracts": [{"name": "coin", "source": "Coin.luc"}, {"name": "vault", "source": "Vault.luc"}]}"#,
+        );
+        let coin_text = "contract Coin {\n    readonly fn supply(): Result<uint, uint> {\n        \
+                         return ok(1);\n    }\n}\n";
+        let coin = write("Coin.luc", coin_text);
+        let vault_text = "import coin from .coin;\n\ncontract Vault {\n    readonly fn total(): \
+                          Result<uint, uint> {\n        let s = coin.supply();\n        \
+                          return s;\n    }\n}\n";
+        let vault = write("Vault.luc", vault_text);
+        let capabilities = json!({"workspace": {"inlayHint": {"refreshSupport": true}}});
+        let init = json!({"processId": null, "rootUri": uri_of(dir.path()).unwrap(), "capabilities": capabilities});
+        let mut client = Client::initialized(Path::new(NO_CLARINET), &[], init);
+        client.notify("textDocument/didOpen", opened(&vault, vault_text));
+        client.diagnostics(&vault, |_| true);
+        let labels = |client: &mut Client| -> Vec<String> {
+            hints(client, &vault, lines(0, 99))
+                .into_iter()
+                .map(|(.., label, _)| label)
+                .collect()
+        };
+        assert_eq!(
+            labels(&mut client),
+            ["⇒ Result<uint, _>", ": Result<uint, _>"]
+        );
+        client.notify("textDocument/didOpen", opened(&coin, coin_text));
+        client.diagnostics(&coin, |_| true);
+        let refreshed = |client: &Client| {
+            client
+                .requests
+                .iter()
+                .filter(|r| r.method == "workspace/inlayHint/refresh")
+                .count()
+        };
+        // Opening the contract analyses the project again: a refresh already.
+        assert_eq!(
+            labels(&mut client),
+            ["⇒ Result<uint, _>", ": Result<uint, _>"]
+        );
+        let before = refreshed(&client);
+        assert_eq!(before, 1);
+        let failing = coin_text.replace(
+            "return ok(1);",
+            "require(false, err(2));\n        return ok(1);",
+        );
+        client.notify("textDocument/didChange", changed(&coin, 2, &failing));
+        client.diagnostics(&vault, |_| true);
+        assert_eq!(labels(&mut client), [": Result<uint, uint>"]);
+        assert_eq!(refreshed(&client), before + 1);
+        client.stop();
+    }
+
     #[test]
     fn semantic_tokens_say_what_each_name_is() {
         let dir = tempfile::tempdir().unwrap();

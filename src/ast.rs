@@ -236,6 +236,9 @@ pub struct Module {
     // Each type name written in the file, at its position, a struct or an alias among others
     // (`uint` too): `Type` keeps no position (v0.14, step 14b-7, the index of the names).
     pub types: Vec<Name>,
+    // The position of the name of each function and where its return type ends, in the order of
+    // the file: where an editor shows the type that the function publishes (v0.17, step 17c).
+    pub results: Vec<(At, At)>,
 }
 impl Module {
     // Where the declarations imported from files are inserted: after those of the header and

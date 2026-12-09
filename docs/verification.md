@@ -69,10 +69,11 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 285 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 288 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,255 names that the compiler resolves designates the same declaration in the index of the language server.
+- **The editor shows what a contract publishes.** On every contract of the repository, the type that an inlay hint shows after a return type is the one of the interface that the type checker infers, which [the oracle](#concordance-oracle) keeps equal to Clarinet's: 152 of the 1,121 public and read-only functions publish another type than the one they declare, 136 by a side that no value constructs, 20 by a bound narrower than declared (6 by both), 2 by a list always empty.
 - **Warnings do not depend on errors.** Each function of the 71 sources that compile alone is given in turn a type error or a name that names nothing, 1,276 cases: the compiler gives that error alone, then the warnings of the source without it.
 - **A syntax error hides nothing.** On every source of the repository and on four seeded mutations of each, the first error is the one of the parser without recovery, and no two errors stand at one position.
 - **Publication is safe.** The current and the previous generations are kept and the others removed, never a link or a file of another name, with two and six threads publishing at once.
@@ -285,11 +286,11 @@ The tree-sitter grammar parses what `lucidc` parses. `npm test --prefix editors/
 
 The extension speaks to the real language server as VS Code does. `npm test --prefix editors/vscode`, outside `npm test --prefix tests`, runs without VS Code:
 
-- 7 tests that find the compiler that `lucid.path` names and its version, then speak to the real `lucidc lsp` as the client of the extension does: its capabilities, an error then the warning that replaces it in an unsaved document, formatting, its exit;
+- 7 tests that find the compiler that `lucid.path` names and its version, then speak to the real `lucidc lsp` as the client of the extension does: its capabilities, inlay hints among them, an error then the warning that replaces it in an unsaved document, formatting, its exit;
 - 144 assertions on the TextMate grammar, each word and root of the language coloured as such;
 - `tsc` on the JavaScript, against the API of VS Code 1.91, and the icon of the package.
 
-`npm run test:e2e --prefix editors/vscode` starts VS Code itself ([The editors](testing.md#the-editors)). In it, [e2e/suite.js](../editors/vscode/e2e/suite.js) waits for the error of the real server, edits the file and waits for the warning, asks the hover, the definition, a completion, a semantic token and a signature, formats, restarts the server twice at once, and changes a module on disk to see its error go. Once VS Code has exited, no server of that workspace may be left running.
+`npm run test:e2e --prefix editors/vscode` starts VS Code itself ([The editors](testing.md#the-editors)). In it, [e2e/suite.js](../editors/vscode/e2e/suite.js) waits for the error of the real server, edits the file and waits for the warning, asks the hover, the definition, a completion, a semantic token, an inlay hint and a signature, formats, restarts the server twice at once, and changes a module on disk to see its error go. Once VS Code has exited, no server of that workspace may be left running.
 
 ### The playground
 

@@ -67,6 +67,12 @@ pub struct Typed {
     // Clarity name: the members that the completion of the language server proposes after it
     // (v0.14, step 14b-8).
     pub values: BTreeMap<String, Ty>,
+    // The declared result of each function of the contract, by its Clarity name, and its
+    // signature as the source declares it, `(amount: uint): Result<bool, uint>`, beside the one
+    // inferred in `declared`: the editor shows the type that a function publishes when it is
+    // another one (v0.17, step 17c).
+    pub returns: BTreeMap<String, Ty>,
+    pub written: BTreeMap<String, String>,
 }
 // A function given to `fold` that Clarity calls `f(item, accumulator)`, the reverse of a
 // `reduce`, and whose parameters would also accept the reverse order.
@@ -4681,6 +4687,8 @@ impl<'a> Checker<'a> {
         let mut signatures = Signatures::default();
         let mut declared = BTreeMap::new();
         let mut values = BTreeMap::new();
+        let mut returns = BTreeMap::new();
+        let mut written = BTreeMap::new();
         let keys: Vec<String> = self.globals.keys().cloned().collect();
         for key in keys {
             let args = |params: &[(String, Ty)]| -> Vec<Value> {
@@ -4690,7 +4698,7 @@ impl<'a> Checker<'a> {
                     .collect()
             };
             let global = self.globals[&key].clone();
-            let shown = |params: &[(String, Ty)], result: &Ty| {
+            let shown = |params: &[(String, Ty)], result: &dyn std::fmt::Display| {
                 let params: Vec<String> = params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
                 format!("({}): {result}", params.join(", "))
             };
@@ -4714,11 +4722,13 @@ impl<'a> Checker<'a> {
                 Global::Ft => Some("Token".to_owned()),
                 Global::Nft(t) => Some(format!("Token<{}>", self.ty(t))),
                 Global::NativeNft(t) => Some(format!("Token<{t}>")),
-                Global::Fn(_, _, params, ..) => {
+                Global::Fn(_, _, params, ret, _) => {
                     let params: Vec<(String, Ty)> = params
                         .iter()
                         .map(|(n, t)| (n.text.clone(), self.ty(t)))
                         .collect();
+                    returns.insert(key.clone(), self.ty(ret));
+                    written.insert(key.clone(), shown(&params, &self.shown(ret)));
                     Some(shown(&params, &self.function(&key)))
                 }
                 Global::NativeFn(signature, _) => Some(shown(&signature.params, &signature.result)),
@@ -4806,6 +4816,8 @@ impl<'a> Checker<'a> {
         out.signatures = signatures;
         out.declared = declared;
         out.values = values;
+        out.returns = returns;
+        out.written = written;
         out.missing = self.missing.into_iter().collect();
         out.interface = json!({
             "contract": names::label(&module.name.text),

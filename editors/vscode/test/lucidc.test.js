@@ -65,6 +65,7 @@ test('the real lucidc lsp: a diagnostic while typing, formatting, and the end of
   assert.deepEqual([init.capabilities.hoverProvider, init.capabilities.definitionProvider, init.capabilities.documentSymbolProvider], [true, true, true]);
   assert.deepEqual(init.capabilities.completionProvider, {triggerCharacters: ['.']});
   assert.equal(init.capabilities.semanticTokensProvider.full, true);
+  assert.equal(init.capabilities.inlayHintProvider, true);
   connection.sendNotification('initialized', {});
 
   // A contract alone, not saved: an unknown name, of the stage `names`, with the declaration

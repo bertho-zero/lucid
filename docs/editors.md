@@ -4,7 +4,7 @@ The compiler is also the language server of Lucid, `lucidc lsp`. VS Code has an 
 
 ## VS Code
 
-The extension « Lucid for Stacks », [editors/vscode](../editors/vscode/README.md), is the client of the language server. It shows the errors and warnings of Lucid as you type, those of Clarinet when you save, and gives the hover, the definition, the outline, completion, signature help and formatting. It highlights Lucid, also in the ```` ```lucid ```` blocks of Markdown and with the Clarity of a `clarity` block.
+The extension « Lucid for Stacks », [editors/vscode](../editors/vscode/README.md), is the client of the language server. It shows the errors and warnings of Lucid as you type, those of Clarinet when you save, and gives the hover, the inlay hints, the definition, the outline, completion, signature help and formatting. It highlights Lucid, also in the ```` ```lucid ```` blocks of Markdown and with the Clarity of a `clarity` block.
 
 It is not yet on the Visual Studio Marketplace nor on Open VSX. Install the `.vsix` that each run of the [continuous integration](https://github.com/bertho-zero/lucid/actions/workflows/ci.yml) builds, in the artifact `lucid-vscode`, or build it from the repository:
 
@@ -20,6 +20,10 @@ The extension runs the compiler, which it does not ship, and Clarinet 4.2.0 for 
 |---|---|---|
 | `lucid.path` | `lucidc` | The compiler: a name looked up in the `PATH`, or a path, absolute or relative to the workspace folder |
 | `lucid.clarinetOnSave` | `true` | Run Clarinet when a source is saved |
+| `lucid.inlayHints.published` | `true` | Show the type that a function publishes after its return type, when it is another one ([below](#the-type-a-function-publishes)) |
+| `lucid.inlayHints.bindings` | `true` | Show the type of a `let` or a `const` written without one after its name |
+
+A change of one of them restarts the server. VS Code's own `editor.inlayHints.enabled` turns every inlay hint off, or shows them while a key is held.
 
 A warning links to its section of [Warnings](warnings.md), and an unused name is faded. *Format Document* formats; to format on save, set `"[lucid]": { "editor.formatOnSave": true }`. *Lucid: Restart Server* restarts the server, after a new `lucidc` is built for example. In an untrusted folder, the extension highlights and runs nothing.
 
@@ -32,10 +36,38 @@ A warning links to its section of [Warnings](warnings.md), and an unused name is
 - checks again what a file changed on disk concerns, a module, a Clarity dependency or a `lucid.json`, when the editor watches the files;
 - formats, as `lucidc fmt -`;
 - gives the hover of a name: its declaration, its type and its doc comment; for a function of another contract, its signature; for the standard library, its Lucid form and its Clarity;
+- shows types inside the text, as inlay hints: the type that a public or read-only function publishes when it is not the one it declares, and the type of a `let` or a `const` written without one;
 - goes to the definition of a name, across the files, the contracts of the project and the Clarity dependencies;
 - gives the outline of a document, the completion after `.` and of the names in scope, the signature of the call being written, and the kind of each name for its colour.
 
-A document belongs to the project of the nearest `lucid.json` that lists it, and the whole project is checked, the errors of that manifest shown on it at their place; a contract that no manifest lists is checked alone, as `lucidc check FILE.luc` does. The client can pass `{"clarinetOnSave": false}` in its `initializationOptions` so that Clarinet does not run on save. References and renaming are not there yet.
+A document belongs to the project of the nearest `lucid.json` that lists it, and the whole project is checked, the errors of that manifest shown on it at their place; a contract that no manifest lists is checked alone, as `lucidc check FILE.luc` does. The client can pass `{"clarinetOnSave": false}` in its `initializationOptions` so that Clarinet does not run on save, and `{"inlayHints": {"published": false, "bindings": false}}` to leave out either kind of inlay hint. References and renaming are not there yet.
+
+### The type a function publishes
+
+Clarity gives a function the type of its body, not the return type that Lucid declares: that inferred type is the interface of the contract, the one that Clarinet shows and that other contracts see. Lucid checks that the body fits the declared type, and the two can still differ, by a side that no value constructs or by a bound narrower than declared. Here `deposit` never returns an error:
+
+```lucid
+contract Vault {
+    const FEE = 2;
+    state total: uint = 0;
+
+    public fn deposit(amount: uint): Result<bool, uint> {
+        let net = amount - FEE;
+        total += net;
+        return ok(true);
+    }
+}
+```
+
+The editor shows what it publishes after the return type, and the types that inference gave, `FEE` a `uint` because it is subtracted from one:
+
+```text
+const FEE: uint = 2;
+public fn deposit(amount: uint): Result<bool, uint> ⇒ Result<bool, _> {
+    let net: uint = amount - FEE;
+```
+
+The hover of `deposit` gives its declaration, then `Published: Result<bool, _>` and why: `err(…)` never constructed. `_` is a side that Clarity could not determine, which any type admits. The difference is legal, and often what was meant; the hint is there so that the interface is never a surprise. A function that publishes what it declares shows nothing; neither does a private function, which no other contract calls. Where the checker leaves part of a type to Clarinet, the hint shows `…`, or `≤` before the bound it knows.
 
 ## Neovim and Helix
 
@@ -52,6 +84,7 @@ vim.lsp.config('lucidc', {
   init_options = { clarinetOnSave = true },
 })
 vim.lsp.enable('lucidc')
+vim.lsp.inlay_hint.enable(true)
 ```
 
 **Helix**, in `languages.toml`: the server, then its name in the `language-servers` of the language `lucid`, which [the tree-sitter grammar](#the-tree-sitter-grammar) declares. `:format` formats with the server.
@@ -62,6 +95,8 @@ command = "lucidc"
 args = ["lsp"]
 config = { clarinetOnSave = true }
 ```
+
+Neovim shows the inlay hints once `vim.lsp.inlay_hint.enable(true)` is called, as above; Helix with `display-inlay-hints = true` under `[editor.lsp]` in its `config.toml`.
 
 ## Any other editor
 

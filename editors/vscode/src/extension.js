@@ -34,7 +34,7 @@ function activate(context) {
     vscode.commands.registerCommand('lucid.restart', restart),
     vscode.commands.registerCommand('lucid.showOutput', () => output.show(true)),
     vscode.workspace.onDidChangeConfiguration(event => {
-      if (event.affectsConfiguration('lucid.path') || event.affectsConfiguration('lucid.clarinetOnSave')) {
+      if (['lucid.path', 'lucid.clarinetOnSave', 'lucid.inlayHints'].some(setting => event.affectsConfiguration(setting))) {
         told.clear();
         restart();
       }
@@ -89,7 +89,13 @@ async function start() {
     }
     return;
   }
-  const clarinetOnSave = vscode.workspace.getConfiguration('lucid').get('clarinetOnSave') !== false;
+  const settings = vscode.workspace.getConfiguration('lucid');
+  const clarinetOnSave = settings.get('clarinetOnSave') !== false;
+  // The inlay hints of each kind (v0.17): the type that a function publishes, that of a binding.
+  const inlayHints = {
+    published: settings.get('inlayHints.published') !== false,
+    bindings: settings.get('inlayHints.bindings') !== false,
+  };
   client = new LanguageClient(
     'lucid',
     'Lucid',
@@ -97,7 +103,7 @@ async function start() {
     {
       documentSelector: [{scheme: 'file', language: 'lucid'}],
       outputChannel: output,
-      initializationOptions: {clarinetOnSave},
+      initializationOptions: {clarinetOnSave, inlayHints},
     },
   );
   await client.start();

@@ -1,7 +1,7 @@
 {
   "name": "lucid",
   "displayName": "Lucid for Stacks",
-  "description": "Lucid, a language for Stacks smart contracts that compiles to readable Clarity: highlighting, and the language server of lucidc: its errors and warnings while you type, those of Clarinet on save, hover, completion, formatting",
+  "description": "Lucid, a language for Stacks smart contracts that compiles to readable Clarity: highlighting, and the language server of lucidc: its errors and warnings while you type, those of Clarinet on save, hover, inlay hints, completion, formatting",
   "version": "0.16.0",
   "publisher": "Bertho",
   "license": "MIT OR Apache-2.0",
@@ -111,6 +111,16 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "Run Clarinet when a `.luc` file is saved, as `lucidc check` does, and show its errors and lints until the next save. The errors and warnings of Lucid show while you type, whatever this setting."
+        },
+        "lucid.inlayHints.published": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show, after the return type of a `public` or `readonly` function, the type that Clarity publishes for it when it is another one: `⇒ Result<bool, _>`. Its hover says so whatever this setting. `#editor.inlayHints.enabled#` turns every inlay hint off."
+        },
+        "lucid.inlayHints.bindings": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show the type of a `let` or a `const` written without one after its name: `: uint`. `#editor.inlayHints.enabled#` turns every inlay hint off."
         }
       }
     },

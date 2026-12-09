@@ -1,6 +1,6 @@
 # Lucid for Stacks
 
-[Lucid](https://bertho-zero.github.io/lucid/) is a language for Stacks smart contracts that compiles to readable Clarity. This extension brings its compiler into VS Code: the errors and warnings of Lucid as you type, those of Clarinet when you save, hover, completion, navigation and formatting.
+[Lucid](https://bertho-zero.github.io/lucid/) is a language for Stacks smart contracts that compiles to readable Clarity. This extension brings its compiler into VS Code: the errors and warnings of Lucid as you type, those of Clarinet when you save, hover, inlay hints, completion, navigation and formatting.
 
 ![The hover of a function: its type and its doc comment](screenshots/hover.png)
 
@@ -25,6 +25,7 @@ cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.16.0 
 
 - **The diagnostics of the compiler while you type**: the errors and warnings of Lucid on the text of the editor, saved or not, at their range, a warning with its name and a link to its documentation, an unused name faded; those of Clarinet when a file is saved.
 - **Navigation**: the hover of a name (its declaration, its type, its doc comment; a primitive of Clarity with a link to the guide of Lucid), *Go to Definition* across the files, the contracts of the project and its Clarity dependencies, and the outline of a source.
+- **Inlay hints**: after the return type of a `public` or `readonly` function, the type that Clarity publishes for it when it is another one, `⇒ Result<bool, _>` for a function that never returns an error, with why in its tooltip and in the hover of the function; after the name of a `let` or a `const` written without a type, the type that inference gave it, `: uint`.
 - **Completion**: after `.`, the members of a root, the fields and the methods of a value by its type, the functions of a contract with their signatures, those of the boot and sBTC contracts included; elsewhere, the names in scope and the keywords of the place.
 - **Signature help**: the parameters of the call being written, the current one highlighted.
 - **Formatting**, the one layout of Lucid, as `lucidc fmt`: *Format Document*, and on save if you ask for it (below).
@@ -51,8 +52,10 @@ The extension is the client of the language server of the compiler, `lucidc lsp`
 |---|---|---|
 | `lucid.path` | `lucidc` | The compiler: a name looked up in the `PATH`, or a path, absolute or relative to the workspace folder; `${workspaceFolder}` stands for that folder |
 | `lucid.clarinetOnSave` | `true` | Run Clarinet when a `.luc` file is saved; the diagnostics of Lucid show as you type whatever it is |
+| `lucid.inlayHints.published` | `true` | Show the type that a function publishes after its return type, when it is another one |
+| `lucid.inlayHints.bindings` | `true` | Show the type of a `let` or a `const` written without one after its name |
 
-A change of either setting restarts the server. A compiler that cannot be started is reported once, with a button to the setting, and so is a `lucidc` too old to have a language server. To format on save:
+A change of any of these settings restarts the server. `editor.inlayHints.enabled` turns every inlay hint off, or shows them only while a key is held. A compiler that cannot be started is reported once, with a button to the setting, and so is a `lucidc` too old to have a language server. To format on save:
 
 ```json
 "[lucid]": {
