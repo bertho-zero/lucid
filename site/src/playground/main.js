@@ -2,10 +2,13 @@
 // (wasm/build.sh, through wasm/lucidc.mjs) as `lucidc build` builds it, Clarinet apart (v0.16,
 // step 16b-2). The project is its files, `lucid.json` first; the list beside the editor shows what
 // each one is (./project.js), and Shiki colours them (./render.js, loaded beside the compiler).
-// The Clarinet SDK for the Web validates the Clarity of every contract and runs it in a simnet:
-// it loads in the background once the page has compiled, or by a button when the browser asks to
-// save data. The page says what it has checked, and nothing more: "Compiled" is lucidc's verdict,
-// "Validated by Clarinet" a deployment in the SDK's simnet.
+// Clarinet validates and lints the Clarity of every contract as `clarinet check` does in `lucidc
+// build` (v0.16, step 16f): its check built for WebAssembly from its source (wasm/clarinet, through
+// wasm/clarinet/clarinet.mjs), whose findings the compiler places at their Lucid line, as the
+// command line does. The Clarinet SDK for the Web runs the contracts in a simnet, once Clarinet
+// accepts them. Both load in the background once the page has compiled, the check first, or by a
+// button when the browser asks to save data. The page says what it has checked, and nothing more:
+// "Compiled" is lucidc's verdict, "Validated by Clarinet" Clarinet's.
 //
 // An example opens as `lucidc new` writes it, without `deny_warnings` (lib/playground.mjs): a
 // warning is listed and the build goes on, unless the visitor adds it. What the visitor changes
@@ -18,7 +21,9 @@
 // of Hiro of its network, which answers any origin: the module decides what to fetch and what to
 // write (`lucid_deps`), the page asks the network, and writes nothing until every contract is
 // fetched and checked.
+import { checkProject, EPOCHS } from '../../../wasm/clarinet/clarinet.mjs';
 import { load } from '../../../wasm/lucidc.mjs';
+import checkUrl from '../generated/clarinet_bg.wasm?url';
 import dataUrl from '../generated/playground.json?url';
 import wasmUrl from '../generated/lucidc.wasm?url';
 import { about, allowed, counted, deployed, esc, fileOptions, fileRows, kindOf, language, listed, nameProblem, ordered, plain, problemsText, readManifest } from './project.js';
@@ -61,7 +66,7 @@ let data, lucidc, lines;
 // in the editor; `origin`: what the page shows, the example as it is (`example`), the visitor's
 // draft (`draft`) or the files of a link (`link`); `shown`: the contracts of the last build that
 // gave Clarity, `tab` the one shown.
-const state = { example: null, files: new Map(), active: null, origin: 'example', out: null, shown: [], tab: null, verdict: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, undo: null, note: null, link: null };
+const state = { example: null, files: new Map(), active: null, origin: 'example', out: null, shown: [], tab: null, verdict: null, check: null, checkStatus: 'idle', plan: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, undo: null, note: null, link: null };
 window.__playground = state;
 
 const ms = t => (t < 10 ? t.toFixed(1) : Math.round(t)) + ' ms';
@@ -700,18 +705,24 @@ function compile() {
   state.timings.compile = took;
   state.timings.firstCompile ??= performance.now();
   state.generation++;
+  paintBuild();
+  // Under `deny_warnings`, Clarinet checks the contracts before a warning refuses them.
+  if (state.checkStatus === 'ready' && (out.contracts.length || readManifest(textOf('lucid.json'))?.deny_warnings === true)) scheduleValidation();
+  else {
+    if (state.checkStatus === 'ready') setState('clarinet', 'none', 'Not validated: nothing compiled');
+    paintRun();
+  }
+}
+// The build shown: lucidc's verdict, the source underlined, the files, the Clarity, the problems.
+function paintBuild() {
+  const out = state.out;
   const errors = out.diagnostics.filter(d => d.severity === 'error');
-  if (out.contracts.length) setState('lucid', 'ok', `Compiled in ${ms(took)}`);
+  if (out.contracts.length) setState('lucid', 'ok', `Compiled in ${ms(state.timings.compile)}`);
   else setState('lucid', 'error', `Not compiled: ${counted(errors.length, 'error')}`);
   paintSource();
   paintFiles();
   paintOutput();
   paintProblems();
-  if (state.sdkStatus === 'ready' && out.contracts.length) scheduleValidation();
-  else {
-    if (state.sdkStatus === 'ready') setState('clarinet', 'none', 'Not validated: nothing compiled');
-    paintRun();
-  }
 }
 let paintedClarity = null;
 function paintOutput() {
@@ -742,17 +753,13 @@ outTabs.addEventListener('click', e => {
 });
 // The id of the deployed contract whose files a diagnostic says are missing: it offers *Fetch*.
 const fetchable = d => d.message.match(/`lucidc deps add (S[0-9A-Z]+\.[A-Za-z][\w-]*)` fetches/)?.[1];
+// The problems of the build, Clarinet's among them once it has checked the project: each at its
+// place, with its origin.
 function paintProblems() {
-  const own = state.out.diagnostics;
-  const clarinet = state.verdict?.generation === state.generation ? state.verdict.errors : [];
-  const items = [
-    ...own.map((d, i) => `<li${fetchable(d) ? ' class="pg-problem--fetch"' : ''}><button type="button" data-problem="${i}"${d.range && state.files.has(fileOf(d)) ? '' : ' disabled'}>
+  const items = state.out.diagnostics.map((d, i) => `<li${fetchable(d) ? ' class="pg-problem--fetch"' : ''}><button type="button" data-problem="${i}"${d.range && state.files.has(fileOf(d)) ? '' : ' disabled'}>
       <span class="pg-sev pg-sev--${d.severity}">${d.severity}${d.name ? ` <code>${esc(d.name)}</code>` : ''}</span>
       <span class="pg-msg">${esc(d.message)}</span>
-      <span class="pg-at">${esc(fileOf(d) ?? '')}${d.range ? `:${d.range.start.line}:${d.range.start.column}` : ''} · ${esc(d.origin)}</span></button>${fetchable(d) ? `<button type="button" class="pg-btn pg-btn--small" data-fetch="${esc(fetchable(d))}" aria-label="Fetch ${esc(fetchable(d))}">Fetch</button>` : ''}</li>`),
-    ...clarinet.map(e => `<li><div class="pg-clarinet-error"><span class="pg-sev pg-sev--error">error</span>
-      <span class="pg-msg">${esc(e.message)}</span><span class="pg-at">${esc(e.contract)}.clar · Clarinet</span></div></li>`),
-  ];
+      <span class="pg-at">${esc(fileOf(d) ?? '')}${d.range ? `:${d.range.start.line}:${d.range.start.column}` : ''} · ${esc(d.origin)}</span></button>${fetchable(d) ? `<button type="button" class="pg-btn pg-btn--small" data-fetch="${esc(fetchable(d))}" aria-label="Fetch ${esc(fetchable(d))}">Fetch</button>` : ''}</li>`);
   problems.innerHTML = items.join('');
   $('[data-problems-count]').textContent = items.length ? `(${items.length})` : '';
   $('[data-problems-empty]').hidden = items.length > 0;
@@ -766,7 +773,8 @@ problems.addEventListener('click', e => {
 // ---------------------------------------------------------------- Clarinet
 function invalidate() {
   if (state.verdict) state.verdict = null;
-  if (state.sdkStatus === 'ready') setState('clarinet', 'pending', 'Not validated: the project changed');
+  state.simnet = null;
+  if (state.checkStatus === 'ready') setState('clarinet', 'pending', 'Not validated: the project changed');
 }
 let validationTimer;
 function scheduleValidation() {
@@ -775,23 +783,58 @@ function scheduleValidation() {
   paintRun();
   validationTimer = setTimeout(validate, 250);
 }
-// The SDK loads by itself once the page is ready and has compiled, when the browser is idle; the
-// editor and the compiler work meanwhile. A visitor who asked to save data loads it by a button.
-function startSdk() {
-  if (state.sdkStatus === 'save-data') {
+// Clarinet's check and the SDK load by themselves once the page is ready and has compiled, when the
+// browser is idle, the check first; the editor and the compiler work meanwhile. A visitor who asked
+// to save data loads them by a button.
+function startClarinet() {
+  if (state.checkStatus === 'save-data') {
     setState('clarinet', 'none', 'Not validated: Clarinet not loaded');
     paintRun();
     return;
   }
   setState('clarinet', 'pending', 'Loading Clarinet…');
   const idle = window.requestIdleCallback ?? (f => setTimeout(f, 200));
-  idle(() => loadSdk(), { timeout: 2000 });
+  idle(() => loadClarinet(), { timeout: 2000 });
 }
+// The check, then the project validated while the SDK downloads.
+async function loadClarinet() {
+  const loading = state.checkStatus !== 'ready';
+  await loadCheck();
+  if (state.checkStatus !== 'ready') return;
+  const sdk = loadSdk();
+  if (!loading) return sdk;
+  if (state.out?.contracts.length || readManifest(textOf('lucid.json'))?.deny_warnings === true) await validate();
+  else { setState('clarinet', 'none', 'Not validated: nothing compiled'); paintRun(); }
+  await sdk;
+}
+// Clarinet's check: its bindings, then its WebAssembly module.
+async function loadCheck() {
+  if (state.checkStatus === 'loading' || state.checkStatus === 'ready') return;
+  state.checkStatus = 'loading';
+  state.checkError = null;
+  setState('clarinet', 'pending', 'Loading Clarinet…');
+  paintRun();
+  const started = performance.now();
+  try {
+    const glue = await import('../generated/clarinet.js');
+    await glue.default({ module_or_path: checkUrl });
+    state.check = glue.check;
+    state.timings.checkLoad = performance.now() - started;
+  } catch (e) {
+    state.check = null;
+    state.checkStatus = 'failed';
+    state.checkError = String(e?.message ?? e);
+    setState('clarinet', 'none', 'Not validated: Clarinet could not be loaded');
+    paintRun();
+    return;
+  }
+  state.checkStatus = 'ready';
+}
+// The SDK, for the run panel: the contracts that Clarinet accepted are deployed in its simnet.
 async function loadSdk() {
   if (state.sdkStatus === 'loading' || state.sdkStatus === 'ready') return;
   state.sdkStatus = 'loading';
   state.sdkError = null;
-  setState('clarinet', 'pending', 'Loading Clarinet…');
   paintRun();
   const started = performance.now();
   try {
@@ -804,110 +847,83 @@ async function loadSdk() {
     state.sdk = null;
     state.sdkStatus = 'failed';
     state.sdkError = String(e?.message ?? e);
-    setState('clarinet', 'none', 'Not validated: Clarinet could not be loaded');
     paintRun();
     return;
   }
   state.sdkStatus = 'ready';
-  if (state.out?.contracts.length) await validate();
-  else { setState('clarinet', 'none', 'Not validated: nothing compiled'); paintRun(); }
+  const v = state.verdict;
+  if (v?.generation === state.generation && !v.refused && state.out.contracts.length && !state.simnet) await deploy();
+  paintRun();
 }
-// The order of deployment: the contracts in the order of the manifest, each after those it calls
-// or whose trait it uses (`contract-call? .name`, `impl-trait .name.trait`); a principal written
-// `.name` does not need its contract deployed, and two contracts may name each other so.
-function deploymentOrder(contracts) {
-  const done = [], seen = new Set();
-  const visit = c => {
-    if (seen.has(c.name)) return;
-    seen.add(c.name);
-    for (const [, name] of c.clarity.matchAll(/(?:contract-call\?|impl-trait|use-trait\s+[\w-]+)\s+\.([a-zA-Z][\w-]*)/g)) {
-      const dep = contracts.find(d => d.name === name);
-      if (dep) visit(dep);
-    }
-    done.push(c);
-  };
-  contracts.forEach(visit);
-  return done;
-}
-// The Clarity dependencies of the manifest, as Clarinet deploys them: a deployed contract at its
-// address, any other by the deployer; the epoch and the version of Clarity of the `.json` beside,
-// or 4.1 and 7. In the order of deployment: each after the dependencies that it names,
-// `'ADDRESS.name` or `.name` of its deployer (v0.16, step 16b-3: `lucidc deps add` lists a
-// contract before those it calls).
-const EPOCHS = ['2.0', '2.05', '2.1', '2.2', '2.3', '2.4', '2.5', '3.0', '3.1', '3.2', '3.3', '3.4', '4.0', '4.1'];
-const epochOf = meta => {
-  const [, major, minor] = /^Epoch(\d)_?(\d+)$/.exec(meta?.epoch ?? '') ?? [];
-  return EPOCHS.includes(`${major}.${minor}`) ? `${major}.${minor}` : '4.1';
-};
-function dependencies() {
-  const manifest = readManifest(textOf('lucid.json'));
-  const all = (Array.isArray(manifest?.dependencies) ? manifest.dependencies : []).flatMap(d => {
-    const path = plain(d?.source ?? '');
-    const source = textOf(path);
-    if (typeof d?.name !== 'string' || source === undefined) return [];
-    const meta = readManifest(textOf(path.replace(/\.clar$/, '.json')));
-    const version = Number(String(meta?.clarity_version ?? '').replace(/^Clarity/, '')) || 7;
-    const dot = d.name.indexOf('.');
-    const [issuer, name] = dot > 0 ? [d.name.slice(0, dot), d.name.slice(dot + 1)] : [DEPLOYER, d.name];
-    return [{ issuer, name, id: `${issuer}.${name}`, source, version, epoch: epochOf(meta) }];
-  });
-  const done = [], seen = new Set();
-  const visit = d => {
-    if (seen.has(d.id)) return;
-    seen.add(d.id);
-    for (const [, issuer, name] of d.source.matchAll(/(?:'(S[0-9A-Z]+))?\.([a-zA-Z][\w-]*)/g)) {
-      const named = all.find(e => e.id === `${issuer ?? d.issuer}.${name}`);
-      if (named) visit(named);
-    }
-    done.push(d);
-  };
-  all.forEach(visit);
-  return done;
-}
+// Clarinet checks the project as `lucidc build` checks it, and lucidc places what it found; once
+// Clarinet accepts the contracts, the SDK deploys them for the run panel.
 async function validate() {
+  clearTimeout(validationTimer);
   const generation = state.generation;
-  const contracts = state.out.contracts;
-  if (!contracts.length) return;
   setState('clarinet', 'pending', 'Validating…');
+  const started = performance.now();
+  let checked;
+  try {
+    checked = checkProject({ lucidc, check: state.check, files: Object.fromEntries(texts()), traits: data.traits, lints: state.lints, built: state.out });
+  } catch (e) {
+    if (generation !== state.generation) return;
+    state.verdict = { generation, refused: true, failure: String(e?.message ?? e), calls: [] };
+    setState('clarinet', 'none', 'Not validated: Clarinet failed on this project');
+    paintRun();
+    return;
+  }
+  const took = performance.now() - started;
+  if (generation !== state.generation) return; // the project changed meanwhile
+  if (!checked) {
+    setState('clarinet', 'none', 'Not validated: nothing compiled');
+    paintRun();
+    return;
+  }
+  state.out = checked.built;
+  state.plan = checked.plan;
+  state.simnet = null;
+  state.timings.validate = took;
+  state.timings.firstValidated ??= performance.now();
+  const contracts = checked.plan.deployments.filter(e => e.lucid).length;
+  (state.timings.validations ??= []).push({ took, accepted: !checked.refused, contracts });
+  state.verdict = { generation, refused: checked.refused, took, calls: [] };
+  const errors = checked.built.diagnostics.filter(d => d.origin === 'clarinet' && d.severity === 'error').length;
+  if (checked.refused) setState('clarinet', 'error', `Refused by Clarinet: ${counted(errors, 'error')}`);
+  else setState('clarinet', 'ok', `Validated by Clarinet in ${ms(took)}`);
+  paintBuild();
+  if (!checked.refused && checked.built.contracts.length && state.sdkStatus === 'ready') await deploy();
+  paintRun();
+}
+// The plan that Clarinet accepted, deployed in a simnet of the SDK, for the calls of the run panel:
+// the SIP traits in the epoch the session starts in (2.05), then the dependencies and the
+// contracts, each in its epoch (wasm/clarinet/clarinet.mjs, `deployments`).
+async function deploy() {
+  const { generation } = state.verdict;
+  const plan = state.plan;
   const started = performance.now();
   const simnet = await state.sdk.initSimnet();
   await simnet.initEmptySession({ enabled: false, api_url: '', initial_height: null });
   simnet.deployer = DEPLOYER;
   simnet.setLocalAccounts(ACCOUNTS.map(([, a]) => a));
   for (const [, a] of ACCOUNTS) simnet.mintSTX(a, 100_000_000_000_000n);
-  const errors = [];
+  const failures = [];
   const refusal = e => String(e?.message ?? e).replace(/^Contract deployment runtime error: /, '');
-  // The SIP traits, at their mainnet address, in the epoch the session starts in (2.05).
-  for (const t of data.traits) {
+  for (const t of plan.traits) {
     const [issuer, name] = t.id.split('.');
     try { simnet.deployContract(name, t.source, { clarityVersion: t.version }, issuer); }
-    catch (e) { errors.push({ contract: t.id, message: refusal(e) }); }
+    catch (e) { failures.push({ contract: t.id, message: refusal(e) }); }
   }
-  // The dependencies, each in its own epoch, as on the chain: a deployed contract in the epoch that
-  // published it (a version of Clarity is refused in a later epoch), the others in 4.1; the epochs
-  // in their order, a contract after those that it calls within one.
   let epoch = '2.05';
   const rank = e => EPOCHS.indexOf(e);
-  for (const d of dependencies().sort((a, b) => rank(a.epoch) - rank(b.epoch))) {
+  for (const d of plan.deployments) {
     if (rank(d.epoch) > rank(epoch)) simnet.setEpoch(epoch = d.epoch);
     try { simnet.deployContract(d.name, d.source, { clarityVersion: d.version }, d.issuer); }
-    catch (e) { errors.push({ contract: d.issuer === DEPLOYER ? d.name : `${d.issuer}.${d.name}`, message: refusal(e) }); }
+    catch (e) { failures.push({ contract: d.issuer === DEPLOYER ? d.name : d.id, message: refusal(e) }); }
   }
-  if (epoch !== '4.1') simnet.setEpoch('4.1');
-  for (const c of deploymentOrder(contracts)) {
-    try { simnet.deployContract(c.name, c.clarity, { clarityVersion: 7 }, DEPLOYER); }
-    catch (e) { errors.push({ contract: c.name, message: refusal(e) }); }
-  }
-  const took = performance.now() - started;
-  if (generation !== state.generation) return; // the project changed meanwhile
-  state.timings.validate = took;
-  (state.timings.validations ??= []).push({ took, accepted: !errors.length, contracts: contracts.length });
-  state.simnet = errors.length ? null : simnet;
-  state.verdict = { generation, errors, took, calls: [] };
-  if (errors.length) setState('clarinet', 'error', `Refused by Clarinet: ${counted(errors.length, 'error')}`);
-  else setState('clarinet', 'ok', `Validated by Clarinet in ${ms(took)}`);
-  paintProblems();
-  paintRun();
+  if (generation !== state.generation || state.verdict?.generation !== generation) return;
+  state.timings.deploy = performance.now() - started;
+  state.verdict.failures = failures;
+  state.simnet = failures.length ? null : simnet;
 }
 
 // The type of a parameter as Clarity writes it, and a value to start from.
@@ -934,7 +950,7 @@ function sample(t) {
 // dependencies, a deployed contract by its id; each with its id in the simnet.
 function runnable() {
   return [...state.out.contracts.map(c => ({ value: c.name, id: `${DEPLOYER}.${c.name}` })),
-    ...dependencies().map(d => ({ value: d.issuer === DEPLOYER ? d.name : d.id, id: d.id }))];
+    ...(state.plan?.deployments ?? []).filter(d => !d.lucid).map(d => ({ value: d.issuer === DEPLOYER ? d.name : d.id, id: d.id }))];
 }
 // The contract of the run panel: the one chosen, or the contract in the editor, or the first.
 function runContract() {
@@ -945,19 +961,40 @@ function runContract() {
 }
 function paintRun() {
   const v = state.verdict?.generation === state.generation ? state.verdict : null;
-  const what = `the Clarinet SDK for the Web ${esc(runBox.dataset.sdkVersion)} (${esc(runBox.dataset.sdkSize)})`;
-  if (state.sdkStatus !== 'ready') {
+  const check = `Clarinet's check (${esc(runBox.dataset.checkGzip)})`;
+  const sdk = `the Clarinet SDK for the Web ${esc(runBox.dataset.sdkVersion)} (${esc(runBox.dataset.sdkGzip)})`;
+  if (state.checkStatus !== 'ready') {
     runBox.innerHTML = {
-      'save-data': `<p>Clarinet validates the Clarity and runs it in a simnet, in this page, with ${what}. Your browser asks to save data, so it does not load by itself.</p>
-        <button type="button" class="pg-btn pg-btn--primary" data-load>Load Clarinet (${esc(runBox.dataset.sdkGzip)})</button>`,
-      failed: `<p class="pg-warn">Clarinet could not be loaded: ${esc(state.sdkError ?? '')}. The Clarity above is compiled, not validated.</p>
+      'save-data': `<p>Clarinet validates and lints the Clarity in this page, with ${check}, and runs it in a simnet with ${sdk}. Your browser asks to save data, so they do not load by themselves.</p>
+        <button type="button" class="pg-btn pg-btn--primary" data-load>Load Clarinet (${esc(runBox.dataset.clarinetGzip)})</button>`,
+      failed: `<p class="pg-warn">Clarinet could not be loaded: ${esc(state.checkError ?? '')}. The Clarity above is compiled, not validated.</p>
         <button type="button" class="pg-btn" data-load>Retry</button>`,
-    }[state.sdkStatus] ?? `<p class="pg-loading">Loading Clarinet: ${what}. The editor and the compiler work meanwhile; the contracts are validated as soon as it arrives.</p>`;
+    }[state.checkStatus] ?? `<p class="pg-loading">Loading Clarinet: ${check}, then ${sdk}. The editor and the compiler work meanwhile; the contracts are validated as soon as the check arrives.</p>`;
     return;
   }
-  if (!v || !state.simnet) {
-    runBox.innerHTML = v ? '<p>Clarinet refused the project: its errors are under Problems. Nothing runs until it accepts every contract.</p>'
-      : `<p>${state.out?.contracts.length ? 'Validating…' : 'Nothing to run: lucidc refused the project.'}</p>`;
+  if (!v) {
+    runBox.innerHTML = `<p>${state.out?.contracts.length ? 'Validating…' : 'Nothing to run: lucidc refused the project.'}</p>`;
+    return;
+  }
+  if (v.refused) {
+    runBox.innerHTML = v.failure ? `<p class="pg-warn">Clarinet's check failed on this project: ${esc(v.failure)}</p>`
+      : '<p>Clarinet refused the project: its errors are under Problems. Nothing runs until it accepts every contract.</p>';
+    return;
+  }
+  if (!state.out.contracts.length) {
+    runBox.innerHTML = '<p>Nothing to run: lucidc refused the project.</p>';
+    return;
+  }
+  if (state.sdkStatus !== 'ready') {
+    runBox.innerHTML = state.sdkStatus === 'failed'
+      ? `<p class="pg-warn">Clarinet validated the project, but the SDK that runs it could not be loaded: ${esc(state.sdkError ?? '')}.</p>
+        <button type="button" class="pg-btn" data-load>Retry</button>`
+      : `<p class="pg-loading">Clarinet validated the project. Loading ${sdk}, which runs it…</p>`;
+    return;
+  }
+  if (!state.simnet) {
+    runBox.innerHTML = v.failures?.length ? `<p class="pg-warn">The SDK could not deploy ${esc(v.failures[0].contract)}: ${esc(v.failures[0].message)}</p>`
+      : '<p>Deploying…</p>';
     return;
   }
   const contracts = runnable();
@@ -982,7 +1019,7 @@ function logEntry(c) {
     ${c.events?.length ? `<ul class="pg-events">${c.events.map(e => `<li><code>${esc(e)}</code></li>`).join('')}</ul>` : ''}</li>`;
 }
 runBox.addEventListener('click', e => {
-  if (e.target.closest('[data-load]')) loadSdk();
+  if (e.target.closest('[data-load]')) loadClarinet();
 });
 runBox.addEventListener('change', e => {
   if (e.target.matches('[data-contract]')) { state.run = { ...state.run, contract: e.target.value, fn: null }; paintRun(); }
@@ -1128,12 +1165,13 @@ async function start() {
     return;
   }
   state.timings.load = performance.now() - started;
+  state.lints = lucidc.linter().lints;
   input.readOnly = false;
   for (const button of root.querySelectorAll('[data-ready]')) button.disabled = false;
   root.classList.add('is-ready');
-  state.sdkStatus = navigator.connection?.saveData ? 'save-data' : 'waiting';
+  state.checkStatus = state.sdkStatus = navigator.connection?.saveData ? 'save-data' : 'waiting';
   await openAddress();
   writeHash(true);
-  startSdk();
+  startClarinet();
 }
 start();

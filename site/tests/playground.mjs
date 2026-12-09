@@ -1,7 +1,7 @@
 // The playground in a browser, on the built site (site/dist): a project built in the page as
 // `lucidc build` builds it (v0.16, step 16b-2). Every example, the templates of `lucidc new`
 // included, named in two groups, opens with its files, its manifest without `deny_warnings`, and
-// builds to the Clarity of examples/clarity/, while the Clarinet SDK loads by itself; an error is
+// builds to the Clarity of examples/clarity/, while Clarinet's check loads by itself; an error is
 // underlined at its range and listed with its file, in a contract, in a module and in lucid.json;
 // a warning is listed and the build goes on, unless lucid.json denies warnings; New contract adds
 // its entry to lucid.json, a contract written by hand is offered to it, a file is renamed and
@@ -9,14 +9,18 @@
 // included; past 8,000 characters the link gives way to the download, whose .zip is the project
 // of the page laid out as `lucidc new` writes it, pinned, and built by `lucidc build` to the
 // page's Clarity; a draft is kept, the manifest that it holds included, and a link does not
-// replace it until an edit; the SDK validates every contract of a project and runs a call on one
-// of them, and refuses what only Clarinet refuses; a failed load says so and a retry loads it;
-// under save-data, nothing loads until the button. A dependency is fetched as `lucidc deps add`
+// replace it until an edit; Clarinet's check validates every contract of a project and the SDK runs
+// a call on one of them, and what only Clarinet refuses is refused; a failed load of either says
+// so and a retry loads it; under save-data, nothing loads until the button. Clarinet's lints and
+// errors (v0.16, step 16f) stand in Problems at their Lucid line, with the origin clarinet, counted
+// in the list of files: a lint, silenced by `@allow`, an error in a `clarity` block, and two
+// contracts refused at once. A dependency is fetched as `lucidc deps add`
 // fetches it (v0.16, step 16b-3), from Hiro's API replaced by routes that serve two small
 // contracts written for this test, as if deployed: added with the contract that it calls, built,
 // validated and called; fetched from its error when the manifest names it; refused, missing,
 // unreachable, rate limited or cancelled, the project left as it was. No request leaves the test.
-// Prints what it measured: the loads, the first compilation, a keystroke, the validations.
+// Prints what it measured: the loads, the first compilation, a keystroke, the validations, and the
+// time from the navigation to the first validation.
 //
 // Usage: node tests/playground.mjs   (after npm run build; CHROME: the browser to drive, by
 // default the Chrome that Playwright finds as the channel "chrome"; LUCIDC and CLARINET as for
@@ -86,7 +90,7 @@ assert.ok(scratch.startsWith(join(tmpdir(), 'lucid-playground-test-')));
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
 const outside = [];
 const errors = [];
-// Hiro's API, which the routes of section 14 answer: never reached.
+// Hiro's API, which the routes of section 15 answer: never reached.
 const HIRO = /^https:\/\/api(\.testnet)?\.hiro\.so\//;
 const watch = page => {
   page.on('request', r => { if (!r.url().startsWith(origin) && !HIRO.test(r.url())) outside.push(r.url()); });
@@ -119,19 +123,19 @@ const underlined = async page => (await page.locator('.pg-layer .pg-mark--error'
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = watch(await context.newPage());
-  // The SDK's WebAssembly module is held back until the editor and the compiler have been used,
-  // to show that they work while it loads.
+  // The WebAssembly module of Clarinet's check is held back until the editor and the compiler have
+  // been used, to show that they work while it loads.
   let release, asked = false;
   const gate = new Promise(done => (release = done));
-  await page.route('**/clarinet_sdk_bg*.wasm', async route => { asked = true; await gate; await route.continue(); });
+  await page.route('**/clarinet_bg*.wasm', async route => { asked = true; await gate; await route.continue(); });
   const started = Date.now();
   await page.goto(playground);
   const lucid = page.locator('[data-lucid]');
   const clarinet = page.locator('[data-clarinet]');
   await lucid.and(page.locator('[data-state="ok"]')).waitFor({ timeout: 30000 });
   const ready = Date.now() - started;
-  // Nobody clicks: the SDK starts loading by itself once the page has compiled.
-  await page.waitForFunction(() => window.__playground.sdkStatus === 'loading');
+  // Nobody clicks: Clarinet's check starts loading by itself once the page has compiled.
+  await page.waitForFunction(() => window.__playground.checkStatus === 'loading');
   assert.match(await clarinet.textContent(), /Loading Clarinet/);
   assert.equal(await page.locator('[data-run] button').count(), 0, 'a button in the run panel while Clarinet loads by itself');
 
@@ -463,6 +467,8 @@ try {
   await drafts.locator('[data-lucid][data-state="ok"]').waitFor();
   await drafts.selectOption('#pg-example', 'example=fallback');
   assert.equal(await textOf(drafts), mine, 'the draft is not kept');
+  // The link of the draft written first, so that it does not replace the link opened next.
+  await drafts.waitForFunction(() => location.hash.includes('edits='));
   const theirs = fallback.replace(/\n$/, '\n// their version\n');
   await drafts.goto(`${playground}#example=fallback&edits=${packed({ 'src/Fallback.luc': theirs })}`);
   await drafts.reload();
@@ -509,18 +515,20 @@ try {
   assert.match(await drafts.locator('[data-problems]').textContent(), /compilation refused: 1 warning with --deny-warnings/);
   await drafts.context().close();
 
-  // All of the above happened while the SDK was loading.
-  assert.ok(asked, 'the SDK was not requested by itself');
-  assert.equal(await page.evaluate(() => window.__playground.sdkStatus), 'loading');
+  // All of the above happened while Clarinet's check was loading.
+  assert.ok(asked, 'Clarinet\'s check was not requested by itself');
+  assert.equal(await page.evaluate(() => window.__playground.checkStatus), 'loading');
   assert.match(await clarinet.textContent(), /Loading Clarinet/);
 
-  // 11. Validation by the Clarinet SDK when it arrives, with no click, then calls; every contract
-  // of a project validated, and a call to one that is not the first.
+  // 11. Validation by Clarinet's check when it arrives, with no click, then the SDK, by itself too,
+  // and calls; every contract of a project validated, and a call to one that is not the first.
   await page.selectOption('#pg-example', 'example=token');
   await lucid.and(page.locator('[data-state="ok"]')).waitFor();
   release();
   await clarinet.and(page.locator('[data-state="ok"]')).waitFor({ timeout: 120000 });
   assert.match(await clarinet.textContent(), /Validated by Clarinet/);
+  assert.deepEqual((await built(page)).diagnostics, [], 'Clarinet finds something in the token example');
+  await page.locator('[data-call]').waitFor({ timeout: 120000 });
   const callWith = async (fn, args, sender = 'deployer', contract) => {
     if (contract) await page.selectOption('[data-contract]', contract);
     await page.selectOption('[data-fn]', fn);
@@ -541,6 +549,7 @@ try {
   assert.equal(await refused.locator('.pg-log__result').textContent(), '(err u100)');
   await page.selectOption('#pg-example', 'template=marketplace');
   await clarinet.and(page.locator('[data-state="ok"]')).waitFor({ timeout: 60000 });
+  await page.locator('[data-call]').waitFor({ timeout: 60000 });
   const market = await page.evaluate(() => window.__playground.timings.validations.at(-1));
   assert.equal(market.contracts, 3);
   assert.deepEqual(await page.locator('[data-contract] option').allTextContents(), ['clarity-coin', 'collectible', 'marketplace']);
@@ -560,38 +569,109 @@ try {
   await clarinet.and(page.locator('[data-state="error"]')).waitFor({ timeout: 30000 });
   assert.equal(await lucid.getAttribute('data-state'), 'ok', 'lucidc should compile the recursive function');
   assert.match(await page.locator('[data-problems]').textContent(), /interdependent functions/);
+  assert.match(await page.locator('[data-run]').textContent(), /Clarinet refused the project/);
 
-  // 12. A load that fails says so, and a retry loads it.
+  // 12. A load that fails says so, and a retry loads it: Clarinet's check, then the SDK, which
+  // the validation does not need.
   const failing = watch(await (await browser.newContext()).newPage());
   let failures = 0;
-  await failing.route('**/clarinet_sdk_bg*.wasm', route => (failures++ === 0 ? route.abort('internetdisconnected') : route.continue()));
+  await failing.route('**/clarinet_bg*.wasm', route => (failures++ === 0 ? route.abort('internetdisconnected') : route.continue()));
+  let sdkFailures = 0;
+  await failing.route('**/clarinet_sdk_bg*.wasm', route => (sdkFailures++ === 0 ? route.abort('internetdisconnected') : route.continue()));
   await failing.goto(playground);
   await failing.locator('[data-clarinet]', { hasText: 'Not validated: Clarinet could not be loaded' }).waitFor({ timeout: 60000 });
   assert.match(await failing.locator('[data-run]').textContent(), /could not be loaded/);
   await failing.click('[data-run] [data-load]');
   await failing.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
+  await failing.locator('[data-run]', { hasText: 'the SDK that runs it could not be loaded' }).waitFor({ timeout: 120000 });
+  await failing.click('[data-run] [data-load]');
+  await failing.locator('[data-call]').waitFor({ timeout: 120000 });
   await failing.context().close();
 
-  // 13. A visitor who asks to save data loads nothing until the button.
+  // 13. A visitor who asks to save data loads nothing until the button, which loads both.
   const saver = watch(await (await browser.newContext()).newPage());
   await saver.addInitScript(() => Object.defineProperty(Navigator.prototype, 'connection', { configurable: true, get: () => ({ saveData: true }) }));
   const sdkRequests = [];
-  saver.on('request', r => { if (/clarinet_sdk_bg/.test(r.url())) sdkRequests.push(r.url()); });
+  saver.on('request', r => { if (/clarinet_(sdk_)?bg/.test(r.url())) sdkRequests.push(r.url()); });
   await saver.goto(playground);
   await saver.locator('[data-lucid][data-state="ok"]').waitFor({ timeout: 30000 });
   await saver.waitForTimeout(3000);
-  assert.deepEqual(sdkRequests, [], 'the SDK loaded although the browser asks to save data');
-  assert.equal(await saver.evaluate(() => window.__playground.sdkStatus), 'save-data');
+  assert.deepEqual(sdkRequests, [], 'Clarinet loaded although the browser asks to save data');
+  assert.equal(await saver.evaluate(() => window.__playground.checkStatus), 'save-data');
   const load = saver.locator('[data-run] [data-load]');
   assert.match(await load.textContent(), /^Load Clarinet \([\d.]+ MB\)$/);
   assert.match(await saver.locator('[data-run]').textContent(), /save data/);
   await load.click();
   await saver.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
-  assert.equal(sdkRequests.length, 1);
-  const sdkLoad = await saver.evaluate(() => window.__playground.timings.sdkLoad);
+  await saver.locator('[data-call]').waitFor({ timeout: 120000 });
+  assert.equal(sdkRequests.length, 2, 'the button does not load Clarinet\'s check and the SDK, once each');
+  const [checkLoad, sdkLoad] = await saver.evaluate(() => [window.__playground.timings.checkLoad, window.__playground.timings.sdkLoad]);
   await saver.context().close();
 
-  // 14. Dependencies fetched (v0.16, step 16b-3). Two contracts written for this test, served as
+  // 14. Clarinet's lints and errors at their Lucid line (v0.16, step 16f), with the origin
+  // clarinet, counted in the list of files: an unused constant, a lint that Lucid relays; the
+  // same silenced by `@allow`; an error that only Clarinet finds, in a `clarity` block; and two
+  // contracts refused at once, each at its line.
+  const lints = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
+  await lints.goto(`${playground}#example=token`);
+  await lints.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
+  const checkedLucid = lints.locator('[data-lucid]');
+  const checking = lints.locator('[data-clarinet]');
+  const validated = async (state, change) => {
+    await rebuilt(lints, change);
+    await lints.waitForFunction(s => {
+      const p = window.__playground;
+      return p.verdict?.generation === p.generation && document.querySelector('[data-clarinet]').dataset.state === s;
+    }, state, { timeout: 60000 });
+  };
+  const spare = token.replace('    const OWNER = tx.sender;\n', '    const OWNER = tx.sender;\n    const SPARE = 5u;\n');
+  assert.notEqual(spare, token, 'the token example changed: update tests/playground.mjs');
+  await validated('ok', () => lints.locator('textarea').fill(spare));
+  const lintAt = `src/Token.luc:${lineOf(spare, 'SPARE')}:${columnOf(spare, 'SPARE')}`;
+  const lintItems = await lints.locator('[data-problems] li').allTextContents();
+  assert.equal(lintItems.length, 1, `Problems does not list the lint alone: ${lintItems}`);
+  assert.match(lintItems[0], new RegExp(`^\\s*warning clarinet:unused_const\\s+constant \`SPARE\` is never used[^]*${lintAt.replace(/\./g, '\\.')} · clarinet`));
+  assert.equal(await lints.locator('.pg-layer .pg-mark--warning').allTextContents().then(t => t.join('')), 'SPARE', 'the lint is not underlined at the constant');
+  assert.match(await lints.locator('[data-files] [data-path="src/Token.luc"]').textContent(), /1 warning/);
+  assert.equal(await checkedLucid.getAttribute('data-state'), 'ok');
+  const allowing = spare.replace('\ncontract Token {', '\n@allow(clarinet:unused_const)\ncontract Token {');
+  await validated('ok', () => lints.locator('textarea').fill(allowing));
+  assert.deepEqual(await lints.locator('[data-problems] li').allTextContents(), [], '@allow does not silence the lint');
+  const blocked = spare.replace('    readonly fn count(who: principal): uint {', '    readonly fn plus(x: uint): uint {\n        return clarity<uint> { (+ x 1) };\n    }\n\n    readonly fn count(who: principal): uint {');
+  await validated('error', () => lints.locator('textarea').fill(blocked));
+  assert.match(await checking.textContent(), /Refused by Clarinet: 1 error/);
+  assert.equal(await checkedLucid.getAttribute('data-state'), 'ok', 'lucidc should compile the clarity block');
+  const blockAt = `src/Token.luc:${lineOf(blocked, '(+ x 1)')}:${columnOf(blocked, '(+ x 1)')}`;
+  const blockItems = await lints.locator('[data-problems] li').allTextContents();
+  assert.equal(blockItems.length, 1, `Problems does not list the error alone: ${blockItems}`);
+  assert.match(blockItems[0], new RegExp(`^\\s*error\\s+generated contract: expecting expression of type 'uint', found 'int'[^]*${blockAt.replace(/\./g, '\\.')} · clarinet`));
+  assert.equal(await underlined(lints), '(+ x 1)', 'the error is not underlined at the clarity block');
+  assert.match(await lints.locator('[data-files] [data-path="src/Token.luc"]').textContent(), /1 error/);
+  await lints.locator('[data-problems] li button').first().click();
+  assert.equal(await lints.locator('textarea').evaluate(t => t.value.slice(t.selectionStart, t.selectionEnd)), '(+ x 1)', 'the error does not select its range');
+  // A second contract refused too, by New contract: both errors listed, each at its line in its file.
+  await lints.click('[data-new-contract]');
+  await lints.fill('#pg-new-input', 'Vault');
+  await rebuilt(lints, () => lints.press('#pg-new-input', 'Enter'));
+  const vault = 'contract Vault {\n    readonly fn less(x: uint): uint {\n        return clarity<uint> { (- x 1) };\n    }\n}\n';
+  await validated('error', () => lints.locator('textarea').fill(vault));
+  assert.match(await checking.textContent(), /Refused by Clarinet: 2 errors/);
+  const twice = await lints.locator('[data-problems] li').allTextContents();
+  assert.equal(twice.length, 2, `Problems does not list both errors: ${twice}`);
+  assert.match(twice[0], new RegExp(`${blockAt.replace(/\./g, '\\.')} · clarinet`));
+  assert.match(twice[1], new RegExp(`src/Vault\\.luc:3:32 · clarinet`));
+  for (const path of ['src/Token.luc', 'src/Vault.luc']) assert.match(await lints.locator(`[data-files] [data-path="${path}"]`).textContent(), /1 error/);
+  assert.match(await lints.locator('[data-run]').textContent(), /Clarinet refused the project/);
+  await lints.context().close();
+
+  // The time from the navigation to the first validation, nothing held back.
+  const timed = watch(await (await browser.newContext()).newPage());
+  await timed.goto(`${playground}#example=token`);
+  await timed.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
+  const firstValidated = await timed.evaluate(() => window.__playground.timings.firstValidated);
+  await timed.context().close();
+
+  // 15. Dependencies fetched (v0.16, step 16b-3). Two contracts written for this test, served as
   // if deployed at an address that nobody holds (a hash of a sentence): a price feed, and an oracle
   // that reads it and takes a SIP-010 token, a trait that the compiler knows. Each request to
   // Hiro's API is answered here, never sent: 404 for anything else.
@@ -712,8 +792,10 @@ try {
   await rebuilt(deps, () => deps.locator('textarea').fill(`import oracle from '${ORACLE};\n\ncontract Reader {\n    readonly fn price(): Result<uint, uint> {\n        return oracle.get_price();\n    }\n}\n`));
   assert.deepEqual((await built(deps)).contracts.map(c => c.name), ['token', 'reader']);
   assert.match((await built(deps)).contracts[1].clarity, new RegExp(`\\(contract-call\\? '${ADDRESS}\\.price-oracle get-price\\)`));
-  // Validated by the SDK, the dependencies deployed first, each in its epoch; each called.
+  // Validated by Clarinet, then deployed by the SDK, the dependencies first, each in its epoch;
+  // each called.
   await deps.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
+  await deps.locator('[data-call]').waitFor({ timeout: 120000 });
   assert.deepEqual(await deps.locator('[data-contract] option').allTextContents(), ['token', 'reader', FEED, ORACLE]);
   const callHere = async (contract, fn, args = []) => {
     await deps.selectOption('[data-contract]', contract);
@@ -767,10 +849,12 @@ try {
   console.log(`playground: ${keys.length} examples in ${groups.length} groups (4 templates of lucidc new, without deny_warnings) built to the 9 contracts of examples/clarity/, the select within a narrow screen; errors underlined and listed with their file in a contract (src/Token.luc:${line}:${column}), a module and lucid.json, a missing dependency at its source; ` +
     `a warning listed with the Clarity built (${warningAt}), refused once lucid.json denies warnings; ` +
     `New contract and Add to lucid.json in the manifest's layout, a rename and a deletion with it, undone; a project's link and 3 links of the old playground opened; a link of ${length.toLocaleString('en')} characters given up for a .zip built by lucidc build to the page's Clarity; a draft kept, not replaced by a link until an edit, reset and undone, and one that denies warnings kept; ` +
-    `the SDK loaded by itself while they compiled, then the token validated with no click, mint, balance and a refused mint called, the marketplace validated (3 contracts) and collectible called, a recursion refused by Clarinet; a failed load retried; nothing loaded under save-data until the button; ` +
+    `Clarinet's check loaded by itself while they compiled, then the token validated with no click and the SDK loaded, mint, balance and a refused mint called, the marketplace validated (3 contracts) and collectible called, a recursion refused by Clarinet; a failed load of each retried; nothing loaded under save-data until the button; ` +
+    `a lint of Clarinet at its Lucid line (${lintAt}), silenced by @allow, an error of a clarity block at its line (${blockAt}), two contracts refused at once; ` +
     `a dependency added with the contract that it calls (${fetchTimings.contracts} contracts in ${t(fetchTimings.took)}, routed) as lucidc deps add adds it, called from Lucid, validated and called, undone and added again, carried by a link, another fetched from its error into the source that lucid.json gives, a known contract refused, a 404 on testnet, the network gone, a 429 and a cancel leaving the project as it was · ` +
     `ready in ${t(ready)} (compiler and data ${t(timings.load)}, first build ${t(timings.firstCompile)} after the navigation), a build ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), ` +
-    `the SDK loaded in ${t(sdkLoad)} (on the button, nothing held back), a validation ${t(token1.took)} (the SIP traits and the token in a new simnet), ${t(market.took)} for the marketplace`);
+    `Clarinet's check loaded in ${t(checkLoad)}, then the SDK in ${t(sdkLoad)} while the check validates (on the button, nothing held back), a validation ${t(token1.took)} (the SIP traits and the token checked, then given to lucidc), ${t(market.took)} for the marketplace, ` +
+    `the token validated ${t(firstValidated)} after the navigation`);
 } finally {
   await browser.close();
   server.close();

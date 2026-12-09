@@ -7,13 +7,14 @@ import starlight from '@astrojs/starlight';
 import { DOCS_INDEX, NAVIGATION } from './lib/curation.mjs';
 import { clarityGrammar, lucidDark, lucidGrammar, lucidLight } from './lib/palette.mjs';
 import { copyFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SDK_LICENCES } from './lib/licences.mjs';
+import { CLARINET_LICENCES, SDK_LICENCES } from './lib/licences.mjs';
 import { GITHUB, REPO } from './lib/paths.mjs';
 
 // The licence of each package that the playground ships, copied from the package into the build
-// (dist/licences/), never into the repository.
+// (dist/licences/), never into the repository; and those of the crates of Clarinet's check, from
+// beside the module.
 const licences = {
   name: 'lucid-licences',
   hooks: {
@@ -21,6 +22,10 @@ const licences = {
       const out = join(fileURLToPath(dir), 'licences');
       mkdirSync(out, { recursive: true });
       for (const p of SDK_LICENCES) if (p.text) copyFileSync(p.text, join(fileURLToPath(dir), p.file));
+      for (const { from, file } of CLARINET_LICENCES.crates.flatMap(c => c.files)) {
+        mkdirSync(dirname(join(fileURLToPath(dir), file)), { recursive: true });
+        copyFileSync(from, join(fileURLToPath(dir), file));
+      }
     },
   },
 };

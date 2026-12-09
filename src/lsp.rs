@@ -13,7 +13,7 @@ use crate::complete::{self, Context, Receiver as Before};
 use crate::diagnostics::{Diagnostic as Found, Severity, Stage};
 use crate::index::{self, Deployed, Index, Target};
 use crate::names::Interface;
-use crate::{lint, lower, modules::Modules, parser::Parser, project, semantic, validate};
+use crate::{clarinet, lint, lower, modules::Modules, parser::Parser, project, semantic, validate};
 use crate::{Contract, Parsed};
 use crossbeam_channel::{select, unbounded, Receiver, Sender, TryRecvError};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
@@ -71,7 +71,7 @@ struct Copied {
     source: String,
     built: lower::Output,
 }
-impl validate::Validated for Copied {
+impl clarinet::Validated for Copied {
     fn name(&self) -> &str {
         &self.name
     }

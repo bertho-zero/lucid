@@ -5,7 +5,10 @@
 // project: each manifest of the repository, with the files it reaches (`../deps` included), the
 // templates of `lucidc new`, and manifests broken or unusual; and through `edit` (v0.16, step
 // 16b-2), the manifests of `lucidc new` edited in place; and through `deps` (v0.16, step 16b-3),
-// dependencies fetched from a node on disk as `lucidc deps add` fetches them.
+// dependencies fetched from a node on disk as `lucidc deps add` fetches them; and with what
+// Clarinet found (v0.16, step 16f), `build` given in its field `clarinet` the report of the native
+// `clarinet check` on each project, and, once wasm/clarinet/build.sh has built it, Clarinet's
+// check for the playground compared with `clarinet check`.
 //
 // The native compiler runs each program with Clarinet and `--message-format json`, and builds
 // each project, copied into a folder of its own, with `lucidc build`. The module must give, with
@@ -21,14 +24,25 @@
 // the repository that has an `out_dir`, its published files. The size of the module, raw and
 // gzip, its instantiation and the compile and build times are printed.
 //
+// With Clarinet (v0.16, step 16f): each project that the native build gives Clarinet, its report
+// of `clarinet check --output json` kept (and that of the annotated copies), then given to the
+// module (`clarinet`, `clarinet_annotated`): the module must give every diagnostic of `lucidc
+// build`, those of Clarinet included, its lints relayed at their Lucid source, `@allow` and
+// `unused-allow` with them, its errors at their place, and `validated` when the build succeeds.
+// Then, if Clarinet's check for the playground is built (wasm/clarinet/build.sh), it checks each
+// such project as the page does (wasm/clarinet/clarinet.mjs): the same diagnostics as `clarinet
+// check` for each contract and dependency, and, given to the module, those of `lucidc build`.
+//
 // Usage: node tests/wasm.mjs   (LUCID_WASM: the module, target/wasm32-unknown-unknown/wasm/
-// lucidc.wasm by default; LUCIDC and CLARINET as for the other suites)
+// lucidc.wasm by default; CLARINET_PKG: the folder of Clarinet's check, target/clarinet/pkg by
+// default, left out when it is not built; LUCIDC and CLARINET as for the other suites)
 import assert from 'node:assert/strict';
 import {execFile, spawnSync} from 'node:child_process';
-import {cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
-import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {gzipSync} from 'node:zlib';
+import {checkProject, epochOf} from '../wasm/clarinet/clarinet.mjs';
 import {load} from '../wasm/lucidc.mjs';
 import {temporaryFolder} from './temporary.mjs';
 
@@ -39,7 +53,23 @@ const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = bin(process.env.CLARINET || 'clarinet');
 const wasm = resolve(process.env.LUCID_WASM || join(root, 'target/wasm32-unknown-unknown/wasm/lucidc.wasm'));
 assert.ok(existsSync(wasm), `${wasm} is missing: build it with wasm/build.sh`);
+const clarinetPkg = resolve(process.env.CLARINET_PKG || join(root, 'target/clarinet/pkg'));
 const temporary = temporaryFolder('lucid-wasm-');
+// Clarinet for the native builds of the projects: each report of `check --output json` also
+// written into CLARINET_REPORTS, numbered in its order (v0.16, step 16f).
+const recorder = join(temporary, 'clarinet-recording');
+writeFileSync(recorder, `#!/bin/bash
+if [[ \$1 == check && -n \$CLARINET_REPORTS ]]; then
+  out=\$("\$REAL_CLARINET" "\$@"); status=\$?
+  mkdir -p "\$CLARINET_REPORTS"
+  n=\$(ls "\$CLARINET_REPORTS" | wc -l)
+  printf '%s\\n' "\$out" > "\$CLARINET_REPORTS/\$n.json"
+  printf '%s\\n' "\$out"
+  exit \$status
+fi
+exec "\$REAL_CLARINET" "\$@"
+`);
+chmodSync(recorder, 0o755);
 
 const bytes = readFileSync(wasm);
 const started = performance.now();
@@ -241,14 +271,33 @@ const made = {
   'a Clarity dependency that the project lacks': {'lucid.json': '{\n  "contracts": [\n    {"name": "theta", "source": "T.luc"}\n  ],\n  "dependencies": [\n    {"name": "service", "source": "deps/service.clar"}\n  ]\n}\n', 'T.luc': CALLER},
   'a deployed contract without its interface': {'lucid.json': `{"contracts": [${alpha}], "dependencies": [{"name": "SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.service", "source": "deps/service.clar"}]}`, 'A.luc': A, 'deps/service.clar': SERVICE},
 };
-for (const [where, given] of Object.entries(made)) {
+// Projects that only Clarinet judges (v0.16, step 16f), compared with Clarinet only: the lints of
+// tests/warnings/clarinet relayed at their Lucid source, one silenced by `@allow` and one
+// `@allow` that silences nothing; errors that only Clarinet finds, in the `clarity` blocks of two
+// contracts, in a Lucid annotation that a `clarity` block contradicts, and in a Clarity
+// dependency; and a lint that `deny_warnings` refuses.
+const warned = file => text(join(root, 'tests/warnings/clarinet', file));
+const KAPPA = 'contract Kappa {\n    readonly fn add(x: uint): uint {\n        return clarity<uint> { (+ x 1) };\n    }\n}\n';
+const LAMBDA = 'contract Lambda {\n    readonly fn twice(x: uint): uint {\n        let y = x * 2;\n        return clarity<uint> { (* y -1) };\n    }\n}\n';
+const MU = 'contract Mu {\n    public fn shout(x: uint): Result<bool, uint> {\n        let shown: int = clarity<int> { (+ x u0) };\n        print(shown);\n        return ok(true);\n    }\n}\n';
+const NU = 'import broken from .broken;\ncontract Nu {\n    readonly fn price(): Result<uint, uint> {\n        return broken.price();\n    }\n}\n';
+const XI = 'contract Xi {\n    const SPARE = 5u;\n    readonly fn one(): uint {\n        return 1;\n    }\n}\n';
+const judged = {
+  'the lints of Clarinet relayed': {'lucid.json': '{"contracts": [{"name": "relayed", "source": "Relayed.luc"}], "dependencies": [{"name": "traits", "source": "traits.clar"}]}', 'Relayed.luc': warned('Relayed.luc'), 'Shared.luc': warned('Shared.luc'), 'traits.clar': warned('traits.clar')},
+  'the lints of Clarinet placed, one silenced': {'lucid.json': '{"contracts": [{"name": "placed", "source": "src/Placed.luc"}]}', 'src/Placed.luc': warned('Placed.luc'), 'src/Single.luc': warned('Single.luc')},
+  'two contracts refused by Clarinet in clarity blocks': {'lucid.json': '{"contracts": [{"name": "kappa", "source": "K.luc"}, {"name": "lambda", "source": "L.luc"}]}', 'K.luc': KAPPA, 'L.luc': LAMBDA},
+  'a Lucid annotation refused by Clarinet': {'lucid.json': '{"contracts": [{"name": "mu", "source": "M.luc"}]}', 'M.luc': MU},
+  'a Clarity dependency refused by Clarinet': {'lucid.json': '{"contracts": [{"name": "nu", "source": "N.luc"}], "dependencies": [{"name": "broken", "source": "deps/broken.clar"}]}', 'N.luc': NU, 'deps/broken.clar': '(define-read-only (price)\n  (ok (+ u1 1)))\n'},
+  'a lint of Clarinet under deny_warnings': {'lucid.json': '{"deny_warnings": true, "contracts": [{"name": "xi", "source": "X.luc"}]}', 'X.luc': XI},
+};
+for (const [where, given] of [...Object.entries(made), ...Object.entries(judged)]) {
   const top = projectFolder();
   mkdirSync(top);
   for (const [file, content] of Object.entries(given)) {
     mkdirSync(dirname(join(top, file)), {recursive: true});
     writeFileSync(join(top, file), content);
   }
-  projects.push({where, top, dir: top});
+  projects.push({where, top, dir: top, judged: where in judged});
 }
 
 // The input of the module for a project: the files of its folder that a build may read, by their
@@ -264,9 +313,12 @@ function project({top, dir}) {
 const inputs = projects.map(project);
 // The native build of a project, two at a time; the Clarity it wrote, by contract: the files of
 // `out_dir`, or those of its generation.
+// Clarinet's reports of each build are kept in `reports-N` of the temporary folder.
+const reportsOf = p => join(temporary, `reports-${projects.indexOf(p)}`);
 const built = p => new Promise(done => {
   const manifest = join(p.dir, 'lucid.json');
-  execFile(compiler, ['build', '--manifest', manifest, '--clarinet', clarinet, '--message-format', 'json'], {cwd: p.dir, encoding: 'utf8', maxBuffer: 1 << 26}, (error, stdout, stderr) => {
+  const env = {...process.env, REAL_CLARINET: clarinet, CLARINET_REPORTS: reportsOf(p)};
+  execFile(compiler, ['build', '--manifest', manifest, '--clarinet', recorder, '--message-format', 'json'], {cwd: p.dir, env, encoding: 'utf8', maxBuffer: 1 << 26}, (error, stdout, stderr) => {
     const clarity = {};
     if (!error) {
       const setup = JSON.parse(text(manifest));
@@ -294,6 +346,7 @@ for (const [i, p] of projects.entries()) {
   buildTimes[p.where] = performance.now() - before;
   const native = builds[i];
   const problem = message => failures.push(`${p.where} (project): ${message}`);
+  if (p.judged) continue;
   if (out.validated !== false) problem('`validated` is not false');
   const lucid = relativeTo(p, native.diagnostics.filter(d => d.origin !== 'clarinet'));
   tally.diagnostics += lucid.length;
@@ -426,6 +479,113 @@ for (const [label, id, before] of [
   }
 }
 
+// With Clarinet (v0.16, step 16f): the reports of `clarinet check` that each native build kept,
+// that of its contracts, then that of their annotated copies, by deployment name, given to the
+// module as the page gives it what Clarinet's check found.
+const reportsFound = p => {
+  const folder = reportsOf(p);
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder).sort((a, b) => parseInt(a) - parseInt(b)).map(f => {
+    const report = JSON.parse(text(join(folder, f)));
+    return Object.fromEntries(Object.entries(report.diagnostics ?? {}).map(([file, found]) => [basename(file, '.clar'), found]));
+  });
+};
+const differ = (problem, what, expected, found) => problem(`${what} differ:\n--- native:\n${expected.map(d => d.rendered).join('\n')}\n--- wasm:\n${found.map(d => d.rendered).join('\n')}`);
+const fed = {projects: 0, validated: 0, judged: 0, annotated: 0, lints: 0, errors: 0, idle: 0};
+for (const [i, p] of projects.entries()) {
+  const [clarinet, clarinet_annotated] = reportsFound(p);
+  if (!clarinet) continue;
+  const native = builds[i];
+  const problem = message => failures.push(`${p.where} (with Clarinet's report): ${message}`);
+  const out = lucidc.build({...inputs[i], clarinet, ...(clarinet_annotated && {clarinet_annotated})});
+  const expected = relativeTo(p, native.diagnostics);
+  fed.projects++;
+  if (p.judged) fed.judged++;
+  if (clarinet_annotated) fed.annotated++;
+  fed.lints += expected.filter(d => d.origin === 'clarinet' && d.severity === 'warning').length;
+  fed.errors += expected.filter(d => d.origin === 'clarinet' && d.severity === 'error').length;
+  fed.idle += expected.filter(d => d.name === 'unused-allow' && /clarinet:/.test(d.message)).length;
+  try {
+    assert.deepEqual(out.diagnostics, expected);
+  } catch {
+    differ(problem, 'the diagnostics', expected, out.diagnostics);
+  }
+  if (out.validated !== (native.status === 0)) problem(`\`validated\` is ${out.validated}, but the native build exits with ${native.status}`);
+  if (native.status === 0) {
+    fed.validated++;
+    for (const contract of out.contracts) {
+      if (contract.clarity !== native.clarity[contract.name]) problem(`the Clarity of ${contract.name} differs`);
+    }
+  } else if (expected.some(d => d.severity === 'error' && d.origin === 'clarinet') && !out.contracts.length) {
+    problem('refused by Clarinet, but the module gives no contract');
+  }
+}
+
+// Clarinet's check for the playground (wasm/clarinet), once built: each project that the native
+// build gave Clarinet, checked as the page checks it (wasm/clarinet/clarinet.mjs), with the lints
+// of a build (`linter`), gives the report of `clarinet check` for each contract and dependency
+// (the SIP traits apart), then, given to the module, the diagnostics of `lucidc build`.
+let checks = null;
+if (existsSync(join(clarinetPkg, 'clarinet.js'))) {
+  const glue = await import(pathToFileURL(join(clarinetPkg, 'clarinet.js')).href);
+  const bytes = readFileSync(join(clarinetPkg, 'clarinet_bg.wasm'));
+  let started = performance.now();
+  glue.initSync({module: bytes});
+  const instantiated = performance.now() - started;
+  const traitDir = join(root, 'src/traits');
+  const traits = readdirSync(traitDir).filter(f => f.endsWith('.clar')).map(f => {
+    const id = f.replace(/\.clar$/, '');
+    const meta = JSON.parse(text(join(traitDir, `${id}.json`)));
+    return {id, source: text(join(traitDir, f)), version: Number(String(meta.clarity_version).replace(/^Clarity/, '')), epoch: epochOf(meta)};
+  });
+  const shipped = new Set(traits.map(t => t.id));
+  const {lints} = lucidc.linter();
+  checks = {projects: 0, contracts: 0, diagnostics: 0, times: [], bytes: bytes.length, gzip: gzipSync(bytes, {level: 9}).length, instantiated};
+  for (const [i, p] of projects.entries()) {
+    const reports = reportsFound(p);
+    if (!reports.length) continue;
+    const problem = message => failures.push(`${p.where} (Clarinet's check): ${message}`);
+    started = performance.now();
+    let checked;
+    try {
+      checked = checkProject({lucidc, check: glue.check, files: inputs[i].files, traits, lints});
+    } catch (e) {
+      problem(String(e?.message ?? e));
+      continue;
+    }
+    checks.times.push(performance.now() - started);
+    if (!checked) {
+      problem('lucidc refuses it, but natively Clarinet checked it');
+      continue;
+    }
+    checks.projects++;
+    for (const [index, field] of [[0, 'clarinet'], [1, 'clarinet_annotated']]) {
+      const native = reports[index], found = checked.found[field];
+      if (!native !== !found) problem(`${field}: ${native ? 'checked natively, not here' : 'checked here, not natively'}`);
+      if (!native || !found) continue;
+      for (const contract of new Set([...Object.keys(native), ...Object.keys(found)])) {
+        // The SIP traits, and the warnings of Clarinet about its own Clarinet.toml.
+        if (shipped.has(contract) || contract === 'Clarinet.toml') continue;
+        checks.contracts++;
+        checks.diagnostics += (native[contract] ?? []).length;
+        try {
+          assert.deepEqual(found[contract] ?? [], native[contract] ?? []);
+        } catch {
+          problem(`${field}, ${contract}: the diagnostics differ:\n--- clarinet check:\n${JSON.stringify(native[contract])}\n--- Clarinet's check:\n${JSON.stringify(found[contract])}`);
+        }
+      }
+    }
+    const out = checked.built;
+    const expected = relativeTo(p, builds[i].diagnostics);
+    try {
+      assert.deepEqual(out.diagnostics, expected);
+    } catch {
+      differ(problem, 'given to the module, the diagnostics', expected, out.diagnostics);
+    }
+    if (out.validated !== (builds[i].status === 0)) problem(`given to the module, \`validated\` is ${out.validated}`);
+  }
+}
+
 if (failures.length) {
   console.error(failures.join('\n\n'));
   process.exit(1);
@@ -439,10 +599,21 @@ console.log(`wasm: ${cases.length} programs (${examplesCount} examples, ${cases.
   `instantiation ${ms(instantiation)} · compile: first ${ms(times[0])}, median ${ms(sorted[Math.floor(sorted.length / 2)])}, ` +
   `max ${ms(sorted.at(-1))}`);
 console.log(`wasm: ${projects.length} projects (${manifests.length} manifests of the repository, 4 templates of lucidc new, ` +
-  `${Object.keys(made).length} made here), the diagnostics of lucidc build, Clarinet apart, ${tally.diagnostics} in all, ` +
+  `${Object.keys(made).length} made here, and ${Object.keys(judged).length} made for Clarinet, compared below), the diagnostics of lucidc build, Clarinet apart, ${tally.diagnostics} in all, ` +
   `${tally.placed} errors of a manifest at their place in it · ` +
   `${tally.clarity} built, ${tally.contracts} contracts with the same Clarity (${tally.published} published in the repository), ` +
   `${tally.refused} refused, ${tally.clarinet} refused by Clarinet only · build: lucid.json ${ms(buildTimes['lucid.json'])}, ` +
   `Esbee ${ms(buildTimes[join('corpus', 'esbee-bond-staker', 'lucid.json')])} · ${edits} edits of the manifests of lucidc new, their layout kept · ` +
   `${fetchedCases} dependencies asked of a node on disk as lucidc deps add asks them: ${fetchedTally.added} added (${fetchedTally.contracts} contracts fetched), ` +
   `the same files, lucid.json and lines, and ${fetchedTally.refused} refusals with the same message`);
+console.log(`wasm: with Clarinet, ${fed.projects} projects given the report of clarinet check (${fed.judged} that only Clarinet judges, ${fed.annotated} with the report of their annotated copies): ` +
+  `every diagnostic of lucidc build, ${fed.lints} lints of Clarinet relayed at their Lucid source, ${fed.idle} @allow of a lint that silences nothing, ${fed.errors} errors of Clarinet at their place; ` +
+  `${fed.validated} validated`);
+if (checks) {
+  const sorted = [...checks.times].sort((a, b) => a - b);
+  console.log(`wasm: Clarinet's check for the playground, ${checks.bytes} bytes, ${checks.gzip} gzip, instantiation ${ms(checks.instantiated)} · ${checks.projects} projects checked as the page checks them: ` +
+    `the report of clarinet check for ${checks.contracts} contracts and dependencies (${checks.diagnostics} diagnostics), and, given to the module, the diagnostics of lucidc build · ` +
+    `check: first ${ms(checks.times[0])}, median ${ms(sorted[Math.floor(sorted.length / 2)])}, max ${ms(sorted.at(-1))}`);
+} else {
+  console.log(`wasm: Clarinet's check for the playground is not built (${clarinetPkg}): wasm/clarinet/build.sh builds it`);
+}

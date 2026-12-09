@@ -1,6 +1,6 @@
 # Getting started
 
-This page installs the compiler, `lucidc`, starts a project, builds it into Clarity and checks it. To try Lucid without installing anything, open the [playground](https://bertho-zero.github.io/lucid/playground/): it builds a project with the same compiler in the browser, the templates of `lucidc new` among its examples, and the Clarinet SDK runs its contracts in a simnet. *Download project* gives the project as it stands there, laid out as `lucidc new` writes it.
+This page installs the compiler, `lucidc`, starts a project, builds it into Clarity and checks it. To try Lucid without installing anything, open the [playground](https://bertho-zero.github.io/lucid/playground/): it builds a project with the same compiler in the browser, the templates of `lucidc new` among its examples; Clarinet checks and lints its Clarity as in `lucidc build`, and the Clarinet SDK runs its contracts in a simnet. *Download project* gives the project as it stands there, laid out as `lucidc new` writes it.
 
 ## Install
 

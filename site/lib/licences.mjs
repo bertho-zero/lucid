@@ -1,11 +1,13 @@
 // The code of others that the playground ships: the Clarinet SDK for the Web (GPL-3.0, accepted as
-// a dependency that the page loads, decided by the maintainer) and the packages it bundles. Each
-// licence text is copied from its package into dist/licences/ at the end of the build
-// (astro.config.mjs), never into the repository; /licences/ lists them. A package of the tree
-// without a declared licence fails the build.
+// a dependency that the page loads, decided by the maintainer) and the packages it bundles; and
+// Clarinet's check (v0.16, step 16f), a module built from Clarinet and stacks-core, GPL-3.0 too,
+// with the crates it holds. Each licence text is copied from its package, or from beside the
+// module, into dist/licences/ at the end of the build (astro.config.mjs), never into the
+// repository; /licences/ lists them. A package of the tree without a declared licence fails the
+// build.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { SITE } from './paths.mjs';
+import { CLARINET_PKG, SITE } from './paths.mjs';
 
 const ROOT = '@stacks/clarinet-sdk-browser';
 
@@ -40,3 +42,22 @@ export function sdkPackages() {
 }
 
 export const SDK_LICENCES = sdkPackages();
+
+// Clarinet's check, as wasm/clarinet/build.sh lists it beside the module (licences.json): its
+// upstream commits, and each crate that it holds with its licence and the texts of its licence,
+// each `{from, file}`: where it is, and where the site serves it.
+export function clarinetCrates() {
+  const listing = join(CLARINET_PKG, 'licences.json');
+  if (!existsSync(listing)) throw new Error(`site: ${listing} not found: build Clarinet's check with wasm/clarinet/build.sh, or set CLARINET_PKG`);
+  const listed = JSON.parse(readFileSync(listing, 'utf8'));
+  const crates = listed.crates.map(c => ({
+    ...c,
+    files: c.files.map(f => ({ from: join(CLARINET_PKG, f), file: `licences/clarinet/${f.replace(/^licences\//, '')}`, name: f.split('/').at(-1) })),
+  }));
+  // The licence of the module as a whole: that of clarity-repl, Clarinet's GPL-3.0.
+  const repl = crates.find(c => c.name === 'clarity-repl');
+  if (!repl?.files.length) throw new Error('site: Clarinet\'s check holds no clarity-repl with its licence: rebuild it with wasm/clarinet/build.sh');
+  return { ...listed, crates, licence: repl.files[0] };
+}
+
+export const CLARINET_LICENCES = clarinetCrates();

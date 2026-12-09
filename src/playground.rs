@@ -24,15 +24,33 @@
 // `build`, a project. Input, JSON:
 //   {"manifest": "lucid.json",                                 optional, lucid.json by default
 //    "files": {"lucid.json": "{ \"contracts\": [ … ] }", "src/Token.luc": "…",
-//              "src/types/Sale.luc": "…", "../deps/oracle.clar": "…"}}
+//              "src/types/Sale.luc": "…", "../deps/oracle.clar": "…"},
+//    "clarinet": {"token": [ … ], "oracle": [ … ]},             optional (v0.16, step 16f)
+//    "clarinet_annotated": {"token": [ … ]}}                   optional
 // `files` holds the manifest and the files that the build reads, all by their path from one
 // folder, as `manifest` is written: with `lucid.json`, the folder of the manifest, from which a
 // dependency outside it is `../deps/oracle.clar`. A file that the project does not hold is
 // missing, with the message of the disk. The manifest is read and refused as `lucidc build` reads
 // it (manifest.rs), its pin included; every contract that it lists is compiled, and
 // `deny_warnings` refuses the build on a warning.
+// `clarinet`: what Clarinet's check (wasm/clarinet) found in the Clarity of the contracts and of
+// the Clarity dependencies, by deployment name (`SP….name` for a deployed contract), each
+// diagnostic as `clarinet check --output json` writes it; Clarinet given the lints of `linter`.
+// `clarinet_annotated`: the same for the annotated copy of each contract (`annotated` in the
+// output), once Clarinet has accepted the contracts. They are read as `lucidc build` reads the
+// report of `clarinet check` (clarinet.rs): its errors, at the Lucid source of the flagged
+// Clarity or in the dependency, then the warnings of Lucid; or, when it accepts the contracts, its
+// lints relayed as warnings at their Lucid source (lint.rs, `relay`), `@allow` and `unused-allow`
+// included, before `deny_warnings`.
 // Output, JSON: as `compile`'s, the contracts in the order of the manifest, each with its file
-// (`src/Token.luc`); none when a stage of Lucid or `deny_warnings` refuses the build.
+// (`src/Token.luc`), and `annotated`, the copy of its Clarity that checks the Lucid annotations,
+// when it differs; none when a stage of Lucid or `deny_warnings` refuses the build. `validated`:
+// true when `clarinet` is given and accepts the contracts, and `clarinet_annotated` too when a
+// contract has an annotated copy.
+//
+// `linter`, the settings of Clarinet's linter that a build gives Clarinet, the `[linter.lints]` of
+// its Clarinet.toml (validate.rs), for Clarinet's check (v0.16, step 16f). Output, JSON:
+//   {"lints": {"panic": false, "unused_binding": false, …}}
 //
 // `edit`, the text of a manifest changed as the files of the playground change (v0.16, step
 // 16b-2), its layout kept as `lucidc deps add` keeps it (manifest.rs): an entry added to a list,
@@ -64,10 +82,12 @@
 // in the order of `deps add` (the contract asked for first), and the changes of the manifest to
 // make with `edit`; nothing is written before.
 //
-// In WebAssembly (wasm/build.sh), six functions: `lucid_alloc(len)` gives a buffer for the
-// input, `lucid_compile(ptr, len)`, `lucid_build(ptr, len)`, `lucid_edit(ptr, len)` and
-// `lucid_deps(ptr, len)` take it and return a buffer, a length of 4 bytes, little endian, then
-// the output, which `lucid_free(ptr, 4 + length)` releases (wasm/lucidc.mjs).
+// In WebAssembly (wasm/build.sh), seven functions: `lucid_alloc(len)` gives a buffer for the
+// input, `lucid_compile(ptr, len)`, `lucid_build(ptr, len)`, `lucid_edit(ptr, len)`,
+// `lucid_deps(ptr, len)` and `lucid_linter(ptr, len)` take it and return a buffer, a length of 4
+// bytes, little endian, then the output, which `lucid_free(ptr, 4 + length)` releases
+// (wasm/lucidc.mjs).
+use crate::clarinet::{self, Reported};
 use crate::diagnostics::{Diagnostic, Failure, Stage};
 use crate::{
     clarity_version, compile_input, docs, fetch, manifest, modules, warnings_of, Contract, EPOCH,
@@ -95,25 +115,36 @@ struct Dependency {
     file: String,
 }
 
-// The input of `build`: a project, its files by their path.
+// The input of `build`: a project, its files by their path, and what Clarinet's check found in
+// its Clarity, by contract.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Project {
     #[serde(default = "lucid_json")]
     manifest: String,
     files: BTreeMap<String, String>,
+    clarinet: Option<Found>,
+    clarinet_annotated: Option<Found>,
 }
+type Found = BTreeMap<String, Vec<serde_json::Value>>;
 fn lucid_json() -> String {
     "lucid.json".into()
 }
 
 // The output for an input, both JSON.
 pub fn compile(input: &str) -> String {
-    output(serde_json::from_str::<Input>(input).map(run))
+    output(serde_json::from_str::<Input>(input).map(|input| (run(input), false)))
 }
 // The output of `build` for an input, both JSON.
 pub fn build(input: &str) -> String {
     output(serde_json::from_str::<Project>(input).map(build_project))
+}
+// The output of `linter`, whatever the input.
+pub fn linter(_input: &str) -> String {
+    let lints: serde_json::Map<String, serde_json::Value> = crate::lint::clarinet_lints()
+        .map(|(lint, on)| (lint.to_owned(), on.into()))
+        .collect();
+    serde_json::json!({ "lints": lints }).to_string()
 }
 // The output of `edit` for an input, both JSON.
 pub fn edit(input: &str) -> String {
@@ -242,29 +273,36 @@ fn edit_manifest(input: &str) -> Result<String, String> {
     edited.map_err(|e| format!("lucid.json: {e}"))
 }
 
-fn output(result: serde_json::Result<(Vec<serde_json::Value>, Vec<Diagnostic>)>) -> String {
-    let (contracts, diagnostics) = result.unwrap_or_else(|e| {
-        let refusal = format!("the input of the playground: {e}");
-        (vec![], vec![Diagnostic::error(Stage::Cli, refusal)])
+// What an entry gives: its contracts and its diagnostics, and whether Clarinet validated them.
+type Built = ((Vec<serde_json::Value>, Vec<Diagnostic>), bool);
+fn output(result: serde_json::Result<Built>) -> String {
+    let ((contracts, diagnostics), validated) = result.unwrap_or_else(|e| {
+        let refusal = Diagnostic::error(Stage::Cli, format!("the input of the playground: {e}"));
+        ((vec![], vec![refusal]), false)
     });
     // Each diagnostic as `--message-format json` writes it, its fields in their order.
     let diagnostics: Vec<String> = diagnostics.iter().map(Diagnostic::json).collect();
     format!(
-        r#"{{"validated":false,"contracts":{},"diagnostics":[{}]}}"#,
+        r#"{{"validated":{validated},"contracts":{},"diagnostics":[{}]}}"#,
         serde_json::Value::Array(contracts),
         diagnostics.join(",")
     )
 }
-// The contracts of the output: name, file and Clarity.
+// The contracts of the output: name, file and Clarity, and the annotated copy of the Clarity when
+// it differs.
 fn contracts_of(contracts: &[Contract]) -> Vec<serde_json::Value> {
     contracts
         .iter()
         .map(|c| {
-            serde_json::json!({
+            let mut out = serde_json::json!({
                 "name": c.name,
                 "file": c.path.display().to_string(),
                 "clarity": c.built.program.text,
-            })
+            });
+            if c.built.probe.text != c.built.program.text {
+                out["annotated"] = c.built.probe.text.clone().into();
+            }
+            out
         })
         .collect()
 }
@@ -308,31 +346,98 @@ fn run(input: Input) -> (Vec<serde_json::Value>, Vec<Diagnostic>) {
     }
 }
 
-// A project, as `lucidc build` builds it until Clarinet (project.rs, `compile_project`): its
-// contracts and their warnings, refused under `deny_warnings`.
-fn build_project(project: Project) -> (Vec<serde_json::Value>, Vec<Diagnostic>) {
+// A project, as `lucidc build` builds it (project.rs, `compile_project`): its contracts and their
+// warnings, refused under `deny_warnings`; with what Clarinet's check found, its errors or its
+// lints, read as the command line reads `clarinet check` (clarinet.rs, validate.rs). Whether
+// Clarinet validated the contracts.
+fn build_project(project: Project) -> Built {
     let mut modules = modules::Modules::default();
     for (file, text) in &project.files {
         modules.sources.open(Path::new(file), text.as_str());
     }
-    match project_contracts(Path::new(&project.manifest), &mut modules) {
-        Ok((contracts, deny)) => {
-            let mut warnings = warnings_of(&contracts, &modules.warnings);
-            if deny && !warnings.is_empty() {
-                warnings.push(crate::deny_refusal(warnings.len()));
-                return (vec![], warnings);
-            }
-            (contracts_of(&contracts), warnings)
+    let (mut contracts, setup) = match project_contracts(Path::new(&project.manifest), &mut modules)
+    {
+        Ok(built) => built,
+        Err(failure) => return ((vec![], failure.0), false),
+    };
+    let mut validated = false;
+    if let Some(found) = &project.clarinet {
+        // As validate.rs: the contracts, then their annotated copies once Clarinet accepts the
+        // contracts, if one differs; the lints of the contracts once it accepts both.
+        let annotated = contracts
+            .iter()
+            .any(|c| c.built.probe.text != c.built.program.text);
+        let checked = files(found);
+        let program = reported(&checked);
+        let copies = project.clarinet_annotated.as_ref().filter(|_| annotated);
+        let copies = copies.map(files);
+        let copied = copies.as_deref().map(reported);
+        // The text of a Clarity dependency that Clarinet checked, or of a SIP trait.
+        let read = |r: &Reported| {
+            let given = setup.deps.iter().find(|(id, _)| id == r.name);
+            let text = given.and_then(|(_, path)| modules.sources.read(path).ok());
+            let shipped = crate::names::SHIPPED.iter().find(|(id, ..)| *id == r.name);
+            text.or_else(|| shipped.map(|(_, source, _)| (*source).to_owned()))
+                .unwrap_or_default()
+        };
+        let errors = if clarinet::refuses(&program) {
+            clarinet::errors(&program, &contracts, &setup.deps, false, read)
+        } else if let Some(copied) = copied.as_deref().filter(|c| clarinet::refuses(c)) {
+            clarinet::errors(copied, &contracts, &setup.deps, true, read)
+        } else {
+            vec![]
+        };
+        if !errors.is_empty() {
+            // A build refused by Clarinet: its errors, then the warnings of Lucid, never refused
+            // by `deny_warnings` (lib.rs, `with_warnings`); the Clarity that it refused.
+            let warnings = warnings_of(&contracts, &modules.warnings);
+            let diagnostics = errors.into_iter().chain(warnings).collect();
+            return ((contracts_of(&contracts), diagnostics), false);
         }
-        Err(failure) => (vec![], failure.0),
+        let lints = clarinet::lints(&program, &contracts);
+        crate::relay(&mut contracts, &lints);
+        validated = !annotated || copied.is_some();
     }
+    let mut warnings = warnings_of(&contracts, &modules.warnings);
+    if setup.deny_warnings && !warnings.is_empty() {
+        warnings.push(crate::deny_refusal(warnings.len()));
+        return ((vec![], warnings), false);
+    }
+    ((contracts_of(&contracts), warnings), validated)
 }
-// The manifest at `path` read and set up, then every contract that it lists read and compiled;
-// and whether it denies warnings.
+// What Clarinet's check found, by contract, as `clarinet check` names the files that it checks:
+// `contracts/NAME.clar`, or `.cache/requirements/ID.clar` for a deployed contract; in the order
+// of those paths, as the command line reads them.
+fn files(found: &Found) -> Vec<(String, &str, &[serde_json::Value])> {
+    let mut files: Vec<_> = found
+        .iter()
+        .map(|(name, diagnostics)| {
+            let file = if name.contains('.') {
+                format!(".cache/requirements/{name}.clar")
+            } else {
+                format!("contracts/{name}.clar")
+            };
+            (file, name.as_str(), diagnostics.as_slice())
+        })
+        .collect();
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    files
+}
+fn reported<'a>(files: &'a [(String, &'a str, &'a [serde_json::Value])]) -> Vec<Reported<'a>> {
+    files
+        .iter()
+        .map(|(file, name, diagnostics)| Reported {
+            name,
+            file,
+            diagnostics,
+        })
+        .collect()
+}
+// The manifest at `path` read and set up, then every contract that it lists read and compiled.
 fn project_contracts(
     path: &Path,
     modules: &mut modules::Modules,
-) -> Result<(Vec<Contract>, bool), Failure> {
+) -> Result<(Vec<Contract>, manifest::Setup), Failure> {
     let text = modules
         .sources
         .read(path)
@@ -347,7 +452,7 @@ fn project_contracts(
         modules,
         usize::MAX,
     )?;
-    Ok((contracts, setup.deny_warnings))
+    Ok((contracts, setup))
 }
 
 // The functions of the WebAssembly module.
@@ -374,6 +479,10 @@ mod exports {
     #[no_mangle]
     pub extern "C" fn lucid_deps(ptr: *mut u8, len: usize) -> *mut u8 {
         reply(ptr, len, super::deps)
+    }
+    #[no_mangle]
+    pub extern "C" fn lucid_linter(ptr: *mut u8, len: usize) -> *mut u8 {
+        reply(ptr, len, super::linter)
     }
     // The output of `entry` for the input at `ptr`, after its length.
     fn reply(ptr: *mut u8, len: usize, entry: fn(&str) -> String) -> *mut u8 {
@@ -544,6 +653,113 @@ mod tests {
         );
         let found = built(serde_json::json!({"manifest": "lucid.json"}));
         assert_eq!(found["diagnostics"][0]["origin"], "cli");
+    }
+
+    // What Clarinet's check found, given to `build` (v0.16, step 16f), read as `lucidc build`
+    // reads the report of `clarinet check`: a lint relayed at the Lucid declaration, then silenced
+    // by `@allow`, and an `@allow` that silences nothing; an error at the Lucid source of the
+    // flagged Clarity, the Clarity still given; an error of a Clarity dependency in its file; an
+    // annotated copy refused once the contracts are accepted. `linter`, the lints that a build
+    // turns off.
+    #[test]
+    fn what_clarinet_found_is_placed_as_lucidc_build_places_it() {
+        let source = "contract Zeta {\n    const SPARE = 5u;\n    readonly fn one(x: uint): uint {\n        return clarity<uint> { (+ x u1) };\n    }\n}\n";
+        let project = |source: &str, clarinet: serde_json::Value| {
+            built(serde_json::json!({"files": {
+                "lucid.json": r#"{"contracts": [{"name": "zeta", "source": "src/Zeta.luc"}],
+                    "dependencies": [{"name": "feed", "source": "deps/feed.clar"}]}"#,
+                "src/Zeta.luc": source,
+                "deps/feed.clar": "(define-read-only (price)\n  (ok (+ u1 1)))\n",
+            }, "clarinet": clarinet, "clarinet_annotated": {}}))
+        };
+        let first = project(source, serde_json::json!({}));
+        assert_eq!(first["validated"], true);
+        let clarity = first["contracts"][0]["clarity"].as_str().unwrap();
+        // A span of the generated contract: the line and the columns of `part` in it.
+        let span = |part: &str| {
+            let (line, text) = (clarity.lines().enumerate())
+                .find(|(_, l)| l.contains(part))
+                .unwrap();
+            let column = text.find(part).unwrap() + 1;
+            serde_json::json!([{"start_line": line + 1, "start_column": column,
+                "end_line": line + 1, "end_column": column + part.chars().count() - 1}])
+        };
+        let unused = serde_json::json!({"zeta": [{"level": "Warning", "lint_name": "unused_const",
+            "message": "constant `SPARE` never used", "spans": span("(define-constant SPARE u5)"),
+            "suggestion": "Remove this expression"}]});
+        let found = project(source, unused.clone());
+        assert_eq!(found["validated"], true);
+        let warning = &found["diagnostics"][0];
+        assert_eq!(warning["name"], "clarinet:unused_const");
+        assert_eq!(warning["origin"], "clarinet");
+        assert_eq!(warning["range"]["start"]["line"], 2);
+        assert_eq!(warning["message"], "constant `SPARE` is never used");
+        let allowed = format!("@allow(clarinet:unused_const)\n{source}");
+        assert_eq!(
+            project(&allowed, unused.clone())["diagnostics"],
+            serde_json::json!([])
+        );
+        let idle = format!("@allow(clarinet:noop)\n{source}");
+        let found = project(&idle, unused);
+        assert_eq!(found["diagnostics"][0]["name"], "unused-allow");
+        assert_eq!(found["diagnostics"][0]["range"]["start"]["line"], 1);
+        assert_eq!(found["diagnostics"][1]["name"], "clarinet:unused_const");
+
+        let refused = serde_json::json!({"zeta": [{"level": "Error",
+            "message": "expecting expression of type 'uint', found 'int'",
+            "spans": span("(+ x u1)"), "suggestion": null}]});
+        let found = project(source, refused);
+        assert_eq!(found["validated"], false);
+        assert_eq!(found["contracts"][0]["name"], "zeta");
+        let error = &found["diagnostics"][0];
+        assert_eq!(error["origin"], "clarinet");
+        assert_eq!(
+            error["message"],
+            "generated contract: expecting expression of type 'uint', found 'int'"
+        );
+        assert_eq!(error["range"]["start"]["line"], 4);
+        assert_eq!(error["range"]["start"]["column"], 32);
+        let dependency = serde_json::json!({"feed": [{"level": "Error",
+            "message": "expecting expression of type 'uint', found 'int'",
+            "spans": [{"start_line": 2, "start_column": 7, "end_line": 2, "end_column": 14}],
+            "suggestion": null}], "zeta": []});
+        let error = &project(source, dependency)["diagnostics"][0];
+        assert_eq!(error["file"], "deps/feed.clar");
+        assert_eq!(error["range"]["start"]["column"], 7);
+        assert_eq!(error["range"]["end"]["column"], 15);
+
+        // An annotated copy: given once the contracts are accepted, its error is a Lucid
+        // annotation's; without it, the contracts are not validated.
+        let annotated = "contract Mu {\n    public fn shout(x: uint): Result<bool, uint> {\n        let shown: int = clarity<int> { (+ x u0) };\n        print(shown);\n        return ok(true);\n    }\n}\n";
+        let files = serde_json::json!({
+            "lucid.json": r#"{"contracts": [{"name": "mu", "source": "M.luc"}]}"#,
+            "M.luc": annotated,
+        });
+        let accepted = built(serde_json::json!({"files": files, "clarinet": {"mu": []}}));
+        assert_eq!(
+            accepted["validated"], false,
+            "the annotated copy is not checked"
+        );
+        let copy = accepted["contracts"][0]["annotated"].as_str().unwrap();
+        let mut lines = copy.lines().enumerate();
+        let (at, text) = lines.find(|(_, l)| l.contains("(+ x u0)")).unwrap();
+        let (line, column) = (at + 1, text.find("(+ x u0)").unwrap() + 1);
+        let input = serde_json::json!({"files": files, "clarinet": {"mu": []},
+            "clarinet_annotated": {"mu": [{"level": "Error",
+            "message": "expecting expression of type 'int', found 'uint'",
+            "spans": [{"start_line": line, "start_column": column, "end_line": line,
+                "end_column": column + 7}], "suggestion": null}]}});
+        let error = &built(input)["diagnostics"][0];
+        assert_eq!(
+            error["message"],
+            "Lucid annotation: expecting expression of type 'int', found 'uint'"
+        );
+        assert_eq!(error["range"]["start"]["line"], 3);
+
+        let lints: serde_json::Value = serde_json::from_str(&linter("")).unwrap();
+        let lints = lints["lints"].as_object().unwrap();
+        assert_eq!(lints.len(), crate::lint::NOT_RELAYED.len());
+        assert_eq!(lints["panic"], false);
     }
 
     // The manifest edited as the files of the playground change, its layout kept; an edit that

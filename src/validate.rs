@@ -1,14 +1,12 @@
 use crate::{
-    clarity::Document,
-    diagnostics::{Location, Stage},
-    lint::Relayed,
-    lower,
+    clarinet::{self, document, Lints, Reported, Validated},
+    diagnostics::Stage,
     names::{contract_id, valid_name},
-    Contract, Diagnostic, Failure, Severity,
+    Failure,
 };
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -140,35 +138,6 @@ fn dependency(dir: &Path, manifest: &mut String, id: &str, path: &Path, epoch: &
     }
     Ok(())
 }
-// What Clarinet validates of a contract written in Lucid: a contract of a build, or the copy of
-// it that the language server hands to the thread that runs Clarinet (v0.14).
-pub trait Validated {
-    fn name(&self) -> &str;
-    fn path(&self) -> &Path;
-    fn source(&self) -> &str;
-    fn built(&self) -> &lower::Output;
-}
-impl Validated for Contract {
-    fn name(&self) -> &str {
-        &self.name
-    }
-    fn path(&self) -> &Path {
-        &self.path
-    }
-    fn source(&self) -> &str {
-        &self.source
-    }
-    fn built(&self) -> &lower::Output {
-        &self.built
-    }
-}
-fn document(contract: &impl Validated, annotations: bool) -> &Document {
-    if annotations {
-        &contract.built().probe
-    } else {
-        &contract.built().program
-    }
-}
 fn write_contracts(dir: &Path, contracts: &[impl Validated], annotations: bool) -> Result<()> {
     for contract in contracts {
         let path = dir
@@ -179,9 +148,8 @@ fn write_contracts(dir: &Path, contracts: &[impl Validated], annotations: bool) 
     }
     Ok(())
 }
-// The lints of the contracts written in Lucid, by contract: what Clarinet reports besides the
-// errors, in the generated contract (not in the annotated copy).
-type Lints = BTreeMap<String, Vec<Relayed>>;
+// Runs `clarinet check` on the workspace: the lints of the contracts written in Lucid when it
+// accepts them, or its errors, read and placed as the playground places them (clarinet.rs).
 fn check(
     dir: &Path,
     tool: &Path,
@@ -190,11 +158,7 @@ fn check(
     annotations: bool,
     stop: Stop,
 ) -> std::result::Result<Lints, Failure> {
-    let kind = if annotations {
-        "Lucid annotation"
-    } else {
-        "generated contract"
-    };
+    let kind = clarinet::kind(annotations);
     let output = run(
         Command::new(tool)
             .args(["check", "--output", "json"])
@@ -210,97 +174,15 @@ fn check(
             String::from_utf8_lossy(&output.stdout)
         ))
     })?;
+    let reported = Reported::of_report(&report);
     if output.status.success() && report["success"] == true {
-        let mut lints = Lints::new();
-        let files = report["diagnostics"].as_object().into_iter().flatten();
-        for (file, group) in files.filter(|_| !annotations) {
-            let name = Path::new(file)
-                .file_stem()
-                .and_then(|v| v.to_str())
-                .unwrap_or(file);
-            if !contracts.iter().any(|c| c.name() == name) {
-                continue;
-            }
-            for d in group.as_array().into_iter().flatten() {
-                let (Some(lint), Some(message)) = (d["lint_name"].as_str(), d["message"].as_str())
-                else {
-                    continue;
-                };
-                let span = &d["spans"][0];
-                let at = |key: &str| span[key].as_u64().unwrap_or(1) as usize;
-                lints.entry(name.to_owned()).or_default().push(Relayed {
-                    lint: lint.to_owned(),
-                    message: message.to_owned(),
-                    suggestion: d["suggestion"].as_str().map(str::to_owned),
-                    line: at("start_line"),
-                    column: at("start_column"),
-                    end_line: at("end_line"),
-                    end_column: at("end_column"),
-                });
-            }
+        if annotations {
+            return Ok(Lints::new());
         }
-        return Ok(lints);
+        return Ok(clarinet::lints(&reported, contracts));
     }
-    let mut messages = Vec::new();
-    if let Some(files) = report["diagnostics"].as_object() {
-        for (file, group) in files {
-            let Some(diags) = group.as_array() else {
-                continue;
-            };
-            let name = Path::new(file)
-                .file_stem()
-                .and_then(|v| v.to_str())
-                .unwrap_or(file);
-            let source = contracts.iter().find(|c| c.name() == name);
-            let dependency = deps
-                .iter()
-                .find(|(id, _)| id == name)
-                .map_or(Path::new(file), |(_, p)| p.as_path());
-            for d in diags.iter().filter(|d| d["level"] == "Error") {
-                let message = d["message"].as_str().unwrap_or("Clarity error");
-                let span = &d["spans"][0];
-                let number = |key: &str| span[key].as_u64().unwrap_or(1) as usize;
-                let (line, col) = (number("start_line"), number("start_column"));
-                let diagnostic = if let Some(c) = source {
-                    // At the Lucid source of the flagged Clarity: its start, as before the source
-                    // map, and the range the map gives from there, or the token there.
-                    let document = document(c, annotations);
-                    let at = document.origin(line, col);
-                    let from = document.offset(line, col);
-                    let to = document.offset(number("end_line"), number("end_column") + 1);
-                    let end = match document.lucid_range(from, to.max(from)) {
-                        Some((start, end)) if start == at && end > at => end,
-                        _ => crate::lexer::Lexer::token_end(c.source(), at),
-                    };
-                    let message = format!("{kind}: {message}");
-                    let range = (at, end);
-                    Diagnostic::at(
-                        c.path(),
-                        c.source(),
-                        range,
-                        Severity::Error,
-                        Stage::Clarinet,
-                        message,
-                    )
-                } else {
-                    // A Clarity dependency, at Clarinet's range in the file it checked, a copy of
-                    // the dependency; Clarinet's end column is the last one of the range.
-                    let checked = fs::read_to_string(dir.join(file)).unwrap_or_default();
-                    let end = (number("end_line"), number("end_column") + 1);
-                    let location = Location::lines(dependency, &checked, (line, col), end);
-                    Diagnostic {
-                        severity: Severity::Error,
-                        origin: Stage::Clarinet,
-                        message: message.to_owned(),
-                        location: Some(location),
-                        replacement: None,
-                        related: vec![],
-                    }
-                };
-                messages.push(diagnostic);
-            }
-        }
-    }
+    let read = |r: &Reported| fs::read_to_string(dir.join(r.file)).unwrap_or_default();
+    let messages = clarinet::errors(&reported, contracts, deps, annotations, read);
     if !messages.is_empty() {
         return Err(Failure(messages));
     }
@@ -308,7 +190,7 @@ fn check(
 }
 
 // The `[linter]` section of the Clarinet.toml of a build: the lints of the contracts written in
-// Lucid only, without those that Lucid does not relay (lint.rs, `NOT_RELAYED`).
+// Lucid only, as lint.rs sets them (`clarinet_lints`, which the playground gives its check too).
 fn linter(contracts: &[impl Validated]) -> String {
     let files: Vec<String> = contracts
         .iter()
@@ -318,8 +200,8 @@ fn linter(contracts: &[impl Validated]) -> String {
         "\n[linter]\ninclude = [{}]\n\n[linter.lints]\n",
         files.join(", ")
     );
-    for (lint, _) in crate::lint::NOT_RELAYED {
-        out.push_str(&format!("{lint} = false\n"));
+    for (lint, on) in crate::lint::clarinet_lints() {
+        out.push_str(&format!("{lint} = {on}\n"));
     }
     out
 }

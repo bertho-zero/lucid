@@ -1,0 +1,38 @@
+# Clarinet's check in the playground (v0.16, step 16f): the analysis and the linter of Clarinet
+# 4.2.0, through its crate clarity-repl, behind one function for the page (src/lib.rs), built for
+# WebAssembly by wasm/clarinet/build.sh. A workspace of its own: the compiler never depends on it.
+#
+# Licences: the text of this crate is licensed as the repository, MIT or Apache-2.0. Its
+# dependencies clarity-repl and clarity (stacks-core) are under the GPL-3.0, and so is the module
+# built from them, which the site ships with its licence and a pointer to its source: this folder,
+# its Cargo.lock, and the two upstream commits below.
+[package]
+name = "lucid-clarinet"
+version = "0.16.0-dev"
+edition = "2021"
+description = "Clarinet 4.2.0's check of contracts, for the playground of Lucid"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Clarinet v4.2.0, the commit of its tag, and stacks-core at the revision that Clarinet pins in its
+# own Cargo.toml. Cargo.lock, seeded from Clarinet's own, records both commits and every crate.
+clarity-repl = { git = "https://github.com/stx-labs/clarinet.git", rev = "a7bf9a84dd51c7e225c916bfea306e780255af3b", default-features = false, features = ["web"] }
+clarity = { git = "https://github.com/stacks-network/stacks-core.git", rev = "21abd39c3bc19c2f42fb96c4fb78826f244bda9d", default-features = false, features = ["developer-mode", "devtools", "wasm-web"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The version of the wasm-bindgen that build.sh runs: they must be the same.
+wasm-bindgen = "=0.2.130"
+
+# Apart from the compiler's package, at the root of the repository.
+[workspace]
+
+# Small, as the module of lucidc (Cargo.toml, `[profile.wasm]`); a panic traps.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

@@ -126,7 +126,7 @@ It never adds a runtime, a hidden call or a guessed default. Tests in simnet, de
 ## Learn more
 
 - [The documentation](https://bertho-zero.github.io/lucid/docs/), in the repository as [docs/](docs/README.md): the language, the compiler, the guides from Solidity and from Clarity, and [how Lucid is verified](docs/verification.md).
-- [The playground](https://bertho-zero.github.io/lucid/playground/): the compiler in the browser, with the Clarinet SDK.
+- [The playground](https://bertho-zero.github.io/lucid/playground/): the compiler in the browser, with Clarinet's check and the Clarinet SDK.
 - [The specification](SPEC.md), the [roadmap](PLAN.md) and the [changelog](CHANGELOG.md).
 - [Contributing](CONTRIBUTING.md): the build, the checks that every change passes, and the invariants it keeps. [Security](SECURITY.md): a miscompilation that can lose funds is reported privately.
 

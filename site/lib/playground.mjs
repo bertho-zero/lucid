@@ -19,7 +19,7 @@ import json from '@shikijs/langs/json';
 import { load } from '../../wasm/lucidc.mjs';
 import { EXAMPLE_GROUPS, kebab } from './curation.mjs';
 import { clarityGrammar, lucidDark, lucidGrammar, lucidLight } from './palette.mjs';
-import { LUCID_WASM, LUCIDC, REPO } from './paths.mjs';
+import { CLARINET_PKG, LUCID_WASM, LUCIDC, REPO } from './paths.mjs';
 
 const read = f => readFileSync(join(REPO, f), 'utf8');
 // The files of a folder, by their path from it, with `/` whatever the system.
@@ -186,4 +186,12 @@ export function playgroundLink(data, slug) {
 export function copyWasm(to) {
   if (!existsSync(LUCID_WASM)) throw new Error(`site: ${LUCID_WASM} not found: build it with wasm/build.sh (rustup target add wasm32-unknown-unknown), or set LUCID_WASM`);
   copyFileSync(LUCID_WASM, to);
+}
+// Clarinet's check of wasm/clarinet/build.sh (v0.16, step 16f), its module and its bindings, copied
+// into the folder `to`; the build fails without them.
+export function copyClarinet(to) {
+  for (const file of ['clarinet.js', 'clarinet_bg.wasm']) {
+    if (!existsSync(join(CLARINET_PKG, file))) throw new Error(`site: ${join(CLARINET_PKG, file)} not found: build it with wasm/clarinet/build.sh, or set CLARINET_PKG`);
+    copyFileSync(join(CLARINET_PKG, file), join(to, file));
+  }
 }

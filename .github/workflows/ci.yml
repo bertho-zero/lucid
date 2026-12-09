@@ -160,9 +160,9 @@ jobs:
   # The site (site/, Astro with Starlight), built as the release workflow builds it: the pages of
   # docs/, the reference generated from the lucidc of this commit, every figure read from the
   # files that produce it, the Lucid forms of Why Lucid compiled, and the playground with the
-  # compiler for WebAssembly. A page that does not build, a link of docs/ that names nothing, a
-  # figure whose sentence changed, a form that does not compile, a broken link of the built site or
-  # a playground that does not compile, underline, validate and run fails here.
+  # compiler and Clarinet's check for WebAssembly. A page that does not build, a link of docs/ that
+  # names nothing, a figure whose sentence changed, a form that does not compile, a broken link of
+  # the built site or a playground that does not compile, underline, validate and run fails here.
   site:
     name: Site
     runs-on: ubuntu-24.04
@@ -185,6 +185,20 @@ jobs:
             target/
           key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
 
+      # Clarinet's check of the playground (wasm/clarinet/build.sh): the crates of its own Cargo.lock,
+      # Clarinet and stacks-core fetched with git, its build, and its two tools, which build.sh
+      # downloads into bin/ and checks against their SHA-256.
+      - name: Cache Clarinet's check
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/clarinet/
+            bin/
+          key: clarinet-check-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'wasm/clarinet/Cargo.lock', 'wasm/clarinet/build.sh') }}
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -203,15 +217,23 @@ jobs:
           echo "$RUNNER_TEMP/clarinet" >> "$GITHUB_PATH"
 
       # The command-line reference is the help of this lucidc, and the templates of the playground
-      # are written by its `lucidc new`; the playground runs it built for WebAssembly.
+      # are written by its `lucidc new`; the playground runs it built for WebAssembly, and Clarinet's
+      # check built from Clarinet's source.
       - run: cargo build --release --locked
       - name: Build lucidc for WebAssembly
         run: wasm/build.sh
+      - name: Build Clarinet's check for WebAssembly
+        run: wasm/clarinet/build.sh
+      # The module of lucidc given what Clarinet found, and Clarinet's check against `clarinet check`
+      # on every project that reaches Clarinet (tests/wasm.mjs, which the job Verification runs
+      # without the check).
+      - name: Playground, Clarinet's check
+        run: node tests/wasm.mjs
       # Pinned by site/package-lock.json, installed without any install script: none is needed.
       - run: npm ci --ignore-scripts --prefix site
       - run: npm run build --prefix site
       - run: npm run check-links --prefix site
       # The playground in the Chrome of the runner: the examples built, errors at their range, the
-      # files and the manifest edited, links and drafts, a download built by lucidc build, a
-      # validation by the Clarinet SDK and calls.
+      # files and the manifest edited, links and drafts, a download built by lucidc build, Clarinet's
+      # lints and errors at their Lucid line, a validation by Clarinet and calls in the SDK.
       - run: npm test --prefix site

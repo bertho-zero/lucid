@@ -25,3 +25,6 @@ export const EDIT_BRANCH = 'main';
 export const LUCIDC = process.env.LUCIDC || join(REPO, 'target', 'release', 'lucidc');
 // The compiler for WebAssembly that the playground runs (wasm/build.sh).
 export const LUCID_WASM = process.env.LUCID_WASM || join(REPO, 'target', 'wasm32-unknown-unknown', 'wasm', 'lucidc.wasm');
+// Clarinet's check that the playground runs (wasm/clarinet/build.sh): its module, its bindings and
+// its licences, in one folder.
+export const CLARINET_PKG = process.env.CLARINET_PKG || join(REPO, 'target', 'clarinet', 'pkg');

@@ -80,6 +80,13 @@ pub const NOT_RELAYED: &[(&str, &str)] = &[
     ("case_token", "Lucid sets the Clarity names (naming rule, `@name`)"),
     ("case_trait", "Lucid sets the Clarity names (naming rule, `@name`)"),
 ];
+// The lints of Clarinet as a build sets them for the contracts written in Lucid: each one that
+// Lucid does not relay, off; the others as Clarinet sets them. The `[linter.lints]` of the
+// Clarinet.toml of a build (validate.rs), and the `lints` that the playground gives Clarinet's
+// check (playground.rs, `linter`).
+pub fn clarinet_lints() -> impl Iterator<Item = (&'static str, bool)> {
+    NOT_RELAYED.iter().map(|(lint, _)| (*lint, false))
+}
 // A name that `@allow` or the `allow` of the manifest (`place`) accepts: a warning of Lucid or a
 // relayed lint of Clarinet.
 pub fn known(name: &str, place: &str, near: bool) -> std::result::Result<(), String> {

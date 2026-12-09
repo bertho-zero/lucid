@@ -1,4 +1,5 @@
 /target/
+/wasm/clarinet/target/
 /tests/node_modules/
 /build/
 /.playwright-mcp/
