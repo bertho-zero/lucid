@@ -203,7 +203,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: site/package-lock.json
+          cache-dependency-path: |
+            site/package-lock.json
+            tests/package-lock.json
 
       # The pairs of Why Lucid are compiled at each build, and lucidc has Clarinet validate them.
       - name: Install Clarinet
@@ -228,7 +230,9 @@ jobs:
       # on every project that reaches Clarinet (tests/wasm.mjs, which the job Verification runs
       # without the check).
       - name: Playground, Clarinet's check
-        run: node tests/wasm.mjs
+        run: |
+          npm ci --prefix tests
+          node tests/wasm.mjs
       # Pinned by site/package-lock.json, installed without any install script: none is needed.
       - run: npm ci --ignore-scripts --prefix site
       - run: npm run build --prefix site
