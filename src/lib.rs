@@ -40,6 +40,7 @@ mod typer;
 mod types;
 #[cfg(feature = "cli")]
 mod validate;
+mod value;
 use diagnostics::{Diagnostic, Failure, Severity, Stage};
 use std::{
     env, fs,

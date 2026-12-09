@@ -401,6 +401,22 @@ pub fn same_shape(a: &Ty, b: &Ty) -> bool {
 // field keeps its Clarity name and is shown in Lucid spelling; a trait reference does not say
 // which trait, `Trait<_>`. Any other form is refused, with what was found.
 pub fn from_interface(v: &Value) -> Result<Ty, String> {
+    read_interface(v, false)
+}
+// A type as `interface` writes it, for the run panel of the playground (v0.16, step 16c): what
+// the checker leaves to Clarinet, `{"unknown": bound}`, is read as unknown, or as some type that
+// its bound admits; a form that is not Clarinet's is unknown too.
+pub fn from_written(v: &Value) -> Ty {
+    read_interface(v, true).unwrap_or(Ty::Unknown)
+}
+fn read_interface(v: &Value, written: bool) -> Result<Ty, String> {
+    if let Some(bound) = v.get("unknown").filter(|_| written) {
+        return Ok(match bound {
+            Value::Null => Ty::Unknown,
+            bound => Ty::sub(read_interface(bound, true)?),
+        });
+    }
+    let from_interface = |v: &Value| read_interface(v, written);
     let unknown = || {
         let mut found = v.to_string();
         if found.chars().count() > 60 {

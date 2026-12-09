@@ -41,8 +41,9 @@ import {execFile, spawnSync} from 'node:child_process';
 import {chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {isDeepStrictEqual} from 'node:util';
 import {gzipSync} from 'node:zlib';
-import {checkProject, epochOf} from '../wasm/clarinet/clarinet.mjs';
+import {checkProject, deployments, epochOf, EPOCHS} from '../wasm/clarinet/clarinet.mjs';
 import {load} from '../wasm/lucidc.mjs';
 import {temporaryFolder} from './temporary.mjs';
 
@@ -586,6 +587,198 @@ if (existsSync(join(clarinetPkg, 'clarinet.js'))) {
   }
 }
 
+// The run panel (v0.16, step 16c). The values: each Lucid literal of the table, given to `value`
+// with the type of a parameter, as the page gives it, against the native compiler and Clarinet's
+// VM: its Clarity is what `lucidc` writes for `const VALUE: T = literal;`, which Clarinet validates;
+// the Lucid that the module writes for it compiles natively to the same Clarity; the module reads
+// that Clarity back to the same value; and the SDK, given the value as an argument of type T,
+// accepts it and gives it back. Each refused literal is refused natively too, with the message and
+// the range of the native diagnostic (the panel names the parameter, and leaves out an advice for
+// a source); an expression that is not a literal compiles natively, and the module refuses it.
+// A Clarity value that does not fit its type, refused by the module, is refused by the VM as an
+// argument. The functions: each project that the native build validates, deployed in a simnet of
+// the SDK as the page deploys it, has the public and read-only functions that `build` gives for
+// it and its dependencies, with the same Clarity names, parameters and types.
+const {getSDK} = await import('@stacks/clarinet-sdk');
+const DEPLOYER = 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM';
+const sdkTraits = readdirSync(join(root, 'src/traits')).filter(f => f.endsWith('.clar')).map(f => {
+  const id = f.replace(/\.clar$/, '');
+  const meta = JSON.parse(text(join(root, 'src/traits', `${id}.json`)));
+  return {id, source: text(join(root, 'src/traits', f)), version: Number(String(meta.clarity_version).replace(/^Clarity/, '')), epoch: epochOf(meta)};
+});
+// A simnet with a plan deployed as the page deploys it (site/src/playground/main.js, `deploy`).
+async function simnetOf(plan) {
+  const simnet = await getSDK();
+  await simnet.initEmptySession({enabled: false, api_url: '', initial_height: null});
+  simnet.deployer = DEPLOYER;
+  simnet.setLocalAccounts([DEPLOYER]);
+  simnet.mintSTX(DEPLOYER, 100_000_000_000_000n);
+  for (const t of plan.traits) {
+    const [address, name] = t.id.split('.');
+    simnet.deployContract(name, t.source, {clarityVersion: t.version}, address);
+  }
+  let epoch = '2.05';
+  for (const d of plan.deployments) {
+    if (EPOCHS.indexOf(d.epoch) > EPOCHS.indexOf(epoch)) simnet.setEpoch(epoch = d.epoch);
+    simnet.deployContract(d.name, d.source, {clarityVersion: d.version}, d.issuer);
+  }
+  return simnet;
+}
+const valueCases = [
+  ['uint', 'uint128', '100'], ['uint', 'uint128', '340_282_366_920_938_463_463_374_607_431_768_211_455'], ['uint', 'uint128', '7u'],
+  ['int', 'int128', '-5'], ['int', 'int128', '-170141183460469231731687303715884105728'],
+  ['bool', 'bool', 'true'], ['bool', 'bool', 'false'],
+  ['principal', 'principal', "'ST2CY5V39NHDPWSXMW9QDT3HC3GD6Q6XX4CFRK9AG"], ['principal', 'principal', '.clarity_coin'],
+  ['principal', 'principal', "'SP2QEZ06AGJ3RKJPBV14SY1V5BBFNAW33D96YPGZF.BNS-V2"],
+  ['Buff<4>', {buffer: {length: 4}}, '0x0102ff'], ['Buff<4>', {buffer: {length: 4}}, '0x'],
+  ['Ascii<16>', {'string-ascii': {length: 16}}, String.raw`"a \"b\" \\ c\n"`], ['Ascii<1>', {'string-ascii': {length: 1}}, '""'],
+  ['Utf8<8>', {'string-utf8': {length: 8}}, String.raw`u"caf\u{e9} \u{1f600}"`],
+  ['uint?', {optional: 'uint128'}, 'none'], ['uint?', {optional: 'uint128'}, 'some(1)'],
+  ['Result<uint, Ascii<4>>', {response: {ok: 'uint128', error: {'string-ascii': {length: 4}}}}, 'ok(2)'],
+  ['Result<uint, Ascii<4>>', {response: {ok: 'uint128', error: {'string-ascii': {length: 4}}}}, 'err("no")'],
+  ['List<uint, 3>', {list: {type: 'uint128', length: 3}}, '[]'], ['List<uint, 3>', {list: {type: 'uint128', length: 3}}, '[1, 2, 3]'],
+  ['List<List<int, 2>, 2>', {list: {type: {list: {type: 'int128', length: 2}}, length: 2}}, '[[1], [-1, 2]]'],
+  ['{ amount_due: uint, who: principal, memo: Buff<2>? }', {tuple: [{name: 'amount-due', type: 'uint128'}, {name: 'memo', type: {optional: {buffer: {length: 2}}}}, {name: 'who', type: 'principal'}]},
+    "{ who: 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5, amount_due: 7, memo: none }"],
+  ['{ `Raw_Field`: uint }', {tuple: [{name: 'Raw_Field', type: 'uint128'}]}, '{ `Raw_Field`: 1 }'],
+];
+// A contract of constants, compiled natively with Clarinet: the Clarity of each, by its name.
+const constantsOf = (name, constants) => {
+  const folder = join(temporary, `values-${name}`);
+  mkdirSync(folder, {recursive: true});
+  const source = `contract Values {\n${constants.map(([type, literal], i) => `    const V${i}: ${type} = ${literal};\n`).join('')}}\n`;
+  writeFileSync(join(folder, 'Values.luc'), source);
+  const run = spawnSync(compiler, ['Values.luc', '--clarinet', clarinet, '--message-format', 'json'], {cwd: folder, encoding: 'utf8'});
+  return {status: run.status, stderr: run.stderr, written: Object.fromEntries([...run.stdout.matchAll(/^\(define-constant V(\d+) (.*)\)$/gm)].map(([, i, value]) => [i, value]))};
+};
+const valueFailures = message => failures.push(`values: ${message}`);
+const converted = valueCases.map(([, abi, literal]) => lucidc.value({lucid: literal, type: abi, deployer: DEPLOYER}));
+for (const [i, out] of converted.entries()) if (out.error) valueFailures(`${valueCases[i][2]}: refused, ${out.error}`);
+// What the compiler writes, and Clarinet validates; the deployer's contract written `.name`.
+const deployerRelative = clarity => clarity.replaceAll(`'${DEPLOYER}.`, '.');
+const written = constantsOf('literals', valueCases.map(([type, , literal]) => [type, literal]));
+const printed = constantsOf('printed', valueCases.map(([type], i) => [type, converted[i].lucid ?? '0']));
+if (written.status !== 0 || printed.status !== 0) valueFailures(`refused natively:\n${written.stderr}${printed.stderr}`);
+// The same Clarity, or, for a tuple written in another order than Clarity's, the same value.
+const sameClarity = (mine, native) => deployerRelative(mine) === native
+  || isDeepStrictEqual(lucidc.value({clarity: mine, deployer: DEPLOYER}).value, lucidc.value({clarity: native, deployer: DEPLOYER}).value);
+for (const [i, [, abi, literal]] of valueCases.entries()) {
+  const out = converted[i];
+  if (out.error) continue;
+  if (!sameClarity(out.clarity, written.written[i])) valueFailures(`${literal}: the Clarity is ${out.clarity}, natively ${written.written[i]}`);
+  if (!sameClarity(printed.written[i], written.written[i])) valueFailures(`${literal}: written ${out.lucid} in Lucid, which compiles natively to ${printed.written[i]}, not ${written.written[i]}`);
+  const read = lucidc.value({clarity: written.written[i], type: abi, deployer: DEPLOYER});
+  if (!isDeepStrictEqual(read.value, out.value)) valueFailures(`${literal}: its Clarity reads back as ${JSON.stringify(read)}`);
+}
+// The VM: each value an argument of its type, given back as it is.
+const echoes = `contract Echo {\n${valueCases.map(([type], i) => `    readonly fn echo_${i}(x: ${type}): ${type} {\n        return x;\n    }\n`).join('')}}\n`;
+const echoProject = lucidc.build({files: {'lucid.json': '{"contracts": [{"name": "echo", "source": "Echo.luc"}]}', 'Echo.luc': echoes}});
+if (echoProject.diagnostics.length) valueFailures(`the contract Echo: ${echoProject.diagnostics.map(d => d.rendered).join('\n')}`);
+const echoSimnet = await simnetOf(deployments({manifest: '{}', files: {}, contracts: echoProject.contracts}));
+const echoFunctions = echoProject.contracts[0].functions;
+for (const [i, [, abi, literal]] of valueCases.entries()) {
+  const out = converted[i];
+  if (out.error) continue;
+  const fn = echoFunctions[i];
+  if (fn.clarity !== `echo-${i}` || !isDeepStrictEqual(fn.args[0].type.abi, abi)) valueFailures(`echo_${i}: ${JSON.stringify(fn)}`);
+  try {
+    const r = echoSimnet.callReadOnlyFn(`${DEPLOYER}.echo`, fn.clarity, [out.value], DEPLOYER);
+    const back = lucidc.value({value: r.result, type: abi, deployer: DEPLOYER});
+    if (back.lucid !== out.lucid || back.clarity !== out.clarity) valueFailures(`${literal}: the VM gives back ${back.lucid}, ${back.clarity}`);
+  } catch (e) {
+    valueFailures(`${literal}: the VM refuses it: ${String(e?.message ?? e).split('\n')[0]}`);
+  }
+}
+// Refused: the native diagnostic, its message as the panel writes it, its range in the literal.
+const refusedValues = [
+  ['uint', 'uint128', '-1'], ['uint', 'uint128', '1u0'], ['uint', 'uint128', 'none'], ['int', 'int128', '170141183460469231731687303715884105728'],
+  ['Ascii<2>', {'string-ascii': {length: 2}}, '"abc"'], ['Buff<2>', {buffer: {length: 2}}, '0x0'],
+  ['uint?', {optional: 'uint128'}, 'some(nope)'], ['List<uint, 2>', {list: {type: 'uint128', length: 2}}, '[1, 2, 3]'],
+  ['{ a: uint }', {tuple: [{name: 'a', type: 'uint128'}]}, '{ a: 1, b: 2 }'], ['bool', 'bool', 'tru'], ['principal', 'principal', "'"],
+  ['Result<bool, uint>', {response: {ok: 'bool', error: 'uint128'}}, 'ok(1)'],
+];
+for (const [type, abi, literal] of refusedValues) {
+  const out = lucidc.value({lucid: literal, type: abi, deployer: DEPLOYER});
+  const folder = join(temporary, 'values-refused');
+  mkdirSync(folder, {recursive: true});
+  const head = `contract Value {\n    const VALUE: ${type} =\n`;
+  writeFileSync(join(folder, 'Value.luc'), `${head}${literal}\n;\n}\n`);
+  const run = spawnSync(compiler, ['Value.luc', '--clarinet', clarinet, '--message-format', 'json'], {cwd: folder, encoding: 'utf8'});
+  const native = run.stderr.split('\n').filter(Boolean).map(l => JSON.parse(l)).find(d => d.severity === 'error');
+  if (run.status === 0 || !native) { valueFailures(`${literal}: compiles natively`); continue; }
+  let message = native.message.replace('constant `VALUE` is annotated ', 'the parameter is ');
+  for (const advice of ['; the value is optional: ', '. To return to the declared bound']) if (message.includes(advice)) message = message.slice(0, message.indexOf(advice));
+  const chars = offset => [...Buffer.from(literal).subarray(0, offset - Buffer.byteLength(head)).toString()].length;
+  const at = native.range && native.range.start.line === 3 ? [chars(native.range.start.offset), chars(native.range.end.offset)] : [0, [...literal].length];
+  if (out.error !== message || JSON.stringify(out.at) !== JSON.stringify(at)) valueFailures(`${literal} refused as ${JSON.stringify(out)}, natively ${message} at ${JSON.stringify(at)}`);
+}
+// A character outside ASCII in an ASCII string: natively, Clarinet refuses the Clarity; the panel,
+// reading it.
+const nonAscii = lucidc.value({lucid: '"café"', type: {'string-ascii': {length: 4}}, deployer: DEPLOYER});
+const clarinetRefuses = constantsOf('non-ascii', [['Ascii<4>', '"café"']]);
+if (clarinetRefuses.status === 0 || !/non-ASCII/.test(clarinetRefuses.stderr) || nonAscii.error !== 'a character outside ASCII: a string-ascii cannot hold it') valueFailures(`"café": ${JSON.stringify(nonAscii)}, natively ${clarinetRefuses.stderr}`);
+// Expressions: natively, a constant; in the panel, no value.
+for (const [type, abi, literal] of [['int', 'int128', '1 + 2'], ['uint', 'uint128', 'block.height'], ['principal', 'principal', 'tx.sender'], ['uint?', {optional: 'uint128'}, 'some(1 + 1)']]) {
+  const out = lucidc.value({lucid: literal, type: abi, deployer: DEPLOYER});
+  const native = constantsOf('expression', [[type, literal]]);
+  if (native.status !== 0) valueFailures(`${literal}: refused natively`);
+  if (!out.error?.startsWith('a literal is expected')) valueFailures(`${literal}: ${JSON.stringify(out)}`);
+}
+// A Clarity value that does not fit: refused by the module, and by the VM as an argument.
+const unfit = [['int128', 'u5'], ['uint128', '-5'], [{buffer: {length: 4}}, '0x0102030405'], [{'string-ascii': {length: 16}}, 'u"a"'],
+  [{list: {type: 'uint128', length: 3}}, '(list u1 u2 u3 u4)'], [{optional: 'uint128'}, '(some -1)'], [{tuple: [{name: 'amount-due', type: 'uint128'}, {name: 'memo', type: {optional: {buffer: {length: 2}}}}, {name: 'who', type: 'principal'}]}, '{ amount-due: u1, who: tx-sender }'],
+  [{tuple: [{name: 'amount-due', type: 'uint128'}, {name: 'memo', type: {optional: {buffer: {length: 2}}}}, {name: 'who', type: 'principal'}]}, `{ amount-due: u1, memo: none, who: '${DEPLOYER}, extra: u2 }`]];
+let unfitRefused = 0;
+for (const [abi, clarity] of unfit) {
+  const out = lucidc.value({clarity, type: abi, deployer: DEPLOYER});
+  if (!out.error) { valueFailures(`${clarity}: not refused as ${JSON.stringify(abi)}`); continue; }
+  const loose = lucidc.value({clarity, deployer: DEPLOYER});
+  const i = valueCases.findIndex(c => JSON.stringify(c[1]) === JSON.stringify(abi));
+  if (loose.error || i < 0) continue;  // not a value at all, which the VM is never given
+  unfitRefused++;
+  try {
+    echoSimnet.callReadOnlyFn(`${DEPLOYER}.echo`, `echo-${i}`, [loose.value], DEPLOYER);
+    valueFailures(`${clarity}: the VM takes it as ${JSON.stringify(abi)}`);
+  } catch { /* refused by the VM too */ }
+}
+// The functions of each project that the native build validates, against its simnet.
+const functionTally = {projects: 0, contracts: 0, functions: 0, unknown: 0};
+for (const [i, p] of projects.entries()) {
+  if (builds[i].status !== 0 || p.judged) continue;
+  const out = lucidc.build(inputs[i]);
+  const problem = message => failures.push(`${p.where} (functions): ${message}`);
+  const plan = deployments({manifest: inputs[i].files['lucid.json'], files: Object.fromEntries(Object.entries(inputs[i].files).map(([path, t]) => [path.split(sep).join('/'), t])), contracts: out.contracts, traits: sdkTraits});
+  let simnet;
+  try {
+    simnet = await simnetOf(plan);
+  } catch (e) {
+    problem(`not deployed: ${String(e?.message ?? e).split('\n')[0]}`);
+    continue;
+  }
+  functionTally.projects++;
+  const interfaces = simnet.getContractsInterfaces();
+  const described = [...out.contracts.map(c => [`${DEPLOYER}.${c.name}`, c.functions]),
+    ...out.dependencies.map(d => [plan.deployments.find(e => !e.lucid && (e.issuer === DEPLOYER ? e.name : e.id) === d.name)?.id, d.functions])];
+  for (const [id, functions] of described) {
+    functionTally.contracts++;
+    const deployedFns = interfaces.get(id)?.functions.filter(f => f.access !== 'private');
+    if (!deployedFns) { problem(`${id} is not deployed`); continue; }
+    if (!isDeepStrictEqual(functions.map(f => f.clarity).sort(), deployedFns.map(f => f.name).sort())) {
+      problem(`${id}: the functions ${functions.map(f => f.clarity)}, deployed ${deployedFns.map(f => f.name)}`);
+      continue;
+    }
+    for (const f of functions) {
+      functionTally.functions++;
+      const real = deployedFns.find(d => d.name === f.clarity);
+      const known = abi => !JSON.stringify(abi).includes('"unknown"');
+      if (f.access !== real.access) problem(`${id}.${f.clarity}: ${f.access}, deployed ${real.access}`);
+      if (!isDeepStrictEqual(f.args.map(a => [a.clarity, a.type.abi]), real.args.map(a => [a.name, a.type]))) problem(`${id}.${f.clarity}: the parameters ${JSON.stringify(f.args)}, deployed ${JSON.stringify(real.args)}`);
+      if (!known(f.result.abi)) functionTally.unknown++;
+      else if (!isDeepStrictEqual(f.result.abi, real.outputs.type)) problem(`${id}.${f.clarity}: the result ${JSON.stringify(f.result.abi)}, deployed ${JSON.stringify(real.outputs.type)}`);
+    }
+  }
+}
+
 if (failures.length) {
   console.error(failures.join('\n\n'));
   process.exit(1);
@@ -609,6 +802,9 @@ console.log(`wasm: ${projects.length} projects (${manifests.length} manifests of
 console.log(`wasm: with Clarinet, ${fed.projects} projects given the report of clarinet check (${fed.judged} that only Clarinet judges, ${fed.annotated} with the report of their annotated copies): ` +
   `every diagnostic of lucidc build, ${fed.lints} lints of Clarinet relayed at their Lucid source, ${fed.idle} @allow of a lint that silences nothing, ${fed.errors} errors of Clarinet at their place; ` +
   `${fed.validated} validated`);
+console.log(`wasm: the run panel, ${valueCases.length} Lucid literals of every type converted by value as lucidc compiles them in a constant that Clarinet validates, written back in Lucid to the same Clarity, read back from it, and given back by the VM as an argument of their type; ` +
+  `${refusedValues.length} literals refused with the native message at its range, one with a character that only Clarinet refuses natively, 4 expressions refused, ${unfit.length} Clarity values that do not fit refused (${unfitRefused} by the VM too) · ` +
+  `${functionTally.projects} projects deployed in a simnet as the page deploys them: ${functionTally.functions} functions of ${functionTally.contracts} contracts and dependencies with the names, access, parameters and types deployed (${functionTally.unknown} results left unknown)`);
 if (checks) {
   const sorted = [...checks.times].sort((a, b) => a - b);
   console.log(`wasm: Clarinet's check for the playground, ${checks.bytes} bytes, ${checks.gzip} gzip, instantiation ${ms(checks.instantiated)} · ${checks.projects} projects checked as the page checks them: ` +

@@ -10,14 +10,16 @@
 //   const {manifest, error} = lucidc.edit({manifest: text, add: ['contracts', {name, source}]});
 //   const step = lucidc.deps({add: 'SP….name', manifest: text, answers});  // next, files or error
 //   const {lints} = lucidc.linter();     // the lints that a build gives Clarinet
+//   const {value, lucid, clarity} = lucidc.value({lucid: '100', type: 'uint128', deployer});
 //
 // The module imports nothing. A trap is a fault of the compiler: load it again after one.
 export async function load(bytes) {
   const {instance} = await WebAssembly.instantiate(bytes, {});
-  const {memory, lucid_alloc, lucid_compile, lucid_build, lucid_edit, lucid_deps, lucid_linter, lucid_free} = instance.exports;
+  const {memory, lucid_alloc, lucid_compile, lucid_build, lucid_edit, lucid_deps, lucid_linter, lucid_value, lucid_free} = instance.exports;
   // The output of an entry of the module for an input.
   const call = (entry, input) => {
-    const text = new TextEncoder().encode(JSON.stringify(input));
+    // A value of the SDK holds its integers as BigInt: written as their digits.
+    const text = new TextEncoder().encode(JSON.stringify(input, (_, v) => (typeof v === 'bigint' ? v.toString() : v)));
     const at = lucid_alloc(text.length);
     new Uint8Array(memory.buffer, at, text.length).set(text);
     const out = entry(at, text.length);
@@ -40,5 +42,9 @@ export async function load(bytes) {
     deps: input => call(lucid_deps, input),
     // The settings of Clarinet's linter that a build gives Clarinet: `{lints: {panic: false, …}}`.
     linter: () => call(lucid_linter, {}),
+    // A value of the run panel: a Lucid literal compiled as a constant of its type, a Clarity value
+    // checked against it, a value of the SDK, a value to start from, an event or a name; each
+    // written in Lucid and in Clarity, the value in the JSON of the SDK.
+    value: input => call(lucid_value, input),
   };
 }

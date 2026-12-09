@@ -46,7 +46,18 @@
 // (`src/Token.luc`), and `annotated`, the copy of its Clarity that checks the Lucid annotations,
 // when it differs; none when a stage of Lucid or `deny_warnings` refuses the build. `validated`:
 // true when `clarinet` is given and accepts the contracts, and `clarinet_annotated` too when a
-// contract has an annotated copy.
+// contract has an annotated copy. For the run panel (v0.16, step 16c), each contract has its
+// `functions`, and `dependencies` lists the Clarity dependencies of the manifest, each with its
+// `name` and its `functions`, once the contracts are built:
+//   {"name": "set_fee", "clarity": "set-fee", "access": "public",
+//    "args": [{"name": "fee", "clarity": "fee", "type": TYPE}], "result": TYPE}
+// the public and read-only functions in the order of the source (of the interface for a
+// dependency), each by its Lucid name and the name that it publishes, `@name` included, and its
+// parameters likewise; a TYPE is {"abi": …, "lucid": "uint", "clarity": "uint"}, the type as
+// Clarinet writes it in an interface and as each language writes it. The types are those that
+// the type checker infers, in the interface that tests/oracle.mjs compares with Clarinet's; a
+// dependency's are those of its interface, `deps/ID.json`, or of its source, its results then
+// unknown, as the compiler types its calls.
 //
 // `linter`, the settings of Clarinet's linter that a build gives Clarinet, the `[linter.lints]` of
 // its Clarinet.toml (validate.rs), for Clarinet's check (v0.16, step 16f). Output, JSON:
@@ -82,15 +93,39 @@
 // in the order of `deps add` (the contract asked for first), and the changes of the manifest to
 // make with `edit`; nothing is written before.
 //
-// In WebAssembly (wasm/build.sh), seven functions: `lucid_alloc(len)` gives a buffer for the
+// `value`, a value of the run panel (v0.16, step 16c), from one of five forms, each with
+// `"deployer": "ST…"`, the address under which `.name` is a contract (value.rs). Input, JSON:
+//   {"lucid": "100", "type": TYPE}     a Lucid literal, compiled as a constant of that type
+//   {"clarity": "u100", "type": TYPE}  a Clarity value, as in Clarinet's console, checked against it
+//   {"value": VALUE, "type": TYPE}     a value that the SDK gives, `type` optional
+//   {"sample": TYPE}                   a value to start from, for a parameter of that type
+//   {"event": EVENT}                   an event of a call, as the SDK gives it
+//   {"name": "clarity-coin"}           a name of Clarity, a token's, as each language writes it
+// TYPE is the `abi` of a type of `build`, a type as Clarinet writes it in an interface; VALUE a
+// value in the JSON of @stacks/transactions, the SDK's (`{"type": "uint", "value": "100"}`).
+// Output, JSON: {"value": VALUE, "lucid": "100", "clarity": "u100"}, the value and how each
+// language writes it where TYPE stands, a uint without its `u` in Lucid where TYPE is known; for an
+// event, {"lucid": "clarity_coin.mint(100, …)", "clarity": "(ft-mint? clarity-coin u100 …)"},
+// the operation that emits it, or {} for an event of another kind; for a name,
+// {"lucid": "clarity_coin", "clarity": "clarity-coin"}; or {"error": "…", "at":
+// [start, end]}, why not, and the range of the text given where, in characters, when it has one.
+// A Lucid literal is compiled as the compiler compiles `const VALUE: T = <literal>;`, its errors
+// those of the compiler, then read from the Clarity written for it: an expression that is not a
+// literal is refused. A trait reference takes a contract.
+//
+// In WebAssembly (wasm/build.sh), eight functions: `lucid_alloc(len)` gives a buffer for the
 // input, `lucid_compile(ptr, len)`, `lucid_build(ptr, len)`, `lucid_edit(ptr, len)`,
-// `lucid_deps(ptr, len)` and `lucid_linter(ptr, len)` take it and return a buffer, a length of 4
-// bytes, little endian, then the output, which `lucid_free(ptr, 4 + length)` releases
-// (wasm/lucidc.mjs).
+// `lucid_deps(ptr, len)`, `lucid_linter(ptr, len)` and `lucid_value(ptr, len)` take it and return
+// a buffer, a length of 4 bytes, little endian, then the output, which `lucid_free(ptr, 4 +
+// length)` releases (wasm/lucidc.mjs).
+use crate::ast::{DeclKind, Origin, Type};
 use crate::clarinet::{self, Reported};
-use crate::diagnostics::{Diagnostic, Failure, Stage};
+use crate::diagnostics::{Diagnostic, Failure, Severity, Stage};
+use crate::types::{self, Ty};
+use crate::value;
 use crate::{
-    clarity_version, compile_input, docs, fetch, manifest, modules, warnings_of, Contract, EPOCH,
+    clarity_version, compile_input, docs, fetch, manifest, modules, names, warnings_of, Contract,
+    EPOCH,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -133,11 +168,16 @@ fn lucid_json() -> String {
 
 // The output for an input, both JSON.
 pub fn compile(input: &str) -> String {
-    output(serde_json::from_str::<Input>(input).map(|input| (run(input), false)))
+    output(
+        serde_json::from_str::<Input>(input).map(|input| (run(input), false)),
+        None,
+    )
 }
 // The output of `build` for an input, both JSON.
 pub fn build(input: &str) -> String {
-    output(serde_json::from_str::<Project>(input).map(build_project))
+    let mut dependencies = vec![];
+    let built = serde_json::from_str::<Project>(input).map(|p| build_project(p, &mut dependencies));
+    output(built, Some(dependencies))
 }
 // The output of `linter`, whatever the input.
 pub fn linter(_input: &str) -> String {
@@ -154,6 +194,159 @@ pub fn edit(input: &str) -> String {
     };
     format!(r#"{{"{key}":{}}}"#, serde_json::Value::from(value))
 }
+// The output of `value` for an input, both JSON.
+pub fn value(input: &str) -> String {
+    run_value(input).unwrap_or_else(|(message, at)| match at {
+        Some((start, end)) => format!(
+            r#"{{"error":{},"at":[{start},{end}]}}"#,
+            value::text(&message)
+        ),
+        None => format!(r#"{{"error":{}}}"#, value::text(&message)),
+    })
+}
+type Refusal = (String, Option<(usize, usize)>);
+fn run_value(input: &str) -> Result<String, Refusal> {
+    use serde_json::Value as Json;
+    let wrong = |what: &str| (format!("the input of the playground: {what}"), None);
+    let input: Json = serde_json::from_str(input).map_err(|e| wrong(&e.to_string()))?;
+    let fields = input.as_object().ok_or_else(|| wrong("not an object"))?;
+    let keys = [
+        "lucid", "clarity", "value", "sample", "event", "name", "type", "deployer",
+    ];
+    if let Some(key) = fields.keys().find(|k| !keys.contains(&k.as_str())) {
+        return Err(wrong(&format!("unknown field `{key}`")));
+    }
+    let deployer = fields.get("deployer").and_then(Json::as_str);
+    let ty = fields.get("type").map_or(Ty::Unknown, types::from_written);
+    let text = |key: &str| fields.get(key).and_then(Json::as_str);
+    // The two spellings of a value, an event or a name.
+    let pair = |lucid: &str, clarity: &str| {
+        format!(
+            r#"{{"lucid":{},"clarity":{}}}"#,
+            value::text(lucid),
+            value::text(clarity)
+        )
+    };
+    let found = if let Some(literal) = text("lucid") {
+        from_lucid(literal, &ty, deployer)?
+    } else if let Some(written) = text("clarity") {
+        let read =
+            value::read(written, deployer).map_err(|(why, from, to)| (why, Some((from, to))))?;
+        let whole = (0, written.chars().count());
+        value::fits(&read, &ty).map_err(|why| (why, Some(whole)))?;
+        read
+    } else if let Some(given) = fields.get("value") {
+        value::from_sdk(given).map_err(|why| (why, None))?
+    } else if let Some(sample) = fields.get("sample") {
+        let ty = types::from_written(sample);
+        let found = value::sample(&ty, deployer.unwrap_or_default());
+        return Ok(written(&found, &ty, deployer));
+    } else if let Some(event) = fields.get("event") {
+        return Ok(match value::event(event, deployer) {
+            Some((lucid, clarity)) => pair(&lucid, &clarity),
+            None => "{}".into(),
+        });
+    } else if let Some(name) = text("name") {
+        return Ok(pair(&names::writing(name), name));
+    } else {
+        return Err(wrong(
+            "`lucid`, `clarity`, `value`, `sample`, `event` or `name`",
+        ));
+    };
+    Ok(written(&found, &ty, deployer))
+}
+fn written(found: &value::Value, ty: &Ty, deployer: Option<&str>) -> String {
+    format!(
+        r#"{{"value":{},"lucid":{},"clarity":{}}}"#,
+        value::to_sdk(found),
+        value::text(&value::lucid(found, ty, deployer)),
+        value::text(&value::clarity(found)),
+    )
+}
+const EXPRESSION: &str = "a literal is expected, such as `1`, `some(1)`, `[1, 2]` or `{ a: 1 }`: \
+                          the panel does not compute an expression";
+// A Lucid literal of type `ty`, compiled as the compiler compiles a constant of that type, alone
+// in a contract, then read from the Clarity that it writes for it: the errors of the compiler at
+// their range in the literal; an expression that is not a literal refused, as the Clarity written
+// for it is no value.
+fn from_lucid(text: &str, ty: &Ty, deployer: Option<&str>) -> Result<value::Value, Refusal> {
+    let head = format!(
+        "contract Value {{\n    const VALUE: {} =\n",
+        value::declarable(ty)
+    );
+    let source = format!("{head}{text}\n;\n}}\n");
+    let (contracts, diagnostics) = run(Input {
+        file: "Value.luc".into(),
+        source,
+        files: BTreeMap::new(),
+        dependencies: vec![],
+        contract_name: None,
+        doc_comments: None,
+    });
+    let chars = |bytes: usize| text.get(..bytes).map_or(0, |t| t.chars().count());
+    let whole = Some((0, text.chars().count()));
+    if text.trim().is_empty() {
+        return Err(("a value is expected".to_owned(), whole));
+    }
+    if let Some(error) = diagnostics
+        .iter()
+        .find(|d| matches!(d.severity, Severity::Error))
+    {
+        let inside = |offset: usize| (head.len()..=head.len() + text.len()).contains(&offset);
+        let at = error
+            .location
+            .as_ref()
+            .filter(|l| inside(l.start.offset) && inside(l.end.offset));
+        let at = at.map(|l| {
+            (
+                chars(l.start.offset - head.len()),
+                chars(l.end.offset - head.len()),
+            )
+        });
+        // The type expected, then what the compiler found; its advice is for a source.
+        let mut message = error
+            .message
+            .replace("constant `VALUE` is annotated ", "the parameter is ");
+        for advice in [
+            "; the value is optional: ",
+            ". To return to the declared bound",
+        ] {
+            if let Some(at) = message.find(advice) {
+                message.truncate(at);
+            }
+        }
+        return Err((message, at.or(whole)));
+    }
+    let clarity = contracts
+        .first()
+        .and_then(|c| c["clarity"].as_str())
+        .unwrap_or_default();
+    let written = clarity
+        .trim_end()
+        .strip_prefix("(define-constant VALUE ")
+        .and_then(|t| t.strip_suffix(')'));
+    // What the Clarity holds that no value is: an expression, or a character that Clarinet
+    // refuses in an ASCII string.
+    let found = written.map(|t| value::read(t, deployer)).map_or_else(
+        || Err(EXPRESSION.to_owned()),
+        |read| match read {
+            Ok(found) => Ok(found),
+            Err((why, ..)) if why == value::NOT_ASCII => Err(why),
+            Err(_) => Err(EXPRESSION.to_owned()),
+        },
+    );
+    let found = found.map_err(|why| (why, whole))?;
+    value::fits(&found, ty).map_err(|why| {
+        let why = if why == value::CONTRACT_EXPECTED {
+            why
+        } else {
+            format!("the value: {why}")
+        };
+        (why, whole)
+    })?;
+    Ok(found)
+}
+
 // The output of `deps` for an input, both JSON.
 pub fn deps(input: &str) -> String {
     let out = fetching(input).unwrap_or_else(|e| serde_json::json!({ "error": e }));
@@ -275,21 +468,27 @@ fn edit_manifest(input: &str) -> Result<String, String> {
 
 // What an entry gives: its contracts and its diagnostics, and whether Clarinet validated them.
 type Built = ((Vec<serde_json::Value>, Vec<Diagnostic>), bool);
-fn output(result: serde_json::Result<Built>) -> String {
+fn output(
+    result: serde_json::Result<Built>,
+    dependencies: Option<Vec<serde_json::Value>>,
+) -> String {
     let ((contracts, diagnostics), validated) = result.unwrap_or_else(|e| {
         let refusal = Diagnostic::error(Stage::Cli, format!("the input of the playground: {e}"));
         ((vec![], vec![refusal]), false)
     });
     // Each diagnostic as `--message-format json` writes it, its fields in their order.
     let diagnostics: Vec<String> = diagnostics.iter().map(Diagnostic::json).collect();
+    let dependencies = dependencies
+        .map(|d| format!(r#","dependencies":{}"#, serde_json::Value::Array(d)))
+        .unwrap_or_default();
     format!(
-        r#"{{"validated":{validated},"contracts":{},"diagnostics":[{}]}}"#,
+        r#"{{"validated":{validated},"contracts":{},"diagnostics":[{}]{dependencies}}}"#,
         serde_json::Value::Array(contracts),
         diagnostics.join(",")
     )
 }
 // The contracts of the output: name, file and Clarity, and the annotated copy of the Clarity when
-// it differs.
+// it differs; the functions that the run panel calls.
 fn contracts_of(contracts: &[Contract]) -> Vec<serde_json::Value> {
     contracts
         .iter()
@@ -298,11 +497,143 @@ fn contracts_of(contracts: &[Contract]) -> Vec<serde_json::Value> {
                 "name": c.name,
                 "file": c.path.display().to_string(),
                 "clarity": c.built.program.text,
+                "functions": functions_of(c),
             });
             if c.built.probe.text != c.built.program.text {
                 out["annotated"] = c.built.probe.text.clone().into();
             }
             out
+        })
+        .collect()
+}
+// The public and read-only functions of a contract, in the order of its source: their Lucid names
+// and those they publish, and their types as the type checker infers them, in the interface that
+// Clarinet writes (`interface`). A trait reference is written as the source writes it.
+fn functions_of(c: &Contract) -> Vec<serde_json::Value> {
+    let inferred = c.interface["functions"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let declared = c.module.decls.iter().filter(|d| d.origin == Origin::Source);
+    let declared = declared.filter_map(|d| match &d.kind {
+        DeclKind::Fn(vis, name, params, ..) if vis == "public" || vis == "readonly" => {
+            Some((name, params))
+        }
+        _ => None,
+    });
+    declared
+        .filter_map(|(name, params)| {
+            let clarity = name.clarity();
+            let f = inferred.iter().find(|f| f["name"] == clarity.as_str())?;
+            let types = f["args"].as_array()?;
+            let args = params.iter().zip(types).map(|((n, t), a)| {
+                let written = match t {
+                    Type::Trait(alias) => Some(format!("Trait<{alias}>")),
+                    _ => None,
+                };
+                argument(n.to_string(), &n.clarity(), typed(&a["type"], written))
+            });
+            let result = typed(&f["outputs"]["type"], None);
+            let access = f["access"].as_str().unwrap_or_default();
+            let args = args.collect();
+            Some(function(name.to_string(), &clarity, access, args, result))
+        })
+        .collect()
+}
+// A function of the run panel, and a parameter.
+fn function(
+    name: String,
+    clarity: &str,
+    access: &str,
+    args: Vec<serde_json::Value>,
+    result: serde_json::Value,
+) -> serde_json::Value {
+    serde_json::json!({ "name": name, "clarity": clarity, "access": access, "args": args, "result": result })
+}
+fn argument(name: String, clarity: &str, ty: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({ "name": name, "clarity": clarity, "type": ty })
+}
+// A type of an interface, and how each language writes it.
+fn typed(abi: &serde_json::Value, lucid: Option<String>) -> serde_json::Value {
+    let ty = types::from_written(abi);
+    let lucid = lucid.unwrap_or_else(|| ty.to_string());
+    serde_json::json!({ "abi": abi, "lucid": lucid, "clarity": value::clarity_type(&ty) })
+}
+// The Clarity dependencies of a manifest, each with its public and read-only functions: those of
+// its interface, beside it, when it holds them, or those of its source, their results unknown;
+// each named in Lucid as a source calls it (`get_last_token_id`), between backticks when no Lucid
+// spelling gives its name.
+fn dependencies_of(setup: &manifest::Setup, modules: &modules::Modules) -> Vec<serde_json::Value> {
+    let read = |path: &Path| modules.sources.read(path).ok();
+    let functions = |path: &Path| match read(&path.with_extension("json")) {
+        Some(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(interface) if interface["functions"].is_array() => Some(interfaced(&interface)),
+            _ => read(path).map(|source| from_source(&source)),
+        },
+        None => read(path).map(|source| from_source(&source)),
+    };
+    setup
+        .deps
+        .iter()
+        .map(|(id, path)| {
+            let functions = functions(path).unwrap_or_default();
+            serde_json::json!({ "name": id, "functions": functions })
+        })
+        .collect()
+}
+// The functions of an interface as Clarinet writes it.
+fn interfaced(interface: &serde_json::Value) -> Vec<serde_json::Value> {
+    let listed = interface["functions"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let callable = listed.iter().filter(|f| f["access"] != "private");
+    callable
+        .map(|f| {
+            let clarity = f["name"].as_str().unwrap_or_default();
+            let args = f["args"].as_array().map_or(&[][..], Vec::as_slice).iter();
+            let args = args.map(|a| {
+                let name = a["name"].as_str().unwrap_or_default();
+                argument(names::writing(name), name, typed(&a["type"], None))
+            });
+            let result = typed(&f["outputs"]["type"], None);
+            let access = f["access"].as_str().unwrap_or_default();
+            function(
+                names::writing(clarity),
+                clarity,
+                access,
+                args.collect(),
+                result,
+            )
+        })
+        .collect()
+}
+// The functions of a Clarity source, as the compiler reads them: their parameters typed, their
+// results unknown.
+fn from_source(source: &str) -> Vec<serde_json::Value> {
+    let Some(read) = names::Interface::from_clarity(source) else {
+        return vec![];
+    };
+    let functions = read.signatures.functions.iter();
+    functions
+        .map(|(clarity, signature)| {
+            let args = signature.params.iter().map(|(lucid, ty)| {
+                // The reader names a parameter by the Lucid writing of its Clarity name.
+                let name = (lucid.strip_prefix('`').and_then(|n| n.strip_suffix('`')))
+                    .map_or_else(|| names::publish(lucid), str::to_owned);
+                argument(lucid.clone(), &name, typed(&types::interface(ty), None))
+            });
+            let access = if read.read_only.contains(clarity) {
+                "read_only"
+            } else {
+                "public"
+            };
+            let result = typed(&types::interface(&signature.result), None);
+            function(
+                names::writing(clarity),
+                clarity,
+                access,
+                args.collect(),
+                result,
+            )
         })
         .collect()
 }
@@ -350,7 +681,7 @@ fn run(input: Input) -> (Vec<serde_json::Value>, Vec<Diagnostic>) {
 // warnings, refused under `deny_warnings`; with what Clarinet's check found, its errors or its
 // lints, read as the command line reads `clarinet check` (clarinet.rs, validate.rs). Whether
 // Clarinet validated the contracts.
-fn build_project(project: Project) -> Built {
+fn build_project(project: Project, dependencies: &mut Vec<serde_json::Value>) -> Built {
     let mut modules = modules::Modules::default();
     for (file, text) in &project.files {
         modules.sources.open(Path::new(file), text.as_str());
@@ -360,6 +691,7 @@ fn build_project(project: Project) -> Built {
         Ok(built) => built,
         Err(failure) => return ((vec![], failure.0), false),
     };
+    *dependencies = dependencies_of(&setup, &modules);
     let mut validated = false;
     if let Some(found) = &project.clarinet {
         // As validate.rs: the contracts, then their annotated copies once Clarinet accepts the
@@ -483,6 +815,10 @@ mod exports {
     #[no_mangle]
     pub extern "C" fn lucid_linter(ptr: *mut u8, len: usize) -> *mut u8 {
         reply(ptr, len, super::linter)
+    }
+    #[no_mangle]
+    pub extern "C" fn lucid_value(ptr: *mut u8, len: usize) -> *mut u8 {
+        reply(ptr, len, super::value)
     }
     // The output of `entry` for the input at `ptr`, after its length.
     fn reply(ptr: *mut u8, len: usize, entry: fn(&str) -> String) -> *mut u8 {
@@ -821,6 +1157,208 @@ mod tests {
                 "  ],\n  \"dependencies\": [\n    { \"name\": \"SP2.x\", \"source\": \"deps/SP2.x.clar\", \"publish_height\": 7 },\n    { \"name\": \"SP2.y\", \"source\": \"deps/SP2.y.clar\", \"publish_height\": 8 }\n  ]\n}"
             )
         );
+    }
+
+    // The functions that the run panel calls (v0.16, step 16c): those of a contract, in the order
+    // of its source, by their Lucid names and those they publish (`@name` included), typed as the
+    // type checker infers them, a trait reference as the source writes it; those of a Clarity
+    // dependency, from its interface beside it, or from its source, its results unknown.
+    #[test]
+    fn the_functions_of_a_project_are_given_in_both_languages() {
+        let source = "contract Shop {\n    \
+                      trait feed { fn price(): Result<uint, uint>; }\n    \
+                      @name(\"set-fee!\") public fn set_fee(@name(\"new\") new_fee: uint, source: Trait<feed>): Result<bool, uint> { return ok(true); }\n    \
+                      readonly fn quote(item: { unit_price: uint, count: uint }): uint { return item.unit_price * item.count; }\n    \
+                      @allow(unused-private) private fn hidden(): uint { return 1; }\n}\n";
+        let interface = serde_json::json!({"functions": [
+            {"name": "get-last-token-id", "access": "read_only", "args": [],
+             "outputs": {"type": {"response": {"ok": "uint128", "error": "uint128"}}}},
+            {"name": "transfer", "access": "public", "args": [{"name": "id", "type": "uint128"}],
+             "outputs": {"type": {"response": {"ok": "bool", "error": "uint128"}}}},
+            {"name": "helper", "access": "private", "args": [], "outputs": {"type": "bool"}}],
+            "epoch": "Epoch30", "clarity_version": "Clarity3"});
+        let found = built(serde_json::json!({"files": {
+            "lucid.json": r#"{"contracts": [{"name": "shop", "source": "Shop.luc"}], "dependencies": [
+                {"name": "SP2QEZ06AGJ3RKJPBV14SY1V5BBFNAW33D96YPGZF.BNS-V2", "source": "deps/bns.clar"},
+                {"name": "local", "source": "deps/local.clar"}]}"#,
+            "Shop.luc": source,
+            "deps/bns.clar": "(define-read-only (get-last-token-id) (ok u0))\n(define-public (transfer (id uint)) (ok true))\n(define-private (helper) true)\n",
+            "deps/bns.json": interface.to_string(),
+            "deps/local.clar": "(define-public (set-price (new-price uint) (list (list 2 uint))) (ok true))\n",
+        }}));
+        assert_eq!(found["diagnostics"], serde_json::json!([]), "{found}");
+        let functions = &found["contracts"][0]["functions"];
+        assert_eq!(functions.as_array().unwrap().len(), 2, "{functions}");
+        assert_eq!(functions[0]["name"], "set_fee");
+        assert_eq!(functions[0]["clarity"], "set-fee!");
+        assert_eq!(functions[0]["access"], "public");
+        assert_eq!(
+            functions[0]["args"][0],
+            serde_json::json!({"name": "new_fee", "clarity": "new",
+            "type": {"abi": "uint128", "lucid": "uint", "clarity": "uint"}})
+        );
+        assert_eq!(
+            functions[0]["args"][1]["type"],
+            serde_json::json!({"abi": "trait_reference",
+            "lucid": "Trait<feed>", "clarity": "<trait>"})
+        );
+        assert_eq!(functions[0]["result"]["clarity"], "(response bool _)");
+        assert_eq!(functions[1]["access"], "read_only");
+        assert_eq!(
+            functions[1]["args"][0]["type"]["lucid"],
+            "{ count: uint, unit_price: uint }"
+        );
+        assert_eq!(
+            functions[1]["args"][0]["type"]["clarity"],
+            "{ count: uint, unit-price: uint }"
+        );
+        let dependencies = &found["dependencies"];
+        assert_eq!(
+            dependencies[0]["name"],
+            "SP2QEZ06AGJ3RKJPBV14SY1V5BBFNAW33D96YPGZF.BNS-V2"
+        );
+        let bns = dependencies[0]["functions"].as_array().unwrap();
+        assert_eq!(
+            bns.len(),
+            2,
+            "a private function of the interface is not callable"
+        );
+        assert_eq!(bns[0]["name"], "get_last_token_id");
+        assert_eq!(bns[0]["result"]["lucid"], "Result<uint, uint>");
+        let local = &dependencies[1]["functions"][0];
+        assert_eq!(local["name"], "set_price");
+        assert_eq!(
+            local["args"][0],
+            serde_json::json!({"name": "new_price", "clarity": "new-price",
+            "type": {"abi": "uint128", "lucid": "uint", "clarity": "uint"}})
+        );
+        assert_eq!(local["args"][1]["clarity"], "list");
+        assert_eq!(local["result"]["lucid"], "Result<…, …>");
+        // Refused, the project gives no function, and no dependency.
+        let refused = built(serde_json::json!({"files": {"lucid.json": "{", "Shop.luc": source}}));
+        assert_eq!(refused["dependencies"], serde_json::json!([]));
+    }
+
+    // A value of the run panel (v0.16, step 16c): a Lucid literal compiled as a constant of its
+    // type, its errors those of the compiler at their range in the literal, an expression refused,
+    // a trait reference that takes a contract; a Clarity value checked against its type; a value
+    // of the SDK written in both languages, a value to start from, an event, a name; an input that
+    // is not the playground's.
+    #[test]
+    fn a_value_of_the_run_panel_goes_through_the_compiler() {
+        let value = |mut input: serde_json::Value| -> serde_json::Value {
+            input["deployer"] = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM".into();
+            serde_json::from_str(&super::value(&input.to_string())).expect("JSON")
+        };
+        let quote = serde_json::json!({"tuple": [{"name": "amount-due", "type": "uint128"},
+            {"name": "memo", "type": {"optional": {"buffer": {"length": 4}}}},
+            {"name": "seller", "type": "principal"}]});
+        let out = value(serde_json::json!({"type": quote,
+            "lucid": "{ seller: .clarity_coin, memo: some(0x0102), amount_due: 1_000 }"}));
+        assert_eq!(
+            out["lucid"],
+            "{ amount_due: 1000, memo: some(0x0102), seller: .clarity_coin }"
+        );
+        assert_eq!(out["clarity"], "{ amount-due: u1000, memo: (some 0x0102), seller: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.clarity-coin }");
+        assert_eq!(
+            out["value"]["value"]["amount-due"],
+            serde_json::json!({"type": "uint", "value": "1000"})
+        );
+        let refused = |literal: &str, ty: serde_json::Value| {
+            value(serde_json::json!({"lucid": literal, "type": ty}))
+        };
+        assert_eq!(
+            refused("-1", "uint128".into()),
+            serde_json::json!({"error":
+            "the parameter is uint, but its value is of type int; a negative literal cannot be a uint", "at": [0, 2]})
+        );
+        assert_eq!(
+            refused(
+                "[none]",
+                serde_json::json!({"list": {"type": "uint128", "length": 2}})
+            )["error"],
+            "the parameter is List<uint, 2>, but its value is of type List<_?, 1>"
+        );
+        assert_eq!(
+            refused("some(nope)", serde_json::json!({"optional": "uint128"})),
+            serde_json::json!({"error": "unknown value `nope`", "at": [5, 9]})
+        );
+        assert_eq!(
+            refused("1 + 2", "int128".into())["at"],
+            serde_json::json!([0, 5])
+        );
+        assert!(refused("block.height", "uint128".into())["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("a literal is expected"));
+        assert_eq!(
+            refused(" ", "uint128".into())["error"],
+            "a value is expected"
+        );
+        assert_eq!(
+            refused("1;\n const OTHER: uint = 2", "uint128".into())["at"],
+            serde_json::json!([0, 25])
+        );
+        assert_eq!(
+            refused(
+                "'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5",
+                "trait_reference".into()
+            )["error"],
+            value::CONTRACT_EXPECTED
+        );
+        assert_eq!(
+            value(serde_json::json!({"lucid": ".token", "type": "trait_reference"}))["clarity"],
+            "'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.token"
+        );
+        let clarity = value(
+            serde_json::json!({"clarity": "(list u1 u2)", "type": {"list": {"type": "uint128", "length": 2}}}),
+        );
+        assert_eq!(clarity["lucid"], "[1, 2]");
+        assert_eq!(
+            value(serde_json::json!({"clarity": "u5", "type": "int128"})),
+            serde_json::json!({"error": "int is expected, not a uint", "at": [0, 2]})
+        );
+        assert_eq!(
+            value(serde_json::json!({"clarity": "(some u5", "type": "int128"}))["at"],
+            serde_json::json!([8, 8])
+        );
+        let given = value(
+            serde_json::json!({"value": {"type": "ok", "value": {"type": "uint", "value": "5"}},
+            "type": {"response": {"ok": "uint128", "error": "uint128"}}}),
+        );
+        assert_eq!(
+            (&given["lucid"], &given["clarity"]),
+            (&"ok(5)".into(), &"(ok u5)".into())
+        );
+        assert_eq!(
+            value(serde_json::json!({"value": {"type": "uint", "value": "5"}}))["lucid"],
+            "5u"
+        );
+        assert_eq!(
+            value(serde_json::json!({"sample": quote}))["lucid"],
+            "{ amount_due: 1, memo: none, seller: 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM }"
+        );
+        let event = serde_json::json!({"event": "ft_burn_event", "data": {"amount": "3",
+            "asset_identifier": "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.coin::clarity-coin",
+            "sender": "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM"}});
+        assert_eq!(
+            value(serde_json::json!({"event": event})),
+            serde_json::json!({
+            "lucid": "clarity_coin.burn(3, 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM)",
+            "clarity": "(ft-burn? clarity-coin u3 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM)"})
+        );
+        assert_eq!(
+            value(serde_json::json!({"name": "Megapont-Ape-Club"}))["lucid"],
+            "`Megapont-Ape-Club`"
+        );
+        assert!(value(serde_json::json!({"text": "1"}))["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("the input of the playground: unknown field"));
+        assert!(value(serde_json::json!({"type": "uint128"}))["error"]
+            .as_str()
+            .unwrap()
+            .contains("`lucid`, `clarity`"));
     }
 
     // A dependency fetched as `lucidc deps add` fetches it, the network left to the caller: the

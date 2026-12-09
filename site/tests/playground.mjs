@@ -18,7 +18,12 @@
 // fetches it (v0.16, step 16b-3), from Hiro's API replaced by routes that serve two small
 // contracts written for this test, as if deployed: added with the contract that it calls, built,
 // validated and called; fetched from its error when the manifest names it; refused, missing,
-// unreachable, rate limited or cancelled, the project left as it was. No request leaves the test.
+// unreachable, rate limited or cancelled, the project left as it was. The run panel (v0.16, step
+// 16c): in Lucid by default, a contract written for this test called with an argument of each kind,
+// its result written as Lucid writes it, then in Clarity, the switch kept after a reload; an
+// argument refused at its field; an STX transfer by another sender, its cost and the balances that
+// it changed; Advance N blocks; a call refused; the calls replayed after a change. No request
+// leaves the test.
 // Prints what it measured: the loads, the first compilation, a keystroke, the validations, and the
 // time from the navigation to the first validation.
 //
@@ -481,6 +486,8 @@ try {
   await drafts.reload();
   await drafts.locator('[data-lucid][data-state="ok"]').waitFor();
   assert.equal(await textOf(drafts), mine, 'the draft does not open without a link');
+  // Its link written first, as above.
+  await drafts.waitForFunction(() => location.hash.includes('edits='));
   await drafts.goto(`${playground}#example=fallback&edits=${packed({ 'src/Fallback.luc': theirs })}`);
   await drafts.reload();
   await drafts.locator('[data-lucid][data-state="ok"]').waitFor();
@@ -535,18 +542,19 @@ try {
     for (const [i, v] of args.entries()) await page.fill(`[data-arg="${i}"]`, v);
     await page.selectOption('[data-sender]', { label: sender });
     const before = await page.locator('[data-log] > li').count();
-    await page.click('[data-call] button[type="submit"]');
+    await page.click('[data-go]');
     await page.locator('[data-log] > li').nth(before).waitFor();
     return page.locator('[data-log] > li').first();
   };
+  // In Lucid, the panel's language by default: the arguments, the results and the events.
   const wallet = 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5';
-  const minted = await callWith('mint', [`'${wallet}`, 'u100']);
-  assert.equal(await minted.locator('.pg-log__result').textContent(), '(ok true)');
-  assert.match(await minted.textContent(), /ft_mint_event/);
+  const minted = await callWith('mint', [`'${wallet}`, '100']);
+  assert.equal(await minted.locator('.pg-log__result').textContent(), 'ok(true)');
+  assert.equal(await minted.locator('.pg-events').textContent(), `token.mint(100, '${wallet})`);
   const balance = await callWith('balance', [`'${wallet}`]);
-  assert.equal(await balance.locator('.pg-log__result').textContent(), 'u100');
-  const refused = await callWith('mint', [`'${wallet}`, 'u100'], 'wallet_1');
-  assert.equal(await refused.locator('.pg-log__result').textContent(), '(err u100)');
+  assert.equal(await balance.locator('.pg-log__result').textContent(), '100');
+  const refused = await callWith('mint', [`'${wallet}`, '100'], 'wallet_1');
+  assert.equal(await refused.locator('.pg-log__result').textContent(), 'err(100)');
   await page.selectOption('#pg-example', 'template=marketplace');
   await clarinet.and(page.locator('[data-state="ok"]')).waitFor({ timeout: 60000 });
   await page.locator('[data-call]').waitFor({ timeout: 60000 });
@@ -555,10 +563,10 @@ try {
   assert.deepEqual(await page.locator('[data-contract] option').allTextContents(), ['clarity-coin', 'collectible', 'marketplace']);
   assert.equal(await page.inputValue('[data-contract]'), 'marketplace', 'the run panel is not on the contract in the editor');
   const nft = await callWith('mint', [], 'wallet_1', 'collectible');
-  assert.equal(await nft.locator('.pg-log__result').textContent(), '(ok u1)');
+  assert.equal(await nft.locator('.pg-log__result').textContent(), 'ok(1)');
   assert.match(await nft.textContent(), /collectible, by wallet_1/);
-  const owner = await callWith('get-owner', ['u1'], 'deployer', 'collectible');
-  assert.equal(await owner.locator('.pg-log__result').textContent(), `(ok (some '${wallet}))`);
+  const owner = await callWith('get-owner', ['1'], 'deployer', 'collectible');
+  assert.equal(await owner.locator('.pg-log__result').textContent(), `ok(some('${wallet}))`);
 
   // What only Clarinet refuses (a function that calls itself) is validated again on the change,
   // and refused.
@@ -802,13 +810,13 @@ try {
     await deps.selectOption('[data-fn]', fn);
     for (const [i, v] of args.entries()) await deps.fill(`[data-arg="${i}"]`, v);
     const count = await deps.locator('[data-log] > li').count();
-    await deps.click('[data-call] button[type="submit"]');
+    await deps.click('[data-go]');
     await deps.locator('[data-log] > li').nth(count).waitFor();
     return deps.locator('[data-log] > li .pg-log__result').first().textContent();
   };
-  assert.equal(await callHere('reader', 'price'), '(ok u100)');
-  assert.equal(await callHere(FEED, 'set-price', ['u7']), '(ok true)');
-  assert.equal(await callHere(ORACLE, 'get-price'), '(ok u7)');
+  assert.equal(await callHere('reader', 'price'), 'ok(100)');
+  assert.equal(await callHere(FEED, 'set-price', ['7']), 'ok(true)');
+  assert.equal(await callHere(ORACLE, 'get-price'), 'ok(7)');
   // The link carries the fetched files, like any edit: another browser opens them and builds.
   await deps.waitForFunction(() => location.hash.includes('edits=') && window.__playground.link?.fits);
   await deps.waitForTimeout(400);
@@ -841,6 +849,177 @@ try {
   assert.match(await deps.locator('[data-status]').textContent(), /Fetched price-feed\./);
   await deps.context().close();
 
+  // 16. The run panel (v0.16, step 16c), in Lucid by default. A contract written for the test: its
+  // arguments of each kind typed in Lucid and compiled as constants of their type, a principal
+  // chosen among the accounts and the contracts and another typed, a bool a checkbox, Enter in a
+  // field calls; the result written as Lucid writes it, then in Clarity once switched, the fields
+  // and the names with it, and the switch kept after a reload; an argument refused at its field, in
+  // Clarity and in Lucid, nothing called; an STX transfer by another sender, its cost, its event
+  // and the balances that it changed; Advance N blocks, seen in `block.height` and
+  // `block.burn_height`; a call refused (`err`); after a change of the contract, the calls made
+  // again by Replay, on the contract as it is now.
+  const PROBE = `contract Probe {
+    struct Pair { left: uint, right_side: bool }
+
+    readonly fn echo(
+        n: uint,
+        i: int,
+        flag: bool,
+        who: principal,
+        target: principal,
+        label: Ascii<8>,
+        memo: Buff<4>,
+        maybe: uint?,
+        items: List<uint, 3>,
+        pair: Pair,
+    ): { n: uint, i: int, flag: bool, who: principal, target: principal, label: Ascii<8>, memo: Buff<4>, maybe: uint?, items: List<uint, 3>, pair: Pair } {
+        return { n: n, i: i, flag: flag, who: who, target: target, label: label, memo: memo, maybe: maybe, items: items, pair: pair };
+    }
+
+    public fn pay(amount: uint, to: principal): Result<bool, uint> {
+        stx.transfer(amount, tx.sender, to)?;
+        return ok(true);
+    }
+
+    readonly fn heights(): { stacks: uint, burn: uint } {
+        return { stacks: block.height, burn: block.burn_height };
+    }
+
+    public fn refuse(): Result<bool, uint> {
+        return err(7);
+    }
+}
+`;
+  const DEPLOYER = 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM';
+  const [wallet1, wallet2, wallet3] = ['ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5', 'ST2CY5V39NHDPWSXMW9QDT3HC3GD6Q6XX4CFRK9AG', 'ST2JHG361ZXG51QTKY2NQCVBPPRRE2KZB1HR05NNC'];
+  const run = await fresh('#example=token');
+  await run.click('[data-new-contract]');
+  await run.fill('#pg-new-input', 'Probe');
+  await run.press('#pg-new-input', 'Enter');
+  await rebuilt(run, () => run.locator('textarea').fill(PROBE));
+  const deployed = name => run.waitForFunction(n => {
+    const s = window.__playground;
+    return s.simnet && s.verdict?.generation === s.generation && s.out.contracts.some(c => c.name === n);
+  }, name, { timeout: 120000 });
+  await deployed('probe');
+  await run.locator('[data-call]').waitFor();
+  const callRun = async (how = () => run.click('[data-go]')) => {
+    const count = await run.locator('[data-log] > li').count();
+    await how();
+    await run.locator('[data-log] > li').nth(count).waitFor();
+    return run.locator('[data-log] > li').first();
+  };
+  const pick = async (fn, contract = 'probe') => {
+    await run.selectOption('[data-contract]', contract);
+    await run.selectOption('[data-fn]', fn);
+  };
+  await pick('echo');
+  // A field per parameter, named and typed as the source writes them.
+  assert.deepEqual(await run.locator('.pg-arg__label').allTextContents(), ['n uint', 'i int', 'flag bool', 'who principal', 'target principal', 'label Ascii<8>', 'memo Buff<4>', 'maybe uint?', 'items List<uint, 3>', 'pair { left: uint, right_side: bool }']);
+  assert.equal(await run.locator('[data-arg="2"]').getAttribute('type'), 'checkbox', 'a bool is not a checkbox');
+  // The principals offered: the accounts, then the contracts deployed, by their name.
+  const offered = await run.locator('#pg-principals option').evaluateAll(os => os.map(o => [o.value, o.textContent]));
+  assert.deepEqual(offered.map(o => o[1]), ['deployer', ...Array.from({ length: 8 }, (_, i) => `wallet_${i + 1}`), 'contract token', 'contract probe']);
+  assert.deepEqual(offered.slice(9).map(o => o[0]), ['.token', '.probe']);
+  assert.equal(await run.locator('[data-arg="3"]').getAttribute('list'), 'pg-principals');
+  for (const [i, value] of [[0, '100'], [1, '-5'], [3, offered[2][0]], [4, '.token'], [5, '"hello"'], [6, '0x0102'], [7, 'some(3)'], [8, '[1, 2]'], [9, '{ left: 4, right_side: true }']]) await run.fill(`[data-arg="${i}"]`, value);
+  await run.check('[data-arg="2"]');
+  assert.equal(await run.locator('#pg-arg-3-note').textContent(), 'wallet_2', 'the account chosen is not named beside its field');
+  const echoed = await callRun(() => run.press('[data-arg="9"]', 'Enter'));
+  const echoCall = `echo(100, -5, true, '${wallet2}, .token, "hello", 0x0102, some(3), [1, 2], { left: 4, right_side: true })`;
+  assert.equal(await echoed.locator('.pg-log__call').textContent(), echoCall);
+  const echoLucid = `{ flag: true, i: -5, items: [1, 2], label: "hello", maybe: some(3), memo: 0x0102, n: 100, pair: { left: 4, right_side: true }, target: .token, who: '${wallet2} }`;
+  assert.equal(await echoed.locator('.pg-log__result').textContent(), echoLucid);
+  assert.match(await echoed.locator('.pg-log__cost').textContent(), /^runtime [\d,]+ · \d+ reads?, [\d,]+ B · \d+ writes?, [\d,]+ B$/, 'no cost for the call');
+  // In Clarity: the call, the result, the fields, the names and the types.
+  await run.click('[data-lang="clarity"]');
+  const inClarity = run.locator('[data-log] > li').first();
+  assert.equal(await inClarity.locator('.pg-log__call').textContent(), `(echo u100 -5 true '${wallet2} '${DEPLOYER}.token "hello" 0x0102 (some u3) (list u1 u2) { left: u4, right-side: true })`);
+  const echoClarity = `{ flag: true, i: -5, items: (list u1 u2), label: "hello", maybe: (some u3), memo: 0x0102, n: u100, pair: { left: u4, right-side: true }, target: '${DEPLOYER}.token, who: '${wallet2} }`;
+  assert.equal(await inClarity.locator('.pg-log__result').textContent(), echoClarity);
+  assert.deepEqual(await run.locator('[data-arg]').evaluateAll(xs => xs.map(x => (x.type === 'checkbox' ? String(x.checked) : x.value))),
+    ['u100', '-5', 'true', `'${wallet2}`, `'${DEPLOYER}.token`, '"hello"', '0x0102', '(some u3)', '(list u1 u2)', '{ left: u4, right-side: true }']);
+  assert.equal(await run.locator('.pg-arg__label').last().textContent(), 'pair { left: uint, right-side: bool }');
+  assert.equal(await run.locator('[data-fn] option:checked').textContent(), 'echo · read-only');
+  assert.equal(await run.locator('.pg-call__returns code').textContent(), '{ flag: bool, i: int, items: (list 3 uint), label: (string-ascii 8), maybe: (optional uint), memo: (buff 4), n: uint, pair: { left: uint, right-side: bool }, target: principal, who: principal }');
+  assert.deepEqual(await run.locator('#pg-principals option').evaluateAll(os => os.slice(9).map(o => o.value)), [`'${DEPLOYER}.token`, `'${DEPLOYER}.probe`]);
+  // Kept by the page: Clarity after a reload, and an argument refused at its field in Clarity.
+  await run.waitForFunction(() => location.hash.includes('edits=') && window.__playground.link?.fits);
+  await run.reload();
+  await deployed('probe');
+  await run.locator('[data-call]').waitFor();
+  assert.equal(await run.getAttribute('[data-lang="clarity"]', 'aria-pressed'), 'true', 'the switch is not kept after a reload');
+  await pick('echo');
+  assert.equal(await run.inputValue('[data-arg="0"]'), 'u1', 'the value to start from is not written in Clarity');
+  await run.fill('[data-arg="0"]', '-1');
+  await run.click('[data-go]');
+  assert.equal(await run.locator('#pg-arg-0-error').textContent(), 'uint is expected, not an int');
+  assert.equal(await run.getAttribute('[data-arg="0"]', 'aria-invalid'), 'true');
+  // In Lucid again: an argument refused at its field, its range selected, nothing called.
+  await run.click('[data-lang="lucid"]');
+  assert.equal(await run.inputValue('[data-arg="0"]'), '-1', 'a value that does not convert is not shown as typed');
+  await run.fill('[data-arg="0"]', '12 + 1');
+  await run.fill('[data-arg="3"]', `'${wallet2.slice(0, -1)}H`);
+  await run.click('[data-go]');
+  assert.equal(await run.locator('#pg-arg-0-error').textContent(), 'a literal is expected, such as `1`, `some(1)`, `[1, 2]` or `{ a: 1 }`: the panel does not compute an expression');
+  assert.match(await run.locator('#pg-arg-3-error').textContent(), /^not a principal of Stacks: .*checksum/);
+  assert.deepEqual(await run.evaluate(() => [document.activeElement.dataset.arg, document.activeElement.selectionStart, document.activeElement.selectionEnd]), ['0', 0, 6], 'the first field refused does not have the focus, its range selected');
+  await run.fill('[data-arg="0"]', '1');
+  await run.fill('[data-arg="8"]', '[1, 2, 3, 4]');
+  await run.click('[data-go]');
+  assert.equal(await run.locator('#pg-arg-8-error').textContent(), 'the parameter is List<uint, 3>, but its value is of type List<uint, 4>; the maximum length of the value (4) exceeds the declared bound (3)');
+  assert.deepEqual(await run.evaluate(() => [document.activeElement.dataset.arg, document.activeElement.selectionStart, document.activeElement.selectionEnd]), ['3', 0, 42], 'the first field refused does not have the focus, its text selected');
+  assert.equal(await run.locator('[data-log] > li').count(), 0, 'a call was made with an argument refused');
+  // An STX transfer by wallet_1: its event, its cost and the balances that it changed.
+  await pick('pay');
+  await run.fill('[data-arg="0"]', '1000');
+  await run.fill('[data-arg="1"]', `'${wallet3}`);
+  await run.selectOption('[data-sender]', { label: 'wallet_1' });
+  const paid = await callRun();
+  assert.equal(await paid.locator('.pg-log__result').textContent(), 'ok(true)');
+  assert.match(await paid.locator('.pg-log__by').textContent(), /^probe, by wallet_1/);
+  assert.equal(await paid.locator('.pg-events').textContent(), `stx.transfer(1000, '${wallet1}, '${wallet3})`);
+  assert.deepEqual(await paid.locator('.pg-changes li').allTextContents(), ['wallet_1 −1,000 µSTX', 'wallet_3 +1,000 µSTX']);
+  await run.click('[data-accounts] summary');
+  const balances = async () => Object.fromEntries(await run.locator('.pg-accounts__table tbody tr').evaluateAll(rows => rows.map(r => [r.querySelector('.pg-accounts__name').textContent, r.querySelector('td').textContent])));
+  assert.deepEqual(await balances(), { deployer: '100,000,000,000,000', wallet_1: '99,999,999,999,000', wallet_2: '100,000,000,000,000', wallet_3: '100,000,000,001,000', wallet_4: '100,000,000,000,000', wallet_5: '100,000,000,000,000', wallet_6: '100,000,000,000,000', wallet_7: '100,000,000,000,000', wallet_8: '100,000,000,000,000' }, 'the balances of Clarinet\'s devnet, then the transfer');
+  // Advance 10 blocks: `block.height` and `block.burn_height` 10 higher.
+  await pick('heights');
+  const heights = async () => {
+    const text = await (await callRun()).locator('.pg-log__result').textContent();
+    const [, burn, stacks] = text.match(/^\{ burn: (\d+), stacks: (\d+) \}$/) ?? assert.fail(`not heights: ${text}`);
+    return [Number(stacks), Number(burn)];
+  };
+  const [stacks, burn] = await heights();
+  await run.fill('[data-blocks]', '10');
+  await run.click('[data-advance] button[type="submit"]');
+  assert.equal(await run.locator('[data-log] > li').first().textContent(), `Advanced 10 blocks: block ${stacks + 10}, Bitcoin block ${burn + 10}`);
+  assert.equal(await run.locator('[data-height]').textContent(), `Block ${stacks + 10} · Bitcoin block ${burn + 10}`);
+  assert.deepEqual(await heights(), [stacks + 10, burn + 10], 'block.height and block.burn_height do not move with Advance');
+  // A call refused: `err`, marked.
+  await pick('refuse');
+  const refusedCall = await callRun();
+  assert.equal(await refusedCall.locator('.pg-log__result').textContent(), 'err(7)');
+  assert.equal(await refusedCall.getAttribute('class'), 'is-error');
+  // A change of the contract: deployed again, and the calls made so far made again on it.
+  await open(run, 'src/Probe.luc');
+  await run.locator('textarea').fill(PROBE.replace('return err(7);', 'return err(8);'));
+  await run.locator('[data-replay]').waitFor({ timeout: 60000 });
+  assert.equal(await run.locator('[data-log] > li').count(), 0);
+  assert.equal(await run.locator('[data-replay]').textContent(), 'Replay 4 calls and 1 advance');
+  await run.click('[data-replay]');
+  const replayed = await run.locator('[data-log] > li .pg-log__call, [data-log] > li.pg-log__advance').allTextContents();
+  assert.deepEqual(replayed, ['refuse()', 'heights()', `Advanced 10 blocks: block ${stacks + 10}, Bitcoin block ${burn + 10}`, 'heights()', `pay(1000, '${wallet3})`]);
+  assert.equal(await run.locator('[data-log] > li .pg-log__result').first().textContent(), 'err(8)', 'the replay does not call the contract as it is now');
+  assert.deepEqual((await balances()).wallet_3, '100,000,000,001,000', 'the transfer is not made again');
+  assert.equal(await run.locator('[data-replay]').count(), 0);
+  // On a narrow screen, the panel fits: its fields, its rows of the chain, its calls, and the table
+  // of the accounts, which scrolls in its own box.
+  await run.setViewportSize({ width: 360, height: 800 });
+  assert.equal(await run.locator('[data-accounts]').evaluate(d => d.open), true);
+  assert.ok(await run.locator('.pg-runbox').evaluate(b => b.scrollWidth <= b.clientWidth + 1), 'the run panel overflows a narrow screen');
+  await run.context().close();
+
   const timings = await page.evaluate(() => window.__playground.timings);
   assert.deepEqual(errors, [], 'errors in the page');
   assert.deepEqual(outside, [], 'requests outside the site');
@@ -851,7 +1030,8 @@ try {
     `New contract and Add to lucid.json in the manifest's layout, a rename and a deletion with it, undone; a project's link and 3 links of the old playground opened; a link of ${length.toLocaleString('en')} characters given up for a .zip built by lucidc build to the page's Clarity; a draft kept, not replaced by a link until an edit, reset and undone, and one that denies warnings kept; ` +
     `Clarinet's check loaded by itself while they compiled, then the token validated with no click and the SDK loaded, mint, balance and a refused mint called, the marketplace validated (3 contracts) and collectible called, a recursion refused by Clarinet; a failed load of each retried; nothing loaded under save-data until the button; ` +
     `a lint of Clarinet at its Lucid line (${lintAt}), silenced by @allow, an error of a clarity block at its line (${blockAt}), two contracts refused at once; ` +
-    `a dependency added with the contract that it calls (${fetchTimings.contracts} contracts in ${t(fetchTimings.took)}, routed) as lucidc deps add adds it, called from Lucid, validated and called, undone and added again, carried by a link, another fetched from its error into the source that lucid.json gives, a known contract refused, a 404 on testnet, the network gone, a 429 and a cancel leaving the project as it was · ` +
+    `a dependency added with the contract that it calls (${fetchTimings.contracts} contracts in ${t(fetchTimings.took)}, routed) as lucidc deps add adds it, called from Lucid, validated and called, undone and added again, carried by a link, another fetched from its error into the source that lucid.json gives, a known contract refused, a 404 on testnet, the network gone, a 429 and a cancel leaving the project as it was; ` +
+    `the run panel in Lucid, a call with an argument of each kind (uint, int, a checkbox, a principal from the list and one typed, a string, a buffer, an optional, a list, a struct), its result in Lucid then in Clarity, the switch kept after a reload, arguments refused at their field in Clarity and in Lucid, an STX transfer by wallet_1 with its cost and the balances it changed, 10 blocks advanced, a call refused, 4 calls and an advance replayed after a change · ` +
     `ready in ${t(ready)} (compiler and data ${t(timings.load)}, first build ${t(timings.firstCompile)} after the navigation), a build ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), ` +
     `Clarinet's check loaded in ${t(checkLoad)}, then the SDK in ${t(sdkLoad)} while the check validates (on the button, nothing held back), a validation ${t(token1.took)} (the SIP traits and the token checked, then given to lucidc), ${t(market.took)} for the marketplace, ` +
     `the token validated ${t(firstValidated)} after the navigation`);

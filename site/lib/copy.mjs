@@ -49,7 +49,7 @@ export const home = {
   closing: {
     try: {
       title: 'Try it in the browser.',
-      text: 'The playground builds a project with the same compiler in your browser, from the templates of lucidc new or a contract of the examples. The Clarinet SDK validates the Clarity there and runs the contracts in a simnet.',
+      text: 'The playground builds a project with the same compiler in your browser, from the templates of lucidc new or a contract of the examples. Clarinet validates and lints the Clarity there, and the Clarinet SDK runs the contracts in a simnet, their arguments and results in Lucid.',
       action: { text: 'Open the playground', link: '/playground/', primary: true },
     },
     install: {

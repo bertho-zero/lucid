@@ -6,7 +6,7 @@
 // build` (v0.16, step 16f): its check built for WebAssembly from its source (wasm/clarinet, through
 // wasm/clarinet/clarinet.mjs), whose findings the compiler places at their Lucid line, as the
 // command line does. The Clarinet SDK for the Web runs the contracts in a simnet, once Clarinet
-// accepts them. Both load in the background once the page has compiled, the check first, or by a
+// accepts them, and the run panel calls them in Lucid or in Clarity (v0.16, step 16c). Both load in the background once the page has compiled, the check first, or by a
 // button when the browser asks to save data. The page says what it has checked, and nothing more:
 // "Compiled" is lucidc's verdict, "Validated by Clarinet" Clarinet's.
 //
@@ -53,10 +53,22 @@ const outNote = $('[data-out-note]');
 const problems = $('[data-problems]');
 const runBox = $('[data-run]');
 
-// The accounts of the simnet: those of Clarinet's default devnet.
+// The accounts of the simnet: those that `clarinet new` writes in settings/Devnet.toml, the
+// deployer and wallet_1 to wallet_8, each with its balance there, 100,000,000 STX (the faucet
+// apart).
 const DEPLOYER = 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM';
-const WALLET = 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5';
-const ACCOUNTS = [['deployer', DEPLOYER], ['wallet_1', WALLET]];
+const ACCOUNTS = [
+  ['deployer', DEPLOYER],
+  ['wallet_1', 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5'],
+  ['wallet_2', 'ST2CY5V39NHDPWSXMW9QDT3HC3GD6Q6XX4CFRK9AG'],
+  ['wallet_3', 'ST2JHG361ZXG51QTKY2NQCVBPPRRE2KZB1HR05NNC'],
+  ['wallet_4', 'ST2NEB84ASENDXKYGJPQW86YXQCEFEX2ZQPG87ND'],
+  ['wallet_5', 'ST2REHHS5J3CERCRBEPMGH7921Q6PYKAADT7JP2VB'],
+  ['wallet_6', 'ST3AM1A56AK2C1XAFJ4115ZSV26EB49BVQ10MGCS0'],
+  ['wallet_7', 'ST3PF13W7Z0RRM42A8VZRVFQ75SV1K26RXEP8YGKJ'],
+  ['wallet_8', 'ST3NBRSFKX28FQ2ZJ1MAKX58HKHSDGNV5N7R21XCP'],
+];
+const BALANCE = 100_000_000_000_000n;
 // The example of a page opened without one, and the longest link the page writes.
 const FIRST = 'example=token';
 const LINK_LIMIT = 8000;
@@ -830,7 +842,8 @@ async function loadCheck() {
   }
   state.checkStatus = 'ready';
 }
-// The SDK, for the run panel: the contracts that Clarinet accepted are deployed in its simnet.
+// The SDK, for the run panel: the contracts that Clarinet accepted are deployed in its simnet,
+// which tracks the cost of each call (`SDKOptions(trackCosts)`, which `initSimnet` does not set).
 async function loadSdk() {
   if (state.sdkStatus === 'loading' || state.sdkStatus === 'ready') return;
   state.sdkStatus = 'loading';
@@ -838,10 +851,11 @@ async function loadSdk() {
   paintRun();
   const started = performance.now();
   try {
-    const [sdk, transactions] = await Promise.all([import('@stacks/clarinet-sdk-browser'), import('@stacks/transactions')]);
-    // The first simnet loads the SDK's WebAssembly module.
-    await sdk.initSimnet();
-    state.sdk = { initSimnet: sdk.initSimnet, Cl: transactions.Cl };
+    const [sdk, wasm, transactions] = await Promise.all([import('@stacks/clarinet-sdk-browser'), import('@stacks/clarinet-sdk-wasm-browser'), import('@stacks/transactions')]);
+    // The SDK's WebAssembly module, loaded once.
+    await sdk.init();
+    const simnet = () => new Proxy(new sdk.SDK(sdk.defaultVfs, new wasm.SDKOptions(true, false)), sdk.getSessionProxy());
+    state.sdk = { simnet, Cl: transactions.Cl };
     state.timings.sdkLoad = performance.now() - started;
   } catch (e) {
     state.sdk = null;
@@ -867,7 +881,7 @@ async function validate() {
     checked = checkProject({ lucidc, check: state.check, files: Object.fromEntries(texts()), traits: data.traits, lints: state.lints, built: state.out });
   } catch (e) {
     if (generation !== state.generation) return;
-    state.verdict = { generation, refused: true, failure: String(e?.message ?? e), calls: [] };
+    state.verdict = { generation, refused: true, failure: String(e?.message ?? e) };
     setState('clarinet', 'none', 'Not validated: Clarinet failed on this project');
     paintRun();
     return;
@@ -886,7 +900,7 @@ async function validate() {
   state.timings.firstValidated ??= performance.now();
   const contracts = checked.plan.deployments.filter(e => e.lucid).length;
   (state.timings.validations ??= []).push({ took, accepted: !checked.refused, contracts });
-  state.verdict = { generation, refused: checked.refused, took, calls: [] };
+  state.verdict = { generation, refused: checked.refused, took };
   const errors = checked.built.diagnostics.filter(d => d.origin === 'clarinet' && d.severity === 'error').length;
   if (checked.refused) setState('clarinet', 'error', `Refused by Clarinet: ${counted(errors, 'error')}`);
   else setState('clarinet', 'ok', `Validated by Clarinet in ${ms(took)}`);
@@ -901,11 +915,11 @@ async function deploy() {
   const { generation } = state.verdict;
   const plan = state.plan;
   const started = performance.now();
-  const simnet = await state.sdk.initSimnet();
+  const simnet = state.sdk.simnet();
   await simnet.initEmptySession({ enabled: false, api_url: '', initial_height: null });
   simnet.deployer = DEPLOYER;
   simnet.setLocalAccounts(ACCOUNTS.map(([, a]) => a));
-  for (const [, a] of ACCOUNTS) simnet.mintSTX(a, 100_000_000_000_000n);
+  for (const [, a] of ACCOUNTS) simnet.mintSTX(a, BALANCE);
   const failures = [];
   const refusal = e => String(e?.message ?? e).replace(/^Contract deployment runtime error: /, '');
   for (const t of plan.traits) {
@@ -924,42 +938,216 @@ async function deploy() {
   state.timings.deploy = performance.now() - started;
   state.verdict.failures = failures;
   state.simnet = failures.length ? null : simnet;
+  // The calls made on the contracts deployed before, which *Replay* makes again.
+  if (state.steps.length) state.offer = state.steps;
+  state.steps = [];
+  state.log = [];
 }
 
-// The type of a parameter as Clarity writes it, and a value to start from.
-function typeText(t) {
-  if (typeof t === 'string') return { int128: 'int', uint128: 'uint', bool: 'bool', principal: 'principal', trait_reference: 'trait', none: 'none' }[t] ?? t;
-  if (t.buffer) return `(buff ${t.buffer.length})`;
-  if (t['string-ascii']) return `(string-ascii ${t['string-ascii'].length})`;
-  if (t['string-utf8']) return `(string-utf8 ${t['string-utf8'].length})`;
-  if (t.optional) return `(optional ${typeText(t.optional)})`;
-  if (t.response) return `(response ${typeText(t.response.ok)} ${typeText(t.response.error)})`;
-  if (t.list) return `(list ${t.list.length} ${typeText(t.list.type)})`;
-  if (t.tuple) return `{${t.tuple.map(f => `${f.name}: ${typeText(f.type)}`).join(', ')}}`;
-  return JSON.stringify(t);
+// ---------------------------------------------------------------- the run panel
+// The run panel (v0.16, step 16c) calls any function of the contracts deployed, in Lucid: a field
+// per parameter, its literal compiled by the compiler as a constant of its type (`100` for a
+// uint), the results and the events written as Lucid writes them, the names as the source does.
+// The switch Lucid · Clarity writes all of it in Clarity instead, as Clarinet's console reads,
+// and is kept in this browser. The compiler gives the functions, their names in both languages
+// and their types (`functions` of `build`), converts and writes each value (`value`); the page
+// keeps what was typed, in the language it was typed in. Each call says what it cost, and what it
+// changed in the balances of the accounts; *Advance* mines empty blocks; after a change of the
+// project, *Replay* makes the calls made so far again, on the contracts deployed anew.
+const LANGUAGE = 'lucid-playground:run-language';
+const switcher = $('[data-lang-switch]');
+state.lang = (() => {
+  try { return localStorage.getItem(LANGUAGE) === 'clarity' ? 'clarity' : 'lucid'; } catch { return 'lucid'; }
+})();
+// `steps`: the calls and advances made on the simnet of the panel, `log` what each gave; `offer`,
+// those made before the project changed, which *Replay* makes again.
+Object.assign(state, { steps: [], log: [], offer: null });
+const said = pair => pair?.[state.lang] ?? '';
+const convert = input => lucidc.value({ deployer: DEPLOYER, ...input });
+const nameOf = address => ACCOUNTS.find(([, a]) => a === address)?.[0];
+// A principal as the panel names it: an account by its name, a contract as each language writes it.
+const holder = principal => nameOf(principal) ?? said(convert({ value: { type: principal.includes('.') ? 'contract' : 'address', value: principal } }));
+function paintSwitch() {
+  for (const b of switcher.querySelectorAll('[data-lang]')) b.setAttribute('aria-pressed', String(b.dataset.lang === state.lang));
 }
-function sample(t) {
-  if (t === 'uint128') return 'u100';
-  if (t === 'int128') return '1';
-  if (t === 'bool') return 'true';
-  if (t === 'principal') return `'${WALLET}`;
-  if (t?.optional) return 'none';
-  return '';
-}
-// What the run panel calls: the contracts of the project, by their name, then its Clarity
-// dependencies, a deployed contract by its id; each with its id in the simnet.
+paintSwitch();
+switcher.addEventListener('click', e => {
+  const b = e.target.closest('[data-lang]');
+  if (!b || b.dataset.lang === state.lang) return;
+  state.lang = b.dataset.lang;
+  try { localStorage.setItem(LANGUAGE, state.lang); } catch { /* the choice for this page only */ }
+  paintSwitch();
+  paintRun();
+});
+
+// What the panel calls: the contracts of the project, by their name, then its Clarity
+// dependencies, a deployed contract by its id; each with its id in the simnet and its functions.
 function runnable() {
-  return [...state.out.contracts.map(c => ({ value: c.name, id: `${DEPLOYER}.${c.name}` })),
-    ...(state.plan?.deployments ?? []).filter(d => !d.lucid).map(d => ({ value: d.issuer === DEPLOYER ? d.name : d.id, id: d.id }))];
+  const dependencies = state.out.dependencies ?? [];
+  return [...state.out.contracts.map(c => ({ value: c.name, id: `${DEPLOYER}.${c.name}`, functions: c.functions })),
+    ...(state.plan?.deployments ?? []).filter(d => !d.lucid).map(d => {
+      const value = d.issuer === DEPLOYER ? d.name : d.id;
+      return { value, id: d.id, functions: dependencies.find(x => x.name === value)?.functions ?? [] };
+    })];
 }
-// The contract of the run panel: the one chosen, or the contract in the editor, or the first.
-function runContract() {
-  const names = runnable().map(c => c.value);
-  if (names.includes(state.run?.contract)) return state.run.contract;
+// The contract of the panel: the one chosen, or the contract in the editor, or the first; and
+// its function.
+function chosen() {
+  const contracts = runnable();
   const entry = lists().get(state.active);
-  return entry?.list === 'contracts' && names.includes(entry.name) ? entry.name : names[0];
+  const target = contracts.find(c => c.value === state.run?.contract)
+    ?? contracts.find(c => entry?.list === 'contracts' && c.value === entry.name) ?? contracts[0];
+  const fn = target?.functions.find(f => f.clarity === state.run?.fn) ?? target?.functions[0];
+  return { contracts, target, fn };
 }
+// What the fields of a function hold, as the visitor typed them (`{lang, text}`), by contract and
+// function; a value to start from where nothing was typed: wallet_1 for a principal, a contract of
+// the project for a trait, the compiler's sample otherwise.
+const typedKey = (target, fn) => `${target.value}.${fn.clarity}`;
+function typedArgs(target, fn) {
+  state.run ??= {};
+  const args = (state.run.args ??= {})[typedKey(target, fn)] ??= [];
+  fn.args.forEach((arg, i) => {
+    if (args[i]) return;
+    const abi = arg.type.abi;
+    if (abi === 'principal') args[i] = { lang: 'clarity', text: `'${ACCOUNTS[1][1]}` };
+    else if (abi === 'trait_reference' && state.out.contracts.length) args[i] = { lang: 'clarity', text: `'${DEPLOYER}.${state.out.contracts[0].name}` };
+    else args[i] = { lang: 'lucid', text: convert({ sample: abi }).lucid ?? '' };
+  });
+  return args;
+}
+// A field's text in the language of the panel: converted from the language it was typed in when it
+// can be, as typed otherwise.
+function shown(arg, typed) {
+  if (typed.lang === state.lang) return typed.text;
+  const out = convert({ [typed.lang]: typed.text, type: arg.type.abi });
+  return out.error ? typed.text : out[state.lang];
+}
+// A value typed, read against the type of its parameter: the compiler's reading, then the SDK's,
+// which refuses an address whose checksum is wrong.
+function readArg(arg, typed) {
+  const out = convert({ [typed.lang]: typed.text, type: arg.type.abi });
+  if (out.error) return out;
+  try { state.sdk.Cl.serialize(out.value); } catch (e) { return { error: `not a principal of Stacks: ${String(e?.message ?? e)}` }; }
+  return out;
+}
+const widget = abi => (abi === 'bool' ? 'bool' : abi === 'principal' || abi === 'trait_reference' ? 'principal' : 'text');
+
+function callHtml() {
+  const { contracts, target, fn } = chosen();
+  const typed = fn ? typedArgs(target, fn) : [];
+  const fnName = f => (state.lang === 'lucid' ? f.name : f.clarity);
+  const access = f => (f.access === 'public' ? 'public' : state.lang === 'lucid' ? 'readonly' : 'read-only');
+  const principals = [...ACCOUNTS.map(([name, address]) => [`'${address}`, name]),
+    ...contracts.map(c => {
+      const out = convert({ value: { type: 'contract', value: c.id } });
+      return [said(out), `contract ${c.value}`];
+    })];
+  const field = (arg, i) => {
+    const id = `pg-arg-${i}`;
+    const text = shown(arg, typed[i]);
+    const kind = widget(arg.type.abi);
+    const label = `<label class="pg-arg__label" for="${id}"><span class="pg-arg__name">${esc(state.lang === 'lucid' ? arg.name : arg.clarity)}</span> <code class="pg-arg__type">${esc(said(arg.type))}</code></label>`;
+    const input = kind === 'bool'
+      ? `<input type="checkbox" class="pg-arg__check" id="${id}" data-arg="${i}"${text === 'true' ? ' checked' : ''} aria-describedby="${id}-error">`
+      : `<input class="pg-input-arg" id="${id}" data-arg="${i}" value="${esc(text)}" spellcheck="false" autocapitalize="off" autocomplete="off"${kind === 'principal' ? ' list="pg-principals"' : ''} aria-describedby="${id}-note ${id}-error">`;
+    const who = kind === 'principal' ? nameOf(text.replace(/^'/, '')) ?? '' : '';
+    return `<div class="pg-arg">${label}<div class="pg-arg__field">${input}${kind === 'principal' ? `<span class="pg-arg__who" id="${id}-note">${esc(who)}</span>` : ''}</div><p class="pg-arg__error" id="${id}-error" role="alert" hidden></p></div>`;
+  };
+  return `<form class="pg-call" id="pg-call" data-call novalidate>
+      <div class="pg-call__pick">
+        ${contracts.length > 1 ? `<label class="pg-field"><span>Contract</span><select data-contract>${contracts.map(c => `<option value="${esc(c.value)}"${c === target ? ' selected' : ''}>${esc(c.value)}</option>`).join('')}</select></label>` : ''}
+        <label class="pg-field"><span>Function of ${esc(target.value.slice(target.value.indexOf('.') + 1))}</span><select data-fn${fn ? '' : ' disabled'}>${target.functions.map(f => `<option value="${esc(f.clarity)}"${f === fn ? ' selected' : ''}>${esc(fnName(f))} · ${access(f)}</option>`).join('') || '<option>none</option>'}</select></label>
+        <label class="pg-field"><span>Sender</span><select data-sender>${ACCOUNTS.map(([n, a]) => `<option value="${a}"${(state.run?.sender ?? DEPLOYER) === a ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+      </div>
+      ${fn ? `<p class="pg-call__returns">Returns <code>${esc(said(fn.result))}</code></p>` : '<p class="pg-call__returns">No public or read-only function.</p>'}
+      ${fn?.args.length ? `<div class="pg-args">${fn.args.map(field).join('')}</div>` : ''}
+      <datalist id="pg-principals">${principals.map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join('')}</datalist>
+    </form>`;
+}
+// *Call*, beside the heights of the chain and *Advance N blocks*.
+function goHtml() {
+  const { fn } = chosen();
+  const name = fn && (state.lang === 'lucid' ? fn.name : fn.clarity);
+  return `<button class="pg-btn pg-btn--primary" type="submit" form="pg-call" data-go${fn ? '' : ' disabled'}>Call${fn ? ` <code>${esc(name)}</code>` : ''}</button>
+    <form class="pg-chain" data-advance novalidate>${chainHtml()}</form>`;
+}
+// The heights of the chain, and *Advance N blocks*.
+function chainHtml() {
+  const s = state.simnet;
+  return `<span class="pg-chain__height" data-height>Block <b>${s.stacksBlockHeight.toLocaleString('en')}</b> · Bitcoin block ${s.burnBlockHeight.toLocaleString('en')}</span>
+    <span class="pg-chain__advance"><label>Advance <input class="pg-input-arg pg-chain__count" type="number" min="1" max="1000" step="1" value="${state.run?.blocks ?? 1}" data-blocks aria-describedby="pg-blocks-error"> blocks</label>
+    <button class="pg-btn pg-btn--small" type="submit">Advance</button></span>
+    <p class="pg-arg__error" id="pg-blocks-error" role="alert" hidden></p>`;
+}
+// The accounts and the balances of the simnet: STX in micro-STX, and each token.
+function holdings() {
+  const out = new Map();
+  for (const [asset, owners] of state.simnet.getAssetsMap()) {
+    for (const [owner, amount] of owners) out.set(`${asset} ${owner}`, { asset, owner, amount: BigInt(amount) });
+  }
+  return out;
+}
+// An asset as the panel names it: `STX` in micro-STX, a token by its name in each language
+// (`.contract.token` in the simnet).
+function assetName(asset) {
+  if (asset === 'STX') return 'µSTX';
+  return said(convert({ name: asset.slice(asset.lastIndexOf('.') + 1) }));
+}
+function accountsHtml() {
+  const held = [...holdings().values()];
+  const assets = [...new Set(held.map(h => h.asset))].sort((a, b) => (a === 'STX' ? -1 : b === 'STX' ? 1 : a < b ? -1 : 1));
+  const owners = [...ACCOUNTS.map(([, a]) => a), ...new Set(held.map(h => h.owner).filter(o => !nameOf(o)))];
+  const amount = (owner, asset) => held.find(h => h.owner === owner && h.asset === asset)?.amount ?? 0n;
+  return `<table class="pg-accounts__table"><thead><tr><th scope="col">Account</th>${assets.map(a => `<th scope="col">${esc(assetName(a))}</th>`).join('')}</tr></thead>
+    <tbody>${owners.map(o => `<tr><th scope="row"><span class="pg-accounts__name">${esc(holder(o))}</span>${nameOf(o) ? ` <code class="pg-accounts__address">${esc(o)}</code>` : ''}</th>${assets.map(a => `<td>${amount(o, a).toLocaleString('en')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+function changes(before, after) {
+  const out = [];
+  for (const key of new Set([...before.keys(), ...after.keys()])) {
+    const was = before.get(key), now = after.get(key);
+    const delta = (now?.amount ?? 0n) - (was?.amount ?? 0n);
+    if (delta) out.push({ asset: (now ?? was).asset, owner: (now ?? was).owner, delta });
+  }
+  return out;
+}
+function replayHtml() {
+  const offer = state.offer;
+  if (!offer?.length) return '';
+  const calls = offer.filter(s => s.kind === 'call').length, advances = offer.length - calls;
+  const what = [calls && counted(calls, 'call'), advances && counted(advances, 'advance')].filter(Boolean).join(' and ');
+  return `<p>The project changed, and its contracts are deployed again in a new simnet: the ${what} made before can be made again on them.</p>
+    <button type="button" class="pg-btn pg-btn--small" data-replay>Replay ${what}</button>`;
+}
+const cost = c => c && `runtime ${c.total.runtime.toLocaleString('en')} · ${counted(c.total.readCount, 'read')}, ${c.total.readLength.toLocaleString('en')} B · ${counted(c.total.writeCount, 'write')}, ${c.total.writeLength.toLocaleString('en')} B`;
+const costTitle = c => c && `Of the limits of a block: runtime ${c.total.runtime.toLocaleString('en')} of ${c.limit.runtime.toLocaleString('en')}, reads ${c.total.readCount} of ${c.limit.readCount.toLocaleString('en')} (${c.total.readLength.toLocaleString('en')} of ${c.limit.readLength.toLocaleString('en')} bytes), writes ${c.total.writeCount} of ${c.limit.writeCount.toLocaleString('en')} (${c.total.writeLength.toLocaleString('en')} of ${c.limit.writeLength.toLocaleString('en')} bytes)`;
+function logEntry(e) {
+  if (e.kind === 'advance') {
+    return `<li class="pg-log__advance"><span>Advanced ${counted(e.blocks, 'block')}: block ${e.height.toLocaleString('en')}, Bitcoin block ${e.burn.toLocaleString('en')}</span></li>`;
+  }
+  const change = c => `<li>${esc(holder(c.owner))} <b>${c.delta > 0n ? '+' : '−'}${(c.delta < 0n ? -c.delta : c.delta).toLocaleString('en')}</b> ${esc(assetName(c.asset))}</li>`;
+  return `<li class="${e.ok ? 'is-ok' : 'is-error'}">
+    <code class="pg-log__call">${esc(said(e.call))}</code>
+    <span class="pg-log__by">${e.ok ? '' : '<span class="pg-sr">Error, </span>'}${esc(e.contract)}, by ${esc(e.by)}${e.took !== undefined ? ` · ${ms(e.took)}` : ''}</span>
+    <code class="pg-log__result">${esc(e.result ? said(e.result) : e.error)}</code>
+    ${e.costs ? `<span class="pg-log__cost" title="${esc(costTitle(e.costs))}">${esc(cost(e.costs))}</span>` : ''}
+    ${e.events?.length ? `<ul class="pg-events" aria-label="Events">${e.events.map(ev => `<li><code>${esc(said(ev))}</code></li>`).join('')}</ul>` : ''}
+    ${e.changes?.length ? `<ul class="pg-changes" aria-label="Balances changed">${e.changes.map(change).join('')}</ul>` : ''}</li>`;
+}
+function paintLog() {
+  runBox.querySelector('[data-log]').innerHTML = state.log.map(logEntry).reverse().join('');
+  const bar = runBox.querySelector('[data-replay-bar]');
+  bar.innerHTML = replayHtml();
+  bar.hidden = !bar.innerHTML;
+  runBox.querySelector('[data-height]').outerHTML = chainHtml().match(/^<span[^]*?<\/span>/)[0];
+  const accounts = runBox.querySelector('[data-accounts-table]');
+  accounts.innerHTML = accountsHtml();
+}
+
 function paintRun() {
+  // The table of the accounts stays as the visitor left it, open or closed.
+  const accounts = runBox.querySelector('[data-accounts]');
+  if (accounts) state.run = { ...state.run, accounts: accounts.open };
   const v = state.verdict?.generation === state.generation ? state.verdict : null;
   const check = `Clarinet's check (${esc(runBox.dataset.checkGzip)})`;
   const sdk = `the Clarinet SDK for the Web ${esc(runBox.dataset.sdkVersion)} (${esc(runBox.dataset.sdkGzip)})`;
@@ -997,78 +1185,169 @@ function paintRun() {
       : '<p>Deploying…</p>';
     return;
   }
-  const contracts = runnable();
-  const contract = runContract();
-  const iface = state.simnet.getContractsInterfaces().get(contracts.find(c => c.value === contract)?.id);
-  const fns = (iface?.functions ?? []).filter(f => f.access === 'public' || f.access === 'read_only');
-  const fnSel = state.run?.fn && fns.find(f => f.name === state.run.fn) ? state.run.fn : fns[0]?.name;
-  const fn = fns.find(f => f.name === fnSel);
-  runBox.innerHTML = `<form class="pg-call" data-call>
-      ${contracts.length > 1 ? `<label class="pg-field"><span>Contract</span><select data-contract>${contracts.map(c => `<option value="${esc(c.value)}"${c.value === contract ? ' selected' : ''}>${esc(c.value)}</option>`).join('')}</select></label>` : ''}
-      <label class="pg-field"><span>Function of ${esc(contract.slice(contract.indexOf('.') + 1))}</span><select data-fn>${fns.map(f => `<option value="${esc(f.name)}"${f.name === fnSel ? ' selected' : ''}>${esc(f.name)} · ${f.access === 'public' ? 'public' : 'read-only'}</option>`).join('')}</select></label>
-      ${(fn?.args ?? []).map((a, i) => `<label class="pg-field"><span>${esc(a.name)} <small>${esc(typeText(a.type))}</small></span><input class="pg-input-arg" data-arg="${i}" value="${esc(state.run?.args?.[`${contract}.${fn.name}`]?.[i] ?? sample(a.type))}" spellcheck="false" autocomplete="off"></label>`).join('')}
-      <label class="pg-field"><span>Sender</span><select data-sender>${ACCOUNTS.map(([n, a]) => `<option value="${a}"${(state.run?.sender ?? DEPLOYER) === a ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
-      <button class="pg-btn pg-btn--primary" type="submit"${fn ? '' : ' disabled'}>Call</button>
-    </form>
-    <ol class="pg-log" data-log>${v.calls.map(logEntry).join('')}</ol>`;
-}
-function logEntry(c) {
-  return `<li class="${c.ok ? 'is-ok' : 'is-error'}"><code class="pg-log__call">${esc(c.call)}</code>
-    <span class="pg-log__by">${c.ok ? '' : '<span class="pg-sr">Error, </span>'}${esc(c.contract)}, by ${esc(c.by)}${c.took !== undefined ? ` · ${ms(c.took)}` : ''}</span>
-    <code class="pg-log__result">${esc(c.result)}</code>
-    ${c.events?.length ? `<ul class="pg-events">${c.events.map(e => `<li><code>${esc(e)}</code></li>`).join('')}</ul>` : ''}</li>`;
+  const focused = document.activeElement?.closest?.('[data-run]') ? document.activeElement.dataset : null;
+  runBox.innerHTML = `<div class="pg-replay" data-replay-bar hidden></div>
+    ${callHtml()}
+    <div class="pg-go">${goHtml()}</div>
+    <details class="pg-accounts"${state.run?.accounts ? ' open' : ''} data-accounts><summary>Accounts and balances</summary><div class="pg-accounts__scroll" data-accounts-table></div></details>
+    <ol class="pg-log" data-log aria-label="Calls, the last first"></ol>
+    <p class="pg-sr" aria-live="polite" data-said></p>`;
+  paintLog();
+  // A change of the panel keeps the control that had the focus.
+  const again = focused && Object.entries(focused).find(([k]) => ['contract', 'fn', 'sender', 'arg', 'blocks', 'replay', 'go'].includes(k));
+  if (again) runBox.querySelector(`[data-${again[0]}${again[1] ? `="${CSS.escape(again[1])}"` : ''}]`)?.focus();
 }
 runBox.addEventListener('click', e => {
   if (e.target.closest('[data-load]')) loadClarinet();
+  if (e.target.closest('[data-replay]')) replay();
 });
 runBox.addEventListener('change', e => {
-  if (e.target.matches('[data-contract]')) { state.run = { ...state.run, contract: e.target.value, fn: null }; paintRun(); }
-  if (e.target.matches('[data-fn]')) { state.run = { ...state.run, contract: runContract(), fn: e.target.value }; paintRun(); }
-  if (e.target.matches('[data-sender]')) state.run = { ...state.run, sender: e.target.value };
+  const t = e.target;
+  if (t.matches('[data-contract]')) { state.run = { ...state.run, contract: t.value, fn: null }; paintRun(); }
+  if (t.matches('[data-fn]')) { state.run = { ...state.run, contract: chosen().target.value, fn: t.value }; paintRun(); }
+  if (t.matches('[data-sender]')) state.run = { ...state.run, sender: t.value };
+  if (t.matches('[data-arg][type="checkbox"]')) keepArg(t, t.checked ? 'true' : 'false');
 });
+runBox.addEventListener('input', e => {
+  const t = e.target;
+  if (t.matches('[data-arg]:not([type="checkbox"])')) keepArg(t, t.value);
+  if (t.matches('[data-blocks]')) state.run = { ...state.run, blocks: t.value };
+});
+// What a field holds, as typed, in the language of the panel; its refusal cleared.
+function keepArg(input, text) {
+  const { target, fn } = chosen();
+  typedArgs(target, fn)[Number(input.dataset.arg)] = { lang: state.lang, text };
+  fieldError(input, null);
+  const who = runBox.querySelector(`#${input.id}-note`);
+  if (who) who.textContent = nameOf(text.trim().replace(/^'/, '')) ?? '';
+}
+// A refusal under its field.
+function fieldError(input, problem) {
+  const error = runBox.querySelector(`#${input.id}-error`);
+  if (!problem) {
+    input.removeAttribute('aria-invalid');
+    if (error) error.hidden = true;
+    return;
+  }
+  input.setAttribute('aria-invalid', 'true');
+  error.textContent = problem;
+  error.hidden = false;
+}
 runBox.addEventListener('submit', e => {
   e.preventDefault();
-  const form = e.target;
-  const contract = runContract();
-  const fnName = form.querySelector('[data-fn]').value;
-  const sender = form.querySelector('[data-sender]').value;
-  const values = [...form.querySelectorAll('[data-arg]')].map(i => i.value.trim());
-  state.run = { ...state.run, contract, fn: fnName, sender, args: { ...state.run?.args, [`${contract}.${fnName}`]: values } };
-  call(contract, fnName, values, sender);
-});
-function call(contract, fnName, values, sender) {
-  const { Cl } = state.sdk;
-  const simnet = state.simnet;
-  const id = runnable().find(c => c.value === contract).id;
-  const fn = simnet.getContractsInterfaces().get(id).functions.find(f => f.name === fnName);
-  const by = ACCOUNTS.find(([, a]) => a === sender)?.[0] ?? sender;
-  const entry = { call: `(${fnName}${values.map(v => ' ' + v).join('')})`, contract, by };
-  try {
-    const args = values.map(v => Cl.parse(v.replace(/^\.(?=[a-zA-Z])/, `'${DEPLOYER}.`)));
-    const started = performance.now();
-    const r = fn.access === 'public' ? simnet.callPublicFn(id, fnName, args, sender) : simnet.callReadOnlyFn(id, fnName, args, sender);
-    entry.took = performance.now() - started;
-    entry.ok = !(r.result?.type === 'err');
-    entry.result = Cl.prettyPrint(r.result);
-    entry.events = (r.events ?? []).map(ev => `${ev.event} ${Object.entries(ev.data).filter(([k]) => k !== 'raw_value').map(([k, val]) => `${k}: ${typeof val === 'object' && val?.type ? Cl.prettyPrint(val) : String(val)}`).join(', ')}`);
-  } catch (e) {
-    entry.ok = false;
-    entry.result = String(e?.message ?? e);
+  if (e.target.matches('[data-advance]')) {
+    const field = e.target.querySelector('[data-blocks]');
+    const blocks = Number(field.value);
+    if (!Number.isInteger(blocks) || blocks < 1 || blocks > 1000) { fieldError(field, 'A number of blocks from 1 to 1,000.'); field.focus(); return; }
+    fieldError(field, null);
+    state.offer = null;
+    perform({ kind: 'advance', blocks });
+    return;
   }
-  state.verdict.calls.unshift(entry);
-  runBox.querySelector('[data-log]')?.insertAdjacentHTML('afterbegin', logEntry(entry));
+  const { target, fn } = chosen();
+  if (!fn) return;
+  const typed = typedArgs(target, fn);
+  const form = e.target;
+  let first = null;
+  fn.args.forEach((arg, i) => {
+    const out = readArg(arg, typed[i]);
+    const input = form.querySelector(`[data-arg="${i}"]`);
+    fieldError(input, out.error);
+    if (out.error && !first) first = { input, at: out.at };
+  });
+  // The first field refused has the focus, the range refused selected, or its text.
+  if (first) {
+    const { input, at } = first;
+    input.focus();
+    if (input.type !== 'checkbox') {
+      const [from, to] = at ? at.map(c => charToUnit(input.value, c + 1)) : [0, input.value.length];
+      input.setSelectionRange(from, to);
+    }
+    return;
+  }
+  state.offer = null;
+  const sender = form.querySelector('[data-sender]').value;
+  state.run = { ...state.run, contract: target.value, fn: fn.clarity, sender };
+  perform({ kind: 'call', contract: target.value, fn: fn.clarity, args: typed.map(t => ({ ...t })), sender });
+});
+// A step made on the simnet, and what it gave, logged; the heights and the balances shown again.
+function perform(step) {
+  const simnet = state.simnet;
+  let entry;
+  if (step.kind === 'advance') {
+    simnet.mineEmptyBlocks(step.blocks);
+    entry = { kind: 'advance', blocks: step.blocks, height: simnet.stacksBlockHeight, burn: simnet.burnBlockHeight };
+  } else entry = called(step);
+  state.steps.push(step);
+  state.log.push(entry);
+  paintLog();
+  const result = entry.kind === 'advance' ? `Advanced ${counted(entry.blocks, 'block')}` : `${said(entry.call)}: ${entry.result ? said(entry.result) : entry.error}`;
+  runBox.querySelector('[data-said]').textContent = result;
+  // The panel is short: what the call gave comes into view.
+  runBox.querySelector('[data-log] > li')?.scrollIntoView({ block: 'nearest' });
+  return entry;
+}
+// A call of the simnet, its arguments read again against the function as the project now has it.
+function called(step) {
+  const simnet = state.simnet;
+  const target = runnable().find(c => c.value === step.contract);
+  const fn = target?.functions.find(f => f.clarity === step.fn);
+  const entry = { kind: 'call', contract: step.contract, by: nameOf(step.sender) ?? step.sender, ok: false };
+  if (!fn) {
+    entry.call = { lucid: step.fn, clarity: step.fn };
+    entry.error = `${step.contract} has no public or read-only function ${step.fn} now.`;
+    return entry;
+  }
+  const values = fn.args.map((arg, i) => (step.args[i] ? readArg(arg, step.args[i]) : { error: 'no value' }));
+  entry.call = {
+    lucid: `${fn.name}(${values.map((v, i) => v.lucid ?? step.args[i]?.text ?? '').join(', ')})`,
+    clarity: `(${[fn.clarity, ...values.map((v, i) => v.clarity ?? step.args[i]?.text ?? '')].join(' ')})`,
+  };
+  const wrong = values.findIndex(v => v.error);
+  if (wrong >= 0 || step.args.length !== fn.args.length) {
+    entry.error = wrong >= 0 ? `${fn.args[wrong].name}: ${values[wrong].error}` : `${fn.name} takes ${counted(fn.args.length, 'argument')} now.`;
+    return entry;
+  }
+  const before = holdings();
+  try {
+    const started = performance.now();
+    const args = values.map(v => v.value);
+    const r = fn.access === 'public' ? simnet.callPublicFn(target.id, fn.clarity, args, step.sender) : simnet.callReadOnlyFn(target.id, fn.clarity, args, step.sender);
+    entry.took = performance.now() - started;
+    entry.ok = r.result?.type !== 'err';
+    entry.result = convert({ value: r.result, type: fn.result.abi });
+    entry.events = (r.events ?? []).map(ev => {
+      const out = convert({ event: ev });
+      if (out.lucid) return out;
+      const text = `${ev.event} ${JSON.stringify(Object.fromEntries(Object.entries(ev.data).filter(([k]) => k !== 'raw_value')), (_, v) => (typeof v === 'bigint' ? v.toString() : v))}`;
+      return { lucid: text, clarity: text };
+    });
+    entry.costs = r.costs;
+  } catch (e) {
+    entry.error = String(e?.message ?? e);
+  }
+  entry.changes = changes(before, holdings());
+  return entry;
+}
+// The calls made before the project changed, made again on the contracts deployed anew.
+function replay() {
+  const steps = state.offer ?? [];
+  state.offer = null;
+  for (const step of steps) perform(step);
+  runBox.querySelector('[data-go]')?.focus();
 }
 
 // ---------------------------------------------------------------- examples, link, reset, download
 function open(example, { changes = null, active = null, origin = 'example' } = {}) {
   closeForms();
+  // Another example: nothing of the run panel to replay, nothing typed in it kept.
+  if (example !== state.example) Object.assign(state, { steps: [], log: [], offer: null, run: null });
   state.example = example;
   state.origin = origin;
   state.undo = null;
   state.note = null;
   state.tab = null;
   state.shown = [];
-  state.run = null;
   select.value = example.key;
   const files = { ...example.files };
   for (const [path, text] of Object.entries(changes ?? {})) {

@@ -131,7 +131,13 @@ const label = key => data.examples.find(e => e.key === key).label;
     </section>
 
     <section class="pg-panel pg-run" aria-label="Clarinet">
-      <div class="pg-head"><span class="pg-tab" aria-selected="true">Validate and run</span></div>
+      <div class="pg-head">
+        <span class="pg-tab" aria-selected="true">Validate and run</span>
+        <span class="pg-grow"></span>
+        <div class="pg-switch" role="group" aria-label="Language of the run panel" data-lang-switch>
+          <button type="button" data-lang="lucid" aria-pressed="true">Lucid</button><button type="button" data-lang="clarity" aria-pressed="false">Clarity</button>
+        </div>
+      </div>
       <div class="pg-scroll pg-runbox" data-run data-sdk-version={sdkVersion} data-sdk-gzip={sdkGzip} data-check-gzip={checkGzip} data-clarinet-gzip={clarinetGzip}>
         <p>Clarinet validates and lints the Clarity in this page, with its check built for WebAssembly ({checkGzip}), and runs it in a simnet with the Clarinet SDK for the Web {sdkVersion} ({sdkGzip}). They load in the background once the compiler has built the project.</p>
       </div>
