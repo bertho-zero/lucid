@@ -1,32 +1,42 @@
-/* The playground (src/pages/playground.astro): a bar; the files of the project beside the editor
-   and its Clarity; the problems and the run below them. On a narrow screen, one column, the list
-   of files a select above the editor. Loaded by that page only. */
+/* The playground (src/pages/playground.astro): a bar of two lines, the project and its actions,
+   then the message line; the files of the project beside the editor, which takes the height of
+   the page, and the Clarity, above the run and the problems, two tabs (v0.17, step 17k). On a
+   narrow screen, one column, the list of files a select above the editor. Loaded by that page
+   only. */
 .pg { display: grid; grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) minmax(0, 17rem) auto;
-  grid-template-areas: 'bar bar bar' 'files source output' 'files problems run' 'foot foot foot';
+  grid-template-areas: 'bar bar bar' 'files source output' 'files source run' 'foot foot foot';
   height: calc(100dvh - var(--lx-header)); min-height: 620px; background: var(--lx-rule); gap: 1px; font-family: var(--lx-font); color: var(--lx-ink); }
 .pg > * { background: var(--lx-bg); min-width: 0; min-height: 0; }
 .pg [hidden] { display: none !important; }
+.pg .pg-off { visibility: hidden; }
 .pg :focus-visible { outline: 2px solid var(--lx-brand); outline-offset: 2px; }
 .pg code { font-family: var(--lx-mono); font-size: 0.95em; }
 
-/* The bar: the example and what the page shows of it, the two verdicts, the link, the download. */
-.pg-bar { grid-area: bar; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 16px; }
-.pg-title { margin: 0; font-size: 1.125rem; font-weight: 740; }
+/* The bar: the project, its actions and the two verdicts on one line, which does not wrap on a
+   desktop, the select shrinking first; under it, the message line, of a fixed height, a long
+   message cut, its whole text in its title (step 17k). */
+.pg-bar { grid-area: bar; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 8px 16px 4px; }
+.pg-bar__row { display: flex; align-items: center; gap: 8px 12px; min-width: 0; }
+.pg-title { margin: 0; font-size: 1.125rem; font-weight: 740; flex: none; }
+.pg-project { flex: 0 100 20rem; min-width: 7rem; display: flex; }
+.pg-project select { width: 100%; min-width: 0; text-overflow: ellipsis; }
 .pg-field { display: grid; gap: 4px; font-size: 0.75rem; color: var(--lx-ink-3); }
 .pg-field--inline { display: inline-flex; align-items: center; gap: 8px; font-size: 0.8125rem; }
 .pg select { font: 600 0.875rem/1.2 var(--lx-font); color: var(--lx-ink); background: var(--lx-surface); border: 1px solid var(--lx-rule-strong); border-radius: 6px; padding: 7px 10px; }
-.pg-status { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 0.8125rem; color: var(--lx-ink-2); }
-.pg-status:empty { display: none; }
-.pg-status__mark { width: 8px; height: 8px; border-radius: 2px; background: var(--lx-ink-3); flex: none; }
-.pg-status[data-origin='draft'] .pg-status__mark { background: var(--lx-brand); }
-.pg-status__note { color: var(--lx-warn); }
-.pg-status[data-origin='project'] .pg-status__mark { background: var(--lx-brand); }
-.pg-status__unsaved { color: var(--lx-warn); font-weight: 600; }
-.pg-projectform { flex: 0 1 22rem; padding: 0; }
-.pg-link { font: inherit; font-weight: 600; color: var(--lx-brand); background: none; border: 0; padding: 2px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.pg-status { display: flex; align-items: center; gap: 8px; height: 26px; min-width: 0; font-size: 0.8125rem; color: var(--lx-ink); white-space: nowrap; }
+.pg-status[data-tone='quiet'] { color: var(--lx-ink-2); }
+.pg-status[data-tone='warn'] .pg-status__text { color: var(--lx-warn); font-weight: 600; }
+.pg-status[data-tone='error'] .pg-status__text { color: var(--lx-err); font-weight: 600; }
+.pg-status__text { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.pg-status__text code { font-size: 0.75rem; }
+.pg-status__mark { width: 8px; height: 8px; border-radius: 2px; background: var(--lx-brand); flex: none; }
+.pg-projectform { flex: 0 1 22rem; padding: 0; flex-wrap: nowrap; }
+.pg-projectform .pg-form__input { min-width: 6rem; }
+.pg-link { font: inherit; font-weight: 600; color: var(--lx-brand); background: none; border: 0; padding: 0 4px; min-height: 24px; flex: none; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .pg-link:hover { color: var(--lx-brand-hover); }
-.pg-states { display: flex; flex-wrap: wrap; gap: 8px; }
-.pg-state { display: inline-flex; align-items: center; gap: 7px; font-size: 0.8125rem; font-weight: 600; color: var(--lx-ink-2); border: 1px solid var(--lx-rule); border-radius: 999px; padding: 4px 11px 4px 9px; white-space: nowrap; }
+.pg-states { display: flex; gap: 8px; margin-left: auto; flex: 0 0.001 auto; min-width: 0; }
+.pg-state { display: inline-flex; align-items: center; gap: 7px; font-size: 0.8125rem; font-weight: 600; color: var(--lx-ink-2); border: 1px solid var(--lx-rule); border-radius: 999px; padding: 4px 11px 4px 9px; white-space: nowrap; min-width: 0; }
+.pg-state [data-text] { overflow: hidden; text-overflow: ellipsis; }
 .pg-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--lx-ink-3); flex: none; }
 .pg-state[data-state='ok'] { color: var(--lx-ok); border-color: color-mix(in oklch, var(--lx-ok) 45%, transparent); }
 .pg-state[data-state='ok'] .pg-dot { background: var(--lx-ok); }
@@ -34,8 +44,7 @@
 .pg-state[data-state='error'] .pg-dot { background: var(--lx-err); }
 .pg-state[data-state='pending'] .pg-dot { background: var(--lx-warn); }
 .pg-grow { flex: 1; }
-.pg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.pg-linknote { flex-basis: 100%; margin: -2px 0 0; font-size: 0.8125rem; color: var(--lx-warn); text-align: right; }
+.pg-actions { display: flex; gap: 6px; flex: none; }
 .pg-btn { font: 600 0.8125rem/1 var(--lx-font); color: var(--lx-ink); background: var(--lx-bg); border: 1px solid var(--lx-rule-strong); border-radius: 6px; padding: 8px 12px; cursor: pointer; min-height: 34px; transition: background-color 150ms var(--lx-ease), color 150ms var(--lx-ease); }
 .pg-btn:hover:not(:disabled) { background: var(--lx-surface); }
 .pg-btn--primary { background: var(--lx-brand-strong); border-color: transparent; color: var(--lx-on-brand); }
@@ -46,24 +55,35 @@
 /* Panels */
 .pg-panel { display: flex; flex-direction: column; }
 .pg-head { display: flex; align-items: center; gap: 4px 12px; padding: 0 12px; min-height: 40px; border-bottom: 1px solid var(--lx-rule); flex: none; font-size: 0.8125rem; color: var(--lx-ink-3); overflow-x: auto; }
+.pg-tabs { display: flex; align-items: center; gap: 4px 12px; flex: none; }
+.pg-narrow { display: none; }
+.pg-count { font-weight: 600; }
+.pg-count[data-severity='error'] { color: var(--lx-err); }
+.pg-count[data-severity='warning'] { color: var(--lx-warn); }
 .pg-tab { font: 600 0.8125rem/1 var(--lx-font); color: var(--lx-ink-3); padding: 12px 6px 11px; border: 0; border-bottom: 2px solid transparent; background: none; white-space: nowrap; cursor: default; }
 button.pg-tab { cursor: pointer; }
 .pg-tab[aria-selected='true'] { color: var(--lx-ink); border-bottom-color: var(--lx-brand); }
 button.pg-tab:hover { color: var(--lx-ink); }
 .pg-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.pg-scroll { overflow: auto; flex: 1; min-height: 0; background: var(--lx-surface); }
+/* Positioned, so that a text for screen readers inside it stays clipped by it. */
+.pg-scroll { position: relative; overflow: auto; flex: 1; min-height: 0; background: var(--lx-surface); }
 .pg-empty { color: var(--lx-ink-3); font: 0.9375rem/1.5 var(--lx-font); padding: 14px 16px; margin: 0; white-space: normal; }
 
 /* The files: the manifest first, each file with what it is; the actions, and their forms, below. */
 .pg-files { grid-area: files; }
 .pg-files__title { margin: 0; padding: 0 4px; font: 600 0.8125rem/1 var(--lx-font); color: var(--lx-ink); }
-.pg-about { margin: 0; padding: 10px 16px 6px; font-size: 0.8125rem; line-height: 1.45; color: var(--lx-ink-2); text-wrap: pretty; }
+/* What the project is, two lines at most, the whole in its title. */
+.pg-about { flex: none; margin: 10px 16px 6px; padding: 0; font-size: 0.8125rem; line-height: 1.45; color: var(--lx-ink-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.pg-about a { color: var(--lx-ink-2); }
 .pg-filepick { display: none; }
-.pg-filelist { list-style: none; margin: 0; padding: 4px 8px 8px; overflow: auto; flex: 0 1 auto; min-height: 0; display: grid; align-content: start; gap: 1px; }
+.pg-filelists { overflow: auto; flex: 0 1 auto; min-height: 0; padding-bottom: 8px; }
+.pg-filelist { list-style: none; margin: 0; padding: 4px 8px 0; display: grid; align-content: start; gap: 1px; }
+.pg-files__group { margin: 10px 16px 0; font: 600 0.75rem/1.2 var(--lx-font); color: var(--lx-ink-3); }
 .pg-file { display: grid; gap: 2px; width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: var(--lx-radius-s); background: none; font: inherit; color: var(--lx-ink-2); cursor: pointer; transition: background-color 150ms var(--lx-ease); }
 .pg-file:hover { background: var(--lx-surface); color: var(--lx-ink); }
 .pg-file[aria-current='true'] { background: var(--lx-brand-soft); color: var(--lx-ink); }
 .pg-file__name { font: 600 0.8125rem/1.35 var(--lx-mono); overflow-wrap: anywhere; }
+.pg-file--dependency .pg-file__name { font-weight: 400; }
 .pg-file__dir { font-weight: 400; color: var(--lx-ink-3); }
 .pg-file__kind { font-size: 0.75rem; line-height: 1.35; color: var(--lx-ink-3); overflow-wrap: anywhere; }
 .pg-file--unlisted .pg-file__kind { color: var(--lx-warn); }
@@ -88,24 +108,32 @@ button.pg-tab:hover { color: var(--lx-ink); }
 @keyframes pg-pulse { from { opacity: 0.35; } }
 .pg-form__actions { display: flex; gap: 6px; }
 
-/* The editor: the head of its file, what it is and its actions, or the rename; an offer. */
-.pg-source { grid-area: source; }
+/* The editor: the head of its file, what it is and its actions, or a form: rename, convert. */
+.pg-source { grid-area: source; position: relative; }
 .pg-filehead { gap: 6px 10px; padding: 0 8px 0 16px; }
-.pg-filehead__path { font: 600 0.8125rem/1.2 var(--lx-mono); color: var(--lx-ink); white-space: nowrap; min-width: 4rem; overflow: hidden; text-overflow: ellipsis; }
-.pg-filehead__kind { font-size: 0.75rem; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; flex-shrink: 100; }
+.pg-filehead__path { font: 600 0.8125rem/1.2 var(--lx-mono); color: var(--lx-ink); white-space: nowrap; flex: 0 1 auto; min-width: 4rem; overflow: hidden; text-overflow: ellipsis; }
+.pg-filehead__kind { font-size: 0.75rem; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 100 auto; }
 .pg-filehead__actions { display: flex; gap: 6px; flex: none; }
 .pg-form--inline { display: flex; flex-wrap: wrap; align-items: center; flex: 1 1 auto; gap: 4px 6px; padding: 6px 0; }
 .pg-form--inline .pg-form__input { flex: 1; min-width: 10rem; }
 .pg-form--inline .pg-form__hint, .pg-form--inline .pg-form__error { flex-basis: 100%; }
 .pg-form--inline .pg-form__select { flex: 0 1 auto; min-width: 12rem; font-family: var(--lx-font); }
 .pg-form--inline .pg-form__label { white-space: nowrap; }
-.pg-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 7px 16px; background: var(--lx-warn-soft); border-bottom: 1px solid var(--lx-rule); font-size: 0.8125rem; }
-.pg-offer p { margin: 0; color: var(--lx-ink); }
-/* What Format says when it changes nothing (v0.16, step 16d), styled as the note over the Clarity
-   (.pg-outnote): formatted already, or refused. */
-.pg-fmtnote { line-height: 1.4; overflow-wrap: anywhere; }
-.pg-fmtnote:empty { display: none; }
-.pg-fmtnote--refused { color: var(--lx-ink) !important; background: var(--lx-warn-soft) !important; }
+/* *Convert to Lucid*: the contract by its name, the version of a file, the two ways of equal
+   weight, each with what it does beside it, or under it on a narrow screen (step 17k). */
+.pg-convert { flex: 1 1 100%; padding: 8px 0 10px; gap: 8px; }
+.pg-convert__head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.pg-convert__title { margin: 0; font: 600 0.8125rem/1.3 var(--lx-font); color: var(--lx-ink); }
+.pg-convert__version { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; color: var(--lx-ink-3); }
+.pg-convert__version select { font-family: var(--lx-font); font-weight: 400; padding: 4px 8px; }
+.pg-convert__ways { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 6px 12px; }
+.pg-convert__ways .pg-btn { justify-self: stretch; }
+.pg-convert__what { font-size: 0.75rem; color: var(--lx-ink-2); }
+.pg-convert__foot { display: flex; align-items: center; gap: 12px; }
+.pg-convert__docs { font-size: 0.75rem; color: var(--lx-ink-2); }
+/* The keys of the editor, said while it has the focus, over its corner. */
+.pg-editor-hint { position: absolute; right: 14px; bottom: 14px; z-index: 2; margin: 0; padding: 2px 8px; font-size: 0.6875rem; color: var(--lx-ink-3); background: var(--lx-surface); border: 1px solid var(--lx-rule); border-radius: 4px; pointer-events: none; opacity: 0; }
+.pg-source:has(.pg-input:focus) .pg-editor-hint { opacity: 1; }
 
 /* Code, in the editor and in the output: one metric for the text area and the layer under it. */
 .pg-code { margin: 0; border: 0; font-family: var(--lx-mono); font-size: 0.84rem; line-height: 1.7; letter-spacing: 0; font-variant-ligatures: none; font-kerning: none; tab-size: 4; white-space: pre; padding: 12px 16px 24px; color: var(--lx-ink); background: none; box-sizing: border-box; }
@@ -131,13 +159,13 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-mark--warning { text-decoration-color: var(--lx-warn); }
 .pg-mark--end { display: inline-block; width: 1ch; }
 
-/* The Clarity: when the project is refused, that of the last build, greyed. */
+/* The Clarity: when the project is refused, that of the last build, greyed, said in its head. */
 .pg-output { grid-area: output; }
-.pg-outnote, .pg-fmtnote { margin: 0; padding: 7px 16px; font-size: 0.8125rem; color: var(--lx-ink-2); background: var(--lx-surface-2); border-bottom: 1px solid var(--lx-rule); }
+.pg-outnote { margin-left: auto; font-size: 0.75rem; color: var(--lx-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .is-refused [data-out-code] { opacity: 0.6; }
 
-/* Problems */
-.pg-problems { grid-area: problems; }
+/* Problems, a tab beside the run (step 17k); a problem the same as the one above it shows only
+   where it stands. */
 .pg-list { list-style: none; margin: 0; padding: 4px 0; font-size: 0.875rem; }
 .pg-list li + li { border-top: 1px solid var(--lx-rule); }
 .pg-list button { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; width: 100%; text-align: left; padding: 8px 16px; background: none; border: 0; font: inherit; color: inherit; cursor: pointer; }
@@ -153,6 +181,8 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-sev--warning { color: var(--lx-warn); }
 .pg-msg { color: var(--lx-ink); overflow-wrap: anywhere; }
 .pg-at { grid-column: 2; color: var(--lx-ink-3); font: 0.78rem var(--lx-mono); }
+.pg-list .pg-problem--same button { padding-top: 2px; }
+.pg-list li.pg-problem--same { border-top: 0; }
 
 /* Validate and run (v0.16, step 16c): the switch Lucid · Clarity in its head; the call, a field per
    parameter; the chain and the accounts; the calls, the last first, each with its cost, its events
@@ -160,7 +190,7 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-run { grid-area: run; }
 .pg-reset-chain { flex: none; white-space: nowrap; }
 .pg-switch { display: inline-flex; flex: none; border: 1px solid var(--lx-rule-strong); border-radius: 6px; overflow: hidden; }
-.pg-switch button { font: 600 0.75rem/1 var(--lx-font); color: var(--lx-ink-3); background: var(--lx-bg); border: 0; padding: 5px 9px; cursor: pointer; transition: background-color 150ms var(--lx-ease), color 150ms var(--lx-ease); }
+.pg-switch button { font: 600 0.75rem/1 var(--lx-font); color: var(--lx-ink-3); background: var(--lx-bg); border: 0; padding: 5px 9px; min-height: 26px; cursor: pointer; transition: background-color 150ms var(--lx-ease), color 150ms var(--lx-ease); }
 .pg-switch button + button { border-left: 1px solid var(--lx-rule-strong); }
 .pg-switch button:hover { color: var(--lx-ink); }
 .pg-switch button[aria-pressed='true'] { background: var(--lx-brand-soft); color: var(--lx-ink); }
@@ -208,8 +238,8 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-accounts__table tbody tr + tr > * { border-top: 1px solid var(--lx-rule); }
 .pg-accounts__name { color: var(--lx-ink); }
 .pg-accounts__address { color: var(--lx-ink-3); font-size: 0.6875rem !important; }
-.pg-replay { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px; border-radius: 6px; background: var(--lx-warn-soft); font-size: 0.8125rem; }
-.pg-replay p { margin: 0; color: var(--lx-ink); flex: 1 1 20rem; }
+.pg-replay { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 12px; border-radius: 6px; background: var(--lx-surface-2); font-size: 0.8125rem; }
+.pg-replay p { margin: 0; color: var(--lx-ink-2); }
 .pg-log { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .pg-log > li { border: 1px solid var(--lx-rule); border-radius: 6px; background: var(--lx-bg); padding: 8px 12px; display: grid; gap: 3px; font-size: 0.8125rem; }
 .pg-log > li.is-error { border-color: color-mix(in oklch, var(--lx-err) 55%, transparent); }
@@ -223,21 +253,28 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-changes { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 0.75rem; }
 .pg-changes b { font-weight: 600; color: var(--lx-ink); font-variant-numeric: tabular-nums; }
 
-.pg-foot { grid-area: foot; margin: 0; padding: 8px 16px; font-size: 0.8125rem; color: var(--lx-ink-3); }
+.pg-foot { grid-area: foot; margin: 0; padding: 6px 16px; font-size: 0.75rem; color: var(--lx-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pg-foot a { color: var(--lx-ink-2); }
 
 @media (max-width: 1100px) {
   .pg { grid-template-columns: minmax(11rem, 13rem) minmax(0, 1fr) minmax(0, 1fr); }
+  .pg-state__more, .pg-wide { display: none; }
+  .pg-narrow { display: inline; }
   .pg-filehead__kind { display: none; }
 }
 @media (max-width: 860px) {
-  .pg { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: 'bar' 'files' 'source' 'output' 'problems' 'run' 'foot'; height: auto; min-height: 0; }
-  .pg-bar .pg-grow { display: none; }
-  .pg-field--inline { display: grid; gap: 4px; flex: 1 1 100%; min-width: 0; }
-  .pg-field--inline select { width: 100%; min-width: 0; text-overflow: ellipsis; }
-  .pg-linknote { text-align: left; }
-  .pg-files .pg-head, .pg-filelist { display: none; }
-  .pg-about { padding-top: 12px; }
+  .pg { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: 'bar' 'files' 'source' 'output' 'run' 'foot'; height: auto; min-height: 0; }
+  .pg-bar__row { flex-wrap: wrap; }
+  .pg-project { flex: 1 1 12rem; }
+  .pg-states { margin-left: 0; flex: 1 1 100%; flex-wrap: wrap; }
+  .pg-run .pg-head { flex-wrap: wrap; padding-bottom: 6px; }
+  .pg-actions { flex: 1 1 100%; flex-wrap: wrap; }
+  .pg-foot { white-space: normal; }
+  .pg-convert__ways { grid-template-columns: minmax(0, 1fr); }
+  .pg-convert__ways .pg-btn { justify-self: start; }
+  .pg-convert__what { margin-bottom: 4px; }
+  .pg-files .pg-head, .pg-filelists { display: none; }
+  .pg-about { margin-top: 12px; }
   .pg-filepick { display: block; padding: 4px 12px 0; }
   .pg-filepick select { width: 100%; font-family: var(--lx-mono); font-weight: 400; font-size: 0.8125rem; }
   .pg-files__actions { border-top: 0; }
@@ -247,7 +284,7 @@ button.pg-tab:hover { color: var(--lx-ink); }
   .pg-filehead { flex-wrap: wrap; padding-top: 6px; padding-bottom: 6px; }
   .pg-filehead__actions { margin-left: auto; }
   .pg-source .pg-scroll { max-height: 70vh; min-height: 18rem; }
-  .pg-output .pg-scroll, .pg-problems .pg-scroll { max-height: 22rem; }
+  .pg-output .pg-scroll, .pg-run .pg-scroll { max-height: 22rem; }
 }
 @media (max-width: 560px) {
   .pg-args { grid-template-columns: minmax(0, 1fr); gap: 4px; }

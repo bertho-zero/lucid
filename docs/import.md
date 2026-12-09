@@ -91,7 +91,7 @@ A contract of the same deployer, `.feed` in the original, is written `'SP….fee
 | `lucid.json` | The manifest, pinned to this compiler, epoch 4.1, `"out_dir": "contracts"`, the contract under its deployment name, the dependencies with the height that published them ([The manifest](project.md#the-manifest)) |
 | `src/Label.luc` | The contract in Lucid, laid out by `lucidc fmt` |
 | `deps/` | The contracts that it names, each with its interface or its epoch and version beside it |
-| `IMPORT.md` | Where the contract comes from, how to check it, and each block and migration with its line in the Lucid, its line in the original and its reason |
+| `IMPORT.md` | When there is something to note: where the contract comes from, how to check it, each block and migration with its line in the Lucid, its line in the original and its reason, and each constant renamed |
 | `.gitignore` | `build/` |
 
 ## What the Lucid keeps
@@ -154,16 +154,20 @@ The type checker gives src/Vault.luc the interface of SP….vault.
 
 The Lucid goes to `src/`, named after the contract, with its notes beside it, `src/Vault.import.md`, which say what `IMPORT.md` says of a new project.
 
+The notes, `IMPORT.md` or `src/Vault.import.md`, are written only when there is something to note: a definition kept in a `clarity` block, a migration, a constant published under another name, or a difference of the interface that `--allow-abi-change` lets through. They list what to read against the original; a contract converted whole, under the same names, has none, and the output says where it comes from.
+
 - **A deployed contract keeps its id.** Its entry moves from `dependencies` to `contracts`, named by the id, `{ "name": "SP….vault", "source": "src/Vault.luc" }`, and its files leave `deps/`: the original stays on chain. `lucidc build` deploys the Lucid at that id in Clarinet's simnet, in place of the original, which leaves the simnet: every contract that names `SP….vault`, in Lucid or in Clarity, is unchanged, and the dependencies of a project convert one by one ([Dependencies](project.md#dependencies)). On chain, only the owner of the address can deploy a contract at that id; deployed by another address, under another name, the Lucid is another contract, and the contracts that name `SP….vault` still call the original. In the Lucid, `.feed` and the contract itself are written by their ids, since Clarity reads `.feed` there as a contract of that address.
 - **A file keeps its name**: the one that `lucid.json` gives it, or the name of the file, or `--name` for a file that the manifest does not list. The file and the `.json` beside it are removed when they are in the project: the Lucid replaces them. Its version and its interface are those of that `.json` unless `--clarity-version` or `--interface` gives them, and the contracts that it calls are those of the project, its Clarity dependencies and its contracts written in Lucid. The file of a deployed dependency is converted by its id.
 - The contracts that the Lucid names and the project lacks are added as `lucidc deps add` adds them; one that the project has with its epoch and version only gets its interface as served, which types the calls of the Lucid.
 
-Nothing is written when the import is refused, nor when the project does not compile, before or after; nor for a contract that Clarinet deploys itself (a boot contract, the sBTC token), one that the project has in Lucid already, or one that a dependency deployed in an earlier epoch calls, by `contract-call?` or for a trait. Clarinet deploys a contract after those it calls, and the Lucid deploys in epoch 4.1: convert that dependency first.
+Nothing is written when the import is refused, nor when the project does not compile, before or after; nor for a contract that Clarinet deploys itself (a boot contract, the sBTC token), one that the project has in Lucid already, or one that a dependency deployed in an earlier epoch uses, by `contract-call?` or for a trait.
 
 ```text
 $ lucidc import SP….feed --into lucid.json
-lucidc: error: `SP….vault`, deployed in epoch 2.1, calls `SP….feed`: Clarinet deploys a contract after those it calls, and the Lucid of `SP….feed` deploys in epoch 4.1, after it; convert `SP….vault` first
+lucidc: error: `SP….vault` (epoch 2.1) uses `SP….feed`: convert `SP….vault` first
 ```
+
+Clarinet deploys a contract after those it uses, each in the epoch that published it, and the Lucid deploys in epoch 4.1, which takes Clarity 7 only: the vault, a Clarity 2 contract, cannot move to 4.1 after the feed (`Clarity 2 can not be used with 4.1`, in `clarinet check` as in the simnet), nor stay in 2.1 before it (`unable to order requirements`). Converted first, the vault deploys in 4.1, and the feed after it.
 
 With `--message-format json`, the report has `into`, the manifest, in place of `out`; its `files` are the paths written from the folder of the manifest, and `removed` the files removed.
 
@@ -171,12 +175,14 @@ With `--message-format json`, the report has `into`, the manifest, in place of `
 
 The [playground](https://bertho-zero.github.io/lucid/playground/) converts a contract with the same import, built into the page. *Convert to Lucid*, above a Clarity file in the editor, converts it in two ways:
 
-- *Convert in this project*, as `--into` converts it: a deployed dependency keeps its id, and the run panel calls the Lucid there, in place of the original; a file keeps its name. *Undo* gives the project back.
-- *Convert to a new project*, *X (Lucid)*, as `lucidc import` writes one, with `IMPORT.md`. The original is beside it as a dependency of that project in the page, so that Clarinet validates both and the run panel calls both: a deployed contract at its id; a file as `NAME-original`, in the last epoch that takes its version, as the chain runs it today (4.0 for Clarity 1 to 6, 4.1 for Clarity 7), and not when it names a dependency that the simnet deploys later, which the page says. `lucidc import` does not write it, and the download holds it. *Back to* returns to the project converted from.
+- *In this project*, as `--into` converts it: a deployed dependency keeps its id, and the run panel calls the Lucid there, in place of the original, so that the contracts that name it are unchanged; a file keeps its name. On chain, only the owner of the address can deploy a contract at that id: the simnet of the page deploys it there as `lucidc build` does in Clarinet's ([Into a project](#into-a-project)). *Undo* gives the project back.
+- *In a new project*, *X (Lucid)*, as `lucidc import` writes one. The original is beside it as a dependency of that project in the page, so that Clarinet validates both and the run panel calls both: a deployed contract at its id; a file as `NAME-original`, in the last epoch that takes its version, as the chain runs it today (4.0 for Clarity 1 to 6, 4.1 for Clarity 7), and not when it names a dependency that the simnet deploys later, which the page says. `lucidc import` does not write it, and the download holds it. *Back to* returns to the project converted from.
 
-A dependency whose name is the id of a deployed contract is imported from its id, fetched from Hiro's API as the command fetches it. The answers that the page already has are not asked again: a contract just fetched converts with no request. Any other Clarity file is imported as a file: the form asks its version of Clarity, as `--clarity-version` gives it, and the name of the file is its deployment name unless `lucid.json` gives it one. *New project*, *Clarity file…*, starts from a Clarity file, `contract.clar`, to paste a contract into, with the form open on it; *Add dependency* fetches a deployed contract that the file calls.
+The line under the bar says what was done, `Converted v0-vault-sbtc: 153 definitions, same interface.`, then what was kept in Clarity or migrated, if anything, and the notes, which are written as the command writes them, when there is something to note. The Clarity of the contract converted is shown beside it.
 
-The simnet starts empty, not from the state of the contract on chain. A refusal stands in *Problems* at its line of the file, and the project stays as it was.
+A dependency whose name is the id of a deployed contract is imported from its id, fetched from Hiro's API as the command fetches it. The answers that the page already has are not asked again: a contract just fetched converts with no request. Any other Clarity file is imported as a file: the form asks its version of Clarity, as `--clarity-version` gives it, the one that a `.json` beside the file gives or that its first line says (`;; A counter (Clarity 2).`) chosen already, and the name of the file is its deployment name unless `lucid.json` gives it one. *New project*, *Clarity file…*, starts from a Clarity file, `contract.clar`, to paste a contract into, with the form open on it; *Add dependency* fetches a deployed contract that the file calls. *New project*, *From a deployed contract…*, asks an id, and makes a project named after the contract once it is fetched, with the contracts that it names; *Cancel* leaves the project shown as it was. The source of a deployed contract is read-only in the editor, as `lucidc deps check` compares it with the node.
+
+The simnet starts empty, not from the state of the contract on chain. A refusal is said under the bar and stands in *Problems* at its line of the file, and the project stays as it was.
 
 ## As JSON
 

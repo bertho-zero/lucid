@@ -43,41 +43,42 @@ const label = key => data.examples.find(e => e.key === key).label;
 <Site title="Playground" description="Write a Lucid project in the browser: built by lucidc in the page, validated and linted by Clarinet, run by the Clarinet SDK." full>
   <div class="pg" data-playground>
     <div class="pg-bar">
-      <h1 class="pg-title">Playground</h1>
-      <label class="pg-field pg-field--inline"><span>Project</span>
-        <select id="pg-example"><optgroup label="New project">{data.news.map(n => <option value={n.key}>{n.label}</option>)}</optgroup>{data.groups.map(([group, keys]) => <optgroup label={group}>{keys.map(key => <option value={key} selected={key === example.key}>{label(key)}</option>)}</optgroup>)}</select>
-      </label>
-      <form class="pg-form pg-form--inline pg-projectform" data-project-form hidden>
-        <label class="pg-sr" for="pg-project-name">Name of the project</label>
-        <input class="pg-form__input" id="pg-project-name" spellcheck="false" autocomplete="off" maxlength="80" aria-describedby="pg-project-error">
-        <button type="submit" class="pg-btn pg-btn--primary pg-btn--small">Rename</button>
-        <button type="button" class="pg-btn pg-btn--small" data-form-cancel>Cancel</button>
-        <p class="pg-form__error" id="pg-project-error" data-form-error role="alert" hidden></p>
-      </form>
-      <div class="pg-status" data-status data-origin="example" role="status"></div>
-      <div class="pg-states" aria-live="polite">
-        <span class="pg-state" data-lucid data-state="pending"><span class="pg-dot" aria-hidden="true"></span><span data-text>Loading the compiler…</span></span>
-        <span class="pg-state" data-clarinet data-state="none"><span class="pg-dot" aria-hidden="true"></span><span data-text>Not validated</span></span>
+      <div class="pg-bar__row">
+        <h1 class="pg-title">Playground</h1>
+        <label class="pg-project" data-project-pick><span class="pg-sr">Project</span>
+          <select id="pg-example"><optgroup label="New project">{data.news.map(n => <option value={n.key}>{n.label}</option>)}</optgroup>{data.groups.map(([group, keys]) => <optgroup label={group}>{keys.map(key => <option value={key} selected={key === example.key}>{label(key)}</option>)}</optgroup>)}</select>
+        </label>
+        <form class="pg-form pg-form--inline pg-projectform" data-project-form hidden>
+          <label class="pg-sr" for="pg-project-name">Name of the project</label>
+          <input class="pg-form__input" id="pg-project-name" spellcheck="false" autocomplete="off" maxlength="80" aria-describedby="pg-project-error">
+          <button type="submit" class="pg-btn pg-btn--primary pg-btn--small">Rename</button>
+          <button type="button" class="pg-btn pg-btn--small" data-form-cancel>Cancel</button>
+        </form>
+        <div class="pg-actions">
+          <button type="button" class="pg-btn" data-copy-link aria-describedby="pg-link-note" data-ready disabled>Copy link</button>
+          <button type="button" class="pg-btn" data-download title="Download the project, laid out as lucidc new writes one" data-ready disabled>Download</button>
+          <button type="button" class="pg-btn" data-save-project title="Copy this example, with your changes, into a project of yours" data-ready disabled>Save as project</button>
+          <button type="button" class="pg-btn" data-reset disabled>Reset</button>
+          <button type="button" class="pg-btn" data-rename-project aria-label="Rename project" data-ready disabled hidden>Rename</button>
+          <button type="button" class="pg-btn" data-delete-project aria-label="Delete project" data-ready disabled hidden>Delete</button>
+        </div>
+        <div class="pg-states" aria-live="polite">
+          <span class="pg-state" data-lucid data-state="pending"><span class="pg-dot" aria-hidden="true"></span><span data-text>Loading the compiler…</span></span>
+          <span class="pg-state" data-clarinet data-state="none"><span class="pg-dot" aria-hidden="true"></span><span data-text>Not validated</span></span>
+        </div>
       </div>
-      <span class="pg-grow"></span>
-      <div class="pg-actions">
-        <button type="button" class="pg-btn" data-copy-link aria-describedby="pg-link-note" data-ready disabled>Copy link</button>
-        <button type="button" class="pg-btn" data-download data-ready disabled>Download project</button>
-        <button type="button" class="pg-btn" data-save-project title="Copy this example, with your changes, into a project of yours" data-ready disabled>Save as project</button>
-        <button type="button" class="pg-btn" data-reset disabled>Reset</button>
-        <button type="button" class="pg-btn" data-rename-project data-ready disabled hidden>Rename project</button>
-        <button type="button" class="pg-btn" data-delete-project data-ready disabled hidden>Delete project</button>
-      </div>
-      <p class="pg-linknote" id="pg-link-note" data-link-note hidden></p>
+      <div class="pg-status" data-status data-origin="example" data-tone="quiet" role="status"></div>
+      <p class="pg-sr" id="pg-link-note" data-link-note></p>
+      <p class="pg-sr" id="pg-project-error" data-project-error></p>
     </div>
 
     <section class="pg-panel pg-files" aria-labelledby="pg-files-title" data-hides>
       <div class="pg-head"><h2 class="pg-files__title" id="pg-files-title">Files</h2></div>
-      <p class="pg-about" data-about set:html={about(example)} />
+      <p class="pg-about" data-about title={example.what.replace(/`/g, '')} set:html={about(example)} />
       <label class="pg-filepick"><span class="pg-sr">File in the editor</span>
         <select id="pg-file" set:html={fileOptions(files, active)} />
       </label>
-      <ul class="pg-filelist" role="list" aria-labelledby="pg-files-title" data-files set:html={fileRows(files, active)} />
+      <div class="pg-filelists" data-files set:html={fileRows(files, active)} />
       <div class="pg-files__actions" data-hidden-by-form>
         <button type="button" class="pg-btn pg-btn--small" data-new-contract data-ready disabled>New contract</button>
         <button type="button" class="pg-btn pg-btn--small" data-new-file data-ready disabled>New file</button>
@@ -102,6 +103,7 @@ const label = key => data.examples.find(e => e.key === key).label;
         <span class="pg-filehead__kind" data-file-kind data-hidden-by-form>{kind.text}</span>
         <span class="pg-grow" data-hidden-by-form></span>
         <span class="pg-filehead__actions" data-file-actions data-hidden-by-form>
+          <button type="button" class="pg-btn pg-btn--small" data-add title="The build leaves out a contract that lucid.json does not list" hidden>Add to lucid.json</button>
           <button type="button" class="pg-btn pg-btn--small" data-convert title="Write this contract in Lucid, as lucidc import does" data-ready disabled hidden>Convert to Lucid</button>
           <button type="button" class="pg-btn pg-btn--small" data-format aria-keyshortcuts="Shift+Alt+F" title="Format, as lucidc fmt does (Shift+Alt+F)" data-ready disabled>Format</button>
           <button type="button" class="pg-btn pg-btn--small" data-rename-file data-ready disabled>Rename</button>
@@ -115,65 +117,69 @@ const label = key => data.examples.find(e => e.key === key).label;
           <p class="pg-form__hint" id="pg-rename-hint" data-form-hint></p>
           <p class="pg-form__error" id="pg-rename-error" data-form-error role="alert" hidden></p>
         </form>
-        <form class="pg-form pg-form--inline" data-convert-form hidden>
-          <label class="pg-form__label" for="pg-convert-version" data-form-label>Convert to Lucid</label>
-          <select class="pg-form__input pg-form__select" id="pg-convert-version" aria-describedby="pg-convert-hint pg-convert-error">
-            <option value="">Its version of Clarity…</option>
-            {[1, 2, 3, 4, 5, 6, 7].map(n => <option value={n}>Clarity {n}</option>)}
-          </select>
-          <button type="submit" class="pg-btn pg-btn--primary pg-btn--small" value="here" data-convert-here>Convert in this project</button>
-          <button type="submit" class="pg-btn pg-btn--small" value="new" data-convert-new>Convert to a new project</button>
-          <button type="button" class="pg-btn pg-btn--small" data-form-cancel>Cancel</button>
-          <p class="pg-form__hint" id="pg-convert-hint" data-form-hint></p>
+        <form class="pg-form pg-convert" data-convert-form aria-labelledby="pg-convert-title" hidden>
+          <div class="pg-convert__head">
+            <h2 class="pg-convert__title" id="pg-convert-title" data-form-label>Convert to Lucid</h2>
+            <label class="pg-convert__version" data-convert-version><span>Version</span>
+              <select class="pg-form__input pg-form__select" id="pg-convert-version" aria-describedby="pg-convert-error">
+                <option value="">Clarity…</option>
+                {[1, 2, 3, 4, 5, 6, 7].map(n => <option value={n}>Clarity {n}</option>)}
+              </select>
+            </label>
+          </div>
+          <div class="pg-convert__ways">
+            <button type="submit" class="pg-btn pg-btn--small" value="here" data-convert-here aria-describedby="pg-convert-here">In this project</button>
+            <span class="pg-convert__what" id="pg-convert-here" data-convert-here-what></span>
+            <button type="submit" class="pg-btn pg-btn--small" value="new" data-convert-new aria-describedby="pg-convert-new">In a new project</button>
+            <span class="pg-convert__what" id="pg-convert-new">the original beside it</span>
+          </div>
+          <div class="pg-convert__foot">
+            <button type="button" class="pg-btn pg-btn--small" data-form-cancel>Cancel</button>
+            <a class="pg-convert__docs" href={`${base}docs/import/#in-the-playground`}>How converting works</a>
+          </div>
           <p class="pg-form__error" id="pg-convert-error" data-form-error role="alert" hidden></p>
         </form>
       </div>
-      <div class="pg-offer" data-offer hidden>
-        <p data-offer-text></p>
-        <button type="button" class="pg-btn pg-btn--small" data-add>Add to lucid.json</button>
-      </div>
-      <p class="pg-fmtnote" data-format-note role="status"></p>
+      <p class="pg-editor-hint" id="pg-editor-hint">Tab indents; Esc, then Tab, leaves the editor</p>
       <div class="pg-scroll" id="pg-source-panel">
         <div class="pg-stack">
           <div class="pg-gutter pg-code" aria-hidden="true" data-lines={count}>{Array.from({ length: count }, (_, i) => i + 1).join('\n')}</div>
           <div class="pg-cell">
             <pre class="pg-code pg-layer" aria-hidden="true" set:html={lines(source, 'lucid').join('\n') + '\n'} />
-            <textarea class="pg-code pg-input" aria-label={`Lucid source, ${active}`} spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" readonly>{source}</textarea>
+            <textarea class="pg-code pg-input" aria-label={`Lucid source, ${active}`} aria-describedby="pg-editor-hint" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" readonly>{source}</textarea>
           </div>
         </div>
       </div>
     </section>
 
     <section class="pg-panel pg-output" aria-label="Clarity">
-      <div class="pg-head" role="tablist" aria-label="Contracts compiled" data-out-tabs><span class="pg-tab" aria-selected="true">{kind.name}.clar</span></div>
-      <p class="pg-outnote" data-out-note hidden>The Clarity of the last build: lucidc refuses the project as it is now.</p>
+      <div class="pg-head">
+        <div class="pg-tabs" role="tablist" aria-label="Contracts compiled" data-out-tabs><span class="pg-tab" aria-selected="true" title={kind.name}>{kind.name}.clar</span></div>
+        <span class="pg-outnote" data-out-note hidden>Last build: the project does not compile now</span>
+      </div>
       <div class="pg-scroll"><pre class="pg-code" data-out-code set:html={lines(clarity.replace(/\n$/, ''), 'clarity').join('\n') + '\n'} /></div>
     </section>
 
-    <section class="pg-panel pg-problems" aria-label="Problems">
-      <div class="pg-head"><span class="pg-tab" aria-selected="true">Problems <span data-problems-count></span></span></div>
-      <div class="pg-scroll"><ul class="pg-list" data-problems></ul><p class="pg-empty" data-problems-empty>No problem: lucidc and Clarinet report their errors and warnings here, each at its place in a file of the project.</p></div>
-    </section>
-
-    <section class="pg-panel pg-run" aria-label="Clarinet">
+    <section class="pg-panel pg-run" aria-label="Run and problems">
       <div class="pg-head">
-        <span class="pg-tab" aria-selected="true">Validate and run</span>
+        <div class="pg-tabs" role="tablist" aria-label="Run and problems" data-bottom-tabs>
+          <button type="button" role="tab" class="pg-tab" id="pg-tab-run" aria-controls="pg-run-panel" aria-selected="true" aria-label="Validate and run" data-bottom="run"><span class="pg-wide">Validate and run</span><span class="pg-narrow">Run</span></button>
+          <button type="button" role="tab" class="pg-tab" id="pg-tab-problems" aria-controls="pg-problems-panel" aria-selected="false" tabindex="-1" data-bottom="problems">Problems <span class="pg-count" data-problems-count></span></button>
+        </div>
         <span class="pg-grow"></span>
-        <button type="button" class="pg-btn pg-btn--small pg-reset-chain" data-reset-chain hidden disabled>Reset chain</button>
-        <div class="pg-switch" role="group" aria-label="Language of the run panel" data-lang-switch>
+        <button type="button" class="pg-btn pg-btn--small pg-reset-chain" data-reset-chain data-run-only hidden disabled>Reset chain</button>
+        <div class="pg-switch" role="group" aria-label="Language of the run panel" data-lang-switch data-run-only>
           <button type="button" data-lang="lucid" aria-pressed="true">Lucid</button><button type="button" data-lang="clarity" aria-pressed="false">Clarity</button>
         </div>
       </div>
-      <div class="pg-scroll pg-runbox" data-run data-sdk-version={sdkVersion} data-sdk-gzip={sdkGzip} data-check-gzip={checkGzip} data-clarinet-gzip={clarinetGzip}>
-        <p>Clarinet validates and lints the Clarity in this page, with its check built for WebAssembly ({checkGzip}), and runs it in a simnet with the Clarinet SDK for the Web {sdkVersion} ({sdkGzip}). They load in the background once the compiler has built the project.</p>
+      <div class="pg-scroll pg-runbox" id="pg-run-panel" role="tabpanel" aria-labelledby="pg-tab-run" data-run data-sdk-version={sdkVersion} data-sdk-gzip={sdkGzip} data-check-gzip={checkGzip} data-clarinet-gzip={clarinetGzip}>
+        <p>Clarinet loads once the project is built: its check ({checkGzip}), then its SDK ({sdkGzip}).</p>
       </div>
+      <div class="pg-scroll pg-problems" id="pg-problems-panel" role="tabpanel" aria-labelledby="pg-tab-problems" hidden><ul class="pg-list" data-problems></ul><p class="pg-empty" data-problems-empty>No problems.</p></div>
     </section>
 
     <p class="pg-foot">
-      The project is built in your browser by lucidc {data.version}, compiled to WebAssembly, as <code>lucidc build</code> builds it.
-      Your changes stay in this browser: a draft for each example, and your projects, which <i>Save as project</i> and <i>New project</i> start; a link carries them, and opens as a new project, and <i>Download project</i> saves the project.
-      Your browser asks <a href="https://docs.hiro.so/">Hiro's API</a> directly for the deployed contracts that <i>Add dependency</i> fetches and <i>Convert to Lucid</i> converts.
-      The Clarity is validated and linted by Clarinet {clarinetVersion}'s check, built for WebAssembly from its source, and run by the <a href={SDK_LICENCES[0].home}>Clarinet SDK for the Web</a> {sdkVersion}, both under the GPL-3.0 (<a href={`${base}${CLARINET_LICENCES.licence.file}`}>its text</a>; <a href={`${base}licences/`}>their sources and what they bundle</a>).
+      lucidc {data.version} · Clarinet {clarinetVersion} · <a href={SDK_LICENCES[0].home}>Clarinet SDK for the Web</a> {sdkVersion}, GPL-3.0 (<a href={`${base}${CLARINET_LICENCES.licence.file}`}>text</a>, <a href={`${base}licences/`}>sources</a>) · <a href={`${base}docs/getting-started/#the-playground`}>How the playground works</a>
       <noscript>The playground needs JavaScript and WebAssembly.</noscript>
     </p>
   </div>

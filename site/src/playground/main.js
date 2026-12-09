@@ -24,9 +24,9 @@
 // A deployed contract is fetched as `lucidc deps add` fetches it (v0.16, step 16b-3), from the API
 // of Hiro of its network, which answers any origin: the module decides what to fetch and what to
 // write (`lucid_deps`), the page asks the network, and writes nothing until every contract is
-// fetched and checked. *From a deployed contract…*, first in the select with *Empty project*, opens
-// an empty project with that form open; a link `#deployed=SP….name` fills it in, and nothing is
-// fetched until the reader asks.
+// fetched and checked. *From a deployed contract…*, in the select with *Empty project*, opens that
+// form over the project shown, and makes a project, named after the contract, once it is fetched
+// (step 17k); a link `#deployed=SP….name` fills it in, and nothing is fetched until the reader asks.
 //
 // *Format* lays out the Lucid file in the editor as `lucidc fmt` lays out a file (v0.16, step 16d),
 // by the compiler (`lucid_format`): one edit of the text area, which its undo takes back.
@@ -37,13 +37,18 @@
 // 17j), as `lucidc import --into` converts it: a deployed contract keeps its id, a file its name.
 // To a new project: the project of `lucidc import`, the original beside it for the run panel to
 // call both. A refusal stands in Problems at its line.
+//
+// What an action gave is said on one line under the bar, which every action replaces (v0.17, step
+// 17k): one line, in the ink of the page for what was done, warn or error for what was not; a
+// contract by its name, `v0-vault-sbtc`, its id in the title of what shows it; the explanations in
+// the documentation.
 import { checkProject, epochOf, EPOCHS, prepare } from '../../../wasm/clarinet/clarinet.mjs';
 import { load } from '../../../wasm/lucidc.mjs';
 import checkUrl from '../generated/clarinet_bg.wasm?url';
 import dataUrl from '../generated/playground.json?url';
 import wasmUrl from '../generated/lucidc.wasm?url';
 import sdkUrl from '@stacks/clarinet-sdk-wasm-browser/clarinet_sdk_bg.wasm?url';
-import { about, allowed, counted, deployed, esc, fileOptions, fileRows, kindOf, language, listed, nameProblem, ordered, plain, problemsText, readManifest } from './project.js';
+import { about, allowed, counted, deployed, esc, fileOptions, fileRows, kindOf, language, listed, nameProblem, ordered, plain, problemsText, readManifest, readOnly, short } from './project.js';
 import { zip } from './zip.js';
 
 const root = document.querySelector('[data-playground]');
@@ -58,7 +63,7 @@ const fileSelect = $('#pg-file');
 const newForm = $('[data-new]');
 const formProgress = $('[data-form-progress]');
 const renameForm = $('[data-rename]');
-const offer = $('[data-offer]');
+const addButton = $('[data-add]');
 const statusBox = $('[data-status]');
 const linkNote = $('[data-link-note]');
 const copyButton = $('[data-copy-link]');
@@ -74,7 +79,6 @@ const outNote = $('[data-out-note]');
 const problems = $('[data-problems]');
 const runBox = $('[data-run]');
 const formatButton = $('[data-format]');
-const formatNote = $('[data-format-note]');
 const resetChainButton = $('[data-reset-chain]');
 const convertButton = $('[data-convert]');
 const convertForm = $('[data-convert-form]');
@@ -105,16 +109,22 @@ let data, lucidc, lines;
 // `project`: the visitor's project shown, `{id, name}`, or null for an example; `origin`: what the
 // page shows, the example as it is (`example`), its draft (`draft`) or a project (`project`);
 // `asked`: the deployed contract that a link gives to fetch; `shown`: the contracts of the last
-// build that gave Clarity, `tab` the one shown; `unsaved`: why the last change is not stored.
+// build that gave Clarity, `tab` the one to show; `unsaved`: why the last change is not stored.
 // `refusal`: why the last conversion was refused, in Problems at its line until the project changes.
-const state = { example: null, project: null, files: new Map(), active: null, origin: 'example', asked: null, out: null, shown: [], tab: null, verdict: null, check: null, checkStatus: 'idle', plan: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, undo: null, note: null, link: null, refusal: null, unsaved: null };
+// `message`: what the last action gave, on the message line, `{text, tone, undo}`, `undo` what
+// its action takes back (a snapshot) or does (`run`, `label`).
+const state = { example: null, project: null, files: new Map(), active: null, origin: 'example', asked: null, out: null, shown: [], tab: null, verdict: null, check: null, checkStatus: 'idle', plan: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, message: null, link: null, refusal: null, unsaved: null, ready: false };
 window.__playground = state;
 
 const ms = t => (t < 10 ? t.toFixed(1) : Math.round(t)) + ' ms';
+// A verdict in the bar; on a narrower screen, what follows it, its time or its reason, is left to
+// its title, and a count of warnings stays (step 17k).
 function setState(which, kind, text) {
   const el = $(`[data-${which}]`);
   el.dataset.state = kind;
-  el.querySelector('[data-text]').textContent = text;
+  el.title = text;
+  const [, head, more, tail] = /^(.+?)((?: in [\d.]+ ms|: .+?)?)((?:, \d+ warnings?)?)$/.exec(text);
+  el.querySelector('[data-text]').innerHTML = `${esc(head)}<span class="pg-state__more">${esc(more)}</span>${esc(tail)}`;
 }
 const textOf = path => state.files.get(path)?.text;
 const lists = () => listed(readManifest(textOf('lucid.json')));
@@ -145,9 +155,8 @@ const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringi
 // `#project=ID`, its id in this browser, then the example it started from, its name and its
 // changes, `#project=k2…&example=empty&name=Vault&edits=…`. A link that carries changes opens as
 // a project: this browser's that holds them, or a new one; the draft of an example opens only from
-// a link that carries what it holds. `#deployed=SP….name` opens a new project to start from a
-// deployed contract, the id in the field of *Add dependency*: nothing is asked of Hiro's API until
-// the reader fetches it. The links of the playground before v0.16 still open:
+// a link that carries what it holds. `#deployed=SP….name` opens the form of *From a deployed
+// contract…*, the id in its field: nothing is asked of Hiro's API until the reader fetches it. The links of the playground before v0.16 still open:
 // `#example=collectible&files=…`, its paths from examples/, and the first one, `&source=…`, the
 // main file only.
 async function fromHash() {
@@ -208,13 +217,15 @@ function writeHash(now = false) {
     paintLink();
   }, now ? 0 : 250);
 }
+// A link too long says so on the message line while no action has said anything.
+const linkText = () => `Link too long: ${state.link.length.toLocaleString('en')} characters, more than ${LINK_LIMIT.toLocaleString('en')}. Download the project to share it.`;
 function paintLink() {
   const fits = state.link?.fits !== false;
   copyButton.disabled = !fits;
   copyButton.textContent = fits ? 'Copy link' : 'Link too long';
   downloadButton.classList.toggle('pg-btn--primary', !fits);
-  linkNote.hidden = fits;
-  if (!fits) linkNote.textContent = `The changes make a link of ${state.link.length.toLocaleString('en')} characters, more than ${LINK_LIMIT.toLocaleString('en')}: download the project to share it.`;
+  linkNote.textContent = fits ? '' : linkText();
+  paintStatus();
 }
 
 // What this browser keeps (localStorage, which a write that does not fit refuses at once): one
@@ -224,8 +235,8 @@ function paintLink() {
 const draftKey = example => `lucid-playground:${example.key}`;
 const PROJECT = 'lucid-playground:project:';
 const UNSAVED = {
-  full: 'Not saved: the storage of this browser is full. Delete a project that you no longer need, or download this one: until then, your changes are only in this page.',
-  blocked: 'Not saved: this browser does not let the page store anything. Download the project to keep it: your changes are only in this page.',
+  full: 'Not saved: the storage of this browser is full, and your changes are only in this page.',
+  blocked: 'Not saved: this browser stores nothing for this page, and your changes are only in it.',
 };
 function readStored(key) {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -313,26 +324,39 @@ function paintSelect() {
   select.value = state.project ? `project=${state.project.id}` : state.example.key;
 }
 
-// What the page shows, beside the project: a draft or a project, an action to undo, a storage full.
+// The message line: what the last action gave, with its action (Undo, Back to, Cancel); else a
+// storage full, a link too long, or a draft or a project kept in this browser. A refusal or a
+// warning stands before a storage full, which stands before what was done.
+let paintedStatus = null;
+function say(text, { tone = 'ok', undo = null } = {}) {
+  state.message = { text, tone, undo };
+  paintStatus();
+}
 function paintStatus() {
-  let html = '';
-  if (state.undo) html = `<span>${esc(state.undo.label)}</span><button type="button" class="pg-link" data-undo>${esc(state.undo.action ?? 'Undo')}</button>`;
-  else if (state.note) html = `<span class="pg-status__note">${esc(state.note)}</span>`;
-  else if (state.unsaved) html = '';
-  else if (state.origin === 'project') html = '<span class="pg-status__mark" aria-hidden="true"></span><span>Your project, saved in this browser</span>';
-  else if (state.origin === 'draft') html = '<span class="pg-status__mark" aria-hidden="true"></span><span>Your draft, saved in this browser</span>';
-  if (state.unsaved) html = `<span class="pg-status__unsaved" data-unsaved>${esc(state.unsaved)}</span>${html}`;
-  if (statusBox.innerHTML !== html) statusBox.innerHTML = html;
+  const m = state.message;
+  const line = m && (m.tone !== 'ok' || !state.unsaved) ? m
+    : state.unsaved ? { text: state.unsaved, tone: 'warn', unsaved: true }
+    : state.link?.fits === false ? { text: linkText(), tone: 'warn' }
+    : state.origin === 'project' ? { text: 'Your project, saved in this browser', tone: 'quiet', mark: true }
+    : state.origin === 'draft' ? { text: 'Your draft, saved in this browser', tone: 'quiet', mark: true }
+    : { text: '', tone: 'quiet' };
+  // A message names a contract by its name, the whole in its title; `code` for its backquotes.
+  const shown = esc(short(line.text)).replace(/`([^`]+)`/g, '<code>$1</code>');
+  const action = line.undo ? `<button type="button" class="pg-link" data-undo>${esc(line.undo.label ?? 'Undo')}</button>` : '';
+  const html = `${line.mark ? '<span class="pg-status__mark" aria-hidden="true"></span>' : ''}<span class="pg-status__text"${line.unsaved ? ' data-unsaved' : ''} title="${esc(line.text.replace(/`/g, ''))}">${shown}</span>${action}`;
+  // Painted again only when it changes: its action keeps the focus.
+  if (paintedStatus !== html) statusBox.innerHTML = paintedStatus = html;
+  statusBox.dataset.tone = line.tone;
   statusBox.dataset.origin = state.origin;
   const mine = Boolean(state.project);
   resetButton.hidden = saveButton.hidden = mine;
-  renameProjectButton.hidden = deleteProjectButton.hidden = !mine;
+  renameProjectButton.hidden = deleteProjectButton.hidden = !mine || !projectForm.hidden;
   resetButton.disabled = !Object.keys(edits()).length;
 }
-// After a change of the files: the draft or the project stored, the link written.
+// After a change of the files: the draft or the project stored, the link written; the message of
+// the last action gone.
 function changed() {
-  state.undo = null;
-  state.note = null;
+  state.message = null;
   state.asked = null;
   state.refusal = null;
   state.origin = state.project ? 'project' : Object.keys(edits()).length ? 'draft' : 'example';
@@ -341,16 +365,16 @@ function changed() {
   paintStatus();
 }
 // What an action that removes something keeps, to undo it.
-function snapshot(label) {
-  return { label, files: new Map([...state.files].map(([p, f]) => [p, { ...f }])), active: state.active, origin: state.origin, stored: readStored(storedKey()), example: state.example, project: state.project };
+function snapshot() {
+  return { files: new Map([...state.files].map(([p, f]) => [p, { ...f }])), active: state.active, origin: state.origin, stored: readStored(storedKey()), example: state.example, project: state.project };
 }
 function undo() {
-  const s = state.undo;
-  if (s?.run) { state.undo = null; s.run(); return; }
+  const s = state.message?.undo;
+  if (s?.run) { state.message = null; s.run(); return; }
   if (!s || s.example !== state.example || s.project?.id !== state.project?.id) return;
   state.files = s.files;
   state.origin = s.origin;
-  state.undo = null;
+  state.message = null;
   store(storedKey(), s.stored);
   state.active = null;
   show(s.active);
@@ -444,7 +468,6 @@ function scheduleCompile() {
 }
 // An edit of the text area: the file changed, painted, and built soon.
 function edited() {
-  formatNote.textContent = '';
   state.files.get(state.active).text = input.value;
   paintSource();
   revealCaret();
@@ -490,16 +513,11 @@ function moved(before, after, at) {
   return j;
 }
 const rowOf = (text, at) => text.slice(0, at).split('\n').length - 1;
-// What a format that changes nothing says, under the head of the file, until the next edit.
-function told(text, refused = false) {
-  formatNote.textContent = text;
-  formatNote.classList.toggle('pg-fmtnote--refused', refused);
-}
 function format() {
   const path = state.active;
   if (input.readOnly) return;
   if (!path.endsWith('.luc')) {
-    told(`lucidc fmt formats Lucid sources: ${path} keeps its layout.`);
+    say(`lucidc fmt formats Lucid sources: ${path} keeps its layout.`);
     return;
   }
   const before = input.value;
@@ -509,18 +527,18 @@ function format() {
   if (out.diagnostics) {
     const [first, ...others] = out.diagnostics;
     if (first.range) selectRange(first);
-    told(`Not formatted: ${first.rendered.split('\n')[0]}${others.length ? ` (and ${counted(others.length, 'other error')})` : ''}`, true);
+    say(`Not formatted: ${first.rendered.split('\n')[0]}${others.length ? ` (and ${counted(others.length, 'other error')})` : ''}`, { tone: 'error' });
     return;
   }
   const after = out.formatted;
   if (after === before) {
-    told(`${path} is already formatted.`);
+    say(`${path} is already formatted.`);
     input.focus();
     return;
   }
   // Undo puts the caret and the scroll back too.
   Object.assign(state.files.get(path), { start: input.selectionStart, end: input.selectionEnd, scroll: scroller.scrollTop, left: scroller.scrollLeft });
-  const undo = snapshot(`Formatted ${path}.`);
+  const undo = snapshot();
   const [start, end] = [input.selectionStart, input.selectionEnd].map(at => moved(before, after, at));
   const row = rowOf(before, input.selectionEnd);
   const top = scroller.scrollTop;
@@ -538,8 +556,7 @@ function format() {
   edited();
   scroller.scrollTop = top + (rowOf(after, end) - row) * parseFloat(getComputedStyle(input).lineHeight);
   revealCaret();
-  state.undo = undo;
-  paintStatus();
+  say(`Formatted ${path}.`, { undo });
 }
 formatButton.addEventListener('click', format);
 
@@ -569,37 +586,42 @@ function paintFiles() {
     if (focused) fileList.querySelector(`[data-path="${CSS.escape(state.files.has(focused) ? focused : state.active)}"]`)?.focus();
   }
   // The head of the editor: the file, what it is, its actions; a contract that the manifest does
-  // not list is offered to it.
-  const kind = kindOf(state.active, textOf(state.active), lists());
-  $('[data-file-path]').textContent = state.active;
+  // not list is offered to it. A deployed contract by its name, its id in the title.
+  const all = lists();
+  const kind = kindOf(state.active, textOf(state.active), all);
+  $('[data-file-path]').textContent = short(state.active);
   $('[data-file-path]').title = state.active;
   $('[data-file-kind]').textContent = `${kind.text}${counts.get(state.active) ? `, ${problemsText(counts.get(state.active))}` : ''}`;
+  $('[data-file-kind]').title = kind.name ?? '';
   // Hidden too while a form of the head is open, rename or convert.
   $('[data-file-actions]').hidden = state.active === 'lucid.json' || !renameForm.hidden || !convertForm.hidden;
+  const fixed = readOnly(state.active, all);
   formatButton.hidden = !state.active.endsWith('.luc');
   convertButton.hidden = !state.active.endsWith('.clar');
-  offer.hidden = kind.kind !== 'unlisted';
-  if (kind.kind === 'unlisted') $('[data-offer-text]').textContent = `${kind.contract} is not in lucid.json, so the build leaves it out.`;
+  $('[data-rename-file]').hidden = fixed;
+  addButton.hidden = kind.kind !== 'unlisted';
+  if (kind.kind === 'unlisted') $('[data-file-kind]').textContent = `contract ${kind.contract}, not in lucid.json: the build leaves it out`;
+  input.readOnly = !state.ready || fixed;
 }
-// Shows a file in the editor, with its own selection and scroll; the Clarity of a contract.
+// Shows a file in the editor, with its own selection and scroll; the Clarity of a contract, as
+// soon as the build gives it (step 17k).
 function show(path) {
   const leaving = state.files.get(state.active);
   if (leaving) Object.assign(leaving, { start: input.selectionStart, end: input.selectionEnd, scroll: scroller.scrollTop, left: scroller.scrollLeft });
   state.active = path;
-  formatNote.textContent = '';
   const file = state.files.get(path);
   input.value = file.text;
   const what = { lucid: 'Lucid source', clarity: 'Clarity source', json: path === 'lucid.json' ? 'Manifest' : 'JSON' }[language(path)] ?? 'File';
-  input.setAttribute('aria-label', `${what}, ${path}`);
+  input.setAttribute('aria-label', `${what}, ${path}${readOnly(path, lists()) ? ', read-only' : ''}`);
   input.setSelectionRange(file.start, file.end);
   paintSource();
   scroller.scrollTop = file.scroll;
   scroller.scrollLeft = file.left;
   paintFiles();
   const entry = lists().get(path);
-  if (entry?.list === 'contracts' && entry.name !== state.tab && state.shown.some(c => c.name === entry.name)) {
+  if (entry?.list === 'contracts' && entry.name !== state.tab) {
     state.tab = entry.name;
-    paintOutput();
+    if (state.out) paintOutput();
   }
 }
 fileList.addEventListener('click', e => {
@@ -655,7 +677,7 @@ function openForm(form, mode, value = '', focus = true) {
   form.hidden = false;
   const field = form.querySelector('input');
   const label = form.querySelector('[data-form-label]');
-  if (label) label.textContent = { contract: 'New contract', file: 'New file', dependency: 'Add dependency', fetch: 'Fetch a dependency' }[mode] ?? `Rename ${state.active}`;
+  if (label) label.textContent = { contract: 'New contract', file: 'New file', dependency: 'Add dependency', fetch: 'Fetch a dependency', deployed: 'From a deployed contract' }[mode] ?? `Rename ${short(state.active)}`;
   if (form === newForm) form.querySelector('[data-form-submit]').textContent = fetches(mode) ? 'Fetch' : 'Create';
   field.value = value;
   field.readOnly = mode === 'fetch';
@@ -681,15 +703,19 @@ function closeForms(restore = false) {
   opener = null;
 }
 // What a form would do, or why it cannot.
-const fetches = mode => mode === 'dependency' || mode === 'fetch';
+const fetches = mode => mode === 'dependency' || mode === 'fetch' || mode === 'deployed';
+// *From a deployed contract…* (step 17k) fetches into the project that it starts from, which is
+// made once the contract is fetched: until then, the page stays on the project it shows.
+const startOf = () => data.examples.find(e => e.fetches);
+const manifestOf = mode => (mode === 'deployed' ? startOf().files['lucid.json'] : textOf('lucid.json') ?? '');
 function check(mode, value) {
   if (fetches(mode)) {
     // The refusals of `lucidc deps add` before the network: the id, a contract that the compiler
     // knows, a dependency already there.
-    const out = lucidc.deps({ [mode === 'fetch' ? 'fetch' : 'add']: value, manifest: textOf('lucid.json') ?? '' });
+    const out = lucidc.deps({ [mode === 'fetch' ? 'fetch' : 'add']: value, manifest: manifestOf(mode) });
     if (out.error) return { problem: out.error };
     const node = new URL(out.next.interface).host;
-    return { id: value, text: `Fetched from ${node}, Hiro's API on ${/testnet/.test(node) ? 'testnet' : 'mainnet'}, with the contracts that it calls. Nothing is written until all are.` };
+    return { id: value, text: `Fetched from ${node} (${/testnet/.test(node) ? 'testnet' : 'mainnet'}) with the contracts it names.` };
   }
   if (mode === 'contract') {
     const problem = nameProblem(value);
@@ -702,7 +728,7 @@ function check(mode, value) {
   }
   const path = value.trim();
   if (mode === 'rename' && path === state.active) return { path };
-  if (!allowed(path)) return { problem: 'Give a path in the project, such as src/lib/Math.luc, ending with .luc, .clar, .json or .md.' };
+  if (!allowed(path)) return { problem: 'A path in the project, ending in .luc, .clar, .json or .md.' };
   if (path === 'lucid.json' || (state.files.has(path) && (mode === 'file' || path !== state.active))) return { problem: `${path} is already in the project.` };
   const listedHere = mode === 'rename' && lists().get(state.active);
   return { path, text: listedHere ? 'Its entry in lucid.json changes with it.' : path.endsWith('.luc') ? 'A module, or a contract to add to lucid.json.' : path.endsWith('.clar') ? 'A Clarity contract, a dependency once lucid.json names it.' : path.endsWith('.md') ? 'Notes, which the build does not read.' : 'JSON, the interface of a dependency beside its .clar.' };
@@ -711,7 +737,8 @@ function hint(form) {
   const field = form.querySelector('input');
   const value = field.value.trim();
   const out = value ? check(form.dataset.mode, value) : null;
-  form.querySelector('[data-form-hint]').textContent = (out?.problem ? null : out?.text) ?? { contract: 'Its name in PascalCase, such as Vault: written to src/Vault.luc and added to lucid.json.', file: 'A path in the project, such as src/lib/Math.luc.', rename: 'Its new path in the project.', dependency: 'The id of a deployed contract, ADDRESS.name: an address in SP or SM on mainnet, in ST or SN on testnet.' }[form.dataset.mode];
+  const id = 'ADDRESS.name, on mainnet (SP, SM) or testnet (ST, SN).';
+  form.querySelector('[data-form-hint]').textContent = (out?.problem ? null : out?.text) ?? { contract: 'In PascalCase: Vault gives src/Vault.luc.', file: 'A path in the project, such as src/lib/Math.luc.', rename: 'Its new path in the project.', dependency: id, deployed: id }[form.dataset.mode];
 }
 for (const form of [newForm, renameForm]) {
   const field = form.querySelector('input');
@@ -742,9 +769,11 @@ for (const form of [newForm, renameForm]) {
     if (mode === 'contract') {
       const refusal = addContract(out.path, value);
       create(out.path, `contract ${value} {\n    \n}\n`, `contract ${value} {\n    `.length);
-      if (refusal) { state.note = refusal; paintStatus(); }
-    } else if (mode === 'file') create(out.path, '');
-    else rename(state.active, out.path);
+      say(refusal ?? `Created ${out.path}, deployed as ${deployed(value)}.`, { tone: refusal ? 'warn' : 'ok' });
+    } else if (mode === 'file') {
+      create(out.path, '');
+      say(`Created ${out.path}.`);
+    } else rename(state.active, out.path);
   });
 }
 // A form's refusal, under its field.
@@ -762,11 +791,11 @@ $('[data-add-dependency]').addEventListener('click', () => openForm(newForm, 'de
 $('[data-new-file]').addEventListener('click', () => openForm(newForm, 'file', 'src/'));
 $('[data-rename-file]').addEventListener('click', () => openForm(renameForm, 'rename', state.active));
 $('[data-delete-file]').addEventListener('click', () => remove(state.active));
-$('[data-add]').addEventListener('click', () => {
+addButton.addEventListener('click', () => {
   const kind = kindOf(state.active, textOf(state.active), lists());
   const refusal = kind.kind === 'unlisted' && addContract(state.active, kind.contract);
   changed();
-  if (refusal) { state.note = refusal; paintStatus(); }
+  say(refusal || `Added ${kind.contract} to lucid.json.`, { tone: refusal ? 'warn' : 'ok' });
   invalidate();
   compile();
   input.focus();
@@ -781,25 +810,25 @@ function rename(from, to) {
   state.active = to;
   show(to);
   changed();
-  if (refusal) { state.note = `lucid.json could not be edited (${refusal}): it still names ${from}.`; paintStatus(); }
+  say(refusal ? `lucid.json could not be edited (${refusal}): it still names ${from}.` : `Renamed ${from} to ${to}.`, { tone: refusal ? 'warn' : 'ok' });
   invalidate();
   compile();
   $('[data-rename-file]').focus();
 }
 function remove(path) {
   if (path === 'lucid.json') return;
-  const kept = snapshot(`Deleted ${path}.`);
+  const kept = snapshot();
   const entry = lists().get(path);
   const refusal = entry && editManifest({ remove: [entry.list, entry.index] });
-  const order = ordered(state.files.keys());
+  const order = ordered(state.files.keys()).filter(p => p === path || kindOf(p, textOf(p), lists()).kind !== 'interface');
   const next = order[order.indexOf(path) + 1] ?? order[order.indexOf(path) - 1];
   state.files.delete(path);
+  // A dependency goes with its interface, which the list does not show.
+  if (entry?.list === 'dependencies') state.files.delete(path.replace(/\.clar$/, '.json'));
   state.active = null;
   show(next);
   changed();
-  state.undo = kept;
-  if (refusal) state.note = `lucid.json could not be edited (${refusal}): it still names ${path}.`;
-  paintStatus();
+  say(refusal ? `Deleted ${path}, but lucid.json could not be edited (${refusal}): it still names it.` : `Deleted ${path}.`, { tone: refusal ? 'warn' : 'ok', undo: kept });
   invalidate();
   compile();
   statusBox.querySelector('[data-undo]')?.focus();
@@ -841,7 +870,7 @@ function cancelFetch(said = false) {
   fetching = null;
   controller.abort(CANCEL);
   settle(form);
-  if (said) { formProgress.textContent = 'Cancelled: nothing was written.'; formProgress.hidden = false; form.querySelector('input').focus(); }
+  if (said) { formProgress.textContent = 'Cancelled: nothing written.'; formProgress.hidden = false; form.querySelector('input').focus(); }
 }
 // The form of a fetch, usable again.
 function settle(form) {
@@ -862,10 +891,10 @@ async function fetchDependency(form, mode, id) {
   let out, failure = null;
   try {
     for (;;) {
-      out = lucidc.deps({ [mode === 'fetch' ? 'fetch' : 'add']: id, manifest: textOf('lucid.json') ?? '', answers });
+      out = lucidc.deps({ [mode === 'fetch' ? 'fetch' : 'add']: id, manifest: manifestOf(mode), answers });
       if (!out.next) break;
       const { next } = out;
-      formProgress.textContent = `Fetching ${next.id}${next.caller ? `, which ${next.caller} calls` : ''}: contract ${out.done + 1} of ${out.known}, from ${hostOf(next.interface)}…`;
+      formProgress.textContent = fetchingText(out);
       const signal = AbortSignal.any([run.controller.signal, AbortSignal.timeout(60000)]);
       const iface = await answerOf(next.interface, signal);
       const source = iface === null ? null : await answerOf(next.source, signal);
@@ -878,32 +907,54 @@ async function fetchDependency(form, mode, id) {
   if (fetching !== run) return;
   fetching = null;
   settle(form);
-  const refusal = failure ?? out.error ?? applyFetched(mode, id, out);
+  const refusal = failure ?? out.error ?? (mode === 'deployed' ? startFetched(id, out) : applyFetched(mode, id, out));
   if (refusal) {
     refuse(form, refusal);
-    formProgress.textContent = 'Nothing was written: the project is as it was.';
+    formProgress.textContent = 'Nothing written.';
     return;
   }
   state.timings.fetch = { took: performance.now() - started, contracts: out.written.length };
   closeForms();
   input.focus();
 }
-// The files and the edits of the manifest that the module gives, made at once; or why not, and
-// nothing changes.
-function applyFetched(mode, id, out) {
-  let manifest = textOf('lucid.json');
+// What a fetch is doing: the contract asked for, then each that a source names, with the count of
+// those fetched and of those known to fetch so far, which a source read may raise.
+function fetchingText(out) {
+  const { next } = out;
+  const more = out.known - out.done - 1;
+  return `Fetching ${short(next.id)}${next.caller ? `, named by ${short(next.caller)}` : ''}…${out.done ? ` ${out.done} fetched` : ''}${more ? `, ${more} more known` : ''}`;
+}
+// The manifest edited as the module says, or why not.
+function fetchedManifest(manifest, out) {
   for (const change of [out.set && { set: out.set }, out.add && { add: out.add }]) {
     if (!change) continue;
     const edited = lucidc.edit({ manifest, ...change });
-    if (edited.error) return `lucid.json could not be edited (${edited.error.replace(/^lucid\.json: /, '')}): nothing was written.`;
+    if (edited.error) return { error: `lucid.json could not be edited (${edited.error.replace(/^lucid\.json: /, '')}): nothing written.` };
     manifest = edited.manifest;
   }
   const files = out.files.map(([path, text]) => [plain(path), text]);
   const outside = files.find(([path]) => !allowed(path));
-  if (outside) return `${outside[0]} is outside the project of this page: nothing was written.`;
+  if (outside) return { error: `${outside[0]} is outside the project of this page: nothing written.` };
+  return { manifest, files };
+}
+// *From a deployed contract…*: the project made once the contract is fetched, named after it.
+function startFetched(id, out) {
+  const start = startOf();
+  const { manifest, files, error } = fetchedManifest(start.files['lucid.json'], out);
+  if (error) return error;
+  const changes = { 'lucid.json': manifest, ...Object.fromEntries(files) };
+  createProject(start, id.slice(id.indexOf('.') + 1), { changes, active: files[0][0] });
   const others = out.written.length - 1;
-  const name = id.slice(id.indexOf('.') + 1);
-  const kept = snapshot(`${mode === 'fetch' ? 'Fetched' : 'Added'} ${name}${others ? `, with ${counted(others, 'contract')} that it calls` : ''}.`);
+  say(`Fetched ${id}${others ? ` and ${counted(others, 'contract')} that it names` : ''}.`);
+  return null;
+}
+// The files and the edits of the manifest that the module gives, made at once; or why not, and
+// nothing changes.
+function applyFetched(mode, id, out) {
+  const { manifest, files, error } = fetchedManifest(textOf('lucid.json'), out);
+  if (error) return error;
+  const others = out.written.length - 1;
+  const kept = snapshot();
   state.files.get('lucid.json').text = manifest;
   for (const [path, text] of files) {
     const file = state.files.get(path);
@@ -913,8 +964,7 @@ function applyFetched(mode, id, out) {
   if (state.active === files[0][0]) state.active = null;
   show(files[0][0]);
   changed();
-  state.undo = kept;
-  paintStatus();
+  say(`${mode === 'fetch' ? 'Fetched' : 'Added'} ${id}${others ? ` and ${counted(others, 'contract')} that it names` : ''}.`, { undo: kept });
   invalidate();
   compile();
   return null;
@@ -953,34 +1003,38 @@ function offerFetch(e) {
 // the Clarity dependencies of the project given to a file as `--dep` gives them; *Back to* the
 // project converted from.
 let converting = null;
-// What *Convert to Lucid* converts in `path`: a deployed contract by its id, or a file.
+// What *Convert to Lucid* converts in `path`: a deployed contract by its id, or a file, its
+// version from the `.json` beside it, or from its first line when it says it, `;; A counter
+// (Clarity 2).` (step 17k).
 function convertible(path) {
   if (!path?.endsWith('.clar') || !state.files.has(path)) return null;
   const entry = lists().get(path);
   if (entry?.list === 'dependencies' && entry.name.includes('.')) return { path, id: entry.name, name: entry.name.slice(entry.name.indexOf('.') + 1) };
   const beside = readManifest(textOf(path.replace(/\.clar$/, '.json')));
-  const version = Number(String(beside?.clarity_version ?? '').replace(/^Clarity/, '')) || null;
+  const said = /^;;.*\bClarity ([1-7])\b/.exec(textOf(path))?.[1];
+  const version = Number(String(beside?.clarity_version ?? '').replace(/^Clarity/, '')) || Number(said) || null;
   const name = entry?.list === 'dependencies' ? entry.name : path.slice(path.lastIndexOf('/') + 1).replace(/\.clar$/, '');
   return { path, name, version, interface: Array.isArray(beside?.functions) ? beside : null };
 }
-// The form of the conversion, in the head of the editor: the version of a file, and the two ways.
+// The form of the conversion, in the head of the editor: the contract by its name, the version of
+// a file, and the two ways, each with what it does; how a conversion works is in the docs.
 function openConvert(target, focus = true) {
   closeForms();
   opener = document.activeElement;
   convertForm.hidden = false;
   convertForm.closest('[data-hides]').querySelectorAll('[data-hidden-by-form]').forEach(el => (el.hidden = true));
   const select = convertForm.querySelector('select');
-  select.hidden = Boolean(target.id);
+  convertForm.querySelector('[data-convert-version]').hidden = Boolean(target.id);
   select.value = target.version ? String(target.version) : '';
   select.removeAttribute('aria-invalid');
-  convertForm.querySelector('[data-form-label]').textContent = `Convert ${target.id ?? target.path} to Lucid`;
+  const title = convertForm.querySelector('[data-form-label]');
+  title.textContent = `Convert ${target.id ? target.name : target.path} to Lucid`;
+  title.title = target.id ?? target.path;
+  convertForm.querySelector('[data-convert-here-what]').textContent = target.id
+    ? 'keeps its id; the contracts that name it, unchanged'
+    : `keeps its name, ${target.name}`;
   convertForm.querySelector('[data-form-error]').hidden = true;
-  const hint = convertForm.querySelector('[data-form-hint]');
-  hint.hidden = false;
-  hint.textContent = target.id
-    ? `In this project, ${target.id} keeps its id: the simnet deploys the Lucid there, in place of the original, which leaves it, and the contracts that name it are unchanged. On chain, only the owner of its address can deploy a contract there. To a new project: the project of lucidc import, the original beside it.`
-    : `lucidc import ${target.path} --clarity-version N: its version changes how it reads. In this project, it keeps its name, ${target.name}, the Lucid in place of the file. To a new project: the project of lucidc import, the original beside it${target.interface ? '; its interface beside it compared with the Lucid\'s' : ''}.`;
-  if (focus) (target.id ? convertForm.querySelector('[data-convert-here]') : select).focus();
+  if (focus) (target.id || select.value ? convertForm.querySelector('[data-convert-here]') : select).focus();
 }
 convertForm.addEventListener('submit', e => {
   e.preventDefault();
@@ -990,9 +1044,8 @@ convertForm.addEventListener('submit', e => {
   if (!target.id && !select.value) {
     select.setAttribute('aria-invalid', 'true');
     const error = convertForm.querySelector('[data-form-error]');
-    error.textContent = 'Give its version of Clarity: a Clarity file does not say it, and it changes how the file reads.';
+    error.textContent = 'Give its version of Clarity: a file does not say it.';
     error.hidden = false;
-    convertForm.querySelector('[data-form-hint]').hidden = true;
     select.focus();
     return;
   }
@@ -1002,7 +1055,6 @@ convertForm.addEventListener('submit', e => {
 convertForm.querySelector('select').addEventListener('change', e => {
   e.target.removeAttribute('aria-invalid');
   convertForm.querySelector('[data-form-error]').hidden = true;
-  convertForm.querySelector('[data-form-hint]').hidden = false;
 });
 convertForm.querySelector('[data-form-cancel]').addEventListener('click', () => closeForms(true));
 convertForm.addEventListener('keydown', e => {
@@ -1012,22 +1064,14 @@ convertButton.addEventListener('click', () => {
   const target = convertible(state.active);
   if (target) openConvert(target);
 });
-// What the conversion is doing, under the head of the editor, with *Cancel* while it waits.
-function converted(text, cancel = false) {
-  formatNote.classList.remove('pg-fmtnote--refused');
-  formatNote.innerHTML = `${esc(text)}${cancel ? ' <button type="button" class="pg-link" data-convert-cancel>Cancel</button>' : ''}`;
-}
 function cancelConvert(said = false) {
   if (!converting) return;
   const run = converting;
   converting = null;
   run.controller.abort(CANCEL);
   convertButton.disabled = false;
-  if (said) told('Cancelled: nothing was converted, and the project is as it was.');
+  if (said) say('Conversion cancelled: nothing changed.');
 }
-formatNote.addEventListener('click', e => {
-  if (e.target.closest('[data-convert-cancel]')) cancelConvert(true);
-});
 // `where`: `here`, in this project, or `new`, to a new project.
 async function convertToLucid(target, where) {
   if (converting) return;
@@ -1048,7 +1092,7 @@ async function convertToLucid(target, where) {
         const { next } = out;
         let iface = answered.get(next.interface), source = answered.get(next.source);
         if (iface === undefined || (iface !== null && source === undefined)) {
-          converted(`Converting ${target.id}: fetching ${next.id}${next.caller ? `, which ${next.caller} names` : ''}, contract ${out.done + 1} of ${out.known}, from ${hostOf(next.interface)}…`, true);
+          say(`Converting ${target.id}: ${fetchingText(out).replace(/^F/, 'f')}`, { undo: { label: 'Cancel', run: () => cancelConvert(true) } });
           const signal = AbortSignal.any([run.controller.signal, AbortSignal.timeout(60000)]);
           iface = await answerOf(next.interface, signal);
           source = iface === null ? null : await answerOf(next.source, signal);
@@ -1075,14 +1119,14 @@ async function convertToLucid(target, where) {
   if (converting !== run) return;
   converting = null;
   convertButton.disabled = false;
-  if (failure) { told(`Not converted: ${failure} The project is as it was.`, true); return; }
+  if (failure) { say(`Not converted: ${failure}`, { tone: 'error' }); return; }
   if (out.diagnostics) { refusedConversion(target, out.diagnostics); return; }
   state.timings.convert = { took: performance.now() - started, contracts: Object.keys(answers).length, fetched, where };
   if (where === 'here') convertedHere(target, out);
   else openConverted(target, out, answers);
 }
-// A refusal: in Problems, at its line of the file when it has one, the line selected; the project
-// as it was.
+// A refusal: on the message line, and in Problems at its line of the file when it has one, the
+// line selected; the project as it was.
 function refusedConversion(target, diagnostics) {
   const [first, ...others] = diagnostics;
   const file = first.file === target.id || first.file === target.path ? target.path : null;
@@ -1093,24 +1137,26 @@ function refusedConversion(target, diagnostics) {
     paintProblems();
     paintFiles();
     selectRange(state.refusal);
+    showBottom('problems');
   }
-  // The contracts that a file calls are given in the page by the Clarity dependencies of its project.
-  const given = /^contracts called and not given/.test(first.message) ? ' Here, the Clarity dependencies of the project are given to the import: Add dependency fetches a deployed contract.'
-    : /is not the name of a contract|is a contract of lucid\.json already: rename the file/.test(first.message) ? ' Here, the name of the file is its deployment name: rename it.' : '';
   const more = others.length ? ` (and ${counted(others.length, 'other error')})` : '';
-  told(`Not converted${placed ? `, line ${first.range.start.line}` : ''}: ${first.message.replace(/, or give another name with --name$/, '')}${more}.${given} The project is as it was.`, true);
+  const message = first.message.replace(/^the import is refused: /, '').replace(/, or give another name with --name$/, '');
+  say(`Not converted${placed ? `, line ${first.range.start.line}` : ''}: ${message}${more}.`, { tone: 'error' });
 }
-// What the import counted, in words.
-function counts(out) {
+// What the import did, in one line: its definitions and its interface, then, when there is
+// something to note, what it kept in Clarity and what it migrated, and its notes.
+function result(out) {
   const { lucid: inLucid, clarity, deployment } = out.definitions;
-  const what = [`${counted(inLucid, 'definition')} in Lucid`, `${clarity} kept in clarity blocks`, ...(deployment ? [`${counted(deployment, 'form')} run at deployment kept in a block`] : []), counted(out.migrations, 'migration')].join(', ');
-  const check = out.interface.compared ? (out.interface.same ? ' Its interface is the original\'s.' : ' Its interface is not the original\'s: the notes list the differences.') : '';
-  return { what, check };
+  const check = out.interface.compared ? (out.interface.same ? 'same interface' : 'another interface') : 'interface not compared';
+  const noted = [clarity && `${clarity} kept in Clarity`, deployment && 'code run at deployment kept in Clarity', out.migrations && `${out.migrations} migrated`].filter(Boolean);
+  const notes = out.files.map(([path]) => path).find(path => /(^|\/)IMPORT\.md$|\.import\.md$/.test(path));
+  return `${counted(inLucid + clarity, 'definition')}, ${check}${noted.length ? `; ${noted.join(', ')}` : ''}.${notes ? ` Notes: ${notes}` : ''}`;
 }
 // The conversion in this project (step 17j), as `lucidc import --into` writes it: its files
-// written, those that it replaces removed, the Lucid in the editor; *Undo* gives the project back.
+// written, those that it replaces removed, the Lucid in the editor and its Clarity beside it;
+// *Undo* gives the project back.
 function convertedHere(target, out) {
-  const kept = snapshot(`Converted ${target.id ?? target.path} to Lucid in this project.`);
+  const kept = snapshot();
   const files = out.files.filter(([path]) => allowed(path));
   for (const path of out.removed) state.files.delete(path);
   for (const [path, text] of files) {
@@ -1118,20 +1164,12 @@ function convertedHere(target, out) {
     if (file) Object.assign(file, { text, start: 0, end: 0, scroll: 0 });
     else state.files.set(path, { text, start: 0, end: 0, scroll: 0, left: 0 });
   }
-  const lucid = files[1][0];
   state.active = null;
-  show(lucid);
+  show(files[1][0]);
   changed();
-  state.undo = kept;
-  paintStatus();
+  say(`Converted ${target.id ?? target.path}: ${result(out)}`, { undo: kept });
   invalidate();
   compile();
-  const { what, check } = counts(out);
-  const notes = files.at(-1)[0];
-  const stays = target.id
-    ? ` It keeps its id, ${target.id}: the simnet deploys the Lucid there, in place of the original, which leaves it, and the contracts that name it are unchanged. On chain, only the owner of its address can deploy a contract there.`
-    : ` It keeps its name, ${out.contract}: ${out.removed.join(' and ')} ${out.removed.length > 1 ? 'are' : 'is'} replaced by ${lucid}.`;
-  told(`lucidc import converted it in this project: ${what}; ${notes} gives each with its line and its reason.${check}${stays}`);
 }
 // The project that the import decided, with the original beside it, opened as a new project, the
 // Lucid contract in the editor; *Back to* the project converted from.
@@ -1158,7 +1196,7 @@ function openConverted(target, out, answers) {
     const entries = readManifest(manifest)?.dependencies ?? [];
     const metaOf = d => readManifest(files.get(plain(d.source).replace(/\.clar$/, '.json')));
     const later = entries.find(d => typeof d?.source === 'string' && named.has(d.name) && EPOCHS.indexOf(epochOf(metaOf(d))) > EPOCHS.indexOf(epoch));
-    if (later) apart = `The original is not beside it: it names ${later.name}, which the simnet deploys in epoch ${epochOf(metaOf(later))}, and epoch ${epoch}, the last that takes Clarity ${target.version}, comes before.`;
+    if (later) apart = ` The original is not beside it: it names ${later.name}, deployed in epoch ${epochOf(metaOf(later))}, after ${epoch}.`;
     else if (!files.has(path)) {
       const beside = `${JSON.stringify({ epoch: `Epoch${epoch.replace('.', '')}`, clarity_version: `Clarity${target.version}` })}\n`;
       original = { path, source, beside, entry: { name, source: path } };
@@ -1178,23 +1216,16 @@ function openConverted(target, out, answers) {
   for (const path of Object.keys(example.files)) if (!files.has(path)) changes[path] = null;
   // The project converted from, to go back to.
   const from = state.project ? { project: state.project.id, name: state.project.name } : { example: state.example, name: state.example.label };
-  const lucid = `src/${out.label}.luc`;
-  createProject(example, `${out.contract} (Lucid)`, { changes, active: lucid });
-  state.undo = {
-    label: `Converted ${target.id ?? target.path} to Lucid, in a new project.`, action: `Back to ${from.name}`,
-    run: () => {
-      if (!from.project || !openProject(from.project)) {
-        const draft = readDraft(from.example);
-        open(from.example, draft ? { changes: draft.edits, active: draft.active, origin: 'draft' } : {});
-      }
-      paintSelect();
-      writeHash(true);
-    },
+  createProject(example, `${out.contract} (Lucid)`, { changes, active: `src/${out.label}.luc` });
+  const back = () => {
+    if (!from.project || !openProject(from.project)) {
+      const draft = readDraft(from.example);
+      open(from.example, draft ? { changes: draft.edits, active: draft.active, origin: 'draft' } : {});
+    }
+    paintSelect();
+    writeHash(true);
   };
-  paintStatus();
-  const { what, check } = counts(out);
-  const beside = original ? ` The original is beside it, ${original.path}, a dependency of the project in this page, for the run panel to call both.` : apart && ` ${apart}`;
-  told(`lucidc import wrote this project, ${state.project.name}: ${what}; IMPORT.md gives each with its line and its reason.${check}${beside}`);
+  say(`Converted ${target.id ?? target.path} to a new project: ${result(out)}${apart}`, { undo: { label: `Back to ${from.name}`, run: back } });
 }
 
 // ---------------------------------------------------------------- compiling
@@ -1227,22 +1258,29 @@ function paintBuild() {
   paintProblems();
 }
 let paintedClarity = null;
+// The Clarity of the contract that `state.tab` asks for, the one in the editor once the build has
+// it (step 17k), or of the contract of the editor, or of the first; each tab by the contract's
+// name, its id in its title.
 function paintOutput() {
   const fresh = state.out.contracts.length > 0;
   if (fresh) state.shown = state.out.contracts;
   const shown = state.shown;
-  if (!shown.some(c => c.name === state.tab)) {
-    const entry = lists().get(state.active);
-    state.tab = (entry?.list === 'contracts' && shown.some(c => c.name === entry.name) ? entry.name : shown[0]?.name) ?? null;
-  }
-  const tabs = shown.map(c => `<button type="button" role="tab" class="pg-tab" aria-selected="${c.name === state.tab}" data-tab="${esc(c.name)}">${esc(c.name)}.clar</button>`).join('')
+  const entry = lists().get(state.active);
+  const tab = [state.tab, entry?.list === 'contracts' && entry.name, shown[0]?.name].find(n => n && shown.some(c => c.name === n)) ?? null;
+  const tabs = shown.map(c => `<button type="button" role="tab" class="pg-tab" aria-selected="${c.name === tab}" data-tab="${esc(c.name)}" title="${esc(c.name)}">${esc(short(c.name))}.clar</button>`).join('')
     || '<span class="pg-tab" aria-selected="true">Clarity</span>';
-  if (outTabs.innerHTML !== tabs) outTabs.innerHTML = tabs;
-  const c = shown.find(c => c.name === state.tab);
+  if (outTabs.innerHTML !== tabs) {
+    outTabs.innerHTML = tabs;
+    // The tab shown in view, the head scrolled when the tabs do not fit in it.
+    const head = outTabs.parentElement, on = outTabs.querySelector('[aria-selected="true"]');
+    const [a, b] = [on?.getBoundingClientRect(), head.getBoundingClientRect()];
+    if (a && (a.left < b.left || a.right > b.right)) head.scrollLeft += a.left - b.left - 12;
+  }
+  const c = shown.find(c => c.name === tab);
   if (c?.clarity !== paintedClarity || !c) {
     outCode.innerHTML = c?.clarity ? lines(c.clarity.replace(/\n$/, ''), 'clarity').join('\n') + '\n'
       : c ? '<span class="pg-empty">No Clarity yet: the contract defines nothing.</span>'
-      : '<span class="pg-empty">No Clarity: lucidc refused the project. Its errors are under Problems.</span>';
+      : '<span class="pg-empty">No Clarity: lucidc refused the project.</span>';
     paintedClarity = c?.clarity ?? null;
   }
   outNote.hidden = fresh || !c;
@@ -1257,20 +1295,52 @@ outTabs.addEventListener('click', e => {
 // The id of the deployed contract whose files a diagnostic says are missing: it offers *Fetch*.
 const fetchable = d => d.message.match(/`lucidc deps add (S[0-9A-Z]+\.[A-Za-z][\w-]*)` fetches/)?.[1];
 // The problems of the build, Clarinet's among them once it has checked the project: each at its
-// place, with its origin.
+// place, with its origin; one that says what the one above it says shows only its place. Their
+// count in the tab, coloured by the worst.
 function paintProblems() {
-  const items = problemsOf().map((d, i) => `<li${fetchable(d) ? ' class="pg-problem--fetch"' : ''}><button type="button" data-problem="${i}"${d.range && state.files.has(fileOf(d)) ? '' : ' disabled'}>
-      <span class="pg-sev pg-sev--${d.severity}">${d.severity}${d.name ? ` <code>${esc(d.name)}</code>` : ''}</span>
-      <span class="pg-msg">${esc(d.message)}</span>
-      <span class="pg-at">${esc(fileOf(d) ?? '')}${d.range ? `:${d.range.start.line}:${d.range.start.column}` : ''} · ${esc(d.origin)}</span></button>${fetchable(d) ? `<button type="button" class="pg-btn pg-btn--small" data-fetch="${esc(fetchable(d))}" aria-label="Fetch ${esc(fetchable(d))}">Fetch</button>` : ''}</li>`);
+  const all = problemsOf();
+  const same = (a, b) => b && a.severity === b.severity && a.name === b.name && a.message === b.message;
+  const items = all.map((d, i) => {
+    const repeated = same(d, all[i - 1]);
+    const sev = `<span class="pg-sev pg-sev--${d.severity}">${repeated ? '' : `${d.severity}${d.name ? ` <code>${esc(d.name)}</code>` : ''}`}</span>`;
+    const msg = repeated ? `<span class="pg-sr">${esc(d.severity)}, the same: ${esc(d.message)}</span>` : `<span class="pg-msg">${esc(d.message)}</span>`;
+    const classes = [fetchable(d) && 'pg-problem--fetch', repeated && 'pg-problem--same'].filter(Boolean).join(' ');
+    return `<li${classes ? ` class="${classes}"` : ''}><button type="button" data-problem="${i}"${d.range && state.files.has(fileOf(d)) ? '' : ' disabled'}>
+      ${sev}${repeated ? '' : '\n      '}${msg}
+      <span class="pg-at">${esc(short(fileOf(d) ?? ''))}${d.range ? `:${d.range.start.line}:${d.range.start.column}` : ''} · ${esc(d.origin)}</span></button>${fetchable(d) ? `<button type="button" class="pg-btn pg-btn--small" data-fetch="${esc(fetchable(d))}" aria-label="Fetch ${esc(fetchable(d))}">Fetch</button>` : ''}</li>`;
+  });
   problems.innerHTML = items.join('');
-  $('[data-problems-count]').textContent = items.length ? `(${items.length})` : '';
+  const count = $('[data-problems-count]');
+  count.textContent = items.length ? String(items.length) : '';
+  count.dataset.severity = all.some(d => d.severity === 'error') ? 'error' : items.length ? 'warning' : '';
   $('[data-problems-empty]').hidden = items.length > 0;
 }
 problems.addEventListener('click', e => {
   if (offerFetch(e)) return;
   const b = e.target.closest('[data-problem]');
   if (b) selectRange(problemsOf()[Number(b.dataset.problem)]);
+});
+// The two tabs under the Clarity (step 17k): the run, and the problems, which leave the editor
+// the height of the page; the arrows move between them.
+const bottomTabs = $('[data-bottom-tabs]');
+function showBottom(which, focus = false) {
+  for (const tab of bottomTabs.querySelectorAll('[data-bottom]')) {
+    const on = tab.dataset.bottom === which;
+    tab.setAttribute('aria-selected', String(on));
+    tab.tabIndex = on ? 0 : -1;
+    $(`#${tab.getAttribute('aria-controls')}`).hidden = !on;
+    if (on && focus) tab.focus();
+  }
+  for (const el of root.querySelectorAll('[data-run-only]')) el.classList.toggle('pg-off', which !== 'run');
+}
+bottomTabs.addEventListener('click', e => {
+  const tab = e.target.closest('[data-bottom]');
+  if (tab) showBottom(tab.dataset.bottom);
+});
+bottomTabs.addEventListener('keydown', e => {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  e.preventDefault();
+  showBottom(bottomTabs.querySelector('[aria-selected="false"]').dataset.bottom, true);
 });
 
 // ---------------------------------------------------------------- Clarinet
@@ -1413,8 +1483,9 @@ async function validate() {
   (state.timings.validations ??= []).push({ took, accepted: !checked.refused, contracts });
   state.verdict = { generation, refused: checked.refused, took };
   const errors = checked.built.diagnostics.filter(d => d.origin === 'clarinet' && d.severity === 'error').length;
+  const warnings = checked.built.diagnostics.filter(d => d.severity === 'warning').length;
   if (checked.refused) setState('clarinet', 'error', `Refused by Clarinet: ${counted(errors, 'error')}`);
-  else setState('clarinet', 'ok', `Validated by Clarinet in ${ms(took)}`);
+  else setState('clarinet', 'ok', `Validated by Clarinet in ${ms(took)}${warnings ? `, ${counted(warnings, 'warning')}` : ''}`);
   paintBuild();
   if (!checked.refused && checked.built.contracts.length && state.sdkStatus === 'ready') await deploy();
   paintRun();
@@ -1505,12 +1576,19 @@ function runnable() {
 }
 // The contract of the panel: the one chosen, or the contract or the dependency in the editor (a
 // contract fetched is shown there), or the first; and its function.
+// The function shown of each contract is kept, so that a conversion, which deploys the contract
+// again, keeps it while the contract still has it (step 17k).
 function chosen() {
   const contracts = runnable();
   const entry = lists().get(state.active);
   const target = contracts.find(c => c.value === state.run?.contract)
     ?? contracts.find(c => entry && c.value === entry.name) ?? contracts[0];
-  const fn = target?.functions.find(f => f.clarity === state.run?.fn) ?? target?.functions[0];
+  const wanted = state.run?.contract === target?.value && state.run?.fn ? state.run.fn : state.run?.shown?.[target?.value];
+  const fn = target?.functions.find(f => f.clarity === wanted) ?? target?.functions[0];
+  if (target && fn) {
+    state.run ??= {};
+    (state.run.shown ??= {})[target.value] = fn.clarity;
+  }
   return { contracts, target, fn };
 }
 // What the fields of a function hold, as the visitor typed them (`{lang, text}`), by contract and
@@ -1569,8 +1647,8 @@ function callHtml() {
   };
   return `<form class="pg-call" id="pg-call" data-call novalidate>
       <div class="pg-call__pick">
-        ${contracts.length > 1 ? `<label class="pg-field"><span>Contract</span><select data-contract>${contracts.map(c => `<option value="${esc(c.value)}"${c === target ? ' selected' : ''}>${esc(c.value)}</option>`).join('')}</select></label>` : ''}
-        <label class="pg-field"><span>Function of ${esc(target.value.slice(target.value.indexOf('.') + 1))}</span><select data-fn${fn ? '' : ' disabled'}>${target.functions.map(f => `<option value="${esc(f.clarity)}"${f === fn ? ' selected' : ''}>${esc(fnName(f))} · ${access(f)}</option>`).join('') || '<option>none</option>'}</select></label>
+        ${contracts.length > 1 ? `<label class="pg-field"><span>Contract</span><select data-contract title="${esc(target.id)}">${contracts.map(c => `<option value="${esc(c.value)}"${c === target ? ' selected' : ''}>${esc(contracts.filter(o => short(o.value) === short(c.value)).length > 1 ? c.value : short(c.value))}</option>`).join('')}</select></label>` : ''}
+        <label class="pg-field"><span>Function of ${esc(short(target.value))}</span><select data-fn${fn ? '' : ' disabled'}>${target.functions.map(f => `<option value="${esc(f.clarity)}"${f === fn ? ' selected' : ''}>${esc(fnName(f))} · ${access(f)}</option>`).join('') || '<option>none</option>'}</select></label>
         <label class="pg-field"><span>Sender</span><select data-sender>${ACCOUNTS.map(([n, a]) => `<option value="${a}"${(state.run?.sender ?? DEPLOYER) === a ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
       </div>
       ${fn ? `<p class="pg-call__returns">Returns <code>${esc(said(fn.result))}</code></p>` : '<p class="pg-call__returns">No public or read-only function.</p>'}
@@ -1589,8 +1667,8 @@ function goHtml() {
 function chainHtml() {
   const s = state.simnet;
   return `<span class="pg-chain__height" data-height>Block <b>${s.stacksBlockHeight.toLocaleString('en')}</b> · Bitcoin block ${s.burnBlockHeight.toLocaleString('en')}</span>
-    <span class="pg-chain__advance"><label>Advance <input class="pg-input-arg pg-chain__count" type="number" min="1" max="1000" step="1" value="${state.run?.blocks ?? 1}" data-blocks aria-describedby="pg-blocks-error"> blocks</label>
-    <button class="pg-btn pg-btn--small" type="submit">Advance</button></span>
+    <span class="pg-chain__advance"><button class="pg-btn pg-btn--small" type="submit">Advance</button>
+    <label><input class="pg-input-arg pg-chain__count" type="number" min="1" max="1000" step="1" value="${state.run?.blocks ?? 1}" data-blocks aria-describedby="pg-blocks-error"> blocks</label></span>
     <p class="pg-arg__error" id="pg-blocks-error" role="alert" hidden></p>`;
 }
 // The accounts and the balances of the simnet: STX in micro-STX, and each token.
@@ -1629,7 +1707,7 @@ function replayHtml() {
   if (!offer?.length) return '';
   const calls = offer.filter(s => s.kind === 'call').length, advances = offer.length - calls;
   const what = [calls && counted(calls, 'call'), advances && counted(advances, 'advance')].filter(Boolean).join(' and ');
-  return `<p>The project changed, and its contracts are deployed again in a new simnet: the ${what} made before can be made again on them.</p>
+  return `<p>Deployed again after a change.</p>
     <button type="button" class="pg-btn pg-btn--small" data-replay>Replay ${what}</button>`;
 }
 const cost = c => c && `runtime ${c.total.runtime.toLocaleString('en')} · ${counted(c.total.readCount, 'read')}, ${c.total.readLength.toLocaleString('en')} B · ${counted(c.total.writeCount, 'write')}, ${c.total.writeLength.toLocaleString('en')} B`;
@@ -1641,7 +1719,7 @@ function logEntry(e) {
   const change = c => `<li>${esc(holder(c.owner))} <b>${c.delta > 0n ? '+' : '−'}${(c.delta < 0n ? -c.delta : c.delta).toLocaleString('en')}</b> ${esc(assetName(c.asset))}</li>`;
   return `<li class="${e.ok ? 'is-ok' : 'is-error'}">
     <code class="pg-log__call">${esc(said(e.call))}</code>
-    <span class="pg-log__by">${e.ok ? '' : '<span class="pg-sr">Error, </span>'}${esc(e.contract)}, by ${esc(e.by)}${e.took !== undefined ? ` · ${ms(e.took)}` : ''}</span>
+    <span class="pg-log__by" title="${esc(e.contract)}">${e.ok ? '' : '<span class="pg-sr">Error, </span>'}${esc(short(e.contract))}, by ${esc(e.by)}${e.took !== undefined ? ` · ${ms(e.took)}` : ''}</span>
     <code class="pg-log__result">${esc(e.result ? said(e.result) : e.error)}</code>
     ${e.costs ? `<span class="pg-log__cost" title="${esc(costTitle(e.costs))}">${esc(cost(e.costs))}</span>` : ''}
     ${e.events?.length ? `<ul class="pg-events" aria-label="Events">${e.events.map(ev => `<li><code>${esc(said(ev))}</code></li>`).join('')}</ul>` : ''}
@@ -1666,14 +1744,14 @@ function paintRun() {
   if (accounts) state.run = { ...state.run, accounts: accounts.open };
   const v = state.verdict?.generation === state.generation ? state.verdict : null;
   const check = `Clarinet's check (${esc(runBox.dataset.checkGzip)})`;
-  const sdk = `the Clarinet SDK for the Web ${esc(runBox.dataset.sdkVersion)} (${esc(runBox.dataset.sdkGzip)})`;
+  const sdk = `its SDK (${esc(runBox.dataset.sdkGzip)})`;
   if (state.checkStatus !== 'ready') {
     runBox.innerHTML = {
-      'save-data': `<p>Clarinet validates and lints the Clarity in this page, with ${check}, and runs it in a simnet with ${sdk}. Your browser asks to save data, so they do not load by themselves.</p>
+      'save-data': `<p>Your browser asks to save data: Clarinet does not load by itself.</p>
         <button type="button" class="pg-btn pg-btn--primary" data-load>Load Clarinet (${esc(runBox.dataset.clarinetGzip)})</button>`,
-      failed: `<p class="pg-warn">Clarinet could not be loaded: ${esc(state.checkError ?? '')}. The Clarity above is compiled, not validated.</p>
+      failed: `<p class="pg-warn">Clarinet could not be loaded: ${esc(state.checkError ?? '')}.</p>
         <button type="button" class="pg-btn" data-load>Retry</button>`,
-    }[state.checkStatus] ?? `<p class="pg-loading">Loading Clarinet: ${check}, then ${sdk}. The editor and the compiler work meanwhile; the contracts are validated as soon as the check arrives.</p>`;
+    }[state.checkStatus] ?? `<p class="pg-loading">Loading ${check}, then ${sdk}…</p>`;
     return;
   }
   if (!v) {
@@ -1682,7 +1760,7 @@ function paintRun() {
   }
   if (v.refused) {
     runBox.innerHTML = v.failure ? `<p class="pg-warn">Clarinet's check failed on this project: ${esc(v.failure)}</p>`
-      : '<p>Clarinet refused the project: its errors are under Problems. Nothing runs until it accepts every contract.</p>';
+      : '<p>Clarinet refused the project: see <button type="button" class="pg-link" data-show-problems>Problems</button>.</p>';
     return;
   }
   if (!state.out.contracts.length) {
@@ -1691,9 +1769,9 @@ function paintRun() {
   }
   if (state.sdkStatus !== 'ready') {
     runBox.innerHTML = state.sdkStatus === 'failed'
-      ? `<p class="pg-warn">Clarinet validated the project, but the SDK that runs it could not be loaded: ${esc(state.sdkError ?? '')}.</p>
+      ? `<p class="pg-warn">The SDK that runs the project could not be loaded: ${esc(state.sdkError ?? '')}.</p>
         <button type="button" class="pg-btn" data-load>Retry</button>`
-      : `<p class="pg-loading">Clarinet validated the project. Loading ${sdk}, which runs it…</p>`;
+      : `<p class="pg-loading">Loading ${sdk}, which runs the project…</p>`;
     return;
   }
   if (!state.simnet) {
@@ -1717,6 +1795,7 @@ function paintRun() {
 runBox.addEventListener('click', e => {
   if (e.target.closest('[data-load]')) loadClarinet();
   if (e.target.closest('[data-replay]')) replay();
+  if (e.target.closest('[data-show-problems]')) showBottom('problems', true);
 });
 resetChainButton.addEventListener('click', resetChain);
 runBox.addEventListener('change', e => {
@@ -1884,8 +1963,7 @@ function open(example, { changes = null, active = null, origin = 'example', aske
   state.project = project;
   state.origin = origin;
   state.asked = asked;
-  state.undo = null;
-  state.note = null;
+  state.message = null;
   state.tab = null;
   state.shown = [];
   const files = { ...example.files };
@@ -1897,22 +1975,21 @@ function open(example, { changes = null, active = null, origin = 'example', aske
   if (!state.files.size) state.files.set('lucid.json', { text: example.files['lucid.json'], start: 0, end: 0, scroll: 0, left: 0 });
   paintSelect();
   $('[data-about]').innerHTML = about(example);
+  $('[data-about]').title = example.what.replace(/`/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
   state.active = null;
   show([active, example.open, ...ordered(state.files.keys())].find(p => state.files.has(p)));
   invalidate();
   compile();
   paintStatus();
-  // To start from a deployed contract: the form of *Add dependency* open while the project has no
-  // dependency, the focus left where it is unless a link gives the id; the id checked, not fetched.
-  const named = readManifest(textOf('lucid.json'))?.dependencies;
-  if (example.fetches && !(Array.isArray(named) && named.length)) {
-    openForm(newForm, 'dependency', asked ?? '', asked !== null);
-    const out = asked ? check('dependency', asked) : null;
-    if (out?.problem) refuse(newForm, out.problem);
-  }
-  // To convert a Clarity file: the form that asks its version open on it, the focus left.
-  const file = example.converts && convertible(state.active);
-  if (file && !file.id) openConvert(file, false);
+}
+// *From a deployed contract…* (step 17k): its form, over the project shown, which the page keeps
+// until the contract is fetched, then a new project named after it; *Cancel* leaves nothing. The
+// id that a link gives is checked, not fetched.
+function startDeployed(asked = '') {
+  paintSelect();
+  openForm(newForm, 'deployed', asked);
+  const out = asked ? check('deployed', asked) : null;
+  if (out?.problem) refuse(newForm, out.problem);
 }
 // An example, its draft if it has one.
 function openExample(example, active = null) {
@@ -1921,47 +1998,57 @@ function openExample(example, active = null) {
 }
 // The page as the address asks: a project of this browser; a link that carries changes as a
 // project, this browser's that holds them or a new one, unless they are the draft of its example;
-// `#deployed=…` and a project to start, as a new project; an example, its draft if it has one.
+// a project to start, as a new project; `#deployed=…`, the form of *From a deployed contract…*
+// over the first example; an example, its draft if it has one.
 async function openAddress() {
   const link = await fromHash();
   if (link.project && openProject(link.project, link.active)) return;
+  if (link.asked !== undefined) {
+    openExample(data.examples.find(e => e.key === FIRST) ?? data.examples[0]);
+    startDeployed(link.asked);
+    return;
+  }
   const start = link.example.kind === 'start';
-  if (link.asked !== undefined || link.changes || link.project || start) {
-    const draft = !link.project && !start && link.asked === undefined && readDraft(link.example);
+  if (link.changes || link.project || start) {
+    const draft = !link.project && !start && readDraft(link.example);
     if (draft && same(draft.edits, link.changes)) { open(link.example, { changes: draft.edits, active: link.active ?? draft.active, origin: 'draft' }); return; }
     if (link.project && !link.changes) {
       // A project of another browser whose changes were too long for its link.
       openExample(link.example, link.active);
-      state.note = `The project of this link, ${link.name ?? 'without a name'}, is not in this browser, and its link does not carry its files: ask for its download.`;
-      paintStatus();
+      say(`The project of this link, ${link.name ?? 'without a name'}, is not in this browser, and its link holds no files.`, { tone: 'warn' });
       return;
     }
-    const id = link.asked?.slice(link.asked.indexOf('.') + 1);
     const news = data.news.find(n => n.base === link.example.key);
-    const name = link.name ?? (link.asked !== undefined && /^[a-zA-Z][\w-]*$/.test(id ?? '') ? id : news?.name ?? link.example.label);
+    const name = link.name ?? news?.name ?? link.example.label;
     const changes = link.changes ?? {};
     const mine = projects().find(p => p.name === name && p.base === link.example.key && same(p.edits, changes));
-    if (mine) open(link.example, { changes, active: link.active ?? mine.active, origin: 'project', project: { id: mine.id, name }, asked: link.asked ?? null });
-    else createProject(link.example, name, { changes, active: link.active, asked: link.asked ?? null });
+    if (mine) open(link.example, { changes, active: link.active ?? mine.active, origin: 'project', project: { id: mine.id, name } });
+    else createProject(link.example, name, { changes, active: link.active });
     return;
   }
   openExample(link.example, link.active);
 }
 select.addEventListener('change', () => {
   const value = select.value;
+  if (value === 'new=deployed') { startDeployed(); return; }
   if (value.startsWith('project=')) openProject(value.slice('project='.length));
   else if (value.startsWith('new=')) {
     const start = data.news.find(n => n.key === value);
-    createProject(data.examples.find(e => e.key === start.base), start.name);
+    const example = data.examples.find(e => e.key === start.base);
+    createProject(example, start.name);
+    // *Clarity file…*: the form that asks its version open on its file, the focus left on the
+    // select. A project opens as it is, whatever it started from: the forms of *New project* open
+    // on that command only (step 17k).
+    const file = example.converts && convertible(state.active);
+    if (file && !file.id) openConvert(file, false);
   } else openExample(data.examples.find(e => e.key === value));
   writeHash(true);
 });
 resetButton.addEventListener('click', () => {
-  const kept = snapshot('Reset to the example.');
+  const kept = snapshot();
   store(draftKey(state.example), null);
   open(state.example);
-  state.undo = kept;
-  paintStatus();
+  say('Reset to the example.', { undo: kept });
   writeHash(true);
   statusBox.querySelector('[data-undo]')?.focus();
 });
@@ -1970,23 +2057,27 @@ resetButton.addEventListener('click', () => {
 saveButton.addEventListener('click', () => {
   const example = state.example;
   createProject(example, example.label, { changes: edits(), active: state.active });
-  state.note = `Saved as a project of yours, ${state.project.name}: the example keeps its draft.`;
-  paintStatus();
+  say(`Saved as your project ${state.project.name}; the example keeps its draft.`);
   input.focus();
 });
 // *Rename* and *Delete* a project of the visitor; a deletion undone.
+// The name of a project, in place of the select while it is written.
+const projectPick = $('[data-project-pick]');
+const projectError = $('[data-project-error]');
 renameProjectButton.addEventListener('click', () => {
   projectForm.hidden = false;
+  projectPick.hidden = true;
   renameProjectButton.hidden = deleteProjectButton.hidden = true;
   const field = projectForm.querySelector('input');
   field.value = state.project.name;
   field.removeAttribute('aria-invalid');
-  projectForm.querySelector('[data-form-error]').hidden = true;
+  projectError.textContent = '';
   field.focus();
   field.select();
 });
 function closeProjectForm(restore = false) {
   projectForm.hidden = true;
+  projectPick.hidden = false;
   paintStatus();
   if (restore) renameProjectButton.focus();
 }
@@ -1998,17 +2089,18 @@ projectForm.addEventListener('submit', e => {
   const problem = !name ? 'Give it a name.' : name.length > 60 ? 'A name of 60 characters at most.' : taken ? `Another project of yours is named ${name}.` : null;
   if (problem) {
     field.setAttribute('aria-invalid', 'true');
-    const error = projectForm.querySelector('[data-form-error]');
-    error.textContent = problem;
-    error.hidden = false;
+    projectError.textContent = problem;
+    say(problem, { tone: 'error' });
     field.focus();
     return;
   }
+  const was = state.project.name;
   state.project = { ...state.project, name };
   saveDraft();
   closeProjectForm();
   paintSelect();
   writeHash(true);
+  if (name !== was) say(`Renamed the project ${was} to ${name}.`);
   renameProjectButton.focus();
 });
 projectForm.querySelector('[data-form-cancel]').addEventListener('click', () => closeProjectForm(true));
@@ -2021,8 +2113,7 @@ deleteProjectButton.addEventListener('click', () => {
   const raw = readStored(key);
   store(key, null);
   openExample(data.examples.find(e => e.key === FIRST) ?? data.examples[0]);
-  state.undo = { label: `Deleted the project ${name}.`, run: () => { store(key, raw); openProject(id); writeHash(true); } };
-  paintStatus();
+  say(`Deleted the project ${name}.`, { undo: { run: () => { store(key, raw); openProject(id); writeHash(true); } } });
   writeHash(true);
   statusBox.querySelector('[data-undo]')?.focus();
 });
@@ -2085,6 +2176,7 @@ async function start() {
   }
   state.timings.load = performance.now() - started;
   state.lints = lucidc.linter().lints;
+  state.ready = true;
   input.readOnly = false;
   for (const button of root.querySelectorAll('[data-ready]')) button.disabled = false;
   root.classList.add('is-ready');

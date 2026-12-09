@@ -1614,10 +1614,18 @@ impl<'p> Pass<'p> {
             text.push_str(c);
             text.push('\n');
         }
+        // A trait imported is a name designated in another contract, each `-` written `_`
+        // (`flash_callback`, step 17k), as a call names a function; its contract is a path,
+        // which keeps its hyphens.
         for (contract, items) in &plan.imports {
             let items: Vec<String> = items
                 .iter()
-                .map(|(t, alias)| format!("{} as {alias}", path_name(t)))
+                .map(|(t, alias)| {
+                    let name = names::designated(t)
+                        .filter(|s| !s.starts_with('_'))
+                        .unwrap_or_else(|| path_name(t));
+                    format!("{name} as {alias}")
+                })
                 .collect();
             text.push_str(&format!(
                 "import {{ {} }} from {};\n",
@@ -2492,10 +2500,14 @@ impl<'p> Pass<'p> {
                 Some(_) => return Err("a branch of `match` binds a name".into()),
                 None => None,
             };
+            let written = p.used.iter().filter(|u| **u).count();
             let lines = p.block(&[body], mode)?;
             p.scope.truncate(depth);
+            // A value on one line, but not one that a comment ends (`true // counted once`),
+            // which would hide the comma after it (step 17k).
+            let commented = p.used.iter().filter(|u| **u).count() > written;
             let arm = match mode {
-                Mode::Value if lines.len() == 1 => lines[0].clone(),
+                Mode::Value if lines.len() == 1 && !commented => lines[0].clone(),
                 Mode::Statement if lines.is_empty() => "{}".into(),
                 _ => format!("{{\n{}\n}}", lines.join("\n")),
             };
@@ -4437,6 +4449,40 @@ mod tests {
         }
         assert!(out.notes.is_empty(), "{:?}", out.notes);
         assert_eq!(out.definitions, 4);
+    }
+
+    // What the measure of mainnet and the review of 17j found (step 17k): a trait of another
+    // contract imported under its designated name, each `-` written `_`, its contract keeping its
+    // hyphens; a branch of a `match` that a comment ends, a block, so that the comment does not
+    // hide the comma after it, which made the Lucid refused and the definition kept in Clarity.
+    #[test]
+    fn a_trait_imported_and_a_branch_ended_by_a_comment_are_written_in_lucid() {
+        let traits = Dependency {
+            name: "vault-traits".into(),
+            source: "(define-trait flash-callback ((on-flash (uint) (response bool uint))))".into(),
+            interface: None,
+        };
+        let src = "(use-trait flash-callback .vault-traits.flash-callback)\n\
+                   (define-map tallies uint uint)\n\
+                   (define-public (go (cb <flash-callback>) (n uint)) (contract-call? cb on-flash n))\n\
+                   (define-read-only (seen (id uint))\n  (match (map-get? tallies id)\n    found true ;; counted once\n    false))";
+        let out = import(&Input {
+            source: src,
+            version: 2,
+            name: "sample",
+            interface: None,
+            dependencies: &[traits],
+            keep_names: false,
+            deployer: None,
+        })
+        .expect("imported");
+        for text in [
+            "import { flash_callback as FlashCallback } from .vault-traits;",
+            "some(found) => {\n                true // counted once\n            },\n            none => false,",
+        ] {
+            assert!(out.lucid.contains(text), "{text}\n{}", out.lucid);
+        }
+        assert!(out.notes.is_empty(), "{:?}", out.notes);
     }
 
     // Each note at its line in the Lucid (step 17e): a form run at deployment at its line in the

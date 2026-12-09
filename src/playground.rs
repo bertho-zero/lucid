@@ -142,9 +142,9 @@
 //                                                              the path given)
 //   {"schema": 1, "type": "import", …, "files": [["lucid.json", "{…}"], …], "written": ["…"]}
 // The last is the report of `lucidc import --message-format json`, its `files` the path and the
-// text of each file to write, in its order, `IMPORT.md` last, without `out`; `written` the lines
-// that the command prints for the dependencies. Nothing is decided before every contract is
-// fetched and checked.
+// text of each file to write, in its order, `IMPORT.md` last when there is something to note
+// (step 17k), without `out`; `written` the lines that the command prints for the dependencies.
+// Nothing is decided before every contract is fetched and checked.
 //
 // In WebAssembly (wasm/build.sh), ten functions: `lucid_alloc(len)` gives a buffer for the input,
 // `lucid_compile(ptr, len)`, `lucid_build(ptr, len)`, `lucid_edit(ptr, len)`, `lucid_deps(ptr,
@@ -683,7 +683,7 @@ fn importing(input: &str) -> Result<serde_json::Value, Failure> {
 
 // A conversion into the project `target` (step 17j), as `lucidc import --into` converts it: the
 // report, its `files` the path and the text of each file to write, the manifest first and the notes
-// last, and `removed`, the files that the Lucid replaces.
+// last, when written, and `removed`, the files that the Lucid replaces.
 fn converted(
     target: &crate::import::project::Target,
     converting: crate::import::project::Converting,
@@ -1763,9 +1763,9 @@ mod tests {
     // A Clarity contract imported through `import` as `lucidc import` imports it (v0.17, step 17g):
     // a deployed one, the next contract to fetch given the answers so far, then the project, its
     // `.feed` written by its id and fetched with its interface, the original's interface found the
-    // same; a file, its version and the contract that it calls given, the project and IMPORT.md;
-    // a refusal at its line of the original; a file without its version, a contract called and
-    // not given; an input that is not the playground's.
+    // same, and nothing to note; a file, its version and the contract that it calls given, the
+    // project and IMPORT.md; a refusal at its line of the original; a file without its version,
+    // a contract called and not given; an input that is not the playground's.
     #[test]
     fn a_contract_is_imported_as_lucidc_import_imports_it() {
         let import = |input: serde_json::Value| -> serde_json::Value {
@@ -1798,6 +1798,7 @@ mod tests {
             .map(|f| f[0].as_str().unwrap())
             .collect();
         let deps = (format!("deps/{feed}.clar"), format!("deps/{feed}.json"));
+        // Nothing to note: no IMPORT.md (step 17k).
         assert_eq!(
             paths,
             [
@@ -1805,8 +1806,7 @@ mod tests {
                 "src/Vault.luc",
                 &deps.0,
                 &deps.1,
-                ".gitignore",
-                "IMPORT.md"
+                ".gitignore"
             ]
         );
         let lucid = done["files"][1][1].as_str().unwrap();
@@ -1825,9 +1825,6 @@ mod tests {
                 deps.0
             )
         );
-        assert!(done["files"][5][1].as_str().unwrap().contains(&format!(
-            "the contract `{vault}`, deployed in Clarity 2 at height 42"
-        )));
 
         // A file, the contract that it calls given with its interface.
         let counter = "(define-data-var count uint u0)\n(var-set count block-height)\n\
@@ -1849,6 +1846,12 @@ mod tests {
         );
         assert_eq!(file["definitions"]["deployment"], 1);
         assert_eq!(file["notes"][0]["kind"], "clarity");
+        let notes = file["files"].as_array().unwrap().last().unwrap();
+        assert_eq!(notes[0], "IMPORT.md");
+        assert!(notes[1]
+            .as_str()
+            .unwrap()
+            .contains("the Clarity of `counter.clar`, read as Clarity 2, deployed as `counter`"));
         assert_eq!(file["interface"]["compared"], false);
         let manifest = file["files"][0][1].as_str().unwrap();
         assert!(manifest.contains(r#"{ "name": "feed", "source": "deps/feed.clar" }"#));

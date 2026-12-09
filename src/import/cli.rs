@@ -20,9 +20,10 @@ Writes a Lucid project from a Clarity contract: a deployed one, ADDRESS.name, fe
 Stacks node with the contracts that it names, as `lucidc deps add` fetches them; or a file,
 FILE.clar. The project is what `lucidc new` and `lucidc deps add` write: lucid.json, pinned
 to this compiler, with `\"out_dir\": \"contracts\"`; the contract in src/, laid out by
-`lucidc fmt`; the contracts that it names in deps/, with their interfaces; a .gitignore; and
-IMPORT.md, which says where the contract comes from and lists each definition kept in a
-`clarity { }` block and each form of Clarity 1 to 3 migrated, with its line and its reason.
+`lucidc fmt`; the contracts that it names in deps/, with their interfaces; a .gitignore; and,
+when there is something to note, IMPORT.md, which says where the contract comes from and lists
+each definition kept in a `clarity { }` block and each form of Clarity 1 to 3 migrated, with
+its line and its reason, and each constant renamed.
 
 Every version of Clarity is read, and the Lucid compiles to Clarity 7. What has no exact
 form in Clarity 7 refuses the import, at its line: `at-block`, `get-block-info?` of
@@ -42,8 +43,8 @@ the project's deployer: each contract that the file calls, but those that the co
 knows, must be given with --dep.
 
 --into converts the contract into the project of that manifest instead: its Lucid in src/,
-with its notes beside it, src/LABEL.import.md, in the contracts of the manifest, in place of
-the Clarity that it converts, whose files are removed. A deployed contract keeps its id,
+with its notes, if any, beside it, src/LABEL.import.md, in the contracts of the manifest, in
+place of the Clarity that it converts, whose files are removed. A deployed contract keeps its id,
 which names it in the manifest: the build deploys the Lucid at that id in Clarinet's simnet,
 so that every contract that names it is unchanged; on chain, only the owner of the address
 can deploy it there. A file keeps the name that the manifest gives it, or its file name.
@@ -403,16 +404,9 @@ fn human_into(original: &Original, decided: &project::Project, into: &Path) -> S
         };
         text.push_str(&format!("  removed: {}; {whence}\n", removed.join(", ")));
     }
-    let notes = &decided.files.last().expect("the notes").0;
-    let count = imported.notes.len();
-    text.push_str(&format!(
-        "  {notes}: where the contract comes from{}\n",
-        match count {
-            0 => String::new(),
-            1 => ", and the note of the Lucid, with its line and its reason".into(),
-            _ => format!(", and the {count} notes of the Lucid, each with its line and its reason"),
-        }
-    ));
+    if let Some((notes, what)) = &decided.notes {
+        text.push_str(&format!("  {notes}: {what}\n"));
+    }
     match decided.differences.as_deref() {
         None => text.push_str(&format!(
             "The interface is not compared: no interface of {} is given (--interface).\n",
@@ -495,15 +489,9 @@ fn human_report(original: &Original, decided: &project::Project, out: &Path) -> 
     for line in &original.lines {
         text.push_str(&format!("  {line}\n"));
     }
-    let notes = imported.notes.len();
-    text.push_str(&format!(
-        "  IMPORT.md: where the contract comes from{}\n",
-        match notes {
-            0 => String::new(),
-            1 => ", and the note of the Lucid, with its line and its reason".into(),
-            _ => format!(", and the {notes} notes of the Lucid, each with its line and its reason"),
-        }
-    ));
+    if let Some((notes, what)) = &decided.notes {
+        text.push_str(&format!("  {notes}: {what}\n"));
+    }
     match differences {
         None => text.push_str(&format!(
             "The interface is not compared: no interface of {} is given (--interface).\n",

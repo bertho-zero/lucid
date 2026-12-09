@@ -563,7 +563,7 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   const fetchedManifest = readFileSync(join(into, 'lucid.json'), 'utf8');
   const early = inProject(['import', id('feed'), '--api', api, '--into', 'lucid.json']);
   assert.equal(early.status, 1);
-  assert.equal(early.stderr, `lucidc: error: \`${id('vault')}\`, deployed in epoch 2.1, calls \`${id('feed')}\`: Clarinet deploys a contract after those it calls, and the Lucid of \`${id('feed')}\` deploys in epoch 4.1, after it; convert \`${id('vault')}\` first\n`);
+  assert.equal(early.stderr, `lucidc: error: \`${id('vault')}\` (epoch 2.1) uses \`${id('feed')}\`: convert \`${id('vault')}\` first\n`);
   assert.equal(readFileSync(join(into, 'lucid.json'), 'utf8'), fetchedManifest);
   const moved = inProject(['import', id('vault'), '--api', api, '--into', 'lucid.json', '--message-format', 'json']);
   assert.equal(moved.status, 0, moved.stderr);
@@ -603,12 +603,13 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   lucid.json: \`${id('feed')}\` among the contracts, written in Lucid
   src/Feed.luc: 2 definitions in Lucid, 0 in \`clarity\` blocks, 0 migrations
   removed: deps/${id('feed')}.clar, deps/${id('feed')}.json; the original stays on chain
-  src/Feed.import.md: where the contract comes from
 The type checker gives src/Feed.luc the interface of ${id('feed')}.
 \`lucidc build\` deploys it at ${id('feed')} in Clarinet's simnet, in place of the original: the contracts that name it are unchanged. On chain, only the owner of ${nodeDeployer} can deploy a contract there.
 `);
   assert.deepEqual(JSON.parse(readFileSync(join(into, 'lucid.json'), 'utf8')).dependencies, [{name: id('pool'), deployed: false}]);
   assert.deepEqual(readdirSync(join(into, 'deps')), []);
+  // The feed has nothing to note, no block, no migration, no constant renamed: no notes (step 17k).
+  assert.deepEqual(readdirSync(join(into, 'src')).sort(), ['Feed.luc', 'Main.luc', 'Vault.import.md', 'Vault.luc']);
   const intoBuilt = run(['build', '--clarinet', clarinet], into);
   assert.equal(intoBuilt.status, 0, intoBuilt.stdout + intoBuilt.stderr);
   const both = await initSimnet(intoBuilt.stdout.trim(), true, {trackCosts: false, trackCoverage: false});

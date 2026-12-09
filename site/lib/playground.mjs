@@ -120,7 +120,8 @@ export async function playgroundData() {
     const { project, extras } = split(t.files);
     const label = TEMPLATE_LABELS[t.name];
     if (!label) throw new Error(`site: the template ${t.name} of lucidc new has no name in the playground: add it to TEMPLATE_LABELS in lib/playground.mjs`);
-    const what = `The template \`${t.name}\` of \`lucidc new\`: ${t.what}.`;
+    // What it holds first: the list of files shows two lines of it, the whole in its title.
+    const what = `${t.what[0].toUpperCase()}${t.what.slice(1)}, the template \`${t.name}\` of \`lucidc new\`.`;
     return { kind: 'template', slug: t.name, label, what, files: project, extras, open: opened(project, t.name) };
   });
   // Token, Asset Reader and Fallback: the project of the template token, its contract replaced.
@@ -152,8 +153,8 @@ export async function playgroundData() {
   }
   // What a new project starts from (*New project*, step 17j): the project of the template token
   // with one contract, Main, empty as *New contract* writes one; once as it is, once to start from
-  // a deployed contract, which the page fetches into it with the form of *Add dependency*, open
-  // while the project has no dependency (`fetches`), and once with a Clarity file beside it,
+  // a deployed contract, which the page fetches into it, a new project made only once fetched
+  // (`fetches`, step 17k), and once with a Clarity file beside it,
   // contract.clar, to convert to Lucid, the form of *Convert to Lucid* open on it to ask its version
   // (`converts`). Then what *Convert to a new project* starts from (`converted`), which it writes as
   // `lucidc import` writes it: lucid.json, its contract and IMPORT.md, which the page holds, and the
@@ -162,11 +163,13 @@ export async function playgroundData() {
   const mainEntry = '{ "name": "main", "source": "src/Main.luc" }';
   const blank = { 'lucid.json': token.files['lucid.json'].replace(coinEntry, mainEntry), 'src/Main.luc': 'contract Main {\n    \n}\n' };
   if (!blank['lucid.json'].includes(mainEntry)) throw new Error('site: the manifest of the template token changed: update lib/playground.mjs');
+  // What each says, two lines at most, the rest in the documentation (step 17k).
+  const docs = '[Docs](../docs/import/#in-the-playground)';
   const starts = [
-    ['empty', 'Empty project', 'An empty project: lucid.json and one contract, src/Main.luc, with nothing in it yet.', 'started from an empty project'],
-    ['deployed', 'From a deployed contract…', 'Add dependency fetches a deployed contract into an empty project, and the run panel calls it; Convert to Lucid, above it in the editor, writes it in Lucid, in this project at its id or in a new project. The simnet starts empty, not from the state of the contract on chain.', 'started from a deployed contract'],
-    ['clarity', 'Clarity file…', 'A Clarity file to convert to Lucid, contract.clar: paste a contract in place of this one, give its version of Clarity, and Convert writes it in Lucid as lucidc import does, in this project or in a new one. The name of the file is its deployment name; the contracts of the project are given to the import.', 'started from a Clarity file'],
-    ['converted', 'Converted to Lucid', 'A contract converted to Lucid by Convert to a new project, as lucidc import writes it, with IMPORT.md, and the original beside it so that the run panel calls both. The simnet starts empty, not from the state of the contract on chain.', 'converted to Lucid'],
+    ['empty', 'Empty project', 'lucid.json and one empty contract, src/Main.luc.', 'started from an empty project'],
+    ['deployed', 'From a deployed contract…', `A deployed contract, to call or to convert to Lucid. ${docs}`, 'started from a deployed contract'],
+    ['clarity', 'Clarity file…', `Paste a contract in contract.clar, then convert it to Lucid. ${docs}`, 'started from a Clarity file'],
+    ['converted', 'Converted to Lucid', `A contract converted to Lucid, the original beside it. ${docs}`, 'converted to Lucid'],
   ];
   for (const [slug, label, what, how] of starts) {
     const readme = token.files['README.md'].replace(/^# token\n\nA Lucid project from the template `token` of `lucidc new`: [^\n]+\n/, `# ${slug}\n\nA Lucid project from the playground of Lucid, ${how}.\n`);

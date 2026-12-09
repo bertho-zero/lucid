@@ -272,12 +272,15 @@ impl Original {
 }
 
 // The project decided: the Lucid and what the import did, the path of the Lucid source, the files
-// to write, `IMPORT.md` last, and the differences of the interface from the original's when one was
-// compared.
+// to write, the notes last when there is something to note, and the differences of the interface
+// from the original's when one was compared.
 pub struct Project {
     pub imported: Imported,
     pub lucid: String,
     pub files: Vec<(String, Vec<u8>)>,
+    // The path of the notes, `IMPORT.md` or `src/LABEL.import.md`, and what they hold, in words;
+    // none when there is nothing to note (step 17k).
+    pub notes: Option<(String, String)>,
     pub differences: Option<Vec<String>>,
     // Into a project (step 17j): the files that the Lucid replaces, removed, by their path from the
     // folder of the manifest; `None` for a new project.
@@ -331,19 +334,23 @@ pub fn project(
             )));
         }
     }
-    let notes = report_file(
-        original,
-        &imported,
-        &lucid,
-        &lucid,
-        differences.as_deref(),
-        None,
-    );
-    files.push(("IMPORT.md".into(), notes.into_bytes()));
+    let notes = noted(&imported, differences.as_deref()).map(|what| {
+        let md = report_file(
+            original,
+            &imported,
+            &lucid,
+            &lucid,
+            differences.as_deref(),
+            None,
+        );
+        files.push(("IMPORT.md".into(), md.into_bytes()));
+        ("IMPORT.md".to_owned(), what)
+    });
     Ok(Project {
         imported,
         lucid,
         files,
+        notes,
         differences,
         removed: None,
     })
@@ -542,8 +549,11 @@ pub fn into(
             (original, name, replaced)
         }
     };
-    // A dependency deployed before epoch 4.1 that needs the contract deployed before it: Clarinet
-    // deploys a contract after those it calls, and the Lucid deploys in epoch 4.1.
+    // A dependency deployed before epoch 4.1 that needs the contract deployed before it, to call
+    // it or for a trait: Clarinet deploys a contract after those it uses, and the Lucid deploys
+    // in epoch 4.1, which takes Clarity 7 only (step 17k: "Clarity 2 can not be used with 4.1",
+    // in `clarinet check`, the playground's check and the SDK), so that dependency cannot follow
+    // it there.
     for (i, d) in deps.iter().enumerate() {
         let (Some(source), false) = (source_of(d), Some(i) == replaced) else {
             continue;
@@ -569,9 +579,7 @@ pub fn into(
                 None => digits.to_owned(),
             };
             return Err(fail(format!(
-                "`{caller}`, deployed in epoch {shown}, calls `{name}`: Clarinet deploys a \
-                 contract after those it calls, and the Lucid of `{name}` deploys in epoch 4.1, \
-                 after it; convert `{caller}` first"
+                "`{caller}` (epoch {shown}) uses `{name}`: convert `{caller}` first"
             )));
         }
     }
@@ -736,15 +744,18 @@ pub fn into(
         ),
     };
     let link = lucid.rsplit('/').next().unwrap_or(&lucid).to_owned();
-    let md = report_file(
-        &original,
-        &imported,
-        &lucid,
-        &link,
-        differences.as_deref(),
-        Some(&said),
-    );
-    files.push((notes, md.into_bytes()));
+    let notes = noted(&imported, differences.as_deref()).map(|what| {
+        let md = report_file(
+            &original,
+            &imported,
+            &lucid,
+            &link,
+            differences.as_deref(),
+            Some(&said),
+        );
+        files.push((notes.clone(), md.into_bytes()));
+        (notes, what)
+    });
     original.entries = entries;
     original.lines = lines;
     Ok((
@@ -753,6 +764,7 @@ pub fn into(
             imported,
             lucid,
             files,
+            notes,
             differences,
             removed: Some(removed),
         },
@@ -1051,9 +1063,32 @@ pub fn json_report(
     Value::Object(report)
 }
 
+// What the notes of an import hold, in words, or none when there is nothing to note (step 17k):
+// a definition kept in a `clarity` block, a migration, a constant published under another name,
+// a difference of the interface let through. The notes are written only then, `IMPORT.md` of a
+// new project as `src/LABEL.import.md` of a conversion into one: they are what to review against
+// the original, and a file that says "nothing" under each heading is one more file to open.
+pub fn noted(imported: &Imported, differences: Option<&[String]>) -> Option<String> {
+    let renamed = (imported.constants.iter())
+        .filter(|c| c.published != c.clarity)
+        .count();
+    let what = match imported.notes.len() {
+        0 if renamed == 1 => "the constant renamed".to_owned(),
+        0 if renamed > 1 => format!("the {renamed} constants renamed"),
+        0 if differences.is_some_and(|d| !d.is_empty()) => {
+            "the differences of the interface".to_owned()
+        }
+        0 => return None,
+        1 => "the note of the Lucid, with its line and its reason".to_owned(),
+        n => format!("the {n} notes of the Lucid, each with its line and its reason"),
+    };
+    Some(format!("where the contract comes from, and {what}"))
+}
+
 // IMPORT.md, beside the manifest: where the contract comes from, how to check it, and each note
-// of the Lucid with its line, in the Lucid and in the original, and its reason. `link`: the Lucid
-// from the folder of the notes. `into`: what the Lucid replaces in a project (step 17j), said.
+// of the Lucid with its line, in the Lucid and in the original, and its reason; an empty section
+// left out. `link`: the Lucid from the folder of the notes. `into`: what the Lucid replaces in a
+// project (step 17j), said.
 fn report_file(
     original: &Original,
     imported: &Imported,
@@ -1107,9 +1142,14 @@ fn report_file(
          dependencies, and writes the Clarity to `contracts/`.\n\
          - That Clarity is not the original's: it is written by lucidc, in Clarity 7. Compare \
          their behaviour: run the tests of the original against both, or the same calls in a \
-         simnet.\n\
-         - Read each definition kept in Clarity and each migration below against the original.\n",
+         simnet.\n",
     );
+    if !imported.notes.is_empty() {
+        md.push_str(
+            "- Read each definition kept in Clarity and each migration below against the \
+             original.\n",
+        );
+    }
     if original.id.is_some() && !original.entries.is_empty() {
         md.push_str(
             "- `lucidc deps check` compares the contracts of `deps/` with the node, and checks \
@@ -1133,13 +1173,11 @@ fn report_file(
         }
         rows
     };
-    md.push_str("\n## Kept in Clarity\n\n");
     let kept = rows(Kind::Clarity);
-    if kept.is_empty() {
-        md.push_str("Nothing: every definition is written in Lucid.\n");
-    } else {
+    if !kept.is_empty() {
         md.push_str(
-            "Each is in a `clarity { }` block, the Clarity of the original migrated to Clarity \
+            "\n## Kept in Clarity\n\n\
+             Each is in a `clarity { }` block, the Clarity of the original migrated to Clarity \
              7, under a `// lucidc import:` line that gives its reason.\n\n\
              | Line | Original | Definition | Reason |\n|---|---|---|---|\n",
         );
@@ -1186,13 +1224,11 @@ fn report_file(
             ));
         }
     }
-    md.push_str("\n## Migrated\n\n");
     let migrated = rows(Kind::Migration);
-    if migrated.is_empty() {
-        md.push_str("Nothing: no form of Clarity 1 to 3 needed another form in Clarity 7.\n");
-    } else {
+    if !migrated.is_empty() {
         md.push_str(
-            "Each is a form of Clarity 1 to 3 written as Clarity 7 has it.\n\n\
+            "\n## Migrated\n\n\
+             Each is a form of Clarity 1 to 3 written as Clarity 7 has it.\n\n\
              | Line | Original | Definition | What changed |\n|---|---|---|---|\n",
         );
         md.push_str(&migrated);
@@ -1295,7 +1331,7 @@ mod tests {
         };
         assert_eq!(
             refused[0].message,
-            format!("`{oracle}`, deployed in epoch 3.0, calls `{feed}`: Clarinet deploys a contract after those it calls, and the Lucid of `{feed}` deploys in epoch 4.1, after it; convert `{oracle}` first")
+            format!("`{oracle}` (epoch 3.0) uses `{feed}`: convert `{oracle}` first")
         );
         let (original, decided) = into(
             &project,
@@ -1307,15 +1343,9 @@ mod tests {
         assert_eq!(original.name, oracle);
         let paths: Vec<&str> = decided.files.iter().map(|(p, _)| p.as_str()).collect();
         let feed_json = format!("deps/{feed}.json");
-        assert_eq!(
-            paths,
-            [
-                "lucid.json",
-                "src/PriceOracle.luc",
-                &feed_json,
-                "src/PriceOracle.import.md"
-            ]
-        );
+        // Nothing to note, no block, no migration, no constant renamed: no notes (step 17k).
+        assert_eq!(paths, ["lucid.json", "src/PriceOracle.luc", &feed_json]);
+        assert_eq!(decided.notes, None);
         assert_eq!(
             decided.removed.as_deref().unwrap(),
             [format!("deps/{oracle}.clar"), format!("deps/{oracle}.json")]
@@ -1336,9 +1366,6 @@ mod tests {
             served(&["get-price"]).to_string().into_bytes()
         );
         assert_eq!(decided.differences.as_deref(), Some(&[][..]));
-        let notes = String::from_utf8_lossy(&decided.files[3].1);
-        assert!(notes.starts_with(&format!("# The import of `{oracle}`\n\n[src/PriceOracle.luc](PriceOracle.luc) is the Lucid of the contract `{oracle}`")), "{notes}");
-        assert!(notes.contains(&format!("It replaces `{oracle}` in this project, at its id: the build deploys it there in Clarinet's simnet, in place of the original")), "{notes}");
         // Then the feed, which only Lucid calls now.
         let mut after: Vec<(String, String)> = files
             .iter()
@@ -1426,6 +1453,22 @@ mod tests {
         assert_eq!(
             paths,
             ["lucid.json", "src/Service2.luc", "src/Service2.import.md"]
+        );
+        // Its notes: the migration of `block-height`, the sections left empty left out.
+        let notes = String::from_utf8_lossy(&decided.files[2].1);
+        assert!(
+            notes.contains(
+                "It replaces `contracts/service.clar` in this project, deployed as `service`."
+            ),
+            "{notes}"
+        );
+        assert!(
+            notes.contains("\n## Migrated\n") && !notes.contains("## Kept in Clarity"),
+            "{notes}"
+        );
+        assert_eq!(
+            decided.notes.as_ref().map(|(path, what)| (path.as_str(), what.as_str())),
+            Some(("src/Service2.import.md", "where the contract comes from, and the note of the Lucid, with its line and its reason"))
         );
         assert_eq!(
             decided.removed.as_deref().unwrap(),

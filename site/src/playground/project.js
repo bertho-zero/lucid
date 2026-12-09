@@ -10,6 +10,10 @@
 // `ADDRESS.name`, whose source or interface the project lacks, is listed as missing, with *Fetch*
 // (v0.16, step 16b-3). A `.md` is notes, which the build does not read: `IMPORT.md`, what `lucidc
 // import` did (v0.17, step 17g).
+//
+// The list shows a contract by its name, `v0-vault-sbtc`, the id `SP….v0-vault-sbtc` in its title
+// (v0.17, step 17k); the dependencies under their own heading, a deployed one read-only, the
+// interface beside each left out of the list, which the page still reads and the download holds.
 
 export const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -29,6 +33,15 @@ export const allowed = path => typeof path === 'string' && path === plain(path) 
   && /^[\w.-]+(?:\/[\w.-]+)*\.(luc|clar|json|md)$/.test(path);
 // The language of a file, for the highlighting.
 export const language = path => path.endsWith('.luc') ? 'lucid' : path.endsWith('.clar') ? 'clarity' : path.endsWith('.json') ? 'json' : 'text';
+
+// A contract as the page shows it: its name, without the address of an id (`v0-vault-sbtc` for
+// `SP….v0-vault-sbtc`); in a text, each id so, and a path, `deps/v0-vault-sbtc.clar` (step 17k).
+export const short = text => String(text).replace(/\bS[0-9A-Z]{20,}\.([A-Za-z][\w-]*)/g, '$1');
+// Whether `path` is the source of a deployed contract, which the editor does not change.
+export const readOnly = (path, lists) => {
+  const entry = lists.get(path);
+  return entry?.list === 'dependencies' && entry.name.includes('.');
+};
 
 // The contract that a source declares, or none: `contract Vault {` at the start of a line.
 export const declared = text => text.match(/^[ \t]*contract[ \t]+([A-Za-z_]\w*)/m)?.[1] ?? null;
@@ -65,8 +78,12 @@ export function listed(manifest) {
 export function kindOf(path, text, lists) {
   if (path === 'lucid.json') return { kind: 'manifest', text: 'manifest' };
   const entry = lists.get(path);
-  if (entry?.list === 'contracts') return { kind: 'contract', text: `contract ${entry.name}`, name: entry.name };
-  if (entry?.list === 'dependencies') return { kind: 'dependency', text: `Clarity dependency ${entry.name}`, name: entry.name };
+  if (entry?.list === 'contracts') return { kind: 'contract', text: `contract ${short(entry.name)}`, name: entry.name };
+  if (entry?.list === 'dependencies') {
+    if (entry.name.includes('.')) return { kind: 'dependency', text: 'deployed, read-only', name: entry.name };
+    const file = path.slice(path.lastIndexOf('/') + 1).replace(/\.clar$/, '');
+    return { kind: 'dependency', text: file === entry.name ? 'Clarity dependency' : `Clarity dependency ${entry.name}`, name: entry.name };
+  }
   if (path.endsWith('.luc')) {
     const contract = declared(text);
     return contract ? { kind: 'unlisted', text: 'contract, not in lucid.json', contract } : { kind: 'module', text: 'module' };
@@ -96,34 +113,50 @@ export const counted = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 // What a file holds of the problems, in words: `2 errors`, `1 warning`.
 export const problemsText = c => c ? (c.errors ? counted(c.errors, 'error') : counted(c.warnings, 'warning')) : '';
 
-// The list of the files: a button each, the one in the editor `aria-current`; then the files of a
-// deployed dependency that the project lacks, each with *Fetch*.
+// The files that the list shows, in its order, each with what it is: the project's, then the
+// dependencies (`dependency`); not the interface beside a dependency.
+function shown(files, lists) {
+  return ordered(files.keys()).map(path => ({ path, ...kindOf(path, files.get(path), lists) }))
+    .filter(f => f.kind !== 'interface')
+    .sort((a, b) => (a.kind === 'dependency') - (b.kind === 'dependency'));
+}
+// The list of the files: a button each, the one in the editor `aria-current`; under the heading
+// *Dependencies*, the Clarity dependencies, then those of a deployed contract that the project
+// lacks, each with *Fetch*.
 export function fileRows(files, active, problems = new Map()) {
   const manifest = readManifest(files.get('lucid.json'));
   const lists = listed(manifest);
   const name = path => {
-    const cut = path.lastIndexOf('/') + 1;
-    return `<span class="pg-file__name"><span class="pg-file__dir">${esc(path.slice(0, cut))}</span>${esc(path.slice(cut))}</span>`;
+    const shortened = short(path);
+    const cut = shortened.lastIndexOf('/') + 1;
+    return `<span class="pg-file__name"><span class="pg-file__dir">${esc(shortened.slice(0, cut))}</span>${esc(shortened.slice(cut))}</span>`;
   };
-  return ordered(files.keys()).map(path => {
-    const { kind, text } = kindOf(path, files.get(path), lists);
+  const row = ({ path, kind, text }) => {
     const c = problems.get(path);
     const count = c ? ` · <span class="pg-file__count pg-file__count--${c.errors ? 'error' : 'warning'}">${problemsText(c)}</span>` : '';
-    return `<li><button type="button" class="pg-file pg-file--${kind}" data-path="${esc(path)}" aria-current="${path === active}">`
+    const title = short(path) === path ? '' : ` title="${esc(path)}"`;
+    return `<li><button type="button" class="pg-file pg-file--${kind}" data-path="${esc(path)}" aria-current="${path === active}"${title}>`
       + `${name(path)} <span class="pg-file__kind">${esc(text)}${count}</span></button></li>`;
-  }).join('') + missing(files, manifest).map(({ id, paths }) => `<li class="pg-missing"><span class="pg-file pg-file--missing">${name(paths[0])} `
-    + `<span class="pg-file__kind">missing${paths.length > 1 ? ', with its interface' : ''}</span></span>`
-    + `<button type="button" class="pg-btn pg-btn--small" data-fetch="${esc(id)}" aria-label="Fetch ${esc(id)}">Fetch</button></li>`).join('');
+  };
+  const all = shown(files, lists);
+  const own = all.filter(f => f.kind !== 'dependency').map(row).join('');
+  const deps = all.filter(f => f.kind === 'dependency').map(row).join('')
+    + missing(files, manifest).map(({ id, paths }) => `<li class="pg-missing"><span class="pg-file pg-file--missing" title="${esc(paths[0])}">${name(paths[0])} `
+      + `<span class="pg-file__kind">missing${paths.length > 1 ? ', with its interface' : ''}</span></span>`
+      + `<button type="button" class="pg-btn pg-btn--small" data-fetch="${esc(id)}" aria-label="Fetch ${esc(id)}">Fetch</button></li>`).join('');
+  return `<ul class="pg-filelist" role="list" aria-labelledby="pg-files-title">${own}</ul>`
+    + (deps ? `<h3 class="pg-files__group" id="pg-deps-title">Dependencies</h3><ul class="pg-filelist" role="list" aria-labelledby="pg-deps-title">${deps}</ul>` : '');
 }
 // The same as the options of the select of a narrow screen.
 export function fileOptions(files, active, problems = new Map()) {
   const lists = listed(readManifest(files.get('lucid.json')));
-  return ordered(files.keys()).map(path => {
-    const { text } = kindOf(path, files.get(path), lists);
+  return shown(files, lists).map(({ path, text }) => {
     const c = problems.get(path);
-    return `<option value="${esc(path)}"${path === active ? ' selected' : ''}>${esc(path)} · ${esc(text)}${c ? `, ${problemsText(c)}` : ''}</option>`;
+    return `<option value="${esc(path)}"${path === active ? ' selected' : ''}>${esc(short(path))} · ${esc(text)}${c ? `, ${problemsText(c)}` : ''}</option>`;
   }).join('');
 }
 // What an example is, as the list of files introduces it (lib/playground.mjs writes it, for a
-// template its id in `lucidc new`); `code` spans for its backquotes.
-export const about = example => esc(example.what).replace(/`([^`]+)`/g, '<code>$1</code>');
+// template its id in `lucidc new`): two lines at most, the whole in its title; `code` spans for
+// its backquotes, and a link to the documentation, `[Docs](../docs/import/#…)`.
+export const about = example => esc(example.what).replace(/`([^`]+)`/g, '<code>$1</code>')
+  .replace(/\[([^\]]+)\]\((\.\.\/docs\/[\w/#-]+)\)/g, '<a href="$2">$1</a>');
