@@ -1,6 +1,6 @@
 # Auditing the produced Clarity
 
-What an auditor reads and what the chain runs is the Clarity that `lucidc` writes, not the Lucid. This page says where that Clarity is, how to read it against its source, what to check before deploying, and how to compare two builds.
+What an auditor reads and what the chain runs is the Clarity that `lucidc` writes, not the Lucid. This page says where that Clarity is, how to read it against its source, what to check before deploying, how to compare two builds, and how to compare a project with the contract deployed.
 
 ## Where it is
 
@@ -107,3 +107,7 @@ diff -r build/4.1/$(cat build/4.1/PREVIOUS)/contracts build/4.1/$(cat build/4.1/
 ```
 
 To compare the Clarity of two versions of the compiler, build the project with each, pinned in turn, and compare the two folders; nothing else than the compiler decides the Clarity, Clarinet validating it without changing a byte.
+
+## Comparing with the deployed contract
+
+Once a contract is deployed, `lucidc verify ADDRESS.name` in the project, at the commit that was deployed, compiles it with the pinned compiler and compares it with the source that a node serves. `identical` (exit status 0) means the same bytes in Clarity 7. `equivalent` (3) means the same code with other comments or another layout, which behaves the same and costs otherwise at each call; the command says if another mode of `doc_comments` gives the bytes deployed. `different` (2) names the first definition that differs, and whether the interface differs too ([Verifying a deployed contract](project.md#verifying-a-deployed-contract)).

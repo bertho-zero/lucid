@@ -1,9 +1,9 @@
 // The compiler of Lucid. The feature `cli`, on by default, adds the command line (`main`),
 // Clarinet (`validate`), the build of a project on disk, the language server and the network;
 // without it, the library is the stages of Lucid, the manifest of a project (`manifest`), what
-// `lucidc deps add` decides (`fetch`), what Clarinet reports, read and placed (`clarinet`), and
-// the formatter (`fmt`, but its command), which the playground builds for WebAssembly
-// (`playground`).
+// `lucidc deps add` decides (`fetch`) and what `lucidc verify` decides (`verify`), what Clarinet
+// reports, read and placed (`clarinet`), and the formatter (`fmt`, but its command), which the
+// playground builds for WebAssembly (`playground`).
 #![cfg_attr(not(feature = "cli"), allow(dead_code, unused_imports))]
 mod analysis;
 mod ast;
@@ -42,6 +42,7 @@ mod types;
 #[cfg(feature = "cli")]
 mod validate;
 mod value;
+mod verify;
 use diagnostics::{Diagnostic, Failure, Severity, Stage};
 use std::{
     env, fs,
@@ -60,6 +61,8 @@ Usage: lucidc INPUT.luc [OPTIONS]
        lucidc fmt [FILE.luc… | FOLDER… | -] [--check] [--exclude PATH]… [--manifest lucid.json]
        lucidc lsp
        lucidc deps add ADDRESS.name [--api URL] | lucidc deps check [--api URL]
+       lucidc verify ADDRESS.name [--contract NAME] [--api URL] [--manifest lucid.json]
+                     [--message-format human|json]
        lucidc --help | --version
 
 Compiles one contract, has Clarinet validate the Clarity produced, then writes it.
@@ -71,6 +74,8 @@ Compiles one contract, has Clarinet validate the Clarity produced, then writes i
 `lucidc lsp` runs the language server, for an editor: see `lucidc lsp --help`.
 `lucidc deps add` fetches a deployed contract into the dependencies of a project, and
 `lucidc deps check` compares them with the network: see `lucidc deps --help`.
+`lucidc verify` compares a deployed contract with the Clarity that the project compiles:
+see `lucidc verify --help`.
 
 Options:
   -o, --output OUTPUT.clar  write the checked contract to this file; without -o, it is
@@ -129,7 +134,7 @@ but -o and --check (see `lucidc --help` and `lucidc build --help`).";
 #[cfg(feature = "cli")]
 pub fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(status) => status,
         Err(failure) => {
             diagnostics::print(&failure.0);
             ExitCode::FAILURE
@@ -547,30 +552,36 @@ fn message_format(args: &[String]) -> Result<(), Failure> {
     }
     Ok(())
 }
+// The exit status of a command that succeeds: 0, but for `lucidc verify` (v0.17), whose verdict
+// is its status.
 #[cfg(feature = "cli")]
-fn run() -> std::result::Result<(), Failure> {
+fn run() -> std::result::Result<ExitCode, Failure> {
     let args: Vec<String> = env::args().skip(1).collect();
     message_format(&args)?;
     let mut args = args.into_iter().peekable();
+    let done = |result: std::result::Result<(), Failure>| result.map(|()| ExitCode::SUCCESS);
     if args.next_if(|a| a == "build").is_some() {
-        return project::build(args, project::Command::Build);
+        return done(project::build(args, project::Command::Build));
     }
     if args.next_if(|a| a == "check").is_some() {
-        return check(args.collect());
+        return done(check(args.collect()));
     }
     if args.next_if(|a| a == "fmt").is_some() {
-        return fmt::cli::run(args);
+        return done(fmt::cli::run(args));
     }
     if args.next_if(|a| a == "lsp").is_some() {
-        return lsp::serve(args);
+        return done(lsp::serve(args));
     }
     if args.next_if(|a| a == "deps").is_some() {
-        return deps::run(args);
+        return done(deps::run(args));
+    }
+    if args.next_if(|a| a == "verify").is_some() {
+        return deps::verify(args).map(ExitCode::from);
     }
     if args.next_if(|a| a == "new").is_some() {
-        return new::run(args);
+        return done(new::run(args));
     }
-    compile_file(args, Output::Write)
+    done(compile_file(args, Output::Write))
 }
 // What `lucidc INPUT.luc` does with the contract once validated: it writes its Clarity, to `-o`
 // or to standard output; `lucidc check INPUT.luc` (v0.14) writes nothing.

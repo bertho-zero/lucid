@@ -1,11 +1,12 @@
 // `lucidc deps add` and `lucidc deps check` (v0.15, step 15c-1): the Clarity dependencies of a
 // project, fetched from a Stacks node. They are the only commands of the compiler that use the
-// network, through curl, which `lucidc` runs as it runs Clarinet; `build`, `check` and `lsp` read
-// the files that they write. What they decide, the node, the checks of its answers, what remains
-// to fetch and what is written, is fetch.rs, which the playground shares (v0.16, step 16b-3); here
-// are the network and the disk.
-use crate::diagnostics::{Diagnostic, Stage};
-use crate::{fetch, manifest, names, Failure};
+// network, with `lucidc verify` (v0.17), through curl, which `lucidc` runs as it runs Clarinet;
+// `build`, `check` and `lsp` read the files that they write. What they decide, the node, the
+// checks of its answers, what remains to fetch and what is written, is fetch.rs, which the
+// playground shares (v0.16, step 16b-3), and the verdict of `verify` is verify.rs; here are the
+// network and the disk.
+use crate::diagnostics::{Diagnostic, Format, Stage};
+use crate::{docs, fetch, manifest, names, verify, Failure};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -311,4 +312,162 @@ fn check(path: &Path, api: Option<&str>) -> Result<(), Failure> {
         return Ok(());
     }
     Err(Failure(problems))
+}
+
+pub const VERIFY_HELP: &str =
+    "Usage: lucidc verify ADDRESS.name [--contract NAME] [--api URL] [--manifest lucid.json]
+                     [--message-format human|json]
+
+Compares a deployed contract with the Clarity that this compiler writes from the project
+of the manifest: the contract whose name is the name of ADDRESS.name, or the one of
+--contract, compiled as `lucidc build` compiles it, in the `doc_comments` of the manifest.
+A manifest that pins another version of lucidc is refused: verify it with that version.
+The node gives the source deployed, its Clarity version and the height that published
+it. Clarinet is not run: the Clarity text does not depend on it.
+
+The verdict, on standard output, and the exit status:
+  identical   0  the source deployed is that Clarity, byte for byte, deployed in Clarity 7
+  equivalent  3  the same tokens of Clarity, comments, whitespace and the commas of
+                 tuples aside: the same code, which behaves the same, in another length,
+                 which each call that loads the contract pays for in read_length and in
+                 runtime. When another mode of `doc_comments` gives the bytes deployed,
+                 it says so
+  different   2  the first definition that differs, and whether the interface differs
+                 too; the same text deployed in another version of Clarity is different
+An error exits with 1: a contract that the node does not have, the network, a project that
+does not compile, the pin.
+
+`lucidc verify` uses the network as `lucidc deps` does, through curl.
+
+Options:
+  --contract NAME  the contract of the manifest deployed as ADDRESS.name (default: the
+                   one named name)
+  --api URL        the node: https://… (default: https://api.hiro.so for an SP or SM
+                   address, https://api.testnet.hiro.so for ST or SN), or file://… for a
+                   copy of its answers on disk
+  --manifest PATH  the manifest of the project (default: lucid.json)
+  --message-format FORMAT
+                   human (the default), or json: the verdict as one JSON object on
+                   standard output, an error as the JSON diagnostics of every command
+  -h, --help       print this help";
+
+// `lucidc verify ADDRESS.name` (v0.17, step 17b): the contract of the project compiled, the
+// deployed one fetched, and the verdict printed; its exit status, 0, 3 or 2 (verify.rs, `Verdict`).
+// The project compiles before anything is asked of the node: its errors and the pin cost no request.
+pub fn verify(mut args: impl Iterator<Item = String>) -> Result<u8, Failure> {
+    let cli = |message: String| Stage::Cli.fail(message);
+    let mut id = None;
+    let mut contract = None;
+    let mut api = None;
+    let mut path = PathBuf::from("lucid.json");
+    let mut format = Format::Human;
+    while let Some(arg) = args.next() {
+        let mut value = || {
+            args.next()
+                .ok_or_else(|| cli(format!("expected a value for {arg}")))
+        };
+        match arg.as_str() {
+            "--contract" => contract = Some(value()?),
+            "--api" => api = Some(value()?),
+            "--manifest" => path = value()?.into(),
+            // Read before the other arguments too (main.rs, `message_format`).
+            "--message-format" => format = Format::parse(&value()?).map_err(cli)?,
+            "-h" | "--help" => {
+                println!("{VERIFY_HELP}");
+                return Ok(0);
+            }
+            _ if id.is_none() && !arg.starts_with('-') => id = Some(arg),
+            _ => return Err(cli(format!("unknown argument for verify `{arg}`"))),
+        }
+    }
+    if let Some(api) = &api {
+        if !api.starts_with("https://") && !api.starts_with("file://") {
+            return Err(cli(format!(
+                "--api takes the URL of a node, https://…, not `{api}`"
+            )));
+        }
+    }
+    let id = id.ok_or_else(|| {
+        cli("`lucidc verify` takes the id of a deployed contract, ADDRESS.name".into())
+    })?;
+    if !names::contract_id(&id) {
+        return Err(cli(format!(
+            "`{id}` is not the id of a deployed contract, ADDRESS.name"
+        )));
+    }
+    let text = read(&path)?;
+    let mut setup = manifest::setup(&path, &text, None, false)?;
+    let named = contract.is_none();
+    let name = contract.unwrap_or_else(|| id.split_once('.').expect("an id").1.to_owned());
+    if !setup.contracts.iter().any(|(n, _)| *n == name) {
+        let all: Vec<String> = setup
+            .contracts
+            .iter()
+            .map(|(n, _)| format!("`{n}`"))
+            .collect();
+        let (whose, hint) = if named {
+            (
+                format!(", the name of `{id}`"),
+                format!("; `--contract NAME` gives the one deployed as `{id}`"),
+            )
+        } else {
+            (String::new(), String::new())
+        };
+        return Err(cli(format!(
+            "{} has no contract named `{name}`{whose}: its contracts are {}{hint}",
+            path.display(),
+            all.join(", ")
+        )));
+    }
+    let manifest_mode = setup.emission;
+    let (clarity, interface) = compiled(&setup, &name)?;
+    let (base, served, body) = ask(&id, api.as_deref()).map_err(cli)?;
+    let deployed = fetch::read(&id, &base, served, body.as_deref()).map_err(cli)?;
+    let mut report = verify::Report::new(
+        &id,
+        &name,
+        &deployed,
+        &clarity,
+        &interface,
+        setup.version,
+        manifest_mode,
+    );
+    // The same tokens in other bytes: another mode of the doc comments may give the bytes
+    // deployed. A mode in which the project does not compile does not.
+    if report.verdict == verify::Verdict::Equivalent {
+        for mode in [docs::Mode::None, docs::Mode::Summary, docs::Mode::Full] {
+            if mode == manifest_mode {
+                continue;
+            }
+            setup.emission = mode;
+            if compiled(&setup, &name).is_ok_and(|(other, _)| other == deployed.source) {
+                report.identical_with(mode);
+            }
+        }
+    }
+    match format {
+        Format::Json => println!("{}", report.json()),
+        Format::Human => println!("{}", report.text(&path.display().to_string(), setup.pinned)),
+    }
+    Ok(report.verdict.status())
+}
+
+// The contract `name` of the project of `setup`, compiled as `lucidc build` compiles it, Clarinet
+// apart: its Clarity, and its interface as the type checker infers it.
+fn compiled(setup: &manifest::Setup, name: &str) -> Result<(String, Value), Failure> {
+    let mut modules = crate::modules::Modules::default();
+    let parsed = crate::gathered(manifest::read(setup, &mut modules))?;
+    let contracts = crate::compile(
+        parsed,
+        &setup.deps,
+        setup.version,
+        Some(setup),
+        &modules,
+        usize::MAX,
+    )?;
+    let contract = contracts
+        .into_iter()
+        .find(|c| c.name == name)
+        .expect("a contract of the manifest");
+    Ok((contract.built.program.text, contract.interface))
 }

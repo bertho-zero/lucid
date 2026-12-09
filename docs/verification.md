@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 280 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 285 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,255 names that the compiler resolves designates the same declaration in the index of the language server.
@@ -124,6 +124,16 @@ The project commands do what [Building a project](project.md) says. The suite ch
 - `deps check` finds the same files, then a source changed on the node, at its line.
 - A contract that names, as values, a contract never deployed and an earlier version of the contract that the project builds: the first recorded as not deployed, the second fetched, and the project built, the field `L` of the interface read between backticks; `deps check` finds the contract still not deployed, then reports it at its entry once the node has it. A contract that calls one the node does not have is refused, and nothing is written. The project that rebuilds the contract named back builds too, and in the simnet the dependency recognises the contract being built as the one it names.
 - A missing dependency file stops the build with the command that fetches it, and a `PATH` without curl is reported.
+
+### Verified contracts
+
+`lucidc verify` is tested the same way: `tests/verify.mjs` builds a project pinned to the compiler with Clarinet, in each of the three modes of `doc_comments`, and deploys what `out_dir` holds on a node copied on disk, with the interface that the simnet gives, as a node would serve it.
+
+- The Clarity of the manifest's mode is `identical`, exit status 0; under another name too, with `--contract`, and refused without it.
+- The Clarity of another mode is `equivalent`, 3, from each mode of the manifest, with the bytes that each call pays more or fewer and the mode that gives the bytes deployed; the same Clarity laid out by hand, a comment added and the commas of its tuple removed, is `equivalent` with no mode.
+- A body changed is `different`, 2, at the line of its definition in each text, the interface the same; a parameter added, in a project built for it, gives an interface that differs too; the same text in Clarity 3 is `different`.
+- A contract that the node does not have, a manifest that pins another compiler, a project that does not compile and four arguments refused exit with 1.
+- Under `--message-format json`, a verdict is one object on standard output, and an error the JSON diagnostic of every command.
 
 ### Testnet
 
@@ -307,7 +317,7 @@ The suite also refuses the 8 lines that cannot be published, at their position, 
 
 The output shown in the guide is the output of the compiler. `tests/docs.mjs` compiles every Lucid program of README.md, SPEC.md and docs/, and compares it with the Clarity and the diagnostics shown next to it; a program shown without diagnostics must compile without a warning ([Documentation snippets](testing.md#documentation-snippets)). In this edition, the 28 pages hold 106 programs compiled, 6 refused as shown, 54 programs not shown whose diagnostics are, and 2 files that others import; 164 forms of Clarity and 62 blocks of diagnostics are compared exactly, two of them as JSON; 10 examples of [Formatting](formatting.md) are formatted as shown; 1 fragment is not compiled.
 
-Not checked, and counted with their reason: 1 block of errors of the command line, and 44 blocks of commands, transcripts, grammar, JSON, YAML, TOML and Lua. Among them are the outputs of `lucidc build` and `lucidc build --check`, whose paths are absolute; those of `lucidc deps add` and `lucidc deps check`, which read the network; and the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks.
+Not checked, and counted with their reason: 1 block of errors of the command line, and 46 blocks of commands, transcripts, grammar, JSON, YAML, TOML and Lua. Among them are the outputs of `lucidc build` and `lucidc build --check`, whose paths are absolute; those of `lucidc deps add`, `lucidc deps check` and `lucidc verify`, which read the network; and the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks.
 
 ## Coverage matrix
 

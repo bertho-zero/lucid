@@ -1191,6 +1191,14 @@ impl Mode {
             _ => None,
         }
     }
+    // As the manifest writes it (`lucidc verify`, v0.17).
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::None => "none",
+            Mode::Summary => "summary",
+            Mode::Full => "full",
+        }
+    }
 }
 // A doc comment that cannot be published: where, and why.
 pub type Unpublishable = (At, At, String);

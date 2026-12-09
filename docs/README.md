@@ -16,7 +16,7 @@
 |---|---|
 | [Coming from Solidity](guide-solidity.md) | What carries over, and what differs on Stacks: calls back into a contract, loops, post-conditions, `contract.caller` and `tx.sender`, maps, responses, integers, principals |
 | [Coming from Clarity](guide-clarity.md) | The Lucid of each Clarity form, and how to bring an existing project over |
-| [Auditing the Clarity](guide-audit.md) | Where the Clarity is, how to read it against its source, what to check before deploying, how to compare two builds |
+| [Auditing the Clarity](guide-audit.md) | Where the Clarity is, how to read it against its source, what to check before deploying, how to compare two builds, and a project with the contract deployed |
 | [How Lucid is verified](verification.md) | What each check establishes and what was measured: the concordance oracle, mutations, the corpus, the cost of the Clarity Coin transfer, each suite, the documentation, the coverage matrix |
 
 ## The language
@@ -38,7 +38,7 @@
 
 | Page | Content |
 |---|---|
-| [Building a project](project.md) | `lucidc new`, `lucidc build`, the `lucid.json` manifest, build outputs, `--check` and the pin of the compiler, `lucidc check`, a single contract, dependencies and `lucidc deps`, error messages and their JSON |
+| [Building a project](project.md) | `lucidc new`, `lucidc build`, the `lucid.json` manifest, build outputs, `--check` and the pin of the compiler, `lucidc check`, a single contract, dependencies and `lucidc deps`, a deployed contract verified with `lucidc verify`, error messages and their JSON |
 | [Formatting](formatting.md) | `lucidc fmt`: the one layout of Lucid, `--check` for continuous integration, and the rules: blank lines, blocks, lists, operators, parentheses, comments |
 | [Editors](editors.md) | The VS Code extension, the language server `lucidc lsp`, Neovim and Helix, `lucidc check` and `lucidc fmt -` in any other editor, the tree-sitter grammar |
 | [Deploying on testnet](testnet.md) | The mainnet ids in the sources, what Clarinet replaces on testnet by itself, `[remaps]` for the other contracts, the copies of the SIP traits, the addresses on both networks |

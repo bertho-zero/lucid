@@ -1,6 +1,6 @@
 # Building a project
 
-A project is a manifest, `lucid.json`, that lists the contracts written in Lucid and the Clarity contracts they call. This page starts a project, builds and checks it, compiles a contract alone, adds dependencies, and reads the diagnostics.
+A project is a manifest, `lucid.json`, that lists the contracts written in Lucid and the Clarity contracts they call. This page starts a project, builds and checks it, compiles a contract alone, adds dependencies, verifies a deployed contract, and reads the diagnostics.
 
 ## Starting a project
 
@@ -177,9 +177,42 @@ $ lucidc deps check
 1 dependency of lucid.json, as deployed
 ```
 
-These two commands are the only ones that use the network, through `curl`; a build reads the files, and names the command that fetches a missing one.
+These two commands and `lucidc verify` are the only ones that use the network, through `curl`; a build reads the files, and names the command that fetches a missing one.
 
 The [playground](https://bertho-zero.github.io/lucid/playground/) fetches the same way. *Add dependency* takes the id, and writes what `lucidc deps add` writes; a dependency that `lucid.json` names but the project lacks offers *Fetch* beside its error, which writes its files where its entry says. Your browser asks Hiro's API of the network of the address, and the page writes nothing until every contract is fetched: a refusal, an error of the network or *Cancel* leaves the project as it was. *From a deployed contract…*, among its examples, fetches one into an empty project, for the run panel to call; its simnet starts empty, not from the state of the contract on chain. A link `…/playground/#deployed=SP….name` fills in the id, and nothing is fetched until you press *Fetch*.
+
+## Verifying a deployed contract
+
+`lucidc verify ADDRESS.name` says whether a deployed contract is the Clarity that the project compiles. It compiles the contract of `lucid.json` whose name is the name of the id, as `lucidc build` compiles it but without Clarinet, which does not change the text; it fetches the source deployed and its Clarity version from the node, as `lucidc deps add` does; and it compares them:
+
+```text
+$ lucidc verify SP….clarity-coin
+SP….clarity-coin: identical: the Clarity that lucidc 0.16.0 compiles from `clarity-coin` of lucid.json, byte for byte (1344 bytes), deployed in Clarity 7 at height …
+```
+
+The verdict is also the exit status, so that a script tells them apart:
+
+| Verdict | Exit status | What it means |
+|---|---|---|
+| `identical` | 0 | The source deployed is the Clarity compiled, byte for byte, deployed in Clarity 7 |
+| `equivalent` | 3 | The same tokens of Clarity, comments, whitespace and the commas of tuples aside: the same code, which behaves the same. Each call that loads a contract pays for its length, in `read_length` and in runtime, so the command says how many bytes more or fewer the deployed contract costs |
+| `different` | 2 | Another program: the command names the first definition that differs, `define-public transfer`, with its line in each text, and says whether the interface differs too, compared with the one that the type checker infers. The same text deployed in another version of Clarity is different too, since that version may read it otherwise |
+
+Only `identical` is a success. An error exits with 1: a contract that the node does not have, the network, a project that does not compile.
+
+The verdict is that of the compiler that runs, so it must be the one that the manifest pins: another version refuses the project with the message of `lucidc build` ([Pinning the compiler](#pinning-the-compiler)). Without a pin, a verdict other than `identical` reminds you that another version may have compiled the deployed contract.
+
+`--contract NAME` gives the contract of `lucid.json` deployed under another name, `token-v2` for the contract that the manifest names `token`.
+
+The comparison uses the `doc_comments` of `lucid.json`. A doc comment is a comment in the Clarity, so another mode gives the same tokens in other bytes: when the verdict is `equivalent`, the command compiles the contract in the two other modes, and says which one gives the bytes deployed:
+
+```text
+identical with "doc_comments": "full"; the manifest says "none"
+```
+
+The verdict stays `equivalent` until `lucid.json` says `"doc_comments": "full"`.
+
+`--message-format json` writes the verdict as one JSON object on standard output, `{"schema":1,"type":"verify",…}`: the `id` and the `contract`, the `verdict`, the `compiler`, `doc_comments` with the mode of the manifest and `identical_with`, the length of each text in `bytes`, what the node gave in `deployed` (`clarity_version`, `epoch`, `publish_height`), `first_difference` (`definition`, `deployed_line`, `compiled_line`), or `null`, and `interface_differs`. An error is written as the JSON diagnostics of every command, on standard error ([Diagnostics as JSON](#diagnostics-as-json)).
 
 ## Error messages
 
