@@ -107,9 +107,9 @@ jobs:
       # without the command line, Clarinet, the language server and the network. It must give the
       # Clarity and the diagnostics of the native compiler, Clarinet apart, on the examples and on
       # the programs of docs/, and those of `lucidc build` on the projects of the repository, the
-      # templates of `lucidc new` and broken manifests (tests/wasm.mjs); its second module, with
-      # `lucidc import`, the files of the command. The modules are artifacts of the run; the job
-      # Site builds its own for the playground.
+      # templates of `lucidc new` and broken manifests, and the files of `lucidc import`
+      # (tests/wasm.mjs). The module is an artifact of the run; the job Site builds its own for the
+      # playground.
       - name: Playground, lucidc for WebAssembly
         run: |
           wasm/build.sh
@@ -117,9 +117,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lucidc-wasm
-          path: |
-            target/wasm32-unknown-unknown/wasm/lucidc.wasm
-            target/wasm32-unknown-unknown/wasm/lucidc-import.wasm
+          path: target/wasm32-unknown-unknown/wasm/lucidc.wasm
           if-no-files-found: error
       # The tree-sitter grammar (editors/tree-sitter-lucid). Its CLI, pinned by its package-lock.json,
       # downloads a binary at its installation: checked against its SHA-256. `npm test` generates

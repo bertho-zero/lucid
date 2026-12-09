@@ -10,10 +10,9 @@
 // `clarinet check` on each project, and, once wasm/clarinet/build.sh has built it, Clarinet's
 // check for the playground compared with `clarinet check`; and through `format` (v0.16, step 16d),
 // every source of the repository and variants of them formatted as `lucidc fmt` formats them, or
-// refused as it refuses them; and through `import` (v0.17, step 17g), in the second module
-// (lucidc-import.wasm), which the first does not have, the cases of tests/import and contracts
-// of a node on disk imported as `lucidc import` imports them: the same files, report and
-// refusals.
+// refused as it refuses them; and through `import` (v0.17, step 17g), the cases of tests/import
+// and contracts of a node on disk imported as `lucidc import` imports them: the same files, report
+// and refusals.
 //
 // The native compiler runs each program with Clarinet and `--message-format json`, and builds
 // each project, copied into a folder of its own, with `lucidc build`. The module must give, with
@@ -39,9 +38,8 @@
 // check` for each contract and dependency, and, given to the module, those of `lucidc build`.
 //
 // Usage: node tests/wasm.mjs   (LUCID_WASM: the module, target/wasm32-unknown-unknown/wasm/
-// lucidc.wasm by default; LUCID_IMPORT_WASM: the second module, lucidc-import.wasm beside it;
-// CLARINET_PKG: the folder of Clarinet's check, target/clarinet/pkg by default, left out when it
-// is not built; LUCIDC and CLARINET as for the other suites)
+// lucidc.wasm by default; CLARINET_PKG: the folder of Clarinet's check, target/clarinet/pkg by
+// default, left out when it is not built; LUCIDC and CLARINET as for the other suites)
 import assert from 'node:assert/strict';
 import {execFile, spawnSync} from 'node:child_process';
 import {chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
@@ -60,10 +58,6 @@ const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = bin(process.env.CLARINET || 'clarinet');
 const wasm = resolve(process.env.LUCID_WASM || join(root, 'target/wasm32-unknown-unknown/wasm/lucidc.wasm'));
 assert.ok(existsSync(wasm), `${wasm} is missing: build it with wasm/build.sh`);
-// The second module (v0.17, step 17g): the same compiler with `lucid_import`, which the page loads
-// to convert a Clarity contract.
-const importWasm = resolve(process.env.LUCID_IMPORT_WASM || join(dirname(wasm), 'lucidc-import.wasm'));
-assert.ok(existsSync(importWasm), `${importWasm} is missing: build it with wasm/build.sh`);
 const clarinetPkg = resolve(process.env.CLARINET_PKG || join(root, 'target/clarinet/pkg'));
 const temporary = temporaryFolder('lucid-wasm-');
 // Clarinet for the native builds of the projects: each report of `check --output json` also
@@ -87,13 +81,7 @@ const started = performance.now();
 const lucidc = await load(bytes);
 const instantiation = performance.now() - started;
 assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(bytes)), [], 'the module imports nothing');
-assert.equal(lucidc.import, undefined, 'the first module has the import, which the page loads apart');
-const importBytes = readFileSync(importWasm);
-const importStarted = performance.now();
-const converter = await load(importBytes);
-const importInstantiation = performance.now() - importStarted;
-assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(importBytes)), [], 'the second module imports nothing');
-assert.equal(typeof converter.import, 'function', 'the second module has no import');
+assert.equal(typeof lucidc.import, 'function', 'the module has no import');
 
 // A program: the file compiled, the folder it is compiled in, the arguments after it, and the
 // files the module is given, by the path the compiler reads them at.
@@ -867,7 +855,7 @@ const formatTimes = Object.fromEntries(['examples/Collectible.luc', 'corpus/esbe
   return [file, {bytes: Buffer.byteLength(source), first: runs[0], median: sorted[10]}];
 }));
 
-// The import (v0.17, step 17g): the second module, given what `lucidc import` reads, writes the
+// The import (v0.17, step 17g): the module, given what `lucidc import` reads, writes the
 // same project. The 41 cases of tests/import, each as a file with its version, the contracts that
 // it calls given (`--dep`, their interfaces beside them), once with its interface (`--interface`)
 // and once without; then a node on disk (`--api file://…`), its answers given to the module as the
@@ -891,7 +879,7 @@ function importBoth(label, args, input, setup = () => {}) {
   const startedAt = performance.now();
   let out;
   for (let step = 0; ; step++) {
-    out = converter.import(input);
+    out = lucidc.import(input);
     if (!out.next) break;
     // A deployed contract: the answers of the node on disk, as the page gives those of Hiro's API.
     const [address, name] = out.next.id.split('.');
@@ -1010,6 +998,62 @@ for (const [label, id, extra] of [
 }
 const importSorted = [...importTimes].sort((a, b) => a - b);
 
+// A trap (v0.17): a fault of the compiler that traps in a call leaves its instance in no known
+// state; the call gives the fault as its entry gives its failures, `linter` throws it, and the
+// next call runs in a new instance of the module that `load` compiled (wasm/lucidc.mjs). The trap
+// is a real one, in the instance: through the exports that each instance gives `load`, wrapped
+// here only (`WebAssembly.Instance.prototype.exports`, put back after), the entry armed is called
+// once with an input out of its memory. Each entry traps in turn; the same call then gives what
+// it gave before, and so does a build.
+const exportsDescriptor = Object.getOwnPropertyDescriptor(WebAssembly.Instance.prototype, 'exports');
+let trapping = null, instances = 0;
+Object.defineProperty(WebAssembly.Instance.prototype, 'exports', {...exportsDescriptor, get() {
+  const exports = exportsDescriptor.get.call(this);
+  if (!exports.lucid_import) return exports;
+  instances++;
+  return Object.fromEntries(Object.entries(exports).map(([name, value]) => [name, typeof value !== 'function' ? value : (...args) => {
+    if (trapping !== name) return value(...args);
+    trapping = null;
+    return value(0xffff0000, 64);
+  }]));
+}});
+const trapTally = {entries: 0};
+try {
+  const recovering = await load(bytes);
+  const echoBuild = {files: {'lucid.json': '{"contracts": [{"name": "echo", "source": "Echo.luc"}]}', 'Echo.luc': echoes}};
+  const built = recovering.build(echoBuild);
+  assert.equal(built.contracts.length, 1, 'the project of the trap does not build');
+  const asDiagnostic = out => out.diagnostics?.[0]?.message;
+  for (const [entry, input, failure] of [
+    ['compile', {file: 'Echo.luc', source: echoes}, asDiagnostic],
+    ['build', echoBuild, asDiagnostic],
+    ['format', {file: 'Echo.luc', source: echoes}, asDiagnostic],
+    ['import', {file: 'counter.clar', source: '(define-data-var n uint u0)\n(define-read-only (get-n) (var-get n))\n', clarity_version: 2}, asDiagnostic],
+    ['edit', {manifest: echoBuild.files['lucid.json'], add: ['contracts', {name: 'vault', source: 'Vault.luc'}]}, out => out.error],
+    ['deps', {add: `${nodeIssuer}.feed`, manifest: echoBuild.files['lucid.json'], answers: {}, api: nodeApi}, out => out.error],
+    ['value', {lucid: '100', type: 'uint128', deployer: DEPLOYER}, out => out.error],
+    ['linter', undefined, null],
+  ]) {
+    const before = recovering[entry](input);
+    const made = instances;
+    trapping = `lucid_${entry}`;
+    if (failure) {
+      const out = recovering[entry](input);
+      assert.match(failure(out) ?? JSON.stringify(out), new RegExp(`^lucidc ${entry} failed: memory access out of bounds`), `a trap in ${entry} is not given as its failure`);
+      if (out.diagnostics) assert.deepEqual(out.contracts ?? [], [], `a trap in ${entry} gives contracts`);
+    } else {
+      assert.throws(() => recovering[entry](input), WebAssembly.RuntimeError, `a trap in ${entry} is not thrown`);
+    }
+    assert.equal(trapping, null, `${entry} did not reach the module`);
+    assert.equal(instances, made + 1, `a trap in ${entry} leaves the instance in use`);
+    assert.deepEqual(recovering[entry](input), before, `${entry} after its trap gives another output`);
+    assert.deepEqual(recovering.build(echoBuild), built, `a build after a trap in ${entry} gives another output`);
+    trapTally.entries++;
+  }
+} finally {
+  Object.defineProperty(WebAssembly.Instance.prototype, 'exports', exportsDescriptor);
+}
+
 if (failures.length) {
   console.error(failures.join('\n\n'));
   process.exit(1);
@@ -1041,9 +1085,10 @@ const formatKinds = prefix => [...toFormat.keys()].filter(f => f.startsWith(pref
 console.log(`wasm: format, ${toFormat.size} sources (${repository.length} .luc of the repository, the same unindented, ${formatKinds('cut/')} examples cut, ${formatKinds('docs-')} Lucid files of the programs of the documentation, ` +
   `${unformattedBlocks.length} unformatted blocks of docs/formatting.md): ${formatTally.formatted} formatted as lucidc fmt formats them, byte for byte (${formatTally.changed} changed), ` +
   `${formatTally.refused} refused with the same ${formatTally.diagnostics} diagnostics · format: ${formatTime('examples/Collectible.luc')}; ${formatTime('corpus/esbee-bond-staker/BondStaker.luc')} (median of 21)`);
-console.log(`wasm: the import, ${importCasesTally.runs} imports of the ${caseFiles.length} cases of tests/import (with their interfaces and without) and ${importTally.runs - importCasesTally.runs} of a node on disk (${importTally.fetched} contracts given as fetched), by lucidc import and by the second module: ` +
+console.log(`wasm: the import, ${importCasesTally.runs} imports of the ${caseFiles.length} cases of tests/import (with their interfaces and without) and ${importTally.runs - importCasesTally.runs} of a node on disk (${importTally.fetched} contracts given as fetched), by lucidc import and by the module: ` +
   `${importTally.written} projects written, the same ${importTally.files} files byte for byte and the same report (${importTally.notes} notes), ${importTally.refused} refusals with the same diagnostics · ` +
-  `second module: ${importBytes.length} bytes, ${gzipSync(importBytes, {level: 9}).length} gzip, instantiation ${importInstantiation.toFixed(1)} ms · import: median ${importSorted[importSorted.length >> 1].toFixed(1)} ms, max ${importSorted.at(-1).toFixed(1)} ms`);
+  `import: median ${importSorted[importSorted.length >> 1].toFixed(1)} ms, max ${importSorted.at(-1).toFixed(1)} ms`);
+console.log(`wasm: a trap in each of the ${trapTally.entries} entries, in the instance: given as the entry gives its failures (linter thrown), the instance replaced by a new one of the module compiled once (${instances} instances), then the same call and a build as before it`);
 if (checks) {
   const sorted = [...checks.times].sort((a, b) => a - b);
   console.log(`wasm: Clarinet's check for the playground, ${checks.bytes} bytes, ${checks.gzip} gzip, instantiation ${ms(checks.instantiated)}, its session prepared in ${ms(checks.prepared)} · ${checks.projects} projects checked as the page checks them: ` +

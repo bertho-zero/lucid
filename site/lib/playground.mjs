@@ -21,7 +21,7 @@ import json from '@shikijs/langs/json';
 import { load } from '../../wasm/lucidc.mjs';
 import { EXAMPLE_GROUPS, kebab } from './curation.mjs';
 import { clarityGrammar, lucidDark, lucidGrammar, lucidLight } from './palette.mjs';
-import { CLARINET_PKG, LUCID_IMPORT_WASM, LUCID_WASM, LUCIDC, REPO } from './paths.mjs';
+import { CLARINET_PKG, LUCID_WASM, LUCIDC, REPO } from './paths.mjs';
 
 const read = f => readFileSync(join(REPO, f), 'utf8');
 // The files of a folder, by their path from it, with `/` whatever the system.
@@ -230,15 +230,10 @@ export function playgroundLink(data, slug) {
   return `#${home.key}${home.open === project.open ? '' : `&file=${home.open}`}`;
 }
 
-// The modules of wasm/build.sh, copied into the folder `to`: lucidc.wasm, which the page loads with
-// itself, and lucidc-import.wasm, which it loads to convert a contract (v0.17, step 17g); the build
-// fails without them.
+// The module of wasm/build.sh, copied beside the data; the build fails without it.
 export function copyWasm(to) {
-  for (const [module, variable] of [[LUCID_WASM, 'LUCID_WASM'], [LUCID_IMPORT_WASM, 'LUCID_IMPORT_WASM']]) {
-    if (!existsSync(module)) throw new Error(`site: ${module} not found: build it with wasm/build.sh (rustup target add wasm32-unknown-unknown), or set ${variable}`);
-  }
-  copyFileSync(LUCID_WASM, join(to, 'lucidc.wasm'));
-  copyFileSync(LUCID_IMPORT_WASM, join(to, 'lucidc-import.wasm'));
+  if (!existsSync(LUCID_WASM)) throw new Error(`site: ${LUCID_WASM} not found: build it with wasm/build.sh (rustup target add wasm32-unknown-unknown), or set LUCID_WASM`);
+  copyFileSync(LUCID_WASM, to);
 }
 // Clarinet's check of wasm/clarinet/build.sh (v0.16, step 16f), its module and its bindings, copied
 // into the folder `to`; the build fails without them.

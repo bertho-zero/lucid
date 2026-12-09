@@ -29,16 +29,15 @@
 // by the compiler (`lucid_format`): one edit of the text area, which its undo takes back.
 //
 // *Convert to Lucid* writes the Clarity file in the editor as a Lucid project, as `lucidc import`
-// writes it (v0.17, step 17g), by a second module of the compiler loaded the first time
-// (`lucid_import`): a deployed contract fetched as the command fetches it, or a file with the
-// version of Clarity that the reader gives. The project opens as the draft of *Converted to Lucid*,
-// the original beside it for the run panel to call both; a refusal stands in Problems at its line.
+// writes it (v0.17, step 17g), by the compiler (`lucid_import`): a deployed contract fetched as the
+// command fetches it, or a file with the version of Clarity that the reader gives. The project
+// opens as the draft of *Converted to Lucid*, the original beside it for the run panel to call
+// both; a refusal stands in Problems at its line.
 import { checkProject, epochOf, EPOCHS, prepare } from '../../../wasm/clarinet/clarinet.mjs';
 import { load } from '../../../wasm/lucidc.mjs';
 import checkUrl from '../generated/clarinet_bg.wasm?url';
 import dataUrl from '../generated/playground.json?url';
 import wasmUrl from '../generated/lucidc.wasm?url';
-import converterUrl from '../generated/lucidc-import.wasm?url';
 import sdkUrl from '@stacks/clarinet-sdk-wasm-browser/clarinet_sdk_bg.wasm?url';
 import { about, allowed, counted, deployed, esc, fileOptions, fileRows, kindOf, language, listed, nameProblem, ordered, plain, problemsText, readManifest } from './project.js';
 import { zip } from './zip.js';
@@ -840,8 +839,8 @@ function offerFetch(e) {
 
 // ---------------------------------------------------------------- convert to Lucid
 // *Convert to Lucid* (v0.17, step 17g), above a Clarity file in the editor: the file written as a
-// Lucid project as `lucidc import` writes it, by the second module of the compiler, loaded the
-// first time (lucidc-import.wasm, `lucid_import`), which decides as the command does. A dependency
+// Lucid project as `lucidc import` writes it, by the compiler that the page loads with itself
+// (`lucid_import`), which decides as the command does: nothing more to download. A dependency
 // whose name is the id of a deployed contract is imported from its id: fetched as the command
 // fetches it, the contract and those that its source names, from Hiro's API, the answers that the
 // page has had already reused, so that a contract that *Add dependency* has just fetched asks
@@ -856,18 +855,7 @@ function offerFetch(e) {
 // version, as a contract on chain runs today (epoch 4.1 takes Clarity 7 only, 4.0 the others), and
 // not when it names a dependency that the simnet deploys after that epoch, which the page says.
 // The draft of an earlier conversion is replaced, and *Undo* gives it back.
-let converterLoad = null, converting = null;
-// The second module, loaded once; again after a failure.
-function converterLoaded() {
-  converterLoad ??= fetch(converterUrl).then(r => {
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.arrayBuffer();
-  }).then(load).catch(e => {
-    converterLoad = null;
-    throw e;
-  });
-  return converterLoad;
-}
+let converting = null;
 // What *Convert to Lucid* converts in `path`: a deployed contract by its id, or a file.
 function convertible(path) {
   if (!path?.endsWith('.clar') || !state.files.has(path)) return null;
@@ -878,8 +866,7 @@ function convertible(path) {
   const name = entry?.list === 'dependencies' ? entry.name : path.slice(path.lastIndexOf('/') + 1).replace(/\.clar$/, '');
   return { path, name, version, interface: Array.isArray(beside?.functions) ? beside : null };
 }
-// The form that asks the version of a file, in the head of the editor; the second module loads
-// meanwhile.
+// The form that asks the version of a file, in the head of the editor.
 function openConvert(target, focus = true) {
   closeForms();
   opener = document.activeElement;
@@ -893,7 +880,6 @@ function openConvert(target, focus = true) {
   const hint = convertForm.querySelector('[data-form-hint]');
   hint.hidden = false;
   hint.textContent = `lucidc import ${target.path} --clarity-version N: its version changes how it reads. Deployed as ${target.name}${target.interface ? ', its interface beside it compared with the Lucid\'s' : ''}; the Clarity dependencies of the project are given to it.`;
-  converterLoaded().catch(() => { /* said at the conversion */ });
   if (focus) select.focus();
 }
 convertForm.addEventListener('submit', e => {
@@ -953,17 +939,11 @@ async function convertToLucid(target) {
   paintSource();
   const started = performance.now();
   const answers = {};
-  let out, failure = null, loaded = started, fetched = 0;
+  let out, failure = null, fetched = 0;
   try {
-    if (!state.converter) {
-      converted(`Loading lucidc import for WebAssembly (${formatNote.dataset.importGzip})…`);
-      state.converter = await converterLoaded();
-      if (converting !== run) return;
-    }
-    loaded = performance.now();
     if (target.id) {
       for (;;) {
-        out = state.converter.import({ import: target.id, answers });
+        out = lucidc.import({ import: target.id, answers });
         if (!out.next) break;
         const { next } = out;
         let iface = answered.get(next.interface), source = answered.get(next.source);
@@ -980,7 +960,7 @@ async function convertToLucid(target) {
       const given = [...lists()].filter(([path, e]) => e.list === 'dependencies' && path !== target.path && state.files.has(path));
       const files = {};
       for (const [path] of given) for (const p of [path, path.replace(/\.clar$/, '.json')]) if (state.files.has(p)) files[p] = textOf(p);
-      out = state.converter.import({
+      out = lucidc.import({
         file: target.path, source: textOf(target.path), clarity_version: target.version, name: target.name,
         ...(target.interface && { interface: target.interface }),
         dependencies: given.map(([path, e]) => ({ name: e.name, file: path })), files,
@@ -988,14 +968,14 @@ async function convertToLucid(target) {
     }
   } catch (e) {
     if (e === CANCEL) return;
-    failure = e instanceof Unanswered ? e.message : `lucidc import could not be loaded: ${String(e?.message ?? e)}.`;
+    failure = e instanceof Unanswered ? e.message : `lucidc import failed: ${String(e?.message ?? e)}.`;
   }
   if (converting !== run) return;
   converting = null;
   convertButton.disabled = false;
   if (failure) { told(`Not converted: ${failure} The project is as it was.`, true); return; }
   if (out.diagnostics) { refusedConversion(target, out.diagnostics); return; }
-  state.timings.convert = { took: performance.now() - started, load: loaded - started, contracts: Object.keys(answers).length, fetched };
+  state.timings.convert = { took: performance.now() - started, contracts: Object.keys(answers).length, fetched };
   openConverted(target, out, answers);
 }
 // A refusal: in Problems, at its line of the file when it has one, the line selected; the project

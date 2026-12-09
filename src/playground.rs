@@ -146,13 +146,11 @@
 // that the command prints for the dependencies. Nothing is decided before every contract is
 // fetched and checked.
 //
-// In WebAssembly (wasm/build.sh), nine functions: `lucid_alloc(len)` gives a buffer for the input,
+// In WebAssembly (wasm/build.sh), ten functions: `lucid_alloc(len)` gives a buffer for the input,
 // `lucid_compile(ptr, len)`, `lucid_build(ptr, len)`, `lucid_edit(ptr, len)`, `lucid_deps(ptr,
-// len)`, `lucid_linter(ptr, len)`, `lucid_value(ptr, len)` and `lucid_format(ptr, len)` take it
-// and return a buffer, a length of 4 bytes, little endian, then the output, which `lucid_free(ptr,
-// 4 + length)` releases (wasm/lucidc.mjs). The second module, built with the feature `import`
-// (lucidc-import.wasm), has a tenth, `lucid_import(ptr, len)`: the import is 16% of a module that
-// has it, which the page loads only to convert a contract.
+// len)`, `lucid_linter(ptr, len)`, `lucid_value(ptr, len)`, `lucid_format(ptr, len)` and
+// `lucid_import(ptr, len)` take it and return a buffer, a length of 4 bytes, little endian, then
+// the output, which `lucid_free(ptr, 4 + length)` releases (wasm/lucidc.mjs).
 use crate::ast::{DeclKind, Origin, Type};
 use crate::clarinet::{self, Reported};
 use crate::diagnostics::{Diagnostic, Failure, Severity, Stage};
@@ -1030,8 +1028,6 @@ mod exports {
     pub extern "C" fn lucid_format(ptr: *mut u8, len: usize) -> *mut u8 {
         reply(ptr, len, super::format)
     }
-    // In the second module only (the feature `import`, wasm/build.sh).
-    #[cfg(feature = "import")]
     #[no_mangle]
     pub extern "C" fn lucid_import(ptr: *mut u8, len: usize) -> *mut u8 {
         reply(ptr, len, super::import)

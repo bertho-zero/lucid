@@ -1275,8 +1275,8 @@ try {
   assert.equal(toHiro.length, 4);
   await starting.context().close();
 
-  // 19. Convert to Lucid (v0.17, step 17g), by the second module of the compiler, which the page
-  // loads the first time. A deployed contract that From a deployed contract… has fetched, Hiro's
+  // 19. Convert to Lucid (v0.17, step 17g), by the module of the compiler that the page loaded at
+  // its opening, no other. A deployed contract that From a deployed contract… has fetched, Hiro's
   // API routed as in section 15: converted from the head of its file with no request more, into the
   // project that `lucidc import` writes from the same answers (the routes' contracts written into a
   // node on disk), opened as the draft of Converted to Lucid, IMPORT.md among its files, the
@@ -1305,6 +1305,25 @@ try {
   const converting = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
   await converting.route(HIRO, hiro);
   toHiro.length = 0;
+  // The modules that the page asks for, by their name before Astro's hash.
+  const modulesAsked = [];
+  converting.on('request', r => { if (new URL(r.url()).pathname.endsWith('.wasm')) modulesAsked.push(new URL(r.url()).pathname.split('/').pop().replace(/\.[^.]+\.wasm$/, '')); });
+  // For the traps at the end of this section: the exports of each instance of lucidc, wrapped in
+  // this page by the test only, the instances counted; the entry that `window.__trap` names is
+  // called once with an input out of its memory, a real trap in the instance.
+  await converting.addInitScript(() => {
+    const descriptor = Object.getOwnPropertyDescriptor(WebAssembly.Instance.prototype, 'exports');
+    Object.defineProperty(WebAssembly.Instance.prototype, 'exports', { ...descriptor, get() {
+      const exports = descriptor.get.call(this);
+      if (!exports.lucid_import) return exports;
+      window.__instances = (window.__instances ?? 0) + 1;
+      return Object.fromEntries(Object.entries(exports).map(([name, value]) => [name, typeof value !== 'function' ? value : (...args) => {
+        if (window.__trap !== name) return value(...args);
+        window.__trap = null;
+        return value(0xffff0000, 64);
+      }]));
+    } });
+  });
   await converting.goto(`${playground}#example=deployed`);
   await converting.locator('[data-lucid][data-state="ok"]').waitFor({ timeout: 30000 });
   await converting.fill('#pg-new-input', ORACLE);
@@ -1321,6 +1340,7 @@ try {
   await converting.click('[data-convert]');
   await converting.waitForFunction(() => window.__playground.example.key === 'example=converted', null, { timeout: 60000 });
   assert.equal(toHiro.length, 4, 'the conversion asks Hiro\'s API again for what the page has fetched');
+  assert.deepEqual(modulesAsked.filter(m => m.startsWith('lucidc')), ['lucidc'], 'the conversion loads another module of lucidc');
   assert.equal(await converting.locator('#pg-example').inputValue(), 'example=converted');
   assert.equal(await converting.evaluate(() => window.__playground.active), 'src/PriceOracle.luc');
   const oracleTimings = await converting.evaluate(() => window.__playground.timings.convert);
@@ -1471,6 +1491,43 @@ try {
   await converting.locator('textarea').press('End');
   await rebuilt(converting, () => converting.keyboard.type(' '));
   assert.equal(await converting.locator('[data-problems] li').count(), 0, 'the refusal stays after an edit');
+
+  // A trap, a fault of lucidc in a call (v0.17): said where that call says its failures, lucidc
+  // started again from the module that the page compiled at its opening, nothing downloaded, and
+  // the page going on. In the import, on the counter pasted above: not converted, the project as
+  // it was; then a build, a format and the same conversion, by the new instance.
+  await rebuilt(converting, () => converting.locator('textarea').fill(pasted));
+  const beforeTrap = await projectOf(converting);
+  assert.equal(await converting.evaluate(() => window.__instances), 1);
+  await converting.evaluate(() => { window.__trap = 'lucid_import'; });
+  await converting.click('[data-convert]');
+  await converting.selectOption('#pg-convert-version', '2');
+  await converting.click('[data-convert-form] [type="submit"]');
+  await converting.waitForFunction(() => /^Not converted/.test(document.querySelector('[data-format-note]').textContent), null, { timeout: 60000 });
+  assert.equal(await converting.evaluate(() => window.__trap), null, 'the import did not reach the module');
+  assert.equal(await converting.locator('[data-format-note]').textContent(), 'Not converted: lucidc import failed: memory access out of bounds. The project is as it was.');
+  assert.deepEqual(await projectOf(converting), beforeTrap, 'a trap in the import changed the project');
+  assert.equal(await converting.evaluate(() => window.__instances), 2, 'lucidc is not started again after a trap in the import');
+  // In a build: not compiled, the fault in Problems; the next edit builds.
+  await converting.evaluate(() => { window.__trap = 'lucid_build'; });
+  await converting.locator('textarea').press('End');
+  await rebuilt(converting, () => converting.keyboard.type(' '));
+  assert.match(await converting.locator('[data-lucid]').textContent(), /Not compiled: 1 error/);
+  assert.match(await converting.locator('[data-problems] li').first().textContent(), /lucidc build failed: memory access out of bounds\s*· lucidc/);
+  assert.equal(await converting.evaluate(() => window.__instances), 3, 'lucidc is not started again after a trap in a build');
+  await rebuilt(converting, () => converting.keyboard.type(' '));
+  await converting.locator('[data-lucid][data-state="ok"]').waitFor();
+  assert.equal(await converting.locator('[data-problems] li').count(), 0, 'the fault of the build stays after an edit');
+  await open(converting, 'src/Main.luc');
+  await rebuilt(converting, () => converting.click('[data-format]'));
+  assert.equal((await projectOf(converting))['src/Main.luc'], 'contract Main {}\n', 'Format after a trap does not format');
+  await open(converting, 'contract.clar');
+  await converting.click('[data-convert]');
+  await converting.selectOption('#pg-convert-version', '2');
+  await converting.click('[data-convert-form] [type="submit"]');
+  await converting.waitForFunction(() => window.__playground.active === 'src/Contract.luc', null, { timeout: 60000 });
+  assert.equal((await projectOf(converting))['src/Contract.luc'], convertedFile['src/Contract.luc'], 'the conversion after a trap writes another contract');
+  assert.deepEqual(modulesAsked.filter(m => m.startsWith('lucidc')), ['lucidc'], 'lucidc is downloaded again after a trap');
   await converting.context().close();
 
   const timings = await page.evaluate(() => window.__playground.timings);
@@ -1486,7 +1543,7 @@ try {
     `a dependency added with the contract that it calls (${fetchTimings.contracts} contracts in ${t(fetchTimings.took)}, routed) as lucidc deps add adds it, called from Lucid, validated and called, undone and added again, carried by a link, another fetched from its error into the source that lucid.json gives, a known contract refused, a 404 on testnet, the network gone, a 429 and a cancel leaving the project as it was; ` +
     `the run panel in Lucid, a call with an argument of each kind (uint, int, a checkbox, a principal from the list and one typed, a string, a buffer, an optional, a list, a struct), its result in Lucid then in Clarity, the switch kept after a reload, arguments refused at their field in Clarity and in Lucid, an STX transfer by wallet_1 with its cost and the balances it changed, 10 blocks advanced, a call refused, 4 calls and an advance replayed after a change, the chain reset (the project deployed again in ${t(resetTook)}) and the call made since replayed alone; ` +
     `the empty project built with no warning and validated with no lint, its draft, its link, Reset and its download built by lucidc build; a deployed contract started from in one step from the select and called at once, its draft apart, and from a link #deployed=…, which asks nothing of Hiro's API before the reader fetches; ` +
-    `Convert to Lucid on the deployed contract fetched, with no request more, the project of lucidc import and the original beside it at its id, validated, both called, its link and Undo (${t(oracleTimings.took)}, the second module loaded in ${t(oracleTimings.load)}), the same after a reload, its contracts fetched again, then on Clarity pasted into a Clarity file, its version asked, its clarity block with its reason, both called, its download built by lucidc build (${t(fileTimings.took)}), and at-block refused at its line, the project untouched; ` +
+    `Convert to Lucid on the deployed contract fetched, with no request more, the project of lucidc import and the original beside it at its id, validated, both called, its link and Undo (${t(oracleTimings.took)}, by the module loaded with the page), the same after a reload, its contracts fetched again, then on Clarity pasted into a Clarity file, its version asked, its clarity block with its reason, both called, its download built by lucidc build (${t(fileTimings.took)}), and at-block refused at its line, the project untouched; a trap of lucidc in the import and in a build said where each says its failures, lucidc started again from its module, not downloaded, then a build, a format and the conversion; ` +
     `a contract formatted as lucidc fmt formats it by the button (${formatModule.toFixed(1)} ms in the module, ${t(formatTook)} for the click), the caret at its token, carried by the draft and a link, undone by Ctrl+Z and by Undo, formatted by Shift+Alt+F, a formatted file left as it is, a syntax error refused as lucidc fmt refuses it, no Format for lucid.json and a Clarity file · ` +
     `ready in ${t(ready)} (compiler and data ${t(timings.load)}, first build ${t(timings.firstCompile)} after the navigation), a build ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), ` +
     `Clarinet's check loaded in ${t(checkLoad)}, then the SDK in ${t(sdkLoad)} while the check validates (on the button, nothing held back), a validation ${t(token1.took)} (the SIP traits and the token checked, then given to lucidc), ${t(market.took)} for the marketplace, ` +

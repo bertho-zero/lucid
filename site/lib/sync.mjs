@@ -27,7 +27,7 @@ mkdirSync(generated, { recursive: true });
 const pairs = compilePairs();
 writeFileSync(join(generated, 'pairs.json'), JSON.stringify(pairs, null, 2) + '\n');
 // The playground: the compiler for WebAssembly, Clarinet's check, and its data.
-copyWasm(generated);
+copyWasm(join(generated, 'lucidc.wasm'));
 copyClarinet(generated);
 const playground = await playgroundData();
 writeFileSync(join(generated, 'playground.json'), JSON.stringify(playground));

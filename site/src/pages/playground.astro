@@ -34,8 +34,6 @@ const sdkGzip = mb(sdkGzipBytes);
 // The weight of Clarinet's check (wasm/clarinet/build.sh), and the version of Clarinet it is built from.
 const checkGzipBytes = gzipSync(readFileSync(join(CLARINET_PKG, 'clarinet_bg.wasm')), { level: 9 }).length;
 const checkGzip = mb(checkGzipBytes);
-// The weight of the second module of lucidc, with `lucidc import`, which the page loads to convert.
-const importGzip = `${Math.round(gzipSync(readFileSync(join(SITE, 'src', 'generated', 'lucidc-import.wasm')), { level: 9 }).length / 1e3)} KB`;
 const clarinetGzip = mb(checkGzipBytes + sdkGzipBytes);
 const clarinetVersion = CLARINET_LICENCES.crates.find(c => c.name === 'clarity-repl').version;
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
@@ -123,7 +121,7 @@ const label = key => data.examples.find(e => e.key === key).label;
         <p data-offer-text></p>
         <button type="button" class="pg-btn pg-btn--small" data-add>Add to lucid.json</button>
       </div>
-      <p class="pg-fmtnote" data-format-note data-import-gzip={importGzip} role="status"></p>
+      <p class="pg-fmtnote" data-format-note role="status"></p>
       <div class="pg-scroll" id="pg-source-panel">
         <div class="pg-stack">
           <div class="pg-gutter pg-code" aria-hidden="true" data-lines={count}>{Array.from({ length: count }, (_, i) => i + 1).join('\n')}</div>
