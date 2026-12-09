@@ -135,6 +135,17 @@ Then, in the folder:
 - Read each block and each migration of `IMPORT.md` against the original.
 - `lucidc deps check` compares `deps/` with the node.
 
+## In the playground
+
+The [playground](https://bertho-zero.github.io/lucid/playground/) converts a contract with the same import, built into the page. *Convert to Lucid*, above a Clarity file in the editor, writes the project that `lucidc import` writes:
+
+- On a contract that *From a deployed contract…* has fetched, or any dependency whose name is the id of a deployed contract, it imports the contract from its id, fetched from Hiro's API as the command fetches it. The answers that the page already has are not asked again: a contract just fetched converts with no request.
+- *Clarity file…*, among the examples, starts from a Clarity file, `contract.clar`, to paste a contract into; the form of *Convert to Lucid*, open on it, asks its version of Clarity, as `--clarity-version` gives it. The name of the file is its deployment name, and the Clarity dependencies of the project are given to the import, as `--dep` gives them: *Add dependency* fetches a deployed contract that the file calls.
+
+The project opens as the draft of *Converted to Lucid*, with its own link: `lucid.json`, the contract, its dependencies and `IMPORT.md`, each `clarity { }` block under its `// lucidc import:` line. The original is beside it as a dependency of the project in the page, so that Clarinet validates both and the run panel calls both: a deployed contract at its id; a file as `NAME-original`, in the last epoch that takes its version, as the chain runs it today (4.0 for Clarity 1 to 6, 4.1 for Clarity 7), and not when it names a dependency that the simnet deploys later, which the page says. `lucidc import` does not write it, and the download holds it. The simnet starts empty, not from the state of the contract on chain. A refusal stands in *Problems* at its line of the file, and the project stays as it was. A new conversion replaces the draft of the last one, which *Undo* gives back.
+
+The import is a second module of the compiler for WebAssembly, which the page loads the first time it converts (about 580 KB compressed), so that the page does not load it for every visit.
+
 ## As JSON
 
 `--message-format json` writes what was done as one JSON object on standard output, `{"schema":1,"type":"import",…}`: the `compiler`, the `original` (`id` or `file`, `api`, `clarity_version`, `publish_height`), the `contract` and its `label`, the folder `out`, the `files` written, the `dependencies` as `lucid.json` lists them, the counts of `definitions` (`lucid`, `clarity`, `deployment`) and `migrations`, each of the `notes` (`kind`, `line`, `lucid_line`, `definition`, `reason`), the `comments` kept, and the `interface` check (`compared`, `same`, `differences`). An error is written as the JSON diagnostics of every command, on standard error, a refusal at its line with the origin `"import"` ([Diagnostics as JSON](project.md#diagnostics-as-json)).

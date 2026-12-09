@@ -5,7 +5,8 @@
 //
 // The examples (v0.16, step 16b-2): the templates of `lucidc new`, written here by running it, and
 // Token, Asset Reader and Fallback, each a project of one contract laid out as the template
-// `token` is; before them, an empty project, and the same to start from a deployed contract. A
+// `token` is; before them, an empty project, the same to start from a deployed contract, a Clarity
+// file to convert to Lucid, and the project that a conversion writes (v0.17, step 17g). A
 // project is its files by their path from the folder of its manifest (`lucid.json`, `src/…`),
 // what the page edits and builds, and the files that `lucidc new` adds beside them (`.gitignore`,
 // `README.md`), which only the download holds. Their manifests leave out the
@@ -20,7 +21,7 @@ import json from '@shikijs/langs/json';
 import { load } from '../../wasm/lucidc.mjs';
 import { EXAMPLE_GROUPS, kebab } from './curation.mjs';
 import { clarityGrammar, lucidDark, lucidGrammar, lucidLight } from './palette.mjs';
-import { CLARINET_PKG, LUCID_WASM, LUCIDC, REPO } from './paths.mjs';
+import { CLARINET_PKG, LUCID_IMPORT_WASM, LUCID_WASM, LUCIDC, REPO } from './paths.mjs';
 
 const read = f => readFileSync(join(REPO, f), 'utf8');
 // The files of a folder, by their path from it, with `/` whatever the system.
@@ -37,6 +38,27 @@ const split = files => {
   for (const [path, text] of Object.entries(files)) (isProject(path) ? project : extras)[path] = text;
   return { project, extras };
 };
+
+// The Clarity file of *Clarity file…*, to convert to Lucid (v0.17, step 17g): the counter of
+// docs/import.md, in Clarity 2, whose code run at deployment stays in a `clarity { }` block and
+// whose `block-height` is migrated.
+const CLARITY_FILE = `;; A counter (Clarity 2).
+(define-constant err-too-big (err u100))
+(define-data-var count uint u0)
+(define-data-var started uint u0)
+
+;; Run once, at deployment.
+(var-set started block-height)
+
+(define-public (add (n uint))
+  (begin
+    (asserts! (< n u10) err-too-big)
+    (var-set count (+ (var-get count) n))
+    (ok (var-get count))))
+
+(define-read-only (age)
+  (- block-height (var-get started)))
+`;
 
 // The name of each template in the select of the page, which says what it holds; its id is in
 // the link and in the description under the files.
@@ -130,17 +152,27 @@ export async function playgroundData() {
   // The projects to start from: the project of the template token with one contract, Main, empty
   // as *New contract* writes one; once as it is, once to start from a deployed contract, which the
   // page fetches into it with the form of *Add dependency*, open while the project has no
-  // dependency (`fetches`). Their links are those of an example, `#example=empty`.
+  // dependency (`fetches`), and once with a Clarity file beside it, contract.clar, to convert to
+  // Lucid, the form of *Convert to Lucid* open on it to ask its version (`converts`). Then the
+  // project of the last conversion (`converted`), which *Convert to Lucid* writes as its draft, as
+  // `lucidc import` writes it: lucid.json, its contract and IMPORT.md, which the page holds, and the
+  // .gitignore, which only the download holds; empty until a conversion. Their links are those of
+  // an example, `#example=empty`.
   const mainEntry = '{ "name": "main", "source": "src/Main.luc" }';
   const blank = { 'lucid.json': token.files['lucid.json'].replace(coinEntry, mainEntry), 'src/Main.luc': 'contract Main {\n    \n}\n' };
   if (!blank['lucid.json'].includes(mainEntry)) throw new Error('site: the manifest of the template token changed: update lib/playground.mjs');
   const starts = [
     ['empty', 'Empty project', 'An empty project: lucid.json and one contract, src/Main.luc, with nothing in it yet.', 'started from an empty project'],
-    ['deployed', 'From a deployed contract…', 'Add dependency fetches a deployed contract into an empty project, and the run panel calls it. The simnet starts empty, not from the state of the contract on chain.', 'started from a deployed contract'],
+    ['deployed', 'From a deployed contract…', 'Add dependency fetches a deployed contract into an empty project, and the run panel calls it; Convert to Lucid, above it in the editor, writes it in Lucid. The simnet starts empty, not from the state of the contract on chain.', 'started from a deployed contract'],
+    ['clarity', 'Clarity file…', 'A Clarity file to convert to Lucid, contract.clar: paste a contract in place of this one, give its version of Clarity, and Convert writes the project that lucidc import writes. The name of the file is its deployment name; the Clarity dependencies of the project are given to the import, as --dep gives them.', 'started from a Clarity file'],
+    ['converted', 'Converted to Lucid', 'The last contract converted to Lucid in this browser by Convert to Lucid, as lucidc import writes it, with IMPORT.md, and the original beside it so that the run panel calls both. The simnet starts empty, not from the state of the contract on chain.', 'converted to Lucid'],
   ];
   for (const [slug, label, what, how] of starts) {
     const readme = token.files['README.md'].replace(/^# token\n\nA Lucid project from the template `token` of `lucidc new`: [^\n]+\n/, `# ${slug}\n\nA Lucid project from the playground of Lucid, ${how}.\n`);
-    examples.push({ kind: 'start', key: `example=${slug}`, slug, label, what, files: { ...blank }, extras: { ...split(token.files).extras, 'README.md': readme }, open: 'src/Main.luc', ...(slug === 'deployed' ? { fetches: true } : {}) });
+    const files = slug === 'clarity' ? { ...blank, 'contract.clar': CLARITY_FILE } : { ...blank };
+    const extras = slug === 'converted' ? { '.gitignore': split(token.files).extras['.gitignore'] } : { ...split(token.files).extras, 'README.md': readme };
+    const flags = { deployed: { fetches: true }, clarity: { converts: true }, converted: { converted: true } }[slug] ?? {};
+    examples.push({ kind: 'start', key: `example=${slug}`, slug, label, what, files, extras, open: slug === 'clarity' ? 'contract.clar' : 'src/Main.luc', ...flags });
   }
   for (const e of examples) {
     e.key ??= `${e.kind}=${e.slug}`;
@@ -198,10 +230,15 @@ export function playgroundLink(data, slug) {
   return `#${home.key}${home.open === project.open ? '' : `&file=${home.open}`}`;
 }
 
-// The module of wasm/build.sh, copied beside the data; the build fails without it.
+// The modules of wasm/build.sh, copied into the folder `to`: lucidc.wasm, which the page loads with
+// itself, and lucidc-import.wasm, which it loads to convert a contract (v0.17, step 17g); the build
+// fails without them.
 export function copyWasm(to) {
-  if (!existsSync(LUCID_WASM)) throw new Error(`site: ${LUCID_WASM} not found: build it with wasm/build.sh (rustup target add wasm32-unknown-unknown), or set LUCID_WASM`);
-  copyFileSync(LUCID_WASM, to);
+  for (const [module, variable] of [[LUCID_WASM, 'LUCID_WASM'], [LUCID_IMPORT_WASM, 'LUCID_IMPORT_WASM']]) {
+    if (!existsSync(module)) throw new Error(`site: ${module} not found: build it with wasm/build.sh (rustup target add wasm32-unknown-unknown), or set ${variable}`);
+  }
+  copyFileSync(LUCID_WASM, join(to, 'lucidc.wasm'));
+  copyFileSync(LUCID_IMPORT_WASM, join(to, 'lucidc-import.wasm'));
 }
 // Clarinet's check of wasm/clarinet/build.sh (v0.16, step 16f), its module and its bindings, copied
 // into the folder `to`; the build fails without them.

@@ -121,11 +121,38 @@
 // already; or {"diagnostics": [ … ]}, why not, as `lucidc fmt --message-format json` writes them:
 // the syntax errors of the source at their range in `file`, or a fault of the formatter.
 //
-// In WebAssembly (wasm/build.sh), nine functions: `lucid_alloc(len)` gives a buffer for the
-// input, `lucid_compile(ptr, len)`, `lucid_build(ptr, len)`, `lucid_edit(ptr, len)`,
-// `lucid_deps(ptr, len)`, `lucid_linter(ptr, len)`, `lucid_value(ptr, len)` and
-// `lucid_format(ptr, len)` take it and return a buffer, a length of 4 bytes, little endian, then
-// the output, which `lucid_free(ptr, 4 + length)` releases (wasm/lucidc.mjs).
+// `import`, a Clarity contract written as a Lucid project as `lucidc import` writes it (v0.17, step
+// 17g), the network and the disk left to the caller (import/project.rs): a deployed contract
+// fetched as `deps` fetches one, the module saying what to fetch next, or a Clarity file given
+// with its version and the contracts that it calls. Input, JSON, one of:
+//   {"import": "SP….name", "answers": {"SP….name": {"interface": "{ … }", "source": "{ … }"}, …},
+//    "api": "https://…"}                                       `api` optional, as `--api`
+//   {"file": "counter.clar", "source": "(define-…", "clarity_version": 2,
+//    "name": "counter",                                         optional, as `--name`
+//    "interface": { … },                                        optional, as `--interface`
+//    "dependencies": [{"name": "feed", "file": "deps/feed.clar"}],   as `--dep NAME=FILE`
+//    "files": {"deps/feed.clar": "…", "deps/feed.json": "…"}}  their texts, a `.json` beside
+// and with either, `"keep_names": true` and `"allow_abi_change": true`, as the options.
+// Output, JSON, one of:
+//   {"next": {"id": "…", "caller": "…" | null, "interface": URL, "source": URL},
+//    "done": 1, "known": 2}                                    the contract to fetch next
+//   {"diagnostics": [ … ]}                                     why not, as `--message-format json`
+//                                                              writes them: a refusal at its line
+//                                                              in the original (`file`: the id, or
+//                                                              the path given)
+//   {"schema": 1, "type": "import", …, "files": [["lucid.json", "{…}"], …], "written": ["…"]}
+// The last is the report of `lucidc import --message-format json`, its `files` the path and the
+// text of each file to write, in its order, `IMPORT.md` last, without `out`; `written` the lines
+// that the command prints for the dependencies. Nothing is decided before every contract is
+// fetched and checked.
+//
+// In WebAssembly (wasm/build.sh), nine functions: `lucid_alloc(len)` gives a buffer for the input,
+// `lucid_compile(ptr, len)`, `lucid_build(ptr, len)`, `lucid_edit(ptr, len)`, `lucid_deps(ptr,
+// len)`, `lucid_linter(ptr, len)`, `lucid_value(ptr, len)` and `lucid_format(ptr, len)` take it
+// and return a buffer, a length of 4 bytes, little endian, then the output, which `lucid_free(ptr,
+// 4 + length)` releases (wasm/lucidc.mjs). The second module, built with the feature `import`
+// (lucidc-import.wasm), has a tenth, `lucid_import(ptr, len)`: the import is 16% of a module that
+// has it, which the page loads only to convert a contract.
 use crate::ast::{DeclKind, Origin, Type};
 use crate::clarinet::{self, Reported};
 use crate::diagnostics::{Diagnostic, Failure, Severity, Stage};
@@ -452,6 +479,147 @@ fn fetching(input: &str) -> Result<serde_json::Value, String> {
         .height
         .map(|(index, height)| json!([["dependencies", index, "publish_height"], height]));
     Ok(json!({"files": files, "add": add, "set": set, "written": written.lines}))
+}
+
+// The output of `import` for an input, both JSON.
+pub fn import(input: &str) -> String {
+    match importing(input) {
+        Ok(out) => out.to_string(),
+        Err(failure) => {
+            let diagnostics: Vec<String> = failure.0.iter().map(Diagnostic::json).collect();
+            format!(r#"{{"diagnostics":[{}]}}"#, diagnostics.join(","))
+        }
+    }
+}
+// A Clarity contract imported as `lucidc import` imports it (import/project.rs): a deployed one, as
+// far as the answers of the input go, or a file; the contract to fetch next, or the project. The
+// input is read as JSON without a type of its own, as `deps`'s.
+fn importing(input: &str) -> Result<serde_json::Value, Failure> {
+    use crate::import::project::{self, Original};
+    use serde_json::{json, Value};
+    let cli = |message: String| Stage::Cli.fail(message);
+    let wrong = |what: &str| cli(format!("the input of the playground: {what}"));
+    let input: Value = serde_json::from_str(input).map_err(|e| wrong(&e.to_string()))?;
+    let fields = input.as_object().ok_or_else(|| wrong("not an object"))?;
+    let keys = [
+        "import",
+        "answers",
+        "api",
+        "file",
+        "source",
+        "clarity_version",
+        "name",
+        "interface",
+        "dependencies",
+        "files",
+        "keep_names",
+        "allow_abi_change",
+    ];
+    if let Some(key) = fields.keys().find(|k| !keys.contains(&k.as_str())) {
+        return Err(wrong(&format!("unknown field `{key}`")));
+    }
+    let text = |key: &str| fields.get(key).and_then(Value::as_str);
+    let flag = |key: &str| match fields.get(key) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(on)) => Ok(*on),
+        Some(_) => Err(wrong(&format!("`{key}` is true or false"))),
+    };
+    let original = match (text("import"), text("file")) {
+        (Some(id), None) => {
+            let api = text("api");
+            let mut adding = fetch::Add::import(id).map_err(cli)?;
+            while let Some((next, caller)) = adding.next().cloned() {
+                let base = fetch::node(&next, api);
+                let Some(answer) = fields.get("answers").and_then(|a| a.get(&next)) else {
+                    let (interface, source) = fetch::urls(&base, &next);
+                    let (done, known) = adding.count();
+                    return Ok(json!({
+                        "next": {"id": next, "caller": caller, "interface": interface, "source": source},
+                        "done": done,
+                        "known": known,
+                    }));
+                };
+                // A body, or none: the node does not have it.
+                let body = |key: &str| match answer.get(key) {
+                    Some(Value::String(body)) => Ok(Some(body.as_bytes())),
+                    None | Some(Value::Null) => Ok(None),
+                    Some(_) => Err(wrong("an answer is the text of a body, or null")),
+                };
+                let served = body("interface")?.map(<[u8]>::to_vec);
+                adding.take(&base, served, body("source")?).map_err(cli)?;
+            }
+            Original::fetched(id, api, &adding).map_err(cli)?
+        }
+        (None, Some(file)) => {
+            let source = text("source").ok_or_else(|| wrong("`source` is the text of the file"))?;
+            let version = match fields.get("clarity_version") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(
+                    v.as_u64()
+                        .filter(|n| (1..=7).contains(n))
+                        .map(|n| n as u8)
+                        .ok_or_else(|| cli(format!("--clarity-version takes 1 to 7, not `{v}`")))?,
+                ),
+            };
+            let interface = match fields.get("interface") {
+                None | Some(Value::Null) => None,
+                Some(given) => {
+                    Some(project::interface_given(given.clone(), "the interface").map_err(cli)?)
+                }
+            };
+            let mut deps = vec![];
+            for d in fields
+                .get("dependencies")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                match (d["name"].as_str(), d["file"].as_str()) {
+                    (Some(name), Some(file)) => deps.push((name.to_owned(), file.to_owned())),
+                    _ => return Err(wrong("a dependency is {\"name\": …, \"file\": …}")),
+                }
+            }
+            let files = fields.get("files");
+            let given = |path: &Path| {
+                let path = path.to_string_lossy();
+                files
+                    .and_then(|f| f.get(path.as_ref()))
+                    .and_then(Value::as_str)
+            };
+            let read = |path: &Path| {
+                given(path).map(str::to_owned).ok_or_else(|| {
+                    format!("{}: No such file or directory (os error 2)", path.display())
+                })
+            };
+            let beside = |path: &Path| given(path).map(|t| t.as_bytes().to_vec());
+            let file = project::File {
+                path: file.to_owned(),
+                name: project::file_name(file, text("name")),
+                source: source.to_owned(),
+                version,
+                interface,
+            };
+            Original::file(file, &deps, &read, &beside).map_err(cli)?
+        }
+        _ => {
+            return Err(wrong(
+                "`import`, the id of a deployed contract, or `file`, the path of a Clarity file",
+            ))
+        }
+    };
+    let out = Path::new(&original.name);
+    let decided = project::project(
+        &original,
+        flag("keep_names")?,
+        flag("allow_abi_change")?,
+        out,
+    )?;
+    let files = (decided.files.iter())
+        .map(|(path, bytes)| json!([path, String::from_utf8_lossy(bytes)]))
+        .collect();
+    let mut report = project::json_report(&original, &decided, None, Value::Array(files));
+    report["written"] = json!(original.lines);
+    Ok(report)
 }
 
 // The input of `edit`, a manifest and one change, read and made.
@@ -861,6 +1029,12 @@ mod exports {
     #[no_mangle]
     pub extern "C" fn lucid_format(ptr: *mut u8, len: usize) -> *mut u8 {
         reply(ptr, len, super::format)
+    }
+    // In the second module only (the feature `import`, wasm/build.sh).
+    #[cfg(feature = "import")]
+    #[no_mangle]
+    pub extern "C" fn lucid_import(ptr: *mut u8, len: usize) -> *mut u8 {
+        reply(ptr, len, super::import)
     }
     // The output of `entry` for the input at `ptr`, after its length.
     fn reply(ptr: *mut u8, len: usize, entry: fn(&str) -> String) -> *mut u8 {
@@ -1506,6 +1680,132 @@ mod tests {
             .starts_with("the input of the playground: "));
         let both = deps(serde_json::json!({"add": oracle, "fetch": oracle, "manifest": manifest}));
         assert!(both["error"].as_str().unwrap().contains("`add` or `fetch`"));
+    }
+
+    // A Clarity contract imported through `import` as `lucidc import` imports it (v0.17, step 17g):
+    // a deployed one, the next contract to fetch given the answers so far, then the project, its
+    // `.feed` written by its id and fetched with its interface, the original's interface found the
+    // same; a file, its version and the contract that it calls given, the project and IMPORT.md;
+    // a refusal at its line of the original; a file without its version, a contract called and
+    // not given; an input that is not the playground's.
+    #[test]
+    fn a_contract_is_imported_as_lucidc_import_imports_it() {
+        let import = |input: serde_json::Value| -> serde_json::Value {
+            serde_json::from_str(&super::import(&input.to_string())).expect("JSON")
+        };
+        let deployer = "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00";
+        let (vault, feed) = (format!("{deployer}.vault"), format!("{deployer}.feed"));
+        let price = serde_json::json!({"name": "get-price", "access": "read_only", "args": [],
+            "outputs": {"type": {"response": {"ok": "uint128", "error": "uint128"}}}});
+        let answer = |source: &str, height: u64| {
+            let interface = serde_json::json!({"functions": [price], "variables": [], "maps": [],
+                "fungible_tokens": [], "non_fungible_tokens": [], "epoch": "Epoch21",
+                "clarity_version": "Clarity2"});
+            serde_json::json!({"interface": interface.to_string(),
+                "source": serde_json::json!({"source": source, "publish_height": height}).to_string()})
+        };
+        let vault_source = ";; Reads the feed of its deployer.\n(define-read-only (get-price) (contract-call? .feed get-price))\n";
+        let feed_source = "(define-read-only (get-price) (ok u1))\n";
+        let first = import(serde_json::json!({"import": vault}));
+        assert_eq!(first["next"]["id"], vault.as_str());
+        assert_eq!((&first["done"], &first["known"]), (&0.into(), &1.into()));
+        let mut answers = serde_json::Map::new();
+        answers.insert(vault.clone(), answer(vault_source, 42));
+        let second = import(serde_json::json!({"import": vault, "answers": answers}));
+        assert_eq!(second["next"]["id"], feed.as_str());
+        assert_eq!(second["next"]["caller"], vault.as_str());
+        answers.insert(feed.clone(), answer(feed_source, 41));
+        let done = import(serde_json::json!({"import": vault, "answers": answers}));
+        let paths: Vec<&str> = (done["files"].as_array().unwrap().iter())
+            .map(|f| f[0].as_str().unwrap())
+            .collect();
+        let deps = (format!("deps/{feed}.clar"), format!("deps/{feed}.json"));
+        assert_eq!(
+            paths,
+            [
+                "lucid.json",
+                "src/Vault.luc",
+                &deps.0,
+                &deps.1,
+                ".gitignore",
+                "IMPORT.md"
+            ]
+        );
+        let lucid = done["files"][1][1].as_str().unwrap();
+        assert!(
+            lucid.contains(&format!("return '{feed}.get_price();")),
+            "{lucid}"
+        );
+        assert_eq!(done["original"]["id"], vault.as_str());
+        assert_eq!(done["original"]["publish_height"], 42);
+        assert_eq!(done["interface"]["same"], true);
+        assert_eq!(done["dependencies"][0]["publish_height"], 41);
+        assert_eq!(
+            done["written"][0],
+            format!(
+                "{}: {feed}, published at height 41, called by {vault}",
+                deps.0
+            )
+        );
+        assert!(done["files"][5][1].as_str().unwrap().contains(&format!(
+            "the contract `{vault}`, deployed in Clarity 2 at height 42"
+        )));
+
+        // A file, the contract that it calls given with its interface.
+        let counter = "(define-data-var count uint u0)\n(var-set count block-height)\n\
+                       (define-read-only (price) (contract-call? .feed get-price))\n";
+        let interface = serde_json::json!({"functions": [price]}).to_string();
+        let file = import(
+            serde_json::json!({"file": "counter.clar", "source": counter,
+            "clarity_version": 2, "dependencies": [{"name": "feed", "file": "deps/feed.clar"}],
+            "files": {"deps/feed.clar": feed_source, "deps/feed.json": interface}}),
+        );
+        assert_eq!(file["contract"], "counter");
+        assert_eq!(
+            file["files"][2],
+            serde_json::json!(["deps/feed.clar", feed_source])
+        );
+        assert_eq!(
+            file["files"][3],
+            serde_json::json!(["deps/feed.json", interface])
+        );
+        assert_eq!(file["definitions"]["deployment"], 1);
+        assert_eq!(file["notes"][0]["kind"], "clarity");
+        assert_eq!(file["interface"]["compared"], false);
+        let manifest = file["files"][0][1].as_str().unwrap();
+        assert!(manifest.contains(r#"{ "name": "feed", "source": "deps/feed.clar" }"#));
+
+        // Refused: at its line of the original; without a version; a contract called and not
+        // given; an input that is not the playground's.
+        let past = "(define-data-var n uint u0)\n(define-read-only (past) (at-block 0x0000000000000000000000000000000000000000000000000000000000000000 (var-get n)))\n";
+        let refused = import(serde_json::json!({"file": "past.clar", "source": past,
+            "clarity_version": 2}));
+        let refusal = &refused["diagnostics"][0];
+        assert_eq!(refusal["origin"], "import");
+        assert_eq!(refusal["file"], "past.clar");
+        assert_eq!(refusal["range"]["start"]["line"], 2);
+        assert!(refusal["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("the import is refused: `at-block`"));
+        let unversioned = import(serde_json::json!({"file": "past.clar", "source": past}));
+        assert!(unversioned["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("past.clar: its version of Clarity"));
+        let alone = import(
+            serde_json::json!({"file": "counter.clar", "source": counter,
+            "clarity_version": 2}),
+        );
+        assert!(alone["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("contracts called and not given: `.feed`, called by counter.clar"));
+        let wrong = import(serde_json::json!({"import": vault, "file": "x.clar"}));
+        assert!(wrong["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("the input of the playground: "));
     }
 
     // A source formatted as `lucidc fmt` formats a file: the text of the formatter, the same

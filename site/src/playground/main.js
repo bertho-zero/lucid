@@ -27,11 +27,18 @@
 //
 // *Format* lays out the Lucid file in the editor as `lucidc fmt` lays out a file (v0.16, step 16d),
 // by the compiler (`lucid_format`): one edit of the text area, which its undo takes back.
-import { checkProject, EPOCHS, prepare } from '../../../wasm/clarinet/clarinet.mjs';
+//
+// *Convert to Lucid* writes the Clarity file in the editor as a Lucid project, as `lucidc import`
+// writes it (v0.17, step 17g), by a second module of the compiler loaded the first time
+// (`lucid_import`): a deployed contract fetched as the command fetches it, or a file with the
+// version of Clarity that the reader gives. The project opens as the draft of *Converted to Lucid*,
+// the original beside it for the run panel to call both; a refusal stands in Problems at its line.
+import { checkProject, epochOf, EPOCHS, prepare } from '../../../wasm/clarinet/clarinet.mjs';
 import { load } from '../../../wasm/lucidc.mjs';
 import checkUrl from '../generated/clarinet_bg.wasm?url';
 import dataUrl from '../generated/playground.json?url';
 import wasmUrl from '../generated/lucidc.wasm?url';
+import converterUrl from '../generated/lucidc-import.wasm?url';
 import sdkUrl from '@stacks/clarinet-sdk-wasm-browser/clarinet_sdk_bg.wasm?url';
 import { about, allowed, counted, deployed, esc, fileOptions, fileRows, kindOf, language, listed, nameProblem, ordered, plain, problemsText, readManifest } from './project.js';
 import { zip } from './zip.js';
@@ -62,6 +69,8 @@ const runBox = $('[data-run]');
 const formatButton = $('[data-format]');
 const formatNote = $('[data-format-note]');
 const resetChainButton = $('[data-reset-chain]');
+const convertButton = $('[data-convert]');
+const convertForm = $('[data-convert-form]');
 
 // The accounts of the simnet: those that `clarinet new` writes in settings/Devnet.toml, the
 // deployer and wallet_1 to wallet_8, each with its balance there, 100,000,000 STX (the faucet
@@ -89,7 +98,8 @@ let data, lucidc, lines;
 // draft (`draft`) or the files of a link (`link`); `asked`: the deployed contract that a link gives
 // to fetch, until the project changes; `shown`: the contracts of the last build that gave Clarity,
 // `tab` the one shown.
-const state = { example: null, files: new Map(), active: null, origin: 'example', asked: null, out: null, shown: [], tab: null, verdict: null, check: null, checkStatus: 'idle', plan: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, undo: null, note: null, link: null };
+// `refusal`: why the last conversion was refused, in Problems at its line until the project changes.
+const state = { example: null, files: new Map(), active: null, origin: 'example', asked: null, out: null, shown: [], tab: null, verdict: null, check: null, checkStatus: 'idle', plan: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, undo: null, note: null, link: null, refusal: null };
 window.__playground = state;
 
 const ms = t => (t < 10 ? t.toFixed(1) : Math.round(t)) + ' ms';
@@ -231,6 +241,7 @@ function changed() {
   state.undo = null;
   state.note = null;
   state.asked = null;
+  state.refusal = null;
   state.origin = Object.keys(edits()).length ? 'draft' : 'example';
   saveDraft();
   writeHash();
@@ -271,6 +282,8 @@ function charToUnit(text, column) {
   return units + Math.max(0, column - chars);
 }
 const fileOf = d => (d.file ? plain(d.file) : null);
+// The problems shown: a conversion refused, then those of the last build.
+const problemsOf = () => (state.refusal ? [state.refusal, ...(state.out?.diagnostics ?? [])] : state.out?.diagnostics ?? []);
 function marksOf(diagnostics, file, source) {
   const rows = source.split('\n');
   const marks = [];
@@ -290,7 +303,7 @@ function marksOf(diagnostics, file, source) {
 function paintSource() {
   const started = performance.now();
   const source = input.value;
-  const marks = state.out ? marksOf(state.out.diagnostics, state.active, source) : [];
+  const marks = marksOf(problemsOf(), state.active, source);
   layer.innerHTML = lines(source, language(state.active), marks).join('\n') + '\n';
   const count = source.split('\n').length;
   if (Number(gutter.dataset.lines) !== count) {
@@ -444,7 +457,7 @@ formatButton.addEventListener('click', format);
 // The errors and the warnings of each file, from the last build.
 function problemsByFile() {
   const found = new Map();
-  for (const d of state.out?.diagnostics ?? []) {
+  for (const d of problemsOf()) {
     const file = fileOf(d);
     if (!file) continue;
     const c = found.get(file) ?? { errors: 0, warnings: 0 };
@@ -469,9 +482,12 @@ function paintFiles() {
   // not list is offered to it.
   const kind = kindOf(state.active, textOf(state.active), lists());
   $('[data-file-path]').textContent = state.active;
+  $('[data-file-path]').title = state.active;
   $('[data-file-kind]').textContent = `${kind.text}${counts.get(state.active) ? `, ${problemsText(counts.get(state.active))}` : ''}`;
-  $('[data-file-actions]').hidden = state.active === 'lucid.json';
+  // Hidden too while a form of the head is open, rename or convert.
+  $('[data-file-actions]').hidden = state.active === 'lucid.json' || !renameForm.hidden || !convertForm.hidden;
   formatButton.hidden = !state.active.endsWith('.luc');
+  convertButton.hidden = !state.active.endsWith('.clar');
   offer.hidden = kind.kind !== 'unlisted';
   if (kind.kind === 'unlisted') $('[data-offer-text]').textContent = `${kind.contract} is not in lucid.json, so the build leaves it out.`;
 }
@@ -565,7 +581,7 @@ function openForm(form, mode, value = '', focus = true) {
 }
 function closeForms(restore = false) {
   cancelFetch();
-  for (const form of [newForm, renameForm]) {
+  for (const form of [newForm, renameForm, convertForm]) {
     if (form.hidden) continue;
     form.hidden = true;
     form.closest('[data-hides]')?.querySelectorAll('[data-hidden-by-form]').forEach(el => (el.hidden = false));
@@ -596,10 +612,10 @@ function check(mode, value) {
   }
   const path = value.trim();
   if (mode === 'rename' && path === state.active) return { path };
-  if (!allowed(path)) return { problem: 'Give a path in the project, such as src/lib/Math.luc, ending with .luc, .clar or .json.' };
+  if (!allowed(path)) return { problem: 'Give a path in the project, such as src/lib/Math.luc, ending with .luc, .clar, .json or .md.' };
   if (path === 'lucid.json' || (state.files.has(path) && (mode === 'file' || path !== state.active))) return { problem: `${path} is already in the project.` };
   const listedHere = mode === 'rename' && lists().get(state.active);
-  return { path, text: listedHere ? 'Its entry in lucid.json changes with it.' : path.endsWith('.luc') ? 'A module, or a contract to add to lucid.json.' : path.endsWith('.clar') ? 'A Clarity contract, a dependency once lucid.json names it.' : 'JSON, the interface of a dependency beside its .clar.' };
+  return { path, text: listedHere ? 'Its entry in lucid.json changes with it.' : path.endsWith('.luc') ? 'A module, or a contract to add to lucid.json.' : path.endsWith('.clar') ? 'A Clarity contract, a dependency once lucid.json names it.' : path.endsWith('.md') ? 'Notes, which the build does not read.' : 'JSON, the interface of a dependency beside its .clar.' };
 }
 function hint(form) {
   const field = form.querySelector('input');
@@ -708,6 +724,8 @@ function remove(path) {
 // module in its layout, and the whole can be undone.
 let fetching = null;
 const CANCEL = new Error('cancelled');
+// The answers of the node in this page, by URL, a 404 as null: a conversion reuses them (v0.17).
+const answered = new Map();
 const hostOf = url => new URL(url).host;
 class Unanswered extends Error {}
 // The body at `url`, or null when the node does not have it (a 404).
@@ -715,10 +733,12 @@ async function answerOf(url, signal) {
   const host = hostOf(url);
   try {
     const response = await fetch(url, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
-    if (response.status === 404) return null;
+    if (response.status === 404) { answered.set(url, null); return null; }
     if (response.status === 429) throw new Unanswered(`${host} refused the request: too many requests (HTTP 429). Wait a minute, then fetch again.`);
     if (!response.ok) throw new Unanswered(`${host} answered ${`HTTP ${response.status} ${response.statusText}`.trim()}.`);
-    return await response.text();
+    const body = await response.text();
+    answered.set(url, body);
+    return body;
   } catch (e) {
     if (e instanceof Unanswered) throw e;
     if (signal.aborted) throw signal.reason?.name === 'TimeoutError' ? new Unanswered(`${host} did not answer within 60 seconds.`) : signal.reason;
@@ -818,6 +838,253 @@ function offerFetch(e) {
   return true;
 }
 
+// ---------------------------------------------------------------- convert to Lucid
+// *Convert to Lucid* (v0.17, step 17g), above a Clarity file in the editor: the file written as a
+// Lucid project as `lucidc import` writes it, by the second module of the compiler, loaded the
+// first time (lucidc-import.wasm, `lucid_import`), which decides as the command does. A dependency
+// whose name is the id of a deployed contract is imported from its id: fetched as the command
+// fetches it, the contract and those that its source names, from Hiro's API, the answers that the
+// page has had already reused, so that a contract that *Add dependency* has just fetched asks
+// nothing more. Any other Clarity file is imported as a file: the form asks its version of Clarity,
+// which the command requires; its deployment name is its name in lucid.json, or the name of the
+// file; an interface beside it, `.json` with `functions`, is given as `--interface` gives one, and
+// the Clarity dependencies of the project as `--dep` gives them. Nothing changes until the project
+// is decided: a refusal stands in Problems at its line of the file, and the project stays as it
+// was. The project opens as the draft of *Converted to Lucid*, IMPORT.md among its files, and the
+// original beside it as a dependency, so that the run panel calls both: at its id, its source and
+// its interface as served; a file under the name `NAME-original`, in the last epoch that takes its
+// version, as a contract on chain runs today (epoch 4.1 takes Clarity 7 only, 4.0 the others), and
+// not when it names a dependency that the simnet deploys after that epoch, which the page says.
+// The draft of an earlier conversion is replaced, and *Undo* gives it back.
+let converterLoad = null, converting = null;
+// The second module, loaded once; again after a failure.
+function converterLoaded() {
+  converterLoad ??= fetch(converterUrl).then(r => {
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.arrayBuffer();
+  }).then(load).catch(e => {
+    converterLoad = null;
+    throw e;
+  });
+  return converterLoad;
+}
+// What *Convert to Lucid* converts in `path`: a deployed contract by its id, or a file.
+function convertible(path) {
+  if (!path?.endsWith('.clar') || !state.files.has(path)) return null;
+  const entry = lists().get(path);
+  if (entry?.list === 'dependencies' && entry.name.includes('.')) return { path, id: entry.name };
+  const beside = readManifest(textOf(path.replace(/\.clar$/, '.json')));
+  const version = Number(String(beside?.clarity_version ?? '').replace(/^Clarity/, '')) || null;
+  const name = entry?.list === 'dependencies' ? entry.name : path.slice(path.lastIndexOf('/') + 1).replace(/\.clar$/, '');
+  return { path, name, version, interface: Array.isArray(beside?.functions) ? beside : null };
+}
+// The form that asks the version of a file, in the head of the editor; the second module loads
+// meanwhile.
+function openConvert(target, focus = true) {
+  closeForms();
+  opener = document.activeElement;
+  convertForm.hidden = false;
+  convertForm.closest('[data-hides]').querySelectorAll('[data-hidden-by-form]').forEach(el => (el.hidden = true));
+  const select = convertForm.querySelector('select');
+  select.value = target.version ? String(target.version) : '';
+  select.removeAttribute('aria-invalid');
+  convertForm.querySelector('[data-form-label]').textContent = `Convert ${target.path} to Lucid`;
+  convertForm.querySelector('[data-form-error]').hidden = true;
+  const hint = convertForm.querySelector('[data-form-hint]');
+  hint.hidden = false;
+  hint.textContent = `lucidc import ${target.path} --clarity-version N: its version changes how it reads. Deployed as ${target.name}${target.interface ? ', its interface beside it compared with the Lucid\'s' : ''}; the Clarity dependencies of the project are given to it.`;
+  converterLoaded().catch(() => { /* said at the conversion */ });
+  if (focus) select.focus();
+}
+convertForm.addEventListener('submit', e => {
+  e.preventDefault();
+  const target = convertible(state.active);
+  const select = convertForm.querySelector('select');
+  if (!target || target.id) { closeForms(); return; }
+  if (!select.value) {
+    select.setAttribute('aria-invalid', 'true');
+    const error = convertForm.querySelector('[data-form-error]');
+    error.textContent = 'Give its version of Clarity: a Clarity file does not say it, and it changes how the file reads.';
+    error.hidden = false;
+    convertForm.querySelector('[data-form-hint]').hidden = true;
+    select.focus();
+    return;
+  }
+  closeForms();
+  convertToLucid({ ...target, version: Number(select.value) });
+});
+convertForm.querySelector('select').addEventListener('change', e => {
+  e.target.removeAttribute('aria-invalid');
+  convertForm.querySelector('[data-form-error]').hidden = true;
+  convertForm.querySelector('[data-form-hint]').hidden = false;
+});
+convertForm.querySelector('[data-form-cancel]').addEventListener('click', () => closeForms(true));
+convertForm.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.preventDefault(); closeForms(true); }
+});
+convertButton.addEventListener('click', () => {
+  const target = convertible(state.active);
+  if (!target) return;
+  if (target.id) convertToLucid(target);
+  else openConvert(target);
+});
+// What the conversion is doing, under the head of the editor, with *Cancel* while it waits.
+function converted(text, cancel = false) {
+  formatNote.classList.remove('pg-fmtnote--refused');
+  formatNote.innerHTML = `${esc(text)}${cancel ? ' <button type="button" class="pg-link" data-convert-cancel>Cancel</button>' : ''}`;
+}
+function cancelConvert(said = false) {
+  if (!converting) return;
+  const run = converting;
+  converting = null;
+  run.controller.abort(CANCEL);
+  convertButton.disabled = false;
+  if (said) told('Cancelled: nothing was converted, and the project is as it was.');
+}
+formatNote.addEventListener('click', e => {
+  if (e.target.closest('[data-convert-cancel]')) cancelConvert(true);
+});
+async function convertToLucid(target) {
+  if (converting) return;
+  const run = converting = { controller: new AbortController(), target };
+  convertButton.disabled = true;
+  state.refusal = null;
+  paintProblems();
+  paintSource();
+  const started = performance.now();
+  const answers = {};
+  let out, failure = null, loaded = started, fetched = 0;
+  try {
+    if (!state.converter) {
+      converted(`Loading lucidc import for WebAssembly (${formatNote.dataset.importGzip})…`);
+      state.converter = await converterLoaded();
+      if (converting !== run) return;
+    }
+    loaded = performance.now();
+    if (target.id) {
+      for (;;) {
+        out = state.converter.import({ import: target.id, answers });
+        if (!out.next) break;
+        const { next } = out;
+        let iface = answered.get(next.interface), source = answered.get(next.source);
+        if (iface === undefined || (iface !== null && source === undefined)) {
+          converted(`Converting ${target.id}: fetching ${next.id}${next.caller ? `, which ${next.caller} names` : ''}, contract ${out.done + 1} of ${out.known}, from ${hostOf(next.interface)}…`, true);
+          const signal = AbortSignal.any([run.controller.signal, AbortSignal.timeout(60000)]);
+          iface = await answerOf(next.interface, signal);
+          source = iface === null ? null : await answerOf(next.source, signal);
+          fetched++;
+        }
+        answers[next.id] = { interface: iface, source: iface === null ? null : source };
+      }
+    } else {
+      const given = [...lists()].filter(([path, e]) => e.list === 'dependencies' && path !== target.path && state.files.has(path));
+      const files = {};
+      for (const [path] of given) for (const p of [path, path.replace(/\.clar$/, '.json')]) if (state.files.has(p)) files[p] = textOf(p);
+      out = state.converter.import({
+        file: target.path, source: textOf(target.path), clarity_version: target.version, name: target.name,
+        ...(target.interface && { interface: target.interface }),
+        dependencies: given.map(([path, e]) => ({ name: e.name, file: path })), files,
+      });
+    }
+  } catch (e) {
+    if (e === CANCEL) return;
+    failure = e instanceof Unanswered ? e.message : `lucidc import could not be loaded: ${String(e?.message ?? e)}.`;
+  }
+  if (converting !== run) return;
+  converting = null;
+  convertButton.disabled = false;
+  if (failure) { told(`Not converted: ${failure} The project is as it was.`, true); return; }
+  if (out.diagnostics) { refusedConversion(target, out.diagnostics); return; }
+  state.timings.convert = { took: performance.now() - started, load: loaded - started, contracts: Object.keys(answers).length, fetched };
+  openConverted(target, out, answers);
+}
+// A refusal: in Problems, at its line of the file when it has one, the line selected; the project
+// as it was.
+function refusedConversion(target, diagnostics) {
+  const [first, ...others] = diagnostics;
+  const file = first.file === target.id || first.file === target.path ? target.path : null;
+  const placed = first.range && file && state.files.has(file);
+  if (placed) {
+    state.refusal = { ...first, file };
+    paintSource();
+    paintProblems();
+    paintFiles();
+    selectRange(state.refusal);
+  }
+  // The contracts that a file calls are given in the page by the Clarity dependencies of its project.
+  const given = /^contracts called and not given/.test(first.message) ? ' Here, the Clarity dependencies of the project are given to the import: Add dependency fetches a deployed contract.'
+    : /is not the name of a contract/.test(first.message) ? ' Here, the name of the file is its deployment name: rename it.' : '';
+  const more = others.length ? ` (and ${counted(others.length, 'other error')})` : '';
+  told(`Not converted${placed ? `, line ${first.range.start.line}` : ''}: ${first.message}${more}.${given} The project is as it was.`, true);
+}
+// The project that the import decided, with the original beside it, opened as the draft of
+// *Converted to Lucid*, the Lucid contract in the editor.
+function openConverted(target, out, answers) {
+  const example = data.examples.find(e => e.converted);
+  const files = new Map(out.files.filter(([path]) => allowed(path)));
+  let manifest = files.get('lucid.json');
+  let original = null, apart = '';
+  if (target.id) {
+    // Not when the compiler knows it, which Clarinet deploys at its id already.
+    if (!lucidc.deps({ add: target.id, manifest }).error) {
+      const body = JSON.parse(answers[target.id].source);
+      const path = `deps/${target.id}.clar`;
+      original = { path, source: body.source, beside: answers[target.id].interface, entry: { name: target.id, source: path, publish_height: body.publish_height } };
+    }
+  } else {
+    const name = `${out.contract.slice(0, 31).replace(/[-_]+$/, '')}-original`;
+    const path = `deps/${name}.clar`;
+    const source = textOf(target.path);
+    const epoch = target.version === 7 ? '4.1' : '4.0';
+    // The contracts that it names, `.feed` by its name and `'SP….feed` by its id, as the plan of
+    // deployment reads them (wasm/clarinet/clarinet.mjs).
+    const named = new Set([...source.matchAll(/(?:'(S[0-9A-Z]+))?\.([a-zA-Z][\w-]*)/g)].map(([, issuer, n]) => (issuer ? `${issuer}.${n}` : n)));
+    const entries = readManifest(manifest)?.dependencies ?? [];
+    const metaOf = d => readManifest(files.get(plain(d.source).replace(/\.clar$/, '.json')));
+    const later = entries.find(d => typeof d?.source === 'string' && named.has(d.name) && EPOCHS.indexOf(epochOf(metaOf(d))) > EPOCHS.indexOf(epoch));
+    if (later) apart = `The original is not beside it: it names ${later.name}, which the simnet deploys in epoch ${epochOf(metaOf(later))}, and epoch ${epoch}, the last that takes Clarity ${target.version}, comes before.`;
+    else if (!files.has(path)) {
+      const beside = `${JSON.stringify({ epoch: `Epoch${epoch.replace('.', '')}`, clarity_version: `Clarity${target.version}` })}\n`;
+      original = { path, source, beside, entry: { name, source: path } };
+    }
+  }
+  if (original) {
+    const edited = lucidc.edit({ manifest, add: ['dependencies', original.entry] });
+    if (edited.manifest) {
+      manifest = edited.manifest;
+      files.set(original.path, original.source);
+      files.set(original.path.replace(/\.clar$/, '.json'), original.beside);
+    } else original = null;
+  }
+  files.set('lucid.json', manifest);
+  // The draft of an earlier conversion, which *Undo* gives back.
+  const prior = readDraft(example);
+  const before = { ...example.files };
+  for (const [path, text] of Object.entries(prior?.edits ?? {})) {
+    if (text === null) delete before[path];
+    else before[path] = text;
+  }
+  const kept = {
+    label: `Converted ${target.id ?? target.path} to Lucid.`, example, origin: prior ? 'draft' : 'example', stored: storedDraft(example),
+    files: new Map(Object.entries(before).map(([path, text]) => [path, { text, start: 0, end: 0, scroll: 0, left: 0 }])),
+    active: prior?.active ?? example.open,
+  };
+  const changes = {};
+  for (const [path, text] of files) if (example.files[path] !== text) changes[path] = text;
+  for (const path of Object.keys(example.files)) if (!files.has(path)) changes[path] = null;
+  const lucid = `src/${out.label}.luc`;
+  open(example, { changes, active: lucid, origin: 'draft' });
+  saveDraft();
+  writeHash(true);
+  state.undo = kept;
+  paintStatus();
+  const { lucid: inLucid, clarity, deployment } = out.definitions;
+  const what = [`${counted(inLucid, 'definition')} in Lucid`, `${clarity} kept in clarity blocks`, ...(deployment ? [`${counted(deployment, 'form')} run at deployment kept in a block`] : []), counted(out.migrations, 'migration')].join(', ');
+  const check = out.interface.compared ? (out.interface.same ? ' Its interface is the original\'s.' : ' Its interface is not the original\'s: IMPORT.md lists the differences.') : '';
+  const beside = original ? ` The original is beside it, ${original.path}, a dependency of the project in this page, for the run panel to call both.` : apart && ` ${apart}`;
+  told(`lucidc import wrote this project: ${what}; IMPORT.md gives each with its line and its reason.${check}${beside}`);
+}
+
 // ---------------------------------------------------------------- compiling
 function compile() {
   clearTimeout(compileTimer);
@@ -880,7 +1147,7 @@ const fetchable = d => d.message.match(/`lucidc deps add (S[0-9A-Z]+\.[A-Za-z][\
 // The problems of the build, Clarinet's among them once it has checked the project: each at its
 // place, with its origin.
 function paintProblems() {
-  const items = state.out.diagnostics.map((d, i) => `<li${fetchable(d) ? ' class="pg-problem--fetch"' : ''}><button type="button" data-problem="${i}"${d.range && state.files.has(fileOf(d)) ? '' : ' disabled'}>
+  const items = problemsOf().map((d, i) => `<li${fetchable(d) ? ' class="pg-problem--fetch"' : ''}><button type="button" data-problem="${i}"${d.range && state.files.has(fileOf(d)) ? '' : ' disabled'}>
       <span class="pg-sev pg-sev--${d.severity}">${d.severity}${d.name ? ` <code>${esc(d.name)}</code>` : ''}</span>
       <span class="pg-msg">${esc(d.message)}</span>
       <span class="pg-at">${esc(fileOf(d) ?? '')}${d.range ? `:${d.range.start.line}:${d.range.start.column}` : ''} · ${esc(d.origin)}</span></button>${fetchable(d) ? `<button type="button" class="pg-btn pg-btn--small" data-fetch="${esc(fetchable(d))}" aria-label="Fetch ${esc(fetchable(d))}">Fetch</button>` : ''}</li>`);
@@ -891,7 +1158,7 @@ function paintProblems() {
 problems.addEventListener('click', e => {
   if (offerFetch(e)) return;
   const b = e.target.closest('[data-problem]');
-  if (b) selectRange(state.out.diagnostics[Number(b.dataset.problem)]);
+  if (b) selectRange(problemsOf()[Number(b.dataset.problem)]);
 });
 
 // ---------------------------------------------------------------- Clarinet
@@ -1493,6 +1760,8 @@ async function resetChain() {
 // ---------------------------------------------------------------- examples, link, reset, download
 function open(example, { changes = null, active = null, origin = 'example', asked = null } = {}) {
   closeForms();
+  cancelConvert();
+  state.refusal = null;
   // Another example: nothing of the run panel to replay, nothing typed in it kept.
   if (example !== state.example) Object.assign(state, { steps: [], log: [], offer: null, run: null });
   state.example = example;
@@ -1524,6 +1793,9 @@ function open(example, { changes = null, active = null, origin = 'example', aske
     const out = asked ? check('dependency', asked) : null;
     if (out?.problem) refuse(newForm, out.problem);
   }
+  // To convert a Clarity file: the form that asks its version open on it, the focus left.
+  const file = example.converts && convertible(state.active);
+  if (file && !file.id) openConvert(file, false);
 }
 // The page as a link or the address asks: the files of a link, or the draft of its example
 // when they are the same or when the link has none, or the example.
@@ -1563,7 +1835,9 @@ copyButton.addEventListener('click', async e => {
 // after the example, pinned to the compiler of this page: `lucidc build` there gives the Clarity
 // of the page, or refuses another version of lucidc.
 function archive() {
-  const folder = state.example.slug;
+  // A project converted: in a folder named after its contract, as `lucidc import` names it.
+  const contract = state.example.converted && readManifest(textOf('lucid.json'))?.contracts?.[0]?.name;
+  const folder = typeof contract === 'string' && /^[\w-]+$/.test(contract) ? contract : state.example.slug;
   const files = texts();
   if (files.has('lucid.json')) {
     const pinned = lucidc.edit({ manifest: files.get('lucid.json'), set: [['lucidc'], data.version] });

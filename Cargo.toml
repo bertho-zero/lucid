@@ -18,6 +18,10 @@ tempfile = { version = "3", optional = true }
 [features]
 default = ["cli"]
 cli = ["dep:crossbeam-channel", "dep:lsp-server", "dep:lsp-types", "dep:tempfile"]
+# The second module of the playground (v0.17, step 17g): the compiler with the export
+# `lucid_import`, which the page loads when it converts a Clarity contract (wasm/build.sh). The
+# first module, loaded with the page, leaves the import out, 16% of a module that has it (gzip).
+import = []
 
 [lib]
 doctest = false

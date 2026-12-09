@@ -34,6 +34,8 @@ const sdkGzip = mb(sdkGzipBytes);
 // The weight of Clarinet's check (wasm/clarinet/build.sh), and the version of Clarinet it is built from.
 const checkGzipBytes = gzipSync(readFileSync(join(CLARINET_PKG, 'clarinet_bg.wasm')), { level: 9 }).length;
 const checkGzip = mb(checkGzipBytes);
+// The weight of the second module of lucidc, with `lucidc import`, which the page loads to convert.
+const importGzip = `${Math.round(gzipSync(readFileSync(join(SITE, 'src', 'generated', 'lucidc-import.wasm')), { level: 9 }).length / 1e3)} KB`;
 const clarinetGzip = mb(checkGzipBytes + sdkGzipBytes);
 const clarinetVersion = CLARINET_LICENCES.crates.find(c => c.name === 'clarity-repl').version;
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
@@ -92,6 +94,7 @@ const label = key => data.examples.find(e => e.key === key).label;
         <span class="pg-filehead__kind" data-file-kind data-hidden-by-form>{kind.text}</span>
         <span class="pg-grow" data-hidden-by-form></span>
         <span class="pg-filehead__actions" data-file-actions data-hidden-by-form>
+          <button type="button" class="pg-btn pg-btn--small" data-convert title="Write this contract in Lucid, as lucidc import does" data-ready disabled hidden>Convert to Lucid</button>
           <button type="button" class="pg-btn pg-btn--small" data-format aria-keyshortcuts="Shift+Alt+F" title="Format, as lucidc fmt does (Shift+Alt+F)" data-ready disabled>Format</button>
           <button type="button" class="pg-btn pg-btn--small" data-rename-file data-ready disabled>Rename</button>
           <button type="button" class="pg-btn pg-btn--small" data-delete-file data-ready disabled>Delete</button>
@@ -104,12 +107,23 @@ const label = key => data.examples.find(e => e.key === key).label;
           <p class="pg-form__hint" id="pg-rename-hint" data-form-hint></p>
           <p class="pg-form__error" id="pg-rename-error" data-form-error role="alert" hidden></p>
         </form>
+        <form class="pg-form pg-form--inline" data-convert-form hidden>
+          <label class="pg-form__label" for="pg-convert-version" data-form-label>Convert to Lucid</label>
+          <select class="pg-form__input pg-form__select" id="pg-convert-version" aria-describedby="pg-convert-hint pg-convert-error">
+            <option value="">Its version of Clarity…</option>
+            {[1, 2, 3, 4, 5, 6, 7].map(n => <option value={n}>Clarity {n}</option>)}
+          </select>
+          <button type="submit" class="pg-btn pg-btn--primary pg-btn--small">Convert</button>
+          <button type="button" class="pg-btn pg-btn--small" data-form-cancel>Cancel</button>
+          <p class="pg-form__hint" id="pg-convert-hint" data-form-hint></p>
+          <p class="pg-form__error" id="pg-convert-error" data-form-error role="alert" hidden></p>
+        </form>
       </div>
       <div class="pg-offer" data-offer hidden>
         <p data-offer-text></p>
         <button type="button" class="pg-btn pg-btn--small" data-add>Add to lucid.json</button>
       </div>
-      <p class="pg-fmtnote" data-format-note role="status"></p>
+      <p class="pg-fmtnote" data-format-note data-import-gzip={importGzip} role="status"></p>
       <div class="pg-scroll" id="pg-source-panel">
         <div class="pg-stack">
           <div class="pg-gutter pg-code" aria-hidden="true" data-lines={count}>{Array.from({ length: count }, (_, i) => i + 1).join('\n')}</div>
@@ -149,7 +163,7 @@ const label = key => data.examples.find(e => e.key === key).label;
     <p class="pg-foot">
       The project is built in your browser by lucidc {data.version}, compiled to WebAssembly, as <code>lucidc build</code> builds it.
       Your changes stay in this browser, a draft for each example; a link carries them, and <i>Download project</i> saves the project.
-      Your browser asks <a href="https://docs.hiro.so/">Hiro's API</a> directly for the deployed contracts that <i>Add dependency</i> fetches.
+      Your browser asks <a href="https://docs.hiro.so/">Hiro's API</a> directly for the deployed contracts that <i>Add dependency</i> fetches and <i>Convert to Lucid</i> converts.
       The Clarity is validated and linted by Clarinet {clarinetVersion}'s check, built for WebAssembly from its source, and run by the <a href={SDK_LICENCES[0].home}>Clarinet SDK for the Web</a> {sdkVersion}, both under the GPL-3.0 (<a href={`${base}${CLARINET_LICENCES.licence.file}`}>its text</a>; <a href={`${base}licences/`}>their sources and what they bundle</a>).
       <noscript>The playground needs JavaScript and WebAssembly.</noscript>
     </p>

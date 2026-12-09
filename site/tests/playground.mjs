@@ -30,7 +30,11 @@
 // *Reset chain* gives a new simnet, and Replay the calls made since. The projects to start from:
 // an empty project, its draft, its link and its download, and a deployed contract fetched into
 // one from the select or from a link `#deployed=…`, which asks nothing of Hiro's API until the
-// reader fetches. No request leaves the test.
+// reader fetches. Convert to Lucid (v0.17, step 17g): a deployed contract fetched, then converted
+// with no request more, and a Clarity file, its version asked, each the project that `lucidc import`
+// writes, opened as the draft of Converted to Lucid with the original beside it, validated, both
+// called; its link, Undo, its download built by `lucidc build`; a refusal at its line, the project
+// untouched. No request leaves the test.
 // Prints what it measured: the loads, the first compilation, a keystroke, the validations, and the
 // time from the navigation to the first validation.
 //
@@ -157,13 +161,13 @@ try {
   // the editor.
   const groups = await page.locator('#pg-example optgroup').evaluateAll(gs => gs.map(g => [g.label, [...g.querySelectorAll('option')].map(o => [o.value, o.textContent])]));
   assert.deepEqual(groups, [
-    ['Start', [['example=empty', 'Empty project'], ['example=deployed', 'From a deployed contract…']]],
+    ['Start', [['example=empty', 'Empty project'], ['example=deployed', 'From a deployed contract…'], ['example=clarity', 'Clarity file…'], ['example=converted', 'Converted to Lucid']]],
     ['Projects', [['template=token', 'Clarity Coin — SIP-010 token'], ['template=nft', 'Collectible — NFT'], ['template=marketplace', 'Marketplace — NFT sold for Clarity Coin'], ['template=dao', 'DAO — with its council']]],
     ['Single contracts', [['example=token', 'Token'], ['example=asset-reader', 'Asset Reader'], ['example=fallback', 'Fallback']]],
   ]);
   const keys = groups.flatMap(([, options]) => options.map(([key]) => key));
   assert.equal(await page.locator('#pg-example option').count(), keys.length, 'an example outside the groups');
-  // The projects to start from are tried in section 18.
+  // The projects to start from are tried in sections 18 and 19.
   const starts = groups[0][1].map(([key]) => key);
   // On a narrow screen, the same select, within the screen, the longest name in it.
   const narrow = watch(await (await browser.newContext({ viewport: { width: 360, height: 780 } })).newPage());
@@ -1271,12 +1275,210 @@ try {
   assert.equal(toHiro.length, 4);
   await starting.context().close();
 
+  // 19. Convert to Lucid (v0.17, step 17g), by the second module of the compiler, which the page
+  // loads the first time. A deployed contract that From a deployed contract… has fetched, Hiro's
+  // API routed as in section 15: converted from the head of its file with no request more, into the
+  // project that `lucidc import` writes from the same answers (the routes' contracts written into a
+  // node on disk), opened as the draft of Converted to Lucid, IMPORT.md among its files, the
+  // original beside it at its id; validated by Clarinet, the Lucid contract and the original called,
+  // the same result; its link opened in another browser; the same after a reload, its contracts
+  // fetched again, the progress said; Undo. Then a contract pasted into the Clarity file of Clarity
+  // file…, its version asked: the project of `lucidc import contract.clar --clarity-version 2`,
+  // its `clarity { }` block with its reason, the original beside it as `contract-original` in
+  // Clarity 2, in epoch 4.0, both called; its download built by `lucidc build`. A refusal at its line, under
+  // Problems, the project untouched.
+  const node = join(scratch, 'node');
+  for (const [id, contract] of Object.entries(deployedHere)) {
+    const [address, name] = id.split('.');
+    for (const kind of ['interface', 'source']) mkdirSync(join(node, 'v2/contracts', kind, address), { recursive: true });
+    writeFileSync(join(node, 'v2/contracts/interface', address, name), served(id));
+    writeFileSync(join(node, 'v2/contracts/source', address, name), JSON.stringify({ source: contract.source, publish_height: contract.height, proof: '' }));
+  }
+  // What `lucidc import` writes, by path: the files of its report, read from its folder.
+  const imported = (args, cwd) => {
+    const run = spawnSync(LUCIDC, ['import', ...args, '--message-format', 'json'], { cwd, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    const report = JSON.parse(run.stdout);
+    return Object.fromEntries(report.files.map(path => [path, readFileSync(join(cwd, report.out, path), 'utf8')]));
+  };
+  const nativeOracle = imported([ORACLE, '--api', `file://${node}`, '--out', 'oracle'], scratch);
+  const converting = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
+  await converting.route(HIRO, hiro);
+  toHiro.length = 0;
+  await converting.goto(`${playground}#example=deployed`);
+  await converting.locator('[data-lucid][data-state="ok"]').waitFor({ timeout: 30000 });
+  await converting.fill('#pg-new-input', ORACLE);
+  await rebuilt(converting, () => converting.press('#pg-new-input', 'Enter'));
+  assert.equal(toHiro.length, 4);
+  await converting.waitForFunction(() => location.hash.startsWith('#example=deployed&edits='));
+  const fetchedLink = await converting.evaluate(() => location.hash);
+  assert.equal(await converting.evaluate(() => window.__playground.active), `deps/${ORACLE}.clar`);
+  // The button in the head of the file, within it whatever the length of the path.
+  const convertBox = await converting.locator('[data-convert]').boundingBox();
+  const headBox = await converting.locator('.pg-filehead').boundingBox();
+  assert.ok(convertBox && convertBox.x + convertBox.width <= headBox.x + headBox.width, `Convert to Lucid is outside the head of the file: ${JSON.stringify([convertBox, headBox])}`);
+  assert.ok(await converting.locator('[data-convert]').isHidden() === false);
+  await converting.click('[data-convert]');
+  await converting.waitForFunction(() => window.__playground.example.key === 'example=converted', null, { timeout: 60000 });
+  assert.equal(toHiro.length, 4, 'the conversion asks Hiro\'s API again for what the page has fetched');
+  assert.equal(await converting.locator('#pg-example').inputValue(), 'example=converted');
+  assert.equal(await converting.evaluate(() => window.__playground.active), 'src/PriceOracle.luc');
+  const oracleTimings = await converting.evaluate(() => window.__playground.timings.convert);
+  const convertedOracle = await projectOf(converting);
+  // The same, but for the node, on disk here, Hiro's API for the page.
+  for (const [path, text] of Object.entries(nativeOracle)) {
+    if (path === '.gitignore' || path === 'lucid.json') continue;
+    assert.equal(convertedOracle[path], text.replace(`file://${node}`, 'https://api.hiro.so'), `${path} is not what lucidc import writes`);
+  }
+  assert.equal(convertedOracle['lucid.json'], nativeOracle['lucid.json'].replace(/\n {2}\]\n\}\n$/, `,\n${entryOf(ORACLE, 42)}\n  ]\n}\n`), 'lucid.json is not that of lucidc import with the original added');
+  assert.equal(convertedOracle[`deps/${ORACLE}.clar`], deployedHere[ORACLE].source);
+  assert.equal(convertedOracle[`deps/${ORACLE}.json`], served(ORACLE));
+  assert.deepEqual(Object.keys(convertedOracle).sort(), [...Object.keys(nativeOracle).filter(p => p !== '.gitignore'), `deps/${ORACLE}.clar`, `deps/${ORACLE}.json`].sort());
+  assert.match(convertedOracle['IMPORT.md'], new RegExp(`^# The import of \`price-oracle\`\n\n\\[src/PriceOracle\\.luc\\]\\(src/PriceOracle\\.luc\\) is the Lucid of the contract \`${ORACLE.replace('.', '\\.')}\`, deployed in Clarity 3 at height 42, as https://api\\.hiro\\.so serves it`));
+  assert.match(await converting.locator('[data-files] [data-path="IMPORT.md"]').textContent(), /what lucidc import did/);
+  assert.match(await converting.locator('[data-format-note]').textContent(), new RegExp(`^lucidc import wrote this project: 2 definitions in Lucid, 0 kept in clarity blocks, 0 migrations; .* Its interface is the original's\\. The original is beside it, deps/${ORACLE.replace('.', '\\.')}\\.clar`));
+  assert.match(await converting.locator('[data-status]').textContent(), new RegExp(`Converted ${ORACLE.replace('.', '\\.')} to Lucid\\.\\s*Undo`));
+  assert.match(await converting.locator('[data-about]').textContent(), /The simnet starts empty, not from the state of the contract on chain\.$/);
+  await converting.waitForFunction(() => location.hash.startsWith('#example=converted&edits='));
+  assert.ok(await converting.evaluate(() => localStorage.getItem('lucid-playground:example=converted')), 'the project converted has no draft of its own');
+  // Validated by Clarinet, then called: the Lucid contract and the original, deployed at its id.
+  await converting.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
+  await converting.locator('[data-call]').waitFor({ timeout: 120000 });
+  assert.deepEqual(await converting.locator('[data-contract] option').allTextContents(), ['price-oracle', FEED, ORACLE]);
+  assert.equal(await converting.inputValue('[data-contract]'), 'price-oracle', 'the run panel is not on the contract converted');
+  const callOn = async (page, contract, fn, args = []) => {
+    await page.selectOption('[data-contract]', contract);
+    await page.selectOption('[data-fn]', fn);
+    for (const [i, v] of args.entries()) await page.fill(`[data-arg="${i}"]`, v);
+    const count = await page.locator('[data-log] > li').count();
+    await page.click('[data-go]');
+    await page.locator('[data-log] > li').nth(count).waitFor();
+    return page.locator('[data-log] > li .pg-log__result').first().textContent();
+  };
+  assert.equal(await callOn(converting, 'price-oracle', 'get-price'), 'ok(100)');
+  assert.equal(await callOn(converting, ORACLE, 'get-price'), 'ok(100)');
+  // Its link, in another browser: the same project, nothing asked of Hiro's API.
+  const convertedLink = await converting.evaluate(() => location.hash);
+  const linkedConverted = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
+  await linkedConverted.route(HIRO, hiro);
+  await linkedConverted.goto(`${playground}${convertedLink}`);
+  await linkedConverted.locator('[data-lucid][data-state="ok"]').waitFor({ timeout: 30000 });
+  assert.deepEqual(await projectOf(linkedConverted), convertedOracle, 'the link does not carry the project converted');
+  await linkedConverted.context().close();
+  assert.equal(toHiro.length, 4, 'a link to a project converted asks Hiro\'s API');
+  // The project fetched opened from its link in another browser, which has no answer of Hiro's
+  // API: the conversion asks for the contracts again, the progress said, and writes the same.
+  const reloaded = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
+  await reloaded.route(HIRO, hiro);
+  await reloaded.goto(`${playground}${fetchedLink}`);
+  await reloaded.locator('[data-lucid][data-state="ok"]').waitFor({ timeout: 30000 });
+  await open(reloaded, `deps/${ORACLE}.clar`);
+  let letGoConvert = holding(/source\/SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF\/price-feed/);
+  await reloaded.click('[data-convert]');
+  await reloaded.waitForFunction(() => /fetching .*price-feed/.test(document.querySelector('[data-format-note]').textContent));
+  assert.match(await reloaded.locator('[data-format-note]').textContent(), new RegExp(`^Converting ${ORACLE.replace('.', '\\.')}: fetching ${FEED.replace('.', '\\.')}, which ${ORACLE.replace('.', '\\.')} names, contract 2 of 2, from api\\.hiro\\.so…\\s*Cancel$`));
+  letGoConvert();
+  held = null;
+  await reloaded.waitForFunction(() => window.__playground.example.key === 'example=converted', null, { timeout: 60000 });
+  assert.equal(toHiro.length, 8, 'the conversion does not ask Hiro\'s API for the contracts');
+  assert.deepEqual(await projectOf(reloaded), convertedOracle, 'the conversion after a reload writes another project');
+  await reloaded.context().close();
+
+  // Undo: the draft of Converted to Lucid as it was, none.
+  await rebuilt(converting, () => converting.click('[data-status] [data-undo]'));
+  assert.deepEqual(await projectOf(converting), blank, 'Undo does not give back the draft that the conversion replaced');
+  assert.equal(await converting.evaluate(() => localStorage.getItem('lucid-playground:example=converted')), null);
+
+  // A Clarity file, its version asked by the form, open on it; the focus left on the select.
+  await converting.focus('#pg-example');
+  await converting.selectOption('#pg-example', 'example=clarity');
+  assert.equal(await converting.evaluate(() => window.__playground.active), 'contract.clar');
+  assert.ok(await converting.locator('[data-convert-form]').isVisible(), 'the form of Convert to Lucid is not open on the Clarity file');
+  assert.equal(await converting.locator('[data-convert-form] [data-form-label]').textContent(), 'Convert contract.clar to Lucid');
+  assert.equal(await converting.evaluate(() => document.activeElement.id), 'pg-example', 'the select loses the focus');
+  assert.deepEqual(Object.keys(await projectOf(converting)).sort(), ['contract.clar', 'lucid.json', 'src/Main.luc']);
+  // Pasted in place of the counter: a contract written for this test, in Clarity 2.
+  const pasted = ';; A counter and its start (Clarity 2), pasted.\n(define-constant err-too-big (err u100))\n(define-data-var count uint u0)\n(define-data-var started uint u0)\n\n;; Run once, at deployment.\n(var-set started block-height)\n\n' +
+    '(define-public (add (n uint))\n  (begin\n    (asserts! (< n u10) err-too-big)\n    (var-set count (+ (var-get count) n))\n    (ok (var-get count))))\n\n(define-read-only (get-count) (var-get count))\n\n(define-read-only (age)\n  (- block-height (var-get started)))\n';
+  await rebuilt(converting, () => converting.locator('textarea').fill(pasted));
+  assert.ok(await converting.locator('[data-convert-form]').isVisible(), 'an edit closes the form of Convert to Lucid');
+  const clarityFile = await projectOf(converting);
+  assert.equal(clarityFile['contract.clar'], pasted);
+  await converting.click('[data-convert-form] [type="submit"]');
+  assert.equal(await converting.locator('[data-convert-form] [data-form-error]').textContent(), 'Give its version of Clarity: a Clarity file does not say it, and it changes how the file reads.');
+  mkdirSync(join(scratch, 'file'));
+  writeFileSync(join(scratch, 'file', 'contract.clar'), clarityFile['contract.clar']);
+  const nativeFile = imported(['contract.clar', '--clarity-version', '2'], join(scratch, 'file'));
+  await converting.selectOption('#pg-convert-version', '2');
+  await converting.click('[data-convert-form] [type="submit"]');
+  await converting.waitForFunction(() => window.__playground.active === 'src/Contract.luc', null, { timeout: 60000 });
+  const fileTimings = await converting.evaluate(() => window.__playground.timings.convert);
+  const convertedFile = await projectOf(converting);
+  for (const [path, text] of Object.entries(nativeFile)) {
+    if (path === '.gitignore' || path === 'lucid.json') continue;
+    assert.equal(convertedFile[path], text, `${path} is not what lucidc import writes`);
+  }
+  assert.deepEqual(JSON.parse(convertedFile['lucid.json']), { ...JSON.parse(nativeFile['lucid.json']), dependencies: [{ name: 'contract-original', source: 'deps/contract-original.clar' }] });
+  assert.equal(convertedFile['deps/contract-original.clar'], clarityFile['contract.clar']);
+  assert.equal(convertedFile['deps/contract-original.json'], '{"epoch":"Epoch40","clarity_version":"Clarity2"}\n');
+  assert.ok(convertedFile['src/Contract.luc'].includes('    // lucidc import: code run at deployment: Lucid has no form for it'), convertedFile['src/Contract.luc']);
+  assert.ok(convertedFile['src/Contract.luc'].includes('    clarity {\n        (var-set started tenure-height)\n    }\n'), convertedFile['src/Contract.luc']);
+  assert.match(convertedFile['IMPORT.md'], /\| code run at deployment: Lucid has no form for it/);
+  assert.match(await converting.locator('[data-format-note]').textContent(), /^lucidc import wrote this project: 6 definitions in Lucid, 0 kept in clarity blocks, 1 form run at deployment kept in a block, 2 migrations; .* The original is beside it, deps\/contract-original\.clar/);
+  await converting.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
+  await converting.locator('[data-call]').waitFor({ timeout: 120000 });
+  assert.deepEqual(await converting.locator('[data-contract] option').allTextContents(), ['contract', 'contract-original']);
+  // The same results: the original's written with their `u`, its source the only type of its
+  // results, as for any Clarity dependency without its interface.
+  assert.equal(await callOn(converting, 'contract', 'add', ['5']), 'ok(5)');
+  assert.equal(await callOn(converting, 'contract-original', 'add', ['5']), 'ok(5u)');
+  assert.equal(await callOn(converting, 'contract', 'add', ['12']), 'err(100)');
+  assert.equal(await callOn(converting, 'contract-original', 'add', ['12']), 'err(100u)');
+  assert.equal(await callOn(converting, 'contract', 'get-count'), '5');
+  assert.equal(await callOn(converting, 'contract-original', 'get-count'), '5u');
+  // Its download, in a folder named after the contract, built by `lucidc build` to the Clarity of
+  // the page, Clarinet validating the original in Clarity 2 beside it.
+  const [convertedZip] = await Promise.all([converting.waitForEvent('download'), converting.click('[data-download]')]);
+  assert.equal(convertedZip.suggestedFilename(), 'contract.zip');
+  const convertedEntries = unzip(readFileSync(await convertedZip.path()));
+  assert.deepEqual([...convertedEntries.keys()].sort(), ['.gitignore', 'IMPORT.md', 'deps/contract-original.clar', 'deps/contract-original.json', 'lucid.json', 'src/Contract.luc'].map(p => `contract/${p}`).sort());
+  for (const [path, text] of convertedEntries) {
+    mkdirSync(dirname(join(scratch, 'downloaded', path)), { recursive: true });
+    writeFileSync(join(scratch, 'downloaded', path), text);
+  }
+  const convertedBuild = spawnSync(LUCIDC, ['build'], { cwd: join(scratch, 'downloaded', 'contract'), encoding: 'utf8' });
+  assert.equal(convertedBuild.status, 0, convertedBuild.stderr);
+  assert.equal(readFileSync(join(scratch, 'downloaded', 'contract', 'contracts', 'contract.clar'), 'utf8'), (await built(converting)).contracts[0].clarity);
+
+  // Refused: `at-block`, at its line in Problems, the line selected, the project untouched.
+  await converting.selectOption('#pg-example', 'example=clarity');
+  const past = '(define-data-var n uint u0)\n(define-read-only (past) (at-block 0x0101010101010101010101010101010101010101010101010101010101010101 (var-get n)))\n';
+  await rebuilt(converting, () => converting.locator('textarea').fill(past));
+  const untouched = await projectOf(converting);
+  await converting.selectOption('#pg-convert-version', '2');
+  await converting.click('[data-convert-form] [type="submit"]');
+  await converting.waitForFunction(() => window.__playground.refusal, null, { timeout: 60000 });
+  assert.equal(await converting.locator('#pg-example').inputValue(), 'example=clarity');
+  assert.deepEqual(await projectOf(converting), untouched, 'a refusal changed the project');
+  assert.match(await converting.locator('[data-format-note]').textContent(), /^Not converted, line 2: the import is refused: `at-block` reads the state of a past block: .* The project is as it was\.$/);
+  const refusedRow = await converting.locator('[data-problems] li').first().textContent();
+  assert.match(refusedRow, /the import is refused: `at-block`/);
+  assert.match(refusedRow, /contract\.clar:2:1 · import/);
+  assert.match(await converting.locator('[data-files] [data-path="contract.clar"]').textContent(), /1 error/);
+  assert.equal(await converting.evaluate(() => { const t = document.querySelector('textarea'); return t.value.slice(t.selectionStart, t.selectionEnd); }), past.split('\n')[1], 'the line refused is not selected');
+  assert.deepEqual(JSON.parse(await converting.evaluate(() => localStorage.getItem('lucid-playground:example=converted'))).edits['src/Contract.luc'], convertedFile['src/Contract.luc'], 'a refusal replaced the project converted before');
+  // An edit takes the refusal away.
+  await converting.locator('textarea').press('End');
+  await rebuilt(converting, () => converting.keyboard.type(' '));
+  assert.equal(await converting.locator('[data-problems] li').count(), 0, 'the refusal stays after an edit');
+  await converting.context().close();
+
   const timings = await page.evaluate(() => window.__playground.timings);
   assert.deepEqual(errors, [], 'errors in the page');
   assert.deepEqual(outside, [], 'requests outside the site');
   const t = v => `${Math.round(v)} ms`;
   const token1 = timings.validations.find(v => v.accepted && v.contracts === 1);
-  console.log(`playground: ${keys.length} examples in ${groups.length} groups (4 templates of lucidc new, without deny_warnings, and 2 projects to start from) built to the 9 contracts of examples/clarity/, the select within a narrow screen; errors underlined and listed with their file in a contract (src/Token.luc:${line}:${column}), a module and lucid.json, a missing dependency at its source; ` +
+  console.log(`playground: ${keys.length} examples in ${groups.length} groups (4 templates of lucidc new, without deny_warnings, and 4 projects to start from) built to the 9 contracts of examples/clarity/, the select within a narrow screen; errors underlined and listed with their file in a contract (src/Token.luc:${line}:${column}), a module and lucid.json, a missing dependency at its source; ` +
     `a warning listed with the Clarity built (${warningAt}), refused once lucid.json denies warnings; ` +
     `New contract and Add to lucid.json in the manifest's layout, a rename and a deletion with it, undone; a project's link and 3 links of the old playground opened; a link of ${length.toLocaleString('en')} characters given up for a .zip built by lucidc build to the page's Clarity; a draft kept, not replaced by a link until an edit, reset and undone, and one that denies warnings kept; ` +
     `Clarinet's check loaded by itself while they compiled, then the token validated with no click and the SDK loaded, mint, balance and a refused mint called, the marketplace validated (3 contracts) and collectible called, a recursion refused by lucidc at its call (${recursionAt}); a failed load of each retried; nothing loaded under save-data until the button; ` +
@@ -1284,6 +1486,7 @@ try {
     `a dependency added with the contract that it calls (${fetchTimings.contracts} contracts in ${t(fetchTimings.took)}, routed) as lucidc deps add adds it, called from Lucid, validated and called, undone and added again, carried by a link, another fetched from its error into the source that lucid.json gives, a known contract refused, a 404 on testnet, the network gone, a 429 and a cancel leaving the project as it was; ` +
     `the run panel in Lucid, a call with an argument of each kind (uint, int, a checkbox, a principal from the list and one typed, a string, a buffer, an optional, a list, a struct), its result in Lucid then in Clarity, the switch kept after a reload, arguments refused at their field in Clarity and in Lucid, an STX transfer by wallet_1 with its cost and the balances it changed, 10 blocks advanced, a call refused, 4 calls and an advance replayed after a change, the chain reset (the project deployed again in ${t(resetTook)}) and the call made since replayed alone; ` +
     `the empty project built with no warning and validated with no lint, its draft, its link, Reset and its download built by lucidc build; a deployed contract started from in one step from the select and called at once, its draft apart, and from a link #deployed=…, which asks nothing of Hiro's API before the reader fetches; ` +
+    `Convert to Lucid on the deployed contract fetched, with no request more, the project of lucidc import and the original beside it at its id, validated, both called, its link and Undo (${t(oracleTimings.took)}, the second module loaded in ${t(oracleTimings.load)}), the same after a reload, its contracts fetched again, then on Clarity pasted into a Clarity file, its version asked, its clarity block with its reason, both called, its download built by lucidc build (${t(fileTimings.took)}), and at-block refused at its line, the project untouched; ` +
     `a contract formatted as lucidc fmt formats it by the button (${formatModule.toFixed(1)} ms in the module, ${t(formatTook)} for the click), the caret at its token, carried by the draft and a link, undone by Ctrl+Z and by Undo, formatted by Shift+Alt+F, a formatted file left as it is, a syntax error refused as lucidc fmt refuses it, no Format for lucid.json and a Clarity file · ` +
     `ready in ${t(ready)} (compiler and data ${t(timings.load)}, first build ${t(timings.firstCompile)} after the navigation), a build ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), ` +
     `Clarinet's check loaded in ${t(checkLoad)}, then the SDK in ${t(sdkLoad)} while the check validates (on the button, nothing held back), a validation ${t(token1.took)} (the SIP traits and the token checked, then given to lucidc), ${t(market.took)} for the marketplace, ` +

@@ -1,7 +1,8 @@
 // The core of `lucidc import` (v0.17, step 17d): a Clarity contract in, a Lucid contract out,
 // with the report of what could not be written in Lucid. Outside the feature `cli`, as
-// `verify.rs` is, so that the playground can call it (step 17g); the command, the fetching and
-// the project written are step 17e, in import/cli.rs.
+// `verify.rs` is, so that the playground calls it (step 17g, `lucid_import`); the project written
+// and its check are import/project.rs, shared by the command (step 17e, import/cli.rs) and the
+// playground.
 //
 // Exact or refused. Every version of Clarity is read; what has no exact form in Clarity 7, the
 // only target, refuses the import with its reason: `at-block` (nothing in Clarity 5 and later
@@ -42,10 +43,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-// The command, `lucidc import ADDRESS.name | FILE.clar` (step 17e): the network, the project
-// written and its check.
+// The command, `lucidc import ADDRESS.name | FILE.clar` (step 17e): the network and the folder
+// written.
 #[cfg(feature = "cli")]
 pub mod cli;
+// The project that the import writes, its check and its report, which the command and the
+// playground share (step 17g).
+pub mod project;
 
 // What the import reads.
 pub struct Input<'a> {

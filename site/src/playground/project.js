@@ -8,7 +8,8 @@
 // the build leaves out until it is added. A `.clar` that it lists in `dependencies` is a Clarity
 // dependency, and the `.json` beside it its interface. A deployed contract that it lists, named
 // `ADDRESS.name`, whose source or interface the project lacks, is listed as missing, with *Fetch*
-// (v0.16, step 16b-3).
+// (v0.16, step 16b-3). A `.md` is notes, which the build does not read: `IMPORT.md`, what `lucidc
+// import` did (v0.17, step 17g).
 
 export const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -23,9 +24,9 @@ export function plain(path) {
   return out.join('/');
 }
 // Whether the page takes `path` for a file of a project: plain, inside the folder, a source, a
-// Clarity file or JSON.
+// Clarity file, JSON or notes in Markdown.
 export const allowed = path => typeof path === 'string' && path === plain(path) && !path.split('/').includes('..')
-  && /^[\w.-]+(?:\/[\w.-]+)*\.(luc|clar|json)$/.test(path);
+  && /^[\w.-]+(?:\/[\w.-]+)*\.(luc|clar|json|md)$/.test(path);
 // The language of a file, for the highlighting.
 export const language = path => path.endsWith('.luc') ? 'lucid' : path.endsWith('.clar') ? 'clarity' : path.endsWith('.json') ? 'json' : 'text';
 
@@ -72,6 +73,7 @@ export function kindOf(path, text, lists) {
   }
   if (path.endsWith('.json') && lists.get(path.replace(/\.json$/, '.clar'))?.list === 'dependencies') return { kind: 'interface', text: 'interface of a dependency' };
   if (path.endsWith('.clar')) return { kind: 'clarity', text: 'Clarity, not in lucid.json' };
+  if (path.endsWith('.md')) return { kind: 'file', text: path === 'IMPORT.md' ? 'what lucidc import did' : 'notes' };
   return { kind: 'file', text: 'JSON' };
 }
 // The deployed contracts that the manifest lists and whose files the project lacks, its source or

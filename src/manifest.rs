@@ -615,6 +615,9 @@ fn read_again(out: &str, expected: &Value) -> Result<String, String> {
 
 // The version of this compiler, as `lucidc --version` prints it.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+// The .gitignore of a project, which `lucidc new` and `lucidc import` write beside the manifest:
+// the generations of `lucidc build`.
+pub const IGNORED: &str = "build/\n";
 // The `lucidc` field of a manifest: an exact version, `MAJOR.MINOR.PATCH` with an optional
 // pre-release (`0.17.0-dev`, a build between two releases), which must be this one.
 // `format`: for `lucidc fmt`, whose layout may change between versions as the Clarity may.

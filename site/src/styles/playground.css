@@ -88,12 +88,14 @@ button.pg-tab:hover { color: var(--lx-ink); }
 /* The editor: the head of its file, what it is and its actions, or the rename; an offer. */
 .pg-source { grid-area: source; }
 .pg-filehead { gap: 6px 10px; padding: 0 8px 0 16px; }
-.pg-filehead__path { font: 600 0.8125rem/1.2 var(--lx-mono); color: var(--lx-ink); white-space: nowrap; }
-.pg-filehead__kind { font-size: 0.75rem; white-space: nowrap; }
-.pg-filehead__actions { display: flex; gap: 6px; }
+.pg-filehead__path { font: 600 0.8125rem/1.2 var(--lx-mono); color: var(--lx-ink); white-space: nowrap; min-width: 4rem; overflow: hidden; text-overflow: ellipsis; }
+.pg-filehead__kind { font-size: 0.75rem; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; flex-shrink: 100; }
+.pg-filehead__actions { display: flex; gap: 6px; flex: none; }
 .pg-form--inline { display: flex; flex-wrap: wrap; align-items: center; flex: 1 1 auto; gap: 4px 6px; padding: 6px 0; }
 .pg-form--inline .pg-form__input { flex: 1; min-width: 10rem; }
 .pg-form--inline .pg-form__hint, .pg-form--inline .pg-form__error { flex-basis: 100%; }
+.pg-form--inline .pg-form__select { flex: 0 1 auto; min-width: 12rem; font-family: var(--lx-font); }
+.pg-form--inline .pg-form__label { white-space: nowrap; }
 .pg-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 7px 16px; background: var(--lx-warn-soft); border-bottom: 1px solid var(--lx-rule); font-size: 0.8125rem; }
 .pg-offer p { margin: 0; color: var(--lx-ink); }
 /* What Format says when it changes nothing (v0.16, step 16d), styled as the note over the Clarity

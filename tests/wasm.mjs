@@ -10,7 +10,10 @@
 // `clarinet check` on each project, and, once wasm/clarinet/build.sh has built it, Clarinet's
 // check for the playground compared with `clarinet check`; and through `format` (v0.16, step 16d),
 // every source of the repository and variants of them formatted as `lucidc fmt` formats them, or
-// refused as it refuses them.
+// refused as it refuses them; and through `import` (v0.17, step 17g), in the second module
+// (lucidc-import.wasm), which the first does not have, the cases of tests/import and contracts
+// of a node on disk imported as `lucidc import` imports them: the same files, report and
+// refusals.
 //
 // The native compiler runs each program with Clarinet and `--message-format json`, and builds
 // each project, copied into a folder of its own, with `lucidc build`. The module must give, with
@@ -36,8 +39,9 @@
 // check` for each contract and dependency, and, given to the module, those of `lucidc build`.
 //
 // Usage: node tests/wasm.mjs   (LUCID_WASM: the module, target/wasm32-unknown-unknown/wasm/
-// lucidc.wasm by default; CLARINET_PKG: the folder of Clarinet's check, target/clarinet/pkg by
-// default, left out when it is not built; LUCIDC and CLARINET as for the other suites)
+// lucidc.wasm by default; LUCID_IMPORT_WASM: the second module, lucidc-import.wasm beside it;
+// CLARINET_PKG: the folder of Clarinet's check, target/clarinet/pkg by default, left out when it
+// is not built; LUCIDC and CLARINET as for the other suites)
 import assert from 'node:assert/strict';
 import {execFile, spawnSync} from 'node:child_process';
 import {chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
@@ -56,6 +60,10 @@ const compiler = bin(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = bin(process.env.CLARINET || 'clarinet');
 const wasm = resolve(process.env.LUCID_WASM || join(root, 'target/wasm32-unknown-unknown/wasm/lucidc.wasm'));
 assert.ok(existsSync(wasm), `${wasm} is missing: build it with wasm/build.sh`);
+// The second module (v0.17, step 17g): the same compiler with `lucid_import`, which the page loads
+// to convert a Clarity contract.
+const importWasm = resolve(process.env.LUCID_IMPORT_WASM || join(dirname(wasm), 'lucidc-import.wasm'));
+assert.ok(existsSync(importWasm), `${importWasm} is missing: build it with wasm/build.sh`);
 const clarinetPkg = resolve(process.env.CLARINET_PKG || join(root, 'target/clarinet/pkg'));
 const temporary = temporaryFolder('lucid-wasm-');
 // Clarinet for the native builds of the projects: each report of `check --output json` also
@@ -79,6 +87,13 @@ const started = performance.now();
 const lucidc = await load(bytes);
 const instantiation = performance.now() - started;
 assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(bytes)), [], 'the module imports nothing');
+assert.equal(lucidc.import, undefined, 'the first module has the import, which the page loads apart');
+const importBytes = readFileSync(importWasm);
+const importStarted = performance.now();
+const converter = await load(importBytes);
+const importInstantiation = performance.now() - importStarted;
+assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(importBytes)), [], 'the second module imports nothing');
+assert.equal(typeof converter.import, 'function', 'the second module has no import');
 
 // A program: the file compiled, the folder it is compiled in, the arguments after it, and the
 // files the module is given, by the path the compiler reads them at.
@@ -852,6 +867,149 @@ const formatTimes = Object.fromEntries(['examples/Collectible.luc', 'corpus/esbe
   return [file, {bytes: Buffer.byteLength(source), first: runs[0], median: sorted[10]}];
 }));
 
+// The import (v0.17, step 17g): the second module, given what `lucidc import` reads, writes the
+// same project. The 41 cases of tests/import, each as a file with its version, the contracts that
+// it calls given (`--dep`, their interfaces beside them), once with its interface (`--interface`)
+// and once without; then a node on disk (`--api file://…`), its answers given to the module as the
+// page gives it those of Hiro's API: a contract and the feed of its deployer that it calls, a
+// refusal at its line, an interface that differs, refused then written with `allow_abi_change`,
+// and a contract that the node does not have. The same files, byte for byte, the same report
+// (`--message-format json`, but its folder), or the same diagnostics.
+const importCases = join(root, 'tests', 'import');
+const importNode = join(temporary, 'import-node');
+const importTally = {runs: 0, written: 0, files: 0, refused: 0, fetched: 0, notes: 0};
+const importTimes = [];
+// The command in a folder of its own, `--out` the name that the module gives its project, and the
+// module on the same input.
+let importRuns = 0;
+function importBoth(label, args, input, setup = () => {}) {
+  importTally.runs++;
+  const folder = join(temporary, `import-${++importRuns}`);
+  mkdirSync(folder, {recursive: true});
+  setup(folder);
+  const native = spawnSync(compiler, ['import', ...args, '--message-format', 'json'], {cwd: folder, encoding: 'utf8'});
+  const startedAt = performance.now();
+  let out;
+  for (let step = 0; ; step++) {
+    out = converter.import(input);
+    if (!out.next) break;
+    // A deployed contract: the answers of the node on disk, as the page gives those of Hiro's API.
+    const [address, name] = out.next.id.split('.');
+    const body = kind => (existsSync(join(importNode, 'v2/contracts', kind, address, name)) ? text(join(importNode, 'v2/contracts', kind, address, name)) : null);
+    input = {...input, answers: {...input.answers, [out.next.id]: {interface: body('interface'), source: body('source')}}};
+    importTally.fetched++;
+    if (step > 20) throw new Error(`import (${label}): the module asks too many contracts`);
+  }
+  importTimes.push(performance.now() - startedAt);
+  const problem = message => failures.push(`import (${label}): ${message}`);
+  if (native.status === 0) {
+    const report = JSON.parse(native.stdout);
+    if (out.diagnostics) { problem(`refused by the module:\n${out.diagnostics.map(d => d.rendered).join('\n')}`); return; }
+    const project = join(folder, report.out);
+    const written = report.files.map(path => [path, text(join(project, path))]);
+    if (!isDeepStrictEqual(out.files, written)) problem(`the files differ:\n--- native: ${report.files}\n--- wasm: ${out.files.map(([path]) => path)}`);
+    const {out: _, files: __, ...expected} = report;
+    const {files: ___, written: ____, ...found} = out;
+    try { assert.deepEqual(found, expected); } catch (e) { problem(`the report differs:\n${e.message}`); }
+    importTally.written++;
+    importTally.files += written.length;
+    importTally.notes += report.notes.length;
+  } else {
+    const expected = native.stderr.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+    if (!isDeepStrictEqual(out.diagnostics, expected)) problem(`the refusal differs:\n--- native:\n${expected.map(d => d.rendered).join('\n')}\n--- wasm:\n${out.diagnostics?.map(d => d.rendered).join('\n') ?? JSON.stringify(out)}`);
+    if (existsSync(join(folder, args[args.indexOf('--out') + 1]))) problem('natively, a refusal wrote something');
+    importTally.refused++;
+  }
+}
+// The originals deployed in a simnet as tests/import.mjs deploys them, for their interfaces: the
+// contracts that they call first, in Clarity 1, then each in the epoch of its version.
+const versionEpochs = {1: '2.05', 2: '2.1', 3: '3.0', 4: '3.3', 5: '3.4', 6: '4.0', 7: '4.1'};
+const caseFiles = readdirSync(importCases).filter(f => f.endsWith('.clar')).sort();
+const caseHeader = source => ({
+  version: Number(/^;; clarity: (\d)/m.exec(source)?.[1]),
+  refused: /^;; expect: refused/m.test(source),
+  deps: [...source.matchAll(/^;; dep: (\S+)/gm)].map(m => m[1]),
+  keep: /^;; keep-names$/m.test(source),
+});
+const helperNames = readdirSync(join(importCases, 'deps')).filter(f => f.endsWith('.clar')).map(f => f.slice(0, -5)).sort();
+const originals = await getSDK();
+await originals.initEmptySession({enabled: false, api_url: '', initial_height: null});
+originals.deployer = DEPLOYER;
+originals.setLocalAccounts([DEPLOYER]);
+// A helper after those that it names (import-target implements the trait of import-trait).
+const helperOrder = [...helperNames].sort((a, b) => Number(text(join(importCases, 'deps', `${a}.clar`)).includes(`.${b}`)) - Number(text(join(importCases, 'deps', `${b}.clar`)).includes(`.${a}`)));
+for (const n of helperOrder) originals.deployContract(n, text(join(importCases, 'deps', `${n}.clar`)), {clarityVersion: 1}, DEPLOYER);
+let originalsEpoch = '2.05';
+for (const file of [...caseFiles].sort((a, b) => caseHeader(text(join(importCases, a))).version - caseHeader(text(join(importCases, b))).version)) {
+  const source = text(join(importCases, file));
+  const h = caseHeader(source);
+  if (h.refused) continue;
+  const epoch = versionEpochs[h.version];
+  if (EPOCHS.indexOf(epoch) > EPOCHS.indexOf(originalsEpoch)) originals.setEpoch(originalsEpoch = epoch);
+  originals.deployContract(file.slice(0, -5), source, {clarityVersion: h.version}, DEPLOYER);
+}
+const caseInterfaces = originals.getContractsInterfaces();
+const faceOf = name => caseInterfaces.get(`${DEPLOYER}.${name}`);
+for (const file of caseFiles) {
+  const source = text(join(importCases, file));
+  const name = file.slice(0, -5);
+  const h = caseHeader(source);
+  const deps = h.deps.map(n => ({name: n, file: `deps/${n}.clar`}));
+  const depFiles = Object.fromEntries(h.deps.flatMap(n => [[`deps/${n}.clar`, text(join(importCases, 'deps', `${n}.clar`))], [`deps/${n}.json`, JSON.stringify(faceOf(n))]]));
+  for (const face of h.refused ? [undefined] : [faceOf(name), undefined]) {
+    const setup = folder => {
+      writeFileSync(join(folder, file), source);
+      for (const [path, body] of Object.entries(depFiles)) {
+        mkdirSync(dirname(join(folder, path)), {recursive: true});
+        writeFileSync(join(folder, path), body);
+      }
+      if (face) writeFileSync(join(folder, `${name}.interface.json`), JSON.stringify(face));
+    };
+    const args = [file, '--clarity-version', String(h.version), '--out', name, ...deps.flatMap(d => ['--dep', `${d.name}=${d.file}`]), ...(h.keep ? ['--keep-names'] : []), ...(face ? ['--interface', `${name}.interface.json`] : [])];
+    importBoth(`${file}${face ? '' : ', without its interface'}`, args, {file, source, clarity_version: h.version, dependencies: deps, files: depFiles, keep_names: h.keep, ...(face && {interface: face})}, setup);
+  }
+}
+const importCasesTally = {...importTally};
+// The node on disk: contracts written for this test, deployed at an address that nobody holds (the
+// hash of a sentence), their interfaces those that the simnet gives of them.
+const nodeIssuer = 'SP2Z399Y44NSPFCR3S9HK0Q6C8V8GJH9YMZMEXPYQ';
+const nodeContracts = {
+  feed: [40, ';; The price of the deployer of the vault (Clarity 2).\n(define-data-var price uint u100)\n(define-read-only (get-price) (ok (var-get price)))\n'],
+  vault: [41, ';; A vault that reads the feed of its deployer (Clarity 2).\n(define-constant err-empty (err u100))\n(define-data-var total uint u0)\n(define-data-var opened uint u0)\n' +
+    ';; Run at deployment.\n(var-set opened block-height)\n(define-public (deposit (amount uint))\n  (begin\n    (asserts! (> amount u0) err-empty)\n    (var-set total (+ (var-get total) amount))\n    (ok (var-get total))))\n' +
+    '(define-read-only (price) (contract-call? .feed get-price))\n(define-read-only (is-pool (who principal)) (is-eq who .pool))\n(define-read-only (age) (- block-height (var-get opened)))\n'],
+  old: [42, ';; Reads the past (Clarity 2).\n(define-data-var n uint u0)\n(define-read-only (then) (at-block 0x0101010101010101010101010101010101010101010101010101010101010101 (var-get n)))\n'],
+  narrow: [43, ';; Its interface, served below, gives its variable another type (Clarity 2).\n(define-data-var size uint u1)\n(define-read-only (get-size) (var-get size))\n'],
+};
+const nodeSimnet = await getSDK();
+await nodeSimnet.initEmptySession({enabled: false, api_url: '', initial_height: null});
+nodeSimnet.setEpoch('2.1');
+for (const [name, [, source]] of Object.entries(nodeContracts)) if (name !== 'old') nodeSimnet.deployContract(name, source, {clarityVersion: 2}, nodeIssuer);
+const nodeFaces = nodeSimnet.getContractsInterfaces();
+for (const [name, [height, source]] of Object.entries(nodeContracts)) {
+  for (const kind of ['interface', 'source']) mkdirSync(join(importNode, 'v2/contracts', kind, nodeIssuer), {recursive: true});
+  const face = nodeFaces.get(`${nodeIssuer}.${name}`) ?? {functions: [{name: 'then', access: 'read_only', args: [], outputs: {type: 'uint128'}}], variables: [{name: 'n', type: 'uint128', access: 'variable'}], maps: [], fungible_tokens: [], non_fungible_tokens: [], epoch: 'Epoch21', clarity_version: 'Clarity2'};
+  // `narrow`: an interface whose variable is an int, which its source does not declare.
+  const served = name === 'narrow' ? {...face, variables: face.variables.map(v => ({...v, type: 'int128'}))} : face;
+  writeFileSync(join(importNode, 'v2/contracts/interface', nodeIssuer, name), JSON.stringify(served));
+  writeFileSync(join(importNode, 'v2/contracts/source', nodeIssuer, name), JSON.stringify({source, publish_height: height, proof: ''}));
+}
+const nodeApi = pathToFileURL(importNode).href;
+for (const [label, id, extra] of [
+  ['a contract and the feed of its deployer', `${nodeIssuer}.vault`, []],
+  ['the feed alone', `${nodeIssuer}.feed`, []],
+  ['a contract and the feed, their constants keeping their names', `${nodeIssuer}.vault`, ['--keep-names']],
+  ['at-block, refused at its line', `${nodeIssuer}.old`, []],
+  ['an interface that differs, refused', `${nodeIssuer}.narrow`, []],
+  ['an interface that differs, written', `${nodeIssuer}.narrow`, ['--allow-abi-change']],
+  ['a contract that the node does not have', `${nodeIssuer}.nowhere`, []],
+  ['a contract that the compiler knows, which the node does not have', 'SP000000000000000000002Q6VF78.pox-4', []],
+]) {
+  const input = {import: id, api: nodeApi, ...(extra.includes('--keep-names') && {keep_names: true}), ...(extra.includes('--allow-abi-change') && {allow_abi_change: true})};
+  importBoth(label, [id, '--api', nodeApi, '--out', id.split('.')[1], ...extra], input);
+}
+const importSorted = [...importTimes].sort((a, b) => a - b);
+
 if (failures.length) {
   console.error(failures.join('\n\n'));
   process.exit(1);
@@ -883,6 +1041,9 @@ const formatKinds = prefix => [...toFormat.keys()].filter(f => f.startsWith(pref
 console.log(`wasm: format, ${toFormat.size} sources (${repository.length} .luc of the repository, the same unindented, ${formatKinds('cut/')} examples cut, ${formatKinds('docs-')} Lucid files of the programs of the documentation, ` +
   `${unformattedBlocks.length} unformatted blocks of docs/formatting.md): ${formatTally.formatted} formatted as lucidc fmt formats them, byte for byte (${formatTally.changed} changed), ` +
   `${formatTally.refused} refused with the same ${formatTally.diagnostics} diagnostics · format: ${formatTime('examples/Collectible.luc')}; ${formatTime('corpus/esbee-bond-staker/BondStaker.luc')} (median of 21)`);
+console.log(`wasm: the import, ${importCasesTally.runs} imports of the ${caseFiles.length} cases of tests/import (with their interfaces and without) and ${importTally.runs - importCasesTally.runs} of a node on disk (${importTally.fetched} contracts given as fetched), by lucidc import and by the second module: ` +
+  `${importTally.written} projects written, the same ${importTally.files} files byte for byte and the same report (${importTally.notes} notes), ${importTally.refused} refusals with the same diagnostics · ` +
+  `second module: ${importBytes.length} bytes, ${gzipSync(importBytes, {level: 9}).length} gzip, instantiation ${importInstantiation.toFixed(1)} ms · import: median ${importSorted[importSorted.length >> 1].toFixed(1)} ms, max ${importSorted.at(-1).toFixed(1)} ms`);
 if (checks) {
   const sorted = [...checks.times].sort((a, b) => a - b);
   console.log(`wasm: Clarinet's check for the playground, ${checks.bytes} bytes, ${checks.gzip} gzip, instantiation ${ms(checks.instantiated)}, its session prepared in ${ms(checks.prepared)} · ${checks.projects} projects checked as the page checks them: ` +
