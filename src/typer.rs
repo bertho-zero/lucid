@@ -4795,8 +4795,19 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Global::NativeFn(signature, access) => {
+                    // The parameters as the Clarity of the block names them (v0.17, step 17e):
+                    // the signature holds their Lucid writing (`clarity_function`).
+                    let published: Vec<(String, Ty)> = (signature.params.iter())
+                        .map(|(n, t)| {
+                            let raw = n.strip_prefix('`').and_then(|n| n.strip_suffix('`'));
+                            (
+                                raw.map_or_else(|| names::publish(n), str::to_owned),
+                                t.clone(),
+                            )
+                        })
+                        .collect();
                     functions.push(json!({
-                        "name": key, "access": access, "args": args(&signature.params),
+                        "name": key, "access": access, "args": args(&published),
                         "outputs": { "type": types::interface(&signature.result) }
                     }));
                     if *access != "private" {
@@ -6531,5 +6542,20 @@ mod tests {
             interface.to_string(),
             r#"{"contract":"example","functions":[{"access":"private","args":[],"name":"helper","outputs":{"type":{"optional":"none"}}},{"access":"public","args":[{"name":"amount-paid","type":"uint128"}],"name":"pay","outputs":{"type":{"response":{"error":"none","ok":"bool"}}}},{"access":"read_only","args":[],"name":"read","outputs":{"type":{"string-ascii":{"length":3}}}}],"fungible_tokens":[{"name":"coin"}],"maps":[{"key":"principal","name":"m","value":{"tuple":[{"name":"a","type":"uint128"}]}}],"non_fungible_tokens":[{"name":"art","type":{"buffer":{"length":4}}}],"variables":[{"access":"constant","name":"LIMIT","type":"uint128"},{"access":"variable","name":"total","type":"uint128"}]}"#
         );
+        // A function of a `clarity` block: its parameters as its Clarity names them (v0.17, step
+        // 17e, found on the sBTC token of mainnet), a name without a Lucid spelling included.
+        let (_, block) = self::module(
+            "clarity {
+                 (define-private (each (individual-transfer uint) (getRaw uint) (to uint)) to)
+             }",
+        );
+        let interface = check(&block, None).interface;
+        let names: Vec<&str> = interface["functions"][0]["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["individual-transfer", "getRaw", "to"]);
     }
 }

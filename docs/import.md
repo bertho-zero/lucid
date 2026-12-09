@@ -1,0 +1,140 @@
+# Importing a Clarity contract
+
+`lucidc import` writes a Lucid project from a Clarity contract, a deployed one or a file. The Lucid behaves as the original: what Lucid cannot write stays Clarity, in a block, and what Clarity 7 cannot say refuses the import. This page imports a contract, says what the project holds, and how to check it.
+
+## A contract in a file
+
+```clarity
+;; A counter (Clarity 2).
+(define-constant err-too-big (err u100))
+(define-data-var count uint u0)
+(define-data-var started uint u0)
+
+;; Run once, at deployment.
+(var-set started block-height)
+
+(define-public (add (n uint))
+  (begin
+    (asserts! (< n u10) err-too-big)
+    (var-set count (+ (var-get count) n))
+    (ok (var-get count))))
+
+(define-read-only (age)
+  (- block-height (var-get started)))
+```
+
+A file says nothing of its version of Clarity, which changes how it reads: `--clarity-version` gives it.
+
+```text
+$ lucidc import counter.clar --clarity-version 2
+counter: imported counter.clar, in Clarity 2, deployed as `counter`
+  lucid.json
+  src/Counter.luc: 5 definitions in Lucid, 0 in `clarity` blocks, 1 form run at deployment in blocks, 2 migrations
+  IMPORT.md: where the contract comes from, and the 3 notes of the Lucid, each with its line and its reason
+The interface is not compared: no interface of counter.clar is given (--interface).
+In counter, `lucidc build` compiles the project and has Clarinet validate it.
+```
+
+`src/Counter.luc`:
+
+```lucid
+contract Counter {
+    // A counter (Clarity 2).
+    const ERR_TOO_BIG = err(100);
+    state count: uint = 0;
+    state started: uint = 0;
+
+    // Run once, at deployment.
+    // lucidc import: code run at deployment: Lucid has no form for it (an `init` block is a candidate for v0.18)
+    clarity {
+        (var-set started tenure-height)
+    }
+
+    public fn add(n: uint): Result<uint, uint> {
+        require(n < 10, ERR_TOO_BIG);
+        count += n;
+        return ok(count);
+    }
+
+    readonly fn age(): uint {
+        return block.tenure_height - started;
+    }
+}
+```
+
+The folder is named after the contract, or by `--out DIR`, and must not exist. The deployment name is the name of the file, or the one of `--name`. `--interface FILE.json`, the interface of the contract as the Clarinet SDK or a node gives it, gives the return types and is compared with the Lucid's ([Checking the import](#checking-the-import)); its `clarity_version` gives the version when `--clarity-version` does not.
+
+A file that calls another contract needs its source, `--dep NAME=FILE.clar`, copied into `deps/` with the `FILE.json` beside it, if any: the interface there types the results of the calls, and a deployed contract, `'SP….feed`, needs at least its epoch and Clarity version there ([Dependencies](project.md#dependencies)). `.feed` stays a contract of the project's deployer, given as `--dep feed=feed.clar`; `'SP….feed` is given as `--dep SP….feed=feed.clar`. Each contract that the file or one of those calls must be given, or be one that the compiler knows; the import says which are missing. A contract named only as a value, a principal compared or stored, needs nothing.
+
+## A deployed contract
+
+```text
+$ lucidc import SP….vault
+vault: imported SP….vault, deployed in Clarity 2 at height 41
+  lucid.json
+  src/Vault.luc: 9 definitions in Lucid, 0 in `clarity` blocks, 1 form run at deployment in blocks, 2 migrations
+  deps/SP….feed.clar: SP….feed, published at height 40, called by SP….vault
+  SP….pool: not deployed, named by SP….vault: recorded in `dependencies`, not fetched
+  IMPORT.md: where the contract comes from, and the 3 notes of the Lucid, each with its line and its reason
+The type checker gives src/Vault.luc the interface of SP….vault.
+In vault, `lucidc build` compiles the project and has Clarinet validate it.
+```
+
+The node gives the source, its version, the interface and the height. The contracts that the source names are fetched as `lucidc deps add` fetches them ([Fetching a deployed contract](project.md#fetching-a-deployed-contract)), those it calls with their interfaces; `--api URL` names another node.
+
+A contract of the same deployer, `.feed` in the original, is written `'SP….feed`: a project deployed from another address has no `.feed` of its own, and the id names the contract that the original called. The contract itself, `.vault`, stays `.vault`.
+
+## The project
+
+| File | Content |
+|---|---|
+| `lucid.json` | The manifest, pinned to this compiler, epoch 4.1, `"out_dir": "contracts"`, the contract under its deployment name, the dependencies with the height that published them ([The manifest](project.md#the-manifest)) |
+| `src/Label.luc` | The contract in Lucid, laid out by `lucidc fmt` |
+| `deps/` | The contracts that it names, each with its interface or its epoch and version beside it |
+| `IMPORT.md` | Where the contract comes from, how to check it, and each block and migration with its line in the Lucid, its line in the original and its reason |
+| `.gitignore` | `build/` |
+
+## What the Lucid keeps
+
+- **The published names.** Functions, parameters, variables, maps and tokens keep their Clarity names, through `@name("…")` where Lucid spells the name otherwise, `@name("getBalance") readonly fn get_balance`; a field in capitals between backticks ([Naming](naming.md)).
+- **The constants** take the spelling of Lucid, `err-too-big` becoming `ERR_TOO_BIG`: no other contract reads them. `--keep-names` keeps their Clarity names, through `@name`.
+- **The return types** come from the interface. Without one, the type checker infers them, the calls to another contract typed by that contract's interface; a function whose result nothing types stays Clarity.
+- **The comments**, as `//` before the declaration or the statement that held them.
+
+## Clarity blocks, migrations and refusals
+
+What Lucid has no form for is kept whole in a `clarity { }` block, under a `// lucidc import:` line that says why: code run at deployment, an `as-contract` whose response is read, or a definition that the compiler refuses, with its message. The rest of the contract calls it by name ([Names, and Clarity written as is](guide-clarity.md#names-and-clarity-written-as-is)).
+
+A form of Clarity 1 to 3 that Clarity 7 writes otherwise is migrated, and noted:
+
+| Clarity 1–3 | Lucid | Why it is noted |
+|---|---|---|
+| `block-height` | `block.tenure_height` | Since epoch 3.0, Clarity 1 and 2 read `block-height` as the tenure height |
+| `(as-contract tx-sender)` | `contract.self` | Clarity 7 has no `as-contract`, and names the contract `current-contract` |
+| `as-contract` | `as contract with all_assets_unsafe { … }` | Clarity 7 asks which assets the body may move: write them in place of `all_assets_unsafe`, which the warning `all-assets-unsafe` reports until you do ([Asset outflows](assets.md)) |
+
+In a `clarity` block, they are written in Clarity 7: `tenure-height`, `current-contract`, `as-contract?`.
+
+What has no exact form in Clarity 7 refuses the import, at its line, and nothing is written: `at-block`, which no Clarity since version 5 has; `get-block-info?` in Clarity 1 and 2, whose height is a tenure height since epoch 3.0, which no later form reads; `with-stacking`; a definition under a name that Clarity 7 reserves; a parameter or a binding named like a definition.
+
+```text
+$ lucidc import SP….old
+SP….old:3:1: error: the import is refused: `at-block` reads the state of a past block: Clarity 5 removed it, and no form of Clarity 7 reads the past
+ 3 | (define-read-only (then) (at-block (var-get checkpoint) (var-get n)))
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+## Checking the import
+
+Before it writes, the import compiles the project as `lucidc build` does, Clarinet apart, and compares the interface that the type checker gives with the original's: the node's, or that of `--interface`. A difference refuses the import, and nothing is written; `--allow-abi-change` writes it anyway, the differences listed in `IMPORT.md` and in the output. Without an interface, nothing is compared, and the output says so.
+
+Then, in the folder:
+
+- `lucidc build` has Clarinet validate the project with its dependencies, and writes the Clarity to `contracts/`.
+- That Clarity is not the original's: it is Clarity 7, written by lucidc. Compare their behaviour, with the tests of the original run against both, or the same calls in a simnet. `lucidc verify` compares a deployed contract with the project that built it, which an import did not.
+- Read each block and each migration of `IMPORT.md` against the original.
+- `lucidc deps check` compares `deps/` with the node.
+
+## As JSON
+
+`--message-format json` writes what was done as one JSON object on standard output, `{"schema":1,"type":"import",…}`: the `compiler`, the `original` (`id` or `file`, `api`, `clarity_version`, `publish_height`), the `contract` and its `label`, the folder `out`, the `files` written, the `dependencies` as `lucid.json` lists them, the counts of `definitions` (`lucid`, `clarity`, `deployment`) and `migrations`, each of the `notes` (`kind`, `line`, `lucid_line`, `definition`, `reason`), the `comments` kept, and the `interface` check (`compared`, `same`, `differences`). An error is written as the JSON diagnostics of every command, on standard error, a refusal at its line with the origin `"import"` ([Diagnostics as JSON](project.md#diagnostics-as-json)).

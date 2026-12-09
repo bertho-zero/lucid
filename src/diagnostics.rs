@@ -67,6 +67,9 @@ pub enum Stage {
     Check,
     // A fault of the formatter, which leaves the source as it is (fmt/mod.rs).
     Format,
+    // `lucidc import` (v0.17, step 17e): a form of the Clarity imported that has no exact form in
+    // Clarity 7, at its line, and an interface of the Lucid that is not the original's.
+    Import,
 }
 impl Stage {
     // Its name in the JSON format.
@@ -83,6 +86,7 @@ impl Stage {
             Stage::Clarinet => "clarinet",
             Stage::Check => "check",
             Stage::Format => "format",
+            Stage::Import => "import",
         }
     }
     // The stage of a warning: Clarinet for a lint that it reports, Lucid's warnings otherwise.
@@ -345,8 +349,9 @@ impl Diagnostic {
     }
 }
 // How diagnostics are written: `--message-format human` (the default) or `json`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Format {
+    #[default]
     Human,
     Json,
 }
@@ -571,13 +576,14 @@ mod tests {
             Stage::Clarinet,
             Stage::Check,
             Stage::Format,
+            Stage::Import,
         ];
         let names: Vec<&str> = stages.iter().map(|s| s.name()).collect();
         assert_eq!(
             names,
             [
                 "cli", "project", "syntax", "imports", "names", "lowering", "types", "lint",
-                "clarinet", "check", "format"
+                "clarinet", "check", "format", "import"
             ]
         );
         assert_eq!(Stage::of_warning("unwrap-panic"), Stage::Lint);

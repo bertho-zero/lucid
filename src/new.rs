@@ -23,6 +23,8 @@ Options:
   --template NAME  the template (default: token)
   -h, --help       print this help";
 
+// The .gitignore of a project, which `lucidc import` writes too: the generations of `lucidc build`.
+pub const IGNORED: &str = "build/\n";
 // A file of a template: its deployment name, for a contract, its path in src/, and its text.
 type File = (Option<&'static str>, &'static str, &'static str);
 const COIN: File = (
@@ -152,7 +154,7 @@ fn write(folder: &Path, template: &str, what: &str, files: &[File]) -> Result<()
     for (_, path, text) in files {
         put(&format!("src/{path}"), text)?;
     }
-    put(".gitignore", "build/\n")?;
+    put(".gitignore", IGNORED)?;
     put(
         "README.md",
         &format!(

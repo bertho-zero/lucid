@@ -221,6 +221,24 @@ pub fn compare(deployed: &str, compiled: &str) -> Texts {
 // that the checker leaves to Clarinet, `{"unknown": bound}`, agrees with every type that its bound
 // admits, as tests/oracle.mjs reads it.
 pub fn interface_difference(compiled: &Value, deployed: &Value) -> Option<String> {
+    let first = interface_differences(compiled, deployed)
+        .into_iter()
+        .next()?;
+    Some(format!("the {} `{}`", first.noun, first.name))
+}
+
+// An item that one interface does not have as the other has it: its noun (`function`, `constant`…)
+// and its name, and the item in each interface, `None` in the one that lacks it.
+pub struct Item {
+    pub noun: &'static str,
+    pub name: String,
+    pub compiled: Option<Value>,
+    pub deployed: Option<Value>,
+}
+// Every item that the interfaces do not have alike (`lucidc import`, step 17e), list by list:
+// the functions, the variables and constants, the maps, the tokens; in each, the items that one
+// of them lacks by their name, then those that differ, by their name.
+pub fn interface_differences(compiled: &Value, deployed: &Value) -> Vec<Item> {
     let lists: [(&str, &str); 5] = [
         ("functions", "function"),
         ("variables", "variable"),
@@ -228,6 +246,7 @@ pub fn interface_difference(compiled: &Value, deployed: &Value) -> Option<String
         ("fungible_tokens", "token"),
         ("non_fungible_tokens", "token"),
     ];
+    let mut found = vec![];
     for (list, noun) in lists {
         let items = |interface: &Value| -> Vec<Value> {
             let mut items = interface[list].as_array().cloned().unwrap_or_default();
@@ -235,20 +254,25 @@ pub fn interface_difference(compiled: &Value, deployed: &Value) -> Option<String
             items
         };
         let (mine, real) = (items(compiled), items(deployed));
-        let names = |items: &[Value]| -> Vec<String> {
-            let names = items.iter().map(|i| i["name"].as_str().unwrap_or_default());
-            names.map(str::to_owned).collect()
-        };
-        let (ours, theirs) = (names(&mine), names(&real));
-        if let Some(name) = ours
-            .iter()
-            .filter(|n| !theirs.contains(n))
-            .chain(theirs.iter().filter(|n| !ours.contains(n)))
-            .min()
-        {
-            return Some(format!("the {noun} `{name}`"));
+        let name = |item: &Value| item["name"].as_str().unwrap_or_default().to_owned();
+        let find = |items: &[Value], n: &str| items.iter().find(|i| name(i) == n).cloned();
+        let mut lacking: Vec<String> = (mine.iter().map(name))
+            .filter(|n| find(&real, n).is_none())
+            .chain(real.iter().map(name).filter(|n| find(&mine, n).is_none()))
+            .collect();
+        lacking.sort();
+        for n in lacking {
+            found.push(Item {
+                noun,
+                compiled: find(&mine, &n),
+                deployed: find(&real, &n),
+                name: n,
+            });
         }
-        for (a, b) in mine.iter().zip(&real) {
+        for a in &mine {
+            let Some(b) = find(&real, &name(a)) else {
+                continue;
+            };
             let same = match list {
                 "functions" => {
                     let (x, y) = (as_list(&a["args"]), as_list(&b["args"]));
@@ -265,16 +289,20 @@ pub fn interface_difference(compiled: &Value, deployed: &Value) -> Option<String
                 _ => true,
             };
             if !same {
-                let name = a["name"].as_str().unwrap_or_default();
                 let noun = match (list, a["access"].as_str()) {
                     ("variables", Some("constant")) => "constant",
                     _ => noun,
                 };
-                return Some(format!("the {noun} `{name}`"));
+                found.push(Item {
+                    noun,
+                    name: name(a),
+                    compiled: Some(a.clone()),
+                    deployed: Some(b),
+                });
             }
         }
     }
-    None
+    found
 }
 fn as_list(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
@@ -843,6 +871,25 @@ mod tests {
         assert_eq!(
             interface_difference(&with(narrow), &real).as_deref(),
             Some("the function `get-name`")
+        );
+        // Every difference (`lucidc import`, step 17e), list by list: the items that one lacks,
+        // then those that differ, each with the item in each interface.
+        let mut several = interface(
+            json!([add]),
+            json!([{"name": "m", "key": "uint128", "value": "bool"}]),
+        );
+        several["variables"] = json!([{"name": "total", "type": "uint128", "access": "constant"}]);
+        let all: Vec<(&str, String, bool, bool)> = interface_differences(&several, &real)
+            .into_iter()
+            .map(|i| (i.noun, i.name, i.compiled.is_some(), i.deployed.is_some()))
+            .collect();
+        assert_eq!(
+            all,
+            [
+                ("function", "get-name".to_owned(), false, true),
+                ("constant", "total".to_owned(), true, true),
+                ("map", "m".to_owned(), true, true),
+            ]
         );
     }
 

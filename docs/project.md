@@ -22,6 +22,8 @@ The folder holds `lucid.json`, the source `src/ClarityCoin.luc`, a README and a 
 
 Deploying is Clarinet's job: `clarinet new .` in the folder makes it a Clarinet project as well, whose `Clarinet.toml` lists each file of `contracts/` ([Deploying on testnet](testnet.md)).
 
+`lucidc import` starts a project from a Clarity contract instead, deployed or in a file ([Importing a Clarity contract](import.md)).
+
 ## Building
 
 `lucidc build` compiles each contract of `lucid.json`, has Clarinet validate them together, writes the Clarity, and prints the path of the `Clarinet.toml` it generated, here under the folder `/home/me/mytoken`:
@@ -177,7 +179,7 @@ $ lucidc deps check
 1 dependency of lucid.json, as deployed
 ```
 
-These two commands and `lucidc verify` are the only ones that use the network, through `curl`; a build reads the files, and names the command that fetches a missing one.
+These two commands, `lucidc verify` and `lucidc import` are the only ones that use the network, through `curl`; a build reads the files, and names the command that fetches a missing one.
 
 The [playground](https://bertho-zero.github.io/lucid/playground/) fetches the same way. *Add dependency* takes the id, and writes what `lucidc deps add` writes; a dependency that `lucid.json` names but the project lacks offers *Fetch* beside its error, which writes its files where its entry says. Your browser asks Hiro's API of the network of the address, and the page writes nothing until every contract is fetched: a refusal, an error of the network or *Cancel* leaves the project as it was. *From a deployed contract…*, among its examples, fetches one into an empty project, for the run panel to call; its simnet starts empty, not from the state of the contract on chain. A link `…/playground/#deployed=SP….name` fills in the id, and nothing is fetched until you press *Fetch*.
 
@@ -359,6 +361,7 @@ contract Counter {
 | `"clarinet"` | Clarinet: an error in the generated contract or a dependency, a relayed lint, a failure to run it |
 | `"check"` | `--check` of `lucidc`, `lucidc build` and `lucidc fmt`: a file that differs |
 | `"format"` | A fault of the formatter, which leaves the file as it is |
+| `"import"` | `lucidc import`: a form of the Clarity imported that Clarity 7 cannot write, at its line, and an interface that is not the original's |
 
 A compilation stops at the first stage that refuses it, in the order of the table, so a program refused for its form has no error of `types`.
 

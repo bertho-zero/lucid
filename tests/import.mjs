@@ -1,11 +1,12 @@
-// The core of `lucidc import` (v0.17, step 17d, src/import.rs), run through `lucidc __import`, a
-// provisional entry that the command of step 17e replaces:
+// `lucidc import` (v0.17: the core, step 17d, src/import.rs; the command, step 17e,
+// src/import/cli.rs), each import into a folder of its own, its report read as JSON:
 //
 //   1. the hand-written cases of import/: each original deployed in a simnet, in the version of
 //      Clarity its first line gives, and its interface given to the import; the Lucid checked
 //      against what the case expects (`;; expect:`: converted with no `clarity` block, with one
-//      and its reason, or refused and why; `;; lucid:`, a text the Lucid holds; `;; migration:`,
-//      a migration reported), then imported again without the interface, the return types
+//      and its reason, or refused and why, nothing written; `;; lucid:`, a text the Lucid holds;
+//      `;; migration:`, a migration reported), each note at its line in the Lucid, the interface
+//      found the same by the import; then imported again without the interface, the return types
 //      inferred by the type checker (D5): the same Lucid; every case built by `lucidc build` with
 //      Clarinet in one project, and deployed in a second simnet in Clarity 7: the interfaces
 //      equal (the constants by their name up to case and separators, as the corpus compares
@@ -14,15 +15,23 @@
 //      primitives.json has a case that holds it: a case converted, or, for the three forms
 //      refused, a case refused;
 //   2. the originals of the corpus (corpus/SOURCES.md), imported with their interface, which the
-//      simnet gives (corpus/equivalence.mjs, INTERFACES), and the contracts they name, then
-//      replayed against the originals by corpus/equivalence.mjs (PORTS): ABI and scenarios.
+//      simnet gives (corpus/equivalence.mjs, INTERFACES), and the contracts they call, then
+//      replayed against the originals by corpus/equivalence.mjs (PORTS): ABI and scenarios;
+//   3. the command against a node copied on disk (`file://`, as tests/deps.mjs): a contract
+//      imported with the contract of its deployer that it calls, its project built by `lucidc
+//      build` with Clarinet and deployed, the interface and a call the same; `.name` written by
+//      its id, the contract itself kept, a contract never deployed recorded; IMPORT.md and its
+//      lines; the folder refused when it exists, `--keep-names`, a refusal at its line and a
+//      contract not deployed, nothing written; the JSON; a file whose `.feed` is given or missing;
+//      an interface that differs, refused, then written with `--allow-abi-change`; the arguments
+//      refused and the help.
 //
-// Usage: node import.mjs [cases|corpus]: both parts, or one.
+// Usage: node import.mjs [cases|corpus|command]: the three parts, or one.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {initSimnet} from '@stacks/clarinet-sdk';
 import {cvToString} from '@stacks/transactions';
 import {temporaryFolder} from './temporary.mjs';
@@ -36,11 +45,13 @@ const folder = join(root, 'tests', 'import');
 const corpus = join(root, 'corpus');
 const EPOCHS = {1: '2.0', 2: '2.1', 3: '3.0', 4: '3.3', 5: '3.4', 6: '4.0', 7: '4.1'};
 
-const run = args => spawnSync(compiler, args, {encoding: 'utf8'});
-// The import of `file`: its Lucid, its report, and the error of a refusal.
+const run = (args, cwd) => spawnSync(compiler, args, {cwd, encoding: 'utf8'});
+// The import of `file` by `lucidc import`, into a folder of its own: its Lucid, its report (the
+// JSON object of `--message-format json`), and the error of a refusal, which writes nothing.
+let imports = 0;
 function imported(file, version, name, {iface, deps = [], keep = false} = {}) {
-  const report = join(temporary, `${name}-${iface ? 'iface' : 'none'}.json`);
-  const args = ['__import', file, '--clarity-version', String(version), '--name', name, '--report', report];
+  const out = join(temporary, 'imports', `${++imports}-${name}`);
+  const args = ['import', file, '--clarity-version', String(version), '--name', name, '--out', out, '--message-format', 'json'];
   if (iface) {
     const path = join(temporary, `${name}.interface.json`);
     writeFileSync(path, JSON.stringify(iface));
@@ -49,13 +60,41 @@ function imported(file, version, name, {iface, deps = [], keep = false} = {}) {
   for (const [n, f] of deps) args.push('--dep', `${n}=${f}`);
   if (keep) args.push('--keep-names');
   const r = run(args);
-  return {status: r.status, lucid: r.stdout, error: r.stderr, report: JSON.parse(readFileSync(report, 'utf8'))};
+  if (r.status !== 0) {
+    if (existsSync(out)) fail(name, `a refused import wrote ${out}`);
+    const diagnostics = r.stderr.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+    return {status: r.status, lucid: '', error: diagnostics.map(d => d.message).join('\n'), report: {}, diagnostics};
+  }
+  const report = JSON.parse(r.stdout);
+  return {status: 0, lucid: readFileSync(join(out, 'src', `${report.label}.luc`), 'utf8'), error: r.stderr, report, out};
 }
 let failures = 0;
 const fail = (what, message) => {
   failures++;
   console.log(`FAIL ${what}: ${message}`);
 };
+// The line in the Lucid of each note, as IMPORT.md gives it: a definition kept in Clarity at its
+// `(define-…`, a form run at deployment at the same text as in the original, a migration at what
+// it wrote, in Lucid or in Clarity 7; and, an interface given, the one of the Lucid the same.
+let placed = 0, sameInterfaces = 0;
+// A line of Clarity up to its layout and the spelling of its constants, renamed in the blocks.
+const same = line => line.trim().replace(/\s+/g, ' ').toLowerCase().replace(/_/g, '-');
+function checked(what, got, source, iface) {
+  const lines = got.lucid.split('\n'), original = source.split('\n');
+  for (const n of got.report.notes) {
+    const at = (lines[n.lucid_line - 1] ?? '').trim();
+    const written = /written `([^`]+)`/.exec(n.reason)?.[1];
+    const ok = n.kind === 'clarity'
+      ? (n.definition ? at.startsWith('(define-') : same(at) === same(original[n.line - 1]))
+      : [written, 'tenure-height', 'current-contract', 'as-contract?'].some(m => m && at.includes(m));
+    if (ok) placed++;
+    else fail(what, `the note of line ${n.line} is not at line ${n.lucid_line} of the Lucid, \`${at}\`: ${JSON.stringify(n)}`);
+  }
+  if (iface) {
+    if (got.report.interface?.same === true) sameInterfaces++;
+    else fail(what, `the interface was not found the same: ${JSON.stringify(got.report.interface)}`);
+  }
+}
 
 // ---- 1. The cases ----
 
@@ -169,13 +208,14 @@ async function theCases() {
     const blocks = notes.filter(n => n.kind === 'clarity');
     const kind = got.status !== 0 ? 'refused' : blocks.length ? 'clarity' : 'lucid';
     counts[kind]++;
-    const reasons = kind === 'refused' ? got.report.refused?.reason ?? got.error : blocks.map(b => b.reason).join(' | ');
+    const reasons = kind === 'refused' ? got.error : blocks.map(b => b.reason).join(' | ');
     if (kind !== c.expect.kind) {
       fail(c.file, `expected ${c.expect.kind}, got ${kind}: ${reasons}`);
       continue;
     }
     if (!reasons.includes(c.expect.reason)) fail(c.file, `the reason \`${c.expect.reason}\` is not in: ${reasons}`);
     if (kind === 'refused') continue;
+    checked(c.file, got, c.text, true);
     // The Lucid without the lines of the header, which it keeps as comments, and its layout.
     const flat = t => t.replace(/\s+/g, ' ');
     const body = flat(got.lucid.split('\n').filter(l => !/^\s*\/\/ (clarity|expect|lucid|migration|dep|keep-names)\b/.test(l)).join('\n'));
@@ -193,7 +233,8 @@ async function theCases() {
     writeFileSync(join(project, 'src', `${got.report.label}.luc`), got.lucid);
     entries.push({name: c.name, source: `src/${got.report.label}.luc`});
   }
-  console.log(`import: ${cases.length} cases, ${counts.lucid} converted with no \`clarity\` block, ${counts.clarity} with blocks, ${counts.refused} refused`);
+  console.log(`import: ${cases.length} cases, ${counts.lucid} converted with no \`clarity\` block, ${counts.clarity} with blocks, ${counts.refused} refused; ` +
+    `${placed} notes at their line in the Lucid, ${sameInterfaces} interfaces found the same by the import`);
 
   // Every case converted built with Clarinet, in one project, then deployed in Clarity 7.
   mkdirSync(join(project, 'deps'), {recursive: true});
@@ -242,6 +283,8 @@ async function theCorpus() {
   const zest = ['dao-traits', 'ft-trait', 'wstx'].map(dep);
   const esbee = n => [n, join(corpus, 'esbee-bond-staker', 'original', n + '.clar')];
   const withdrawal = ['SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal', join(corpus, 'deps', 'sbtc-withdrawal.clar')];
+  // What the staker calls, and what they call: a project that builds has each contract called.
+  const staker = [withdrawal, ...['iou-bond-btc-1', 'iou-bond-stx-1', 'bond-treasury-1', 'esbee-dao-bond-staker-1'].map(esbee)];
   const projects = [
     {project: 'stx-defi', contracts: [['stx-defi', 'stx-defi/original.clar', 4, []]]},
     {project: 'send-many', contracts: [['send-many', 'send-many/original.clar', 4, []]]},
@@ -262,9 +305,8 @@ async function theCorpus() {
       ['bond-treasury-1', 'esbee-bond-staker/original/bond-treasury-1.clar', 6, [withdrawal, esbee('iou-bond-btc-1')]],
       ['esbee-dao-bond-staker-1', 'esbee-bond-staker/original/esbee-dao-bond-staker-1.clar', 6,
         [withdrawal, ...['iou-bond-btc-1', 'iou-bond-stx-1', 'bond-treasury-1'].map(esbee)]],
-      ['bond-bridge-1', 'esbee-bond-staker/original/bond-bridge-1.clar', 6,
-        [withdrawal, ...['bond-treasury-1', 'esbee-dao-bond-staker-1'].map(esbee)]],
-      ['esbee-dao-1', 'esbee-bond-staker/original/esbee-dao-1.clar', 6, [esbee('esbee-dao-bond-staker-1')]],
+      ['bond-bridge-1', 'esbee-bond-staker/original/bond-bridge-1.clar', 6, staker],
+      ['esbee-dao-1', 'esbee-bond-staker/original/esbee-dao-1.clar', 6, staker],
     ]},
   ];
   const portsDir = join(temporary, 'corpus-ports');
@@ -282,6 +324,7 @@ async function theCorpus() {
         fail(name, `refused: ${got.error.trim()}`);
         continue;
       }
+      checked(name, got, readFileSync(join(corpus, file), 'utf8'), true);
       const blocks = got.report.notes.filter(n => n.kind === 'clarity');
       tally[blocks.length ? 'clarity' : 'lucid'].push(name);
       migrations += got.report.notes.length - blocks.length;
@@ -297,7 +340,7 @@ async function theCorpus() {
   const total = projects.reduce((n, p) => n + p.contracts.length, 0);
   console.log(`import: the ${total} originals of the corpus, ${tally.lucid.length} converted with no \`clarity\` block, ` +
     `${tally.clarity.length} with blocks${tally.clarity.length ? ` (${tally.clarity.join(', ')})` : ''}, ` +
-    `${tally.refused.length} refused; ${migrations} migrations; ${kept} of ${comments} comments kept`);
+    `${tally.refused.length} refused; ${migrations} migrations; ${kept} of ${comments} comments kept; ${placed} notes at their line, ${sameInterfaces} interfaces found the same by the import (both parts)`);
   const replayed = equivalence({PORTS: portsDir}, 'the replay');
   const verdicts = replayed.split('\n').filter(l => /^(IDENTICAL|DIVERGENT)/.test(l));
   for (const v of verdicts) console.log('import: ' + v);
@@ -307,9 +350,230 @@ async function theCorpus() {
   }
 }
 
+// ---- 3. The command ----
+
+// `lucidc import` against a node copied on disk, as tests/deps.mjs and tests/verify.mjs run their
+// commands: the answers of `/v2/contracts/interface` and `/v2/contracts/source` as files under a
+// `file://` URL, the interfaces those that the simnet gives of the originals, deployed by a
+// deployer other than the simnet's, so that a `.name` kept as it is would name nothing.
+const nodeDeployer = 'ST2CY5V39NHDPWSXMW9QDT3HC3GD6Q6XX4CFRK9AG';
+const FEED = ';; The price of the deployer of the vault (Clarity 2).\n(define-data-var price uint u100)\n(define-read-only (get-price) (ok (var-get price)))\n';
+const VAULT = `;; A vault that reads the feed of its deployer (Clarity 2).
+(define-constant err-empty (err u100))
+(define-data-var total uint u0)
+(define-data-var opened uint u0)
+(define-map deposits principal uint)
+;; Code run at deployment.
+(var-set opened block-height)
+(define-public (deposit (amount uint))
+  (begin
+    (asserts! (> amount u0) err-empty)
+    (map-set deposits tx-sender (+ (default-to u0 (map-get? deposits tx-sender)) amount))
+    (var-set total (+ (var-get total) amount))
+    (ok (var-get total))))
+(define-read-only (price) (contract-call? .feed get-price))
+(define-read-only (is-pool (who principal)) (is-eq who .pool))
+(define-read-only (is-self (who principal)) (is-eq who .vault))
+(define-read-only (age) (- block-height (var-get opened)))
+`;
+const OLD = ';; Reads the past (Clarity 2).\n(define-data-var n uint u0)\n(define-read-only (then) (at-block 0x0101010101010101010101010101010101010101010101010101010101010101 (var-get n)))\n';
+
+async function theCommand() {
+  const node = join(temporary, 'node');
+  const api = pathToFileURL(node).href;
+  const id = name => `${nodeDeployer}.${name}`;
+  // The originals, deployed in a simnet for their interfaces, then on the node.
+  const files = join(temporary, 'command');
+  mkdirSync(files, {recursive: true});
+  for (const [name, text] of [['feed', FEED], ['vault', VAULT], ['old', OLD]]) writeFileSync(join(files, name + '.clar'), text);
+  const marker = join(files, 'marker.clar');
+  writeFileSync(marker, '(define-read-only (epoch) true)\n');
+  const originals = await initSimnet(clarinetProject(join(temporary, 'command-originals'),
+    [['feed', join(files, 'feed.clar'), 2], ['vault', join(files, 'vault.clar'), 2], ['old', join(files, 'old.clar'), 2], ['marker', marker, 7]]),
+  true, {trackCosts: false, trackCoverage: false});
+  const faces = new Map([...originals.getContractsInterfaces()].map(([i, face]) => [i.split('.')[1], face]));
+  const heights = {feed: 40, vault: 41, old: 42};
+  for (const [name, text] of [['feed', FEED], ['vault', VAULT], ['old', OLD]]) {
+    for (const kind of ['interface', 'source']) mkdirSync(join(node, 'v2/contracts', kind, nodeDeployer), {recursive: true});
+    writeFileSync(join(node, 'v2/contracts/interface', nodeDeployer, name), JSON.stringify(faces.get(name)));
+    writeFileSync(join(node, 'v2/contracts/source', nodeDeployer, name), JSON.stringify({source: text, publish_height: heights[name], proof: ''}));
+  }
+  const here = join(temporary, 'command-out');
+  mkdirSync(here);
+  const lucidc = args => run(args, here);
+  const lines = text => text.split('\n');
+
+  // A deployed contract: the project written, the feed of its deployer fetched with its interface,
+  // `.feed` and `.pool` written by their ids, `.vault`, itself, kept; the pool, never deployed,
+  // recorded as such.
+  const vault = lucidc(['import', id('vault'), '--api', api]);
+  assert.equal(vault.status, 0, vault.stderr);
+  assert.equal(vault.stderr, '');
+  assert.deepEqual(readdirSync(join(here, 'vault')).sort(), ['.gitignore', 'IMPORT.md', 'deps', 'lucid.json', 'src']);
+  assert.deepEqual(readdirSync(join(here, 'vault', 'deps')).sort(), [`${id('feed')}.clar`, `${id('feed')}.json`]);
+  assert.equal(readFileSync(join(here, 'vault', 'deps', `${id('feed')}.clar`), 'utf8'), FEED);
+  assert.deepEqual(JSON.parse(readFileSync(join(here, 'vault', 'deps', `${id('feed')}.json`), 'utf8')), faces.get('feed'));
+  const version = run(['--version']).stdout.trim().replace(/^lucidc /, '');
+  assert.equal(readFileSync(join(here, 'vault', 'lucid.json'), 'utf8'), `{
+  "lucidc": "${version}",
+  "epoch": "4.1",
+  "out_dir": "contracts",
+  "contracts": [
+    { "name": "vault", "source": "src/Vault.luc" }
+  ],
+  "dependencies": [
+    { "name": "${id('feed')}", "source": "deps/${id('feed')}.clar", "publish_height": 40 },
+    { "name": "${id('pool')}", "deployed": false }
+  ]
+}
+`);
+  assert.equal(readFileSync(join(here, 'vault', '.gitignore'), 'utf8'), 'build/\n');
+  const lucid = readFileSync(join(here, 'vault', 'src', 'Vault.luc'), 'utf8');
+  for (const text of [`'${id('feed')}.get_price()`, `who == '${id('pool')}`, 'who == .vault', 'const ERR_EMPTY = err(100);', 'block.tenure_height - opened']) {
+    assert.ok(lucid.includes(text), `the Lucid holds \`${text}\`:\n${lucid}`);
+  }
+  assert.equal(vault.stdout, `vault: imported ${id('vault')}, deployed in Clarity 2 at height 41
+  lucid.json
+  src/Vault.luc: 9 definitions in Lucid, 0 in \`clarity\` blocks, 1 form run at deployment in blocks, 2 migrations
+  deps/${id('feed')}.clar: ${id('feed')}, published at height 40, called by ${id('vault')}
+  ${id('pool')}: not deployed, named by ${id('vault')}: recorded in \`dependencies\`, not fetched
+  IMPORT.md: where the contract comes from, and the 3 notes of the Lucid, each with its line and its reason
+The type checker gives src/Vault.luc the interface of ${id('vault')}.
+In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
+`);
+  // IMPORT.md: where it comes from, how to check it, the block and the migrations at their lines.
+  const md = readFileSync(join(here, 'vault', 'IMPORT.md'), 'utf8');
+  assert.ok(md.startsWith(`# The import of \`vault\`\n\n[src/Vault.luc](src/Vault.luc) is the Lucid of the contract \`${id('vault')}\`, deployed in Clarity 2 at height 41, as ${api} serves it, written by \`lucidc import\` (lucidc ${version}).`), md);
+  assert.ok(md.includes('The type checker gives it the interface of the original'), md);
+  assert.ok(md.includes('`lucidc build` compiles the project'), md);
+  assert.ok(md.includes('`lucidc deps check`'), md);
+  assert.ok(!md.includes('lucidc verify'), md);
+  const rows = lines(md).filter(l => /^\| \[\d+\]/.test(l)).map(l => l.split(' | '));
+  assert.equal(rows.length, 3, md);
+  const at = n => lines(lucid)[n - 1].trim();
+  const line = row => Number(/\[(\d+)\]/.exec(row[0])[1]);
+  assert.deepEqual(rows.map(r => [r[1], at(line(r))]), [
+    ['7', '(var-set opened tenure-height)'], ['7', '(var-set opened tenure-height)'], ['17', 'return block.tenure_height - opened;'],
+  ]);
+  assert.ok(rows[0][3].startsWith('code run at deployment'), rows[0][3]);
+  // Built by `lucidc build`, Clarinet included, and deployed: the interface of the original, and
+  // the feed of the deployer read through its id.
+  const built = run(['build', '--clarinet', clarinet], join(here, 'vault'));
+  assert.equal(built.status, 0, built.stdout + built.stderr);
+  const vm = await initSimnet(built.stdout.trim(), true, {trackCosts: false, trackCoverage: false});
+  const port = vm.getContractsInterfaces().get(`${vm.deployer}.vault`);
+  assert.equal(compared(port), compared(faces.get('vault')));
+  const read = (sim, name, f, args = []) => cvToString(sim.callReadOnlyFn(name, f, args, sim.deployer).result);
+  assert.equal(read(vm, 'vault', 'price'), '(ok u100)');
+  assert.equal(read(originals, 'vault', 'price'), '(ok u100)');
+
+  // The same folder again: refused before any request, nothing changed.
+  const again = lucidc(['import', id('vault'), '--api', 'file:///nowhere']);
+  assert.equal(again.status, 1);
+  assert.equal(again.stderr, 'lucidc: error: vault: the folder exists; `lucidc import` writes a new one, which --out names\n');
+  assert.equal(readFileSync(join(here, 'vault', 'src', 'Vault.luc'), 'utf8'), lucid);
+
+  // --keep-names, into another folder: the constants under their Clarity names.
+  const kept = lucidc(['import', id('vault'), '--api', api, '--out', 'kept', '--keep-names']);
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.ok(readFileSync(join(here, 'kept', 'src', 'Vault.luc'), 'utf8').includes('@name("err-empty") const ERR_EMPTY = err(100);'));
+
+  // Refused: what has no exact form in Clarity 7, at its line; nothing written; and a contract
+  // that the node does not have.
+  const old = lucidc(['import', id('old'), '--api', api]);
+  assert.equal(old.status, 1);
+  assert.match(old.stderr, new RegExp(`^${id('old')}:3:1: error: the import is refused: \`at-block\``));
+  assert.ok(!existsSync(join(here, 'old')));
+  const absent = lucidc(['import', id('nowhere'), '--api', api]);
+  assert.equal(absent.status, 1);
+  assert.equal(absent.stderr, `lucidc: error: \`${id('nowhere')}\` is not deployed: ${api} does not have it\n`);
+  assert.ok(!existsSync(join(here, 'nowhere')));
+
+  // JSON: the report as one object on standard output; an error as the JSON diagnostics.
+  const json = lucidc(['import', id('vault'), '--api', api, '--out', 'json', '--message-format', 'json']);
+  assert.equal(json.status, 0, json.stderr);
+  const report = JSON.parse(json.stdout);
+  assert.deepEqual([report.schema, report.type, report.compiler, report.contract, report.label, report.out], [1, 'import', version, 'vault', 'Vault', 'json']);
+  assert.deepEqual(report.original, {id: id('vault'), file: null, api, clarity_version: 2, publish_height: 41});
+  assert.deepEqual(report.files, ['lucid.json', 'src/Vault.luc', `deps/${id('feed')}.clar`, `deps/${id('feed')}.json`, '.gitignore', 'IMPORT.md']);
+  assert.deepEqual(report.dependencies, [{name: id('feed'), source: `deps/${id('feed')}.clar`, publish_height: 40}, {name: id('pool'), deployed: false}]);
+  assert.deepEqual([report.definitions, report.migrations], [{lucid: 9, clarity: 0, deployment: 1}, 2]);
+  assert.deepEqual(report.notes.map(n => [n.kind, n.line, n.lucid_line, n.definition]), rows.map((r, i) => [i ? 'migration' : 'clarity', Number(r[1]), line(r), i === 2 ? 'age' : null]));
+  assert.deepEqual(report.comments, {kept: 2, total: 2});
+  assert.deepEqual(report.interface, {compared: true, same: true, differences: []});
+  const refusal = lucidc(['import', id('old'), '--api', api, '--message-format', 'json']);
+  assert.equal(refusal.status, 1);
+  assert.equal(refusal.stdout, '');
+  const diagnostic = JSON.parse(refusal.stderr);
+  assert.deepEqual([diagnostic.type, diagnostic.origin, diagnostic.file, diagnostic.range.start.line], ['diagnostic', 'import', id('old'), 3]);
+
+  // A file: `.feed` stays a contract of the project, which must be given.
+  const local = join(files, 'local');
+  mkdirSync(local);
+  cpSync(join(files, 'vault.clar'), join(local, 'vault.clar'));
+  cpSync(join(files, 'feed.clar'), join(local, 'feed.clar'));
+  writeFileSync(join(local, 'feed.json'), JSON.stringify(faces.get('feed')));
+  writeFileSync(join(local, 'vault.json'), JSON.stringify(faces.get('vault')));
+  const unnamed = lucidc(['import', join(local, 'vault.clar'), '--interface', join(local, 'vault.json'), '--out', 'local']);
+  assert.equal(unnamed.status, 1);
+  assert.equal(unnamed.stderr, `lucidc: error: contracts called and not given: \`.feed\`, called by ${join(local, 'vault.clar')}; ` +
+    'give the source of each one with --dep NAME=FILE.clar, its interface beside it as FILE.json\n');
+  assert.ok(!existsSync(join(here, 'local')));
+  const given = lucidc(['import', join(local, 'vault.clar'), '--interface', join(local, 'vault.json'), '--dep', `feed=${join(local, 'feed.clar')}`, '--out', 'local']);
+  assert.equal(given.status, 0, given.stderr);
+  const localLucid = readFileSync(join(here, 'local', 'src', 'Vault.luc'), 'utf8');
+  assert.ok(localLucid.includes('.feed.get_price()') && localLucid.includes('who == .pool'), localLucid);
+  assert.ok(JSON.parse(readFileSync(join(here, 'local', 'lucid.json'), 'utf8')).dependencies.some(d => d.name === 'feed' && d.source === 'deps/feed.clar'));
+  assert.ok(readFileSync(join(here, 'local', 'IMPORT.md'), 'utf8').includes(`the Clarity of \`${join(local, 'vault.clar')}\`, read as Clarity 2, deployed as \`vault\``));
+  const localBuilt = run(['build', '--clarinet', clarinet], join(here, 'local'));
+  assert.equal(localBuilt.status, 0, localBuilt.stdout + localBuilt.stderr);
+  // Its version from the interface; without either, refused.
+  const noVersion = lucidc(['import', join(local, 'feed.clar'), '--out', 'feed']);
+  assert.equal(noVersion.status, 1);
+  assert.match(noVersion.stderr, /its version of Clarity, which changes how it reads: --clarity-version N, 1 to 7, or an interface that gives it/);
+
+  // An interface that the Lucid does not give: refused, nothing written; written with
+  // --allow-abi-change, the difference listed.
+  const other = {...faces.get('vault'), variables: faces.get('vault').variables.map(v => (v.name === 'total' ? {...v, type: 'int128'} : v))};
+  writeFileSync(join(local, 'other.json'), JSON.stringify(other));
+  const withOther = ['import', join(local, 'vault.clar'), '--interface', join(local, 'other.json'), '--dep', `feed=${join(local, 'feed.clar')}`, '--out', 'changed'];
+  const changed = lucidc(withOther);
+  assert.equal(changed.status, 1);
+  assert.equal(changed.stderr, `lucidc: error: the interface of src/Vault.luc is not that of ${join(local, 'vault.clar')}: the variable \`total\`: \`uint\` in the Lucid, \`int\` in the original; ` +
+    'nothing is written, and --allow-abi-change writes the project with these differences listed in IMPORT.md\n');
+  assert.ok(!existsSync(join(here, 'changed')));
+  const allowed = lucidc([...withOther, '--allow-abi-change', '--message-format', 'json']);
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.deepEqual(JSON.parse(allowed.stdout).interface, {compared: true, same: false, differences: ['the variable `total`: `uint` in the Lucid, `int` in the original']});
+  assert.ok(readFileSync(join(here, 'changed', 'IMPORT.md'), 'utf8').includes("Its interface is not the original's, which `--allow-abi-change` let through:\n\n- the variable `total`: `uint` in the Lucid, `int` in the original\n"));
+
+  // Arguments refused, and the help.
+  for (const [args, message] of [
+    [['import'], '`lucidc import` takes the id of a deployed contract, ADDRESS.name, or a Clarity file, FILE.clar'],
+    [['import', id('vault'), '--name', 'x'], `--name is for a Clarity file: the node gives the source of \`${id('vault')}\`, its interface, its version and the contracts that it names`],
+    [['import', join(local, 'vault.clar'), '--api', api], `--api is for a deployed contract, ADDRESS.name; \`${join(local, 'vault.clar')}\` is a file`],
+    [['import', id('vault'), '--api', 'http://node'], '--api takes the URL of a node, https://…, not `http://node`'],
+    [['import', join(local, 'vault.clar'), '--clarity-version', '8'], '--clarity-version takes 1 to 7, not `8`'],
+    [['import', join(local, 'vault.clar'), '--clarity-version', '2', '--out', 'no-json', '--dep', `${id('feed')}=${join(files, 'feed.clar')}`],
+      `--dep ${id('feed')}: ${join(files, 'feed.json')} is missing, which gives a deployed contract its Clarity version: its interface, or {"epoch":…,"clarity_version":…}`],
+  ]) {
+    const result = lucidc(args);
+    assert.equal(result.status, 1, args.join(' '));
+    assert.equal(result.stderr, `lucidc: error: ${message}\n`);
+  }
+  const help = run(['import', '--help']);
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /^Usage: lucidc import ADDRESS\.name /);
+  assert.match(run(['--help']).stdout, /\n {7}lucidc import ADDRESS\.name \| FILE\.clar /);
+  console.log('import: the command against a node on disk: a contract and the feed of its deployer, its project built with Clarinet, the interface ' +
+    'and a call the same; IMPORT.md and its lines; the folder refused; --keep-names; refused at its line and not deployed, nothing written; ' +
+    'JSON; a file, its `.feed` given or missing; an interface that differs, refused, then written with --allow-abi-change; 6 arguments refused');
+}
+
 const part = process.argv[2];
-if (part !== 'corpus') await theCases();
-if (part !== 'cases') await theCorpus();
+if (!part || part === 'cases') await theCases();
+if (!part || part === 'corpus') await theCorpus();
+if (!part || part === 'command') await theCommand();
 if (failures) {
   console.log(`import: ${failures} failures`);
   process.exit(1);

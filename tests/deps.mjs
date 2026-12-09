@@ -223,7 +223,7 @@ try {
     if (found) symlinkSync(found, join(tools, tool));
   }
   const noCurl = run(['deps', 'add', `${deployer}.price-feed`, '--api', url], refused.folder, {...process.env, PATH: tools});
-  assert.equal(noCurl.stderr, 'lucidc: error: `lucidc deps` fetches with curl, which is not in the PATH: install it (macOS and Windows 10 or later ship it)\n');
+  assert.equal(noCurl.stderr, 'lucidc: error: lucidc fetches with curl, which is not in the PATH: install it (macOS and Windows 10 or later ship it)\n');
   console.log('deps: a contract, a closure of 2 (the sBTC token left to the compiler), built offline · 5 refusals, nothing written · deps check: the same, then a source changed, then a height, at its place in the manifest · ' +
     'a contract never deployed recorded and built, reported once deployed; one called refused; a dependency that names back the contract built, built and run · a missing file, curl missing');
 } finally {

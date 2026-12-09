@@ -1,6 +1,6 @@
 # From Clarity to Lucid
 
-For a Clarity developer: the Lucid of each Clarity form you write, then how to bring an existing project over. The Clarity after each program is what `lucidc` produces from it, the Clarity you would have written; [the standard library](stdlib.md) gives every other primitive.
+For a Clarity developer: the Lucid of each Clarity form you write, then how to bring an existing project over, which `lucidc import` starts. The Clarity after each program is what `lucidc` produces from it, the Clarity you would have written; [the standard library](stdlib.md) gives every other primitive.
 
 ## Definitions, storage and control
 
@@ -217,6 +217,7 @@ A name is written in snake_case and published in kebab-case, `last_id` as `last-
 ## Bringing a project over
 
 - **The project.** `lucid.json` lists the contracts written in Lucid and the dependencies kept in Clarity; `"out_dir": "contracts"` writes the Clarity into the `contracts/` folder of your Clarinet project, where your tests run on it as before ([Building a project](project.md)). `lucidc new` writes one to start from.
+- **Import a contract.** `lucidc import contract.clar --clarity-version 2`, or `lucidc import SP….name` for a deployed one, writes the project of one contract in Lucid. What Lucid cannot write stays Clarity in a `clarity { }` block, the forms of Clarity 1 to 3 are migrated, and `IMPORT.md` lists both with their reasons; the interface is checked against the original's ([Importing a Clarity contract](import.md)).
 - **Port one contract at a time.** The contracts not yet ported stay in Clarity, as dependencies that the Lucid ones call, by their local name, `.name`.
 - **Type the results of a Clarity dependency.** A Clarity source does not declare what its functions return; its interface does. The `.json` beside the `.clar`, as the Clarinet SDK or a node writes it, gives Lucid those types ([Dependencies](project.md#dependencies)).
 - **Deployed contracts.** `lucidc deps add ADDRESS.name` fetches the source and the interface of a deployed contract, and the contracts it calls, into `deps/` ([Fetching a deployed contract](project.md#fetching-a-deployed-contract)).

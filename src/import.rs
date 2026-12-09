@@ -1,7 +1,7 @@
 // The core of `lucidc import` (v0.17, step 17d): a Clarity contract in, a Lucid contract out,
 // with the report of what could not be written in Lucid. Outside the feature `cli`, as
 // `verify.rs` is, so that the playground can call it (step 17g); the command, the fetching and
-// the project written are step 17e.
+// the project written are step 17e, in import/cli.rs.
 //
 // Exact or refused. Every version of Clarity is read; what has no exact form in Clarity 7, the
 // only target, refuses the import with its reason: `at-block` (nothing in Clarity 5 and later
@@ -42,6 +42,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+// The command, `lucidc import ADDRESS.name | FILE.clar` (step 17e): the network, the project
+// written and its check.
+#[cfg(feature = "cli")]
+pub mod cli;
+
 // What the import reads.
 pub struct Input<'a> {
     // The Clarity source, as deployed or written.
@@ -57,6 +62,10 @@ pub struct Input<'a> {
     pub dependencies: &'a [Dependency],
     // The constants keep their Clarity name through `@name` (`--keep-names`).
     pub keep_names: bool,
+    // The address that deployed the contract, for a contract imported from its id (step 17e): a
+    // contract of that deployer, `.name`, is written `'ADDRESS.name`, and is a dependency under
+    // that id. `None` for a local file, whose `.name` stays a contract of the project.
+    pub deployer: Option<&'a str>,
 }
 // A contract that the source names: `name` for `.name`, `ADDRESS.name` for `'ADDRESS.name`.
 #[derive(Clone, Debug)]
@@ -74,10 +83,11 @@ pub struct Imported {
     // Each definition kept in a `clarity` block, each Clarity 1–3 form migrated, in the order of
     // the source.
     pub notes: Vec<Note>,
-    // The interface that the type checker gives of the Lucid written, as Clarinet writes one.
-    pub interface: Value,
     // The `;;` comments of the source kept, in Lucid or in a block, and their number.
     pub comments: (usize, usize),
+    // The definitions of the source, `define-…` forms: those of the notes of kind `Clarity` with
+    // a definition are in blocks, the others in Lucid.
+    pub definitions: usize,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -90,6 +100,9 @@ pub enum Kind {
 pub struct Note {
     // The line of the source, from 1.
     pub line: usize,
+    // Its line in the Lucid, from 1: in a block, the line of the Clarity it notes; in Lucid, the
+    // line of what the migration wrote, or of the declaration that holds it.
+    pub lucid_line: usize,
     pub kind: Kind,
     // The definition, by its Clarity name; none for code run at deployment.
     pub definition: Option<String>,
@@ -134,6 +147,21 @@ pub fn import(input: &Input) -> Result<Imported, Refusal> {
             ),
         ));
     }
+    // A contract imported from its id: the contracts of its deployer named by their id.
+    let absolute: String;
+    let qualified: Input;
+    let input = match input.deployer {
+        Some(deployer) => {
+            absolute = of_deployer(input.source, deployer, input.name);
+            qualified = Input {
+                source: &absolute,
+                deployer: None,
+                ..*input
+            };
+            &qualified
+        }
+        None => input,
+    };
     let read = Lexer::clarity_source(input.source).map_err(|e| {
         refusal(
             Some(line(input.source, e.at)),
@@ -190,13 +218,99 @@ pub fn import(input: &Input) -> Result<Imported, Refusal> {
     let mut notes = written.notes;
     notes.sort_by_key(|n| (n.line, n.kind));
     notes.dedup();
+    lucid_lines(&plan, &written.decls, &lucid, &mut notes);
     Ok(Imported {
         lucid,
         label: plan.label.clone(),
         notes,
-        interface: compiled.interface,
         comments: (written.comments_kept, plan.comments.len()),
+        definitions: plan.forms.iter().filter(|f| defined(f).is_some()).count(),
     })
+}
+
+// D3, step 17e: the source of a contract imported from its id, each contract of its deployer,
+// `.name` or `.name.trait`, written `'DEPLOYER.name`: the project is deployed by another address,
+// which has no such contract, and the id names the contract that the original named. The
+// contract itself, `.own`, stays: it names the contract that the project deploys. Each edit stays
+// on its line, so that the lines of the source are those of the original.
+fn of_deployer(source: &str, deployer: &str, own: &str) -> String {
+    let Ok(read) = Lexer::clarity_source(source) else {
+        return source.to_owned();
+    };
+    let mut found = vec![];
+    for form in &read.forms {
+        walk(form, &mut |s| {
+            let contract = s.text.strip_prefix('.').map(|r| r.split('.').next());
+            if let Some(Some(contract)) = contract.filter(|_| is_atom(s)) {
+                if names::valid_name(contract) && contract != own {
+                    found.push(s.at);
+                }
+            }
+        });
+    }
+    let mut out = source.to_owned();
+    found.sort_unstable();
+    for at in found.into_iter().rev() {
+        out.insert_str(at, &format!("'{deployer}"));
+    }
+    out
+}
+
+// The line in the Lucid of each note (step 17e, `IMPORT.md`). The formatter keeps the
+// declarations of the text written in their order, so the declaration that holds a form is found
+// among those of the Lucid parsed; a `clarity` block keeps its lines, so a line in it is the line
+// of the original counted from its first form; in Lucid, a migration stands where the text it
+// wrote (`written `…``) first appears in its declaration, or at the declaration.
+fn lucid_lines(plan: &Plan, decls: &[Decl], lucid: &str, notes: &mut [Note]) {
+    let parsed = crate::parser::Parser::parse(lucid).ok();
+    let found: Vec<&crate::ast::Decl> = parsed.as_ref().map_or(vec![], |m| {
+        let source = m.decls.iter();
+        source
+            .filter(|d| matches!(d.origin, crate::ast::Origin::Source))
+            .collect()
+    });
+    let usable = found.len() == decls.len();
+    // How many notes of each declaration and marker were placed already.
+    let mut placed: HashMap<(usize, String), usize> = HashMap::new();
+    for note in notes.iter_mut() {
+        // The form on the line of the note, the one of its definition when two share the line.
+        let covers =
+            |f: &Sexp| line(plan.src, f.at) <= note.line && note.line <= line(plan.src, end(f));
+        let named = |f: &Sexp| {
+            let defines = defined(f).map(|(_, n)| n);
+            note.definition.is_none() || defines == note.definition.as_deref()
+        };
+        let form = (plan.forms.iter().position(|f| covers(f) && named(f)))
+            .or_else(|| plan.forms.iter().position(covers));
+        let k = form.and_then(|i| decls.iter().position(|d| d.forms.contains(&i)));
+        let (Some(k), true) = (k, usable) else {
+            note.lucid_line = 1;
+            continue;
+        };
+        let decl = found[k];
+        let at = line(lucid, decl.at);
+        if decls[k].clarity {
+            // The line after `clarity {`, which holds the first form of the block.
+            let open = lucid[decl.at..].find('\n').map_or(decl.at, |n| decl.at + n);
+            let first = line(plan.src, plan.forms[decls[k].forms[0]].at);
+            note.lucid_line = line(lucid, open) + 1 + note.line.saturating_sub(first);
+            continue;
+        }
+        let marker = note
+            .reason
+            .split_once("written `")
+            .and_then(|(_, rest)| rest.split_once('`'))
+            .map(|(m, _)| m.to_owned());
+        note.lucid_line = at;
+        if let Some(marker) = marker {
+            let n = placed.entry((k, marker.clone())).or_insert(0);
+            let text = &lucid[decl.at..decl.end.max(decl.at).min(lucid.len())];
+            if let Some((offset, _)) = text.match_indices(marker.as_str()).nth(*n) {
+                note.lucid_line = line(lucid, decl.at + offset);
+            }
+            *n += 1;
+        }
+    }
 }
 
 fn refusal(line: Option<usize>, reason: impl Into<String>) -> Refusal {
@@ -1498,6 +1612,7 @@ impl<'p> Pass<'p> {
             let name = defined(form).map(|(_, n)| n.to_owned());
             self.notes.push(Note {
                 line: line(src, form.at),
+                lucid_line: 0,
                 kind: Kind::Clarity,
                 definition: name,
                 reason: reason.to_owned(),
@@ -2959,6 +3074,7 @@ impl<'p> Pass<'p> {
         let name = self.current.clone();
         self.migrations.push(Note {
             line: line(self.plan.src, g.at),
+            lucid_line: 0,
             kind: Kind::Migration,
             definition: name,
             reason: reason.to_owned(),
@@ -3170,6 +3286,7 @@ impl Migrate<'_, '_> {
         let src = self.pass.plan.src;
         self.notes.push(Note {
             line: line(src, g.at),
+            lucid_line: 0,
             kind: Kind::Migration,
             definition: None,
             reason: reason.to_owned(),
@@ -3408,7 +3525,6 @@ struct Compiled {
     errors: Vec<(At, String)>,
     type_errors: Vec<(At, String)>,
     values: BTreeMap<String, Ty>,
-    interface: Value,
     clarity: Option<String>,
     // The integer literals with the suffix `u`, by their range, and those the type checker
     // infers `uint` when written without it.
@@ -3453,7 +3569,6 @@ fn compile(plan: &Plan, text: &str) -> Result<Compiled, Refusal> {
                 errors: failure.0.iter().map(located).collect(),
                 type_errors: vec![],
                 values: BTreeMap::new(),
-                interface: Value::Null,
                 clarity: None,
                 literals: vec![],
                 uints: BTreeSet::new(),
@@ -3491,7 +3606,6 @@ fn compile(plan: &Plan, text: &str) -> Result<Compiled, Refusal> {
             .map(|d| (d.at, d.message.clone()))
             .collect(),
         values: a.typed.values.clone(),
-        interface: a.typed.interface.clone(),
         clarity: a.built.map(|b| b.program.text),
         literals,
         uints,
@@ -3624,6 +3738,7 @@ mod tests {
             interface: None,
             dependencies: &[],
             keep_names,
+            deployer: None,
         })
     }
     // The Lucid of a source, its body only: the lines inside `contract … { … }`, unindented.
@@ -3854,6 +3969,7 @@ mod tests {
                 interface,
                 dependencies: deps,
                 keep_names: false,
+                deployer: None,
             })
             .expect("imported")
         };
@@ -3912,5 +4028,94 @@ mod tests {
         assert!(out.contains("// lucidc import: was `as-contract`"), "{out}");
         assert!(out.contains("(match (stx-transfer? u1 tx-sender"), "{out}");
         assert!(out.contains("{ok: (some lucid-ok-1), err: none}"), "{out}");
+    }
+    // Step 17e: in a contract imported from its id, a contract of its deployer is named by its
+    // id, a trait of one too, and the contract itself stays `.name`; the lines do not move.
+    #[test]
+    fn a_contract_of_the_deployer_is_named_by_its_id() {
+        let d = "ST2CY5V39NHDPWSXMW9QDT3HC3GD6Q6XX4CFRK9AG";
+        let src = "(use-trait reader .traits.reader)\n\
+                   (define-read-only (price) (contract-call? .feed get-price))\n\
+                   (define-read-only (is-pool (p principal)) (is-eq p .pool))\n\
+                   (define-read-only (is-self (p principal)) (is-eq p .sample))\n\
+                   (define-public (read (r <reader>)) (contract-call? r read u1))";
+        let feed = Dependency {
+            name: format!("{d}.feed"),
+            source: "(define-read-only (get-price) (ok u1))".into(),
+            interface: Some(json!({ "functions": [
+                { "name": "get-price", "access": "read_only", "args": [],
+                  "outputs": { "type": { "response": { "ok": "uint128", "error": "none" } } } } ] })),
+        };
+        let traits = Dependency {
+            name: format!("{d}.traits"),
+            source: "(define-trait reader ((read (uint) (response uint uint))))".into(),
+            interface: None,
+        };
+        assert_eq!(
+            of_deployer(src, d, "sample"),
+            src.replace(".traits", &format!("'{d}.traits"))
+                .replace(".feed", &format!("'{d}.feed"))
+                .replace(".pool", &format!("'{d}.pool"))
+        );
+        let out = import(&Input {
+            source: src,
+            version: 2,
+            name: "sample",
+            interface: None,
+            dependencies: &[feed, traits],
+            keep_names: false,
+            deployer: Some(d),
+        })
+        .expect("imported");
+        for text in [
+            format!("import {{ reader as Reader }} from '{d}.traits;"),
+            format!("return '{d}.feed.get_price();"),
+            format!("return p == '{d}.pool;"),
+            "return p == .sample;".to_owned(),
+        ] {
+            assert!(out.lucid.contains(&text), "{text}\n{}", out.lucid);
+        }
+        assert!(out.notes.is_empty(), "{:?}", out.notes);
+        assert_eq!(out.definitions, 4);
+    }
+
+    // Each note at its line in the Lucid (step 17e): a form run at deployment at its line in the
+    // block, a migration in Lucid where it wrote its text, a definition kept at its `(define-`.
+    #[test]
+    fn each_note_has_its_line_in_the_lucid() {
+        let src = "(define-data-var n uint u0)\n\
+                   (var-set n block-height)\n\
+                   (print n)\n\
+                   (define-read-only (age)\n  (- block-height (var-get n)))\n\
+                   (define-public (pay)\n  (as-contract (stx-transfer? u1 tx-sender 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5)))\n\
+                   (define-read-only (wide) (bit-shift-left 1 u200))";
+        let out = imported(src, 2, false).expect("imported");
+        let lines: Vec<&str> = out.lucid.lines().collect();
+        let at: Vec<(usize, Kind, &str)> = out
+            .notes
+            .iter()
+            .map(|n| (n.line, n.kind, lines[n.lucid_line - 1].trim()))
+            .collect();
+        assert_eq!(
+            at,
+            [
+                (2, Kind::Clarity, "(var-set n tenure-height)"),
+                (2, Kind::Migration, "(var-set n tenure-height)"),
+                (3, Kind::Clarity, "(print n)"),
+                (5, Kind::Migration, "return block.tenure_height - n;"),
+                (
+                    7,
+                    Kind::Migration,
+                    "return as contract with all_assets_unsafe {"
+                ),
+                (
+                    8,
+                    Kind::Clarity,
+                    "(define-read-only (wide) (bit-shift-left 1 u200))"
+                ),
+            ],
+            "{}",
+            out.lucid
+        );
     }
 }

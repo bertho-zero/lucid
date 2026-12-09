@@ -1,10 +1,10 @@
 // `lucidc deps add` and `lucidc deps check` (v0.15, step 15c-1): the Clarity dependencies of a
 // project, fetched from a Stacks node. They are the only commands of the compiler that use the
-// network, with `lucidc verify` (v0.17), through curl, which `lucidc` runs as it runs Clarinet;
-// `build`, `check` and `lsp` read the files that they write. What they decide, the node, the
-// checks of its answers, what remains to fetch and what is written, is fetch.rs, which the
-// playground shares (v0.16, step 16b-3), and the verdict of `verify` is verify.rs; here are the
-// network and the disk.
+// network, with `lucidc verify` and `lucidc import` (v0.17), through curl, which `lucidc` runs as
+// it runs Clarinet; `build`, `check` and `lsp` read the files that they write. What they decide,
+// the node, the checks of its answers, what remains to fetch and what is written, is fetch.rs,
+// which the playground shares (v0.16, step 16b-3), and the verdict of `verify` is verify.rs; here
+// are the network and the disk.
 use crate::diagnostics::{Diagnostic, Format, Stage};
 use crate::{docs, fetch, manifest, names, verify, Failure};
 use serde_json::Value;
@@ -31,8 +31,9 @@ their files: the source byte for byte, the interface or the epoch and version, t
 a contract recorded as not deployed, it checks that the node still does not have. It
 writes nothing, and fails on a difference.
 
-These are the only commands that use the network: they run curl, which must be in the
-PATH. The other commands read the files that they write.
+These commands, `lucidc verify` and `lucidc import` are the only ones that use the
+network: they run curl, which must be in the PATH. The other commands read the files that
+they write.
 
 Options:
   --api URL        the node: https://… (default: https://api.hiro.so for an SP or SM
@@ -106,10 +107,11 @@ fn get(url: &str) -> Result<Option<Vec<u8>>, String> {
         .args(["--proto", proto, "--user-agent", agent, url])
         .output()
         .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => "`lucidc deps` fetches with curl, which is not in \
-                                             the PATH: install it (macOS and Windows 10 or later \
-                                             ship it)"
-                .to_owned(),
+            std::io::ErrorKind::NotFound => {
+                let missing = "lucidc fetches with curl, which is not in the PATH: install it \
+                               (macOS and Windows 10 or later ship it)";
+                missing.to_owned()
+            }
             _ => format!("curl: {e}"),
         })?;
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -123,8 +125,8 @@ fn get(url: &str) -> Result<Option<Vec<u8>>, String> {
 
 // The answers of the node that serves `id` (fetch.rs, `node`): its interface, then its source
 // when it has the interface; `None` for one that it does not have.
-type Answers = (String, Option<Vec<u8>>, Option<Vec<u8>>);
-fn ask(id: &str, api: Option<&str>) -> Result<Answers, String> {
+pub type Answers = (String, Option<Vec<u8>>, Option<Vec<u8>>);
+pub fn ask(id: &str, api: Option<&str>) -> Result<Answers, String> {
     let base = fetch::node(id, api);
     let (interface, source) = fetch::urls(&base, id);
     let served = get(&interface)?;

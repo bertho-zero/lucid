@@ -107,14 +107,20 @@ pub fn metadata(interface: &Value) -> String {
 // a trait after them or not; not in a comment nor in a string. Each with whether the source calls
 // it (v0.17): `contract-call?` on its literal or on a constant that holds it, or one of its traits
 // (`use-trait`, `impl-trait`), which Clarity checks at deployment. A contract named only as a value,
-// a principal compared or stored, may never have been deployed.
-fn references(source: &str, deployer: &str) -> Vec<(String, bool)> {
+// a principal compared or stored, may never have been deployed. Without a deployer (`lucidc
+// import FILE.clar`, step 17e), `.token` is given by its name, `token`.
+pub fn references(source: &str, deployer: Option<&str>) -> Vec<(String, bool)> {
     // The contract that an atom names, and whether it names one of its traits.
     let contract = |text: &str| -> Option<(String, bool)> {
         // `'SP….token`, `'SP….token.trait`; `.token`, `.token.trait` of the deployer.
-        let qualified = match text.strip_prefix('\'') {
-            Some(qualified) => qualified.to_owned(),
-            None => format!("{deployer}.{}", text.strip_prefix('.')?),
+        let qualified = match (text.strip_prefix('\''), deployer) {
+            (Some(qualified), _) => qualified.to_owned(),
+            (None, Some(deployer)) => format!("{deployer}.{}", text.strip_prefix('.')?),
+            (None, None) => {
+                let parts: Vec<&str> = text.strip_prefix('.')?.split('.').collect();
+                let name = parts[0].to_owned();
+                return names::valid_name(&name).then_some((name, parts.len() > 1));
+            }
         };
         let parts: Vec<&str> = qualified.split('.').collect();
         let id = parts.iter().take(2).copied().collect::<Vec<_>>().join(".");
@@ -181,7 +187,7 @@ fn named(contract: &Fetched) -> Vec<(String, bool)> {
         .id
         .split_once('.')
         .map_or("", |(address, _)| address);
-    let mut found = references(&contract.source, deployer);
+    let mut found = references(&contract.source, Some(deployer));
     found.retain(|(id, _)| names::provided(id).is_none());
     found
 }
@@ -248,6 +254,8 @@ pub struct Add {
     calls: Vec<(String, String)>,
     // The contracts not deployed, each with the contract that names it.
     absent: Vec<(String, String)>,
+    // `lucidc import ID` (step 17e): the contract asked for is the one imported, no dependency.
+    imported: bool,
 }
 
 // What an addition writes, once every contract is fetched and checked: the files, by their path
@@ -270,6 +278,35 @@ impl Add {
     // `source` and the `.json` beside it, its entry kept.
     pub fn missing(text: &str, id: &str) -> Result<Self, Refused> {
         Self::start(text, id, true)
+    }
+    // `lucidc import ID` (step 17e): the contract to import, then those that it names, fetched as
+    // `deps add` fetches them. The contract imported becomes the Lucid source of a new project, not
+    // a dependency, and may be one that the compiler knows; the contracts that its source names
+    // are written with their interfaces, which type its calls in Lucid (D5).
+    pub fn import(id: &str) -> Result<Self, String> {
+        if !names::contract_id(id) {
+            return Err(format!(
+                "`{id}` is not the id of a deployed contract, ADDRESS.name"
+            ));
+        }
+        Ok(Self {
+            named: None,
+            seen: BTreeSet::from([id.to_owned()]),
+            queue: VecDeque::from([(id.to_owned(), None)]),
+            fetched: vec![],
+            calls: vec![],
+            absent: vec![],
+            imported: true,
+        })
+    }
+    // The contract imported, once fetched, and the contracts that its source names, fetched.
+    pub fn imported(&self) -> Option<(&Fetched, Vec<&Fetched>)> {
+        let (root, _) = self.fetched.iter().find(|(_, caller)| caller.is_none())?;
+        let named = self
+            .fetched
+            .iter()
+            .filter(|(_, caller)| caller.as_ref() == Some(&root.id));
+        Some((root, named.map(|(contract, _)| contract).collect()))
     }
     fn start(text: &str, id: &str, named: bool) -> Result<Self, Refused> {
         if let Some(refusal) = refused(id) {
@@ -321,6 +358,7 @@ impl Add {
             fetched: vec![],
             calls: vec![],
             absent: vec![],
+            imported: false,
         })
     }
     // The contract to fetch next, and the contract that names it; none once all are fetched.
@@ -377,7 +415,8 @@ impl Add {
     // What is written, in the order where the contracts were fetched: the source of each, the
     // interface as served beside the one asked for and the epoch and the version beside the
     // others, and the entry of each in `dependencies` with the height that published it; then
-    // the entry of each contract not deployed.
+    // the entry of each contract not deployed. For an import, the contract imported is left out,
+    // and the interface as served is written beside each contract that it names.
     pub fn written(&self) -> Written {
         let mut written = Written {
             files: vec![],
@@ -385,7 +424,14 @@ impl Add {
             height: None,
             lines: vec![],
         };
+        let imported = self
+            .imported()
+            .filter(|_| self.imported)
+            .map(|(r, _)| &r.id);
         for (contract, caller) in &self.fetched {
+            if imported.is_some() && caller.is_none() {
+                continue;
+            }
             let named = self.named.as_ref().filter(|_| caller.is_none());
             let source = match named {
                 Some((_, source, _)) => source.clone(),
@@ -397,6 +443,7 @@ impl Add {
                 .push((source.clone(), contract.source.clone().into_bytes()));
             let interface = match caller {
                 None => contract.served.clone(),
+                Some(c) if imported == Some(c) => contract.served.clone(),
                 Some(_) => metadata(&contract.interface).into_bytes(),
             };
             written
@@ -460,7 +507,7 @@ mod tests {
             (define-read-only (h) (is-eq tx-sender 'SP000000000000000000002Q6VF78))\n\
             (define-read-only (i) (contract-call? VAULT total))\n\
             (define-read-only (j) (or (is-eq contract-caller DEX) (is-eq contract-caller .router)))";
-        let found = references(source, "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00");
+        let found = references(source, Some("SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00"));
         assert_eq!(
             found.into_iter().collect::<Vec<_>>(),
             [
@@ -652,6 +699,85 @@ mod tests {
             [
                 format!("deps/{oracle}.clar: {oracle}, published at height 42"),
                 format!("deps/{feed}.clar: {feed}, published at height 41, called by {oracle}"),
+            ]
+        );
+    }
+
+    // `lucidc import ID` (step 17e): the contract imported is fetched first and is no dependency,
+    // even one that the compiler knows; the contracts that it names are written with their
+    // interfaces as served, those that they name with their epoch and version only. A file names
+    // a contract of its deployer by its name.
+    #[test]
+    fn a_contract_imported_is_no_dependency_and_what_it_calls_keeps_its_interface() {
+        assert!(Add::import("SP2")
+            .err()
+            .unwrap()
+            .contains("is not the id of a deployed contract"));
+        assert!(Add::import("SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token").is_ok());
+        let oracle = format!("{DEPLOYER}.price-oracle");
+        let feed = format!("{DEPLOYER}.price-feed");
+        let source = format!("{DEPLOYER}.price-source");
+        let mut adding = Add::import(&oracle).unwrap();
+        assert!(adding.imported().is_none());
+        let base = node(&oracle, None);
+        let (served, body) = answers(ORACLE, get_price(), 42);
+        adding.take(&base, Some(served), Some(&body)).unwrap();
+        let feed_source = "(define-read-only (get-price) (contract-call? .price-source get-price))";
+        let (feed_served, feed_body) = answers(feed_source, get_price(), 41);
+        adding
+            .take(&base, Some(feed_served.clone()), Some(&feed_body))
+            .unwrap();
+        let (source_served, source_body) = answers(FEED, get_price(), 40);
+        adding
+            .take(&base, Some(source_served), Some(&source_body))
+            .unwrap();
+        assert_eq!(adding.next(), None);
+        let (root, named) = adding.imported().unwrap();
+        assert_eq!(root.id, oracle);
+        assert_eq!(
+            named.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            [feed.as_str()]
+        );
+        let written = adding.written();
+        let paths: Vec<&str> = written.files.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                format!("deps/{feed}.clar"),
+                format!("deps/{feed}.json"),
+                format!("deps/{source}.clar"),
+                format!("deps/{source}.json")
+            ]
+        );
+        assert_eq!(written.files[1].1, feed_served);
+        assert_eq!(
+            written.files[3].1,
+            b"{\"clarity_version\":\"Clarity3\",\"epoch\":\"Epoch30\"}\n"
+        );
+        assert_eq!(written.entries.len(), 2);
+        assert_eq!(
+            written.lines,
+            [
+                format!("deps/{feed}.clar: {feed}, published at height 41, called by {oracle}"),
+                format!("deps/{source}.clar: {source}, published at height 40, called by {feed}"),
+            ]
+        );
+        // Without a deployer, `.name` is `name`; an id stays an id.
+        assert_eq!(
+            references(
+                "(define-read-only (f) (contract-call? .price-feed get-price))\n\
+                 (define-constant TOKEN 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token)\n\
+                 (impl-trait .traits.reader)\n(define-constant POOL .pool)",
+                None
+            ),
+            [
+                (
+                    "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token".to_owned(),
+                    false
+                ),
+                ("pool".to_owned(), false),
+                ("price-feed".to_owned(), true),
+                ("traits".to_owned(), true),
             ]
         );
     }
