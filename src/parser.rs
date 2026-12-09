@@ -347,6 +347,7 @@ impl<'a> Parser<'a> {
             emission: crate::docs::Mode::None,
             types: std::mem::take(&mut p.types),
             results: std::mem::take(&mut p.results),
+            issuer: None,
         })
     }
     fn new(src: &'a str) -> Result<Self> {

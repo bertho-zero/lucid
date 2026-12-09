@@ -321,8 +321,8 @@ pub const VERIFY_HELP: &str =
                      [--message-format human|json]
 
 Compares a deployed contract with the Clarity that this compiler writes from the project
-of the manifest: the contract whose name is the name of ADDRESS.name, or the one of
---contract, compiled as `lucidc build` compiles it, in the `doc_comments` of the manifest.
+of the manifest: the contract named ADDRESS.name, or else the one whose name is the name
+of ADDRESS.name, or the one of --contract, compiled as `lucidc build` compiles it, in the `doc_comments` of the manifest.
 A manifest that pins another version of lucidc is refused: verify it with that version.
 The node gives the source deployed, its Clarity version and the height that published
 it. Clarinet is not run: the Clarity text does not depend on it.
@@ -343,7 +343,7 @@ does not compile, the pin.
 
 Options:
   --contract NAME  the contract of the manifest deployed as ADDRESS.name (default: the
-                   one named name)
+                   one named ADDRESS.name, or else the one named name)
   --api URL        the node: https://… (default: https://api.hiro.so for an SP or SM
                    address, https://api.testnet.hiro.so for ST or SN), or file://… for a
                    copy of its answers on disk
@@ -400,7 +400,13 @@ pub fn verify(mut args: impl Iterator<Item = String>) -> Result<u8, Failure> {
     let text = read(&path)?;
     let mut setup = manifest::setup(&path, &text, None, false)?;
     let named = contract.is_none();
-    let name = contract.unwrap_or_else(|| id.split_once('.').expect("an id").1.to_owned());
+    // The contract of the manifest named by the id itself, deployed there (v0.17, step 17j), or
+    // the one named as the id's name.
+    let at_id = setup.contracts.iter().any(|(n, _)| *n == id);
+    let name = contract.unwrap_or_else(|| match at_id {
+        true => id.clone(),
+        false => id.split_once('.').expect("an id").1.to_owned(),
+    });
     if !setup.contracts.iter().any(|(n, _)| *n == name) {
         let all: Vec<String> = setup
             .contracts

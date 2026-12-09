@@ -44,9 +44,16 @@ const label = key => data.examples.find(e => e.key === key).label;
   <div class="pg" data-playground>
     <div class="pg-bar">
       <h1 class="pg-title">Playground</h1>
-      <label class="pg-field pg-field--inline"><span>Example</span>
-        <select id="pg-example">{data.groups.map(([group, keys]) => <optgroup label={group}>{keys.map(key => <option value={key} selected={key === example.key}>{label(key)}</option>)}</optgroup>)}</select>
+      <label class="pg-field pg-field--inline"><span>Project</span>
+        <select id="pg-example"><optgroup label="New project">{data.news.map(n => <option value={n.key}>{n.label}</option>)}</optgroup>{data.groups.map(([group, keys]) => <optgroup label={group}>{keys.map(key => <option value={key} selected={key === example.key}>{label(key)}</option>)}</optgroup>)}</select>
       </label>
+      <form class="pg-form pg-form--inline pg-projectform" data-project-form hidden>
+        <label class="pg-sr" for="pg-project-name">Name of the project</label>
+        <input class="pg-form__input" id="pg-project-name" spellcheck="false" autocomplete="off" maxlength="80" aria-describedby="pg-project-error">
+        <button type="submit" class="pg-btn pg-btn--primary pg-btn--small">Rename</button>
+        <button type="button" class="pg-btn pg-btn--small" data-form-cancel>Cancel</button>
+        <p class="pg-form__error" id="pg-project-error" data-form-error role="alert" hidden></p>
+      </form>
       <div class="pg-status" data-status data-origin="example" role="status"></div>
       <div class="pg-states" aria-live="polite">
         <span class="pg-state" data-lucid data-state="pending"><span class="pg-dot" aria-hidden="true"></span><span data-text>Loading the compiler…</span></span>
@@ -56,7 +63,10 @@ const label = key => data.examples.find(e => e.key === key).label;
       <div class="pg-actions">
         <button type="button" class="pg-btn" data-copy-link aria-describedby="pg-link-note" data-ready disabled>Copy link</button>
         <button type="button" class="pg-btn" data-download data-ready disabled>Download project</button>
+        <button type="button" class="pg-btn" data-save-project title="Copy this example, with your changes, into a project of yours" data-ready disabled>Save as project</button>
         <button type="button" class="pg-btn" data-reset disabled>Reset</button>
+        <button type="button" class="pg-btn" data-rename-project data-ready disabled hidden>Rename project</button>
+        <button type="button" class="pg-btn" data-delete-project data-ready disabled hidden>Delete project</button>
       </div>
       <p class="pg-linknote" id="pg-link-note" data-link-note hidden></p>
     </div>
@@ -111,7 +121,8 @@ const label = key => data.examples.find(e => e.key === key).label;
             <option value="">Its version of Clarity…</option>
             {[1, 2, 3, 4, 5, 6, 7].map(n => <option value={n}>Clarity {n}</option>)}
           </select>
-          <button type="submit" class="pg-btn pg-btn--primary pg-btn--small">Convert</button>
+          <button type="submit" class="pg-btn pg-btn--primary pg-btn--small" value="here" data-convert-here>Convert in this project</button>
+          <button type="submit" class="pg-btn pg-btn--small" value="new" data-convert-new>Convert to a new project</button>
           <button type="button" class="pg-btn pg-btn--small" data-form-cancel>Cancel</button>
           <p class="pg-form__hint" id="pg-convert-hint" data-form-hint></p>
           <p class="pg-form__error" id="pg-convert-error" data-form-error role="alert" hidden></p>
@@ -160,7 +171,7 @@ const label = key => data.examples.find(e => e.key === key).label;
 
     <p class="pg-foot">
       The project is built in your browser by lucidc {data.version}, compiled to WebAssembly, as <code>lucidc build</code> builds it.
-      Your changes stay in this browser, a draft for each example; a link carries them, and <i>Download project</i> saves the project.
+      Your changes stay in this browser: a draft for each example, and your projects, which <i>Save as project</i> and <i>New project</i> start; a link carries them, and opens as a new project, and <i>Download project</i> saves the project.
       Your browser asks <a href="https://docs.hiro.so/">Hiro's API</a> directly for the deployed contracts that <i>Add dependency</i> fetches and <i>Convert to Lucid</i> converts.
       The Clarity is validated and linted by Clarinet {clarinetVersion}'s check, built for WebAssembly from its source, and run by the <a href={SDK_LICENCES[0].home}>Clarinet SDK for the Web</a> {sdkVersion}, both under the GPL-3.0 (<a href={`${base}${CLARINET_LICENCES.licence.file}`}>its text</a>; <a href={`${base}licences/`}>their sources and what they bundle</a>).
       <noscript>The playground needs JavaScript and WebAssembly.</noscript>

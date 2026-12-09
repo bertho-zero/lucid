@@ -101,7 +101,7 @@ pub struct Analysed {
 // its order, where such an error stands at the name (v0.16); `None` on the command line, which
 // gives the names.
 pub fn analyse(
-    parsed: Vec<Parsed>,
+    mut parsed: Vec<Parsed>,
     unread: &[String],
     deps: &[(String, PathBuf)],
     version: u8,
@@ -121,11 +121,23 @@ pub fn analyse(
         }
     };
     let mut known = names::Externals::default();
-    for p in &parsed {
-        if !names::valid_name(&p.name) {
+    for p in &mut parsed {
+        // A contract deployed at the id of a deployed contract that the project replaces (v0.17,
+        // step 17j), as Clarinet deploys a dependency: not one that Clarinet deploys there itself.
+        let id = names::contract_id(&p.name);
+        if !names::valid_name(&p.name) && !id {
             let message = format!("invalid deployment name `{}`", p.name);
             return Err(refused("contracts", p.entry, message));
         }
+        if id && names::known_to_clarinet(&p.name) {
+            let message = format!(
+                "`{}` is deployed by Clarinet at its id, where no contract of the project can \
+                 stand",
+                p.name
+            );
+            return Err(refused("contracts", p.entry, message));
+        }
+        p.module.issuer = id.then(|| p.name.split_once('.').expect("an id").0.to_owned());
         let interface = names::Interface::from_module(&p.module);
         if known
             .contracts
@@ -193,7 +205,14 @@ pub fn analyse(
         }
         .map_err(|e| setup.fail(format!("{}: {e}", beside.display())))?;
         if known.contracts.insert(id.clone(), interface).is_some() {
-            let message = format!("duplicate dependency `{id}`");
+            let message = if names::contract_id(id) && parsed.iter().any(|p| p.name == *id) {
+                format!(
+                    "`{id}` is a contract of the project, written in Lucid and deployed at its id: \
+                     remove it from the dependencies"
+                )
+            } else {
+                format!("duplicate dependency `{id}`")
+            };
             return Err(refused("dependencies", Some(i), message));
         }
     }
@@ -467,6 +486,50 @@ mod tests {
         assert_eq!(
             refused(&interface.replace("get-x", "get-y")),
             format!("{file}: this interface does not match the source beside it: the source has a function that the interface lacks, `get-x`")
+        );
+    }
+    // A contract deployed at the id of a deployed contract that the project replaces (step 17j):
+    // named by that id, which another contract calls; `.name` refused in it, which Clarity reads as
+    // a contract of that address; not an id that Clarinet deploys itself.
+    #[test]
+    fn a_contract_is_deployed_at_an_id() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let id = "SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF.price-feed";
+        let feed = dir.path().join("Feed.luc");
+        let main = dir.path().join("Main.luc");
+        let mut modules = Modules::default();
+        modules.sources.open(
+            &feed,
+            format!("contract Feed {{\n    readonly fn get_price(): uint {{\n        return 1;\n    }}\n    readonly fn me(): bool {{\n        return contract.self == '{id};\n    }}\n}}\n"),
+        );
+        modules.sources.open(
+            &main,
+            format!("import feed from '{id};\ncontract Main {{\n    readonly fn price(): uint {{\n        return feed.get_price();\n    }}\n}}\n"),
+        );
+        let found = analysed(&mut modules, &[("main", &main), (id, &feed)], &[]).expect("read");
+        assert!(
+            found.iter().all(|a| a.errors.is_empty()),
+            "{:?}",
+            found.iter().map(|a| &a.errors).collect::<Vec<_>>()
+        );
+        let clarity = &found[0].built.as_ref().unwrap().program.text;
+        assert!(
+            clarity.contains(&format!("(contract-call? '{id} get-price)")),
+            "{clarity}"
+        );
+        modules.sources.open(&feed, "contract Feed {\n    readonly fn me(): bool {\n        return contract.self == .main;\n    }\n}\n");
+        let found = analysed(&mut modules, &[(id, &feed)], &[]).expect("read");
+        assert_eq!(
+            found[0].errors[0].message,
+            "this contract is deployed at the address `SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF`, as lucid.json names it, where `.main` names a contract of that address, not one of the project: write its id, `'SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF.main`"
+        );
+        let sbtc = "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token";
+        let Err(Failure(refused)) = analysed(&mut modules, &[(sbtc, &main)], &[]) else {
+            panic!("a contract at the id of a contract that Clarinet deploys");
+        };
+        assert_eq!(
+            refused[0].message,
+            format!("`{sbtc}` is deployed by Clarinet at its id, where no contract of the project can stand")
         );
     }
 }

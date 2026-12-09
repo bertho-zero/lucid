@@ -57,7 +57,9 @@ pub struct Input<'a> {
     pub source: &'a str,
     // Its version of Clarity, 1 to 7.
     pub version: u8,
-    // The deployment name of the contract: it gives the label of the Lucid contract.
+    // The deployment name of the contract: it gives the label of the Lucid contract. The id of a
+    // deployed contract, `SP….name`, for one converted into a project that deploys the Lucid at
+    // that id (step 17j): there, `.name` is the contract itself, written by its id too.
     pub name: &'a str,
     // Its interface as Clarinet writes it (`contract interface`, what `lucidc deps add` keeps
     // beside a source), when known: the return types of the functions.
@@ -269,8 +271,9 @@ pub fn import(input: &Input) -> Result<Imported, Refusal> {
 // D3, step 17e: the source of a contract imported from its id, each contract of its deployer,
 // `.name` or `.name.trait`, written `'DEPLOYER.name`: the project is deployed by another address,
 // which has no such contract, and the id names the contract that the original named. The
-// contract itself, `.own`, stays: it names the contract that the project deploys. Each edit stays
-// on its line, so that the lines of the source are those of the original.
+// contract itself, `.own`, stays: it names the contract that the project deploys; unless the
+// project deploys it at its id (step 17j), `own` that id, where `.own` is written by it too. Each
+// edit stays on its line, so that the lines of the source are those of the original.
 fn of_deployer(source: &str, deployer: &str, own: &str) -> String {
     let Ok(read) = Lexer::clarity_source(source) else {
         return source.to_owned();
@@ -653,7 +656,8 @@ impl<'a> Plan<'a> {
             version: input.version,
             forms,
             comments,
-            label: label_of(input.name),
+            // The name of the contract, of its id when it keeps it (step 17j).
+            label: label_of(input.name.rsplit('.').next().unwrap_or(input.name)),
             defs: vec![],
             globals: HashMap::new(),
             taken: HashSet::new(),

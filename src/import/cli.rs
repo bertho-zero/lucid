@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 pub const HELP: &str = "Usage: lucidc import ADDRESS.name [--api URL] [OPTIONS]
        lucidc import FILE.clar [--interface FILE.json] [--clarity-version N] [--name NAME]
                      [--dep NAME=FILE.clar]… [OPTIONS]
+       lucidc import ADDRESS.name|FILE.clar --into lucid.json [OPTIONS]
 
 Writes a Lucid project from a Clarity contract: a deployed one, ADDRESS.name, fetched from a
 Stacks node with the contracts that it names, as `lucidc deps add` fetches them; or a file,
@@ -40,9 +41,20 @@ names the same contract, and fetched as a dependency. In a file, `.name` stays a
 the project's deployer: each contract that the file calls, but those that the compiler
 knows, must be given with --dep.
 
+--into converts the contract into the project of that manifest instead: its Lucid in src/,
+with its notes beside it, src/LABEL.import.md, in the contracts of the manifest, in place of
+the Clarity that it converts, whose files are removed. A deployed contract keeps its id,
+which names it in the manifest: the build deploys the Lucid at that id in Clarinet's simnet,
+so that every contract that names it is unchanged; on chain, only the owner of the address
+can deploy it there. A file keeps the name that the manifest gives it, or its file name.
+The project gives what a file calls, its version and its interface beside it, FILE.json,
+unless given. The contracts that the Lucid names and the project lacks are added as `lucidc
+deps add` adds them. The project must compile, and the import is refused as above.
+
 Options:
   --out DIR              the folder to write, which must not exist (default: the name of the
                          contract)
+  --into lucid.json      the project to convert the contract into, in place of --out
   --keep-names           the constants keep their Clarity names, through @name
   --allow-abi-change     write the project even when its interface differs from the
                          original's, the differences listed in IMPORT.md
@@ -69,6 +81,7 @@ Options:
 struct Options {
     input: Option<String>,
     out: Option<PathBuf>,
+    into: Option<PathBuf>,
     keep_names: bool,
     allow_abi_change: bool,
     api: Option<String>,
@@ -125,6 +138,9 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
             )));
         }
     }
+    if let Some(into) = options.into.clone() {
+        return run_into(&input, deployed, &into, &options);
+    }
     // The folder, refused before any request when it exists.
     let name = if deployed {
         input.split_once('.').expect("an id").1.to_owned()
@@ -176,6 +192,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Fail
         };
         match arg.as_str() {
             "--out" => options.out = Some(value()?.into()),
+            "--into" => options.into = Some(value()?.into()),
             "--keep-names" => options.keep_names = true,
             "--allow-abi-change" => options.allow_abi_change = true,
             "--api" => options.api = Some(value()?),
@@ -228,14 +245,7 @@ fn from_file(path: &str, name: &str, options: &Options) -> Result<Original, Fail
     let read =
         |file: &Path| fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
     let source = read(Path::new(path)).map_err(cli)?;
-    let interface = match &options.interface {
-        None => None,
-        Some(file) => {
-            let value: Value = serde_json::from_str(&read(file).map_err(cli)?)
-                .map_err(|e| cli(format!("{}: {e}", file.display())))?;
-            Some(project::interface_given(value, &file.display().to_string()).map_err(cli)?)
-        }
-    };
+    let interface = interface_of(options)?;
     let deps: Vec<(String, String)> = (options.deps.iter())
         .map(|(name, file)| (name.clone(), file.display().to_string()))
         .collect();
@@ -247,7 +257,193 @@ fn from_file(path: &str, name: &str, options: &Options) -> Result<Original, Fail
         version: options.version,
         interface,
     };
-    Original::file(file, &deps, &read, &beside).map_err(cli)
+    Original::file(file, &deps, vec![], &read, &beside).map_err(cli)
+}
+// The interface of --interface, read.
+fn interface_of(options: &Options) -> Result<Option<Value>, Failure> {
+    let cli = |message: String| Stage::Cli.fail(message);
+    let Some(file) = &options.interface else {
+        return Ok(None);
+    };
+    let text = fs::read_to_string(file).map_err(|e| cli(format!("{}: {e}", file.display())))?;
+    let value: Value =
+        serde_json::from_str(&text).map_err(|e| cli(format!("{}: {e}", file.display())))?;
+    project::interface_given(value, &file.display().to_string())
+        .map(Some)
+        .map_err(cli)
+}
+
+// `--into lucid.json` (step 17j): the contract converted into that project, as the page's *Convert
+// in this project* converts it (project.rs, `into`): decided, then written, the files that the
+// Lucid replaces removed.
+fn run_into(input: &str, deployed: bool, into: &Path, options: &Options) -> Result<(), Failure> {
+    let cli = |message: String| Stage::Cli.fail(message);
+    if options.out.is_some() {
+        return Err(cli(
+            "--out writes a new project; --into converts into one: give one of them".into(),
+        ));
+    }
+    if !options.deps.is_empty() {
+        return Err(cli("--dep is for a new project: with --into, the project gives the contracts that the file calls".into()));
+    }
+    let manifest = into
+        .canonicalize()
+        .map_err(|e| Stage::Project.fail(format!("{}: {e}", into.display())))?;
+    let text = fs::read_to_string(&manifest)
+        .map_err(|e| Stage::Project.fail(format!("{}: {e}", manifest.display())))?;
+    let root = manifest.parent().expect("a folder").to_owned();
+    let target = project::Target {
+        manifest: manifest.clone(),
+        shown: into.display().to_string(),
+        text,
+        sources: crate::analysis::Sources::default(),
+    };
+    let converting = if deployed {
+        project::Converting::Deployed(from_node(input, options.api.as_deref())?)
+    } else {
+        let source = fs::read_to_string(input).map_err(|e| cli(format!("{input}: {e}")))?;
+        // Its path from the folder of the manifest, when it is in it.
+        let within = Path::new(input)
+            .canonicalize()
+            .ok()
+            .and_then(|p| p.strip_prefix(&root).ok().map(Path::to_owned))
+            .map(|p| {
+                p.components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/")
+            });
+        let file = project::File {
+            path: input.to_owned(),
+            name: project::file_name(input, options.name.as_deref()),
+            source,
+            version: options.version,
+            interface: interface_of(options)?,
+        };
+        project::Converting::File {
+            file,
+            within,
+            named: options.name.is_some(),
+        }
+    };
+    let (original, decided) = project::into(
+        &target,
+        converting,
+        options.keep_names,
+        options.allow_abi_change,
+    )?;
+    // Each file, the manifest last, then the files that the Lucid replaces removed.
+    let fail = |path: &Path, e: std::io::Error| Stage::Cli.fail(format!("{}: {e}", path.display()));
+    for (path, bytes) in decided.files.iter().skip(1).chain(decided.files.first()) {
+        let file = root.join(path);
+        if let Some(parent) = file.parent() {
+            fs::create_dir_all(parent).map_err(|e| fail(parent, e))?;
+        }
+        fs::write(&file, bytes).map_err(|e| fail(&file, e))?;
+    }
+    for path in decided.removed.iter().flatten() {
+        let file = root.join(path);
+        fs::remove_file(&file).map_err(|e| fail(&file, e))?;
+    }
+    let paths: Vec<&str> = decided
+        .files
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .collect();
+    match options.format {
+        Format::Json => {
+            let mut report = project::json_report(&original, &decided, None, paths.into());
+            report["into"] = into.display().to_string().into();
+            println!("{report}");
+        }
+        Format::Human => print!("{}", human_into(&original, &decided, into)),
+    }
+    Ok(())
+}
+
+// What a conversion into a project did.
+fn human_into(original: &Original, decided: &project::Project, into: &Path) -> String {
+    use project::plural;
+    let (imported, lucid) = (&decided.imported, &decided.lucid);
+    let c = project::counts(imported);
+    let mut what = vec![
+        plural(c.lucid, "definition in Lucid", "definitions in Lucid"),
+        format!("{} in `clarity` blocks", c.clarity),
+    ];
+    if c.deployment > 0 {
+        what.push(format!(
+            "{} run at deployment in blocks",
+            plural(c.deployment, "form", "forms")
+        ));
+    }
+    what.push(plural(c.migrations, "migration", "migrations"));
+    let name = &original.name;
+    let removed = decided.removed.as_deref().unwrap_or_default();
+    let at = if original.id.is_some() {
+        " at its id"
+    } else {
+        ""
+    };
+    let mut text = format!(
+        "{}: {}, converted into the project{at}\n  {}: `{name}` among the contracts, written in \
+         Lucid\n  {lucid}: {}\n",
+        into.display(),
+        project::origin(original),
+        decided.files[0].0,
+        what.join(", ")
+    );
+    for line in &original.lines {
+        text.push_str(&format!("  {line}\n"));
+    }
+    if !removed.is_empty() {
+        let whence = if original.id.is_some() {
+            "the original stays on chain"
+        } else {
+            "the Lucid replaces it"
+        };
+        text.push_str(&format!("  removed: {}; {whence}\n", removed.join(", ")));
+    }
+    let notes = &decided.files.last().expect("the notes").0;
+    let count = imported.notes.len();
+    text.push_str(&format!(
+        "  {notes}: where the contract comes from{}\n",
+        match count {
+            0 => String::new(),
+            1 => ", and the note of the Lucid, with its line and its reason".into(),
+            _ => format!(", and the {count} notes of the Lucid, each with its line and its reason"),
+        }
+    ));
+    match decided.differences.as_deref() {
+        None => text.push_str(&format!(
+            "The interface is not compared: no interface of {} is given (--interface).\n",
+            original.shown
+        )),
+        Some([]) => text.push_str(&format!(
+            "The type checker gives {lucid} the interface of {}.\n",
+            original.shown
+        )),
+        Some(found) => {
+            text.push_str(&format!(
+                "The interface of {lucid} is not that of {}, written as --allow-abi-change \
+                 lets it:\n",
+                original.shown
+            ));
+            for d in found {
+                text.push_str(&format!("  {d}\n"));
+            }
+        }
+    }
+    if let Some(id) = &original.id {
+        let (address, _) = id.split_once('.').expect("an id");
+        text.push_str(&format!(
+            "`lucidc build` deploys it at {id} in Clarinet's simnet, in place of the original: \
+             the contracts that name it are unchanged. On chain, only the owner of {address} can \
+             deploy a contract there.\n"
+        ));
+    } else {
+        text.push_str("`lucidc build` compiles the project and has Clarinet validate it.\n");
+    }
+    text
 }
 
 // Each file, in a folder that did not exist; on a failure, the folder created is removed, so that

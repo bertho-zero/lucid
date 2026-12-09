@@ -5,8 +5,9 @@
 //
 // The examples (v0.16, step 16b-2): the templates of `lucidc new`, written here by running it, and
 // Token, Asset Reader and Fallback, each a project of one contract laid out as the template
-// `token` is; before them, an empty project, the same to start from a deployed contract, a Clarity
-// file to convert to Lucid, and the project that a conversion writes (v0.17, step 17g). A
+// `token` is; and what a new project of the visitor starts from (v0.17, step 17j): an empty
+// project, the same to start from a deployed contract, a Clarity file to convert to Lucid, and the
+// project that a conversion to a new project writes (step 17g). A
 // project is its files by their path from the folder of its manifest (`lucid.json`, `src/…`),
 // what the page edits and builds, and the files that `lucidc new` adds beside them (`.gitignore`,
 // `README.md`), which only the download holds. Their manifests leave out the
@@ -149,23 +150,23 @@ export async function playgroundData() {
       open: source,
     });
   }
-  // The projects to start from: the project of the template token with one contract, Main, empty
-  // as *New contract* writes one; once as it is, once to start from a deployed contract, which the
-  // page fetches into it with the form of *Add dependency*, open while the project has no
-  // dependency (`fetches`), and once with a Clarity file beside it, contract.clar, to convert to
-  // Lucid, the form of *Convert to Lucid* open on it to ask its version (`converts`). Then the
-  // project of the last conversion (`converted`), which *Convert to Lucid* writes as its draft, as
+  // What a new project starts from (*New project*, step 17j): the project of the template token
+  // with one contract, Main, empty as *New contract* writes one; once as it is, once to start from
+  // a deployed contract, which the page fetches into it with the form of *Add dependency*, open
+  // while the project has no dependency (`fetches`), and once with a Clarity file beside it,
+  // contract.clar, to convert to Lucid, the form of *Convert to Lucid* open on it to ask its version
+  // (`converts`). Then what *Convert to a new project* starts from (`converted`), which it writes as
   // `lucidc import` writes it: lucid.json, its contract and IMPORT.md, which the page holds, and the
-  // .gitignore, which only the download holds; empty until a conversion. Their links are those of
-  // an example, `#example=empty`.
+  // .gitignore, which only the download holds. None is in the select: each new project is the
+  // visitor's.
   const mainEntry = '{ "name": "main", "source": "src/Main.luc" }';
   const blank = { 'lucid.json': token.files['lucid.json'].replace(coinEntry, mainEntry), 'src/Main.luc': 'contract Main {\n    \n}\n' };
   if (!blank['lucid.json'].includes(mainEntry)) throw new Error('site: the manifest of the template token changed: update lib/playground.mjs');
   const starts = [
     ['empty', 'Empty project', 'An empty project: lucid.json and one contract, src/Main.luc, with nothing in it yet.', 'started from an empty project'],
-    ['deployed', 'From a deployed contract…', 'Add dependency fetches a deployed contract into an empty project, and the run panel calls it; Convert to Lucid, above it in the editor, writes it in Lucid. The simnet starts empty, not from the state of the contract on chain.', 'started from a deployed contract'],
-    ['clarity', 'Clarity file…', 'A Clarity file to convert to Lucid, contract.clar: paste a contract in place of this one, give its version of Clarity, and Convert writes the project that lucidc import writes. The name of the file is its deployment name; the Clarity dependencies of the project are given to the import, as --dep gives them.', 'started from a Clarity file'],
-    ['converted', 'Converted to Lucid', 'The last contract converted to Lucid in this browser by Convert to Lucid, as lucidc import writes it, with IMPORT.md, and the original beside it so that the run panel calls both. The simnet starts empty, not from the state of the contract on chain.', 'converted to Lucid'],
+    ['deployed', 'From a deployed contract…', 'Add dependency fetches a deployed contract into an empty project, and the run panel calls it; Convert to Lucid, above it in the editor, writes it in Lucid, in this project at its id or in a new project. The simnet starts empty, not from the state of the contract on chain.', 'started from a deployed contract'],
+    ['clarity', 'Clarity file…', 'A Clarity file to convert to Lucid, contract.clar: paste a contract in place of this one, give its version of Clarity, and Convert writes it in Lucid as lucidc import does, in this project or in a new one. The name of the file is its deployment name; the contracts of the project are given to the import.', 'started from a Clarity file'],
+    ['converted', 'Converted to Lucid', 'A contract converted to Lucid by Convert to a new project, as lucidc import writes it, with IMPORT.md, and the original beside it so that the run panel calls both. The simnet starts empty, not from the state of the contract on chain.', 'converted to Lucid'],
   ];
   for (const [slug, label, what, how] of starts) {
     const readme = token.files['README.md'].replace(/^# token\n\nA Lucid project from the template `token` of `lucidc new`: [^\n]+\n/, `# ${slug}\n\nA Lucid project from the playground of Lucid, ${how}.\n`);
@@ -213,9 +214,15 @@ export async function playgroundData() {
   });
   return {
     version, examples, legacy, texts, traits,
-    // The examples of the select, in its groups: the projects to start from, the projects of
-    // `lucidc new`, then the examples of one contract.
-    groups: [['Start', examples.filter(e => e.kind === 'start').map(e => e.key)], ['Projects', examples.filter(e => e.kind === 'template').map(e => e.key)], ['Single contracts', examples.filter(e => e.kind === 'example').map(e => e.key)]],
+    // The examples of the select, in its groups: the projects of `lucidc new`, then the examples
+    // of one contract; after the visitor's projects and the new ones (step 17j), each from what it
+    // starts from and under the name it takes first.
+    groups: [['Example projects', examples.filter(e => e.kind === 'template').map(e => e.key)], ['Example contracts', examples.filter(e => e.kind === 'example').map(e => e.key)]],
+    news: [
+      { key: 'new=empty', label: 'Empty', base: 'example=empty', name: 'Empty project' },
+      { key: 'new=deployed', label: 'From a deployed contract…', base: 'example=deployed', name: 'Deployed contract' },
+      { key: 'new=clarity', label: 'Clarity file…', base: 'example=clarity', name: 'Clarity file' },
+    ],
     grammars: { lucid: lucidGrammar(), clarity: clarityGrammar(), json: json[0] },
     themes: { light: lucidLight, dark: lucidDark },
   };

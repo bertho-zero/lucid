@@ -117,6 +117,28 @@ pub fn metadata(interface: &Value) -> String {
 // source needs none of what the node lacks (`Add`, step 17i). Without a deployer (`lucidc import
 // FILE.clar`, step 17e), `.token` is given by its name, `token`.
 pub fn references(source: &str, deployer: Option<&str>) -> Vec<(String, bool)> {
+    let (named, called, _) = read_references(source, deployer);
+    named
+        .into_iter()
+        .map(|id| {
+            let calls = called.contains(&id);
+            (id, calls)
+        })
+        .collect()
+}
+// The contracts that a source needs deployed before it, as Clarinet orders a deployment (v0.17,
+// step 17j): those it calls by `contract-call?`, on a literal or on a constant that holds it, and
+// those whose trait it names (`use-trait`, `impl-trait`). Not a literal given to a call, which
+// Clarinet orders only when the parameter is a trait.
+pub fn needed(source: &str, deployer: Option<&str>) -> BTreeSet<String> {
+    read_references(source, deployer).2
+}
+// The contracts that a source names, those that it calls (`references`), and those that it
+// needs deployed before it (`needed`).
+fn read_references(
+    source: &str,
+    deployer: Option<&str>,
+) -> (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>) {
     // The contract that an atom names, and whether it names one of its traits.
     let contract = |text: &str| -> Option<(String, bool)> {
         // `'SP….token`, `'SP….token.trait`; `.token`, `.token.trait` of the deployer.
@@ -133,8 +155,8 @@ pub fn references(source: &str, deployer: Option<&str>) -> Vec<(String, bool)> {
         let id = parts.iter().take(2).copied().collect::<Vec<_>>().join(".");
         names::contract_id(&id).then_some((id, parts.len() > 2))
     };
-    // The contracts named, and those called.
-    type Found = (BTreeSet<String>, BTreeSet<String>);
+    // The contracts named, those called, and those needed before.
+    type Found = (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>);
     struct Read<'r> {
         contract: &'r dyn Fn(&str) -> Option<(String, bool)>,
         // `(define-constant TOKEN 'SP….token)`: the constants that hold a contract.
@@ -148,6 +170,9 @@ pub fn references(source: &str, deployer: Option<&str>) -> Vec<(String, bool)> {
             if let Some((id, trait_of)) = (read.contract)(&form.text) {
                 if trait_of || argument {
                     found.1.insert(id.clone());
+                }
+                if trait_of {
+                    found.2.insert(id.clone());
                 }
                 found.0.insert(id);
             } else if argument {
@@ -166,7 +191,8 @@ pub fn references(source: &str, deployer: Option<&str>) -> Vec<(String, bool)> {
                 .or_else(|| constant.map(|(_, id)| id.clone()));
             if let Some(id) = id {
                 found.0.insert(id.clone());
-                found.1.insert(id);
+                found.1.insert(id.clone());
+                found.2.insert(id);
             }
             for (k, item) in form.items.iter().enumerate() {
                 walk(item, read, argument || k > 2, found);
@@ -214,14 +240,7 @@ pub fn references(source: &str, deployer: Option<&str>) -> Vec<(String, bool)> {
             _ => walk(form, &read, false, &mut found),
         }
     }
-    let (named, called) = found;
-    named
-        .into_iter()
-        .map(|id| {
-            let calls = called.contains(&id);
-            (id, calls)
-        })
-        .collect()
+    found
 }
 
 // The contracts that the source of `contract` names, but those that the compiler knows, each with
@@ -264,6 +283,14 @@ pub fn dependencies(text: &str) -> Result<Vec<Value>, manifest::Refusal> {
             "`dependencies` is not a list".into(),
         )),
     }
+}
+// The contracts of the manifest whose text is `text`, each as written; none when it has no list of
+// them, which the build refuses.
+pub fn contracts(text: &str) -> Vec<Value> {
+    serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|v| v.get("contracts")?.as_array().cloned())
+        .unwrap_or_default()
 }
 // The path of the field `field` of the dependency `index` in the manifest.
 pub fn field(index: usize, field: &str) -> [manifest::Step; 3] {
@@ -363,6 +390,28 @@ impl Add {
             .iter()
             .filter_map(|d| d["name"].as_str().map(str::to_owned))
             .collect();
+        // A contract of the project deployed at an id (v0.17, step 17j): written in Lucid, never
+        // fetched as a dependency.
+        let contracts = contracts(text);
+        if let Some(index) = contracts.iter().position(|c| c["name"] == id) {
+            let message = format!(
+                "`{id}` is a contract of the project, written in Lucid and deployed at its id: \
+                 `lucidc deps add` fetches a contract written in Clarity"
+            );
+            let at = [
+                manifest::key("contracts"),
+                manifest::Step::Index(index),
+                manifest::key("name"),
+            ];
+            return Err(Refused::Manifest(manifest::value_refusal(
+                text, &at, message,
+            )));
+        }
+        seen.extend(
+            contracts
+                .iter()
+                .filter_map(|c| c["name"].as_str().map(str::to_owned)),
+        );
         let index = dependencies.iter().position(|d| d["name"] == id);
         let named = match (named, index) {
             (false, None) => {
@@ -603,6 +652,19 @@ mod tests {
                 ),
             ]
         );
+        // Needed before it (step 17j), as Clarinet orders a deployment: a contract called, on a
+        // literal or a constant, and one whose trait it names; not one given to a call.
+        let needed = needed(source, Some("SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00"));
+        assert_eq!(
+            needed.into_iter().collect::<Vec<_>>(),
+            [
+                "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token",
+                "SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard",
+                "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.registry",
+                "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.swap",
+                "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.vault",
+            ]
+        );
     }
 
     const DEPLOYER: &str = "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00";
@@ -765,6 +827,25 @@ mod tests {
                 format!("deps/{oracle}.clar: {oracle}, published at height 42"),
                 format!("deps/{feed}.clar: {feed}, published at height 41, called by {oracle}"),
             ]
+        );
+        // A contract of the project deployed at its id (step 17j): refused at its name, and
+        // never fetched as one that a source names.
+        let converted =
+            format!("{{\"contracts\": [{{\"name\": \"{feed}\", \"source\": \"src/Feed.luc\"}}]}}");
+        let Err(Refused::Manifest(refusal)) = Add::new(&converted, &feed) else {
+            panic!("a contract of the project fetched as a dependency");
+        };
+        assert!(refusal
+            .message
+            .ends_with("is a contract of the project, written in Lucid and deployed at its id: `lucidc deps add` fetches a contract written in Clarity"));
+        let (start, end) = refusal.range.unwrap();
+        assert_eq!(&converted[start..end], format!("\"{feed}\""));
+        let mut adding = Add::new(&converted, &oracle).ok().unwrap();
+        adding.take(&base, Some(served), Some(&body)).unwrap();
+        assert_eq!(
+            adding.next(),
+            None,
+            "the contract of the project is fetched"
         );
     }
 

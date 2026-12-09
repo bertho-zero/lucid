@@ -239,6 +239,10 @@ pub struct Module {
     // The position of the name of each function and where its return type ends, in the order of
     // the file: where an editor shows the type that the function publishes (v0.17, step 17c).
     pub results: Vec<(At, At)>,
+    // The address that deploys the contract, when the manifest names it by the id of a deployed
+    // contract that the project replaces, `SP….name` (v0.17, step 17j): there, `.token` names
+    // `SP….token`, not a contract of the project.
+    pub issuer: Option<String>,
 }
 impl Module {
     // Where the declarations imported from files are inserted: after those of the header and

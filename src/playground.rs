@@ -512,10 +512,46 @@ fn importing(input: &str) -> Result<serde_json::Value, Failure> {
         "files",
         "keep_names",
         "allow_abi_change",
+        "into",
     ];
     if let Some(key) = fields.keys().find(|k| !keys.contains(&k.as_str())) {
         return Err(wrong(&format!("unknown field `{key}`")));
     }
+    // Into a project (step 17j): its files, by their path from the folder of its manifest,
+    // `lucid.json`, as `build` takes them.
+    let into = match fields.get("into") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(files)) => {
+            let mut sources = crate::analysis::Sources::default();
+            let mut texts = std::collections::BTreeMap::new();
+            for (path, text) in files {
+                let text = text
+                    .as_str()
+                    .ok_or_else(|| wrong("`into` gives the text of each file"))?;
+                sources.open(Path::new(path), text);
+                texts.insert(path.clone(), text.to_owned());
+            }
+            let text = texts
+                .get("lucid.json")
+                .cloned()
+                .ok_or_else(|| wrong("`into` holds lucid.json"))?;
+            if fields.contains_key("dependencies") || fields.contains_key("files") {
+                return Err(wrong(
+                    "with `into`, the project gives the contracts that the file calls",
+                ));
+            }
+            Some((
+                project::Target {
+                    manifest: PathBuf::from("lucid.json"),
+                    shown: "lucid.json".into(),
+                    text,
+                    sources,
+                },
+                texts,
+            ))
+        }
+        Some(_) => return Err(wrong("`into` is the files of a project")),
+    };
     let text = |key: &str| fields.get(key).and_then(Value::as_str);
     let flag = |key: &str| match fields.get(key) {
         None | Some(Value::Null) => Ok(false),
@@ -549,7 +585,10 @@ fn importing(input: &str) -> Result<serde_json::Value, Failure> {
             Original::fetched(id, api, &adding).map_err(cli)?
         }
         (None, Some(file)) => {
-            let source = text("source").ok_or_else(|| wrong("`source` is the text of the file"))?;
+            let given = into.as_ref().and_then(|(_, texts)| texts.get(file));
+            let source = text("source")
+                .or(given.map(String::as_str))
+                .ok_or_else(|| wrong("`source` is the text of the file"))?;
             let version = match fields.get("clarity_version") {
                 None | Some(Value::Null) => None,
                 Some(v) => Some(
@@ -597,7 +636,20 @@ fn importing(input: &str) -> Result<serde_json::Value, Failure> {
                 version,
                 interface,
             };
-            Original::file(file, &deps, &read, &beside).map_err(cli)?
+            if let Some((target, _)) = &into {
+                let converting = project::Converting::File {
+                    within: Some(project::plain(&file.path)),
+                    file,
+                    named: text("name").is_some(),
+                };
+                return converted(
+                    target,
+                    converting,
+                    flag("keep_names")?,
+                    flag("allow_abi_change")?,
+                );
+            }
+            Original::file(file, &deps, vec![], &read, &beside).map_err(cli)?
         }
         _ => {
             return Err(wrong(
@@ -605,6 +657,15 @@ fn importing(input: &str) -> Result<serde_json::Value, Failure> {
             ))
         }
     };
+    if let Some((target, _)) = &into {
+        let converting = project::Converting::Deployed(original);
+        return converted(
+            target,
+            converting,
+            flag("keep_names")?,
+            flag("allow_abi_change")?,
+        );
+    }
     let out = Path::new(&original.name);
     let decided = project::project(
         &original,
@@ -616,6 +677,27 @@ fn importing(input: &str) -> Result<serde_json::Value, Failure> {
         .map(|(path, bytes)| json!([path, String::from_utf8_lossy(bytes)]))
         .collect();
     let mut report = project::json_report(&original, &decided, None, Value::Array(files));
+    report["written"] = json!(original.lines);
+    Ok(report)
+}
+
+// A conversion into the project `target` (step 17j), as `lucidc import --into` converts it: the
+// report, its `files` the path and the text of each file to write, the manifest first and the notes
+// last, and `removed`, the files that the Lucid replaces.
+fn converted(
+    target: &crate::import::project::Target,
+    converting: crate::import::project::Converting,
+    keep_names: bool,
+    allow_abi_change: bool,
+) -> Result<serde_json::Value, Failure> {
+    use crate::import::project;
+    use serde_json::json;
+    let (original, decided) = project::into(target, converting, keep_names, allow_abi_change)?;
+    let files = (decided.files.iter())
+        .map(|(path, bytes)| json!([path, String::from_utf8_lossy(bytes)]))
+        .collect();
+    let mut report =
+        project::json_report(&original, &decided, None, serde_json::Value::Array(files));
     report["written"] = json!(original.lines);
     Ok(report)
 }

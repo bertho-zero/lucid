@@ -820,6 +820,9 @@ struct Lower<'a> {
     // Expanding a struct or a type alias imported from another file, whose fields carry the
     // positions of that file: its forms get no range of their own (the source map).
     foreign: std::cell::Cell<bool>,
+    // The address that deploys the contract, when the manifest names it by an id (v0.17, step
+    // 17j): `.name` would name a contract of that address, not one of the project.
+    issuer: Option<&'a str>,
     // The names resolved, and their declarations (`Output::resolved`).
     #[cfg(test)]
     resolved: std::cell::RefCell<BTreeSet<(At, At)>>,
@@ -898,6 +901,7 @@ pub fn lower(
         flattened: BTreeSet::new(),
         copying: false,
         foreign: std::cell::Cell::new(false),
+        issuer: module.issuer.as_deref(),
         #[cfg(test)]
         resolved: Default::default(),
     };
@@ -1344,6 +1348,18 @@ impl<'a> Lower<'a> {
     fn contract(&self, c: &ContractRef, required: bool) -> Result<(String, Option<&'a Interface>)> {
         let n = &c.name;
         let address = c.address.as_deref().map(|a| a.trim_start_matches('\''));
+        // A contract deployed at the id of a contract that the project replaces (v0.17, step
+        // 17j): Clarity reads `.token` there as a contract of that address.
+        if let (Some(issuer), None) = (self.issuer, address) {
+            return Err(Self::names_error(
+                n,
+                format!(
+                    "this contract is deployed at the address `{issuer}`, as lucid.json names \
+                     it, where `.{n}` names a contract of that address, not one of the project: \
+                     write its id, `'{issuer}.{n}`"
+                ),
+            ));
+        }
         // A close name is written with the address of the reference, when it has one.
         let prefix = c.address.as_deref().unwrap_or("");
         let written = |real: &str| format!("{prefix}.{}", path_writing(real));

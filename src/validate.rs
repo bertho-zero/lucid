@@ -141,11 +141,38 @@ fn dependency(dir: &Path, manifest: &mut String, id: &str, path: &Path, epoch: &
     }
     Ok(())
 }
+// Where Clarinet reads the Clarity of a contract of the build: `contracts/NAME.clar`, or, for one
+// deployed at the id of a contract that the project replaces (v0.17, step 17j), the source of that
+// requirement in Clarinet's cache, `.cache/requirements/ID.clar`.
+fn checked_file(dir: &Path, name: &str) -> PathBuf {
+    if contract_id(name) {
+        dir.join(".cache/requirements").join(format!("{name}.clar"))
+    } else {
+        dir.join("contracts").join(format!("{name}.clar"))
+    }
+}
+// A contract of the build deployed at an id, `SP….name` (v0.17, step 17j): given to Clarinet as a
+// requirement, as a deployed dependency is, its source in the cache the Clarity compiled
+// (`write_contracts`), deployed in the target's epoch and version. Clarinet's simnet deploys a
+// requirement at its id, its address the sender; it lints none, and reports no error of one.
+fn at_id(dir: &Path, manifest: &mut String, id: &str, epoch: &str) -> Result<()> {
+    let cache = dir.join(".cache/requirements");
+    fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+    let version = crate::clarity_version(epoch)?;
+    let metadata = format!(
+        "{{\"epoch\":\"Epoch{}\",\"clarity_version\":\"Clarity{version}\"}}\n",
+        epoch.replace('.', "")
+    );
+    let path = cache.join(format!("{id}.json"));
+    fs::write(&path, metadata).map_err(|e| format!("{}: {e}", path.display()))?;
+    manifest.push_str(&format!(
+        "\n[[project.requirements]]\ncontract_id = \"{id}\"\n"
+    ));
+    Ok(())
+}
 fn write_contracts(dir: &Path, contracts: &[impl Validated], annotations: bool) -> Result<()> {
     for contract in contracts {
-        let path = dir
-            .join("contracts")
-            .join(format!("{}.clar", contract.name()));
+        let path = checked_file(dir, contract.name());
         fs::write(&path, &document(contract, annotations).text)
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
@@ -214,6 +241,14 @@ fn silent_failure(
     let given: BTreeSet<&str> = deps.iter().map(|(id, _)| id.as_str()).collect();
     let built: BTreeSet<&str> = contracts.iter().copied().collect();
     let mut causes = vec![];
+    // A contract of the build deployed at its id (step 17j), which Clarinet deploys as a
+    // dependency.
+    for id in contracts.iter().filter(|c| contract_id(c)) {
+        causes.push(format!(
+            "`{id}`, written in Lucid, is deployed at its id as Clarinet deploys a dependency, \
+             and Clarinet reports no error of it"
+        ));
+    }
     for (id, path) in deps {
         let Ok(source) = fs::read_to_string(path) else {
             continue;
@@ -268,6 +303,7 @@ fn silent_failure(
 fn linter(contracts: &[impl Validated]) -> String {
     let files: Vec<String> = contracts
         .iter()
+        .filter(|c| !contract_id(c.name()))
         .map(|c| format!("\"contracts/{}.clar\"", c.name()))
         .collect();
     let mut out = format!(
@@ -330,13 +366,18 @@ pub fn validate(
     let mut manifest =
         String::from("[project]\nname = \"lucid-project\"\ncache_dir = \"./.cache\"\n");
     for c in contracts {
-        if !valid_name(c.name()) {
+        let id = contract_id(c.name());
+        if !valid_name(c.name()) && !id {
             return Err(setup.fail(format!("invalid deployment name `{}`", c.name())));
         }
         if !names.insert(c.name()) {
             return Err(setup.fail(format!("duplicate contract `{}`", c.name())));
         }
-        local_contract(&mut manifest, c.name(), epoch, None);
+        if id {
+            at_id(&dir, &mut manifest, c.name(), epoch).map_err(clarinet)?;
+        } else {
+            local_contract(&mut manifest, c.name(), epoch, None);
+        }
     }
     let built = names.clone();
     for (id, path) in deps {

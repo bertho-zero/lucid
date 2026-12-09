@@ -15,8 +15,11 @@
 // warning is listed and the build goes on, unless the visitor adds it. What the visitor changes
 // is the example's draft, one per example, kept in this browser (localStorage), and its link,
 // which carries the files changed, added or deleted, compressed, up to 8,000 characters; beyond,
-// the page offers the download. A link opened never replaces the draft of its example until the
-// visitor edits.
+// the page offers the download. *Save as project* copies an example into a project of the visitor
+// (v0.17, step 17j), one of *Your projects*, named, renamed and deleted, kept in this browser too;
+// *New project* starts one, empty, from a deployed contract or from a Clarity file. A link that
+// carries files opens as a new project, or as the project of this browser that holds them, never
+// over a draft or a project; a storage full is said, and the changes stay in the page.
 //
 // A deployed contract is fetched as `lucidc deps add` fetches it (v0.16, step 16b-3), from the API
 // of Hiro of its network, which answers any origin: the module decides what to fetch and what to
@@ -28,11 +31,12 @@
 // *Format* lays out the Lucid file in the editor as `lucidc fmt` lays out a file (v0.16, step 16d),
 // by the compiler (`lucid_format`): one edit of the text area, which its undo takes back.
 //
-// *Convert to Lucid* writes the Clarity file in the editor as a Lucid project, as `lucidc import`
-// writes it (v0.17, step 17g), by the compiler (`lucid_import`): a deployed contract fetched as the
-// command fetches it, or a file with the version of Clarity that the reader gives. The project
-// opens as the draft of *Converted to Lucid*, the original beside it for the run panel to call
-// both; a refusal stands in Problems at its line.
+// *Convert to Lucid* writes the Clarity file in the editor in Lucid, as `lucidc import` writes it
+// (v0.17, step 17g), by the compiler (`lucid_import`): a deployed contract fetched as the command
+// fetches it, or a file with the version of Clarity that the reader gives. In this project (step
+// 17j), as `lucidc import --into` converts it: a deployed contract keeps its id, a file its name.
+// To a new project: the project of `lucidc import`, the original beside it for the run panel to
+// call both. A refusal stands in Problems at its line.
 import { checkProject, epochOf, EPOCHS, prepare } from '../../../wasm/clarinet/clarinet.mjs';
 import { load } from '../../../wasm/lucidc.mjs';
 import checkUrl from '../generated/clarinet_bg.wasm?url';
@@ -60,6 +64,10 @@ const linkNote = $('[data-link-note]');
 const copyButton = $('[data-copy-link]');
 const downloadButton = $('[data-download]');
 const resetButton = $('[data-reset]');
+const saveButton = $('[data-save-project]');
+const renameProjectButton = $('[data-rename-project]');
+const deleteProjectButton = $('[data-delete-project]');
+const projectForm = $('[data-project-form]');
 const outTabs = $('[data-out-tabs]');
 const outCode = $('[data-out-code]');
 const outNote = $('[data-out-note]');
@@ -93,12 +101,13 @@ const LINK_LIMIT = 8000;
 
 let data, lucidc, lines;
 // `files`: the text, the selection and the scroll of each file of the project; `active`: the one
-// in the editor; `origin`: what the page shows, the example as it is (`example`), the visitor's
-// draft (`draft`) or the files of a link (`link`); `asked`: the deployed contract that a link gives
-// to fetch, until the project changes; `shown`: the contracts of the last build that gave Clarity,
-// `tab` the one shown.
+// in the editor; `example`: the example shown, or the one that the project shown started from;
+// `project`: the visitor's project shown, `{id, name}`, or null for an example; `origin`: what the
+// page shows, the example as it is (`example`), its draft (`draft`) or a project (`project`);
+// `asked`: the deployed contract that a link gives to fetch; `shown`: the contracts of the last
+// build that gave Clarity, `tab` the one shown; `unsaved`: why the last change is not stored.
 // `refusal`: why the last conversion was refused, in Problems at its line until the project changes.
-const state = { example: null, files: new Map(), active: null, origin: 'example', asked: null, out: null, shown: [], tab: null, verdict: null, check: null, checkStatus: 'idle', plan: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, undo: null, note: null, link: null, refusal: null };
+const state = { example: null, project: null, files: new Map(), active: null, origin: 'example', asked: null, out: null, shown: [], tab: null, verdict: null, check: null, checkStatus: 'idle', plan: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, undo: null, note: null, link: null, refusal: null, unsaved: null };
 window.__playground = state;
 
 const ms = t => (t < 10 ? t.toFixed(1) : Math.round(t)) + ' ms';
@@ -132,9 +141,13 @@ function edits() {
 const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
 // The link: `#template=nft` or `#example=token`, and `&edits=` the changes as JSON, compressed;
-// `&file=src/Council.luc` opens that file first. `#deployed=SP….name` opens the project to start
-// from a deployed contract, the id in the field of *Add dependency*: nothing is asked of Hiro's API
-// until the reader fetches it. The links of the playground before v0.16 still open:
+// `&file=src/Council.luc` opens that file first. A project of the visitor (v0.17, step 17j):
+// `#project=ID`, its id in this browser, then the example it started from, its name and its
+// changes, `#project=k2…&example=empty&name=Vault&edits=…`. A link that carries changes opens as
+// a project: this browser's that holds them, or a new one; the draft of an example opens only from
+// a link that carries what it holds. `#deployed=SP….name` opens a new project to start from a
+// deployed contract, the id in the field of *Add dependency*: nothing is asked of Hiro's API until
+// the reader fetches it. The links of the playground before v0.16 still open:
 // `#example=collectible&files=…`, its paths from examples/, and the first one, `&source=…`, the
 // main file only.
 async function fromHash() {
@@ -170,16 +183,16 @@ async function fromHash() {
     } catch { changes = null; }
   }
   if (allowed(params.get('file'))) active = params.get('file');
-  return { example: example ?? byKey(FIRST) ?? data.examples[0], changes: changes && Object.keys(changes).length ? changes : null, active, asked };
+  const project = params.get('project'), name = params.get('name')?.trim() || null;
+  return { example: example ?? byKey(FIRST) ?? data.examples[0], changes: changes && Object.keys(changes).length ? changes : null, active, asked, project, name };
 }
-// The link of the project, and its length: the example alone when its changes are too long.
+// The link of the project, and its length: the example or the project alone when its changes are
+// too long.
 async function linkFor() {
   const changes = edits();
-  const bare = `#${state.example.key}`;
-  if (!Object.keys(changes).length) {
-    const hash = state.asked ? `#deployed=${encodeURIComponent(state.asked)}` : bare;
-    return { hash, length: hash.length, fits: true };
-  }
+  const p = state.project;
+  const bare = p ? `#project=${p.id}&${state.example.key}&name=${encodeURIComponent(p.name)}` : `#${state.example.key}`;
+  if (!Object.keys(changes).length) return { hash: bare, length: bare.length, fits: true };
   const full = `${bare}&edits=${await deflate(JSON.stringify(changes))}`;
   return full.length <= LINK_LIMIT ? { hash: full, length: full.length, fits: true } : { hash: bare, length: full.length, fits: false };
 }
@@ -204,59 +217,141 @@ function paintLink() {
   if (!fits) linkNote.textContent = `The changes make a link of ${state.link.length.toLocaleString('en')} characters, more than ${LINK_LIMIT.toLocaleString('en')}: download the project to share it.`;
 }
 
-// One draft per example, in this browser: the changes and the file in the editor.
+// What this browser keeps (localStorage, which a write that does not fit refuses at once): one
+// draft per example, its changes and the file in the editor; and each project of the visitor,
+// under its id, its name, the example it started from, its changes and the file in the editor. A
+// write refused is said until one succeeds: the changes stay in the page, and the download.
 const draftKey = example => `lucid-playground:${example.key}`;
+const PROJECT = 'lucid-playground:project:';
+const UNSAVED = {
+  full: 'Not saved: the storage of this browser is full. Delete a project that you no longer need, or download this one: until then, your changes are only in this page.',
+  blocked: 'Not saved: this browser does not let the page store anything. Download the project to keep it: your changes are only in this page.',
+};
+function readStored(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
 function readDraft(example) {
   try {
-    const draft = JSON.parse(localStorage.getItem(draftKey(example)));
+    const draft = JSON.parse(readStored(draftKey(example)));
     return draft?.edits && typeof draft.edits === 'object' ? draft : null;
   } catch { return null; }
 }
-function storedDraft(example) {
-  try { return localStorage.getItem(draftKey(example)); } catch { return null; }
-}
-function store(example, raw) {
-  try { raw === null ? localStorage.removeItem(draftKey(example)) : localStorage.setItem(draftKey(example), raw); } catch { /* no storage: the link only */ }
+// The text stored under the key of what the page shows: the draft of its example, or its project.
+const storedKey = () => (state.project ? PROJECT + state.project.id : draftKey(state.example));
+function store(key, raw) {
+  try {
+    if (raw === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, raw);
+    state.unsaved = null;
+    return true;
+  } catch (e) {
+    state.unsaved = /quota/i.test(`${e?.name} ${e?.message}`) ? UNSAVED.full : UNSAVED.blocked;
+    return false;
+  }
 }
 function saveDraft() {
   const changes = edits();
-  store(state.example, Object.keys(changes).length ? JSON.stringify({ edits: changes, active: state.active }) : null);
+  if (state.project) store(storedKey(), JSON.stringify({ name: state.project.name, base: state.example.key, edits: changes, active: state.active }));
+  else store(storedKey(), Object.keys(changes).length ? JSON.stringify({ edits: changes, active: state.active }) : null);
+}
+// The projects of this browser, by name, the one shown among them even when it could not be
+// stored.
+function projects() {
+  const found = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(PROJECT)) continue;
+      const p = readProject(key.slice(PROJECT.length));
+      if (p) found.push(p);
+    }
+  } catch { /* none to read */ }
+  if (state.project && !found.some(p => p.id === state.project.id)) found.push({ ...state.project, base: state.example.key, edits: edits() });
+  return found.sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || (a.id < b.id ? -1 : 1));
+}
+function readProject(id) {
+  try {
+    const p = JSON.parse(readStored(PROJECT + id));
+    return typeof p?.name === 'string' && p.edits && typeof p.edits === 'object' && data.examples.some(e => e.key === p.base) ? { ...p, id } : null;
+  } catch { return null; }
+}
+// A name that no other project of this browser has: `Vault`, else `Vault 2`, `Vault 3`…
+function freeName(name, except = null) {
+  const taken = new Set(projects().filter(p => p.id !== except).map(p => p.name.toLowerCase()));
+  let out = name, n = 1;
+  while (taken.has(out.toLowerCase())) out = `${name} ${++n}`;
+  return out;
+}
+// A new project, from the example `example` and its `changes`, named `name` or the next free one,
+// stored and shown.
+function createProject(example, name, { changes = {}, active = null, asked = null } = {}) {
+  const project = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: freeName(name) };
+  open(example, { changes, active, origin: 'project', project, asked });
+  saveDraft();
+  paintSelect();
+  paintStatus();
+  writeHash(true);
+  return project;
+}
+function openProject(id, active = null) {
+  const p = readProject(id);
+  if (!p) return false;
+  open(data.examples.find(e => e.key === p.base), { changes: p.edits, active: active ?? p.active, origin: 'project', project: { id, name: p.name } });
+  return true;
 }
 
-// What the page shows, beside the example: a draft, a link, an action to undo.
+// The select: the visitor's projects, the projects to start, then the examples.
+function paintSelect() {
+  const mine = projects();
+  const option = (value, label) => `<option value="${esc(value)}">${esc(label)}</option>`;
+  const group = (label, options) => `<optgroup label="${esc(label)}">${options.join('')}</optgroup>`;
+  select.innerHTML = [
+    ...(mine.length ? [group('Your projects', mine.map(p => option(`project=${p.id}`, p.name)))] : []),
+    group('New project', data.news.map(n => option(n.key, n.label))),
+    ...data.groups.map(([label, keys]) => group(label, keys.map(k => option(k, data.examples.find(e => e.key === k).label)))),
+  ].join('');
+  select.value = state.project ? `project=${state.project.id}` : state.example.key;
+}
+
+// What the page shows, beside the project: a draft or a project, an action to undo, a storage full.
 function paintStatus() {
-  const own = state.origin === 'link' && readDraft(state.example);
   let html = '';
-  if (state.undo) html = `<span>${esc(state.undo.label)}</span><button type="button" class="pg-link" data-undo>Undo</button>`;
+  if (state.undo) html = `<span>${esc(state.undo.label)}</span><button type="button" class="pg-link" data-undo>${esc(state.undo.action ?? 'Undo')}</button>`;
   else if (state.note) html = `<span class="pg-status__note">${esc(state.note)}</span>`;
+  else if (state.unsaved) html = '';
+  else if (state.origin === 'project') html = '<span class="pg-status__mark" aria-hidden="true"></span><span>Your project, saved in this browser</span>';
   else if (state.origin === 'draft') html = '<span class="pg-status__mark" aria-hidden="true"></span><span>Your draft, saved in this browser</span>';
-  else if (state.origin === 'link') html = `<span class="pg-status__mark" aria-hidden="true"></span><span>From a link${own ? '; your draft is kept until you edit' : ''}</span>${own ? '<button type="button" class="pg-link" data-own>Open your draft</button>' : ''}`;
+  if (state.unsaved) html = `<span class="pg-status__unsaved" data-unsaved>${esc(state.unsaved)}</span>${html}`;
   if (statusBox.innerHTML !== html) statusBox.innerHTML = html;
   statusBox.dataset.origin = state.origin;
+  const mine = Boolean(state.project);
+  resetButton.hidden = saveButton.hidden = mine;
+  renameProjectButton.hidden = deleteProjectButton.hidden = !mine;
   resetButton.disabled = !Object.keys(edits()).length;
 }
-// After a change of the files: the draft replaced, the link written.
+// After a change of the files: the draft or the project stored, the link written.
 function changed() {
   state.undo = null;
   state.note = null;
   state.asked = null;
   state.refusal = null;
-  state.origin = Object.keys(edits()).length ? 'draft' : 'example';
+  state.origin = state.project ? 'project' : Object.keys(edits()).length ? 'draft' : 'example';
   saveDraft();
   writeHash();
   paintStatus();
 }
 // What an action that removes something keeps, to undo it.
 function snapshot(label) {
-  return { label, files: new Map([...state.files].map(([p, f]) => [p, { ...f }])), active: state.active, origin: state.origin, stored: storedDraft(state.example), example: state.example };
+  return { label, files: new Map([...state.files].map(([p, f]) => [p, { ...f }])), active: state.active, origin: state.origin, stored: readStored(storedKey()), example: state.example, project: state.project };
 }
 function undo() {
   const s = state.undo;
-  if (!s || s.example !== state.example) return;
+  if (s?.run) { state.undo = null; s.run(); return; }
+  if (!s || s.example !== state.example || s.project?.id !== state.project?.id) return;
   state.files = s.files;
   state.origin = s.origin;
   state.undo = null;
-  store(s.example, s.stored);
+  store(storedKey(), s.stored);
   state.active = null;
   show(s.active);
   invalidate();
@@ -267,10 +362,6 @@ function undo() {
 }
 statusBox.addEventListener('click', e => {
   if (e.target.closest('[data-undo]')) undo();
-  if (e.target.closest('[data-own]')) {
-    const draft = readDraft(state.example);
-    if (draft) { open(state.example, { changes: draft.edits, active: draft.active, origin: 'draft' }); writeHash(); input.focus(); }
-  }
 });
 
 // ---------------------------------------------------------------- the editor
@@ -838,56 +929,65 @@ function offerFetch(e) {
 }
 
 // ---------------------------------------------------------------- convert to Lucid
-// *Convert to Lucid* (v0.17, step 17g), above a Clarity file in the editor: the file written as a
-// Lucid project as `lucidc import` writes it, by the compiler that the page loads with itself
+// *Convert to Lucid* (v0.17, step 17g), above a Clarity file in the editor: the file written in
+// Lucid as `lucidc import` writes it, by the compiler that the page loads with itself
 // (`lucid_import`), which decides as the command does: nothing more to download. A dependency
 // whose name is the id of a deployed contract is imported from its id: fetched as the command
 // fetches it, the contract and those that its source names, from Hiro's API, the answers that the
 // page has had already reused, so that a contract that *Add dependency* has just fetched asks
 // nothing more. Any other Clarity file is imported as a file: the form asks its version of Clarity,
 // which the command requires; its deployment name is its name in lucid.json, or the name of the
-// file; an interface beside it, `.json` with `functions`, is given as `--interface` gives one, and
-// the Clarity dependencies of the project as `--dep` gives them. Nothing changes until the project
-// is decided: a refusal stands in Problems at its line of the file, and the project stays as it
-// was. The project opens as the draft of *Converted to Lucid*, IMPORT.md among its files, and the
-// original beside it as a dependency, so that the run panel calls both: at its id, its source and
-// its interface as served; a file under the name `NAME-original`, in the last epoch that takes its
+// file. Nothing changes until the conversion is decided: a refusal stands in Problems at its line
+// of the file, and the project stays as it was.
+//
+// Two ways (step 17j). *Convert in this project*, as `lucidc import … --into lucid.json`: the Lucid
+// in `src/`, its notes beside it, in place of the Clarity, whose files go; a deployed contract
+// keeps its id, where the simnet deploys the Lucid in place of the original, and a file its name;
+// the contracts that the project has, its Clarity dependencies and its contracts written in Lucid,
+// are given to a file; *Undo* gives the project back. *Convert to a new project*, as `lucidc
+// import` writes one: a new project, *X (Lucid)*, IMPORT.md among its files, and the original
+// beside it as a dependency, so that the run panel calls both: at its id, its source and its
+// interface as served; a file under the name `NAME-original`, in the last epoch that takes its
 // version, as a contract on chain runs today (epoch 4.1 takes Clarity 7 only, 4.0 the others), and
-// not when it names a dependency that the simnet deploys after that epoch, which the page says.
-// The draft of an earlier conversion is replaced, and *Undo* gives it back.
+// not when it names a dependency that the simnet deploys after that epoch, which the page says;
+// the Clarity dependencies of the project given to a file as `--dep` gives them; *Back to* the
+// project converted from.
 let converting = null;
 // What *Convert to Lucid* converts in `path`: a deployed contract by its id, or a file.
 function convertible(path) {
   if (!path?.endsWith('.clar') || !state.files.has(path)) return null;
   const entry = lists().get(path);
-  if (entry?.list === 'dependencies' && entry.name.includes('.')) return { path, id: entry.name };
+  if (entry?.list === 'dependencies' && entry.name.includes('.')) return { path, id: entry.name, name: entry.name.slice(entry.name.indexOf('.') + 1) };
   const beside = readManifest(textOf(path.replace(/\.clar$/, '.json')));
   const version = Number(String(beside?.clarity_version ?? '').replace(/^Clarity/, '')) || null;
   const name = entry?.list === 'dependencies' ? entry.name : path.slice(path.lastIndexOf('/') + 1).replace(/\.clar$/, '');
   return { path, name, version, interface: Array.isArray(beside?.functions) ? beside : null };
 }
-// The form that asks the version of a file, in the head of the editor.
+// The form of the conversion, in the head of the editor: the version of a file, and the two ways.
 function openConvert(target, focus = true) {
   closeForms();
   opener = document.activeElement;
   convertForm.hidden = false;
   convertForm.closest('[data-hides]').querySelectorAll('[data-hidden-by-form]').forEach(el => (el.hidden = true));
   const select = convertForm.querySelector('select');
+  select.hidden = Boolean(target.id);
   select.value = target.version ? String(target.version) : '';
   select.removeAttribute('aria-invalid');
-  convertForm.querySelector('[data-form-label]').textContent = `Convert ${target.path} to Lucid`;
+  convertForm.querySelector('[data-form-label]').textContent = `Convert ${target.id ?? target.path} to Lucid`;
   convertForm.querySelector('[data-form-error]').hidden = true;
   const hint = convertForm.querySelector('[data-form-hint]');
   hint.hidden = false;
-  hint.textContent = `lucidc import ${target.path} --clarity-version N: its version changes how it reads. Deployed as ${target.name}${target.interface ? ', its interface beside it compared with the Lucid\'s' : ''}; the Clarity dependencies of the project are given to it.`;
-  if (focus) select.focus();
+  hint.textContent = target.id
+    ? `In this project, ${target.id} keeps its id: the simnet deploys the Lucid there, in place of the original, which leaves it, and the contracts that name it are unchanged. On chain, only the owner of its address can deploy a contract there. To a new project: the project of lucidc import, the original beside it.`
+    : `lucidc import ${target.path} --clarity-version N: its version changes how it reads. In this project, it keeps its name, ${target.name}, the Lucid in place of the file. To a new project: the project of lucidc import, the original beside it${target.interface ? '; its interface beside it compared with the Lucid\'s' : ''}.`;
+  if (focus) (target.id ? convertForm.querySelector('[data-convert-here]') : select).focus();
 }
 convertForm.addEventListener('submit', e => {
   e.preventDefault();
   const target = convertible(state.active);
   const select = convertForm.querySelector('select');
-  if (!target || target.id) { closeForms(); return; }
-  if (!select.value) {
+  if (!target) { closeForms(); return; }
+  if (!target.id && !select.value) {
     select.setAttribute('aria-invalid', 'true');
     const error = convertForm.querySelector('[data-form-error]');
     error.textContent = 'Give its version of Clarity: a Clarity file does not say it, and it changes how the file reads.';
@@ -897,7 +997,7 @@ convertForm.addEventListener('submit', e => {
     return;
   }
   closeForms();
-  convertToLucid({ ...target, version: Number(select.value) });
+  convertToLucid({ ...target, version: target.id ? null : Number(select.value) }, e.submitter?.value === 'new' ? 'new' : 'here');
 });
 convertForm.querySelector('select').addEventListener('change', e => {
   e.target.removeAttribute('aria-invalid');
@@ -910,9 +1010,7 @@ convertForm.addEventListener('keydown', e => {
 });
 convertButton.addEventListener('click', () => {
   const target = convertible(state.active);
-  if (!target) return;
-  if (target.id) convertToLucid(target);
-  else openConvert(target);
+  if (target) openConvert(target);
 });
 // What the conversion is doing, under the head of the editor, with *Cancel* while it waits.
 function converted(text, cancel = false) {
@@ -930,7 +1028,8 @@ function cancelConvert(said = false) {
 formatNote.addEventListener('click', e => {
   if (e.target.closest('[data-convert-cancel]')) cancelConvert(true);
 });
-async function convertToLucid(target) {
+// `where`: `here`, in this project, or `new`, to a new project.
+async function convertToLucid(target, where) {
   if (converting) return;
   const run = converting = { controller: new AbortController(), target };
   convertButton.disabled = true;
@@ -939,11 +1038,12 @@ async function convertToLucid(target) {
   paintSource();
   const started = performance.now();
   const answers = {};
+  const into = where === 'here' ? { into: Object.fromEntries(texts()) } : {};
   let out, failure = null, fetched = 0;
   try {
     if (target.id) {
       for (;;) {
-        out = lucidc.import({ import: target.id, answers });
+        out = lucidc.import({ import: target.id, answers, ...into });
         if (!out.next) break;
         const { next } = out;
         let iface = answered.get(next.interface), source = answered.get(next.source);
@@ -956,6 +1056,8 @@ async function convertToLucid(target) {
         }
         answers[next.id] = { interface: iface, source: iface === null ? null : source };
       }
+    } else if (where === 'here') {
+      out = lucidc.import({ file: target.path, clarity_version: target.version, ...into });
     } else {
       const given = [...lists()].filter(([path, e]) => e.list === 'dependencies' && path !== target.path && state.files.has(path));
       const files = {};
@@ -975,8 +1077,9 @@ async function convertToLucid(target) {
   convertButton.disabled = false;
   if (failure) { told(`Not converted: ${failure} The project is as it was.`, true); return; }
   if (out.diagnostics) { refusedConversion(target, out.diagnostics); return; }
-  state.timings.convert = { took: performance.now() - started, contracts: Object.keys(answers).length, fetched };
-  openConverted(target, out, answers);
+  state.timings.convert = { took: performance.now() - started, contracts: Object.keys(answers).length, fetched, where };
+  if (where === 'here') convertedHere(target, out);
+  else openConverted(target, out, answers);
 }
 // A refusal: in Problems, at its line of the file when it has one, the line selected; the project
 // as it was.
@@ -993,12 +1096,45 @@ function refusedConversion(target, diagnostics) {
   }
   // The contracts that a file calls are given in the page by the Clarity dependencies of its project.
   const given = /^contracts called and not given/.test(first.message) ? ' Here, the Clarity dependencies of the project are given to the import: Add dependency fetches a deployed contract.'
-    : /is not the name of a contract/.test(first.message) ? ' Here, the name of the file is its deployment name: rename it.' : '';
+    : /is not the name of a contract|is a contract of lucid\.json already: rename the file/.test(first.message) ? ' Here, the name of the file is its deployment name: rename it.' : '';
   const more = others.length ? ` (and ${counted(others.length, 'other error')})` : '';
-  told(`Not converted${placed ? `, line ${first.range.start.line}` : ''}: ${first.message}${more}.${given} The project is as it was.`, true);
+  told(`Not converted${placed ? `, line ${first.range.start.line}` : ''}: ${first.message.replace(/, or give another name with --name$/, '')}${more}.${given} The project is as it was.`, true);
 }
-// The project that the import decided, with the original beside it, opened as the draft of
-// *Converted to Lucid*, the Lucid contract in the editor.
+// What the import counted, in words.
+function counts(out) {
+  const { lucid: inLucid, clarity, deployment } = out.definitions;
+  const what = [`${counted(inLucid, 'definition')} in Lucid`, `${clarity} kept in clarity blocks`, ...(deployment ? [`${counted(deployment, 'form')} run at deployment kept in a block`] : []), counted(out.migrations, 'migration')].join(', ');
+  const check = out.interface.compared ? (out.interface.same ? ' Its interface is the original\'s.' : ' Its interface is not the original\'s: the notes list the differences.') : '';
+  return { what, check };
+}
+// The conversion in this project (step 17j), as `lucidc import --into` writes it: its files
+// written, those that it replaces removed, the Lucid in the editor; *Undo* gives the project back.
+function convertedHere(target, out) {
+  const kept = snapshot(`Converted ${target.id ?? target.path} to Lucid in this project.`);
+  const files = out.files.filter(([path]) => allowed(path));
+  for (const path of out.removed) state.files.delete(path);
+  for (const [path, text] of files) {
+    const file = state.files.get(path);
+    if (file) Object.assign(file, { text, start: 0, end: 0, scroll: 0 });
+    else state.files.set(path, { text, start: 0, end: 0, scroll: 0, left: 0 });
+  }
+  const lucid = files[1][0];
+  state.active = null;
+  show(lucid);
+  changed();
+  state.undo = kept;
+  paintStatus();
+  invalidate();
+  compile();
+  const { what, check } = counts(out);
+  const notes = files.at(-1)[0];
+  const stays = target.id
+    ? ` It keeps its id, ${target.id}: the simnet deploys the Lucid there, in place of the original, which leaves it, and the contracts that name it are unchanged. On chain, only the owner of its address can deploy a contract there.`
+    : ` It keeps its name, ${out.contract}: ${out.removed.join(' and ')} ${out.removed.length > 1 ? 'are' : 'is'} replaced by ${lucid}.`;
+  told(`lucidc import converted it in this project: ${what}; ${notes} gives each with its line and its reason.${check}${stays}`);
+}
+// The project that the import decided, with the original beside it, opened as a new project, the
+// Lucid contract in the editor; *Back to* the project converted from.
 function openConverted(target, out, answers) {
   const example = data.examples.find(e => e.converted);
   const files = new Map(out.files.filter(([path]) => allowed(path)));
@@ -1037,32 +1173,28 @@ function openConverted(target, out, answers) {
     } else original = null;
   }
   files.set('lucid.json', manifest);
-  // The draft of an earlier conversion, which *Undo* gives back.
-  const prior = readDraft(example);
-  const before = { ...example.files };
-  for (const [path, text] of Object.entries(prior?.edits ?? {})) {
-    if (text === null) delete before[path];
-    else before[path] = text;
-  }
-  const kept = {
-    label: `Converted ${target.id ?? target.path} to Lucid.`, example, origin: prior ? 'draft' : 'example', stored: storedDraft(example),
-    files: new Map(Object.entries(before).map(([path, text]) => [path, { text, start: 0, end: 0, scroll: 0, left: 0 }])),
-    active: prior?.active ?? example.open,
-  };
   const changes = {};
   for (const [path, text] of files) if (example.files[path] !== text) changes[path] = text;
   for (const path of Object.keys(example.files)) if (!files.has(path)) changes[path] = null;
+  // The project converted from, to go back to.
+  const from = state.project ? { project: state.project.id, name: state.project.name } : { example: state.example, name: state.example.label };
   const lucid = `src/${out.label}.luc`;
-  open(example, { changes, active: lucid, origin: 'draft' });
-  saveDraft();
-  writeHash(true);
-  state.undo = kept;
+  createProject(example, `${out.contract} (Lucid)`, { changes, active: lucid });
+  state.undo = {
+    label: `Converted ${target.id ?? target.path} to Lucid, in a new project.`, action: `Back to ${from.name}`,
+    run: () => {
+      if (!from.project || !openProject(from.project)) {
+        const draft = readDraft(from.example);
+        open(from.example, draft ? { changes: draft.edits, active: draft.active, origin: 'draft' } : {});
+      }
+      paintSelect();
+      writeHash(true);
+    },
+  };
   paintStatus();
-  const { lucid: inLucid, clarity, deployment } = out.definitions;
-  const what = [`${counted(inLucid, 'definition')} in Lucid`, `${clarity} kept in clarity blocks`, ...(deployment ? [`${counted(deployment, 'form')} run at deployment kept in a block`] : []), counted(out.migrations, 'migration')].join(', ');
-  const check = out.interface.compared ? (out.interface.same ? ' Its interface is the original\'s.' : ' Its interface is not the original\'s: IMPORT.md lists the differences.') : '';
+  const { what, check } = counts(out);
   const beside = original ? ` The original is beside it, ${original.path}, a dependency of the project in this page, for the run panel to call both.` : apart && ` ${apart}`;
-  told(`lucidc import wrote this project: ${what}; IMPORT.md gives each with its line and its reason.${check}${beside}`);
+  told(`lucidc import wrote this project, ${state.project.name}: ${what}; IMPORT.md gives each with its line and its reason.${check}${beside}`);
 }
 
 // ---------------------------------------------------------------- compiling
@@ -1364,7 +1496,8 @@ switcher.addEventListener('click', e => {
 // dependencies, a deployed contract by its id; each with its id in the simnet and its functions.
 function runnable() {
   const dependencies = state.out.dependencies ?? [];
-  return [...state.out.contracts.map(c => ({ value: c.name, id: `${DEPLOYER}.${c.name}`, functions: c.functions })),
+  // A contract written in Lucid named by an id is deployed there (v0.17, step 17j).
+  return [...state.out.contracts.map(c => ({ value: c.name, id: c.name.includes('.') ? c.name : `${DEPLOYER}.${c.name}`, functions: c.functions })),
     ...(state.plan?.deployments ?? []).filter(d => !d.lucid).map(d => {
       const value = d.issuer === DEPLOYER ? d.name : d.id;
       return { value, id: d.id, functions: dependencies.find(x => x.name === value)?.functions ?? [] };
@@ -1391,7 +1524,7 @@ function typedArgs(target, fn) {
     if (args[i]) return;
     const abi = arg.type.abi;
     if (abi === 'principal') args[i] = { lang: 'clarity', text: `'${ACCOUNTS[1][1]}` };
-    else if (abi === 'trait_reference' && state.out.contracts.length) args[i] = { lang: 'clarity', text: `'${DEPLOYER}.${state.out.contracts[0].name}` };
+    else if (abi === 'trait_reference' && state.out.contracts.length) args[i] = { lang: 'clarity', text: `'${runnable()[0].id}` };
     else args[i] = { lang: 'lucid', text: convert({ sample: abi }).lucid ?? '' };
   });
   return args;
@@ -1737,21 +1870,24 @@ async function resetChain() {
   runBox.querySelector('[data-go]:not(:disabled), [data-blocks]')?.focus();
 }
 
-// ---------------------------------------------------------------- examples, link, reset, download
-function open(example, { changes = null, active = null, origin = 'example', asked = null } = {}) {
+// ---------------------------------------------------------------- projects, link, reset, download
+// `project`: the visitor's project that the files are, `{id, name}`, or none for an example.
+function open(example, { changes = null, active = null, origin = 'example', asked = null, project = null } = {}) {
   closeForms();
   cancelConvert();
   state.refusal = null;
-  // Another example: nothing of the run panel to replay, nothing typed in it kept.
-  if (example !== state.example) Object.assign(state, { steps: [], log: [], offer: null, run: null });
+  // Another project: nothing of the run panel to replay, nothing typed in it kept.
+  const place = project?.id ?? example.key;
+  if (place !== state.place) Object.assign(state, { steps: [], log: [], offer: null, run: null });
+  state.place = place;
   state.example = example;
+  state.project = project;
   state.origin = origin;
   state.asked = asked;
   state.undo = null;
   state.note = null;
   state.tab = null;
   state.shown = [];
-  select.value = example.key;
   const files = { ...example.files };
   for (const [path, text] of Object.entries(changes ?? {})) {
     if (text === null) delete files[path];
@@ -1759,6 +1895,7 @@ function open(example, { changes = null, active = null, origin = 'example', aske
   }
   state.files = new Map(Object.entries(files).map(([path, text]) => [path, { text, start: 0, end: 0, scroll: 0, left: 0 }]));
   if (!state.files.size) state.files.set('lucid.json', { text: example.files['lucid.json'], start: 0, end: 0, scroll: 0, left: 0 });
+  paintSelect();
   $('[data-about]').innerHTML = about(example);
   state.active = null;
   show([active, example.open, ...ordered(state.files.keys())].find(p => state.files.has(p)));
@@ -1777,29 +1914,114 @@ function open(example, { changes = null, active = null, origin = 'example', aske
   const file = example.converts && convertible(state.active);
   if (file && !file.id) openConvert(file, false);
 }
-// The page as a link or the address asks: the files of a link, or the draft of its example
-// when they are the same or when the link has none, or the example.
+// An example, its draft if it has one.
+function openExample(example, active = null) {
+  const draft = readDraft(example);
+  open(example, draft ? { changes: draft.edits, active: active ?? draft.active, origin: 'draft' } : { active });
+}
+// The page as the address asks: a project of this browser; a link that carries changes as a
+// project, this browser's that holds them or a new one, unless they are the draft of its example;
+// `#deployed=…` and a project to start, as a new project; an example, its draft if it has one.
 async function openAddress() {
   const link = await fromHash();
-  const draft = readDraft(link.example);
-  if (link.asked !== undefined) open(link.example, { origin: 'link', asked: link.asked });
-  else if (link.changes) {
-    const own = draft && same(draft.edits, link.changes);
-    open(link.example, { changes: link.changes, active: link.active ?? (own ? draft.active : null), origin: own ? 'draft' : 'link' });
-  } else if (draft) open(link.example, { changes: draft.edits, active: link.active ?? draft.active, origin: 'draft' });
-  else open(link.example, { active: link.active });
+  if (link.project && openProject(link.project, link.active)) return;
+  const start = link.example.kind === 'start';
+  if (link.asked !== undefined || link.changes || link.project || start) {
+    const draft = !link.project && !start && link.asked === undefined && readDraft(link.example);
+    if (draft && same(draft.edits, link.changes)) { open(link.example, { changes: draft.edits, active: link.active ?? draft.active, origin: 'draft' }); return; }
+    if (link.project && !link.changes) {
+      // A project of another browser whose changes were too long for its link.
+      openExample(link.example, link.active);
+      state.note = `The project of this link, ${link.name ?? 'without a name'}, is not in this browser, and its link does not carry its files: ask for its download.`;
+      paintStatus();
+      return;
+    }
+    const id = link.asked?.slice(link.asked.indexOf('.') + 1);
+    const news = data.news.find(n => n.base === link.example.key);
+    const name = link.name ?? (link.asked !== undefined && /^[a-zA-Z][\w-]*$/.test(id ?? '') ? id : news?.name ?? link.example.label);
+    const changes = link.changes ?? {};
+    const mine = projects().find(p => p.name === name && p.base === link.example.key && same(p.edits, changes));
+    if (mine) open(link.example, { changes, active: link.active ?? mine.active, origin: 'project', project: { id: mine.id, name }, asked: link.asked ?? null });
+    else createProject(link.example, name, { changes, active: link.active, asked: link.asked ?? null });
+    return;
+  }
+  openExample(link.example, link.active);
 }
 select.addEventListener('change', () => {
-  const example = data.examples.find(e => e.key === select.value);
-  const draft = readDraft(example);
-  open(example, draft ? { changes: draft.edits, active: draft.active, origin: 'draft' } : {});
+  const value = select.value;
+  if (value.startsWith('project=')) openProject(value.slice('project='.length));
+  else if (value.startsWith('new=')) {
+    const start = data.news.find(n => n.key === value);
+    createProject(data.examples.find(e => e.key === start.base), start.name);
+  } else openExample(data.examples.find(e => e.key === value));
   writeHash(true);
 });
 resetButton.addEventListener('click', () => {
   const kept = snapshot('Reset to the example.');
-  store(state.example, null);
+  store(draftKey(state.example), null);
   open(state.example);
   state.undo = kept;
+  paintStatus();
+  writeHash(true);
+  statusBox.querySelector('[data-undo]')?.focus();
+});
+// *Save as project*: the example as it stands, its changes included, copied into a new project of
+// the visitor, named after it; the example keeps its draft.
+saveButton.addEventListener('click', () => {
+  const example = state.example;
+  createProject(example, example.label, { changes: edits(), active: state.active });
+  state.note = `Saved as a project of yours, ${state.project.name}: the example keeps its draft.`;
+  paintStatus();
+  input.focus();
+});
+// *Rename* and *Delete* a project of the visitor; a deletion undone.
+renameProjectButton.addEventListener('click', () => {
+  projectForm.hidden = false;
+  renameProjectButton.hidden = deleteProjectButton.hidden = true;
+  const field = projectForm.querySelector('input');
+  field.value = state.project.name;
+  field.removeAttribute('aria-invalid');
+  projectForm.querySelector('[data-form-error]').hidden = true;
+  field.focus();
+  field.select();
+});
+function closeProjectForm(restore = false) {
+  projectForm.hidden = true;
+  paintStatus();
+  if (restore) renameProjectButton.focus();
+}
+projectForm.addEventListener('submit', e => {
+  e.preventDefault();
+  const field = projectForm.querySelector('input');
+  const name = field.value.trim().replace(/\s+/g, ' ');
+  const taken = projects().some(p => p.id !== state.project.id && p.name.toLowerCase() === name.toLowerCase());
+  const problem = !name ? 'Give it a name.' : name.length > 60 ? 'A name of 60 characters at most.' : taken ? `Another project of yours is named ${name}.` : null;
+  if (problem) {
+    field.setAttribute('aria-invalid', 'true');
+    const error = projectForm.querySelector('[data-form-error]');
+    error.textContent = problem;
+    error.hidden = false;
+    field.focus();
+    return;
+  }
+  state.project = { ...state.project, name };
+  saveDraft();
+  closeProjectForm();
+  paintSelect();
+  writeHash(true);
+  renameProjectButton.focus();
+});
+projectForm.querySelector('[data-form-cancel]').addEventListener('click', () => closeProjectForm(true));
+projectForm.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.preventDefault(); closeProjectForm(true); }
+});
+deleteProjectButton.addEventListener('click', () => {
+  const { id, name } = state.project;
+  const key = PROJECT + id;
+  const raw = readStored(key);
+  store(key, null);
+  openExample(data.examples.find(e => e.key === FIRST) ?? data.examples[0]);
+  state.undo = { label: `Deleted the project ${name}.`, run: () => { store(key, raw); openProject(id); writeHash(true); } };
   paintStatus();
   writeHash(true);
   statusBox.querySelector('[data-undo]')?.focus();
@@ -1812,12 +2034,13 @@ copyButton.addEventListener('click', async e => {
   setTimeout(() => paintLink(), 1600);
 });
 // The project as it stands in the page, laid out as `lucidc new` writes it, in a folder named
-// after the example, pinned to the compiler of this page: `lucidc build` there gives the Clarity
-// of the page, or refuses another version of lucidc.
+// after the example or the project, pinned to the compiler of this page: `lucidc build` there
+// gives the Clarity of the page, or refuses another version of lucidc.
 function archive() {
   // A project converted: in a folder named after its contract, as `lucidc import` names it.
   const contract = state.example.converted && readManifest(textOf('lucid.json'))?.contracts?.[0]?.name;
-  const folder = typeof contract === 'string' && /^[\w-]+$/.test(contract) ? contract : state.example.slug;
+  const slug = state.project?.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const folder = typeof contract === 'string' && /^[\w-]+$/.test(contract) ? contract : slug || state.example.slug;
   const files = texts();
   if (files.has('lucid.json')) {
     const pinned = lucidc.edit({ manifest: files.get('lucid.json'), set: [['lucidc'], data.version] });
@@ -1837,7 +2060,7 @@ downloadButton.addEventListener('click', () => {
 });
 addEventListener('hashchange', async () => {
   const link = await fromHash();
-  if (link.example === state.example && same(link.changes ?? {}, edits()) && (link.asked ?? null) === state.asked) return;
+  if ((link.project ?? null) === (state.project?.id ?? null) && link.example === state.example && same(link.changes ?? {}, edits()) && link.asked === undefined) return;
   await openAddress();
   writeHash(true);
 });

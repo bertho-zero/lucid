@@ -20,6 +20,9 @@
 .pg-status__mark { width: 8px; height: 8px; border-radius: 2px; background: var(--lx-ink-3); flex: none; }
 .pg-status[data-origin='draft'] .pg-status__mark { background: var(--lx-brand); }
 .pg-status__note { color: var(--lx-warn); }
+.pg-status[data-origin='project'] .pg-status__mark { background: var(--lx-brand); }
+.pg-status__unsaved { color: var(--lx-warn); font-weight: 600; }
+.pg-projectform { flex: 0 1 22rem; padding: 0; }
 .pg-link { font: inherit; font-weight: 600; color: var(--lx-brand); background: none; border: 0; padding: 2px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .pg-link:hover { color: var(--lx-brand-hover); }
 .pg-states { display: flex; flex-wrap: wrap; gap: 8px; }

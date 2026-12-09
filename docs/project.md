@@ -22,7 +22,7 @@ The folder holds `lucid.json`, the source `src/ClarityCoin.luc`, a README and a 
 
 Deploying is Clarinet's job: `clarinet new .` in the folder makes it a Clarinet project as well, whose `Clarinet.toml` lists each file of `contracts/` ([Deploying on testnet](testnet.md)).
 
-`lucidc import` starts a project from a Clarity contract instead, deployed or in a file ([Importing a Clarity contract](import.md)).
+`lucidc import` starts a project from a Clarity contract instead, deployed or in a file, or converts one into a project ([Importing a Clarity contract](import.md)).
 
 ## Building
 
@@ -59,7 +59,7 @@ The manifest that `lucidc new` writes:
 
 | Field | Content |
 |---|---|
-| `contracts` | The contracts written in Lucid: the `name` they are deployed under, by which other contracts call them, and their `source` |
+| `contracts` | The contracts written in Lucid: the `name` they are deployed under, by which other contracts call them, and their `source`; a name may be the id of a deployed contract that the project replaces, deployed at that id ([A contract deployed at an id](#a-contract-deployed-at-an-id)) |
 | `dependencies` | The contracts written in Clarity that they call, as `name` and `source` pairs ([Dependencies](#dependencies)), and those that `lucidc deps add` records as not deployed ([Fetching a deployed contract](#fetching-a-deployed-contract)) |
 | `out_dir` | The folder where `lucidc build` writes the Clarity to publish, one `<name>.clar` per contract ([Build outputs](#build-outputs)) |
 | `lucidc` | The exact version of the compiler that builds the project ([Pinning the compiler](#pinning-the-compiler)) |
@@ -145,6 +145,19 @@ A contract written in Lucid is given by its source, `--dep NAME=File.luc`: it is
 
 The boot contracts, `pox-5` among them, the sBTC token, registry and deposit, and the SIP traits need no dependency: the compiler knows them ([The contracts that Clarinet provides](imports.md#the-contracts-that-clarinet-provides)).
 
+### A contract deployed at an id
+
+A contract written in Lucid may be named by the id of a deployed contract, `SP….vault`: it replaces that contract in the project, which `lucidc import SP….vault --into lucid.json` writes from a dependency ([Into a project](import.md#into-a-project)).
+
+```json
+"contracts": [
+  { "name": "main", "source": "src/Main.luc" },
+  { "name": "SP….vault", "source": "src/Vault.luc" }
+]
+```
+
+The build deploys it at that id, in Clarinet's simnet, as it deploys a dependency: every contract that names `SP….vault` calls the Lucid, unchanged, and the Clarity is written to `out_dir` as `SP….vault.clar`. Clarinet lints no dependency, and does not report the errors of one, which the stages of Lucid have checked. In the contract, `.name` names a contract of that address, as Clarity reads it, which the compiler refuses: write its id. On chain, only the owner of the address can deploy a contract at that id. A dependency of the same id, or an id where Clarinet deploys a contract itself, a boot contract or the sBTC token, refuses the build; so does a Clarity dependency deployed in an earlier epoch that calls it, which Clarinet deploys first.
+
 ## Fetching a deployed contract
 
 `lucidc deps add ADDRESS.name` fetches a deployed contract from a Stacks node, with the contracts it calls, into `deps/`, and adds it to the `dependencies` of `lucid.json`:
@@ -158,7 +171,7 @@ deps/SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal.clar: SM3VDXK3WZZ
 { "name": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal", "source": "deps/SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal.clar", "publish_height": 328228 }
 ```
 
-It writes the source and the interface beside it, and keeps the rest of `lucid.json` as it is. The node is Hiro's for the network of the address, or the one of `--api URL`.
+It writes the source and the interface beside it, and keeps the rest of `lucid.json` as it is. The node is Hiro's for the network of the address, or the one of `--api URL`. A contract that the project has in Lucid, deployed at its id ([A contract deployed at an id](#a-contract-deployed-at-an-id)), is neither fetched nor added.
 
 A source may name a contract that was never deployed, as a value that it compares or stores: a token names the pool that will list it, a contract its next version. Clarity lets it, and so does `lucidc deps add`, which records the contract in `dependencies` instead of fetching it, wherever the source names it, a value or an argument of a call, since the chain deployed that source without the contract:
 
@@ -181,7 +194,7 @@ $ lucidc deps check
 
 These two commands, `lucidc verify` and `lucidc import` are the only ones that use the network, through `curl`; a build reads the files, and names the command that fetches a missing one.
 
-The [playground](https://bertho-zero.github.io/lucid/playground/) fetches the same way. *Add dependency* takes the id, and writes what `lucidc deps add` writes; a dependency that `lucid.json` names but the project lacks offers *Fetch* beside its error, which writes its files where its entry says. Your browser asks Hiro's API of the network of the address, and the page writes nothing until every contract is fetched: a refusal, an error of the network or *Cancel* leaves the project as it was. *From a deployed contract…*, among its examples, fetches one into an empty project, for the run panel to call; its simnet starts empty, not from the state of the contract on chain. A link `…/playground/#deployed=SP….name` fills in the id, and nothing is fetched until you press *Fetch*. *Convert to Lucid*, above the contract fetched, writes it in Lucid as `lucidc import` does ([In the playground](import.md#in-the-playground)).
+The [playground](https://bertho-zero.github.io/lucid/playground/) fetches the same way. *Add dependency* takes the id, and writes what `lucidc deps add` writes; a dependency that `lucid.json` names but the project lacks offers *Fetch* beside its error, which writes its files where its entry says. Your browser asks Hiro's API of the network of the address, and the page writes nothing until every contract is fetched: a refusal, an error of the network or *Cancel* leaves the project as it was. *New project*, *From a deployed contract…*, fetches one into a new empty project, for the run panel to call; its simnet starts empty, not from the state of the contract on chain. A link `…/playground/#deployed=SP….name` opens such a project with the id filled in, and nothing is fetched until you press *Fetch*. *Convert to Lucid*, above the contract fetched, writes it in Lucid as `lucidc import` does, in the project at its id or in a new project ([In the playground](import.md#in-the-playground)).
 
 ## Verifying a deployed contract
 
@@ -204,7 +217,7 @@ Only `identical` is a success. An error exits with 1: a contract that the node d
 
 The verdict is that of the compiler that runs, so it must be the one that the manifest pins: another version refuses the project with the message of `lucidc build` ([Pinning the compiler](#pinning-the-compiler)). Without a pin, a verdict other than `identical` reminds you that another version may have compiled the deployed contract.
 
-`--contract NAME` gives the contract of `lucid.json` deployed under another name, `token-v2` for the contract that the manifest names `token`.
+`--contract NAME` gives the contract of `lucid.json` deployed under another name, `token-v2` for the contract that the manifest names `token`. A contract that the manifest names by the id itself is the one compared, before the one named `token`.
 
 The comparison uses the `doc_comments` of `lucid.json`. A doc comment is a comment in the Clarity, so another mode gives the same tokens in other bytes: when the verdict is `equivalent`, the command compiles the contract in the two other modes, and says which one gives the bytes deployed:
 

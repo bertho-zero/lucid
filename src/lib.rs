@@ -63,8 +63,8 @@ Usage: lucidc INPUT.luc [OPTIONS]
        lucidc deps add ADDRESS.name [--api URL] | lucidc deps check [--api URL]
        lucidc verify ADDRESS.name [--contract NAME] [--api URL] [--manifest lucid.json]
                      [--message-format human|json]
-       lucidc import ADDRESS.name | FILE.clar [--out DIR] [--keep-names] [--allow-abi-change]
-                     [--message-format human|json]
+       lucidc import ADDRESS.name | FILE.clar [--out DIR | --into lucid.json] [--keep-names]
+                     [--allow-abi-change] [--message-format human|json]
        lucidc --help | --version
 
 Compiles one contract, has Clarinet validate the Clarity produced, then writes it.
@@ -78,8 +78,8 @@ Compiles one contract, has Clarinet validate the Clarity produced, then writes i
 `lucidc deps check` compares them with the network: see `lucidc deps --help`.
 `lucidc verify` compares a deployed contract with the Clarity that the project compiles:
 see `lucidc verify --help`.
-`lucidc import` writes a Lucid project from a Clarity contract, deployed or in a file: see
-`lucidc import --help`.
+`lucidc import` writes a Lucid project from a Clarity contract, deployed or in a file, or
+converts it into a project: see `lucidc import --help`.
 
 Options:
   -o, --output OUTPUT.clar  write the checked contract to this file; without -o, it is

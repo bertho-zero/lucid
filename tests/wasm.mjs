@@ -240,6 +240,9 @@ const LOST = 'import { CAP } from "./lib/Lost.luc";\ncontract Iota {\n    readon
 const SERVICE = '(define-read-only (price) (ok u7))\n';
 const CALLER = 'import service from .service;\ncontract Theta {\n    readonly fn price(): Result<uint, uint> {\n        return service.price();\n    }\n}\n';
 const alpha = '{"name": "alpha", "source": "A.luc"}';
+const AT_ID = 'SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF.price-feed';
+const FEED_AT_ID = `contract PriceFeed {\n    state price: uint = 100;\n\n    readonly fn get_price(): Result<uint, uint> {\n        return ok(price);\n    }\n\n    readonly fn me(): bool {\n        return contract.self == '${AT_ID};\n    }\n}\n`;
+const OMICRON = `import feed from '${AT_ID};\n\ncontract Omicron {\n    readonly fn price(): Result<uint, uint> {\n        return feed.get_price();\n    }\n}\n`;
 const made = {
   'a legacy key': {'lucid.json': `{"denyWarnings": true, "contracts": [${alpha}]}`, 'A.luc': A},
   'an unknown key': {'lucid.json': `{"contracts": [${alpha}], "colour": 1}`, 'A.luc': A},
@@ -276,6 +279,12 @@ const made = {
   // module as natively (v0.16, step 16b-2): its source, or the interface of a deployed contract.
   'a Clarity dependency that the project lacks': {'lucid.json': '{\n  "contracts": [\n    {"name": "theta", "source": "T.luc"}\n  ],\n  "dependencies": [\n    {"name": "service", "source": "deps/service.clar"}\n  ]\n}\n', 'T.luc': CALLER},
   'a deployed contract without its interface': {'lucid.json': `{"contracts": [${alpha}], "dependencies": [{"name": "SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.service", "source": "deps/service.clar"}]}`, 'A.luc': A, 'deps/service.clar': SERVICE},
+  // A contract written in Lucid deployed at the id of a deployed contract (v0.17, step 17j), which
+  // another calls by that id; one that names a contract of its address as `.name`, refused; one at
+  // an id that Clarinet deploys itself, refused.
+  'a contract deployed at an id': {'lucid.json': `{"out_dir": "out", "contracts": [{"name": "omicron", "source": "O.luc"}, {"name": "${AT_ID}", "source": "Feed.luc"}]}`, 'O.luc': OMICRON, 'Feed.luc': FEED_AT_ID},
+  'a contract deployed at an id that names .name': {'lucid.json': `{"contracts": [{"name": "${AT_ID}", "source": "Feed.luc"}]}`, 'Feed.luc': FEED_AT_ID.replace(`'${AT_ID}`, '.omicron')},
+  'a contract at an id that Clarinet deploys': {'lucid.json': '{"contracts": [{"name": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token", "source": "Feed.luc"}]}', 'Feed.luc': FEED_AT_ID},
 };
 // Projects that only Clarinet judges (v0.16, step 16f), compared with Clarinet only: the lints of
 // tests/warnings/clarinet relayed at their Lucid source, one silenced by `@allow` and one
@@ -772,7 +781,7 @@ for (const [i, p] of projects.entries()) {
   }
   functionTally.projects++;
   const interfaces = simnet.getContractsInterfaces();
-  const described = [...out.contracts.map(c => [`${DEPLOYER}.${c.name}`, c.functions]),
+  const described = [...out.contracts.map(c => [c.name.includes('.') ? c.name : `${DEPLOYER}.${c.name}`, c.functions]),
     ...out.dependencies.map(d => [plan.deployments.find(e => !e.lucid && (e.issuer === DEPLOYER ? e.name : e.id) === d.name)?.id, d.functions])];
   for (const [id, functions] of described) {
     functionTally.contracts++;
@@ -1004,6 +1013,80 @@ for (const [label, id, extra] of [
   const input = {import: id, api: nodeApi, ...(extra.includes('--keep-names') && {keep_names: true}), ...(extra.includes('--allow-abi-change') && {allow_abi_change: true})};
   importBoth(label, [id, '--api', nodeApi, '--out', id.split('.')[1], ...extra], input);
 }
+// Into a project (step 17j): `lucidc import … --into lucid.json` in a project's folder, and the
+// module given its files (`into`), the same files after, byte for byte, the same removed and the
+// same report, or the same refusal. A project that reads the vault, which `lucidc deps add` fetched
+// with the feed: the feed refused, which the vault deployed in epoch 2.1 calls; the vault converted
+// at its id; then the feed, the vault in Lucid; a file of a project converted under its name, which
+// reads a contract written in Lucid; a file whose version nothing gives, refused.
+const intoTally = {runs: 0, converted: 0, files: 0, refused: 0};
+// The files of a folder, by their path from it, `/` whatever the system.
+const treeOf = folder => Object.fromEntries(readdirSync(folder, {recursive: true, withFileTypes: true}).filter(e => e.isFile())
+  .map(e => [relative(folder, join(e.parentPath, e.name)).split(sep).join('/'), text(join(e.parentPath, e.name))]));
+function intoBoth(label, args, files, input) {
+  intoTally.runs++;
+  const folder = join(temporary, `into-${intoTally.runs}`);
+  for (const [path, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(folder, path)), {recursive: true});
+    writeFileSync(join(folder, path), body);
+  }
+  const native = spawnSync(compiler, ['import', ...args, '--into', 'lucid.json', '--message-format', 'json'], {cwd: folder, encoding: 'utf8'});
+  let out;
+  input = {...input, into: files};
+  for (let step = 0; ; step++) {
+    out = lucidc.import(input);
+    if (!out.next) break;
+    const [address, name] = out.next.id.split('.');
+    const body = kind => (existsSync(join(importNode, 'v2/contracts', kind, address, name)) ? text(join(importNode, 'v2/contracts', kind, address, name)) : null);
+    input = {...input, answers: {...input.answers, [out.next.id]: {interface: body('interface'), source: body('source')}}};
+    if (step > 20) throw new Error(`into (${label}): the module asks too many contracts`);
+  }
+  const problem = message => failures.push(`into (${label}): ${message}`);
+  if (native.status === 0) {
+    if (out.diagnostics) { problem(`refused by the module:\n${out.diagnostics.map(d => d.rendered).join('\n')}`); return null; }
+    const after = treeOf(folder);
+    const applied = {...files};
+    for (const path of out.removed) delete applied[path];
+    for (const [path, body] of out.files) applied[path] = body;
+    if (!isDeepStrictEqual(applied, after)) problem(`the files differ:\n--- native: ${Object.keys(after).sort()}\n--- wasm: ${Object.keys(applied).sort()}`);
+    const report = JSON.parse(native.stdout);
+    const {into: _, files: __, ...expected} = report;
+    const {files: ___, written: ____, ...found} = out;
+    try { assert.deepEqual(found, expected); } catch (e) { problem(`the report differs:\n${e.message}`); }
+    if (!isDeepStrictEqual(report.files, out.files.map(([path]) => path))) problem('the files written differ');
+    intoTally.converted++;
+    intoTally.files += out.files.length + out.removed.length;
+    return after;
+  }
+  const expected = native.stderr.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+  if (!isDeepStrictEqual(out.diagnostics, expected)) problem(`the refusal differs:\n--- native:\n${expected.map(d => d.rendered).join('\n')}\n--- wasm:\n${out.diagnostics?.map(d => d.rendered).join('\n') ?? JSON.stringify(out)}`);
+  if (!isDeepStrictEqual(treeOf(folder), files)) problem('natively, a refusal wrote something');
+  intoTally.refused++;
+  return null;
+}
+{
+  const nodeVersion = spawnSync(compiler, ['--version'], {encoding: 'utf8'}).stdout.trim().replace(/^lucidc /, '');
+  const reader = join(temporary, 'into-reader');
+  mkdirSync(join(reader, 'src'), {recursive: true});
+  writeFileSync(join(reader, 'lucid.json'), `{\n  "lucidc": "${nodeVersion}",\n  "contracts": [\n    { "name": "main", "source": "src/Main.luc" }\n  ]\n}\n`);
+  writeFileSync(join(reader, 'src', 'Main.luc'), `import vault from '${nodeIssuer}.vault;\n\ncontract Main {\n    readonly fn age(): uint {\n        return vault.age();\n    }\n}\n`);
+  const added = spawnSync(compiler, ['deps', 'add', `${nodeIssuer}.vault`, '--api', nodeApi], {cwd: reader, encoding: 'utf8'});
+  assert.equal(added.status, 0, added.stderr);
+  const fetched = treeOf(reader);
+  intoBoth('the feed, before the vault that calls it', [`${nodeIssuer}.feed`, '--api', nodeApi], fetched, {import: `${nodeIssuer}.feed`, api: nodeApi});
+  const vaultIn = intoBoth('the vault, at its id', [`${nodeIssuer}.vault`, '--api', nodeApi], fetched, {import: `${nodeIssuer}.vault`, api: nodeApi});
+  if (vaultIn) intoBoth('then the feed', [`${nodeIssuer}.feed`, '--api', nodeApi], vaultIn, {import: `${nodeIssuer}.feed`, api: nodeApi});
+  const counter = {
+    'lucid.json': `{\n  "lucidc": "${nodeVersion}",\n  "contracts": [\n    { "name": "main", "source": "src/Main.luc" }\n  ],\n  "dependencies": [\n    { "name": "tally", "source": "clarity/counter.clar" }\n  ]\n}\n`,
+    'src/Main.luc': 'contract Main {\n    readonly fn base(): uint {\n        return 40;\n    }\n}\n',
+    'clarity/counter.clar': ';; Counts from the base of main (Clarity 2).\n(define-data-var count uint u0)\n(define-public (bump) (begin (var-set count (+ (var-get count) u1)) (ok (var-get count))))\n(define-read-only (total) (+ (var-get count) (contract-call? .main base)))\n',
+    'clarity/counter.json': '{"epoch":"Epoch21","clarity_version":"Clarity2"}\n',
+  };
+  intoBoth('a file of a project, under its name', ['clarity/counter.clar'], counter, {file: 'clarity/counter.clar'});
+  const {['clarity/counter.json']: _, ...unversioned} = counter;
+  intoBoth('a file whose version nothing gives', ['clarity/counter.clar'], unversioned, {file: 'clarity/counter.clar'});
+  intoBoth('the same, its version given', ['clarity/counter.clar', '--clarity-version', '2'], unversioned, {file: 'clarity/counter.clar', clarity_version: 2});
+}
 const importSorted = [...importTimes].sort((a, b) => a - b);
 
 // A trap (v0.17): a fault of the compiler that traps in a call leaves its instance in no known
@@ -1096,6 +1179,7 @@ console.log(`wasm: format, ${toFormat.size} sources (${repository.length} .luc o
 console.log(`wasm: the import, ${importCasesTally.runs} imports of the ${caseFiles.length} cases of tests/import (with their interfaces and without) and ${importTally.runs - importCasesTally.runs} of a node on disk (${importTally.fetched} contracts given as fetched), by lucidc import and by the module: ` +
   `${importTally.written} projects written, the same ${importTally.files} files byte for byte and the same report (${importTally.notes} notes), ${importTally.refused} refusals with the same diagnostics · ` +
   `import: median ${importSorted[importSorted.length >> 1].toFixed(1)} ms, max ${importSorted.at(-1).toFixed(1)} ms`);
+console.log(`wasm: into a project, ${intoTally.runs} conversions by lucidc import --into and by the module: ${intoTally.converted} converted, the same files after (${intoTally.files} written or removed) and the same report, ${intoTally.refused} refused with the same diagnostics`);
 console.log(`wasm: a trap in each of the ${trapTally.entries} entries, in the instance: given as the entry gives its failures (linter thrown), the instance replaced by a new one of the module compiled once (${instances} instances), then the same call and a build as before it`);
 if (checks) {
   const sorted = [...checks.times].sort((a, b) => a - b);

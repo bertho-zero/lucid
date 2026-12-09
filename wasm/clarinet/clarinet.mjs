@@ -3,8 +3,9 @@
 // lucidc.wasm has built, and what it takes back. The order of deployment: the SIP traits at their
 // address; then the Clarity dependencies of the manifest, each in the epoch and the version of
 // Clarity of the `.json` beside it (4.1 and 7 without one), at its address (`SP….name`) or the
-// deployer's, and the contracts written in Lucid, in 4.1: the epochs in their order, each contract
-// after those that it calls. The same order deploys the project in the SDK of the run panel
+// deployer's, and the contracts written in Lucid, in 4.1, at the deployer's address or at the id
+// that names one (`SP….name`, v0.17, step 17j), unlinted, as `lucidc build` gives Clarinet such a
+// contract, a requirement: the epochs in their order, each contract after those that it calls. The same order deploys the project in the SDK of the run panel
 // (site/src/playground/main.js). Then what Clarinet found, by contract, as the fields `clarinet`
 // and `clarinet_annotated` of lucidc's `build` take it (src/playground.rs).
 //
@@ -62,7 +63,11 @@ export function deployments({ manifest, files, contracts, traits = [], deployer 
     const [issuer, name] = dot > 0 ? [d.name.slice(0, dot), d.name.slice(dot + 1)] : [deployer, d.name];
     return [{ lucid: false, issuer, name, id: `${issuer}.${name}`, source, version, epoch: epochOf(meta) }];
   });
-  const written = contracts.map(c => ({ lucid: true, issuer: deployer, name: c.name, id: `${deployer}.${c.name}`, source: c.clarity, annotated: c.annotated, version: 7, epoch: '4.1' }));
+  const written = contracts.map(c => {
+    const dot = c.name.indexOf('.');
+    const [issuer, name] = dot > 0 ? [c.name.slice(0, dot), c.name.slice(dot + 1)] : [deployer, c.name];
+    return { lucid: true, issuer, name, id: `${issuer}.${name}`, source: c.clarity, annotated: c.annotated, version: 7, epoch: '4.1' };
+  });
   const all = new Map([...dependencies, ...written].map(e => [e.id, e]));
   // Each after those that it names: a dependency, any contract that it names (`'ADDRESS.name`, or
   // `.name` of its own deployer); a contract written in Lucid, those that it calls or whose trait it
@@ -94,7 +99,7 @@ export function checkInput(plan, lints, annotated = false) {
     lints,
     traits: plan.traits.map(({ id, source, version, epoch }) => ({ id, source, version, epoch })),
     contracts: plan.deployments.map(e => e.lucid
-      ? { name: e.name, source: annotated ? e.annotated ?? e.source : e.source }
+      ? { name: e.name, ...(e.issuer === plan.deployer ? {} : { issuer: e.issuer, lint: false }), source: annotated ? e.annotated ?? e.source : e.source }
       : { name: e.name, ...(e.issuer === plan.deployer ? {} : { issuer: e.issuer }), source: e.source, version: e.version, epoch: e.epoch, lint: false }),
   };
 }

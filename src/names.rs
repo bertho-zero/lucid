@@ -904,6 +904,14 @@ pub fn provided(id: &str) -> Option<&'static str> {
     }
 }
 
+// Whether Clarinet deploys the contract `id` at its id itself (v0.17, step 17j): a boot contract,
+// the sBTC contracts; a contract of the project cannot take that id.
+pub fn known_to_clarinet(id: &str) -> bool {
+    known().contains_key(id)
+        || id.starts_with("SP000000000000000000002Q6VF78.")
+        || id.starts_with("ST000000000000000000002AMW42H.")
+}
+
 // Contracts whose real names are known while compiling: the contracts of the project and
 // the dependencies. Keys are `name` for a contract of the same deployer, `ADDRESS.name`
 // for a published one. The contracts known to the compiler (the table, the shipped traits) come
