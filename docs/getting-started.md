@@ -7,10 +7,10 @@ This page installs the compiler, `lucidc`, starts a project, builds it into Clar
 `lucidc` is built from source with Cargo, on Linux x86-64, with Rust 1.100 or later from [rustup](https://rustup.rs):
 
 ```bash
-cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.15.0 lucidc
+cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.16.0 lucidc
 ```
 
-`lucidc --version` then prints `lucidc 0.15.0`.
+`lucidc --version` then prints `lucidc 0.16.0`.
 
 ## Clarinet
 

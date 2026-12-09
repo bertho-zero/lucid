@@ -1,12 +1,20 @@
 # Migration notes
 
-How to move a project to a newer version of Lucid. Since v0.11, an abandoned form is refused with a message that gives the new one, so the compiler points at each place to change; these notes collect the rules. What each version changed, and why, is in [CHANGELOG.md](../CHANGELOG.md).
+How to move a project to a newer version of Lucid. Since v0.11, an abandoned form is refused, so the compiler points at each place to change, with a message that gives the new one but for `interface` in v0.16; these notes collect the rules. What each version changed, and why, is in [CHANGELOG.md](../CHANGELOG.md).
 
 ## From v0.15 to v0.16
 
-A trait is declared with `trait feed { … }`, where 0.15 wrote `interface feed { … }`, which 0.16 refuses as an unknown declaration. The published Clarity does not change.
+v0.16 makes the playground a project, and changes the language in one word: a trait is declared with `trait`. The published Clarity does not change. Two things that 0.15 accepted are refused; the other changes refuse the same programs as 0.15, at another place ([CHANGELOG](../CHANGELOG.md#0160--the-playground-as-a-project)).
 
-An error of `lucid.json` stands at its place, `<path>/lucid.json:LINE:COLUMN: error: message` and the line underlined, where 0.15 wrote it without a position, `lucidc: error: …`; as JSON, it has its `file` and its `range` ([Error messages](project.md#error-messages)).
+| v0.15 | v0.16 | See |
+|---|---|---|
+| `interface feed { … }` | `trait feed { … }`, a plain rename. 0.16 refuses `interface` there as `` unknown declaration `interface` ``, with no message that names `trait`; `interface` is now an ordinary name | [Traits](imports.md#traits) |
+| `trait` as a name: a parameter, a binding, a field | Refused: `trait` is a keyword. Rename it, as the error says, `trait_value` for example; before a parameter, `@name("trait")` keeps the name that it publishes | [Collisions](naming.md#collisions) |
+| An error of `lucid.json` without a position, `lucidc: error: <path>/lucid.json: …` | At the key or the value that it is about, `<path>/lucid.json:LINE:COLUMN: error: …`, the line underlined; as JSON, with its `file` and its `range` | [Error messages](project.md#error-messages) |
+| A Clarity dependency that the project lacks, refused when the build copied it for Clarinet, without a position (but `ADDRESS.name`, refused before Clarinet already) | Refused by the analysis, before Clarinet, at its `source` in `lucid.json` | [Dependencies](project.md#dependencies) |
+| A recursion refused by Clarinet, `detected interdependent functions (…)`, at the start of the contract, with the origin `clarinet` | Refused by the type checker at the call that closes the cycle, `` recursive call `steps → down → steps` ``, with the origin `types` | [Recursion](contracts.md#recursion) |
+
+A project pinned to 0.15.0 keeps its published Clarity. To move it: rename `interface` to `trait`, and any name `trait`, pin `"lucidc": "0.16.0"`, review the differences with `lucidc build --check` (none, unless a renamed `trait` is published), then rewrite with `lucidc build`. The VS Code extension 0.16 goes with `lucidc` 0.16 ([Editors](editors.md)).
 
 ## From v0.14 to v0.15
 

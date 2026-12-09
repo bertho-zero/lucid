@@ -103,7 +103,7 @@ export const why = {
     rows: [
       'One target: Clarity 7, at epoch 4.1. A Lucid contract can still call contracts deployed in earlier versions.',
       'Clarinet 4.2.0 is required: it validates every contract the compiler writes.',
-      'Before 1.0, the language changes in breaking ways: a removed form is refused with a message that gives the new one. The [changelog](repo:CHANGELOG.md) records each change.',
+      'Before 1.0, the language changes in breaking ways: a removed form is refused, most often with a message that gives the new one. The [changelog](repo:CHANGELOG.md) records each change.',
       'Lucid is young: no contract written in it runs on mainnet yet.',
       'The compiler is built from source, on Linux x86-64.',
     ],

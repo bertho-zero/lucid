@@ -46,7 +46,7 @@ The manifest that `lucidc new` writes:
 
 ```json
 {
-  "lucidc": "0.16.0-dev",
+  "lucidc": "0.16.0",
   "out_dir": "contracts",
   "deny_warnings": true,
   "contracts": [
@@ -94,7 +94,7 @@ Another version of `lucidc` may write other Clarity for the same sources, so a p
 
 ```text
 $ lucidc build
-/home/me/mytoken/lucid.json:2:13: error: this project pins lucidc 0.15.0, and this is lucidc 0.16.0-dev: another version may produce other Clarity. Build it with lucidc 0.15.0, or change the pin and review the differences with `lucidc build --check`
+/home/me/mytoken/lucid.json:2:13: error: this project pins lucidc 0.15.0, and this is lucidc 0.16.0: another version may produce other Clarity. Build it with lucidc 0.15.0, or change the pin and review the differences with `lucidc build --check`
  2 |   "lucidc": "0.15.0",
    |             ^^^^^^^^
 ```

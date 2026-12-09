@@ -146,13 +146,10 @@ const label = key => data.examples.find(e => e.key === key).label;
     </section>
 
     <p class="pg-foot">
-      Built in your browser by lucidc {data.version}, compiled to WebAssembly: the compiler of the command line, which builds the project as <code>lucidc build</code> does.
-      The button <i>Format</i>, or Shift+Alt+F in the editor, lays out the Lucid file in the editor as <code>lucidc fmt</code> does, in one edit that undo takes back.
-      Your changes stay in this browser, a draft for each example; a link carries them, and <i>Download project</i> gives the project as it stands here, laid out as <code>lucidc new</code> writes it.
-      The examples leave out the <code>"deny_warnings": true</code> that <code>lucidc new</code> writes, so that a warning does not stop the build while you type: add it to <code>lucid.json</code>, and a warning refuses the build, as in <code>lucidc build</code>.
-      A deployed contract is fetched by <i>Add dependency</i> as <code>lucidc deps add</code> fetches it, with the contracts that it calls, from <a href="https://docs.hiro.so/">Hiro's API</a> of its network, which your browser asks for those contracts only.
-      Validated and linted by Clarinet {clarinetVersion}, built for WebAssembly from its source, as <code>clarinet check</code> checks the Clarity in <code>lucidc build</code>: its errors and its lints are under Problems at their Lucid line, and <code>@allow(clarinet:…)</code> silences a lint.
-      Run by the <a href={SDK_LICENCES[0].home}>Clarinet SDK for the Web</a> {sdkVersion}. Both under the GPL-3.0 (<a href={`${base}${CLARINET_LICENCES.licence.file}`}>its text</a>; <a href={`${base}licences/`}>their sources and what they bundle</a>).
+      The project is built in your browser by lucidc {data.version}, compiled to WebAssembly, as <code>lucidc build</code> builds it.
+      Your changes stay in this browser, a draft for each example; a link carries them, and <i>Download project</i> saves the project.
+      Your browser asks <a href="https://docs.hiro.so/">Hiro's API</a> directly for the deployed contracts that <i>Add dependency</i> fetches.
+      The Clarity is validated and linted by Clarinet {clarinetVersion}'s check, built for WebAssembly from its source, and run by the <a href={SDK_LICENCES[0].home}>Clarinet SDK for the Web</a> {sdkVersion}, both under the GPL-3.0 (<a href={`${base}${CLARINET_LICENCES.licence.file}`}>its text</a>; <a href={`${base}licences/`}>their sources and what they bundle</a>).
       <noscript>The playground needs JavaScript and WebAssembly.</noscript>
     </p>
   </div>

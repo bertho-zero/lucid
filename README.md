@@ -96,7 +96,7 @@ Vault.luc:5:16: error: return type: `balance` is declared to return uint, but th
 It needs Linux x86-64, Rust 1.100 or later (from [rustup](https://rustup.rs)) and [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) in the `PATH`, which validates every contract the compiler writes.
 
 ```bash
-cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.15.0 lucidc
+cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.16.0 lucidc
 lucidc new my-token                # a project: lucid.json and a token in src/
 cd my-token && lucidc build        # its Clarity in contracts/, validated by Clarinet
 ```
@@ -119,7 +119,7 @@ It never adds a runtime, a hidden call or a guessed default. Tests in simnet, de
 
 - One target: Clarity 7, at epoch 4.1. It is active on testnet, and on mainnet from Bitcoin block 979,500 (SIP-046). A Lucid contract can still call contracts deployed in earlier versions.
 - Clarinet 4.2.0 is required: it validates every contract the compiler writes.
-- Before 1.0, the language changes in breaking ways. A removed form is refused with a message that gives the new one, and the [changelog](CHANGELOG.md) records each change.
+- Before 1.0, the language changes in breaking ways. A removed form is refused, most often with a message that gives the new one, and the [changelog](CHANGELOG.md) records each change.
 - Lucid is young: no contract written in it runs on mainnet yet.
 - The compiler is built from source, on Linux x86-64.
 
