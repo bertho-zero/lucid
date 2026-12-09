@@ -1,0 +1,11 @@
+// Invalid program: a trait reference in a field declared `principal` (v0.17): Clarity refuses
+// it, as it refuses it alone.
+// expected 9:21: error: argument `entry` of `keep`: expected { amount: uint, token: principal }, found { amount: uint, token: Trait<sip010> }; a trait reference is not a principal, and Clarity refuses it where one is declared: write `contract.of(token)`, the principal of the contract it designates
+
+contract Invalid {
+    trait sip010 { fn transfer(amount: uint, sender: principal, recipient: principal): Result<bool, uint>; }
+    private fn keep(entry: { token: principal, amount: uint }): bool { return entry.amount > 0u; }
+    readonly fn f(token: Trait<sip010>): bool {
+        return keep({ token: token, amount: 1u });
+    }
+}

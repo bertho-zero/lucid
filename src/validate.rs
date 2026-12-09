@@ -59,6 +59,9 @@ fn run(command: &mut Command, stop: Stop) -> std::io::Result<Option<Output>> {
 }
 
 type Result<T> = std::result::Result<T, String>;
+// The address that deploys the contracts of a build in the simnet of Clarinet: the account
+// `deployer` of the settings that `clarinet new` writes.
+const SIMNET_DEPLOYER: &str = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM";
 fn local_contract(manifest: &mut String, name: &str, epoch: &str, clarity: Option<u8>) {
     manifest.push_str(&format!(
         "\n[contracts.{name}]\npath = \"contracts/{name}.clar\"\n"
@@ -264,9 +267,21 @@ pub fn validate(
         }
         local_contract(&mut manifest, c.name(), epoch, None);
     }
+    let built = names.clone();
     for (id, path) in deps {
         if !names.insert(id) {
             return Err(setup.fail(format!("duplicate dependency `{id}`")));
+        }
+        // A deployed contract at the id that a contract of the build takes in the simnet (v0.17),
+        // fetched because another dependency names it: an earlier version. Clarinet would refuse
+        // the two; the contract being built stands there, and the dependency that names it back
+        // gets it.
+        let replaced = id
+            .strip_prefix(SIMNET_DEPLOYER)
+            .and_then(|rest| rest.strip_prefix('.'))
+            .is_some_and(|name| built.contains(name));
+        if replaced {
+            continue;
         }
         dependency(&dir, &mut manifest, id, path, epoch).map_err(|e| setup.fail(e))?;
     }

@@ -175,6 +175,15 @@ pub fn reserved(spelling: &str) -> bool {
 pub fn writing(clarity: &str) -> String {
     spelled(clarity).unwrap_or_else(|| format!("`{clarity}`"))
 }
+// The Lucid spelling of a field (v0.17). A field is a name of the third class, in snake_case:
+// a name in the form of a constant (`L`, `MASK`), which no conversion gives it and which reads
+// as a constant, has none, and is written between backticks, as `Raw_Field` is.
+pub fn field_spelled(clarity: &str) -> Option<String> {
+    spelled(clarity).filter(|s| !is_constant(s))
+}
+pub fn field_writing(clarity: &str) -> String {
+    field_spelled(clarity).unwrap_or_else(|| format!("`{clarity}`"))
+}
 // The words of a spelling, lowercased, for suggestions: `_` or `-` separates, a capital after a
 // lowercase letter or a digit opens a word, and so does the last capital of a run followed
 // by a lowercase letter, unless that letter is a plural `s` (`getNFTById` gives get, nft, by,
@@ -1085,6 +1094,21 @@ mod tests {
         assert_eq!(writing("get-raw"), "get_raw");
         assert_eq!(writing("getRawValue"), "`getRawValue`");
         assert_eq!(writing("a_sum"), "`a_sum`");
+        // A field is never in the form of a constant (v0.17): `L` is a constant's spelling, and
+        // the field `L` is written between backticks.
+        assert_eq!(writing("L"), "L");
+        for (clarity, field) in [
+            ("L", "`L`"),
+            ("MASK", "`MASK`"),
+            ("ERR_X", "`ERR_X`"),
+            ("Raw_Field", "`Raw_Field`"),
+            ("last-id", "last_id"),
+            ("ok", "`ok`"),
+            ("a1", "a1"),
+        ] {
+            assert_eq!(field_writing(clarity), field, "{clarity}");
+            assert_eq!(field_spelled(clarity).is_some(), !field.starts_with('`'));
+        }
     }
     #[test]
     fn conversion_and_inverse_round_trip() {

@@ -1,0 +1,10 @@
+// Rule 4: the field `L` of a Clarity type has no Lucid spelling: it is read between backticks
+// (v0.17).
+// --dep traits=../traits.clar
+// expected 8:36: error: `L`: all capitals are reserved for constants; write `` `L` `` for a field published as `L`, or `l`
+
+contract Invalid {
+    readonly fn f(): uint {
+        return .traits.get_flags().L;
+    }
+}

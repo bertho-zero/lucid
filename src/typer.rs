@@ -612,6 +612,22 @@ fn field_difference(want: &Ty, have: &Ty) -> Option<FieldDifference> {
     }
 }
 
+// Whether a trait reference stands where a principal is declared (v0.17), directly or inside an
+// optional, a response, a list or a tuple: Clarity refuses it, `contract.of(t)` repairs it.
+fn trait_for_principal(want: &Ty, have: &Ty) -> bool {
+    use Ty::*;
+    match (want.shape().0, have.shape().0) {
+        (Principal, Trait(_)) => true,
+        (Optional(a), Optional(b)) | (List(a, _), List(b, _)) => trait_for_principal(a, b),
+        (Response(a, b), Response(c, d)) => trait_for_principal(a, c) || trait_for_principal(b, d),
+        (Tuple(fs), Tuple(gs)) => fs.iter().any(|f| {
+            gs.iter()
+                .any(|g| f.name == g.name && trait_for_principal(&f.ty, &g.ty))
+        }),
+        _ => false,
+    }
+}
+
 fn plural(count: usize) -> String {
     format!("{count} argument{}", if count == 1 { "" } else { "s" })
 }
@@ -1109,8 +1125,12 @@ impl<'a> Checker<'a> {
     fn differs(&self, declared: &Ty, found: &Ty, e: Option<&Expr>) -> String {
         match field_difference(declared, found) {
             Some(d) => format!(
-                "this value is of type {}: its field `{}` is of type {}, where {} is declared",
-                d.elided, d.path, d.found, d.wanted
+                "this value is of type {}: its field `{}` is of type {}, where {} is declared{}",
+                d.elided,
+                d.path,
+                d.found,
+                d.wanted,
+                self.trait_note(&d.wanted, &d.found, None)
             ),
             None => format!(
                 "this value is of type {found}{}",
@@ -1118,8 +1138,48 @@ impl<'a> Checker<'a> {
             ),
         }
     }
+    // Why a trait reference is refused where a principal is declared, and what gives its
+    // principal (v0.17): `contract.of(t)`, which reads a `Trait<I>` parameter. Empty when the
+    // refusal has another cause.
+    fn trait_note(&self, expected: &Ty, found: &Ty, e: Option<&Expr>) -> String {
+        if !trait_for_principal(expected, found) {
+            return String::new();
+        }
+        // The name of the trait reference, when the value is one, or a tuple that holds one.
+        let trait_name = |x: &Expr| match &x.kind {
+            ExprKind::Name(n) if matches!(self.out.of(x).shape().0, Ty::Trait(_)) => {
+                Some(n.to_string())
+            }
+            _ => None,
+        };
+        let named = e.and_then(|e| match (&e.kind, expected.shape().0) {
+            (ExprKind::Tuple(fields), Ty::Tuple(declared)) => fields.iter().find_map(|(n, x)| {
+                let principal = declared
+                    .iter()
+                    .any(|f| f.name == n.clarity() && matches!(f.ty, Ty::Principal));
+                principal.then(|| trait_name(x)).flatten()
+            }),
+            _ => trait_name(e),
+        });
+        let fix = match named {
+            Some(n) => {
+                format!("write `contract.of({n})`, the principal of the contract it designates")
+            }
+            None => "`contract.of(t)` gives the principal of the contract that a Trait<I> \
+                     parameter `t` designates"
+                .to_owned(),
+        };
+        format!(
+            "; a trait reference is not a principal, and Clarity refuses it where one is \
+             declared: {fix}"
+        )
+    }
     // What usually repairs a value of type `found` where `expected` is wanted.
     fn hint(&self, expected: &Ty, found: &Ty, e: Option<&Expr>) -> String {
+        let hint = self.repair(expected, found, e);
+        hint + &self.trait_note(expected, found, e)
+    }
+    fn repair(&self, expected: &Ty, found: &Ty, e: Option<&Expr>) -> String {
         use Ty::*;
         let text = e.and_then(|e| match &e.kind {
             ExprKind::Literal(text) => Some(text.as_str()),

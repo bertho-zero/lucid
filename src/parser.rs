@@ -1235,7 +1235,11 @@ impl<'a> Parser<'a> {
                 let token = self.bump()?;
                 Name::new(token.at, token.text, false)
             }
-            _ => self.name()?,
+            _ => {
+                let n = self.bare_name()?;
+                Self::quoted(&n, place == Place::Field)?;
+                n
+            }
         };
         if name.exact {
             return Ok(name);
@@ -1283,7 +1287,20 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        names::other_problem(text, place.publishable())
+        let problem = names::other_problem(text, place.publishable())?;
+        // A field publishes a name with capitals when written between backticks (v0.17), as
+        // `@name` publishes one for a declaration.
+        let capital = text.bytes().any(|c| c.is_ascii_uppercase());
+        Some(
+            if place == Place::Field && capital && names::valid_name(text) {
+                format!(
+                    "{problem}; to publish the field as `{text}`, write it between backticks: \
+                 `` `{text}` ``"
+                )
+            } else {
+                problem
+            },
+        )
     }
     fn backticked(place: Place, text: &str) -> String {
         let lucid = match place {
@@ -1354,20 +1371,36 @@ impl<'a> Parser<'a> {
         }
     }
     fn name(&mut self) -> Result<Name> {
+        let n = self.bare_name()?;
+        Self::quoted(&n, false)?;
+        Ok(n)
+    }
+    // A name, its backticks not yet checked (`quoted`).
+    fn bare_name(&mut self) -> Result<Name> {
         if self.t.kind == Kind::Quoted
             || (self.t.kind == Kind::Word && !RESERVED.contains(&self.t.text.as_str()))
         {
             let token = self.bump()?;
             let exact = token.kind == Kind::Quoted;
-            if let Some(spelled) = names::spelled(&token.text).filter(|_| exact) {
-                return fail(
-                    token.at,
-                    Self::spelled_between_backticks(&token.text, &spelled),
-                );
-            }
             Ok(Name::new(token.at, token.text, exact))
         } else {
             fail(self.t.at, "expected an identifier")
+        }
+    }
+    // Backticks hold a name without a Lucid spelling. `field`: the name is that of a field, which
+    // is never in the form of a constant (v0.17): `` `L` `` is a field's spelling, `L` a constant's.
+    fn quoted(n: &Name, field: bool) -> Result<()> {
+        if !n.exact {
+            return Ok(());
+        }
+        let spelled = if field {
+            names::field_spelled(&n.text)
+        } else {
+            names::spelled(&n.text)
+        };
+        match spelled {
+            Some(spelled) => fail(n.at, Self::spelled_between_backticks(&n.text, &spelled)),
+            None => Ok(()),
         }
     }
     // A plain name read in the source: a value, a function, a trait. No name of the third class
@@ -2365,6 +2398,9 @@ impl<'a> Parser<'a> {
                 return fail(at, "infix expression too long");
             }
             let op = self.bump()?;
+            if op.text == "??" && self.ends_operand() {
+                return self.two_propagations(&e, op.at);
+            }
             if op.text == "!=" && self.is("=") && self.t.at == op.at + 2 {
                 return fail(
                     op.at,
@@ -2397,6 +2433,37 @@ impl<'a> Parser<'a> {
         }
         self.depth -= 1;
         Ok(e)
+    }
+    // Whether the current token ends an operand: an operator before it has no right operand.
+    fn ends_operand(&self) -> bool {
+        self.t.kind == Kind::End || [";", ")", ",", "}", "]", "?"].iter().any(|s| self.is(s))
+    }
+    // `x??`, two propagations (v0.17): the lexer reads the operator `??`, whose default value is
+    // missing. Accepting it as `(x?)?` would make `x?? - 1` and `x?? -1` mean two different things;
+    // the diagnostic says how it was read and how to write the two propagations.
+    #[inline(never)]
+    fn two_propagations(&self, e: &Expr, at: At) -> Result<Expr> {
+        let found = match self.t.kind {
+            Kind::End => "the end of the file".to_owned(),
+            _ => format!("`{}`", self.t.text),
+        };
+        let written = self.text(e);
+        let operand = !matches!(
+            e.kind,
+            ExprKind::Binary(..) | ExprKind::Unwrap(..) | ExprKind::Unary(..)
+        );
+        let message = if operand && written.len() <= 40 {
+            format!(
+                "`{written}??` is read as `{written} ?? …`, the operator `??` without its \
+                 default value (found {found}); two propagations are written `({written}?)?`"
+            )
+        } else {
+            format!(
+                "the operator `??` has no default value after it (found {found}); two \
+                 propagations, `x??`, are written `(x?)?`"
+            )
+        };
+        fail(at, message)
     }
     // `-x ** 2`, refused with both readings. Apart from `infix`, whose frame every level of an
     // expression holds on the stack.
@@ -3054,7 +3121,11 @@ impl<'a> Parser<'a> {
                     }
                     Name::new(token.at, token.text, false)
                 } else {
-                    self.name()?
+                    // Before `(`, a method; otherwise a field, whose spelling is never in the
+                    // form of a constant (v0.17).
+                    let n = self.bare_name()?;
+                    Self::quoted(&n, !self.is("("))?;
+                    n
                 };
                 ExprKind::Member(Box::new(e), n)
             } else if self.take("?")? {
@@ -3178,6 +3249,43 @@ mod tests {
             count += 1;
         }
         assert!(count > 30, "{count} lines read");
+    }
+
+    // `x??` is read as the operator `??`, whose default value is missing: the diagnostic says so,
+    // at the operator, and how to write two propagations (v0.17).
+    #[test]
+    fn two_propagations_are_written_in_parentheses() {
+        let refused = |body: &str| {
+            let src = format!("contract P {{ private fn f(x: uint?): uint? {{ {body} }} }}");
+            let error = Parser::parse(&src)
+                .err()
+                .unwrap_or_else(|| panic!("{body}"));
+            (src[error.at..].to_owned(), error.message)
+        };
+        for (body, at, message) in [
+            ("return x??;", "??;",
+             "`x??` is read as `x ?? …`, the operator `??` without its default value (found `;`); two propagations are written `(x?)?`"),
+            ("return g(x, 1u)??;", "??;",
+             "`g(x, 1u)??` is read as `g(x, 1u) ?? …`, the operator `??` without its default value (found `;`); two propagations are written `(g(x, 1u)?)?`"),
+            ("return some(x??);", "??)", "(found `)`); two propagations are written `(x?)?`"),
+            ("return x???;", "???", "(found `?`); two propagations are written `(x?)?`"),
+            ("return 1u + x??;", "??;",
+             "the operator `??` has no default value after it (found `;`); two propagations, `x??`, are written `(x?)?`"),
+        ] {
+            let (position, found) = refused(body);
+            assert!(found.contains(message), "{body} : {found}");
+            assert!(position.starts_with(at), "{body} : {position}");
+        }
+        // The two propagations in parentheses, a default value, `?? return`: read.
+        for body in [
+            "return (x?)?;",
+            "return x ?? 1u;",
+            "return x?? 1u;",
+            "return x ?? return none;",
+        ] {
+            let src = format!("contract P {{ private fn f(x: uint?): uint? {{ {body} }} }}");
+            assert!(Parser::parse(&src).is_ok(), "{body}");
+        }
     }
 
     // ---- Recovery (v0.14, step 14b-1) ----

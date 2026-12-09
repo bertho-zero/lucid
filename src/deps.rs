@@ -16,16 +16,19 @@ pub const HELP: &str = "Usage: lucidc deps add ID [--api URL] [--manifest lucid.
 
 `lucidc deps add ADDRESS.name` fetches a deployed contract from a Stacks node: its source,
 written to deps/ADDRESS.name.clar beside the manifest, and its interface, written beside it
-as .json, which types its results. Each contract that its source calls, but those that the
+as .json, which types its results. Each contract that its source names, but those that the
 compiler knows, is fetched with it, with its epoch and its Clarity version but no
 interface. Each one is added to the `dependencies` of the manifest, with the height of the
-block that published it. A contract that the compiler knows, a contract that the node does
-not have, and a source that does not declare what its interface says are refused: nothing
-is written then.
+block that published it. A contract that a source names only as a value and that the node
+does not have is recorded there as not deployed, its `deployed` false, and not fetched. A
+contract that the compiler knows, a contract that the node does not have when it is the one
+asked for or when a source calls it, and a source that does not declare what its interface
+says are refused: nothing is written then.
 
 `lucidc deps check` fetches the dependencies of the manifest again and compares them with
-their files: the source byte for byte, the interface or the epoch and version, the height.
-It writes nothing, and fails on a difference.
+their files: the source byte for byte, the interface or the epoch and version, the height;
+a contract recorded as not deployed, it checks that the node still does not have. It
+writes nothing, and fails on a difference.
 
 These are the only commands that use the network: they run curl, which must be in the
 PATH. The other commands read the files that they write.
@@ -193,10 +196,38 @@ fn check(path: &Path, api: Option<&str>) -> Result<(), Failure> {
     let (text, dependencies) = manifest(path)?;
     let root = path.parent().unwrap_or(Path::new(""));
     let mut problems = vec![];
-    let mut checked = 0;
+    let (mut checked, mut absent) = (0, 0);
     // A problem of a file of the dependency, without a position.
     let problem = |message: String| Diagnostic::error(Stage::Project, message);
     for (index, dependency) in dependencies.iter().enumerate() {
+        // A contract recorded as not deployed (v0.17): the node still does not have it.
+        if let (Some(id), Some(false)) = (
+            dependency["name"].as_str(),
+            dependency["deployed"].as_bool(),
+        ) {
+            if !names::contract_id(id) {
+                continue;
+            }
+            absent += 1;
+            let deployed = ask(id, api).and_then(|(base, served, body)| match (&served, &body) {
+                (Some(_), Some(_)) => fetch::read(id, &base, served, body.as_deref()).map(Some),
+                _ => Ok(None),
+            });
+            match deployed {
+                Ok(None) => {}
+                Ok(Some(contract)) => {
+                    let message = format!(
+                        "`{id}` is recorded as not deployed, and the node has it, published at \
+                         height {}: remove its entry, then `lucidc deps add {id}` fetches it",
+                        contract.publish_height
+                    );
+                    let at = fetch::field(index, "deployed");
+                    problems.extend(manifest::value_error(path, &text, &at, message).0);
+                }
+                Err(e) => problems.push(problem(e)),
+            }
+            continue;
+        }
         let (Some(id), Some(source)) = (dependency["name"].as_str(), dependency["source"].as_str())
         else {
             continue;
@@ -268,7 +299,15 @@ fn check(path: &Path, api: Option<&str>) -> Result<(), Failure> {
         } else {
             "dependencies"
         };
-        println!("{checked} {noun} of {}, as deployed", path.display());
+        let recorded = match absent {
+            0 => String::new(),
+            1 => "; 1 contract recorded as not deployed, still not deployed".to_owned(),
+            n => format!("; {n} contracts recorded as not deployed, still not deployed"),
+        };
+        println!(
+            "{checked} {noun} of {}, as deployed{recorded}",
+            path.display()
+        );
         return Ok(());
     }
     Err(Failure(problems))

@@ -10,7 +10,7 @@ Each Clarity type has a Lucid spelling. A `struct` names a tuple type; the Clari
 |---|---|---|
 | `uint`, `int` | `uint`, `int` | 128-bit integers, unsigned and signed: `5`, `-5` |
 | `bool` | `bool` | `true`, `false` |
-| `principal` | `principal` | An account or a contract: `tx.sender`, `'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE`, `.vault` |
+| `principal` | `principal` | An account or a contract: `tx.sender`, `'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE`, `.vault`; for a `Trait<I>` parameter `t`, `contract.of(t)` ([A trait as a parameter](imports.md#a-trait-as-a-parameter)) |
 | `Buff<N>` | `(buff N)` | At most `N` bytes: `0x00ff` |
 | `Ascii<N>`, `Utf8<N>` | `(string-ascii N)`, `(string-utf8 N)` | At most `N` characters: `"gold"`, `u"caf\u{e9}"` |
 | `List<T, N>` | `(list N T)` | At most `N` elements: `[1, 2, 3]` |

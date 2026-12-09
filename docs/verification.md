@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 276 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 280 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,255 names that the compiler resolves designates the same declaration in the index of the language server.
@@ -120,8 +120,9 @@ The project commands do what [Building a project](project.md) says. The suite ch
 
 - A contract alone gives its source, its interface and an entry with its height; the rest of the manifest stays byte for byte.
 - A contract that calls another one of its deployer and the sBTC token brings the first, and leaves the token to the compiler. The project that calls it builds with these files alone, the result of the call typed by the interface.
-- A contract that the node does not have, a contract that the compiler knows, a source that lacks a function of its interface and a dependency already there are refused, and nothing is written.
+- A contract asked for that the node does not have, a contract that the compiler knows, a source that lacks a function of its interface and a dependency already there are refused, and nothing is written.
 - `deps check` finds the same files, then a source changed on the node, at its line.
+- A contract that names, as values, a contract never deployed and an earlier version of the contract that the project builds: the first recorded as not deployed, the second fetched, and the project built, the field `L` of the interface read between backticks; `deps check` finds the contract still not deployed, then reports it at its entry once the node has it. A contract that calls one the node does not have is refused, and nothing is written. The project that rebuilds the contract named back builds too, and in the simnet the dependency recognises the contract being built as the one it names.
 - A missing dependency file stops the build with the command that fetches it, and a `PATH` without curl is reported.
 
 ### Testnet
@@ -218,11 +219,11 @@ Twenty-three refusals are checked, each at its position.
 
 ### Naming
 
-Names are published as [Naming](naming.md) says, and called by those names. The suite builds [Vault.luc](../tests/naming/Vault.luc), [Client.luc](../tests/naming/Client.luc) and a Clarity dependency, then calls their functions in simnet under their kebab-case names and under the names that `@name` publishes, and makes three calls between contracts: to a Lucid contract, to the Clarity dependency, and through a trait. [naming/invalid](../tests/naming/invalid) holds 44 refused programs, and [naming/valid](../tests/naming/valid) four accepted ones, compiled with `--deny-warnings`, of which 32 fragments of Clarity are checked.
+Names are published as [Naming](naming.md) says, and called by those names. The suite builds [Vault.luc](../tests/naming/Vault.luc), [Client.luc](../tests/naming/Client.luc) and a Clarity dependency, then calls their functions in simnet under their kebab-case names and under the names that `@name` publishes, and makes three calls between contracts: to a Lucid contract, to the Clarity dependency, and through a trait. [naming/invalid](../tests/naming/invalid) holds 48 refused programs, and [naming/valid](../tests/naming/valid) five accepted ones, compiled with `--deny-warnings`, of which 36 fragments of Clarity are checked; among them, fields in capitals declared and read between backticks, from a struct and from a Clarity dependency.
 
 ### Type errors
 
-Each type error that the type checker reports, Clarinet reports too. [tests/typing/invalid](../tests/typing/invalid) holds 202 programs, one type error each, with its message and position in a comment (`// expected LINE:COLUMN: error: message`). The suite checks that the type checker refuses each one, then, with the type checker silent (`LUCID_TYPER=off`), that Clarinet refuses it too. Ten of them are recursions, which Clarinet refuses without a position: a function that calls itself, cycles through two and three functions, through `map`, `filter` and `fold` and through a private function, a constant that reads itself through a function, and the two names that Clarity reads as a function, a property and a type ([Recursion](contracts.md#recursion)); [NotRecursive.luc](../tests/typing/valid/NotRecursive.luc), among the valid programs, holds names that look like a recursion and are none.
+Each type error that the type checker reports, Clarinet reports too. [tests/typing/invalid](../tests/typing/invalid) holds 204 programs, one type error each, with its message and position in a comment (`// expected LINE:COLUMN: error: message`). The suite checks that the type checker refuses each one, then, with the type checker silent (`LUCID_TYPER=off`), that Clarinet refuses it too. Ten of them are recursions, which Clarinet refuses without a position: a function that calls itself, cycles through two and three functions, through `map`, `filter` and `fold` and through a private function, a constant that reads itself through a function, and the two names that Clarity reads as a function, a property and a type ([Recursion](contracts.md#recursion)); [NotRecursive.luc](../tests/typing/valid/NotRecursive.luc), among the valid programs, holds names that look like a recursion and are none.
 
 ### Warnings
 
@@ -306,7 +307,7 @@ The suite also refuses the 8 lines that cannot be published, at their position, 
 
 The output shown in the guide is the output of the compiler. `tests/docs.mjs` compiles every Lucid program of README.md, SPEC.md and docs/, and compares it with the Clarity and the diagnostics shown next to it; a program shown without diagnostics must compile without a warning ([Documentation snippets](testing.md#documentation-snippets)). In this edition, the 28 pages hold 106 programs compiled, 6 refused as shown, 54 programs not shown whose diagnostics are, and 2 files that others import; 164 forms of Clarity and 62 blocks of diagnostics are compared exactly, two of them as JSON; 10 examples of [Formatting](formatting.md) are formatted as shown; 1 fragment is not compiled.
 
-Not checked, and counted with their reason: 1 block of errors of the command line, and 42 blocks of commands, transcripts, grammar, JSON, YAML, TOML and Lua. Among them are the outputs of `lucidc build` and `lucidc build --check`, whose paths are absolute; those of `lucidc deps add` and `lucidc deps check`, which read the network; and the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks.
+Not checked, and counted with their reason: 1 block of errors of the command line, and 44 blocks of commands, transcripts, grammar, JSON, YAML, TOML and Lua. Among them are the outputs of `lucidc build` and `lucidc build --check`, whose paths are absolute; those of `lucidc deps add` and `lucidc deps check`, which read the network; and the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks.
 
 ## Coverage matrix
 

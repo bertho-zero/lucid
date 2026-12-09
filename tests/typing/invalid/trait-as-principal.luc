@@ -1,0 +1,10 @@
+// Invalid program: a trait reference is not a principal (v0.17): Clarity refuses it where a
+// principal is declared, and `contract.of(t)` gives the principal of the contract.
+// expected 8:16: error: return type: `owner` is declared to return principal, but this value is of type Trait<sip010>; a trait reference is not a principal, and Clarity refuses it where one is declared: write `contract.of(token)`, the principal of the contract it designates
+
+contract Invalid {
+    trait sip010 { fn transfer(amount: uint, sender: principal, recipient: principal): Result<bool, uint>; }
+    readonly fn owner(token: Trait<sip010>): principal {
+        return token;
+    }
+}

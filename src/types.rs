@@ -95,18 +95,17 @@ pub fn field(name: &str, ty: Ty) -> Field {
 pub fn clarity_field(name: &str, ty: Ty) -> Field {
     Field {
         name: name.to_owned(),
-        shown: crate::names::writing(name),
+        shown: crate::names::field_writing(name),
         ty,
     }
 }
 
 impl Ty {
-    // "Some type admitted by `bound`". A type without a subtype of its own stays itself.
+    // "Some type admitted by `bound`". A type without a subtype of its own stays itself. A
+    // `Trait<I>` has one, a contract literal, which `principal` admits (v0.17).
     pub fn sub(bound: Ty) -> Ty {
         match bound {
-            Ty::Unknown | Ty::No | Ty::Int | Ty::Uint | Ty::Bool | Ty::Sub(_) | Ty::Trait(_) => {
-                bound
-            }
+            Ty::Unknown | Ty::No | Ty::Int | Ty::Uint | Ty::Bool | Ty::Sub(_) => bound,
             other => Ty::Sub(Rc::new(other)),
         }
     }
@@ -170,9 +169,12 @@ pub fn admits(expected: &Ty, actual: &Ty) -> bool {
         (Unknown | No, _) | (_, Unknown | No) => true,
         (Sub(_), _) | (_, Sub(_)) => !disjoint(expected, actual),
         (Int, Int) | (Uint, Uint) | (Bool, Bool) => true,
-        // Clarinet checks that a contract implements a trait, and compares traits.
+        // Clarinet checks that a contract implements a trait, and compares traits. A trait
+        // reference is not a principal (v0.17): `principal` admits no `Trait<I>` value, nor
+        // `Trait<I>` a principal that is not a contract literal (stacks-core,
+        // `admits_type_v2_1`); `contract.of(t)` gives its principal.
         (x, y) if x.principal_like() && y.principal_like() => {
-            !matches!((x, y), (Trait(_), Principal))
+            !matches!((x, y), (Trait(_), Principal) | (Principal, Trait(_)))
         }
         (Buff(n), Buff(m)) | (Ascii(n), Ascii(m)) | (Utf8(n), Utf8(m)) => n >= m,
         (List(item, n), List(other, m)) => n >= m && admits(item, other),
@@ -546,6 +548,9 @@ mod tests {
             (response(Bool, Uint), response(Bool, Bool)),
             (response(Bool, Uint), opt(Bool)),
             (Trait("t".into()), Principal),
+            (Principal, Trait("t".into())),
+            (opt(Principal), opt(Trait("t".into()))),
+            (tup(&[("a", Principal)]), tup(&[("a", Trait("t".into()))])),
             (tup(&[("a", Uint)]), tup(&[("a", Uint), ("b", Uint)])),
             (tup(&[("a", Uint)]), tup(&[("b", Uint)])),
             (Uint, Ty::sub(opt(Uint))),

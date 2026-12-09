@@ -58,7 +58,7 @@ The manifest that `lucidc new` writes:
 | Field | Content |
 |---|---|
 | `contracts` | The contracts written in Lucid: the `name` they are deployed under, by which other contracts call them, and their `source` |
-| `dependencies` | The contracts written in Clarity that they call, as `name` and `source` pairs ([Dependencies](#dependencies)) |
+| `dependencies` | The contracts written in Clarity that they call, as `name` and `source` pairs ([Dependencies](#dependencies)), and those that `lucidc deps add` records as not deployed ([Fetching a deployed contract](#fetching-a-deployed-contract)) |
 | `out_dir` | The folder where `lucidc build` writes the Clarity to publish, one `<name>.clar` per contract ([Build outputs](#build-outputs)) |
 | `lucidc` | The exact version of the compiler that builds the project ([Pinning the compiler](#pinning-the-compiler)) |
 | `deny_warnings` | `true` refuses a build that has a warning ([Making warnings blocking](warnings.md#making-warnings-blocking)) |
@@ -158,7 +158,19 @@ deps/SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal.clar: SM3VDXK3WZZ
 
 It writes the source and the interface beside it, and keeps the rest of `lucid.json` as it is. The node is Hiro's for the network of the address, or the one of `--api URL`.
 
-`lucidc deps check` fetches the dependencies again, compares them with their files, writes nothing, and fails if a file differs from what is deployed:
+A source may name a contract that was never deployed, as a value that it compares or stores: a token names the pool that will list it, a contract its next version. Clarity lets it, and so does `lucidc deps add`, which records the contract in `dependencies` instead of fetching it:
+
+```text
+SP….token-pool: not deployed, named by SP….token: recorded in `dependencies`, not fetched
+```
+
+```json
+{ "name": "SP….token-pool", "deployed": false }
+```
+
+The build does not give it to Clarinet, which needs only the contracts that a source calls. A contract that a source calls, or the one you ask for, must be deployed: otherwise nothing is written. When a dependency names one of the contracts of the project at the address that deploys the project in Clarinet's simnet (`ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM`), the build gives Clarinet the contract being built at that id, not the version that the node has.
+
+`lucidc deps check` fetches the dependencies again, compares them with their files, writes nothing, and fails if a file differs from what is deployed, or if a contract recorded as not deployed has been deployed since:
 
 ```text
 $ lucidc deps check

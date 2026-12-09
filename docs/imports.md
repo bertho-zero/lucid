@@ -163,7 +163,7 @@ contract Consumer {
     (contract-call? target read-value u7)))
 ```
 
-The caller chooses the contract, and any contract that implements the trait will do, one written to lie included. Before trusting what it returns, or letting it move assets, check which contract it is, as `read_trusted` does. The alias stays as written in the Clarity, `<Reader>`. The parameter takes a contract, literal or imported, not a `principal`. A call through a trait counts as a write for Clarity, so a `readonly` function cannot make one.
+The caller chooses the contract, and any contract that implements the trait will do, one written to lie included. Before trusting what it returns, or letting it move assets, check which contract it is, as `read_trusted` does. The alias stays as written in the Clarity, `<Reader>`. The parameter takes a contract, literal or imported, not a `principal`; nor is it a `principal` itself: where one is declared, as an argument, a field or what a function returns, Clarity refuses it, and `contract.of(target)` gives its principal. A call through a trait counts as a write for Clarity, so a `readonly` function cannot make one.
 
 ## Modules: sharing structs and constants
 

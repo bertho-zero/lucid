@@ -120,7 +120,7 @@ compiles:
  2 |     private fn interest(principal: uint, rate: uint): uint {
    |                         ^^^^^^^^^
 ## 20-tolerant-reference.luc
-20-tolerant-reference.luc:3:45: error: `Raw_Field`: capital letter in a name. Names are written in snake_case: write `raw_field` (→ raw-field)
+20-tolerant-reference.luc:3:45: error: `Raw_Field`: capital letter in a name. Names are written in snake_case: write `raw_field` (→ raw-field); to publish the field as `Raw_Field`, write it between backticks: `` `Raw_Field` ``
  3 |     readonly fn f(a: { signers_count: uint, Raw_Field: uint }): uint {
    |                                             ^^^^^^^^^
 ## 21-digits.luc

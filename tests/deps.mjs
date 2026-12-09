@@ -12,12 +12,20 @@
 //     already there;
 //   - `deps check`: the same, then a source changed on the node, reported at its line, nothing
 //     written;
+//   - a contract that a source names as a value and that the node does not have (v0.17): recorded
+//     as not deployed, the addition goes on, the project built, `deps check` reports it once
+//     deployed; one that a source calls stays a refusal; a dependency that names back the
+//     contract being built, whose earlier version the node has: the project built, Clarinet given
+//     the contract being built at that id, which the dependency recognises in the simnet; the
+//     field `L` of an interface read between backticks;
 //   - a dependency file missing: the build names `lucidc deps add`; curl missing: said so.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {initSimnet} from '@stacks/clarinet-sdk';
+import {Cl} from '@stacks/transactions';
 import {temporaryFolder} from './temporary.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -45,6 +53,15 @@ const oracleSource = ";; Reads the feed of its deployer and the sBTC token.\n" +
   "(define-read-only (supply) (contract-call? 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token get-total-supply))\n";
 const oracleInterface = deploy('price-oracle', oracleSource, [uint, {name: 'supply', access: 'read_only', args: [], outputs: {type: {response: {ok: 'uint128', error: 'none'}}}}], 42, 'Epoch34', 'Clarity4');
 deploy('liar', feedSource, [uint, {name: 'set-price', access: 'public', args: [{name: 'p', type: 'uint128'}], outputs: {type: {response: {ok: 'bool', error: 'uint128'}}}}], 43);
+// A token that names, as values, a contract never deployed (its future pool) and its vault, which
+// a project rebuilds; the earlier vault; a contract that calls one never deployed (v0.17).
+const named = {name: 'is-known', access: 'read_only', args: [{name: 'p', type: 'principal'}], outputs: {type: 'bool'}};
+const flags = {name: 'get-flags', access: 'read_only', args: [], outputs: {type: {tuple: [{name: 'L', type: 'uint128'}, {name: 'MASK', type: 'uint128'}]}}};
+const tokenSource = ';; Names its future pool and its vault as values.\n(define-constant POOL .token-pool)\n(define-constant VAULT .vault)\n' +
+  '(define-read-only (is-known (p principal)) (or (is-eq p POOL) (is-eq p VAULT)))\n(define-read-only (get-flags) { L: u1, MASK: u6 })\n';
+deploy('token', tokenSource, [named, flags], 50);
+deploy('vault', '(define-read-only (version) u1)\n', [{name: 'version', access: 'read_only', args: [], outputs: {type: 'uint128'}}], 49);
+deploy('caller', '(define-public (go) (contract-call? .vanished run))\n', [{name: 'go', access: 'public', args: [], outputs: {type: {response: {ok: 'bool', error: 'uint128'}}}}], 51);
 
 const run = (args, cwd, env = process.env) => spawnSync(compiler, args, {cwd, encoding: 'utf8', env});
 const files = folder => (existsSync(folder) ? readdirSync(folder).sort() : []);
@@ -138,6 +155,61 @@ try {
   assert.equal(manifest.slice(0, height.start.offset).split('\n').length, height.start.line);
   deploy('price-feed', feedSource, [uint], 41);
 
+  // A contract never deployed, named as a value (v0.17): recorded, the addition goes on, the
+  // contract that names it and the earlier vault fetched.
+  const pool = project('pool');
+  const poolReader = `import token from '${deployer}.token;\n\ncontract Reader {\n    readonly fn known(): bool {\n        return token.is_known(contract.self);\n    }\n` +
+    '    readonly fn flags(): uint {\n        return token.get_flags().`L` + token.get_flags().`MASK`;\n    }\n}\n';
+  writeFileSync(join(pool.folder, 'Reader.luc'), poolReader);
+  const recorded = run(['deps', 'add', `${deployer}.token`, '--api', url], pool.folder);
+  assert.equal(recorded.status, 0, recorded.stderr);
+  assert.equal(recorded.stdout,
+    `deps/${deployer}.token.clar: ${deployer}.token, published at height 50\n` +
+    `deps/${deployer}.vault.clar: ${deployer}.vault, published at height 49, named by ${deployer}.token\n` +
+    `${deployer}.token-pool: not deployed, named by ${deployer}.token: recorded in \`dependencies\`, not fetched\n`);
+  assert.deepEqual(files(join(pool.folder, 'deps')), [`${deployer}.token.clar`, `${deployer}.token.json`, `${deployer}.vault.clar`, `${deployer}.vault.json`]);
+  const poolManifest = readFileSync(join(pool.folder, 'lucid.json'), 'utf8');
+  assert.equal(poolManifest, pool.manifest.replace('  ]\n}', `  ],\n  "dependencies": [\n${entry('token', 50)},\n${entry('vault', 49)},\n` +
+    `    { "name": "${deployer}.token-pool", "deployed": false }\n  ]\n}`));
+  // Built: Clarinet is not given the contract recorded, and the field `L` of the interface is read.
+  const poolBuilt = run(['check', '--clarinet', clarinet], pool.folder);
+  assert.equal(poolBuilt.status, 0, poolBuilt.stderr);
+  // `deps check`: still not deployed; then deployed, reported at its entry, nothing written.
+  const still = run(['deps', 'check', '--api', url], pool.folder);
+  assert.equal(still.status, 0, still.stderr);
+  assert.equal(still.stdout, '2 dependencies of lucid.json, as deployed; 1 contract recorded as not deployed, still not deployed\n');
+  deploy('token-pool', '(define-read-only (fee) u3)\n', [{name: 'fee', access: 'read_only', args: [], outputs: {type: 'uint128'}}], 52);
+  const since = run(['deps', 'check', '--api', url, '--message-format', 'json'], pool.folder);
+  assert.equal(since.status, 1);
+  const deployedSince = since.stderr.trim().split('\n').map(l => JSON.parse(l));
+  assert.deepEqual(deployedSince.map(d => [d.file, d.message]), [['lucid.json',
+    `\`${deployer}.token-pool\` is recorded as not deployed, and the node has it, published at height 52: remove its entry, then \`lucidc deps add ${deployer}.token-pool\` fetches it`]]);
+  assert.equal(poolManifest.slice(deployedSince[0].range.start.offset, deployedSince[0].range.end.offset), 'false');
+  assert.equal(readFileSync(join(pool.folder, 'lucid.json'), 'utf8'), poolManifest);
+  for (const kind of ['interface', 'source']) rmSync(join(api, 'v2/contracts', kind, deployer, 'token-pool'));
+  // Called and not deployed: refused, nothing written.
+  const calling = project('calling');
+  const callingRefused = run(['deps', 'add', `${deployer}.caller`, '--api', url], calling.folder);
+  assert.equal(callingRefused.status, 1);
+  assert.equal(callingRefused.stderr, `lucidc: error: \`${deployer}.vanished\` is not deployed: ${url} does not have it, and \`${deployer}.caller\` calls it\n`);
+  assert.equal(readFileSync(join(calling.folder, 'lucid.json'), 'utf8'), calling.manifest);
+  assert.deepEqual(files(join(calling.folder, 'deps')), []);
+  // A dependency that names back the contract being built: the project rebuilds the vault, which
+  // the token names; Clarinet is given the vault being built at its id, not the earlier one.
+  const rebuilt = join(temporary, 'rebuilt');
+  mkdirSync(rebuilt);
+  const rebuiltManifest = '{\n  "epoch": "4.1",\n  "contracts": [\n    { "name": "vault", "source": "Vault.luc" }\n  ]\n}\n';
+  writeFileSync(join(rebuilt, 'lucid.json'), rebuiltManifest);
+  writeFileSync(join(rebuilt, 'Vault.luc'), `import token from '${deployer}.token;\n\ncontract Vault {\n    readonly fn known(): bool {\n        return token.is_known(contract.self);\n    }\n}\n`);
+  const namedBack = run(['deps', 'add', `${deployer}.token`, '--api', url], rebuilt);
+  assert.equal(namedBack.status, 0, namedBack.stderr);
+  assert.match(readFileSync(join(rebuilt, 'lucid.json'), 'utf8'), new RegExp(`"name": "${deployer}\\.vault", "source"`));
+  const vaultBuilt = run(['build', '--clarinet', clarinet], rebuilt);
+  assert.equal(vaultBuilt.status, 0, vaultBuilt.stderr);
+  const vm = await initSimnet(vaultBuilt.stdout.trim(), true);
+  assert.deepEqual(vm.callReadOnlyFn('vault', 'known', [], vm.deployer).result, Cl.bool(true));
+  assert.deepEqual(vm.callReadOnlyFn(`${deployer}.token`, 'is-known', [Cl.contractPrincipal(deployer, 'vault')], vm.deployer).result, Cl.bool(true));
+
   // A dependency file missing; curl missing.
   rmSync(join(closure.folder, `deps/${deployer}.price-feed.clar`));
   const missing = run(['check', '--clarinet', clarinet], closure.folder);
@@ -152,7 +224,8 @@ try {
   }
   const noCurl = run(['deps', 'add', `${deployer}.price-feed`, '--api', url], refused.folder, {...process.env, PATH: tools});
   assert.equal(noCurl.stderr, 'lucidc: error: `lucidc deps` fetches with curl, which is not in the PATH: install it (macOS and Windows 10 or later ship it)\n');
-  console.log('deps: a contract, a closure of 2 (the sBTC token left to the compiler), built offline · 5 refusals, nothing written · deps check: the same, then a source changed, then a height, at its place in the manifest · a missing file, curl missing');
+  console.log('deps: a contract, a closure of 2 (the sBTC token left to the compiler), built offline · 5 refusals, nothing written · deps check: the same, then a source changed, then a height, at its place in the manifest · ' +
+    'a contract never deployed recorded and built, reported once deployed; one called refused; a dependency that names back the contract built, built and run · a missing file, curl missing');
 } finally {
   rmSync(temporary, {recursive: true, force: true});
 }

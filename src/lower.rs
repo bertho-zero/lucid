@@ -835,9 +835,9 @@ struct Lower<'a> {
     #[cfg(test)]
     resolved: std::cell::RefCell<BTreeSet<(At, At)>>,
 }
-// The trait alias of a value the checker typed `Trait<I>`.
+// The trait alias of a value the checker typed `Trait<I>`, or a type that it admits.
 fn trait_of(ty: &Ty) -> Option<String> {
-    match ty {
+    match ty.shape().0 {
         Ty::Trait(alias) => Some(alias.to_string()),
         _ => None,
     }
@@ -994,13 +994,26 @@ impl<'a> Lower<'a> {
             Ty::Optional(inner) => inner.shape().0,
             other => other,
         };
-        if names::capital(&n.text) {
+        // A field is never written in the form of a constant (v0.17): `` x.`L` ``, not `x.L`.
+        if names::capital(&n.text) || names::is_constant(&n.text) {
             let real: Vec<String> = match tuple {
                 Ty::Tuple(fields) => fields.iter().map(|f| f.name.clone()).collect(),
                 _ => vec![],
             };
-            let advice =
-                (!real.is_empty()).then(|| names::advice(&n.text, &real, "field", names::writing));
+            let advice = (!real.is_empty())
+                .then(|| names::advice(&n.text, &real, "field", names::field_writing));
+            if names::is_constant(&n.text) {
+                let advice = advice.unwrap_or_else(|| {
+                    format!(
+                        "write `` `{n}` `` for a field published as `{n}`, or `{}`",
+                        names::snake_case(&n.text)
+                    )
+                });
+                return fail_on(
+                    &n,
+                    format!("`{n}`: all capitals are reserved for constants; {advice}"),
+                );
+            }
             return fail_on(&n, Self::capital(n, advice));
         }
         Ok(clarity)

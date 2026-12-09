@@ -5,7 +5,7 @@
 // given as `Sources`. Its errors stand at their place in its text since step 16b-1, in the
 // command line, the language server and the playground alike.
 use crate::diagnostics::{Diagnostic, Severity, Stage};
-use crate::{clarity_version, Failure, Parsed};
+use crate::{clarity_version, names, Failure, Parsed};
 use serde::Deserialize;
 use serde_json::error::Category;
 use serde_json::Value;
@@ -49,12 +49,18 @@ pub struct Entry {
 #[serde(deny_unknown_fields)]
 struct Dependency {
     name: String,
-    source: PathBuf,
+    // None for a contract recorded as not deployed.
+    #[serde(default)]
+    source: Option<PathBuf>,
     // The block that published it, written by `lucidc deps add` (v0.15): its provenance, which
     // `lucidc deps check` compares with the node; the build does not read it.
     #[serde(default)]
-    #[allow(dead_code)]
     publish_height: Option<u64>,
+    // `false`: a contract that a dependency names as a value and that the node did not have,
+    // recorded by `lucidc deps add` (v0.17), `{ "name": "SP….dex", "deployed": false }`. The
+    // build does not give it to Clarinet, which needs only the contracts that a source calls.
+    #[serde(default)]
+    deployed: Option<bool>,
 }
 fn default_epoch() -> String {
     crate::EPOCH.into()
@@ -731,22 +737,58 @@ pub fn setup(
         None => clarity_version(&manifest.epoch).map_err(|e| refused(&[key("epoch")], e))?,
     };
     let epoch = override_epoch.unwrap_or(manifest.epoch);
-    if let Some((i, lucid)) = manifest
-        .dependencies
-        .iter()
-        .enumerate()
-        .find(|(_, d)| d.source.extension().is_some_and(|e| e == "luc"))
-    {
-        return Err(refused(
-            &[key("dependencies"), Step::Index(i), key("source")],
-            format!(
-                "the dependency `{}` is a Lucid source, {}: a contract written in Lucid is \
-                 declared in `contracts`, which compiles it with the project; `dependencies` \
-                 gives Clarity sources",
-                lucid.name,
-                lucid.source.display()
-            ),
-        ));
+    for (i, d) in manifest.dependencies.iter().enumerate() {
+        let at = |field: &str| [key("dependencies"), Step::Index(i), key(field)];
+        let name = &d.name;
+        match (d.deployed, &d.source) {
+            (Some(true), _) => {
+                return Err(refused(
+                    &at("deployed"),
+                    "`deployed` is written only `false`, for a contract that a dependency \
+                     names and that is not deployed; a deployed dependency has a `source`"
+                        .into(),
+                ))
+            }
+            (Some(false), _) if !names::contract_id(name) => {
+                return Err(refused(
+                    &at("name"),
+                    format!(
+                        "`{name}` is recorded as not deployed: only a contract of an address, \
+                         ADDRESS.name, is"
+                    ),
+                ))
+            }
+            (Some(false), _) if d.publish_height.is_some() => {
+                return Err(refused(
+                    &at("publish_height"),
+                    format!("`{name}` is recorded as not deployed: no height published it"),
+                ))
+            }
+            (Some(false), Some(_)) => {
+                return Err(refused(
+                    &at("source"),
+                    format!("`{name}` is recorded as not deployed: it has no `source`"),
+                ))
+            }
+            (None, None) => {
+                return Err(refused(
+                    &[key("dependencies"), Step::Index(i)],
+                    format!("the dependency `{name}` has no `source`"),
+                ))
+            }
+            (None, Some(source)) if source.extension().is_some_and(|e| e == "luc") => {
+                return Err(refused(
+                    &at("source"),
+                    format!(
+                        "the dependency `{name}` is a Lucid source, {}: a contract written in \
+                         Lucid is declared in `contracts`, which compiles it with the project; \
+                         `dependencies` gives Clarity sources",
+                        source.display()
+                    ),
+                ));
+            }
+            _ => {}
+        }
     }
     Ok(Setup {
         contracts: manifest
@@ -754,10 +796,11 @@ pub fn setup(
             .into_iter()
             .map(|c| (c.name, root.join(c.source)))
             .collect(),
+        // A contract recorded as not deployed is no dependency of the build (v0.17).
         deps: manifest
             .dependencies
             .into_iter()
-            .map(|d| (d.name, root.join(d.source)))
+            .filter_map(|d| Some((d.name, root.join(d.source?))))
             .collect(),
         epoch,
         version,
@@ -980,6 +1023,19 @@ mod tests {
     }
     type Refused = (Stage, String, Option<(usize, usize, String)>);
 
+    // A contract recorded as not deployed (v0.17) is no dependency of the build: Clarinet is not
+    // given it.
+    #[test]
+    fn a_contract_recorded_as_not_deployed_is_no_dependency_of_the_build() {
+        let folder = Path::new("/lucid-manifest-test");
+        let text = r#"{"contracts": [{"name": "alpha", "source": "A.luc"}], "dependencies": [
+            {"name": "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.dex", "deployed": false},
+            {"name": "dep", "source": "dep.clar"}]}"#;
+        let built = setup(&folder.join("lucid.json"), text, None, false)
+            .ok()
+            .unwrap();
+        assert_eq!(built.deps, [("dep".to_owned(), folder.join("dep.clar"))]);
+    }
     // Each error of a manifest stands at the key or the value that it is about (v0.16, step
     // 16b-1), its line and its column counted as in a source: the errors of serde_json, of the
     // setup, a source that cannot be read, and a name refused by the analysis.
@@ -995,6 +1051,7 @@ mod tests {
             ("dep.clar", "(define-read-only (h) u1)\n"),
         ];
         let alpha = r#"{"name": "alpha", "source": "A.luc"}"#;
+        const X: &str = "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.dex";
         let cases: Vec<(String, &str, usize, usize, &str)> = vec![
             // Errors of serde_json: the character it stopped at, the end of the text, the key or
             // the value that it refused, the object that lacks a key.
@@ -1018,6 +1075,12 @@ mod tests {
             (format!(r#"{{"doc_comments": "some", "contracts": [{alpha}]}}"#), "`doc_comments` is", 1, 18, "\"some\""),
             (format!(r#"{{"epoch": "4.0", "contracts": [{alpha}]}}"#), "epoch 4.0 (Clarity 6) is retired", 1, 11, "\"4.0\""),
             (format!(r#"{{"contracts": [{alpha}], "dependencies": [{{"name": "beta", "source": "B.luc"}}]}}"#), "the dependency `beta` is a Lucid source", 1, 99, "\"B.luc\""),
+            // A contract recorded as not deployed (v0.17): `deployed` only `false`, an id, no file.
+            (format!(r#"{{"contracts": [{alpha}], "dependencies": [{{"name": "beta"}}]}}"#), "the dependency `beta` has no `source`", 1, 72, "{\"name\": \"beta\"}"),
+            (format!(r#"{{"contracts": [{alpha}], "dependencies": [{{"name": "{X}", "deployed": true}}]}}"#), "`deployed` is written only `false`", 1, 142, "true"),
+            (format!(r#"{{"contracts": [{alpha}], "dependencies": [{{"name": "beta", "deployed": false}}]}}"#), "`beta` is recorded as not deployed: only a contract of an address", 1, 81, "\"beta\""),
+            (format!(r#"{{"contracts": [{alpha}], "dependencies": [{{"name": "{X}", "source": "dep.clar", "deployed": false}}]}}"#), "`SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.dex` is recorded as not deployed: it has no `source`", 1, 140, "\"dep.clar\""),
+            (format!(r#"{{"contracts": [{alpha}], "dependencies": [{{"name": "{X}", "publish_height": 7, "deployed": false}}]}}"#), "`SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.dex` is recorded as not deployed: no height published it", 1, 148, "7"),
             // A source that cannot be read, at its `source`.
             (format!(r#"{{"contracts": [{alpha}, {{"name": "gamma", "source": "Missing.luc"}}]}}"#), "/lucid-manifest-test/Missing.luc: No such file or directory", 1, 82, "\"Missing.luc\""),
             // The names refused by the analysis, at the name.

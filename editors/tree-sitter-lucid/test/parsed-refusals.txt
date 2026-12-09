@@ -7,7 +7,7 @@ tests/modules/invalid/implements-duplicate.luc
 tests/modules/invalid/implements-unknown-alias.luc
 tests/modules/invalid/import-duplicate-contract.luc
 
-# naming: the spelling of a name, or @name (32)
+# naming: the spelling of a name, or @name (34)
 corpus/repro/04-kebab-without-backticks.luc
 corpus/repro/18-exact-name-converted-reference.luc
 corpus/repro/19-principal-parameter.luc
@@ -24,7 +24,9 @@ tests/naming/invalid/acronym.luc
 tests/naming/invalid/backticks-binding.luc
 tests/naming/invalid/backticks-clarity.luc
 tests/naming/invalid/backticks-declaration.luc
+tests/naming/invalid/backticks-field.luc
 tests/naming/invalid/backticks-reference.luc
+tests/naming/invalid/capital-field-constant.luc
 tests/naming/invalid/capital-field.luc
 tests/naming/invalid/capitals.luc
 tests/naming/invalid/constant-form.luc

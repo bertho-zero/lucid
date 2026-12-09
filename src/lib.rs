@@ -1150,6 +1150,42 @@ mod tests {
         }
     }
     #[test]
+    fn a_field_in_capitals_is_written_between_backticks() {
+        // A field is a name of the third class: the form of a constant is not its spelling, and a
+        // field published in capitals is declared and read between backticks (v0.17).
+        let code = compact(
+            "struct Bits { `L`: uint, `MASK`: uint, low: uint }
+             readonly fn f(b: Bits): Bits { return { ...b, `MASK`: b.`L` + b.low }; }
+             readonly fn g(): { `L`: uint } { return { `L`: 1u }; }",
+        );
+        assert!(
+            code.contains("(merge b { MASK: (+ (get L b) (get low b)) })"),
+            "{code}"
+        );
+        assert!(code.contains("(define-read-only (g) { L: u1 })"), "{code}");
+        for (body, at, message) in [
+            ("struct Bits { L: uint }", "L: uint",
+             "`L`: all capitals are reserved for constants; write `l`; to publish the field as `L`, write it between backticks: `` `L` ``"),
+            ("readonly fn f(): uint { return { MASK: 1u }.`MASK`; }", "MASK: 1u",
+             "`MASK`: all capitals are reserved for constants; write `mask`; to publish the field as `MASK`, write it between backticks: `` `MASK` ``"),
+            ("struct Bits { Raw_Field: uint }", "Raw_Field",
+             "`Raw_Field`: capital letter in a name. Names are written in snake_case: write `raw_field` (→ raw-field); to publish the field as `Raw_Field`, write it between backticks: `` `Raw_Field` ``"),
+            ("struct Bits { `L`: uint } readonly fn f(b: Bits): uint { return b.L; }", "L; }",
+             "`L`: all capitals are reserved for constants; close actual name: L; write `` `L` ``"),
+            ("struct Bits { `low`: uint }", "`low`",
+             "`` `low` ``: backticks designate a name without a Lucid spelling; write `low`"),
+            ("struct Bits { low: uint } readonly fn f(b: Bits): uint { return b.`low`; }", "`low`",
+             "`` `low` ``: backticks designate a name without a Lucid spelling; write `low`"),
+            // Out of a field, the form of a constant is the spelling of a constant.
+            ("const L = 1u; readonly fn f(): uint { return `L`; }", "`L`",
+             "`` `L` ``: backticks designate a name without a Lucid spelling; write `L`"),
+        ] {
+            let (found, position) = failure(&crate::ast::example(body), None);
+            assert!(found.contains(message), "{body} : {found}");
+            assert!(position.starts_with(at), "{body} : {position}");
+        }
+    }
+    #[test]
     fn a_trait_alias_is_found_as_written() {
         // `Priced` is a type name, published as written: the function `priced` (Clarity name
         // `priced`, the conversion of `Priced`) does not hide it.

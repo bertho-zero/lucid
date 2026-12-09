@@ -1,0 +1,22 @@
+// Rule 7: a field published in capitals (`L`, `MASK`) is declared and read between backticks,
+// as `Raw_Field` is: a field is written in snake_case, and the form of a constant is a
+// constant's (v0.17). The Clarity keeps the name.
+// clarity: (define-map masks uint { L: uint, MASK: uint, low: uint })
+// clarity: (map-set masks id { L: u1, MASK: u0, low: low })
+// clarity: (define-read-only (shifted (id uint)) (match (map-get? masks id) entry (some (merge entry { MASK: (+ (get L entry) (get low entry)) })) none))
+
+contract Fields {
+    struct Masked { `L`: uint, `MASK`: uint, low: uint }
+    map masks: Map<uint, Masked>;
+
+    public fn set(id: uint, low: uint): Result<bool, uint> {
+        masks.set(id, { `L`: 1u, `MASK`: 0u, low: low });
+        return ok(true);
+    }
+    readonly fn shifted(id: uint): Masked? {
+        return match masks[id] {
+            some(entry) => some({ ...entry, `MASK`: entry.`L` + entry.low }),
+            none => none,
+        };
+    }
+}

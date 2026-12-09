@@ -183,7 +183,7 @@ public fn give(id: uint, to: principal): Result<bool, uint> {
     (as-contract? ((with-nft current-contract "Megapont-Ape-Club" (list id))) (try! (nft-transfer? Megapont-Ape-Club id current-contract to)))))
 ```
 
-`@name` stands before a function, a `state`, a `map`, a token, a constant or a parameter; the Clarity uses the published name everywhere, the string of an allowance included. It is not written before `contract`, whose deployment name has [its own rule](#deployment-name), nor on a field: a field whose name has no Lucid spelling is declared between backticks, `` { `Raw_Field`: uint } ``.
+`@name` stands before a function, a `state`, a `map`, a token, a constant or a parameter; the Clarity uses the published name everywhere, the string of an allowance included. It is not written before `contract`, whose deployment name has [its own rule](#deployment-name), nor on a field: a field whose name has no Lucid spelling is declared between backticks, `` { `Raw_Field`: uint } ``, and read the same way, `` entry.`Raw_Field` ``. A field in capitals, `L` or `MASK`, is one of them: capitals alone spell a constant, never a field, so `` { `L`: uint } `` declares it and `` entry.`L` `` reads it.
 
 ## The `_` prefix: a binding ignored on purpose
 
@@ -231,6 +231,8 @@ contract Client {
 (define-read-only (raw-value)
   (get Raw_Field (contract-call? .legacy-oracle getRawValue)))
 ```
+
+A field in capitals is read the same way, `` .oracle.get_flags().`L` ``: capitals alone spell a constant, never a field.
 
 The compiler checks each such name against the contracts it knows: those of the project, the dependencies, and the contracts that Clarinet provides. A name that matches none is refused, with the close one:
 

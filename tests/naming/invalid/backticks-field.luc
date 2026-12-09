@@ -1,0 +1,8 @@
+// Rule 3: a field that has a Lucid spelling is written without backticks.
+// expected 5:24: error: `` `low` ``: backticks designate a name without a Lucid spelling; write `low`
+
+contract Invalid {
+    readonly fn f(a: { `low`: uint }): uint {
+        return 1;
+    }
+}
