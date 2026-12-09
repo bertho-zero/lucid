@@ -8,8 +8,9 @@
 // (site/src/playground/main.js). Then what Clarinet found, by contract, as the fields `clarinet`
 // and `clarinet_annotated` of lucidc's `build` take it (src/playground.rs).
 //
-//   import {checkProject} from './clarinet.mjs';
+//   import {checkProject, prepare} from './clarinet.mjs';
 //   const glue = await import('…/clarinet.js');   // then glue.initSync or glue.default
+//   prepare(glue.check, {traits, lints});          // optional: the first check is then quick
 //   const {built, plan, refused} = checkProject({lucidc, check: glue.check, files, traits});
 //
 // `lucidc`, the module of wasm/lucidc.mjs; `files`, the files of the project by their path from
@@ -96,6 +97,19 @@ export function checkInput(plan, lints, annotated = false) {
       ? { name: e.name, source: annotated ? e.annotated ?? e.source : e.source }
       : { name: e.name, ...(e.issuer === plan.deployer ? {} : { issuer: e.issuer }), source: e.source, version: e.version, epoch: e.epoch, lint: false }),
   };
+}
+
+// The session that every check starts from, prepared before the first (src/lib.rs, `START`): for
+// the lints and the traits of a check, Clarinet's check keeps the session with the traits deployed,
+// and its copy moved to the epoch of the first contract, 4.1 for a contract written in Lucid, which
+// deploys the boot contracts of every epoch on the way: most of the time of a first check. One
+// empty contract checked in 4.1, with the traits and the lints that the next checks give, builds
+// both. The page prepares it while Clarinet loads, and its first validation takes the time of the
+// next ones.
+export function prepare(check, { traits = [], lints }) {
+  const plan = { deployer: DEPLOYER, traits, deployments: [{ lucid: true, name: 'prepare', source: '' }] };
+  const out = JSON.parse(check(JSON.stringify(checkInput(plan, lints))));
+  if (out.error) throw new Error(`Clarinet's check: ${out.error}`);
 }
 
 // What Clarinet finds in a plan, as `lucidc build` checks it (validate.rs): the contracts, then,

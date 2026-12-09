@@ -6,9 +6,10 @@
 // build` (v0.16, step 16f): its check built for WebAssembly from its source (wasm/clarinet, through
 // wasm/clarinet/clarinet.mjs), whose findings the compiler places at their Lucid line, as the
 // command line does. The Clarinet SDK for the Web runs the contracts in a simnet, once Clarinet
-// accepts them, and the run panel calls them in Lucid or in Clarity (v0.16, step 16c). Both load in the background once the page has compiled, the check first, or by a
-// button when the browser asks to save data. The page says what it has checked, and nothing more:
-// "Compiled" is lucidc's verdict, "Validated by Clarinet" Clarinet's.
+// accepts them, and the run panel calls them in Lucid or in Clarity (v0.16, step 16c). Both load
+// in the background once the page has compiled, the check first, or by a button when the browser
+// asks to save data. The page says what it has checked, and nothing more: "Compiled" is lucidc's
+// verdict, "Validated by Clarinet" Clarinet's.
 //
 // An example opens as `lucidc new` writes it, without `deny_warnings` (lib/playground.mjs): a
 // warning is listed and the build goes on, unless the visitor adds it. What the visitor changes
@@ -20,15 +21,18 @@
 // A deployed contract is fetched as `lucidc deps add` fetches it (v0.16, step 16b-3), from the API
 // of Hiro of its network, which answers any origin: the module decides what to fetch and what to
 // write (`lucid_deps`), the page asks the network, and writes nothing until every contract is
-// fetched and checked.
+// fetched and checked. *From a deployed contract…*, first in the select with *Empty project*, opens
+// an empty project with that form open; a link `#deployed=SP….name` fills it in, and nothing is
+// fetched until the reader asks.
 //
 // *Format* lays out the Lucid file in the editor as `lucidc fmt` lays out a file (v0.16, step 16d),
 // by the compiler (`lucid_format`): one edit of the text area, which its undo takes back.
-import { checkProject, EPOCHS } from '../../../wasm/clarinet/clarinet.mjs';
+import { checkProject, EPOCHS, prepare } from '../../../wasm/clarinet/clarinet.mjs';
 import { load } from '../../../wasm/lucidc.mjs';
 import checkUrl from '../generated/clarinet_bg.wasm?url';
 import dataUrl from '../generated/playground.json?url';
 import wasmUrl from '../generated/lucidc.wasm?url';
+import sdkUrl from '@stacks/clarinet-sdk-wasm-browser/clarinet_sdk_bg.wasm?url';
 import { about, allowed, counted, deployed, esc, fileOptions, fileRows, kindOf, language, listed, nameProblem, ordered, plain, problemsText, readManifest } from './project.js';
 import { zip } from './zip.js';
 
@@ -57,6 +61,7 @@ const problems = $('[data-problems]');
 const runBox = $('[data-run]');
 const formatButton = $('[data-format]');
 const formatNote = $('[data-format-note]');
+const resetChainButton = $('[data-reset-chain]');
 
 // The accounts of the simnet: those that `clarinet new` writes in settings/Devnet.toml, the
 // deployer and wallet_1 to wallet_8, each with its balance there, 100,000,000 STX (the faucet
@@ -81,9 +86,10 @@ const LINK_LIMIT = 8000;
 let data, lucidc, lines;
 // `files`: the text, the selection and the scroll of each file of the project; `active`: the one
 // in the editor; `origin`: what the page shows, the example as it is (`example`), the visitor's
-// draft (`draft`) or the files of a link (`link`); `shown`: the contracts of the last build that
-// gave Clarity, `tab` the one shown.
-const state = { example: null, files: new Map(), active: null, origin: 'example', out: null, shown: [], tab: null, verdict: null, check: null, checkStatus: 'idle', plan: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, undo: null, note: null, link: null };
+// draft (`draft`) or the files of a link (`link`); `asked`: the deployed contract that a link gives
+// to fetch, until the project changes; `shown`: the contracts of the last build that gave Clarity,
+// `tab` the one shown.
+const state = { example: null, files: new Map(), active: null, origin: 'example', asked: null, out: null, shown: [], tab: null, verdict: null, check: null, checkStatus: 'idle', plan: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, undo: null, note: null, link: null };
 window.__playground = state;
 
 const ms = t => (t < 10 ? t.toFixed(1) : Math.round(t)) + ' ms';
@@ -117,14 +123,19 @@ function edits() {
 const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
 // The link: `#template=nft` or `#example=token`, and `&edits=` the changes as JSON, compressed;
-// `&file=src/Council.luc` opens that file first. The links of the playground before v0.16 still
-// open: `#example=collectible&files=…`, its paths
-// from examples/, and the first one, `&source=…`, the main file only.
+// `&file=src/Council.luc` opens that file first. `#deployed=SP….name` opens the project to start
+// from a deployed contract, the id in the field of *Add dependency*: nothing is asked of Hiro's API
+// until the reader fetches it. The links of the playground before v0.16 still open:
+// `#example=collectible&files=…`, its paths from examples/, and the first one, `&source=…`, the
+// main file only.
 async function fromHash() {
   const params = new URLSearchParams(location.hash.slice(1));
   const byKey = key => data.examples.find(e => e.key === key);
-  let example, changes = null, active;
-  if (params.has('template')) example = byKey(`template=${params.get('template')}`);
+  let example, changes = null, active, asked;
+  if (params.has('deployed')) {
+    example = data.examples.find(e => e.fetches);
+    asked = params.get('deployed').trim();
+  } else if (params.has('template')) example = byKey(`template=${params.get('template')}`);
   else if (params.has('example')) {
     const slug = params.get('example');
     const old = data.legacy[slug];
@@ -142,7 +153,7 @@ async function fromHash() {
       } catch { changes = null; /* the example, as it is */ }
     } else example = byKey(`example=${slug}`);
   }
-  if (example && params.get('edits')) {
+  if (example && !asked && params.get('edits')) {
     try {
       const given = JSON.parse(await inflate(params.get('edits')));
       changes = {};
@@ -150,13 +161,16 @@ async function fromHash() {
     } catch { changes = null; }
   }
   if (allowed(params.get('file'))) active = params.get('file');
-  return { example: example ?? byKey(FIRST) ?? data.examples[0], changes: changes && Object.keys(changes).length ? changes : null, active };
+  return { example: example ?? byKey(FIRST) ?? data.examples[0], changes: changes && Object.keys(changes).length ? changes : null, active, asked };
 }
 // The link of the project, and its length: the example alone when its changes are too long.
 async function linkFor() {
   const changes = edits();
   const bare = `#${state.example.key}`;
-  if (!Object.keys(changes).length) return { hash: bare, length: bare.length, fits: true };
+  if (!Object.keys(changes).length) {
+    const hash = state.asked ? `#deployed=${encodeURIComponent(state.asked)}` : bare;
+    return { hash, length: hash.length, fits: true };
+  }
   const full = `${bare}&edits=${await deflate(JSON.stringify(changes))}`;
   return full.length <= LINK_LIMIT ? { hash: full, length: full.length, fits: true } : { hash: bare, length: full.length, fits: false };
 }
@@ -216,6 +230,7 @@ function paintStatus() {
 function changed() {
   state.undo = null;
   state.note = null;
+  state.asked = null;
   state.origin = Object.keys(edits()).length ? 'draft' : 'example';
   saveDraft();
   writeHash();
@@ -527,7 +542,7 @@ function create(path, text, caret = text.length) {
 // The forms of the files, inline: a new contract or a new file in the list, a new path in the
 // head of the editor. Each checks what it is given before anything changes.
 let opener = null;
-function openForm(form, mode, value = '') {
+function openForm(form, mode, value = '', focus = true) {
   closeForms();
   opener = document.activeElement;
   form.dataset.mode = mode;
@@ -544,6 +559,7 @@ function openForm(form, mode, value = '') {
   form.querySelector('[data-form-hint]').hidden = false;
   form.closest('[data-hides]')?.querySelectorAll('[data-hidden-by-form]').forEach(el => (el.hidden = true));
   hint(form);
+  if (!focus) return;
   field.focus();
   field.setSelectionRange(value.length, value.length);
 }
@@ -845,7 +861,8 @@ function paintOutput() {
   if (outTabs.innerHTML !== tabs) outTabs.innerHTML = tabs;
   const c = shown.find(c => c.name === state.tab);
   if (c?.clarity !== paintedClarity || !c) {
-    outCode.innerHTML = c ? lines(c.clarity.replace(/\n$/, ''), 'clarity').join('\n') + '\n'
+    outCode.innerHTML = c?.clarity ? lines(c.clarity.replace(/\n$/, ''), 'clarity').join('\n') + '\n'
+      : c ? '<span class="pg-empty">No Clarity yet: the contract defines nothing.</span>'
       : '<span class="pg-empty">No Clarity: lucidc refused the project. Its errors are under Problems.</span>';
     paintedClarity = c?.clarity ?? null;
   }
@@ -914,7 +931,11 @@ async function loadClarinet() {
   else { setState('clarinet', 'none', 'Not validated: nothing compiled'); paintRun(); }
   await sdk;
 }
-// Clarinet's check: its bindings, then its WebAssembly module.
+// Clarinet's check: its bindings, then its WebAssembly module; then, while the SDK downloads, the
+// session that each check starts from, prepared once (`prepare`, wasm/clarinet/clarinet.mjs): the
+// SIP traits deployed and the epoch moved to 4.1, which deploys the boot contracts of every epoch
+// on the way, some 190 ms in Chrome. It was most of the first validation; counted now in "Loading
+// Clarinet…", "Validated by Clarinet in" gives the time of the check itself, the first as the next.
 async function loadCheck() {
   if (state.checkStatus === 'loading' || state.checkStatus === 'ready') return;
   state.checkStatus = 'loading';
@@ -935,20 +956,36 @@ async function loadCheck() {
     paintRun();
     return;
   }
+  loadSdk();
+  const preparing = performance.now();
+  try {
+    prepare(state.check, { traits: data.traits, lints: state.lints });
+    state.timings.prepare = performance.now() - preparing;
+  } catch { /* the first validation prepares it */ }
   state.checkStatus = 'ready';
 }
 // The SDK, for the run panel: the contracts that Clarinet accepted are deployed in its simnet,
 // which tracks the cost of each call (`SDKOptions(trackCosts)`, which `initSimnet` does not set).
-async function loadSdk() {
-  if (state.sdkStatus === 'loading' || state.sdkStatus === 'ready') return;
+// Loaded once at a time: the promise of the load under way, or a new one after a failure.
+let sdkLoad = null;
+function loadSdk() {
+  if (state.sdkStatus !== 'loading' && state.sdkStatus !== 'ready') sdkLoad = sdkLoaded();
+  return sdkLoad;
+}
+async function sdkLoaded() {
   state.sdkStatus = 'loading';
   state.sdkError = null;
   paintRun();
   const started = performance.now();
+  // Its WebAssembly module, asked for with its scripts rather than once they have run: it downloads
+  // while the check prepares its session (loadCheck), and the run panel comes some 200 ms sooner at
+  // 20 Mbit/s.
+  const module = fetch(sdkUrl);
+  module.catch(() => { /* given to init, which says why */ });
   try {
     const [sdk, wasm, transactions] = await Promise.all([import('@stacks/clarinet-sdk-browser'), import('@stacks/clarinet-sdk-wasm-browser'), import('@stacks/transactions')]);
     // The SDK's WebAssembly module, loaded once.
-    await sdk.init();
+    await sdk.init({ module_or_path: module });
     const simnet = () => new Proxy(new sdk.SDK(sdk.defaultVfs, new wasm.SDKOptions(true, false)), sdk.getSessionProxy());
     state.sdk = { simnet, Cl: transactions.Cl };
     state.timings.sdkLoad = performance.now() - started;
@@ -1048,7 +1085,8 @@ async function deploy() {
 // and their types (`functions` of `build`), converts and writes each value (`value`); the page
 // keeps what was typed, in the language it was typed in. Each call says what it cost, and what it
 // changed in the balances of the accounts; *Advance* mines empty blocks; after a change of the
-// project, *Replay* makes the calls made so far again, on the contracts deployed anew.
+// project, *Replay* makes the calls made so far again, on the contracts deployed anew; *Reset
+// chain* deploys them anew with nothing to replay.
 const LANGUAGE = 'lucid-playground:run-language';
 const switcher = $('[data-lang-switch]');
 state.lang = (() => {
@@ -1085,13 +1123,13 @@ function runnable() {
       return { value, id: d.id, functions: dependencies.find(x => x.name === value)?.functions ?? [] };
     })];
 }
-// The contract of the panel: the one chosen, or the contract in the editor, or the first; and
-// its function.
+// The contract of the panel: the one chosen, or the contract or the dependency in the editor (a
+// contract fetched is shown there), or the first; and its function.
 function chosen() {
   const contracts = runnable();
   const entry = lists().get(state.active);
   const target = contracts.find(c => c.value === state.run?.contract)
-    ?? contracts.find(c => entry?.list === 'contracts' && c.value === entry.name) ?? contracts[0];
+    ?? contracts.find(c => entry && c.value === entry.name) ?? contracts[0];
   const fn = target?.functions.find(f => f.clarity === state.run?.fn) ?? target?.functions[0];
   return { contracts, target, fn };
 }
@@ -1235,11 +1273,14 @@ function paintLog() {
   bar.innerHTML = replayHtml();
   bar.hidden = !bar.innerHTML;
   runBox.querySelector('[data-height]').outerHTML = chainHtml().match(/^<span[^]*?<\/span>/)[0];
+  resetChainButton.disabled = !state.steps.length;
   const accounts = runBox.querySelector('[data-accounts-table]');
   accounts.innerHTML = accountsHtml();
 }
 
 function paintRun() {
+  // *Reset chain*, in the head of the panel, while a simnet is there.
+  resetChainButton.hidden = true;
   // The table of the accounts stays as the visitor left it, open or closed.
   const accounts = runBox.querySelector('[data-accounts]');
   if (accounts) state.run = { ...state.run, accounts: accounts.open };
@@ -1287,6 +1328,7 @@ function paintRun() {
     <details class="pg-accounts"${state.run?.accounts ? ' open' : ''} data-accounts><summary>Accounts and balances</summary><div class="pg-accounts__scroll" data-accounts-table></div></details>
     <ol class="pg-log" data-log aria-label="Calls, the last first"></ol>
     <p class="pg-sr" aria-live="polite" data-said></p>`;
+  resetChainButton.hidden = false;
   paintLog();
   // A change of the panel keeps the control that had the focus.
   const again = focused && Object.entries(focused).find(([k]) => ['contract', 'fn', 'sender', 'arg', 'blocks', 'replay', 'go'].includes(k));
@@ -1296,6 +1338,7 @@ runBox.addEventListener('click', e => {
   if (e.target.closest('[data-load]')) loadClarinet();
   if (e.target.closest('[data-replay]')) replay();
 });
+resetChainButton.addEventListener('click', resetChain);
 runBox.addEventListener('change', e => {
   const t = e.target;
   if (t.matches('[data-contract]')) { state.run = { ...state.run, contract: t.value, fn: null }; paintRun(); }
@@ -1431,14 +1474,30 @@ function replay() {
   for (const step of steps) perform(step);
   runBox.querySelector('[data-go]')?.focus();
 }
+// *Reset chain*, in the head of the panel beside the switch, as a console's *Clear*: a new
+// simnet, the project deployed in it again as after a change, with the balances of the devnet; the
+// calls and the advances made are forgotten, and none is offered to replay. Replay offers, after
+// the next change, the calls made since. It waits for a call or an advance, and the focus goes to
+// *Call* once it is done.
+async function resetChain() {
+  if (!state.simnet || state.verdict?.generation !== state.generation) return;
+  resetChainButton.disabled = true;
+  Object.assign(state, { steps: [], offer: null });
+  await deploy();
+  paintRun();
+  if (!state.simnet) return;
+  runBox.querySelector('[data-said]').textContent = `Chain reset: the project deployed again in a new simnet, at block ${state.simnet.stacksBlockHeight}.`;
+  runBox.querySelector('[data-go]:not(:disabled), [data-blocks]')?.focus();
+}
 
 // ---------------------------------------------------------------- examples, link, reset, download
-function open(example, { changes = null, active = null, origin = 'example' } = {}) {
+function open(example, { changes = null, active = null, origin = 'example', asked = null } = {}) {
   closeForms();
   // Another example: nothing of the run panel to replay, nothing typed in it kept.
   if (example !== state.example) Object.assign(state, { steps: [], log: [], offer: null, run: null });
   state.example = example;
   state.origin = origin;
+  state.asked = asked;
   state.undo = null;
   state.note = null;
   state.tab = null;
@@ -1457,13 +1516,22 @@ function open(example, { changes = null, active = null, origin = 'example' } = {
   invalidate();
   compile();
   paintStatus();
+  // To start from a deployed contract: the form of *Add dependency* open while the project has no
+  // dependency, the focus left where it is unless a link gives the id; the id checked, not fetched.
+  const named = readManifest(textOf('lucid.json'))?.dependencies;
+  if (example.fetches && !(Array.isArray(named) && named.length)) {
+    openForm(newForm, 'dependency', asked ?? '', asked !== null);
+    const out = asked ? check('dependency', asked) : null;
+    if (out?.problem) refuse(newForm, out.problem);
+  }
 }
 // The page as a link or the address asks: the files of a link, or the draft of its example
 // when they are the same or when the link has none, or the example.
 async function openAddress() {
   const link = await fromHash();
   const draft = readDraft(link.example);
-  if (link.changes) {
+  if (link.asked !== undefined) open(link.example, { origin: 'link', asked: link.asked });
+  else if (link.changes) {
     const own = draft && same(draft.edits, link.changes);
     open(link.example, { changes: link.changes, active: link.active ?? (own ? draft.active : null), origin: own ? 'draft' : 'link' });
   } else if (draft) open(link.example, { changes: draft.edits, active: link.active ?? draft.active, origin: 'draft' });
@@ -1515,7 +1583,7 @@ downloadButton.addEventListener('click', () => {
 });
 addEventListener('hashchange', async () => {
   const link = await fromHash();
-  if (link.example === state.example && same(link.changes ?? {}, edits())) return;
+  if (link.example === state.example && same(link.changes ?? {}, edits()) && (link.asked ?? null) === state.asked) return;
   await openAddress();
   writeHash(true);
 });

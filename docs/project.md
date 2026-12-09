@@ -167,7 +167,7 @@ $ lucidc deps check
 
 These two commands are the only ones that use the network, through `curl`; a build reads the files, and names the command that fetches a missing one.
 
-The [playground](https://bertho-zero.github.io/lucid/playground/) fetches the same way. *Add dependency* takes the id, and writes what `lucidc deps add` writes; a dependency that `lucid.json` names but the project lacks offers *Fetch* beside its error, which writes its files where its entry says. Your browser asks Hiro's API of the network of the address, and the page writes nothing until every contract is fetched: a refusal, an error of the network or *Cancel* leaves the project as it was.
+The [playground](https://bertho-zero.github.io/lucid/playground/) fetches the same way. *Add dependency* takes the id, and writes what `lucidc deps add` writes; a dependency that `lucid.json` names but the project lacks offers *Fetch* beside its error, which writes its files where its entry says. Your browser asks Hiro's API of the network of the address, and the page writes nothing until every contract is fetched: a refusal, an error of the network or *Cancel* leaves the project as it was. *From a deployed contract…*, among its examples, fetches one into an empty project, for the run panel to call; its simnet starts empty, not from the state of the contract on chain. A link `…/playground/#deployed=SP….name` fills in the id, and nothing is fetched until you press *Fetch*.
 
 ## Error messages
 

@@ -136,6 +136,7 @@ const label = key => data.examples.find(e => e.key === key).label;
       <div class="pg-head">
         <span class="pg-tab" aria-selected="true">Validate and run</span>
         <span class="pg-grow"></span>
+        <button type="button" class="pg-btn pg-btn--small pg-reset-chain" data-reset-chain hidden disabled>Reset chain</button>
         <div class="pg-switch" role="group" aria-label="Language of the run panel" data-lang-switch>
           <button type="button" data-lang="lucid" aria-pressed="true">Lucid</button><button type="button" data-lang="clarity" aria-pressed="false">Clarity</button>
         </div>

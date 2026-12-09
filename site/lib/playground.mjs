@@ -5,9 +5,10 @@
 //
 // The examples (v0.16, step 16b-2): the templates of `lucidc new`, written here by running it, and
 // Token, Asset Reader and Fallback, each a project of one contract laid out as the template
-// `token` is. A project is its files by their path from the folder of its manifest (`lucid.json`,
-// `src/…`), what the page edits and builds, and the files that `lucidc new` adds beside them
-// (`.gitignore`, `README.md`), which only the download holds. Their manifests leave out the
+// `token` is; before them, an empty project, and the same to start from a deployed contract. A
+// project is its files by their path from the folder of its manifest (`lucid.json`, `src/…`),
+// what the page edits and builds, and the files that `lucidc new` adds beside them (`.gitignore`,
+// `README.md`), which only the download holds. Their manifests leave out the
 // `"deny_warnings": true` that `lucidc new` writes, removed by the module of the page as it edits
 // a manifest, its layout kept: in the page, a warning is listed while the reader types, and the
 // build goes on; a reader who adds it gets it.
@@ -126,8 +127,23 @@ export async function playgroundData() {
       open: source,
     });
   }
+  // The projects to start from: the project of the template token with one contract, Main, empty
+  // as *New contract* writes one; once as it is, once to start from a deployed contract, which the
+  // page fetches into it with the form of *Add dependency*, open while the project has no
+  // dependency (`fetches`). Their links are those of an example, `#example=empty`.
+  const mainEntry = '{ "name": "main", "source": "src/Main.luc" }';
+  const blank = { 'lucid.json': token.files['lucid.json'].replace(coinEntry, mainEntry), 'src/Main.luc': 'contract Main {\n    \n}\n' };
+  if (!blank['lucid.json'].includes(mainEntry)) throw new Error('site: the manifest of the template token changed: update lib/playground.mjs');
+  const starts = [
+    ['empty', 'Empty project', 'An empty project: lucid.json and one contract, src/Main.luc, with nothing in it yet.', 'started from an empty project'],
+    ['deployed', 'From a deployed contract…', 'Add dependency fetches a deployed contract into an empty project, and the run panel calls it. The simnet starts empty, not from the state of the contract on chain.', 'started from a deployed contract'],
+  ];
+  for (const [slug, label, what, how] of starts) {
+    const readme = token.files['README.md'].replace(/^# token\n\nA Lucid project from the template `token` of `lucidc new`: [^\n]+\n/, `# ${slug}\n\nA Lucid project from the playground of Lucid, ${how}.\n`);
+    examples.push({ kind: 'start', key: `example=${slug}`, slug, label, what, files: { ...blank }, extras: { ...split(token.files).extras, 'README.md': readme }, open: 'src/Main.luc', ...(slug === 'deployed' ? { fetches: true } : {}) });
+  }
   for (const e of examples) {
-    e.key = `${e.kind}=${e.slug}`;
+    e.key ??= `${e.kind}=${e.slug}`;
     // Every file of a project builds from its folder: an import out of it would not.
     for (const [path, text] of Object.entries(e.files)) {
       for (const [, imported] of text.matchAll(/\bfrom\s+"(\.{1,2}\/[^"]+)"/g)) {
@@ -165,9 +181,9 @@ export async function playgroundData() {
   });
   return {
     version, examples, legacy, texts, traits,
-    // The examples of the select, in its groups: the projects of `lucidc new`, then the examples
-    // of one contract.
-    groups: [['Projects', examples.filter(e => e.kind === 'template').map(e => e.key)], ['Single contracts', examples.filter(e => e.kind === 'example').map(e => e.key)]],
+    // The examples of the select, in its groups: the projects to start from, the projects of
+    // `lucidc new`, then the examples of one contract.
+    groups: [['Start', examples.filter(e => e.kind === 'start').map(e => e.key)], ['Projects', examples.filter(e => e.kind === 'template').map(e => e.key)], ['Single contracts', examples.filter(e => e.kind === 'example').map(e => e.key)]],
     grammars: { lucid: lucidGrammar(), clarity: clarityGrammar(), json: json[0] },
     themes: { light: lucidLight, dark: lucidDark },
   };

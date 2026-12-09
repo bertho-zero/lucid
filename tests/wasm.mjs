@@ -45,7 +45,7 @@ import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
 import {gzipSync} from 'node:zlib';
-import {checkProject, deployments, epochOf, EPOCHS} from '../wasm/clarinet/clarinet.mjs';
+import {checkProject, deployments, epochOf, EPOCHS, prepare} from '../wasm/clarinet/clarinet.mjs';
 import {load} from '../wasm/lucidc.mjs';
 import {temporaryFolder} from './temporary.mjs';
 
@@ -543,7 +543,12 @@ if (existsSync(join(clarinetPkg, 'clarinet.js'))) {
   });
   const shipped = new Set(traits.map(t => t.id));
   const {lints} = lucidc.linter();
-  checks = {projects: 0, contracts: 0, diagnostics: 0, times: [], bytes: bytes.length, gzip: gzipSync(bytes, {level: 9}).length, instantiated};
+  // The session that the checks start from, prepared first as the page prepares it: the reports
+  // below are those of checks that start from it.
+  started = performance.now();
+  prepare(glue.check, {traits, lints});
+  const prepared = performance.now() - started;
+  checks = {projects: 0, contracts: 0, diagnostics: 0, times: [], bytes: bytes.length, gzip: gzipSync(bytes, {level: 9}).length, instantiated, prepared};
   for (const [i, p] of projects.entries()) {
     const reports = reportsFound(p);
     if (!reports.length) continue;
@@ -880,7 +885,7 @@ console.log(`wasm: format, ${toFormat.size} sources (${repository.length} .luc o
   `${formatTally.refused} refused with the same ${formatTally.diagnostics} diagnostics · format: ${formatTime('examples/Collectible.luc')}; ${formatTime('corpus/esbee-bond-staker/BondStaker.luc')} (median of 21)`);
 if (checks) {
   const sorted = [...checks.times].sort((a, b) => a - b);
-  console.log(`wasm: Clarinet's check for the playground, ${checks.bytes} bytes, ${checks.gzip} gzip, instantiation ${ms(checks.instantiated)} · ${checks.projects} projects checked as the page checks them: ` +
+  console.log(`wasm: Clarinet's check for the playground, ${checks.bytes} bytes, ${checks.gzip} gzip, instantiation ${ms(checks.instantiated)}, its session prepared in ${ms(checks.prepared)} · ${checks.projects} projects checked as the page checks them: ` +
     `the report of clarinet check for ${checks.contracts} contracts and dependencies (${checks.diagnostics} diagnostics), and, given to the module, the diagnostics of lucidc build · ` +
     `check: first ${ms(checks.times[0])}, median ${ms(sorted[Math.floor(sorted.length / 2)])}, max ${ms(sorted.at(-1))}`);
 } else {

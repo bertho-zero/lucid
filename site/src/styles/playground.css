@@ -153,6 +153,7 @@ button.pg-tab:hover { color: var(--lx-ink); }
    parameter; the chain and the accounts; the calls, the last first, each with its cost, its events
    and what it changed in the balances. */
 .pg-run { grid-area: run; }
+.pg-reset-chain { flex: none; white-space: nowrap; }
 .pg-switch { display: inline-flex; flex: none; border: 1px solid var(--lx-rule-strong); border-radius: 6px; overflow: hidden; }
 .pg-switch button { font: 600 0.75rem/1 var(--lx-font); color: var(--lx-ink-3); background: var(--lx-bg); border: 0; padding: 5px 9px; cursor: pointer; transition: background-color 150ms var(--lx-ease), color 150ms var(--lx-ease); }
 .pg-switch button + button { border-left: 1px solid var(--lx-rule-strong); }
