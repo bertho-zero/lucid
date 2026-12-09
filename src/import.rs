@@ -1,0 +1,3916 @@
+// The core of `lucidc import` (v0.17, step 17d): a Clarity contract in, a Lucid contract out,
+// with the report of what could not be written in Lucid. Outside the feature `cli`, as
+// `verify.rs` is, so that the playground can call it (step 17g); the command, the fetching and
+// the project written are step 17e.
+//
+// Exact or refused. Every version of Clarity is read; what has no exact form in Clarity 7, the
+// only target, refuses the import with its reason: `at-block` (nothing in Clarity 5 and later
+// reads the past), `get-block-info?` (Clarity 1 and 2 read its height as a tenure height since
+// epoch 3.0, which no form of Clarity 3 and later maps to a block), `with-stacking` (removed in
+// Clarity 6), a published name that Clarity 7 reserves, a parameter or a binding named like a
+// definition (Clarity 7 refuses the first, its VM the second). What Lucid cannot write goes,
+// whole, into a `clarity { }` block, migrated to Clarity 7, under a `// lucidc import: <reason>`
+// line: a fallback per definition (D6), the rest in Lucid, calling and called by the definitions
+// of the blocks by name.
+//
+// How it works: the source is read by the reader of `clarity` blocks (lexer.rs,
+// `clarity_source`), with its `;;` comments and its tuples split at `:` and `,`. Each definition
+// is written in Lucid from the mapping of `primitives.json` (`lucid_name`), or kept in Clarity
+// with its reason. The text is then compiled by the stages of Lucid, Clarinet apart, against the
+// dependencies given: a definition that Lucid refuses goes into a block with the message of the
+// compiler as its reason, until the contract compiles. The return types come from the interface
+// when there is one, and from the type checker otherwise (D5): the contract is first checked
+// with its results unknown, and the types inferred are written. An integer literal keeps its
+// suffix `u` but where the type checker infers it a `uint` (D10), the Clarity compiled
+// staying the same. The layout is that of `lucidc fmt`.
+//
+// Names (PLAN, v0.17): the published names are kept, through `@name` when the Clarity name has
+// no Lucid spelling, a field through backticks; the constants take the spelling of Lucid
+// (`err-owner-only` becomes `ERR_OWNER_ONLY`), or keep their name through `@name` with
+// `keep_names`; a binding is renamed only when it has no spelling or the spelling is taken; a
+// trait alias is written in PascalCase. Comments (D11): the `;;` comments before a definition
+// stand before its declaration, a comment on the line of a form after it, and a comment inside
+// a definition before the statement that holds it.
+use crate::ast::{At, Sexp};
+use crate::diagnostics::{Diagnostic, Stage};
+use crate::lexer::Lexer;
+use crate::types::{self, Ty};
+use crate::{analysis, modules, names, Parsed};
+use serde_json::{json, Value};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+// What the import reads.
+pub struct Input<'a> {
+    // The Clarity source, as deployed or written.
+    pub source: &'a str,
+    // Its version of Clarity, 1 to 7.
+    pub version: u8,
+    // The deployment name of the contract: it gives the label of the Lucid contract.
+    pub name: &'a str,
+    // Its interface as Clarinet writes it (`contract interface`, what `lucidc deps add` keeps
+    // beside a source), when known: the return types of the functions.
+    pub interface: Option<&'a Value>,
+    // The contracts it names, as it names them: their results type its calls.
+    pub dependencies: &'a [Dependency],
+    // The constants keep their Clarity name through `@name` (`--keep-names`).
+    pub keep_names: bool,
+}
+// A contract that the source names: `name` for `.name`, `ADDRESS.name` for `'ADDRESS.name`.
+#[derive(Clone, Debug)]
+pub struct Dependency {
+    pub name: String,
+    pub source: String,
+    pub interface: Option<Value>,
+}
+// The Lucid contract, formatted, and what the import did.
+#[derive(Debug)]
+pub struct Imported {
+    pub lucid: String,
+    // The label of the contract, `contract Label { … }`.
+    pub label: String,
+    // Each definition kept in a `clarity` block, each Clarity 1–3 form migrated, in the order of
+    // the source.
+    pub notes: Vec<Note>,
+    // The interface that the type checker gives of the Lucid written, as Clarinet writes one.
+    pub interface: Value,
+    // The `;;` comments of the source kept, in Lucid or in a block, and their number.
+    pub comments: (usize, usize),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    // Definitions kept in a `clarity` block.
+    Clarity,
+    // A form of Clarity 1–3 written as Clarity 7 has it.
+    Migration,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Note {
+    // The line of the source, from 1.
+    pub line: usize,
+    pub kind: Kind,
+    // The definition, by its Clarity name; none for code run at deployment.
+    pub definition: Option<String>,
+    pub reason: String,
+}
+// Why the contract cannot be imported, and where, when a line says it.
+#[derive(Debug, PartialEq)]
+pub struct Refusal {
+    pub line: Option<usize>,
+    pub reason: String,
+}
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Clarity => "clarity",
+            Kind::Migration => "migration",
+        }
+    }
+}
+
+// The marker of a definition kept in Clarity, and of a migration that asks for a review.
+const MARK: &str = "lucidc import";
+// The return type written while the type checker infers the real one (D5).
+const UNKNOWN_RESULT: &str = "LucidImportResult";
+// What `as-contract` asks for in Clarity 7 (D9).
+const ALL_ASSETS: &str = "as contract with all_assets_unsafe";
+const AS_CONTRACT_NOTE: &str = "`as-contract` (Clarity 1–3) written `as contract with \
+                                 all_assets_unsafe`: give the allowances that the body needs";
+// The line above such a block (D9).
+const AS_CONTRACT_LINE: &str = "was `as-contract` (Clarity 1–3): write the allowances the body \
+                                needs";
+
+type R<T> = Result<T, String>;
+
+pub fn import(input: &Input) -> Result<Imported, Refusal> {
+    if !(1..=7).contains(&input.version) {
+        return Err(refusal(
+            None,
+            format!(
+                "Clarity {} does not exist: the versions are 1 to 7",
+                input.version
+            ),
+        ));
+    }
+    let read = Lexer::clarity_source(input.source).map_err(|e| {
+        refusal(
+            Some(line(input.source, e.at)),
+            format!("the source is not read as Clarity: {}", e.message),
+        )
+    })?;
+    let plan = Plan::new(input, read.forms, read.comments)?;
+    let mut fallen: BTreeMap<usize, String> = BTreeMap::new();
+    // D5: the return types that the interface does not give, from the type checker, which
+    // checks the contract with those results unknown.
+    let mut results = plan.declared_results();
+    if plan.inferred_wanted() {
+        let mut rounds = 0;
+        loop {
+            rounds += 1;
+            let written = settle(&plan, &mut fallen, &results, true)?;
+            let compiled = compile(&plan, &written.text)?;
+            if compiled.parsed {
+                plan.infer_results(&mut results, &compiled, &written, &mut fallen);
+                break;
+            }
+            if !fall(&plan, &written, &compiled, &mut fallen)? || rounds > plan.forms.len() + 2 {
+                return Err(refused(&compiled));
+            }
+        }
+    }
+    // Written, compiled, and each definition that Lucid refuses kept in Clarity, until the
+    // contract compiles.
+    let mut rounds = 0;
+    let (written, compiled) = loop {
+        rounds += 1;
+        let written = settle(&plan, &mut fallen, &results, false)?;
+        let compiled = compile(&plan, &written.text)?;
+        if compiled.errors.is_empty() {
+            break (written, compiled);
+        }
+        if !fall(&plan, &written, &compiled, &mut fallen)? || rounds > plan.forms.len() + 2 {
+            return Err(refused(&compiled));
+        }
+    };
+    let text = literals(&plan, &written, &compiled);
+    let lucid = crate::fmt::format(&text).map_err(|e| {
+        let why = match e {
+            crate::fmt::Error::Refused(errors) => {
+                errors.first().map_or(String::new(), |e| e.message.clone())
+            }
+            crate::fmt::Error::Internal(m) => m,
+        };
+        refusal(
+            None,
+            format!("the formatter refuses the Lucid written ({why}): a fault of lucidc import"),
+        )
+    })?;
+    let mut notes = written.notes;
+    notes.sort_by_key(|n| (n.line, n.kind));
+    notes.dedup();
+    Ok(Imported {
+        lucid,
+        label: plan.label.clone(),
+        notes,
+        interface: compiled.interface,
+        comments: (written.comments_kept, plan.comments.len()),
+    })
+}
+
+fn refusal(line: Option<usize>, reason: impl Into<String>) -> Refusal {
+    Refusal {
+        line,
+        reason: reason.into(),
+    }
+}
+// The contract written until the converter keeps no more definition in Clarity: a definition
+// kept in Clarity changes how the others name it.
+fn settle(
+    plan: &Plan,
+    fallen: &mut BTreeMap<usize, String>,
+    results: &HashMap<String, String>,
+    unknown_results: bool,
+) -> Result<Written, Refusal> {
+    loop {
+        let mut pass = Pass::new(plan, fallen, results);
+        pass.unknown_results = unknown_results;
+        let written = pass.write()?;
+        if written.fallen.is_empty() {
+            return Ok(written);
+        }
+        for (i, reason) in written.fallen {
+            fallen.entry(i).or_insert(reason);
+        }
+    }
+}
+// Each declaration that holds an error of the compilation kept in Clarity, with the message as
+// its reason; whether one was. An error in a `clarity` block, or outside any declaration,
+// refuses the import.
+fn fall(
+    plan: &Plan,
+    written: &Written,
+    compiled: &Compiled,
+    fallen: &mut BTreeMap<usize, String>,
+) -> Result<bool, Refusal> {
+    let mut more = false;
+    for (at, message) in &compiled.errors {
+        let Some(decl) = written.decls.iter().find(|d| d.at <= *at && *at < d.end) else {
+            return Err(refusal(
+                None,
+                format!("lucidc refuses the Lucid written: {message}"),
+            ));
+        };
+        if decl.clarity {
+            let first = decl.forms[0];
+            return Err(refusal(
+                Some(line(plan.src, plan.forms[first].at)),
+                format!("lucidc refuses this Clarity: {message}"),
+            ));
+        }
+        for &i in &decl.forms {
+            if let std::collections::btree_map::Entry::Vacant(e) = fallen.entry(i) {
+                e.insert(format!("lucidc: {message}"));
+                more = true;
+            }
+        }
+    }
+    Ok(more)
+}
+fn refused(compiled: &Compiled) -> Refusal {
+    let message = compiled.errors.first().map_or("", |(_, m)| m.as_str());
+    refusal(None, format!("lucidc refuses the Lucid written: {message}"))
+}
+// The line of the byte `at`, from 1.
+fn line(src: &str, at: At) -> usize {
+    src[..at.min(src.len())].matches('\n').count() + 1
+}
+
+// ---- The forms read ----
+
+fn is_atom(s: &Sexp) -> bool {
+    s.items.is_empty() && !s.text.starts_with(['(', '{'])
+}
+fn is_list(s: &Sexp) -> bool {
+    s.text.starts_with('(')
+}
+fn is_tuple(s: &Sexp) -> bool {
+    s.text.starts_with('{')
+}
+// The name a list applies, when it starts with one.
+fn head(s: &Sexp) -> &str {
+    match s.items.first() {
+        Some(first) if is_list(s) && is_atom(first) => &first.text,
+        _ => "",
+    }
+}
+fn args(s: &Sexp) -> &[Sexp] {
+    s.items.get(1..).unwrap_or(&[])
+}
+fn end(s: &Sexp) -> At {
+    s.at + s.text.len()
+}
+fn atom_is(s: &Sexp, text: &str) -> bool {
+    is_atom(s) && s.text == text
+}
+// The function, constant, variable… a top-level form defines, and its name.
+fn defined(form: &Sexp) -> Option<(&str, &str)> {
+    let h = head(form);
+    if !h.starts_with("define-") {
+        return None;
+    }
+    let target = form.items.get(1)?;
+    let name = if is_list(target) {
+        target.items.first().filter(|n| is_atom(n))?
+    } else {
+        target
+    };
+    is_atom(name).then_some((h, name.text.as_str()))
+}
+// Every node of a form, the form included.
+fn walk<'s>(s: &'s Sexp, f: &mut dyn FnMut(&'s Sexp)) {
+    f(s);
+    for x in &s.items {
+        walk(x, f);
+    }
+}
+
+// The primitives of `primitives.json`: every name of a function or a keyword, of every
+// version, which no definition and no binding can take (SPEC, Collisions).
+fn primitives() -> &'static BTreeMap<String, (u8, Option<u8>)> {
+    static ALL: OnceLock<BTreeMap<String, (u8, Option<u8>)>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let registry: Value =
+            serde_json::from_str(include_str!("primitives.json")).expect("bundled registry");
+        registry["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .filter(|e| matches!(e["kind"].as_str(), Some("function" | "keyword")))
+            .map(|e| {
+                let n = |k: &str| e[k].as_u64().map(|v| v as u8);
+                (
+                    e["clarity_name"].as_str().unwrap_or_default().to_owned(),
+                    (n("introduced_in").unwrap_or(1), n("removed_in")),
+                )
+            })
+            .collect()
+    })
+}
+fn primitive(name: &str) -> bool {
+    primitives().contains_key(name)
+}
+// The primitives that return a response.
+const RESPONSES: &[&str] = &[
+    "ok",
+    "err",
+    "stx-transfer?",
+    "stx-transfer-memo?",
+    "stx-burn?",
+    "ft-mint?",
+    "ft-transfer?",
+    "ft-burn?",
+    "nft-mint?",
+    "nft-transfer?",
+    "nft-burn?",
+    "secp256k1-recover?",
+    "secp256k1-decompress?",
+    "principal-construct?",
+    "principal-of?",
+    "principal-destruct?",
+    "to-ascii?",
+    "contract-hash?",
+    "get-bitcoin-tx-output?",
+    "as-contract?",
+    "restrict-assets?",
+];
+
+// ---- Names, types and what the contract defines ----
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DefKind {
+    Const,
+    Var,
+    Map,
+    Ft,
+    Nft,
+    Function(&'static str),
+    Trait,
+}
+struct Def {
+    kind: DefKind,
+    // The Clarity name of the source.
+    clarity: String,
+    // The Clarity name of the contract written: the constants take the spelling of Lucid.
+    published: String,
+    // Its Lucid spelling, and `@name("…")` when the spelling does not give `published`.
+    lucid: String,
+    at_name: bool,
+}
+// What a contract named by the source offers: its functions (whether each returns a response,
+// when known) and its traits (whether each method does).
+#[derive(Default)]
+struct Offered {
+    functions: HashMap<String, Option<bool>>,
+    traits: HashMap<String, HashMap<String, bool>>,
+}
+struct Plan<'a> {
+    input: &'a Input<'a>,
+    src: &'a str,
+    version: u8,
+    forms: Vec<Sexp>,
+    comments: Vec<(At, At)>,
+    label: String,
+    // The definition of each top-level form, when it is one.
+    defs: Vec<Option<Def>>,
+    // The definitions by their Clarity name in the source.
+    globals: HashMap<String, usize>,
+    // The Clarity names a binding cannot take: the definitions, the primitives, and the
+    // Clarity names that the Lucid spellings of the definitions give.
+    taken: HashSet<String>,
+    // `use-trait` aliases: their Lucid alias (PascalCase), and the trait they import.
+    aliases: HashMap<String, (String, String, String)>,
+    // The imports written, by contract, and the traits that the header implements.
+    imports: Vec<(String, Vec<(String, String)>)>,
+    implements: Vec<String>,
+    // Whether each method of a trait returns a response, by the alias or the name the source
+    // gives the trait.
+    traits: HashMap<String, HashMap<String, bool>>,
+    // The contracts named, by the name the source gives them.
+    offered: HashMap<String, Offered>,
+    // The type of the result of each function, as the interface gives it.
+    interface: HashMap<String, Ty>,
+    // Every atom of the source: fresh names avoid them.
+    atoms: HashSet<String>,
+}
+
+impl<'a> Plan<'a> {
+    fn new(
+        input: &'a Input<'a>,
+        forms: Vec<Sexp>,
+        comments: Vec<(At, At)>,
+    ) -> Result<Self, Refusal> {
+        let src = input.source;
+        let mut plan = Plan {
+            input,
+            src,
+            version: input.version,
+            forms,
+            comments,
+            label: label_of(input.name),
+            defs: vec![],
+            globals: HashMap::new(),
+            taken: HashSet::new(),
+            aliases: HashMap::new(),
+            imports: vec![],
+            implements: vec![],
+            traits: HashMap::new(),
+            offered: HashMap::new(),
+            interface: HashMap::new(),
+            atoms: HashSet::new(),
+        };
+        plan.refusals()?;
+        plan.name_definitions()?;
+        plan.read_traits();
+        plan.read_interface()?;
+        Ok(plan)
+    }
+
+    // What has no exact form in Clarity 7 refuses the import.
+    fn refusals(&mut self) -> Result<(), Refusal> {
+        let src = self.src;
+        let version = self.version;
+        let mut found: Option<Refusal> = None;
+        let mut atoms = HashSet::new();
+        for form in &self.forms {
+            walk(form, &mut |s| {
+                if is_atom(s) {
+                    atoms.insert(s.text.clone());
+                }
+                if found.is_some() {
+                    return;
+                }
+                let at = Some(line(src, s.at));
+                match head(s) {
+                    "at-block" => {
+                        found = Some(refusal(
+                            at,
+                            "`at-block` reads the state of a past block: Clarity 5 removed it, \
+                             and no form of Clarity 7 reads the past",
+                        ))
+                    }
+                    "get-block-info?" if version <= 2 => {
+                        found = Some(refusal(
+                            at,
+                            "`get-block-info?` of Clarity 1 and 2 reads its height as a tenure \
+                             height since epoch 3.0, and no form of Clarity 3 and later maps a \
+                             tenure height to a block",
+                        ))
+                    }
+                    "with-stacking" => {
+                        found = Some(refusal(
+                            at,
+                            "the allowance `with-stacking` was removed in Clarity 6; Clarity 7 \
+                             has `with-staking`, which the import does not take for the same \
+                             allowance",
+                        ))
+                    }
+                    _ => {}
+                }
+            });
+        }
+        if let Some(r) = found {
+            return Err(r);
+        }
+        self.atoms = atoms;
+        // Names that Clarity 7 refuses.
+        let mut definitions = HashSet::new();
+        for form in &self.forms {
+            if let Some((_, name)) = defined(form) {
+                definitions.insert(name.to_owned());
+            }
+        }
+        for form in &self.forms {
+            let Some((h, name)) = defined(form) else {
+                continue;
+            };
+            let at = Some(line(src, form.at));
+            if primitive(name) {
+                return Err(refusal(
+                    at,
+                    format!(
+                        "`{name}` is the name of a Clarity primitive, which Clarity 7 refuses to \
+                         a definition: the contract cannot be deployed in Clarity 7 under the \
+                         names it publishes"
+                    ),
+                ));
+            }
+            if matches!(h, "define-public" | "define-read-only" | "define-private") {
+                for p in form.items[1].items.iter().skip(1) {
+                    let Some(n) = p.items.first().filter(|n| is_atom(n)) else {
+                        continue;
+                    };
+                    if definitions.contains(&n.text) || primitive(&n.text) {
+                        let what = if primitive(&n.text) {
+                            "a Clarity primitive"
+                        } else {
+                            "a definition of the contract"
+                        };
+                        return Err(refusal(
+                            at,
+                            format!(
+                                "the parameter `{}` of `{name}` has the name of {what}, which \
+                                 Clarity 7 refuses: no exact form keeps the interface",
+                                n.text
+                            ),
+                        ));
+                    }
+                }
+            }
+            // A binding named like a definition: Clarity 7 refuses it, and the VM of the
+            // versions that deployed it aborts when it runs.
+            let mut shadow = None;
+            walk(form, &mut |s| {
+                if shadow.is_some() {
+                    return;
+                }
+                for b in bindings(s) {
+                    if definitions.contains(&b.text) {
+                        shadow = Some(b.text.clone());
+                    }
+                }
+            });
+            if let Some(b) = shadow {
+                return Err(refusal(
+                    at,
+                    format!(
+                        "the binding `{b}` in `{name}` has the name of a definition of the \
+                         contract: Clarity 7 refuses it, and the VM aborts the call where it \
+                         runs"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    // The names of the definitions, in Lucid and in the Clarity written.
+    fn name_definitions(&mut self) -> Result<(), Refusal> {
+        let keep = self.input.keep_names;
+        // The Clarity names of the source, which a spelling of Lucid must not take.
+        let mut clarity: HashSet<String> = HashSet::new();
+        for form in &self.forms {
+            if let Some((_, n)) = defined(form) {
+                clarity.insert(n.to_owned());
+            }
+        }
+        let mut lucid_taken: HashSet<String> = HashSet::new();
+        let mut defs = vec![];
+        // The constants first: their new Clarity names join the names taken.
+        let mut constant_names: HashMap<usize, (String, String, bool)> = HashMap::new();
+        for (i, form) in self.forms.iter().enumerate() {
+            let Some(("define-constant", name)) = defined(form) else {
+                continue;
+            };
+            let base = if names::is_constant(name) {
+                name.to_owned()
+            } else {
+                let s = names::constant_spelling(name);
+                if names::is_constant(&s) {
+                    s
+                } else {
+                    format!("C_{s}")
+                }
+            };
+            let mut spelling = base.clone();
+            let mut n = 2;
+            while lucid_taken.contains(&spelling)
+                || (spelling != name && clarity.contains(&spelling))
+            {
+                spelling = format!("{base}_{n}");
+                n += 1;
+            }
+            lucid_taken.insert(spelling.clone());
+            let (published, at_name) = if keep || spelling == name {
+                (name.to_owned(), spelling != name)
+            } else {
+                (spelling.clone(), false)
+            };
+            constant_names.insert(i, (spelling, published, at_name));
+        }
+        let mut published_all: HashSet<String> = clarity.clone();
+        for (_, p, _) in constant_names.values() {
+            published_all.insert(p.clone());
+        }
+        for (i, form) in self.forms.iter().enumerate() {
+            let Some((h, name)) = defined(form) else {
+                defs.push(None);
+                continue;
+            };
+            let kind = match h {
+                "define-constant" => DefKind::Const,
+                "define-data-var" => DefKind::Var,
+                "define-map" => DefKind::Map,
+                "define-fungible-token" => DefKind::Ft,
+                "define-non-fungible-token" => DefKind::Nft,
+                "define-public" => DefKind::Function("public"),
+                "define-read-only" => DefKind::Function("readonly"),
+                "define-private" => DefKind::Function("private"),
+                "define-trait" => DefKind::Trait,
+                _ => {
+                    defs.push(None);
+                    continue;
+                }
+            };
+            if self.globals.insert(name.to_owned(), i).is_some() {
+                return Err(refusal(
+                    Some(line(self.src, form.at)),
+                    format!("`{name}` is defined twice"),
+                ));
+            }
+            let def = if kind == DefKind::Const {
+                let (lucid, published, at_name) = constant_names[&i].clone();
+                Def {
+                    kind,
+                    clarity: name.to_owned(),
+                    published,
+                    lucid,
+                    at_name,
+                }
+            } else {
+                let plain = names::spelled(name)
+                    .filter(|s| !s.starts_with('_') && !lucid_taken.contains(s));
+                let (lucid, at_name) = match plain {
+                    Some(s) => (s, false),
+                    None => {
+                        let base = names::snake_case(name).trim_start_matches('_').to_owned();
+                        let base = if base.is_empty() {
+                            "name".to_owned()
+                        } else {
+                            base
+                        };
+                        let fresh = fresh_spelling(&base, &|s: &str| {
+                            lucid_taken.contains(s)
+                                || published_all.contains(&names::kebab(s))
+                                || primitive(&names::kebab(s))
+                        });
+                        (fresh, true)
+                    }
+                };
+                lucid_taken.insert(lucid.clone());
+                published_all.insert(names::kebab(&lucid));
+                Def {
+                    kind,
+                    clarity: name.to_owned(),
+                    published: name.to_owned(),
+                    lucid,
+                    at_name,
+                }
+            };
+            defs.push(Some(def));
+        }
+        self.defs = defs;
+        self.taken = published_all;
+        for l in &lucid_taken {
+            self.taken.insert(names::kebab(l));
+        }
+        self.taken.extend(primitives().keys().cloned());
+        // The trait aliases, in PascalCase, a trait imported twice under one alias.
+        let mut types_taken: HashSet<String> = HashSet::from([self.label.clone()]);
+        let mut by_trait: HashMap<(String, String), String> = HashMap::new();
+        for form in &self.forms {
+            if head(form) != "use-trait" {
+                continue;
+            }
+            let [_, alias, path] = form.items.as_slice() else {
+                return Err(refusal(
+                    Some(line(self.src, form.at)),
+                    "`use-trait` takes an alias and a trait",
+                ));
+            };
+            let Some((contract, t)) = trait_path(&path.text) else {
+                return Err(refusal(
+                    Some(line(self.src, form.at)),
+                    format!("`{}` is not the path of a trait", path.text),
+                ));
+            };
+            let key = (contract.clone(), t.clone());
+            let lucid = match by_trait.get(&key) {
+                Some(l) => l.clone(),
+                None => {
+                    let base = names::type_spelling(&alias.text);
+                    let base = if names::is_type(&base) {
+                        base
+                    } else {
+                        format!("T{base}")
+                    };
+                    let mut l = base.clone();
+                    let mut n = 2;
+                    while types_taken.contains(&l) || self.taken.contains(&l) {
+                        l = format!("{base}{n}");
+                        n += 1;
+                    }
+                    types_taken.insert(l.clone());
+                    by_trait.insert(key, l.clone());
+                    match self.imports.iter_mut().find(|(c, _)| *c == contract) {
+                        Some((_, items)) => items.push((t.clone(), l.clone())),
+                        None => self
+                            .imports
+                            .push((contract.clone(), vec![(t.clone(), l.clone())])),
+                    }
+                    l
+                }
+            };
+            self.aliases
+                .insert(alias.text.clone(), (lucid, contract, t));
+        }
+        for form in &self.forms {
+            if head(form) != "impl-trait" {
+                continue;
+            }
+            let Some((contract, t)) = form.items.get(1).and_then(|p| trait_path(&p.text)) else {
+                return Err(refusal(
+                    Some(line(self.src, form.at)),
+                    "`impl-trait` takes the path of a trait",
+                ));
+            };
+            let alias = self
+                .aliases
+                .values()
+                .find(|(_, c, tr)| *c == contract && *tr == t)
+                .map(|(l, ..)| l.clone());
+            let written =
+                alias.unwrap_or_else(|| format!("{}::{}", contract_path(&contract), path_name(&t)));
+            if !self.implements.contains(&written) {
+                self.implements.push(written);
+            }
+        }
+        Ok(())
+    }
+
+    // The traits the contract names, and what the contracts it names offer.
+    fn read_traits(&mut self) {
+        for form in &self.forms {
+            if head(form) == "define-trait" {
+                if let Some((name, methods)) = trait_methods(form) {
+                    self.traits.insert(name, methods);
+                }
+            }
+        }
+        let mut offered: HashMap<String, Offered> = HashMap::new();
+        let shipped = names::SHIPPED
+            .iter()
+            .map(|(id, source, _)| (id.to_string(), source.to_string(), None));
+        let given = self
+            .input
+            .dependencies
+            .iter()
+            .map(|d| (d.name.clone(), d.source.clone(), d.interface.clone()));
+        for (name, source, interface) in shipped.chain(given) {
+            let mut o = Offered::default();
+            if let Ok(read) = Lexer::clarity_source(&source) {
+                for form in &read.forms {
+                    match defined(form) {
+                        Some(("define-public", n)) => {
+                            o.functions.insert(n.to_owned(), Some(true));
+                        }
+                        Some(("define-read-only", n)) => {
+                            o.functions.insert(n.to_owned(), None);
+                        }
+                        Some(("define-trait", _)) => {
+                            if let Some((t, methods)) = trait_methods(form) {
+                                o.traits.insert(t, methods);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if let Some(functions) = interface.as_ref().and_then(|i| i["functions"].as_array()) {
+                for f in functions {
+                    if let Some(n) = f["name"].as_str() {
+                        let response = f["outputs"]["type"].get("response").is_some();
+                        o.functions.insert(n.to_owned(), Some(response));
+                    }
+                }
+            }
+            offered.insert(name, o);
+        }
+        for (alias, (_, contract, t)) in &self.aliases {
+            let key = contract.trim_start_matches(['\'', '.']).to_owned();
+            if let Some(methods) = offered.get(&key).and_then(|o| o.traits.get(t)) {
+                self.traits.insert(alias.clone(), methods.clone());
+            }
+        }
+        self.offered = offered;
+    }
+
+    // The result of each function, from the interface.
+    fn read_interface(&mut self) -> Result<(), Refusal> {
+        let Some(interface) = self.input.interface else {
+            return Ok(());
+        };
+        let Some(functions) = interface["functions"].as_array() else {
+            return Err(refusal(None, "the interface given has no `functions`"));
+        };
+        for f in functions {
+            let (Some(name), Some(output)) = (f["name"].as_str(), f["outputs"].get("type")) else {
+                continue;
+            };
+            let ty = types::from_interface(output)
+                .map_err(|e| refusal(None, format!("the interface of `{name}`: {e}")))?;
+            self.interface.insert(name.to_owned(), ty);
+        }
+        Ok(())
+    }
+
+    // The return types that the interface gives, written in Lucid; those it does not give (no
+    // interface, or a trait reference, which it does not name) are inferred (D5).
+    fn declared_results(&self) -> HashMap<String, String> {
+        let mut out = HashMap::new();
+        for d in self.defs.iter().flatten() {
+            if !matches!(d.kind, DefKind::Function(_)) {
+                continue;
+            }
+            if let Some(ty) = self.interface.get(&d.clarity) {
+                if let Some(text) = lucid_type(ty) {
+                    out.insert(d.clarity.clone(), text);
+                }
+            }
+        }
+        out
+    }
+    fn inferred_wanted(&self) -> bool {
+        self.defs
+            .iter()
+            .flatten()
+            .filter(|d| matches!(d.kind, DefKind::Function(_)))
+            .any(|d| {
+                self.interface
+                    .get(&d.clarity)
+                    .is_none_or(|ty| lucid_type(ty).is_none())
+            })
+    }
+    // The results inferred by the type checker, where the interface gives none: a trait
+    // reference in it is the one inferred. A function whose result is not inferred is kept in
+    // Clarity, with the type error found in it, if any.
+    fn infer_results(
+        &self,
+        results: &mut HashMap<String, String>,
+        compiled: &Compiled,
+        written: &Written,
+        fallen: &mut BTreeMap<usize, String>,
+    ) {
+        for (i, d) in self.defs.iter().enumerate() {
+            let Some(d) = d else { continue };
+            if !matches!(d.kind, DefKind::Function(_))
+                || results.contains_key(&d.clarity)
+                || fallen.contains_key(&i)
+            {
+                continue;
+            }
+            let found = compiled.values.get(&d.clarity);
+            let ty = match (self.interface.get(&d.clarity), found) {
+                (Some(declared), Some(found)) => with_traits(declared, found),
+                (None, Some(found)) => Some(found.clone()),
+                _ => None,
+            };
+            if let Some(text) = ty.as_ref().and_then(lucid_type) {
+                results.insert(d.clarity.clone(), text);
+                continue;
+            }
+            let decl = written.decls.iter().find(|x| x.forms.contains(&i));
+            let error = decl.and_then(|x| {
+                compiled
+                    .type_errors
+                    .iter()
+                    .find(|(at, _)| x.at <= *at && *at < x.end)
+            });
+            let reason = match error {
+                Some((_, m)) => format!("lucidc: {m}"),
+                None if self.interface.contains_key(&d.clarity) => {
+                    "return type: its result holds a trait reference that the type checker does \
+                     not name"
+                        .to_owned()
+                }
+                None => "return type: the type checker does not infer it, and no interface \
+                         gives it"
+                    .to_owned(),
+            };
+            fallen.insert(i, reason);
+        }
+    }
+
+    // How Lucid refers to a definition: its spelling, or, kept in Clarity, the spelling whose
+    // conversion is its name.
+    fn reference(&self, clarity: &str, fallen: &BTreeMap<usize, String>) -> Option<String> {
+        let i = *self.globals.get(clarity)?;
+        let d = self.defs[i].as_ref()?;
+        Some(if fallen.contains_key(&i) {
+            names::writing(&d.published)
+        } else {
+            d.lucid.clone()
+        })
+    }
+    fn def(&self, clarity: &str) -> Option<&Def> {
+        self.defs[*self.globals.get(clarity)?].as_ref()
+    }
+}
+
+// The bindings a form introduces: those of a `let`, the names of the branches of a `match`.
+fn bindings(s: &Sexp) -> Vec<&Sexp> {
+    match head(s) {
+        "let" => s
+            .items
+            .get(1)
+            .map(|b| {
+                b.items
+                    .iter()
+                    .filter_map(|pair| pair.items.first().filter(|n| is_atom(n)))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        "match" => match s.items.len() {
+            5 => vec![&s.items[2]],
+            6 => vec![&s.items[2], &s.items[4]],
+            _ => vec![],
+        },
+        _ => vec![],
+    }
+}
+// `'SP….contract.trait` or `.contract.trait`: the contract (as the source writes it) and the trait.
+fn trait_path(text: &str) -> Option<(String, String)> {
+    let (contract, t) = text.rsplit_once('.')?;
+    if contract.is_empty() || t.is_empty() || !(text.starts_with('\'') || text.starts_with('.')) {
+        return None;
+    }
+    if contract.starts_with('\'') && !contract.contains('.') {
+        return None;
+    }
+    Some((contract.to_owned(), t.to_owned()))
+}
+// A contract or trait name in a path: as written, or between backticks.
+fn path_name(n: &str) -> String {
+    let b = n.as_bytes();
+    let plain = b.first().is_some_and(u8::is_ascii_alphabetic)
+        && !n.ends_with('-')
+        && !n.contains("--")
+        && b.iter()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'));
+    if plain {
+        n.to_owned()
+    } else {
+        format!("`{n}`")
+    }
+}
+// A contract principal as Lucid writes it: `.name`, `'ADDRESS.name`.
+fn contract_path(text: &str) -> String {
+    if let Some(n) = text.strip_prefix('.') {
+        return format!(".{}", path_name(n));
+    }
+    match text.split_once('.') {
+        Some((a, n)) => format!("{a}.{}", path_name(n)),
+        None => text.to_owned(),
+    }
+}
+// The methods of a `define-trait`, and whether each returns a response.
+fn trait_methods(form: &Sexp) -> Option<(String, HashMap<String, bool>)> {
+    let name = form.items.get(1).filter(|n| is_atom(n))?;
+    let mut methods = HashMap::new();
+    for m in &form.items.get(2)?.items {
+        let (Some(n), Some(result)) = (m.items.first(), m.items.get(2)) else {
+            continue;
+        };
+        methods.insert(n.text.clone(), head(result) == "response");
+    }
+    Some((name.text.clone(), methods))
+}
+// The label of the contract, in PascalCase with one capital per word.
+fn label_of(name: &str) -> String {
+    let spelled = names::type_spelling(name);
+    let mut out = String::new();
+    let mut previous_capital = false;
+    for c in spelled.chars() {
+        let capital = c.is_ascii_uppercase();
+        if capital && previous_capital {
+            out.push(c.to_ascii_lowercase());
+            previous_capital = false;
+        } else {
+            out.push(c);
+            previous_capital = capital;
+        }
+    }
+    if !out.starts_with(|c: char| c.is_ascii_uppercase()) {
+        out = format!("C{out}");
+        if out.chars().nth(1).is_some_and(|c| c.is_ascii_uppercase()) {
+            out = format!("C{}", out[1..].to_ascii_lowercase());
+        }
+    }
+    out
+}
+// The first spelling `base`, `base_2`, `base_3`… that `taken` refuses.
+fn fresh_spelling(base: &str, taken: &dyn Fn(&str) -> bool) -> String {
+    let fine = |s: &str| names::spelled(&names::kebab(s)).as_deref() == Some(s) && !taken(s);
+    if fine(base) {
+        return base.to_owned();
+    }
+    (2..)
+        .map(|n| format!("{base}_{n}"))
+        .find(|s| fine(s))
+        .expect("a fresh name")
+}
+// A type as Lucid writes it; `None` when a part is unknown or a trait reference unnamed. The
+// type Clarity could not determine (`none` in an interface: the error side of a function that
+// never fails) is written `uint`: a return type is checked, then erased, and admits it.
+fn lucid_type(ty: &Ty) -> Option<String> {
+    Some(match ty {
+        Ty::Unknown => return None,
+        Ty::No => "uint".into(),
+        Ty::Int => "int".into(),
+        Ty::Uint => "uint".into(),
+        Ty::Bool => "bool".into(),
+        Ty::Principal | Ty::Contract(_) => "principal".into(),
+        Ty::Trait(alias) if &**alias == "_" => return None,
+        Ty::Trait(alias) => format!("Trait<{alias}>"),
+        Ty::Buff(n) => format!("Buff<{n}>"),
+        Ty::Ascii(n) => format!("Ascii<{n}>"),
+        Ty::Utf8(n) => format!("Utf8<{n}>"),
+        Ty::List(item, n) => format!("List<{}, {n}>", lucid_type(item)?),
+        Ty::Optional(inner) => format!("{}?", lucid_type(inner)?),
+        Ty::Response(ok, err) => format!("Result<{}, {}>", lucid_type(ok)?, lucid_type(err)?),
+        Ty::Tuple(fields) => {
+            let mut parts = vec![];
+            for f in fields.iter() {
+                parts.push(format!(
+                    "{}: {}",
+                    names::field_writing(&f.name),
+                    lucid_type(&f.ty)?
+                ));
+            }
+            format!("{{ {} }}", parts.join(", "))
+        }
+        Ty::Sub(bound) => return lucid_type(bound),
+    })
+}
+// The type of the interface, each trait reference in it replaced by the one inferred.
+fn with_traits(declared: &Ty, found: &Ty) -> Option<Ty> {
+    let found = match found {
+        Ty::Sub(b) => b,
+        other => other,
+    };
+    Some(match (declared, found) {
+        (Ty::Trait(_), Ty::Trait(alias)) => Ty::Trait(alias.clone()),
+        (Ty::Trait(_), _) => return None,
+        (Ty::List(a, n), Ty::List(b, _)) => types::list(with_traits(a, b)?, *n),
+        (Ty::Optional(a), Ty::Optional(b)) => types::optional(with_traits(a, b)?),
+        (Ty::Response(a, e), Ty::Response(b, f)) => {
+            types::response(with_traits(a, b)?, with_traits(e, f)?)
+        }
+        (Ty::Tuple(fs), Ty::Tuple(gs)) => {
+            let mut out = vec![];
+            for f in fs.iter() {
+                let g = gs.iter().find(|g| g.name == f.name);
+                let ty = match g {
+                    Some(g) => with_traits(&f.ty, &g.ty)?,
+                    None => f.ty.clone(),
+                };
+                out.push(types::clarity_field(&f.name, ty));
+            }
+            types::tuple(out)
+        }
+        (declared, _) => declared.clone(),
+    })
+}
+
+// ---- One writing of the contract ----
+
+// A declaration of the text written: its range, the forms it comes from, and whether it is a
+// `clarity` block.
+struct Decl {
+    at: At,
+    end: At,
+    forms: Vec<usize>,
+    clarity: bool,
+}
+struct Written {
+    text: String,
+    decls: Vec<Decl>,
+    notes: Vec<Note>,
+    // Definitions that the converter itself cannot write, with the reason.
+    fallen: Vec<(usize, String)>,
+    comments_kept: usize,
+}
+// Where a block of Lucid stands: the body of a function (its value is the result), a value
+// read, or statements whose value is dropped.
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Terminal,
+    Value,
+    Statement,
+}
+// What reads the value of an `as-contract`.
+enum AsContract {
+    Plain,
+    Try,
+    Unwrap(String),
+    Panic,
+    Tail,
+}
+// Precedences of the grammar of Lucid, from the loosest.
+const LOOSE: u8 = 0;
+const COALESCE: u8 = 1;
+const OR: u8 = 2;
+const AND: u8 = 3;
+const EQ: u8 = 4;
+const CMP: u8 = 5;
+const BOR: u8 = 6;
+const BXOR: u8 = 7;
+const BAND: u8 = 8;
+const SHIFT: u8 = 9;
+const SUM: u8 = 10;
+const PROD: u8 = 11;
+const POW: u8 = 12;
+const UNARY: u8 = 13;
+const POSTFIX: u8 = 14;
+const PRIMARY: u8 = 15;
+type Expr = (String, u8);
+fn paren((text, p): Expr, need: u8) -> String {
+    if p >= need {
+        text
+    } else {
+        format!("({text})")
+    }
+}
+
+struct Pass<'p> {
+    plan: &'p Plan<'p>,
+    fallen: &'p BTreeMap<usize, String>,
+    results: &'p HashMap<String, String>,
+    // Every return type written `LucidImportResult`, for the type checker to infer it.
+    unknown_results: bool,
+    notes: Vec<Note>,
+    // The comments, by index: those written so far.
+    used: Vec<bool>,
+    // The definition being written: its bindings, by Clarity name, innermost last, and their
+    // Lucid spellings; whether each binding holds a response, when known.
+    scope: Vec<(String, String, Option<bool>)>,
+    // The function written: its Clarity name, and whether its error side is a `uint`.
+    function: Option<(String, bool)>,
+    // Comment lines for the next statement written (a migration to review).
+    pending: Vec<String>,
+    // The Clarity name of the definition being written.
+    current: Option<String>,
+    // The migrations of the definition being written.
+    migrations: Vec<Note>,
+    counter: usize,
+}
+
+impl<'p> Pass<'p> {
+    fn new(
+        plan: &'p Plan<'p>,
+        fallen: &'p BTreeMap<usize, String>,
+        results: &'p HashMap<String, String>,
+    ) -> Self {
+        Pass {
+            plan,
+            fallen,
+            results,
+            unknown_results: false,
+            notes: vec![],
+            used: vec![false; plan.comments.len()],
+            scope: vec![],
+            function: None,
+            pending: vec![],
+            current: None,
+            migrations: vec![],
+            counter: 0,
+        }
+    }
+    fn src(&self) -> &'p str {
+        self.plan.src
+    }
+
+    fn write(mut self) -> Result<Written, Refusal> {
+        let plan = self.plan;
+        let forms = &plan.forms;
+        // Each declaration, the forms it comes from, whether it is Clarity, and whether a blank
+        // line stands before it in the source.
+        let mut body: Vec<(String, Vec<usize>, bool, bool)> = vec![];
+        let mut header: Vec<String> = self.file_header();
+        let mut fallen_now: Vec<(usize, String)> = vec![];
+        let mut i = 0;
+        while i < forms.len() {
+            let form = &forms[i];
+            let lead = self.leading(i);
+            let h = head(form);
+            if h == "use-trait" || h == "impl-trait" {
+                header.extend(lead);
+                self.trailing_into(form, &mut header, true);
+                i += 1;
+                continue;
+            }
+            let reason = match self.fallen.get(&i) {
+                Some(r) => Some(r.clone()),
+                None => match self.declaration(i) {
+                    Ok(text) => {
+                        let mut lines = lead;
+                        let mut text = text;
+                        if let Some(c) = self.trailing(form) {
+                            text.push(' ');
+                            text.push_str(&c);
+                        }
+                        lines.push(text);
+                        self.notes.append(&mut self.migrations);
+                        body.push((lines.join("\n"), vec![i], false, self.blank_before(i)));
+                        i += 1;
+                        continue;
+                    }
+                    Err(reason) => {
+                        self.migrations.clear();
+                        fallen_now.push((i, reason.clone()));
+                        Some(reason)
+                    }
+                },
+            };
+            let reason = reason.unwrap_or_default();
+            // Consecutive top-level expressions with one reason share a block.
+            let mut last = i;
+            if defined(form).is_none() {
+                while last + 1 < forms.len()
+                    && defined(&forms[last + 1]).is_none()
+                    && !matches!(head(&forms[last + 1]), "use-trait" | "impl-trait")
+                    && self.fallen.get(&(last + 1)).map_or_else(
+                        || top_level_reason(&forms[last + 1]).as_deref() == Some(reason.as_str()),
+                        |r| *r == reason,
+                    )
+                {
+                    last += 1;
+                }
+            }
+            let block = self.block_text(i, last, &reason)?;
+            let mut lines = lead;
+            lines.push(block);
+            body.push((
+                lines.join("\n"),
+                (i..=last).collect(),
+                true,
+                self.blank_before(i),
+            ));
+            i = last + 1;
+        }
+        // The comments after the last form.
+        let tail = self.claim(self.src().len());
+        // The text: the imports, the contract and its declarations.
+        let mut text = String::new();
+        for c in &header {
+            text.push_str(c);
+            text.push('\n');
+        }
+        for (contract, items) in &plan.imports {
+            let items: Vec<String> = items
+                .iter()
+                .map(|(t, alias)| format!("{} as {alias}", path_name(t)))
+                .collect();
+            text.push_str(&format!(
+                "import {{ {} }} from {};\n",
+                items.join(", "),
+                contract_path(contract)
+            ));
+        }
+        if !plan.imports.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&format!("contract {}", plan.label));
+        if !plan.implements.is_empty() {
+            text.push_str(&format!(" implements {}", plan.implements.join(", ")));
+        }
+        text.push_str(" {\n");
+        let mut decls = vec![];
+        let mut tall = false;
+        for (k, (decl, forms, clarity, blank)) in body.into_iter().enumerate() {
+            // A blank line where the source has one, and around a declaration of several lines.
+            let lines = decl
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .count()
+                > 1;
+            if k > 0 && (blank || lines || tall) {
+                text.push('\n');
+            }
+            tall = lines;
+            let at = text.len();
+            text.push_str(&decl);
+            decls.push(Decl {
+                at,
+                end: text.len(),
+                forms,
+                clarity,
+            });
+            text.push('\n');
+        }
+        for c in tail {
+            text.push_str(&c);
+            text.push('\n');
+        }
+        text.push_str("}\n");
+        let comments_kept = self.used.iter().filter(|u| **u).count();
+        Ok(Written {
+            text,
+            decls,
+            notes: self.notes,
+            fallen: fallen_now,
+            comments_kept,
+        })
+    }
+
+    // ---- Comments ----
+
+    // The comments before `limit` not yet written, as `//` lines.
+    fn claim(&mut self, limit: At) -> Vec<String> {
+        let mut out = vec![];
+        for (k, &(at, end)) in self.plan.comments.iter().enumerate() {
+            if at >= limit {
+                break;
+            }
+            if !self.used[k] {
+                self.used[k] = true;
+                out.push(lucid_comment(&self.plan.src[at..end]));
+            }
+        }
+        out
+    }
+    // Whether a blank line stands between the form `i` (or the comments before it) and the line of
+    // the form before it.
+    fn blank_before(&self, i: usize) -> bool {
+        let src = self.plan.src;
+        let Some(previous) = i.checked_sub(1).map(|p| &self.plan.forms[p]) else {
+            return false;
+        };
+        let after = end(previous);
+        let start = src[after..].find('\n').map_or(src.len(), |n| after + n);
+        let stop = src[start..]
+            .find(|c: char| !c.is_whitespace())
+            .map_or(src.len(), |n| start + n);
+        src[start..stop].matches('\n').count() >= 2
+    }
+    // The comments at the head of the file, apart from the first form by a blank line: they stand
+    // before the contract.
+    fn file_header(&mut self) -> Vec<String> {
+        let plan = self.plan;
+        let first = plan.forms.first().map_or(plan.src.len(), |f| f.at);
+        let before: Vec<(At, At)> = plan
+            .comments
+            .iter()
+            .copied()
+            .take_while(|(at, _)| *at < first)
+            .collect();
+        // Between two comments, or a comment and the form, only spaces: a blank line is two
+        // line breaks.
+        let blank = |from: At, to: At| plan.src[from..to].matches('\n').count() >= 2;
+        let mut cut = 0;
+        for (k, &(_, e)) in before.iter().enumerate() {
+            let next = before.get(k + 1).map_or(first, |c| c.0);
+            if blank(e, next) {
+                cut = k + 1;
+            }
+        }
+        let limit = before.get(cut).map_or(first, |c| c.0);
+        if cut == 0 {
+            return vec![];
+        }
+        self.claim(limit)
+    }
+    // The comments before the top-level form `i`, but the one on the line of the form before.
+    fn leading(&mut self, i: usize) -> Vec<String> {
+        if i > 0 {
+            let previous = &self.plan.forms[i - 1];
+            let _ = self.trailing(previous);
+        }
+        self.claim(self.plan.forms[i].at)
+    }
+    // The comment on the line of the end of `form`, after it, when there is one and it is not
+    // written yet: the closing parentheses of the forms around it may stand between them.
+    fn trailing(&mut self, form: &Sexp) -> Option<String> {
+        let src = self.plan.src;
+        let after = end(form);
+        let k = self.plan.comments.iter().position(|&(at, _)| at >= after)?;
+        let (at, stop) = self.plan.comments[k];
+        if self.used[k]
+            || src[after..at]
+                .chars()
+                .any(|c| !matches!(c, ' ' | '\t' | ')'))
+        {
+            return None;
+        }
+        self.used[k] = true;
+        Some(lucid_comment(&src[at..stop]))
+    }
+    fn trailing_into(&mut self, form: &Sexp, lines: &mut Vec<String>, own_line: bool) {
+        if let Some(c) = self.trailing(form) {
+            match lines.last_mut() {
+                Some(last) if !own_line => {
+                    last.push(' ');
+                    last.push_str(&c);
+                }
+                _ => lines.push(c),
+            }
+        }
+    }
+    // A statement written from the form `src`: the comments before it and inside it first, then
+    // the lines of the statement, the comment on its line after it.
+    fn statement(
+        &mut self,
+        out: &mut Vec<String>,
+        src: &Sexp,
+        write: impl FnOnce(&mut Self) -> R<Vec<String>>,
+    ) -> R<()> {
+        let lead = self.claim(src.at);
+        let lines = write(self)?;
+        let inside = self.claim(end(src));
+        out.extend(lead);
+        out.extend(inside);
+        out.append(&mut self.pending);
+        let had = !lines.is_empty();
+        out.extend(lines);
+        if had {
+            self.trailing_into(src, out, false);
+        }
+        Ok(())
+    }
+
+    // ---- Clarity blocks ----
+
+    // The forms `first..=last`, kept in Clarity: migrated to Clarity 7, the constants and the
+    // trait aliases under their names in the contract written, under the line of the reason.
+    fn block_text(&mut self, first: usize, last: usize, reason: &str) -> Result<String, Refusal> {
+        let plan = self.plan;
+        let src = plan.src;
+        let at = plan.forms[first].at;
+        let mut stop = end(&plan.forms[last]);
+        // The comment on the line of the last form stays with it, in the block.
+        if let Some(k) = plan.comments.iter().position(|&(c, _)| c >= stop) {
+            let (c, e) = plan.comments[k];
+            if !src[stop..c].contains('\n') {
+                stop = e;
+            }
+        }
+        // The comments inside are kept in Clarity.
+        for (k, &(c, _)) in plan.comments.iter().enumerate() {
+            if c >= at && c < stop {
+                self.used[k] = true;
+            }
+        }
+        let mut edits: Vec<(At, At, String)> = vec![];
+        for form in &plan.forms[first..=last] {
+            let mut m = Migrate {
+                pass: self,
+                edits: vec![],
+                notes: vec![],
+            };
+            m.form(form)
+                .map_err(|e| refusal(Some(line(src, form.at)), e))?;
+            let Migrate {
+                edits: e, notes, ..
+            } = m;
+            edits.extend(e);
+            self.notes.extend(notes);
+            let name = defined(form).map(|(_, n)| n.to_owned());
+            self.notes.push(Note {
+                line: line(src, form.at),
+                kind: Kind::Clarity,
+                definition: name,
+                reason: reason.to_owned(),
+            });
+        }
+        edits.sort_by_key(|e| std::cmp::Reverse(e.0));
+        let mut raw = src[at..stop].to_owned();
+        for (s, e, rep) in edits {
+            raw.replace_range(s - at..e - at, &rep);
+        }
+        // Each line under the indentation of the block, unless a string spans lines.
+        let multiline_string = (first..=last).any(|i| {
+            let mut found = false;
+            walk(&plan.forms[i], &mut |s| {
+                found |= is_atom(s) && s.text.contains('"') && s.text.contains('\n');
+            });
+            found
+        });
+        let raw = if multiline_string {
+            raw
+        } else {
+            raw.lines()
+                .map(|l| {
+                    if l.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!("        {l}")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let reason = reason.replace('\n', " ");
+        // The closing brace at the indentation of the contract's declarations: the formatter
+        // keeps a block as written.
+        Ok(format!("// {MARK}: {reason}\nclarity {{\n{raw}\n    }}"))
+    }
+
+    // ---- Declarations ----
+
+    fn reference(&self, clarity: &str) -> Option<String> {
+        self.plan.reference(clarity, self.fallen)
+    }
+    fn declaration(&mut self, i: usize) -> R<String> {
+        let plan = self.plan;
+        let form = &plan.forms[i];
+        self.scope.clear();
+        self.function = None;
+        self.pending.clear();
+        self.migrations.clear();
+        let Some(def) = plan.defs[i].as_ref() else {
+            return Err(top_level_reason(form).unwrap_or_default());
+        };
+        self.current = Some(def.clarity.clone());
+        let it = &form.items;
+        let attribute = if def.at_name {
+            format!("@name(\"{}\") ", def.published)
+        } else {
+            String::new()
+        };
+        let lucid = &def.lucid;
+        let text = match def.kind {
+            DefKind::Const => {
+                let [_, _, value] = it.as_slice() else {
+                    return Err("a constant takes a name and a value".into());
+                };
+                let v = self.expr(value)?.0;
+                format!("{attribute}const {lucid} = {v};")
+            }
+            DefKind::Var => {
+                let [_, _, ty, value] = it.as_slice() else {
+                    return Err("a data variable takes a name, a type and a value".into());
+                };
+                let t = self.ctype(ty)?;
+                let v = self.expr(value)?.0;
+                format!("{attribute}state {lucid}: {t} = {v};")
+            }
+            DefKind::Map => {
+                let [_, _, k, v] = it.as_slice() else {
+                    return Err("a map takes a name, a key type and a value type".into());
+                };
+                format!(
+                    "{attribute}map {lucid}: Map<{}, {}>;",
+                    self.ctype(k)?,
+                    self.ctype(v)?
+                )
+            }
+            DefKind::Ft => match it.as_slice() {
+                [_, _] => format!("{attribute}fungible {lucid}: Token;"),
+                [_, _, cap] => {
+                    let cap = self.expr(cap)?.0;
+                    format!("{attribute}fungible {lucid}: Token(max_supply: {cap});")
+                }
+                _ => return Err("a fungible token takes a name and a supply cap".into()),
+            },
+            DefKind::Nft => {
+                let [_, _, ty] = it.as_slice() else {
+                    return Err("a non-fungible token takes a name and a type".into());
+                };
+                format!(
+                    "{attribute}nonfungible {lucid}: Token<{}>;",
+                    self.ctype(ty)?
+                )
+            }
+            DefKind::Trait => self.define_trait(form, def)?,
+            DefKind::Function(visibility) => self.function(form, def, visibility, &attribute)?,
+        };
+        // The comments inside a declaration that holds no statement stand before it.
+        let mut lines = self.claim(end(form));
+        lines.append(&mut self.pending);
+        lines.push(text);
+        Ok(lines.join("\n"))
+    }
+
+    fn define_trait(&mut self, form: &Sexp, def: &Def) -> R<String> {
+        if def.at_name {
+            return Err(format!(
+                "the trait `{}` has no Lucid spelling, and a trait takes no `@name`",
+                def.clarity
+            ));
+        }
+        let Some(methods) = form.items.get(2) else {
+            return Err("a trait takes its methods".into());
+        };
+        let mut lines = vec![];
+        for m in &methods.items {
+            let [n, params, result] = m.items.as_slice() else {
+                return Err("a method of a trait takes a name, its parameters and a result".into());
+            };
+            let Some(spelled) = names::spelled(&n.text).filter(|s| !s.starts_with('_')) else {
+                return Err(format!(
+                    "the method `{}` has no Lucid spelling, and a method takes no `@name`",
+                    n.text
+                ));
+            };
+            let mut ps = vec![];
+            for (k, p) in params.items.iter().enumerate() {
+                ps.push(format!("arg{}: {}", k + 1, self.ctype(p)?));
+            }
+            lines.push(format!(
+                "fn {spelled}({}): {};",
+                ps.join(", "),
+                self.ctype(result)?
+            ));
+        }
+        Ok(format!("trait {} {{\n{}\n}}", def.lucid, lines.join("\n")))
+    }
+
+    fn function(&mut self, form: &Sexp, def: &Def, visibility: &str, attribute: &str) -> R<String> {
+        let signature = &form.items[1];
+        let result = if self.unknown_results {
+            UNKNOWN_RESULT.to_owned()
+        } else {
+            match self.results.get(&def.clarity) {
+                Some(r) => r.clone(),
+                None => return Err("the return type is not known".into()),
+            }
+        };
+        let error_uint = self
+            .plan
+            .interface
+            .get(&def.clarity)
+            .is_some_and(|t| matches!(t, Ty::Response(_, e) if matches!(**e, Ty::Uint)))
+            || result.ends_with(", uint>") && result.starts_with("Result<");
+        self.function = Some((def.clarity.clone(), error_uint));
+        let mut params = vec![];
+        for p in signature.items.iter().skip(1) {
+            let [n, ty] = p.items.as_slice() else {
+                return Err("a parameter takes a name and a type".into());
+            };
+            let t = self.ctype(ty)?;
+            // A parameter is published: its own spelling, or `@name`. A name that ends with `_`
+            // is spelled with a leading `_`, which Lucid reads as ignored: when it is not read.
+            let read = form.items[2..].iter().any(|b| {
+                let mut found = false;
+                walk(b, &mut |s| found |= atom_is(s, &n.text));
+                found
+            });
+            let plain = names::spelled(&n.text).filter(|s| {
+                (!s.starts_with('_') || !read)
+                    && !self.plan.taken.contains(&n.text)
+                    && !self.scope.iter().any(|(_, l, _)| l == s)
+            });
+            let response = (head(ty) == "response").then_some(true);
+            let (lucid, attr) = match plain {
+                Some(s) => (s, String::new()),
+                None => {
+                    let base = names::snake_case(&n.text)
+                        .trim_start_matches('_')
+                        .to_owned();
+                    let fresh = self.fresh_binding(&base);
+                    (fresh, format!("@name(\"{}\") ", n.text))
+                }
+            };
+            self.scope.push((n.text.clone(), lucid.clone(), response));
+            params.push(format!("{attr}{lucid}: {t}"));
+        }
+        let body: Vec<&Sexp> = form.items.iter().skip(2).collect();
+        if body.is_empty() {
+            return Err("a function takes a body".into());
+        }
+        let mut lines = self.block(&body, Mode::Terminal)?;
+        // The comments left inside the function stand at the end of its body.
+        lines.extend(self.claim(end(form)));
+        Ok(format!(
+            "{attribute}{visibility} fn {}({}): {result} {{\n{}\n}}",
+            def.lucid,
+            params.join(", "),
+            lines.join("\n")
+        ))
+    }
+
+    // ---- Types ----
+
+    fn ctype(&self, t: &Sexp) -> R<String> {
+        if is_atom(t) {
+            let a = t.text.as_str();
+            return match a {
+                "int" | "uint" | "bool" | "principal" => Ok(a.to_owned()),
+                _ => match a.strip_prefix('<').and_then(|x| x.strip_suffix('>')) {
+                    Some(alias) => match self.plan.aliases.get(alias) {
+                        Some((l, ..)) => Ok(format!("Trait<{l}>")),
+                        None => Err(format!(
+                            "the trait `{alias}` is defined by the contract: Lucid names an \
+                             imported trait only"
+                        )),
+                    },
+                    None => Err(format!("unknown type `{a}`")),
+                },
+            };
+        }
+        if is_tuple(t) {
+            return self.tuple_type(t.items.chunks(2).map(|c| (&c[0], c.get(1))));
+        }
+        let a = args(t);
+        match (head(t), a) {
+            ("buff", [n]) => Ok(format!("Buff<{}>", bound(n)?)),
+            ("string-ascii", [n]) => Ok(format!("Ascii<{}>", bound(n)?)),
+            ("string-utf8", [n]) => Ok(format!("Utf8<{}>", bound(n)?)),
+            ("list", [n, item]) => Ok(format!("List<{}, {}>", self.ctype(item)?, bound(n)?)),
+            ("optional", [inner]) => Ok(format!("{}?", self.ctype(inner)?)),
+            ("response", [ok, err]) => {
+                Ok(format!("Result<{}, {}>", self.ctype(ok)?, self.ctype(err)?))
+            }
+            ("tuple", fields) => {
+                self.tuple_type(fields.iter().map(|f| (&f.items[0], f.items.get(1))))
+            }
+            // Clarity 1: `((name type) …)`.
+            ("", fields) if !t.items.is_empty() && t.items.iter().all(|p| p.items.len() == 2) => {
+                let _ = fields;
+                self.tuple_type(t.items.iter().map(|f| (&f.items[0], f.items.get(1))))
+            }
+            _ => Err(format!("unknown type `{}`", t.text)),
+        }
+    }
+    fn tuple_type<'s>(
+        &self,
+        fields: impl Iterator<Item = (&'s Sexp, Option<&'s Sexp>)>,
+    ) -> R<String> {
+        let mut parts = vec![];
+        for (k, v) in fields {
+            let v = v.ok_or("a field of a tuple type takes a type")?;
+            if !is_atom(k) {
+                return Err("a field of a tuple type is a name".into());
+            }
+            parts.push(format!(
+                "{}: {}",
+                names::field_writing(&k.text),
+                self.ctype(v)?
+            ));
+        }
+        if parts.is_empty() {
+            return Err("an empty tuple type".into());
+        }
+        Ok(format!("{{ {} }}", parts.join(", ")))
+    }
+
+    // ---- Bindings ----
+
+    fn lookup(&self, clarity: &str) -> Option<&(String, String, Option<bool>)> {
+        self.scope.iter().rev().find(|(c, ..)| c == clarity)
+    }
+    // A Lucid spelling for a binding of the Clarity name `clarity`: its own when it has one
+    // that no other name takes.
+    fn bind(&mut self, clarity: &str, response: Option<bool>) -> String {
+        let own = names::spelled(clarity).filter(|s| {
+            !s.starts_with('_')
+                && names::kebab(s) == clarity
+                && !primitive(clarity)
+                && !self.scope.iter().any(|(_, l, _)| l == s)
+                && !self.plan.taken.contains(clarity)
+        });
+        let lucid = match own {
+            Some(s) => s,
+            None => {
+                let base = names::snake_case(clarity)
+                    .trim_start_matches('_')
+                    .to_owned();
+                self.fresh_binding(&base)
+            }
+        };
+        self.scope
+            .push((clarity.to_owned(), lucid.clone(), response));
+        lucid
+    }
+    fn fresh_binding(&self, base: &str) -> String {
+        let base = if base.is_empty() { "value" } else { base };
+        let scope = &self.scope;
+        let plan = self.plan;
+        fresh_spelling(base, &|s: &str| {
+            let k = names::kebab(s);
+            scope.iter().any(|(c, l, _)| l == s || *c == k) || plan.taken.contains(&k)
+        })
+    }
+
+    // ---- Blocks ----
+
+    // The lines of a block of Lucid holding the forms of a sequence (a body, a `begin`, the
+    // body of a `let`): the forms but the last as statements, then the last as the block ends
+    // in `mode`.
+    fn block(&mut self, forms: &[&Sexp], mode: Mode) -> R<Vec<String>> {
+        let depth = self.scope.len();
+        let mut out = vec![];
+        self.sequence(&mut out, forms, mode)?;
+        self.scope.truncate(depth);
+        Ok(out)
+    }
+    fn sequence(&mut self, out: &mut Vec<String>, forms: &[&Sexp], mode: Mode) -> R<()> {
+        let Some((last, before)) = forms.split_last() else {
+            return Err("an empty sequence".into());
+        };
+        for g in before {
+            self.statement(out, g, |p| p.stmt(g))?;
+        }
+        match (head(last), mode) {
+            ("begin", _) if last.items.len() > 1 => {
+                let inner: Vec<&Sexp> = args(last).iter().collect();
+                let lead = self.claim(last.at);
+                out.extend(lead);
+                self.sequence(out, &inner, mode)
+            }
+            ("let", _) if last.items.len() > 2 => {
+                let lead = self.claim(last.at);
+                out.extend(lead);
+                self.let_bindings(out, &last.items[1])?;
+                let inner: Vec<&Sexp> = last.items.iter().skip(2).collect();
+                self.sequence(out, &inner, mode)
+            }
+            (_, Mode::Statement) => self.statement(out, last, |p| p.stmt(last)),
+            (_, mode) => self.statement(out, last, |p| p.tail(last, mode)),
+        }
+    }
+    // The bindings of a `let`, each a `let` statement, in order.
+    fn let_bindings(&mut self, out: &mut Vec<String>, bindings: &Sexp) -> R<()> {
+        if !is_list(bindings) {
+            return Err("the bindings of a `let` are a list".into());
+        }
+        for b in &bindings.items {
+            let [n, value] = b.items.as_slice() else {
+                return Err("a binding of a `let` takes a name and a value".into());
+            };
+            if !is_atom(n) {
+                return Err("a binding of a `let` takes a name".into());
+            }
+            self.statement(out, b, |p| {
+                let mut lines = vec![];
+                let mut value = value;
+                // `(let ((x (begin a b c))) …)`: the statements first, then `x` bound to the
+                // last value, which Clarity evaluates in that order.
+                loop {
+                    match head(value) {
+                        "begin" if value.items.len() > 2 => {
+                            for x in &args(value)[..args(value).len() - 1] {
+                                p.statement(&mut lines, x, |q| q.stmt(x))?;
+                            }
+                            value = value.items.last().expect("an item");
+                        }
+                        "begin" if value.items.len() == 2 => value = &value.items[1],
+                        "let" if value.items.len() > 2 => {
+                            p.let_bindings(&mut lines, &value.items[1])?;
+                            let rest = &value.items[2..];
+                            for x in &rest[..rest.len() - 1] {
+                                p.statement(&mut lines, x, |q| q.stmt(x))?;
+                            }
+                            value = rest.last().expect("an item");
+                        }
+                        _ => break,
+                    }
+                }
+                // `(let ((check (asserts! …))) …)`: a statement, its value, `true`, bound only
+                // when it is read.
+                if matches!(head(value), "asserts!" | "var-set" | "map-set") {
+                    lines.extend(p.stmt(value)?);
+                    if p.read_later(&n.text) {
+                        let l = p.bind(&n.text, Some(false));
+                        lines.push(format!("let {l} = true;"));
+                    }
+                    return Ok(lines);
+                }
+                let (pre, value) = p.hoist(value)?;
+                lines.extend(pre);
+                let response = p.response(&value);
+                let v = p.expr(&value)?.0;
+                let l = p.bind(&n.text, response);
+                lines.push(format!("let {l} = {v};"));
+                Ok(lines)
+            })?;
+        }
+        Ok(())
+    }
+    // Whether a binding of the function written is read: any atom of that name in its body
+    // after its own binding (Clarity forbids shadowing).
+    fn read_later(&self, clarity: &str) -> bool {
+        let Some((name, _)) = self.function.as_ref().map(|f| (f.0.clone(), f.1)) else {
+            return true;
+        };
+        let Some(&i) = self.plan.globals.get(&name) else {
+            return true;
+        };
+        let mut count = 0;
+        walk(&self.plan.forms[i], &mut |s| {
+            if is_atom(s) && s.text == clarity {
+                count += 1;
+            }
+        });
+        count > 1
+    }
+
+    // A form whose value is dropped.
+    fn stmt(&mut self, g: &Sexp) -> R<Vec<String>> {
+        let (mut pre, g) = self.hoist(g)?;
+        let g = &g;
+        let it = &g.items;
+        let lines = match head(g) {
+            "asserts!" => {
+                let [_, c, e] = it.as_slice() else {
+                    return Err("`asserts!` takes a test and a value".into());
+                };
+                vec![format!(
+                    "require({}, {});",
+                    self.expr(c)?.0,
+                    self.expr(e)?.0
+                )]
+            }
+            "var-set" => vec![self.assign(g)?],
+            "map-set" => {
+                let [_, m, k, v] = it.as_slice() else {
+                    return Err("`map-set` takes a map, a key and a value".into());
+                };
+                let m = self.map_name(m)?;
+                let k = self.map_value(k)?;
+                let v = self.map_value(v)?;
+                vec![format!("{m}[{k}] = {v};")]
+            }
+            "begin" => {
+                let mut out = vec![];
+                for x in args(g) {
+                    self.statement(&mut out, x, |p| p.stmt(x))?;
+                }
+                out
+            }
+            "let" if it.len() > 2 => {
+                let mut out = vec![];
+                self.let_bindings(&mut out, &it[1])?;
+                for x in &it[2..] {
+                    self.statement(&mut out, x, |p| p.stmt(x))?;
+                }
+                out
+            }
+            "if" if it.len() == 4 => self.if_chain(g, Mode::Statement)?,
+            "match" => self.matching(g, Mode::Statement)?,
+            _ if inert(g) => vec![],
+            _ => {
+                let e = self.expr(g)?.0;
+                vec![format!("{e};")]
+            }
+        };
+        pre.extend(lines);
+        Ok(pre)
+    }
+    // `(var-set x e)`: `x = e;`, or `x op= e;` for `(var-set x (op (var-get x) e))`.
+    fn assign(&mut self, g: &Sexp) -> R<String> {
+        let [_, v, value] = g.items.as_slice() else {
+            return Err("`var-set` takes a variable and a value".into());
+        };
+        let name = self.var_name(v)?;
+        let op = match head(value) {
+            "+" => Some("+="),
+            "-" => Some("-="),
+            "*" => Some("*="),
+            "/" => Some("/="),
+            "mod" => Some("%="),
+            _ => None,
+        };
+        if let (Some(op), [_, first, second]) = (op, value.items.as_slice()) {
+            if head(first) == "var-get" && first.items.get(1).is_some_and(|x| atom_is(x, &v.text)) {
+                let e = self.expr(second)?.0;
+                return Ok(format!("{name} {op} {e};"));
+            }
+        }
+        let e = self.expr(value)?.0;
+        Ok(format!("{name} = {e};"))
+    }
+    // The last form of a block whose value is read (`Value`), or is the result of the function
+    // (`Terminal`): its statements, then its value, or `return` and its value.
+    fn tail(&mut self, g: &Sexp, mode: Mode) -> R<Vec<String>> {
+        let (mut pre, g) = self.hoist(g)?;
+        let g = &g;
+        let finish = |value: String| match mode {
+            Mode::Terminal => format!("return {value};"),
+            _ => value,
+        };
+        let h = head(g);
+        let it = &g.items;
+        let lines = match h {
+            "asserts!" | "var-set" | "map-set" => {
+                let mut lines = self.stmt(g)?;
+                lines.push(finish("true".into()));
+                lines
+            }
+            "ok" | "some" | "err"
+                if it.len() == 2 && matches!(head(&it[1]), "var-set" | "asserts!" | "map-set") =>
+            {
+                let mut lines = self.stmt(&it[1])?;
+                lines.push(finish(format!("{h}(true)")));
+                lines
+            }
+            // A branching whose branches are values is returned as a value; otherwise each branch
+            // returns.
+            "if" | "match" if mode == Mode::Terminal && flat(g) => vec![finish(self.expr(g)?.0)],
+            "if" if it.len() == 4 && mode == Mode::Terminal => self.if_chain(g, mode)?,
+            "match" if mode == Mode::Terminal => self.matching(g, mode)?,
+            "as-contract" if mode == Mode::Terminal && it.len() == 2 => {
+                let (text, _) = self.as_contract(g, AsContract::Tail)?;
+                vec![finish(text)]
+            }
+            _ => vec![finish(self.expr(g)?.0)],
+        };
+        pre.extend(lines);
+        Ok(pre)
+    }
+    // `(begin a b c)` or `(let (…) a b c)` where a wrapper evaluates it first (`ok`, `some`,
+    // `unwrap-panic`…): the statements before, then the wrapper around the last value, which
+    // Clarity evaluates in that order.
+    fn hoist<'g>(&mut self, g: &'g Sexp) -> R<(Vec<String>, Cow<'g, Sexp>)> {
+        const WRAPPERS: &[&str] = &[
+            "ok",
+            "some",
+            "err",
+            "unwrap-panic",
+            "unwrap-err-panic",
+            "try!",
+            "not",
+            "is-some",
+            "is-none",
+            "is-ok",
+            "is-err",
+            "print",
+        ];
+        let h = head(g);
+        if !WRAPPERS.contains(&h) || g.items.len() != 2 {
+            return Ok((vec![], Cow::Borrowed(g)));
+        }
+        let inner = &g.items[1];
+        let rewrap = |x: &Sexp| Sexp {
+            text: format!("({h} {})", x.text),
+            items: vec![g.items[0].clone(), x.clone()],
+            at: g.at,
+        };
+        let mut pre = vec![];
+        let last = match head(inner) {
+            "begin" if inner.items.len() > 1 => {
+                let xs = args(inner);
+                for x in &xs[..xs.len() - 1] {
+                    self.statement(&mut pre, x, |p| p.stmt(x))?;
+                }
+                &xs[xs.len() - 1]
+            }
+            "let" if inner.items.len() > 2 => {
+                self.let_bindings(&mut pre, &inner.items[1])?;
+                let xs = &inner.items[2..];
+                for x in &xs[..xs.len() - 1] {
+                    self.statement(&mut pre, x, |p| p.stmt(x))?;
+                }
+                &xs[xs.len() - 1]
+            }
+            _ => {
+                let (more, inner) = self.hoist(inner)?;
+                if more.is_empty() {
+                    return Ok((more, Cow::Borrowed(g)));
+                }
+                return Ok((more, Cow::Owned(rewrap(&inner))));
+            }
+        };
+        let wrapped = rewrap(last);
+        let (more, last) = self.hoist(&wrapped)?;
+        pre.extend(more);
+        Ok((pre, Cow::Owned(last.into_owned())))
+    }
+
+    // `(if c a b)`, a chain when `b` is an `if` again, in `mode`.
+    fn if_chain(&mut self, g: &Sexp, mode: Mode) -> R<Vec<String>> {
+        let mut text = String::new();
+        let mut g = g;
+        loop {
+            let [_, c, a, b] = g.items.as_slice() else {
+                return Err("`if` takes a test and two branches".into());
+            };
+            let c = self.expr(c)?.0;
+            let then = self.branch(a, mode)?;
+            text.push_str(&format!("if {c} {then}"));
+            if head(b) == "if" && b.items.len() == 4 {
+                text.push_str(" else ");
+                g = b;
+                continue;
+            }
+            if mode == Mode::Statement && inert(b) {
+                break;
+            }
+            let other = self.block(&[b], mode)?;
+            if mode == Mode::Statement && other.is_empty() {
+                break;
+            }
+            text.push_str(&format!(" else {{\n{}\n}}", other.join("\n")));
+            break;
+        }
+        Ok(vec![text])
+    }
+    // A branch of an `if` or a `match`: a block in `mode`.
+    fn branch(&mut self, g: &Sexp, mode: Mode) -> R<String> {
+        let lines = self.block(&[g], mode)?;
+        Ok(format!("{{\n{}\n}}", lines.join("\n")))
+    }
+    // `(match o v a b)` or `(match r v a e b)`, in `mode`.
+    fn matching(&mut self, g: &Sexp, mode: Mode) -> R<Vec<String>> {
+        let it = &g.items;
+        let subject_response = match it.len() {
+            5 => false,
+            6 => true,
+            _ => return Err("`match` takes 4 or 6 arguments".into()),
+        };
+        let subject = self.expr(&it[1])?.0;
+        let arm = |p: &mut Self, binding: Option<&Sexp>, body: &Sexp| -> R<(String, String)> {
+            let depth = p.scope.len();
+            let name = match binding {
+                Some(b) if is_atom(b) => Some(p.bind(&b.text, None)),
+                Some(_) => return Err("a branch of `match` binds a name".into()),
+                None => None,
+            };
+            let lines = p.block(&[body], mode)?;
+            p.scope.truncate(depth);
+            let arm = match mode {
+                Mode::Value if lines.len() == 1 => lines[0].clone(),
+                Mode::Statement if lines.is_empty() => "{}".into(),
+                _ => format!("{{\n{}\n}}", lines.join("\n")),
+            };
+            Ok((name.unwrap_or_default(), arm))
+        };
+        let arms = if subject_response {
+            let (v, a) = arm(self, Some(&it[2]), &it[3])?;
+            let (e, b) = arm(self, Some(&it[4]), &it[5])?;
+            vec![format!("ok({v}) => {a}"), format!("err({e}) => {b}")]
+        } else {
+            let (v, a) = arm(self, Some(&it[2]), &it[3])?;
+            let (_, b) = arm(self, None, &it[4])?;
+            vec![format!("some({v}) => {a}"), format!("none => {b}")]
+        };
+        let text = format!("match {subject} {{\n{},\n}}", arms.join(",\n"));
+        Ok(vec![match mode {
+            Mode::Statement if !arms.iter().any(|a| a.ends_with('}')) => format!("{text};"),
+            _ => text,
+        }])
+    }
+
+    // ---- Expressions ----
+
+    fn expr(&mut self, g: &Sexp) -> R<Expr> {
+        if is_tuple(g) {
+            let fields = g.items.chunks(2).map(|c| (&c[0], c.get(1)));
+            return Ok((self.tuple(fields)?, PRIMARY));
+        }
+        if is_atom(g) {
+            return self.atom(g);
+        }
+        let h = head(g);
+        let it = &g.items;
+        let a = args(g);
+        if it.is_empty() {
+            return Err("an empty list".into());
+        }
+        if h.is_empty() {
+            return Err("an application of something that is not a name".into());
+        }
+        // A function of the contract.
+        if self.lookup(h).is_none() {
+            if let Some(d) = self.plan.def(h) {
+                if matches!(d.kind, DefKind::Function(_)) {
+                    let f = self.reference(h).expect("a definition");
+                    let args = self.list(a)?;
+                    return Ok((format!("{f}({args})"), POSTFIX));
+                }
+            }
+        }
+        if let Some(e) = self.operator(g)? {
+            return Ok(e);
+        }
+        let single: R<&Sexp> = match a {
+            [x] => Ok(x),
+            _ => Err(format!("`{h}` takes one argument")),
+        };
+        Ok(match h {
+            "if" if it.len() == 4 => {
+                let lines = self.if_chain(g, Mode::Value)?;
+                (lines.join("\n"), LOOSE)
+            }
+            "match" => (self.matching(g, Mode::Value)?.join("\n"), LOOSE),
+            "begin" if it.len() == 2 => self.expr(&it[1])?,
+            "begin" | "let" => {
+                return Err(format!(
+                    "`{h}` in an expression: Lucid has no block expression"
+                ))
+            }
+            "asserts!" => return Err("`asserts!` used as a value: `require` is a statement".into()),
+            "var-set" => {
+                return Err("`var-set` used as a value: an assignment is a statement".into())
+            }
+            "var-get" => {
+                let x = single.clone()?;
+                (self.var_name(x)?, PRIMARY)
+            }
+            "map-get?" => {
+                let [m, k] = a else {
+                    return Err("`map-get?` takes a map and a key".into());
+                };
+                (
+                    format!("{}[{}]", self.map_name(m)?, self.map_value(k)?),
+                    POSTFIX,
+                )
+            }
+            "map-set" | "map-insert" => {
+                let [m, k, v] = a else {
+                    return Err(format!("`{h}` takes a map, a key and a value"));
+                };
+                let name = if h == "map-set" { "set" } else { "insert" };
+                (
+                    format!(
+                        "{}.{name}({}, {})",
+                        self.map_name(m)?,
+                        self.map_value(k)?,
+                        self.map_value(v)?
+                    ),
+                    POSTFIX,
+                )
+            }
+            "map-delete" => {
+                let [m, k] = a else {
+                    return Err("`map-delete` takes a map and a key".into());
+                };
+                (
+                    format!("{}.delete({})", self.map_name(m)?, self.map_value(k)?),
+                    POSTFIX,
+                )
+            }
+            "try!" => {
+                let x = single.clone()?;
+                if head(x) == "as-contract" && !self.as_contract_sender(x) {
+                    return self.as_contract(x, AsContract::Try);
+                }
+                let r = self.receiver(x)?;
+                let r = if r.ends_with('?') {
+                    format!("({r})")
+                } else {
+                    r
+                };
+                (format!("{r}?"), POSTFIX)
+            }
+            "unwrap-panic" => {
+                let x = single.clone()?;
+                if head(x) == "as-contract" && !self.as_contract_sender(x) {
+                    return self.as_contract(x, AsContract::Panic);
+                }
+                (format!("{}!", self.receiver(x)?), POSTFIX)
+            }
+            "unwrap-err-panic" => {
+                let x = single.clone()?;
+                (format!("{}.err()!", self.receiver(x)?), POSTFIX)
+            }
+            "unwrap!" | "unwrap-err!" => {
+                let [x, e] = a else {
+                    return Err(format!("`{h}` takes a value and an exit value"));
+                };
+                if !inert(e) {
+                    return Err(format!(
+                        "`{h}` with an exit value that is not inert: Clarity evaluates it \
+                         first, `?? return` only on failure"
+                    ));
+                }
+                let thrown = self.expr(e)?.0;
+                if h == "unwrap!" && head(x) == "as-contract" && !self.as_contract_sender(x) {
+                    return self.as_contract(x, AsContract::Unwrap(thrown));
+                }
+                let x = if h == "unwrap!" {
+                    paren(self.expr(x)?, OR)
+                } else {
+                    format!("{}.err()", self.receiver(x)?)
+                };
+                (format!("{x} ?? return {thrown}"), COALESCE)
+            }
+            "default-to" => {
+                let [d, o] = a else {
+                    return Err("`default-to` takes a default and an optional".into());
+                };
+                if inert(d) {
+                    let o = paren(self.expr(o)?, OR);
+                    let d = paren(self.expr(d)?, COALESCE);
+                    (format!("{o} ?? {d}"), COALESCE)
+                } else {
+                    (format!("clarity::default_to({})", self.list(a)?), POSTFIX)
+                }
+            }
+            "ok" | "some" | "err" => {
+                let x = single.clone()?;
+                (format!("{h}({})", self.expr(x)?.0), POSTFIX)
+            }
+            "list" => (format!("[{}]", self.list(a)?), PRIMARY),
+            "tuple" => {
+                let mut fields = vec![];
+                for f in a {
+                    let [k, v] = f.items.as_slice() else {
+                        return Err("a field of `tuple` takes a name and a value".into());
+                    };
+                    fields.push((k, Some(v)));
+                }
+                (self.tuple(fields.into_iter())?, PRIMARY)
+            }
+            "get" => {
+                let [k, x] = a else {
+                    return Err("`get` takes a field and a tuple".into());
+                };
+                if !is_atom(k) {
+                    return Err("`get` takes the name of a field".into());
+                }
+                (
+                    format!("{}.{}", self.receiver(x)?, names::field_writing(&k.text)),
+                    POSTFIX,
+                )
+            }
+            "merge" => {
+                let [x, y] = a else {
+                    return Err("`merge` takes two tuples".into());
+                };
+                if is_tuple(y) && !y.items.is_empty() {
+                    let base = self.expr(x)?.0;
+                    let fields = self.fields(y.items.chunks(2).map(|c| (&c[0], c.get(1))))?;
+                    (format!("{{ ...{base}, {fields} }}"), PRIMARY)
+                } else if is_tuple(x) && !x.items.is_empty() {
+                    let fields = self.fields(x.items.chunks(2).map(|c| (&c[0], c.get(1))))?;
+                    let base = self.expr(y)?.0;
+                    (format!("{{ {fields}, ...{base} }}"), PRIMARY)
+                } else {
+                    (format!("clarity::merge({})", self.list(a)?), POSTFIX)
+                }
+            }
+            "not" => {
+                let x = single.clone()?;
+                if head(x) == "is-eq" && x.items.len() == 3 {
+                    let l = paren(self.expr(&x.items[1])?, CMP);
+                    let r = paren(self.expr(&x.items[2])?, CMP);
+                    (format!("{l} != {r}"), EQ)
+                } else {
+                    (format!("!{}", paren(self.expr(x)?, UNARY)), UNARY)
+                }
+            }
+            "bit-not" => {
+                let x = single.clone()?;
+                (format!("~{}", paren(self.expr(x)?, UNARY)), UNARY)
+            }
+            "is-some" => self.method(single.clone(), "is_some")?,
+            "is-none" => self.method(single.clone(), "is_none")?,
+            "is-ok" => self.method(single.clone(), "is_ok")?,
+            "is-err" => self.method(single.clone(), "is_err")?,
+            "len" => self.method(single.clone(), "len")?,
+            "to-int" => self.method(single.clone(), "to_int")?,
+            "to-uint" => self.method(single.clone(), "to_uint")?,
+            "int-to-ascii" => self.method(single.clone(), "to_ascii")?,
+            "int-to-utf8" => self.method(single.clone(), "to_utf8")?,
+            "string-to-int?" => self.method(single.clone(), "parse_int")?,
+            "string-to-uint?" => self.method(single.clone(), "parse_uint")?,
+            "buff-to-int-be" => self.method(single.clone(), "to_int_be")?,
+            "buff-to-int-le" => self.method(single.clone(), "to_int_le")?,
+            "buff-to-uint-be" => self.method(single.clone(), "to_uint_be")?,
+            "buff-to-uint-le" => self.method(single.clone(), "to_uint_le")?,
+            "sha256" => self.method(single.clone(), "sha256")?,
+            "sha512" => self.method(single.clone(), "sha512")?,
+            "sha512/256" => self.method(single.clone(), "sha512_256")?,
+            "keccak256" => self.method(single.clone(), "keccak256")?,
+            "hash160" => self.method(single.clone(), "hash160")?,
+            "sqrti" => self.method(single.clone(), "sqrt")?,
+            "log2" => self.method(single.clone(), "log2")?,
+            "is-standard" => self.method(single.clone(), "is_standard")?,
+            "principal-destruct?" => self.method(single.clone(), "destruct")?,
+            "to-ascii?" => (format!("clarity::`to-ascii?`({})", self.list(a)?), POSTFIX),
+            "concat" | "append" | "index-of" | "index-of?" | "slice?" | "replace-at?" => {
+                let Some((x, rest)) = a.split_first() else {
+                    return Err(format!("`{h}` takes a sequence"));
+                };
+                let name = match h {
+                    "concat" => "concat",
+                    "append" => "append",
+                    "index-of" | "index-of?" => "index_of",
+                    "slice?" => "slice",
+                    _ => "replace_at",
+                };
+                let r = self.receiver(x)?;
+                if name == "concat" && rest.len() > 1 {
+                    // `(concat a b c)` is `a.concat(b).concat(c)` (E11 of the lowering).
+                    let mut text = r;
+                    for y in rest {
+                        text.push_str(&format!(".concat({})", self.expr(y)?.0));
+                    }
+                    return Ok((text, POSTFIX));
+                }
+                (format!("{r}.{name}({})", self.list(rest)?), POSTFIX)
+            }
+            "element-at" | "element-at?" => {
+                let [x, i] = a else {
+                    return Err(format!("`{h}` takes a sequence and an index"));
+                };
+                (
+                    format!("{}[{}]", self.receiver(x)?, self.expr(i)?.0),
+                    POSTFIX,
+                )
+            }
+            "as-max-len?" => {
+                let [x, n] = a else {
+                    return Err("`as-max-len?` takes a sequence and a bound".into());
+                };
+                let n = n
+                    .text
+                    .strip_prefix('u')
+                    .filter(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
+                    .ok_or("`as-max-len?` with a bound that is not a literal")?;
+                (format!("{}.as_max_len({n})", self.receiver(x)?), POSTFIX)
+            }
+            "map" | "filter" | "fold" => {
+                let Some((f, rest)) = a.split_first() else {
+                    return Err(format!("`{h}` takes a function"));
+                };
+                let f = self.callback(f)?;
+                match (h, rest) {
+                    ("map", [xs, more @ ..]) => {
+                        let mut parts = vec![f];
+                        for m in more {
+                            parts.push(self.expr(m)?.0);
+                        }
+                        (
+                            format!("{}.map({})", self.receiver(xs)?, parts.join(", ")),
+                            POSTFIX,
+                        )
+                    }
+                    ("filter", [xs]) => (format!("{}.filter({f})", self.receiver(xs)?), POSTFIX),
+                    ("fold", [xs, initial]) => {
+                        let r = self.receiver(xs)?;
+                        let i = self.expr(initial)?.0;
+                        (format!("{r}.fold({f}, {i})"), POSTFIX)
+                    }
+                    _ => return Err(format!("`{h}` with {} arguments", a.len())),
+                }
+            }
+            "stx-transfer?" => self.call("stx.transfer", a)?,
+            "stx-transfer-memo?" => self.call("stx.transfer_memo", a)?,
+            "stx-burn?" => self.call("stx.burn", a)?,
+            "stx-get-balance" => self.call("stx.balance_of", a)?,
+            "stx-account" => self.call("stx.account", a)?,
+            "contract-of" => self.call("contract.of", a)?,
+            "contract-hash?" => self.call("contract.hash", a)?,
+            "secp256k1-verify" => self.call("secp256k1.verify", a)?,
+            "secp256k1-recover?" => self.call("secp256k1.recover", a)?,
+            "secp256k1-decompress?" => self.call("secp256k1.decompress", a)?,
+            "secp256r1-verify" => self.call("secp256r1.verify", a)?,
+            "ed25519-verify" => self.call("ed25519.verify", a)?,
+            "get-bitcoin-tx-output?" => self.call("bitcoin.tx_output", a)?,
+            "verify-merkle-proof" => self.call("bitcoin.verify_merkle_proof", a)?,
+            "principal-construct?" => self.call("principal.construct", a)?,
+            "principal-of?" => self.call("principal.of", a)?,
+            "to-consensus-buff?" => self.call("to_consensus_buff", a)?,
+            "print" => self.call("print", a)?,
+            "from-consensus-buff?" => {
+                let [t, b] = a else {
+                    return Err("`from-consensus-buff?` takes a type and a buffer".into());
+                };
+                (
+                    format!(
+                        "from_consensus_buff<{}>({})",
+                        self.ctype(t)?,
+                        self.expr(b)?.0
+                    ),
+                    POSTFIX,
+                )
+            }
+            "ft-mint?" | "ft-transfer?" | "ft-burn?" | "ft-get-balance" | "ft-get-supply"
+            | "nft-mint?" | "nft-transfer?" | "nft-burn?" | "nft-get-owner?" => {
+                let Some((t, rest)) = a.split_first() else {
+                    return Err(format!("`{h}` takes a token"));
+                };
+                let token = self.token(t)?;
+                let name = match h {
+                    "ft-mint?" | "nft-mint?" => "mint",
+                    "ft-transfer?" | "nft-transfer?" => "transfer",
+                    "ft-burn?" | "nft-burn?" => "burn",
+                    "ft-get-balance" => "balance_of",
+                    "ft-get-supply" => "total_supply",
+                    _ => "owner_of",
+                };
+                (format!("{token}.{name}({})", self.list(rest)?), POSTFIX)
+            }
+            "get-stacks-block-info?" | "get-tenure-info?" | "get-burn-block-info?" => {
+                let [p, height] = a else {
+                    return Err(format!("`{h}` takes a property and a height"));
+                };
+                let root = match h {
+                    "get-stacks-block-info?" => "info",
+                    "get-tenure-info?" => "tenure_info",
+                    _ => "burn_info",
+                };
+                let property = p.text.replace('-', "_");
+                (
+                    format!("block.{root}({}).{property}", self.expr(height)?.0),
+                    POSTFIX,
+                )
+            }
+            "as-contract" => {
+                if self.as_contract_sender(g) {
+                    self.migration(g, "`(as-contract tx-sender)` written `contract.self`");
+                    ("contract.self".into(), POSTFIX)
+                } else {
+                    return self.as_contract(g, AsContract::Plain);
+                }
+            }
+            "as-contract?" | "restrict-assets?" => self.asset_block(g)?,
+            "contract-call?" => self.contract_call(g)?,
+            _ if primitive(h) => {
+                return Err(format!("the primitive `{h}` is not written in Lucid here"))
+            }
+            _ => {
+                return Err(format!(
+                    "a call of `{h}`, which the contract does not define"
+                ))
+            }
+        })
+    }
+
+    // The arithmetic, comparison, logic and bitwise operators.
+    fn operator(&mut self, g: &Sexp) -> R<Option<Expr>> {
+        let h = head(g);
+        let a = args(g);
+        let (op, p) = match h {
+            "+" => ("+", SUM),
+            "-" => ("-", SUM),
+            "*" => ("*", PROD),
+            "/" => ("/", PROD),
+            "mod" => ("%", PROD),
+            "pow" => ("**", POW),
+            "<" | "<=" | ">" | ">=" => (h, CMP),
+            "is-eq" => ("==", EQ),
+            "and" => ("&&", AND),
+            "or" => ("||", OR),
+            "bit-and" => ("&", BAND),
+            "bit-or" => ("|", BOR),
+            "bit-xor" | "xor" => ("^", BXOR),
+            "bit-shift-left" => ("<<", SHIFT),
+            "bit-shift-right" => (">>", SHIFT),
+            _ => return Ok(None),
+        };
+        if h == "-" && a.len() == 1 {
+            return Ok(Some((
+                format!("-{}", paren(self.expr(&a[0])?, UNARY)),
+                UNARY,
+            )));
+        }
+        // A chain of more than two operands is one call in Lucid when its operator cannot fail
+        // (`and`, `or`, bitwise), or when the operands after the second are inert (rule C of
+        // the lowering); the arithmetic of other operands keeps the call of Clarity.
+        let chain = match h {
+            "and" | "or" | "bit-and" | "bit-or" | "bit-xor" => a.len() >= 2,
+            "+" | "-" | "*" | "/" => a.len() == 2 || (a.len() > 2 && a[2..].iter().all(inert)),
+            _ => a.len() == 2,
+        };
+        if !chain {
+            let name = names::lucid(h)
+                .filter(|l| !l.starts_with('_'))
+                .unwrap_or_else(|| format!("`{h}`"));
+            return Ok(Some((
+                format!("clarity::{name}({})", self.list(a)?),
+                POSTFIX,
+            )));
+        }
+        let (left, right) = match op {
+            "==" | "<" | "<=" | ">" | ">=" => (p + 1, p + 1),
+            "**" => (POSTFIX, POW),
+            _ => (p, p + 1),
+        };
+        let mut text = paren(self.expr(&a[0])?, left);
+        for x in &a[1..] {
+            text.push_str(&format!(" {op} {}", paren(self.expr(x)?, right)));
+        }
+        Ok(Some((text, p)))
+    }
+
+    fn atom(&mut self, g: &Sexp) -> R<Expr> {
+        let a = g.text.as_str();
+        if a.starts_with('"') || a.starts_with("u\"") {
+            return Ok((a.to_owned(), PRIMARY));
+        }
+        if let Some((_, l, _)) = self.lookup(a) {
+            return Ok((l.clone(), PRIMARY));
+        }
+        if let Some(d) = self.plan.def(a) {
+            if d.kind == DefKind::Const {
+                return Ok((self.reference(a).expect("a constant"), PRIMARY));
+            }
+        }
+        let keyword = match a {
+            "tx-sender" => Some("tx.sender"),
+            "contract-caller" => Some("contract.caller"),
+            "current-contract" => Some("contract.self"),
+            "stacks-block-height" => Some("block.height"),
+            "stacks-block-time" => Some("block.time"),
+            "burn-block-height" => Some("block.burn_height"),
+            "tenure-height" => Some("block.tenure_height"),
+            "chain-id" => Some("chain.id"),
+            "is-in-mainnet" => Some("chain.is_mainnet"),
+            "is-in-regtest" => Some("chain.is_regtest"),
+            "tx-sponsor?" => Some("tx.sponsor"),
+            "stx-liquid-supply" => Some("stx.liquid_supply"),
+            "true" | "false" | "none" => return Ok((a.to_owned(), PRIMARY)),
+            "block-height" if self.plan.version <= 2 => {
+                self.migration(
+                    g,
+                    "`block-height` (Clarity 1–2) written `block.tenure_height`: since epoch \
+                     3.0 it reads the tenure height",
+                );
+                Some("block.tenure_height")
+            }
+            _ => None,
+        };
+        if let Some(k) = keyword {
+            return Ok((k.to_owned(), POSTFIX));
+        }
+        let b = a.as_bytes();
+        if let Some(digits) = a.strip_prefix('u') {
+            if !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()) {
+                return Ok((format!("{digits}u"), PRIMARY));
+            }
+        }
+        if b.first().is_some_and(u8::is_ascii_digit) {
+            return Ok((a.to_owned(), PRIMARY));
+        }
+        if a.starts_with('-') && b.len() > 1 && b[1..].iter().all(u8::is_ascii_digit) {
+            return Ok((a.to_owned(), UNARY));
+        }
+        if a.starts_with('\'') || a.starts_with('.') {
+            return Ok((contract_path(a), PRIMARY));
+        }
+        Err(format!("`{a}` names nothing that Lucid reads here"))
+    }
+
+    fn method(&mut self, x: R<&Sexp>, name: &str) -> R<Expr> {
+        Ok((format!("{}.{name}()", self.receiver(x?)?), POSTFIX))
+    }
+    fn list(&mut self, xs: &[Sexp]) -> R<String> {
+        let mut parts = vec![];
+        for x in xs {
+            parts.push(self.expr(x)?.0);
+        }
+        Ok(parts.join(", "))
+    }
+    fn call(&mut self, f: &str, xs: &[Sexp]) -> R<Expr> {
+        Ok((format!("{f}({})", self.list(xs)?), POSTFIX))
+    }
+    // The receiver of a method, a field or an index.
+    fn receiver(&mut self, x: &Sexp) -> R<String> {
+        Ok(paren(self.expr(x)?, POSTFIX))
+    }
+    fn fields<'s>(
+        &mut self,
+        fields: impl Iterator<Item = (&'s Sexp, Option<&'s Sexp>)>,
+    ) -> R<String> {
+        let mut parts = vec![];
+        for (k, v) in fields {
+            let v = v.ok_or("a field of a tuple takes a value")?;
+            if !is_atom(k) {
+                return Err("a field of a tuple is a name".into());
+            }
+            parts.push(format!(
+                "{}: {}",
+                names::field_writing(&k.text),
+                self.expr(v)?.0
+            ));
+        }
+        if parts.is_empty() {
+            return Err("an empty tuple".into());
+        }
+        Ok(parts.join(", "))
+    }
+    fn tuple<'s>(
+        &mut self,
+        fields: impl Iterator<Item = (&'s Sexp, Option<&'s Sexp>)>,
+    ) -> R<String> {
+        Ok(format!("{{ {} }}", self.fields(fields)?))
+    }
+    // A key or a value of a map: Clarity 1 writes a tuple `((name value) …)`.
+    fn map_value(&mut self, k: &Sexp) -> R<String> {
+        let implicit = is_list(k)
+            && !k.items.is_empty()
+            && head(k).is_empty()
+            && k.items
+                .iter()
+                .all(|p| is_list(p) && p.items.len() == 2 && is_atom(&p.items[0]));
+        if implicit {
+            return self.tuple(k.items.iter().map(|p| (&p.items[0], p.items.get(1))));
+        }
+        Ok(self.expr(k)?.0)
+    }
+    fn global(&self, x: &Sexp, kinds: &[DefKind], what: &str) -> R<String> {
+        let found = is_atom(x)
+            .then(|| self.plan.def(&x.text))
+            .flatten()
+            .filter(|d| kinds.contains(&d.kind));
+        match found {
+            Some(_) => Ok(self.reference(&x.text).expect("a definition")),
+            None => Err(format!("`{}` is not a {what} of the contract", x.text)),
+        }
+    }
+    fn var_name(&self, x: &Sexp) -> R<String> {
+        self.global(x, &[DefKind::Var], "data variable")
+    }
+    fn map_name(&self, x: &Sexp) -> R<String> {
+        self.global(x, &[DefKind::Map], "map")
+    }
+    fn token(&self, x: &Sexp) -> R<String> {
+        self.global(x, &[DefKind::Ft, DefKind::Nft], "token")
+    }
+    // The function given to `map`, `filter` or `fold`: of the contract, or a native one.
+    fn callback(&self, f: &Sexp) -> R<String> {
+        if !is_atom(f) {
+            return Err("`map`, `filter` and `fold` take the name of a function".into());
+        }
+        if let Some(d) = self.plan.def(&f.text) {
+            if matches!(d.kind, DefKind::Function(_)) {
+                return Ok(self.reference(&f.text).expect("a function"));
+            }
+        }
+        if primitive(&f.text) {
+            let name = names::lucid(&f.text)
+                .filter(|l| !l.starts_with('_'))
+                .unwrap_or_else(|| format!("`{}`", f.text));
+            return Ok(format!("clarity::{name}"));
+        }
+        Err(format!("`{}` is not a function", f.text))
+    }
+
+    // `(contract-call? target method args…)`.
+    fn contract_call(&mut self, g: &Sexp) -> R<Expr> {
+        let [_, target, method, rest @ ..] = g.items.as_slice() else {
+            return Err("`contract-call?` takes a contract and a function".into());
+        };
+        let m = names::spelled(&method.text)
+            .filter(|s| !s.starts_with('_'))
+            .unwrap_or_else(|| format!("`{}`", method.text));
+        let args = self.list(rest)?;
+        let t = if target.text.starts_with('\'') || target.text.starts_with('.') {
+            contract_path(&target.text)
+        } else if let Some((_, l, _)) = self.lookup(&target.text) {
+            l.clone()
+        } else if self
+            .plan
+            .def(&target.text)
+            .is_some_and(|d| d.kind == DefKind::Const)
+        {
+            self.reference(&target.text).expect("a constant")
+        } else {
+            return Err(format!("`contract-call?` on `{}`", target.text));
+        };
+        Ok((format!("{t}.{m}({args})"), POSTFIX))
+    }
+
+    // `(as-contract? (allowances) body…)`, `(restrict-assets? owner (allowances) body…)`.
+    fn asset_block(&mut self, g: &Sexp) -> R<Expr> {
+        let a = args(g);
+        let (head_text, allowances, body) = if head(g) == "as-contract?" {
+            let [allow, body @ ..] = a else {
+                return Err("`as-contract?` takes allowances and a body".into());
+            };
+            ("as contract".to_owned(), allow, body)
+        } else {
+            let [owner, allow, body @ ..] = a else {
+                return Err("`restrict-assets?` takes an owner, allowances and a body".into());
+            };
+            let o = paren(self.expr(owner)?, POSTFIX);
+            (format!("restrict assets of {o}"), allow, body)
+        };
+        if !is_list(allowances) || body.is_empty() {
+            return Err(format!("`{}` takes allowances and a body", head(g)));
+        }
+        let mut list = vec![];
+        for x in &allowances.items {
+            list.push(self.allowance(x)?);
+        }
+        let mut text = head_text;
+        if !list.is_empty() {
+            text.push_str(&format!(" with {}", list.join(", ")));
+        }
+        let forms: Vec<&Sexp> = body.iter().collect();
+        let lines = self.block(&forms, Mode::Value)?;
+        Ok((format!("{text} {{\n{}\n}}", lines.join("\n")), PRIMARY))
+    }
+    fn allowance(&mut self, x: &Sexp) -> R<String> {
+        let a = args(x);
+        Ok(match (head(x), a) {
+            ("with-stx", [n]) => format!("stx({})", self.expr(n)?.0),
+            ("with-all-assets-unsafe", []) => "all_assets_unsafe".into(),
+            ("with-staking", [n]) => format!("staking({})", self.expr(n)?.0),
+            ("with-pox", []) => "pox".into(),
+            ("with-ft" | "with-nft", [c, n, amount]) => {
+                let kind = &head(x)[5..];
+                let wanted = if kind == "ft" {
+                    DefKind::Ft
+                } else {
+                    DefKind::Nft
+                };
+                let own = atom_is(c, "current-contract")
+                    && n.text.starts_with('"')
+                    && self
+                        .plan
+                        .defs
+                        .iter()
+                        .flatten()
+                        .any(|d| d.published == n.text.trim_matches('"') && d.kind == wanted);
+                if own {
+                    let token = self.token(&Sexp {
+                        text: n.text.trim_matches('"').to_owned(),
+                        items: vec![],
+                        at: n.at,
+                    })?;
+                    format!("{kind}({token}, {})", self.expr(amount)?.0)
+                } else {
+                    format!("{kind}({})", self.list(a)?)
+                }
+            }
+            _ => return Err(format!("the allowance `{}`", x.text)),
+        })
+    }
+
+    // `(as-contract tx-sender)`.
+    fn as_contract_sender(&self, g: &Sexp) -> bool {
+        g.items.get(1).is_some_and(|b| atom_is(b, "tx-sender")) && g.items.len() == 2
+    }
+    // `as-contract` (Clarity 1–3) as `as contract with all_assets_unsafe` (D9), read as `how`
+    // reads it: exact where the response of the body is propagated, unwrapped or returned.
+    fn as_contract(&mut self, g: &Sexp, how: AsContract) -> R<Expr> {
+        let [_, body] = g.items.as_slice() else {
+            return Err("`as-contract` takes a body".into());
+        };
+        if self.as_contract_sender(g) {
+            self.migration(g, "`(as-contract tx-sender)` written `contract.self`");
+            return Ok(("contract.self".into(), POSTFIX));
+        }
+        let response = self.response(body);
+        let depth = self.scope.len();
+        let (lines, value) = self.value_parts(body)?;
+        self.scope.truncate(depth);
+        let wrap = |last: String| {
+            let mut all = lines.clone();
+            all.push(last);
+            format!("{ALL_ASSETS} {{\n{}\n}}", all.join("\n"))
+        };
+        let (text, p) = match how {
+            AsContract::Plain => {
+                if response == Some(true) {
+                    return Err(
+                        "`as-contract` whose response is read: Clarity 7 has no form for it \
+                         that Lucid writes"
+                            .into(),
+                    );
+                }
+                (format!("{}!", wrap(value.0)), POSTFIX)
+            }
+            AsContract::Try => (format!("{}!", wrap(try_of(value))), POSTFIX),
+            AsContract::Unwrap(e) => (
+                format!("{}!", wrap(format!("{} ?? return {e}", paren(value, OR)))),
+                POSTFIX,
+            ),
+            AsContract::Panic => (
+                format!("{}!", wrap(format!("{}!", paren(value, POSTFIX)))),
+                POSTFIX,
+            ),
+            AsContract::Tail => {
+                if response == Some(false) {
+                    (format!("{}!", wrap(value.0)), POSTFIX)
+                } else {
+                    let error_uint = self.function.as_ref().is_some_and(|f| f.1);
+                    // `(as-contract (ok x))`: the block gives `ok(x)`.
+                    let inner = match strip_ok(&value.0) {
+                        Some(x) => x,
+                        None => try_of(value),
+                    };
+                    if error_uint {
+                        (wrap(inner), PRIMARY)
+                    } else {
+                        (format!("ok({}!)", wrap(inner)), POSTFIX)
+                    }
+                }
+            }
+        };
+        self.migration(g, AS_CONTRACT_NOTE);
+        self.pending.push(format!("// {MARK}: {AS_CONTRACT_LINE}"));
+        Ok((text, p))
+    }
+    // The statements of a block whose value is read, and that value: `begin` and `let` opened,
+    // an assignment or a `require` at the end followed by `true`.
+    fn value_parts(&mut self, body: &Sexp) -> R<(Vec<String>, Expr)> {
+        let mut out = vec![];
+        let mut g = body;
+        loop {
+            match head(g) {
+                "begin" if g.items.len() > 1 => {
+                    let xs = args(g);
+                    for x in &xs[..xs.len() - 1] {
+                        self.statement(&mut out, x, |p| p.stmt(x))?;
+                    }
+                    g = &xs[xs.len() - 1];
+                }
+                "let" if g.items.len() > 2 => {
+                    out.extend(self.claim(g.at));
+                    self.let_bindings(&mut out, &g.items[1])?;
+                    let xs = &g.items[2..];
+                    for x in &xs[..xs.len() - 1] {
+                        self.statement(&mut out, x, |p| p.stmt(x))?;
+                    }
+                    g = &xs[xs.len() - 1];
+                }
+                _ => break,
+            }
+        }
+        out.extend(self.claim(g.at));
+        let (pre, last) = self.hoist(g)?;
+        out.extend(pre);
+        let value = if matches!(head(&last), "asserts!" | "var-set" | "map-set") {
+            out.extend(self.stmt(&last)?);
+            ("true".to_owned(), PRIMARY)
+        } else {
+            self.expr(&last)?
+        };
+        out.extend(self.claim(end(g)));
+        Ok((out, value))
+    }
+    fn migration(&mut self, g: &Sexp, reason: &str) {
+        let name = self.current.clone();
+        self.migrations.push(Note {
+            line: line(self.plan.src, g.at),
+            kind: Kind::Migration,
+            definition: name,
+            reason: reason.to_owned(),
+        });
+    }
+
+    // Whether a form gives a response, when it is known.
+    fn response(&self, g: &Sexp) -> Option<bool> {
+        if is_atom(g) {
+            return match self.lookup(&g.text) {
+                Some((_, _, r)) => *r,
+                None if g.text == "none" => Some(false),
+                None => None,
+            };
+        }
+        if is_tuple(g) {
+            return Some(false);
+        }
+        let h = head(g);
+        let it = &g.items;
+        if RESPONSES.contains(&h) {
+            return Some(true);
+        }
+        match h {
+            "begin" | "let" => it.last().and_then(|x| self.response(x)),
+            "if" if it.len() == 4 => match (self.response(&it[2]), self.response(&it[3])) {
+                (Some(true), _) | (_, Some(true)) => Some(true),
+                (Some(false), Some(false)) => Some(false),
+                _ => None,
+            },
+            "match" if it.len() >= 5 => {
+                let arms: Vec<Option<bool>> = it[3..]
+                    .iter()
+                    .enumerate()
+                    .filter(|(k, _)| !(it.len() == 6 && *k == 1))
+                    .map(|(_, x)| self.response(x))
+                    .collect();
+                if arms.contains(&Some(true)) {
+                    Some(true)
+                } else if arms.iter().all(|a| *a == Some(false)) {
+                    Some(false)
+                } else {
+                    None
+                }
+            }
+            "contract-call?" => self.called(g),
+            "unwrap!" | "unwrap-panic" | "unwrap-err!" | "unwrap-err-panic" | "try!"
+            | "default-to" | "as-contract" | "get" | "element-at" | "element-at?" | "fold" => None,
+            _ => {
+                if let Some(d) = self.plan.def(h) {
+                    if let DefKind::Function(v) = d.kind {
+                        if let Some(ty) = self.plan.interface.get(h) {
+                            return Some(matches!(ty, Ty::Response(..)));
+                        }
+                        if let Some(t) = self.results.get(h) {
+                            return Some(t.starts_with("Result<"));
+                        }
+                        return (v == "public").then_some(true);
+                    }
+                }
+                if primitive(h) {
+                    Some(false)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+    // Whether a `contract-call?` gives a response: a public function does, a method of a trait
+    // as the trait says, a read-only function as the interface of its contract says.
+    fn called(&self, g: &Sexp) -> Option<bool> {
+        let target = &g.items.get(1)?.text;
+        let method = &g.items.get(2)?.text;
+        if target.starts_with('\'') || target.starts_with('.') {
+            let key = target.trim_start_matches(['\'', '.']);
+            return self.plan.offered.get(key)?.functions.get(method).copied()?;
+        }
+        // A trait reference: a parameter typed `<alias>`.
+        let i = *self.plan.globals.get(&self.function.as_ref()?.0)?;
+        let signature = &self.plan.forms[i].items.get(1)?.items;
+        let p = signature
+            .iter()
+            .skip(1)
+            .find(|p| p.items.first().is_some_and(|n| n.text == *target))?;
+        let alias = p
+            .items
+            .get(1)?
+            .text
+            .trim_start_matches('<')
+            .trim_end_matches('>');
+        Some(*self.plan.traits.get(alias)?.get(method).unwrap_or(&true))
+    }
+}
+
+// Whether a form holds no statement: no binding, no assignment, no `asserts!`, no sequence,
+// no `as-contract`.
+fn flat(g: &Sexp) -> bool {
+    let mut found = false;
+    walk(g, &mut |s| {
+        found |= matches!(
+            head(s),
+            "let" | "asserts!" | "var-set" | "map-set" | "as-contract"
+        ) || (head(s) == "begin" && s.items.len() > 2);
+    });
+    !found
+}
+// What reads a form at the top level, when it defines nothing: the reason it stays Clarity.
+fn top_level_reason(form: &Sexp) -> Option<String> {
+    defined(form).is_none().then(|| {
+        "code run at deployment: Lucid has no form for it (an `init` block is a candidate for \
+         v0.18)"
+            .to_owned()
+    })
+}
+// `v?`, in parentheses when `v` binds less tightly or ends with `?` (`x??` reads as the operator
+// `??`).
+fn try_of(value: Expr) -> String {
+    let text = paren(value, POSTFIX);
+    if text.ends_with('?') {
+        format!("({text})?")
+    } else {
+        format!("{text}?")
+    }
+}
+// `x` from `ok(x)`.
+fn strip_ok(value: &str) -> Option<String> {
+    let inner = value.strip_prefix("ok(")?.strip_suffix(')')?;
+    // The parentheses must match: `ok(a) + ok(b)` is not `ok(…)`.
+    let mut depth = 0i32;
+    for c in inner.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    (depth == 0).then(|| inner.to_owned())
+}
+// A `;;` comment as a `//` comment, never a doc comment (`///`) nor a `//!`: `;;` and `;;;` are
+// `//`, a longer run of `;` as many `/` (a banner).
+fn lucid_comment(text: &str) -> String {
+    let marks = text.len() - text.trim_start_matches(';').len();
+    let body = text[marks..].trim_end();
+    let slashes = if marks >= 4 {
+        "/".repeat(marks)
+    } else {
+        "//".into()
+    };
+    if body.is_empty() {
+        slashes
+    } else if body.starts_with(['/', '!']) || !body.starts_with(char::is_whitespace) {
+        format!("{slashes} {body}")
+    } else {
+        format!("{slashes}{body}")
+    }
+}
+// A bound of a type: a decimal.
+fn bound(n: &Sexp) -> R<String> {
+    let d = n.text.strip_prefix('u').unwrap_or(&n.text);
+    if !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()) {
+        Ok(d.to_owned())
+    } else {
+        Err(format!("the bound `{}` of a type", n.text))
+    }
+}
+// A value whose evaluation cannot be observed, as the lowering of Lucid decides it (lower.rs,
+// `inert`), read on the Clarity: literals, names, keywords, reads, and the forms that cannot
+// fail over inert values.
+fn inert(g: &Sexp) -> bool {
+    if is_atom(g) {
+        return true;
+    }
+    if is_tuple(g) {
+        return g.items.chunks(2).all(|c| c.get(1).is_some_and(inert));
+    }
+    let a = args(g);
+    match head(g) {
+        "var-get" => true,
+        "map-get?" => a.len() == 2 && inert(&a[1]),
+        "element-at" | "element-at?" | "get" | "ok" | "err" | "some" | "not" | "<" | "<=" | ">"
+        | ">=" | "default-to" | "bit-and" | "bit-or" | "bit-xor" | "xor" | "bit-not"
+        | "bit-shift-left" | "bit-shift-right" => a.iter().all(inert),
+        "list" => a.iter().all(inert),
+        "tuple" => a.iter().all(|f| f.items.get(1).is_some_and(inert)),
+        "merge" => a.len() == 2 && (is_tuple(&a[0]) || is_tuple(&a[1])) && a.iter().all(inert),
+        "is-eq" => a.len() == 2 && a.iter().all(inert),
+        "and" | "or" => a.len() >= 2 && a.iter().all(inert),
+        _ => false,
+    }
+}
+
+// ---- Migration of a form kept in Clarity ----
+
+// The edits that write a top-level form of the source in the Clarity 7 of the contract
+// written: the constants and the trait aliases under their new names, `block-height` as
+// `tenure-height`, `as-contract` as `as-contract?` (Clarity 1–3).
+struct Migrate<'m, 'p> {
+    pass: &'m mut Pass<'p>,
+    edits: Vec<(At, At, String)>,
+    notes: Vec<Note>,
+}
+impl Migrate<'_, '_> {
+    fn note(&mut self, g: &Sexp, reason: &str) {
+        let src = self.pass.plan.src;
+        self.notes.push(Note {
+            line: line(src, g.at),
+            kind: Kind::Migration,
+            definition: None,
+            reason: reason.to_owned(),
+        });
+    }
+    fn form(&mut self, form: &Sexp) -> R<()> {
+        // A binding named like a primitive that the version of the source did not have:
+        // Clarity 7 refuses it, and a block keeps the names.
+        let version = self.pass.plan.version;
+        let mut reserved = None;
+        walk(form, &mut |s| {
+            for b in bindings(s) {
+                if let Some((since, _)) = primitives().get(&b.text) {
+                    if *since > version && reserved.is_none() {
+                        reserved = Some(b.text.clone());
+                    }
+                }
+            }
+        });
+        if let Some(b) = reserved {
+            return Err(format!(
+                "the binding `{b}` is a name that Clarity 7 reserves, in a definition kept in \
+                 Clarity"
+            ));
+        }
+        let tail = matches!(
+            head(form),
+            "define-public" | "define-read-only" | "define-private"
+        );
+        let n = form.items.len();
+        for (k, x) in form.items.iter().enumerate() {
+            self.walk(x, tail && k == n - 1)?;
+        }
+        Ok(())
+    }
+    fn rename(&mut self, s: &Sexp) {
+        let plan = self.pass.plan;
+        if let Some(d) = plan.def(&s.text) {
+            if d.kind == DefKind::Const && d.published != d.clarity {
+                self.edits.push((s.at, end(s), d.published.clone()));
+            }
+            return;
+        }
+        if let Some(alias) = s.text.strip_prefix('<').and_then(|x| x.strip_suffix('>')) {
+            if let Some((l, ..)) = plan.aliases.get(alias) {
+                if l != alias {
+                    self.edits.push((s.at, end(s), format!("<{l}>")));
+                }
+            }
+        }
+    }
+    fn walk(&mut self, g: &Sexp, tail: bool) -> R<()> {
+        let version = self.pass.plan.version;
+        if is_atom(g) {
+            if g.text == "block-height" && version <= 2 {
+                self.edits.push((g.at, end(g), "tenure-height".into()));
+                self.note(
+                    g,
+                    "`block-height` (Clarity 1–2) written `tenure-height`: since epoch 3.0 it \
+                     reads the tenure height",
+                );
+                return Ok(());
+            }
+            self.rename(g);
+            return Ok(());
+        }
+        if is_tuple(g) {
+            for (k, x) in g.items.iter().enumerate() {
+                if k % 2 == 1 {
+                    self.walk(x, false)?;
+                }
+            }
+            return Ok(());
+        }
+        let it = &g.items;
+        let h = head(g);
+        match h {
+            "get" if it.len() == 3 => return self.walk(&it[2], false),
+            "tuple" => {
+                for f in &it[1..] {
+                    if let Some(v) = f.items.get(1) {
+                        self.walk(v, false)?;
+                    }
+                }
+                return Ok(());
+            }
+            "contract-call?" if it.len() >= 3 => {
+                self.walk(&it[1], false)?;
+                for x in &it[3..] {
+                    self.walk(x, false)?;
+                }
+                return Ok(());
+            }
+            "let" if it.len() > 2 => {
+                for b in &it[1].items {
+                    if let Some(v) = b.items.get(1) {
+                        self.walk(v, false)?;
+                    }
+                }
+                let last = it.len() - 1;
+                for (k, x) in it.iter().enumerate().skip(2) {
+                    self.walk(x, tail && k == last)?;
+                }
+                return Ok(());
+            }
+            "begin" => {
+                let last = it.len() - 1;
+                for (k, x) in it.iter().enumerate().skip(1) {
+                    self.walk(x, tail && k == last)?;
+                }
+                return Ok(());
+            }
+            "if" if it.len() == 4 => {
+                self.walk(&it[1], false)?;
+                self.walk(&it[2], tail)?;
+                return self.walk(&it[3], tail);
+            }
+            "match" if it.len() >= 5 => {
+                self.walk(&it[1], false)?;
+                self.walk(&it[3], tail)?;
+                return self.walk(it.last().expect("a branch"), tail);
+            }
+            "try!" | "unwrap!" | "unwrap-panic"
+                if it.len() >= 2 && head(&it[1]) == "as-contract" && version <= 3 =>
+            {
+                let x = &it[1];
+                if x.items.len() == 2 && !atom_is(&x.items[1], "tx-sender") {
+                    // The form replaced whole: the edits inside it are those of `text_of`.
+                    let body = self.text_of(&x.items[1])?;
+                    let inner = match h {
+                        "try!" => format!("(try! {body})"),
+                        "unwrap-panic" => format!("(unwrap-panic {body})"),
+                        _ => format!("(unwrap! {body} {})", self.text_of(&it[2])?),
+                    };
+                    self.edits.push((
+                        g.at,
+                        end(g),
+                        format!("(unwrap-panic (as-contract? ((with-all-assets-unsafe)) {inner}))"),
+                    ));
+                    self.note(g, AS_CONTRACT_NOTE);
+                    return Ok(());
+                }
+            }
+            "as-contract" if it.len() == 2 && version <= 3 => {
+                if atom_is(&it[1], "tx-sender") {
+                    self.edits.push((g.at, end(g), "current-contract".into()));
+                    self.note(g, "`(as-contract tx-sender)` written `current-contract`");
+                    return Ok(());
+                }
+                let body = self.text_of(&it[1])?;
+                let response = self
+                    .pass
+                    .response(&it[1])
+                    .unwrap_or_else(|| head(&it[1]) == "contract-call?");
+                let unsafe_ = "(with-all-assets-unsafe)";
+                let text = if !response {
+                    format!("(unwrap-panic (as-contract? ({unsafe_}) {body}))")
+                } else if tail {
+                    format!("(ok (unwrap-panic (as-contract? ({unsafe_}) (try! {body}))))")
+                } else {
+                    // The response read: carried out of `as-contract?` as a tuple of optionals.
+                    let k = self.fresh();
+                    let (r, v, e) = (
+                        format!("lucid-as-contract-{k}"),
+                        format!("lucid-ok-{k}"),
+                        format!("lucid-err-{k}"),
+                    );
+                    format!(
+                        "(let (({r} (unwrap-panic (as-contract? ({unsafe_}) (match {body} {v} \
+                         {{ok: (some {v}), err: none}} {e} {{ok: none, err: (some {e})}}))))) \
+                         (match (get ok {r}) {v} (ok {v}) (err (unwrap-panic (get err {r})))))"
+                    )
+                };
+                self.edits.push((g.at, end(g), text));
+                self.note(g, AS_CONTRACT_NOTE);
+                return Ok(());
+            }
+            _ => {}
+        }
+        // Every item, the name applied included: neither a constant nor a trait alias.
+        // `(define-trait n ((method (args) result)))`: the names of the methods stay.
+        if h == "define-trait" {
+            for m in it.get(2).map_or(&[][..], |m| &m.items) {
+                for x in m.items.iter().skip(1) {
+                    self.walk(x, false)?;
+                }
+            }
+            return Ok(());
+        }
+        for x in it {
+            self.walk(x, false)?;
+        }
+        Ok(())
+    }
+    // The text of a form with the edits inside it applied, those edits taken.
+    fn text_of(&mut self, g: &Sexp) -> R<String> {
+        let mut inner = Migrate {
+            pass: &mut *self.pass,
+            edits: vec![],
+            notes: vec![],
+        };
+        inner.walk(g, false)?;
+        let Migrate { edits, notes, .. } = inner;
+        self.notes.extend(notes);
+        let mut text = g.text.clone();
+        let mut edits = edits;
+        edits.sort_by_key(|e| std::cmp::Reverse(e.0));
+        for (s, e, rep) in edits {
+            text.replace_range(s - g.at..e - g.at, &rep);
+        }
+        Ok(text)
+    }
+    fn fresh(&mut self) -> usize {
+        loop {
+            self.pass.counter += 1;
+            let k = self.pass.counter;
+            let names = [
+                format!("lucid-as-contract-{k}"),
+                format!("lucid-ok-{k}"),
+                format!("lucid-err-{k}"),
+            ];
+            if names.iter().all(|n| !self.pass.plan.atoms.contains(n)) {
+                return k;
+            }
+        }
+    }
+}
+
+// ---- Compiling the Lucid written ----
+
+struct Compiled {
+    // Whether the parser accepts the text.
+    parsed: bool,
+    // The errors, by their offset in the text, and those of the type checker, which the
+    // lowering holds back while it fails.
+    errors: Vec<(At, String)>,
+    type_errors: Vec<(At, String)>,
+    values: BTreeMap<String, Ty>,
+    interface: Value,
+    clarity: Option<String>,
+    // The integer literals with the suffix `u`, by their range, and those the type checker
+    // infers `uint` when written without it.
+    literals: Vec<(At, At, String)>,
+    uints: BTreeSet<At>,
+}
+const ROOT: &str = "/lucid-import";
+// The stages of Lucid on the text written, Clarinet apart, against the dependencies given.
+fn compile(plan: &Plan, text: &str) -> Result<Compiled, Refusal> {
+    let mut modules = modules::Modules::default();
+    let path = PathBuf::from(format!("{ROOT}/src/{}.luc", plan.label));
+    modules.sources.open(&path, text);
+    let mut deps = vec![];
+    for d in plan.input.dependencies {
+        if names::provided(&d.name).is_some() {
+            continue;
+        }
+        let file = PathBuf::from(format!("{ROOT}/deps/{}.clar", d.name));
+        modules.sources.open(&file, d.source.as_str());
+        let beside = file.with_extension("json");
+        let json = d
+            .interface
+            .clone()
+            .unwrap_or_else(|| json!({ "epoch": "Epoch21", "clarity_version": "Clarity2" }));
+        modules.sources.open(&beside, json.to_string());
+        deps.push((d.name.clone(), file));
+    }
+    let located = |d: &Diagnostic| -> (At, String) {
+        let at = d.location.as_ref().map_or(usize::MAX, |l| l.start.offset);
+        (at, d.message.clone())
+    };
+    let parsed = match Parsed::load(
+        path.clone(),
+        Some(plan.input.name.to_owned()),
+        &mut modules,
+        Stage::Cli,
+    ) {
+        Ok(p) => p,
+        Err(failure) => {
+            return Ok(Compiled {
+                parsed: false,
+                errors: failure.0.iter().map(located).collect(),
+                type_errors: vec![],
+                values: BTreeMap::new(),
+                interface: Value::Null,
+                clarity: None,
+                literals: vec![],
+                uints: BTreeSet::new(),
+            })
+        }
+    };
+    let analysed =
+        analysis::analyse(vec![parsed], &[], &deps, 7, None, &modules.sources).map_err(|f| {
+            let m = f.0.first().map_or(String::new(), |d| d.message.clone());
+            refusal(None, format!("the dependencies: {m}"))
+        })?;
+    let a = analysed.into_iter().next().expect("one contract");
+    let mut literals = vec![];
+    let mut uints = BTreeSet::new();
+    for d in &a.module.decls {
+        each_expr(&d.kind, &mut |e| {
+            // The parser reads `10u` as `u10`, and `10` as `10`.
+            if let crate::ast::ExprKind::Literal(t) = &e.kind {
+                let digits = |d: &str| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit());
+                if t.strip_prefix('u').is_some_and(digits) {
+                    literals.push((e.at, e.end, t.clone()));
+                } else if digits(t) && a.typed.uint(e) {
+                    uints.insert(e.at);
+                }
+            }
+        });
+    }
+    Ok(Compiled {
+        parsed: true,
+        errors: a.errors.iter().map(located).collect(),
+        type_errors: a
+            .typed
+            .errors
+            .iter()
+            .map(|d| (d.at, d.message.clone()))
+            .collect(),
+        values: a.typed.values.clone(),
+        interface: a.typed.interface.clone(),
+        clarity: a.built.map(|b| b.program.text),
+        literals,
+        uints,
+    })
+}
+// Every expression of a declaration.
+fn each_expr<'e>(d: &'e crate::ast::DeclKind, f: &mut dyn FnMut(&'e crate::ast::Expr)) {
+    use crate::ast::DeclKind::*;
+    match d {
+        Const(_, _, e) | State(_, _, e) | Ft(_, Some(e)) => crate::lint::visit(e, f),
+        Fn(.., body) => crate::lint::visit_block(body, f),
+        _ => {}
+    }
+}
+// D10: each literal `5u` written `5` where the type checker infers it a `uint`, when the
+// Clarity compiled stays the same. Every literal is first written without its suffix; where the
+// type checker refuses that text, the declaration of the error keeps its suffixes (then every
+// constant, whose type its uses read), until it accepts it.
+fn literals(plan: &Plan, written: &Written, compiled: &Compiled) -> String {
+    let text = &written.text;
+    let max = i128::MAX as u128;
+    let mut candidates: Vec<(At, At)> = compiled
+        .literals
+        .iter()
+        .filter(|(at, e, t)| {
+            *e > *at
+                && text[..*e].ends_with('u')
+                && t.trim_start_matches('u')
+                    .parse::<u128>()
+                    .is_ok_and(|v| v <= max)
+        })
+        .map(|(at, e, _)| (*at, *e))
+        .collect();
+    candidates.sort();
+    // The text without the suffix of `chosen`.
+    let strip = |chosen: &[(At, At)]| -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut last = 0;
+        for (_, e) in chosen {
+            out.push_str(&text[last..e - 1]);
+            last = *e;
+        }
+        out.push_str(&text[last..]);
+        out
+    };
+    let decl_of = |at: At| written.decls.iter().position(|d| d.at <= at && at < d.end);
+    let constants: BTreeSet<usize> = written
+        .decls
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| {
+            d.forms.iter().any(|&i| {
+                plan.defs[i]
+                    .as_ref()
+                    .is_some_and(|x| x.kind == DefKind::Const)
+            })
+        })
+        .map(|(k, _)| k)
+        .collect();
+    let mut kept: BTreeSet<usize> = BTreeSet::new();
+    let mut constants_kept = false;
+    for _ in 0..16 {
+        let chosen: Vec<(At, At)> = candidates
+            .iter()
+            .filter(|(at, _)| decl_of(*at).is_none_or(|d| !kept.contains(&d)))
+            .copied()
+            .collect();
+        if chosen.is_empty() {
+            return text.clone();
+        }
+        let removed: Vec<At> = chosen.iter().map(|(_, e)| e - 1).collect();
+        let Ok(read) = compile(plan, &strip(&chosen)) else {
+            return text.clone();
+        };
+        if read.errors.is_empty() {
+            let variant = |at: At| at - removed.partition_point(|&r| r < at);
+            let uints: Vec<(At, At)> = chosen
+                .iter()
+                .filter(|(at, _)| read.uints.contains(&variant(*at)))
+                .copied()
+                .collect();
+            if uints.is_empty() {
+                return text.clone();
+            }
+            let final_text = strip(&uints);
+            return match compile(plan, &final_text) {
+                Ok(again) if again.errors.is_empty() && again.clarity == compiled.clarity => {
+                    final_text
+                }
+                _ => text.clone(),
+            };
+        }
+        let original = |at: At| {
+            let mut o = at;
+            for &r in &removed {
+                if r <= o {
+                    o += 1;
+                } else {
+                    break;
+                }
+            }
+            o
+        };
+        let before = kept.len();
+        for (at, _) in &read.errors {
+            if let Some(d) = decl_of(original(*at)) {
+                kept.insert(d);
+            }
+        }
+        if kept.len() == before {
+            if constants_kept {
+                return text.clone();
+            }
+            kept.extend(&constants);
+            constants_kept = true;
+        }
+    }
+    text.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn imported(src: &str, version: u8, keep_names: bool) -> Result<Imported, Refusal> {
+        import(&Input {
+            source: src,
+            version,
+            name: "sample",
+            interface: None,
+            dependencies: &[],
+            keep_names,
+        })
+    }
+    // The Lucid of a source, its body only: the lines inside `contract … { … }`, unindented.
+    fn lucid(src: &str, version: u8) -> String {
+        let out = imported(src, version, false).unwrap_or_else(|r| panic!("{src}: {r:?}"));
+        out.lucid
+    }
+
+    #[test]
+    fn a_whole_source_is_read_with_its_comments_and_its_tuples_split() {
+        let src = ";; head\n(define-constant A {a:u1,b: u2, c :(list u1)}) ;; tail\n(f \"a;;b\")";
+        let read = Lexer::clarity_source(src).expect("read");
+        assert_eq!(read.forms.len(), 2);
+        let tuple = &read.forms[0].items[2];
+        let items: Vec<&str> = tuple.items.iter().map(|x| x.text.as_str()).collect();
+        assert_eq!(items, ["a", "u1", "b", "u2", "c", "(list u1)"]);
+        let comments: Vec<&str> = read.comments.iter().map(|&(a, e)| &src[a..e]).collect();
+        assert_eq!(comments, [";; head", ";; tail"]);
+        assert_eq!(read.forms[1].items[1].text, "\"a;;b\"");
+        // A `clarity` block is read as before: `a:` and `u1,` stay words.
+        let block = Lexer::new("{a:u1,b: u2}}").native_forms(0).expect("read");
+        let words: Vec<&str> = block[0].items.iter().map(|x| x.text.as_str()).collect();
+        assert_eq!(words, ["a:u1,b:", "u2"]);
+        // An unclosed form is an error at its start.
+        assert!(Lexer::clarity_source("(define-data-var x uint u0").is_err());
+    }
+
+    #[test]
+    fn the_constants_take_the_spelling_of_lucid_or_keep_their_name() {
+        let src = "(define-constant err-not-found (err u404))\n(define-constant MAX u3)\n\
+                   (define-read-only (f) (if true err-not-found (ok MAX)))";
+        let out = lucid(src, 2);
+        assert!(out.contains("const ERR_NOT_FOUND = err(404);"), "{out}");
+        assert!(out.contains("const MAX = 3;"), "{out}");
+        let kept = imported(src, 2, true).expect("imported").lucid;
+        assert!(kept.contains("@name(\"err-not-found\") const ERR_NOT_FOUND = err(404);"));
+        assert!(kept.contains("const MAX = 3;"), "{kept}");
+        // Two constants that the spelling would merge stay apart.
+        let both = lucid(
+            "(define-constant err-x u1)\n(define-constant ERR_X u2)\n(define-read-only (f) (+ err-x ERR_X))",
+            2,
+        );
+        assert!(both.contains("const ERR_X_2 = 1"), "{both}");
+        assert!(both.contains("ERR_X_2 + ERR_X"), "{both}");
+    }
+
+    #[test]
+    fn the_published_names_are_kept_and_the_bindings_renamed() {
+        let out = lucid(
+            "(define-data-var lastId uint u0)\n\
+             (define-read-only (getIt (newValue uint) (memo_ (optional (buff 2)))) (+ newValue (var-get lastId)))\n\
+             (define-read-only (roots) (let ((block u1) (contract u2) (tx-sender-copy tx-sender)) (+ block contract)))\n\
+             (define-read-only (fields) (get L {L: u1, low: u2}))",
+            2,
+        );
+        assert!(
+            out.contains("@name(\"lastId\") state last_id: uint = 0;"),
+            "{out}"
+        );
+        assert!(out.contains(
+            "@name(\"getIt\") readonly fn get_it(@name(\"newValue\") new_value: uint, _memo: Buff<2>?): uint"
+        ), "{out}");
+        assert!(out.contains("let block_value = 1;"), "{out}");
+        assert!(out.contains("let contract_value = 2;"), "{out}");
+        assert!(out.contains("{ `L`: 1u, low: 2u }.`L`"), "{out}");
+        assert_eq!(label_of("zonefile-resolver"), "ZonefileResolver");
+        assert_eq!(label_of("BNS-V2"), "BnsV2");
+        assert_eq!(label_of("a-b-c"), "AbC");
+        assert_eq!(label_of("1x"), "C1x");
+    }
+
+    #[test]
+    fn a_literal_keeps_its_suffix_unless_the_type_checker_infers_a_uint() {
+        let out = lucid(
+            "(define-constant UNUSED u5)\n(define-data-var total uint u0)\n\
+             (define-read-only (next) (+ (var-get total) u1))\n\
+             (define-read-only (pair) (list (> u2 u1) (< 3 4)))\n\
+             (define-read-only (big) u340282366920938463463374607431768211455)",
+            2,
+        );
+        assert!(out.contains("const UNUSED = 5u;"), "{out}");
+        assert!(out.contains("state total: uint = 0;"), "{out}");
+        assert!(out.contains("return total + 1;"), "{out}");
+        // Two literals compared: nothing makes them `uint`.
+        assert!(out.contains("[2u > 1u, 3 < 4]"), "{out}");
+        assert!(
+            out.contains("return 340282366920938463463374607431768211455u;"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn the_comments_stand_before_their_declaration_or_their_statement() {
+        assert_eq!(lucid_comment(";; text"), "// text");
+        assert_eq!(lucid_comment(";;text"), "// text");
+        assert_eq!(lucid_comment(";;; text"), "// text");
+        assert_eq!(lucid_comment(";;;;;;"), "//////");
+        assert_eq!(lucid_comment(";;/ x"), "// / x");
+        assert_eq!(lucid_comment(";;! x"), "// ! x");
+        assert_eq!(lucid_comment(";;"), "//");
+        let out = lucid(
+            ";; File.\n\n;; The total.\n(define-data-var total uint u0) ;; zero\n\
+             (define-public (add (n uint))\n  ;; read\n  (let ((t (var-get total)))\n    \
+             ;; write\n    (var-set total (+ t n))\n    (ok true)))\n;; end\n",
+            2,
+        );
+        let expected = "// File.\ncontract Sample {\n    // The total.\n    state total: uint = 0; // zero\n\n    \
+                        public fn add(n: uint): Result<bool, uint> {\n        // read\n        let t = total;\n        \
+                        // write\n        total = t + n;\n        return ok(true);\n    }\n    // end\n}\n";
+        assert_eq!(out, expected);
+        let kept = imported(
+            ";; a\n(define-data-var x uint u0)\n(var-set x u1) ;; b",
+            2,
+            false,
+        )
+        .expect("imported");
+        assert_eq!(kept.comments, (2, 2));
+    }
+
+    #[test]
+    fn what_lucid_cannot_write_stays_clarity_migrated_to_clarity_7() {
+        let src = "(define-constant owner tx-sender)\n(define-map m uint principal)\n\
+                   (map-set m u1 owner)\n(map-set m u2 owner)\n\
+                   (define-read-only (h) (+ u1 (let ((a block-height)) a)))\n\
+                   (define-read-only (get-owner) (map-get? m u1))";
+        let out = imported(src, 1, false).expect("imported");
+        assert!(out.lucid.contains(
+            "    // lucidc import: code run at deployment: Lucid has no form for it (an `init` block is a candidate for v0.18)\n    \
+             clarity {\n        (map-set m u1 OWNER)\n        (map-set m u2 OWNER)\n    }"
+        ), "{}", out.lucid);
+        assert!(
+            out.lucid
+                .contains("(define-read-only (h) (+ u1 (let ((a tenure-height)) a)))"),
+            "{}",
+            out.lucid
+        );
+        assert!(out.lucid.contains("return m[1];"), "{}", out.lucid);
+        // `as-contract` and `block-height` inside it, migrated together.
+        let nested = imported(
+            "(define-public (g) (begin (print (+ u1 (let ((a u1)) a))) \
+             (try! (as-contract (stx-transfer? block-height tx-sender 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5))) \
+             (ok true)))",
+            2,
+            false,
+        )
+        .expect("imported");
+        assert!(nested.lucid.contains(
+            "(unwrap-panic (as-contract? ((with-all-assets-unsafe)) (try! (stx-transfer? tenure-height tx-sender"
+        ), "{}", nested.lucid);
+        let kinds: Vec<(usize, Kind)> = out.notes.iter().map(|n| (n.line, n.kind)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (3, Kind::Clarity),
+                (4, Kind::Clarity),
+                (5, Kind::Clarity),
+                (5, Kind::Migration)
+            ]
+        );
+    }
+
+    #[test]
+    fn what_clarity_7_cannot_say_refuses_the_import() {
+        for (src, version, why) in [
+            ("(define-read-only (f) (at-block 0x00 u1))", 2, "`at-block`"),
+            (
+                "(define-read-only (f) (get-block-info? time u1))",
+                2,
+                "`get-block-info?`",
+            ),
+            (
+                "(define-public (f) (as-contract? ((with-stacking u1)) true))",
+                4,
+                "`with-stacking`",
+            ),
+            (
+                "(define-private (len) u1)",
+                1,
+                "`len` is the name of a Clarity primitive",
+            ),
+            (
+                "(define-data-var a uint u0)\n(define-public (f (a uint)) (ok a))",
+                2,
+                "the parameter `a`",
+            ),
+            (
+                "(define-constant a u0)\n(define-read-only (f) (let ((a u1)) a))",
+                2,
+                "the binding `a`",
+            ),
+            ("(define-read-only (f) u1", 2, "is not read as Clarity"),
+            ("(define-read-only (f) u1)", 9, "Clarity 9 does not exist"),
+        ] {
+            let refused = imported(src, version, false).expect_err(src);
+            assert!(refused.reason.contains(why), "{src}: {}", refused.reason);
+        }
+    }
+
+    #[test]
+    fn the_return_types_come_from_the_interface_or_from_the_type_checker() {
+        let src = "(define-read-only (never-fails) (ok true))\n\
+                   (define-read-only (pair) {a: u1, b: (list 2 3)})\n\
+                   (define-public (call) (contract-call? .other get-it u1))";
+        // An interface as Clarinet writes one: the error side that the body never builds is
+        // `none`, written `uint`.
+        let interface = json!({ "functions": [
+            { "name": "never-fails", "access": "read_only", "args": [],
+              "outputs": { "type": { "response": { "ok": "bool", "error": "none" } } } },
+            { "name": "pair", "access": "read_only", "args": [],
+              "outputs": { "type": { "tuple": [
+                  { "name": "a", "type": "uint128" },
+                  { "name": "b", "type": { "list": { "type": "int128", "length": 2 } } } ] } } },
+            { "name": "call", "access": "public", "args": [],
+              "outputs": { "type": { "response": { "ok": "uint128", "error": "uint128" } } } } ] });
+        let other = Dependency {
+            name: "other".into(),
+            source: "(define-public (get-it (n uint)) (ok n))".into(),
+            interface: Some(json!({ "functions": [
+                { "name": "get-it", "access": "public",
+                  "args": [{ "name": "n", "type": "uint128" }],
+                  "outputs": { "type": { "response": { "ok": "uint128", "error": "none" } } } } ] })),
+        };
+        let with = |interface: Option<&Value>, deps: &[Dependency]| {
+            import(&Input {
+                source: src,
+                version: 2,
+                name: "sample",
+                interface,
+                dependencies: deps,
+                keep_names: false,
+            })
+            .expect("imported")
+        };
+        let given = with(Some(&interface), std::slice::from_ref(&other));
+        assert!(given
+            .lucid
+            .contains("readonly fn never_fails(): Result<bool, uint> {"));
+        assert!(given
+            .lucid
+            .contains("readonly fn pair(): { a: uint, b: List<int, 2> } {"));
+        assert!(given
+            .lucid
+            .contains("public fn call(): Result<uint, uint> {"));
+        assert!(given.notes.is_empty());
+        // Without the interface, the type checker infers the same types, the call typed by the
+        // interface of the contract called.
+        let inferred = with(None, std::slice::from_ref(&other));
+        assert_eq!(inferred.lucid, given.lucid);
+        // A call that nothing types: the function is kept in Clarity, with the reason.
+        let alone = with(
+            None,
+            &[Dependency {
+                interface: None,
+                ..other
+            }],
+        );
+        assert_eq!(alone.notes.len(), 1, "{:?}", alone.notes);
+        assert_eq!(alone.notes[0].definition.as_deref(), Some("call"));
+        assert!(alone.notes[0].reason.starts_with("return type:"));
+    }
+
+    #[test]
+    fn as_contract_is_written_exactly_where_its_response_is_not_read() {
+        let w = "'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
+        let out = lucid(
+            &format!(
+                "(define-public (a) (begin (try! (as-contract (stx-transfer? u1 tx-sender {w}))) (ok true)))\n\
+                 (define-public (b) (as-contract (stx-transfer? u1 tx-sender {w})))\n\
+                 (define-public (c) (ok (is-ok (as-contract (stx-transfer? u1 tx-sender {w})))))"
+            ),
+            2,
+        );
+        let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            out.contains(&format!(
+                "as contract with all_assets_unsafe {{ stx.transfer(1, tx.sender, {w})? }}!;"
+            )),
+            "{out}"
+        );
+        assert!(
+            out.contains(&format!(
+                "return as contract with all_assets_unsafe {{ stx.transfer(1, tx.sender, {w})? }};"
+            )),
+            "{out}"
+        );
+        assert!(out.contains("// lucidc import: was `as-contract`"), "{out}");
+        assert!(out.contains("(match (stx-transfer? u1 tx-sender"), "{out}");
+        assert!(out.contains("{ok: (some lucid-ok-1), err: none}"), "{out}");
+    }
+}

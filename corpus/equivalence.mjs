@@ -13,6 +13,9 @@
 // only STX. The suites of the Esbee DAO system are in esbee-bond-staker/scenarios.mjs.
 // Usage: node equivalence.mjs [suite]   (LUCIDC=… to choose the compiler;
 //        target/release/lucidc by default)
+// PORTS=DIR replays the ports whose manifests are DIR/<project>/lucid.json instead of the corpus's
+// (tests/import.mjs, the originals imported by `lucidc import`, v0.17); INTERFACES=DIR only
+// deploys the originals of each suite and writes the interface of each one, DIR/<name>.json.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -368,12 +371,23 @@ const suites = [
 let failed = 0;
 const builds = {};
 const only = process.argv[2];
+const ports = process.env.PORTS ? resolve(process.env.PORTS) : here;
+const interfaces = process.env.INTERFACES ? resolve(process.env.INTERFACES) : null;
 for (const suite of suites) {
   if (only && suite.name !== only) continue;
   const base = join(simRoot, suite.name);
   const extra = [...(suite.deps ?? []).map(n => [n, dep(n)]), ...(suite.helpers ?? []).map(n => [n, helper(n)])];
   const origFiles = Object.fromEntries(Object.entries(suite.original).map(([n, f]) => [n, join(here, f)]));
   const orig = project(join(base, 'orig'), [...extra, ...Object.entries(origFiles)], suite.version, suite.requirements);
+  if (interfaces) {
+    const simnet = await initSimnet(orig, true, { trackCosts: false, trackCoverage: false });
+    mkdirSync(interfaces, { recursive: true });
+    for (const [id, face] of simnet.getContractsInterfaces()) {
+      const name = id.split('.')[1];
+      if (id.startsWith(simnet.deployer + '.') && suite.ported.includes(name)) writeFileSync(join(interfaces, name + '.json'), JSON.stringify(face));
+    }
+    continue;
+  }
   const safe = async manifest => {
     try { return await play(manifest, t => suite.scenario(new Proxy(t, { get: (o, k) => typeof o[k] !== 'function' ? o[k] : (...a) => {
       try { return o[k](...a); } catch (e) { o.skip('VM abort: ' + String(e.message ?? e).split('\n')[0].replace(/^.*?(Runtime|Unwrap|Arithmetic)/, '$1').slice(0, 80)); }
@@ -387,7 +401,7 @@ for (const suite of suites) {
   // Port: compiled by lucidc build for Clarity 7 (epoch 4.1), then replayed with the same test contracts.
   {
     const epoch = '4.1';
-    const manifestFile = join(here, suite.project ?? suite.name, 'lucid.json');
+    const manifestFile = join(ports, suite.project ?? suite.name, 'lucid.json');
     const built = builds[manifestFile] ??= execFileSync(lucidc, ['build', '--manifest', manifestFile, '--epoch', epoch], { encoding: 'utf8' }).trim();
     const portFiles = Object.fromEntries(suite.ported.map(n => [n, join(dirname(built), 'contracts', n + '.clar')]));
     const port = project(join(base, 'port-' + epoch), [...extra, ...Object.entries(portFiles)], { clarity: 7, epoch }, suite.requirements);

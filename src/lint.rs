@@ -2103,7 +2103,7 @@ fn switches(x: &Expr, switched: &mut Vec<(At, At)>) -> bool {
     inside
 }
 // Every expression of `e`, `e` included, the blocks it holds too.
-fn visit<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
+pub(crate) fn visit<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
     use ExprKind::*;
     f(e);
     match &e.kind {
@@ -2153,7 +2153,7 @@ fn visit<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
         }
     }
 }
-fn visit_block<'e>(b: &'e Block, f: &mut dyn FnMut(&'e Expr)) {
+pub(crate) fn visit_block<'e>(b: &'e Block, f: &mut dyn FnMut(&'e Expr)) {
     fn conditional<'e>(cond: &'e Cond, f: &mut dyn FnMut(&'e Expr)) {
         match &cond.test {
             Test::Bool(test) => visit(test, f),

@@ -1,9 +1,8 @@
-// The compiler of Lucid. The feature `cli`, on by default, adds the command line (`main`),
-// Clarinet (`validate`), the build of a project on disk, the language server and the network;
-// without it, the library is the stages of Lucid, the manifest of a project (`manifest`), what
-// `lucidc deps add` decides (`fetch`) and what `lucidc verify` decides (`verify`), what Clarinet
-// reports, read and placed (`clarinet`), and the formatter (`fmt`, but its command), which the
-// playground builds for WebAssembly (`playground`).
+// The compiler of Lucid. The feature `cli`, on by default, adds the command line (`main`), Clarinet
+// (`validate`), the build of a project on disk, the language server and the network; without it,
+// the library is the stages of Lucid, the manifest of a project (`manifest`), what `deps add` and
+// `verify` decide (`fetch`, `verify`), the core of `import` (v0.17), what Clarinet reports, read
+// and placed (`clarinet`), the formatter (`fmt`, but its command): the playground's WebAssembly.
 #![cfg_attr(not(feature = "cli"), allow(dead_code, unused_imports))]
 mod analysis;
 mod ast;
@@ -18,6 +17,7 @@ mod docs;
 mod exits;
 mod fetch;
 mod fmt;
+mod import;
 #[cfg(feature = "cli")]
 mod index;
 mod lexer;
@@ -581,7 +581,115 @@ fn run() -> std::result::Result<ExitCode, Failure> {
     if args.next_if(|a| a == "new").is_some() {
         return done(new::run(args));
     }
+    if args.next_if(|a| a == "__import").is_some() {
+        return done(import_file(args));
+    }
     done(compile_file(args, Output::Write))
+}
+// Provisional (v0.17, step 17d), and not in the help: the core of `lucidc import` (import.rs) on a
+// local file, for tests/import.mjs, until the command of step 17e replaces it.
+//   lucidc __import FILE.clar --clarity-version N [--name NAME] [--interface FILE.json]
+//                  [--dep NAME=FILE.clar]… [--keep-names] [--report FILE.json]
+// The Lucid on standard output; to `--report`, what the import did, as JSON. A `.json` beside the
+// source of a dependency is its interface.
+#[cfg(feature = "cli")]
+fn import_file(mut args: impl Iterator<Item = String>) -> std::result::Result<(), Failure> {
+    let mut input = None;
+    let mut version = None;
+    let mut name = None;
+    let mut interface = None;
+    let mut deps = vec![];
+    let mut keep_names = false;
+    let mut report = None;
+    let read =
+        |path: &str| fs::read_to_string(path).map_err(|e| Stage::Cli.fail(format!("{path}: {e}")));
+    let json = |path: &str| -> std::result::Result<serde_json::Value, Failure> {
+        serde_json::from_str(&read(path)?).map_err(|e| Stage::Cli.fail(format!("{path}: {e}")))
+    };
+    while let Some(arg) = args.next() {
+        let mut value = || {
+            args.next()
+                .ok_or_else(|| Stage::Cli.fail(format!("expected a value for {arg}")))
+        };
+        match arg.as_str() {
+            "--clarity-version" => {
+                let v = value()?;
+                version = Some(v.parse::<u8>().map_err(|_| {
+                    Stage::Cli.fail(format!("--clarity-version takes 1 to 7, not `{v}`"))
+                })?);
+            }
+            "--name" => name = Some(value()?),
+            "--interface" => interface = Some(json(&value()?)?),
+            "--dep" => {
+                let v = value()?;
+                let (n, path) = v
+                    .split_once('=')
+                    .ok_or_else(|| Stage::Cli.fail("--dep expects NAME=FILE.clar"))?;
+                let beside = Path::new(path).with_extension("json");
+                let interface = fs::read_to_string(&beside)
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                    .filter(|j| j.get("functions").is_some());
+                deps.push(import::Dependency {
+                    name: n.to_owned(),
+                    source: read(path)?,
+                    interface,
+                });
+            }
+            "--keep-names" => keep_names = true,
+            "--report" => report = Some(PathBuf::from(value()?)),
+            _ if arg.starts_with('-') => {
+                return Err(Stage::Cli.fail(format!("unknown option `{arg}`")))
+            }
+            _ => input = Some(arg),
+        }
+    }
+    let input = input.ok_or_else(|| Stage::Cli.fail("no input file"))?;
+    let version = version.ok_or_else(|| Stage::Cli.fail("--clarity-version is required"))?;
+    let source = read(&input)?;
+    let name = name.unwrap_or_else(|| {
+        Path::new(&input)
+            .file_stem()
+            .map_or("contract".into(), |s| s.to_string_lossy().into_owned())
+    });
+    let outcome = import::import(&import::Input {
+        source: &source,
+        version,
+        name: &name,
+        interface: interface.as_ref(),
+        dependencies: &deps,
+        keep_names,
+    });
+    let written = match &outcome {
+        Ok(imported) => serde_json::json!({
+            "label": imported.label,
+            "notes": imported.notes.iter().map(|n| serde_json::json!({
+                "line": n.line,
+                "kind": n.kind.name(),
+                "definition": n.definition,
+                "reason": n.reason,
+            })).collect::<Vec<_>>(),
+            "comments": { "kept": imported.comments.0, "total": imported.comments.1 },
+            "interface": imported.interface,
+        }),
+        Err(refusal) => serde_json::json!({
+            "refused": { "line": refusal.line, "reason": refusal.reason }
+        }),
+    };
+    if let Some(path) = report {
+        fs::write(&path, written.to_string())
+            .map_err(|e| Stage::Cli.fail(format!("{}: {e}", path.display())))?;
+    }
+    match outcome {
+        Ok(imported) => {
+            print!("{}", imported.lucid);
+            Ok(())
+        }
+        Err(refusal) => Err(Stage::Cli.fail(match refusal.line {
+            Some(line) => format!("{input}:{line}: the import is refused: {}", refusal.reason),
+            None => format!("{input}: the import is refused: {}", refusal.reason),
+        })),
+    }
 }
 // What `lucidc INPUT.luc` does with the contract once validated: it writes its Clarity, to `-o`
 // or to standard output; `lucidc check INPUT.luc` (v0.14) writes nothing.

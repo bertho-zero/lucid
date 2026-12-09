@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 288 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 297 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,255 names that the compiler resolves designates the same declaration in the index of the language server.
@@ -135,6 +135,13 @@ The project commands do what [Building a project](project.md) says. The suite ch
 - A body changed is `different`, 2, at the line of its definition in each text, the interface the same; a parameter added, in a project built for it, gives an interface that differs too; the same text in Clarity 3 is `different`.
 - A contract that the node does not have, a manifest that pins another compiler, a project that does not compile and four arguments refused exit with 1.
 - Under `--message-format json`, a verdict is one object on standard output, and an error the JSON diagnostic of every command.
+
+### Imported contracts
+
+The core of `lucidc import` (v0.17, `src/import.rs`) is tested on Clarity written for it and on the corpus: `tests/import.mjs` runs it through `lucidc __import`, an entry kept out of the help until the command of step 17e.
+
+- 41 hand-written contracts in `tests/import/`, each in the Clarity version that its first line gives, together holding every function and keyword of the registry: 28 convert with no `clarity` block, 7 keep definitions in one, for code run at deployment, an `as-contract` whose response is read, a block in an expression, an exit value that is not inert, an assignment read, a shift that lucidc refuses, and 6 are refused (`at-block`, `get-block-info?`, `with-stacking`, a name that Clarity 7 reserves, a parameter and a binding named like a definition). Each is imported with the interface that the simnet gives and checked against the Lucid, the reasons and the migrations that it expects; imported again without the interface, the type checker inferring the return types, it gives the same Lucid, or, for the 7, an import still. The 35 converted are built by `lucidc build` with Clarinet and deployed in Clarity 7 beside their originals: the same interfaces, and 160 calls with the same results and events.
+- The 14 originals of the corpus, imported with their interfaces and the contracts that they name, convert with no `clarity` block, their 681 comments kept, and `corpus/equivalence.mjs` replays the 10 scenarios against the originals: the ABI and every step identical.
 
 ### Testnet
 

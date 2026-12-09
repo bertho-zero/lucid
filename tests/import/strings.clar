@@ -1,0 +1,16 @@
+;; clarity: 2
+;; expect: lucid
+;; lucid: 42.to_ascii()
+;; lucid: .to_utf8()
+;; lucid: "-12".parse_int()
+;; lucid: u"12".parse_uint()
+;; lucid: 0x01.to_int_be()
+;; lucid: 0x01.to_int_le()
+;; lucid: 0x0102.to_uint_be()
+;; lucid: 0x0102.to_uint_le()
+(define-read-only (ascii) (int-to-ascii 42))
+(define-read-only (utf8) (int-to-utf8 u42))
+(define-read-only (parsed) (list (string-to-int? "-12") (string-to-int? "x")))
+(define-read-only (parsed-uint) (string-to-uint? u"12"))
+(define-read-only (from-buffers) (list (buff-to-int-be 0x01) (buff-to-int-le 0x01)))
+(define-read-only (from-buffers-uint) (list (buff-to-uint-be 0x0102) (buff-to-uint-le 0x0102)))

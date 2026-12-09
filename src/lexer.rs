@@ -320,6 +320,82 @@ impl<'a> Lexer<'a> {
     }
 }
 
+// A Clarity source as `clarity_source` reads it.
+pub struct ClaritySource {
+    pub forms: Vec<Sexp>,
+    // The range of each `;;` comment, in the order of the source.
+    pub comments: Vec<(At, At)>,
+}
+impl Lexer<'_> {
+    // A whole Clarity source, for `lucidc import` (v0.17, step 17d): its top-level forms read as
+    // a `clarity` block is (`native_forms`, unchanged), each keeping its text and its offset, then
+    // the `;;` comments that the reader skips, found between the forms and their items, each
+    // from its first `;` to the end of its line; and inside the braces of a tuple, `:` and `,`
+    // read as separators, `{a: u1, b: u2}` holding `a`, `u1`, `b`, `u2`, where the reader keeps
+    // `a:` and `u1,` as written.
+    pub fn clarity_source(src: &str) -> Result<ClaritySource> {
+        let closed = format!("{src}\n}}");
+        let mut lexer = Lexer::new(&closed);
+        let forms = lexer.native_forms(0)?;
+        if lexer.pos != closed.len() {
+            return fail(lexer.pos - 1, "unexpected Clarity delimiter");
+        }
+        let mut comments = vec![];
+        let mut each = |from: At, to: At| {
+            let mut i = from;
+            while let Some(k) = src[i..to].find(";;") {
+                let at = i + k;
+                let end = src[at..].find('\n').map_or(src.len(), |n| at + n);
+                comments.push((at, end));
+                i = end.min(to);
+            }
+        };
+        gaps(&forms, 0, src.len(), &mut each);
+        Ok(ClaritySource {
+            forms: forms.into_iter().map(split).collect(),
+            comments,
+        })
+    }
+}
+// The spaces between the forms of `items`, which stand in `from..to`, and inside each form.
+fn gaps(items: &[Sexp], from: At, to: At, each: &mut dyn FnMut(At, At)) {
+    let mut at = from;
+    for x in items {
+        each(at, x.at);
+        if x.text.starts_with(['(', '{']) {
+            gaps(&x.items, x.at + 1, x.at + x.text.len() - 1, each);
+        }
+        at = x.at + x.text.len();
+    }
+    each(at, to);
+}
+// A form whose tuples hold their names and values apart: an item of a tuple cut at each `:` and
+// `,`.
+fn split(form: Sexp) -> Sexp {
+    let tuple = form.text.starts_with('{');
+    let mut items = vec![];
+    for x in form.items {
+        if !tuple || x.text.starts_with(['(', '{', '"']) || x.text.starts_with("u\"") {
+            items.push(split(x));
+            continue;
+        }
+        let mut start = 0;
+        for (k, c) in x.text.char_indices().chain([(x.text.len(), ',')]) {
+            if c == ':' || c == ',' {
+                if k > start {
+                    items.push(Sexp {
+                        text: x.text[start..k].to_owned(),
+                        items: vec![],
+                        at: x.at + start,
+                    });
+                }
+                start = k + 1;
+            }
+        }
+    }
+    Sexp { items, ..form }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
