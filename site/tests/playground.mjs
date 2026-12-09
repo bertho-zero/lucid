@@ -22,8 +22,11 @@
 // 16c): in Lucid by default, a contract written for this test called with an argument of each kind,
 // its result written as Lucid writes it, then in Clarity, the switch kept after a reload; an
 // argument refused at its field; an STX transfer by another sender, its cost and the balances that
-// it changed; Advance N blocks; a call refused; the calls replayed after a change. No request
-// leaves the test.
+// it changed; Advance N blocks; a call refused; the calls replayed after a change. Format (v0.16,
+// step 16d): a contract formatted as `lucidc fmt` formats it, by the button and by Shift+Alt+F,
+// undone, carried by the draft and a link; a formatted file left as it is, a syntax error refused
+// as `lucidc fmt` refuses it, and no Format for lucid.json and a Clarity file. No request leaves
+// the test.
 // Prints what it measured: the loads, the first compilation, a keystroke, the validations, and the
 // time from the navigation to the first validation.
 //
@@ -31,7 +34,7 @@
 // default the Chrome that Playwright finds as the channel "chrome"; LUCIDC and CLARINET as for
 // the build of the site)
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -1020,6 +1023,93 @@ try {
   assert.ok(await run.locator('.pg-runbox').evaluate(b => b.scrollWidth <= b.clientWidth + 1), 'the run panel overflows a narrow screen');
   await run.context().close();
 
+  // 17. Format (v0.16, step 16d): a contract written without its layout, formatted by the button
+  // as `lucidc fmt` formats it, in one edit, the caret at the same token; the draft and the link
+  // carry the text formatted, and a link opens it; Ctrl+Z takes it back, Shift+Alt+F formats
+  // again, and Undo in the bar takes it back too; a file formatted already is left as it is, which
+  // the page says; a syntax error refuses it as `lucidc fmt` refuses it, the error selected;
+  // lucid.json and a Clarity file are not formatted.
+  const formatting = await fresh('#example=token');
+  const area = formatting.locator('textarea');
+  const tokenText = await textOf(formatting);
+  const loose = tokenText.replace(/^ +/gm, '').replace('mint(to: principal, amount: uint)', 'mint(to:principal,amount:uint)')
+    .replace(/\}\n$/, 'readonly fn   owner( ) : principal { return OWNER; }\n}\n');
+  const tight = execFileSync(LUCIDC, ['fmt', '-'], { input: loose, encoding: 'utf8' });
+  assert.notEqual(tight, loose);
+  assert.ok(tight.includes('    readonly fn owner(): principal {\n        return OWNER;\n    }\n'), 'lucidc fmt no longer lays the function out as before: update tests/playground.mjs');
+  await area.fill(loose);
+  await formatting.waitForFunction(() => window.__playground.origin === 'draft');
+  // The link of the text before Format, written after a pause: the one after Format replaces it.
+  await formatting.waitForFunction(() => location.hash.includes('edits='));
+  const looseLink = await formatting.evaluate(() => location.hash);
+  const caretAt = loose.indexOf('let previous') + 'let previous'.length;
+  await area.evaluate((t, at) => t.setSelectionRange(at, at), caretAt);
+  const formatTook = await formatting.evaluate(() => { const t = performance.now(); document.querySelector('[data-format]').click(); return performance.now() - t; });
+  assert.equal(await textOf(formatting), tight, 'Format does not lay out the contract as lucidc fmt does');
+  assert.equal(await formatting.evaluate(() => window.__playground.files.get('src/Token.luc').text), tight);
+  const caret = await area.evaluate(t => [t.selectionStart, t.selectionEnd, document.activeElement === t]);
+  assert.deepEqual(caret, [tight.indexOf('let previous') + 'let previous'.length, tight.indexOf('let previous') + 'let previous'.length, true], 'the caret does not stay at its token');
+  assert.equal(await formatting.locator('[data-status]').textContent(), 'Formatted src/Token.luc.Undo');
+  await formatting.waitForFunction(() => window.__playground.out.contracts[0]?.clarity.includes('(define-read-only (owner)'));
+  const formatModule = await formatting.evaluate(() => window.__playground.timings.format);
+  // The draft and the link: the text formatted, which a link opens.
+  await formatting.waitForFunction(([text, before]) => location.hash.includes('edits=') && location.hash !== before && JSON.parse(localStorage.getItem('lucid-playground:example=token')).edits['src/Token.luc'] === text, [tight, looseLink]);
+  const formattedLink = await formatting.evaluate(() => location.hash);
+  const opened = await fresh(formattedLink);
+  assert.equal(await textOf(opened), tight, 'the link does not carry the text formatted');
+  await opened.context().close();
+  // Ctrl+Z, then Shift+Alt+F, then Undo in the bar.
+  await area.press('Control+z');
+  assert.equal(await textOf(formatting), loose, 'Ctrl+Z does not take the format back');
+  assert.equal(await formatting.evaluate(() => window.__playground.files.get('src/Token.luc').text), loose);
+  assert.equal(await formatting.locator('[data-status] [data-undo]').count(), 0, 'Undo is offered after Ctrl+Z');
+  await area.press('Shift+Alt+F');
+  assert.equal(await textOf(formatting), tight, 'Shift+Alt+F does not format');
+  await formatting.click('[data-status] [data-undo]');
+  assert.equal(await textOf(formatting), loose, 'Undo does not take the format back');
+  await rebuilt(formatting, () => area.press('Shift+Alt+F'));
+  assert.equal(await textOf(formatting), tight);
+  // Formatted already: nothing changes, and the page says so.
+  const generation = await formatting.evaluate(() => window.__playground.generation);
+  await formatting.click('[data-format]');
+  assert.equal(await formatting.locator('[data-format-note]').textContent(), 'src/Token.luc is already formatted.');
+  assert.ok(await formatting.locator('[data-format-note]').isVisible());
+  assert.equal(await textOf(formatting), tight);
+  await formatting.waitForTimeout(300);
+  assert.equal(await formatting.evaluate(() => window.__playground.generation), generation, 'a format that changes nothing builds again');
+  // A syntax error: refused as `lucidc fmt` refuses it, the file left as it is, the error selected.
+  const unparsed = tight.replace('return OWNER;', 'return OWNER');
+  assert.notEqual(unparsed, tight);
+  mkdirSync(join(scratch, 'format', 'src'), { recursive: true });
+  writeFileSync(join(scratch, 'format', 'src', 'Token.luc'), unparsed);
+  const fmtRefusal = spawnSync(LUCIDC, ['fmt', '--message-format', 'json', 'src/Token.luc'], { cwd: join(scratch, 'format'), encoding: 'utf8' });
+  assert.equal(fmtRefusal.status, 1, fmtRefusal.stderr);
+  const [firstError, ...otherErrors] = fmtRefusal.stderr.trim().split('\n').map(line => JSON.parse(line));
+  await area.fill(unparsed);
+  await area.press('Shift+Alt+F');
+  assert.equal(await textOf(formatting), unparsed, 'a file that does not parse is formatted');
+  const refusedNote = await formatting.locator('[data-format-note]').textContent();
+  assert.equal(refusedNote, `Not formatted: ${firstError.rendered.split('\n')[0]}${otherErrors.length ? ` (and ${otherErrors.length} other error${otherErrors.length === 1 ? '' : 's'})` : ''}`);
+  const selected = await area.evaluate(t => [t.selectionStart, t.selectionEnd]);
+  assert.deepEqual(selected, [firstError.range.start.offset, firstError.range.end.offset], 'the error is not selected');
+  await formatting.keyboard.type(';');
+  assert.equal(await formatting.locator('[data-format-note]').textContent(), '', 'the refusal stays after an edit');
+  // lucid.json and a Clarity file: no Format; the shortcut says why.
+  await open(formatting, 'lucid.json');
+  assert.equal(await formatting.locator('[data-format]').isVisible(), false, 'Format is offered for lucid.json');
+  const manifestText = await textOf(formatting);
+  await area.press('Shift+Alt+F');
+  assert.equal(await textOf(formatting), manifestText);
+  assert.equal(await formatting.locator('[data-format-note]').textContent(), 'lucidc fmt formats Lucid sources: lucid.json keeps its layout.');
+  await formatting.click('[data-new-file]');
+  await formatting.fill('#pg-new-input', 'deps/notes.clar');
+  await formatting.press('#pg-new-input', 'Enter');
+  await formatting.waitForFunction(() => window.__playground.active === 'deps/notes.clar');
+  assert.equal(await formatting.locator('[data-format]').isVisible(), false, 'Format is offered for a Clarity file');
+  await open(formatting, 'src/Token.luc');
+  assert.ok(await formatting.locator('[data-format]').isVisible());
+  await formatting.context().close();
+
   const timings = await page.evaluate(() => window.__playground.timings);
   assert.deepEqual(errors, [], 'errors in the page');
   assert.deepEqual(outside, [], 'requests outside the site');
@@ -1031,7 +1121,8 @@ try {
     `Clarinet's check loaded by itself while they compiled, then the token validated with no click and the SDK loaded, mint, balance and a refused mint called, the marketplace validated (3 contracts) and collectible called, a recursion refused by Clarinet; a failed load of each retried; nothing loaded under save-data until the button; ` +
     `a lint of Clarinet at its Lucid line (${lintAt}), silenced by @allow, an error of a clarity block at its line (${blockAt}), two contracts refused at once; ` +
     `a dependency added with the contract that it calls (${fetchTimings.contracts} contracts in ${t(fetchTimings.took)}, routed) as lucidc deps add adds it, called from Lucid, validated and called, undone and added again, carried by a link, another fetched from its error into the source that lucid.json gives, a known contract refused, a 404 on testnet, the network gone, a 429 and a cancel leaving the project as it was; ` +
-    `the run panel in Lucid, a call with an argument of each kind (uint, int, a checkbox, a principal from the list and one typed, a string, a buffer, an optional, a list, a struct), its result in Lucid then in Clarity, the switch kept after a reload, arguments refused at their field in Clarity and in Lucid, an STX transfer by wallet_1 with its cost and the balances it changed, 10 blocks advanced, a call refused, 4 calls and an advance replayed after a change · ` +
+    `the run panel in Lucid, a call with an argument of each kind (uint, int, a checkbox, a principal from the list and one typed, a string, a buffer, an optional, a list, a struct), its result in Lucid then in Clarity, the switch kept after a reload, arguments refused at their field in Clarity and in Lucid, an STX transfer by wallet_1 with its cost and the balances it changed, 10 blocks advanced, a call refused, 4 calls and an advance replayed after a change; ` +
+    `a contract formatted as lucidc fmt formats it by the button (${formatModule.toFixed(1)} ms in the module, ${t(formatTook)} for the click), the caret at its token, carried by the draft and a link, undone by Ctrl+Z and by Undo, formatted by Shift+Alt+F, a formatted file left as it is, a syntax error refused as lucidc fmt refuses it, no Format for lucid.json and a Clarity file · ` +
     `ready in ${t(ready)} (compiler and data ${t(timings.load)}, first build ${t(timings.firstCompile)} after the navigation), a build ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), ` +
     `Clarinet's check loaded in ${t(checkLoad)}, then the SDK in ${t(sdkLoad)} while the check validates (on the button, nothing held back), a validation ${t(token1.took)} (the SIP traits and the token checked, then given to lucidc), ${t(market.took)} for the marketplace, ` +
     `the token validated ${t(firstValidated)} after the navigation`);

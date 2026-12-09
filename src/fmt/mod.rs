@@ -3,7 +3,9 @@
 // It changes only spaces, line breaks and trailing commas. The compiler is not involved:
 // `syntax.rs` reads the source again, by the grammar of parser.rs, into a document that
 // `doc.rs` lays out in 100 columns. Comments and blank lines are read from the gaps between
-// tokens. The rules are documented in docs/formatting.md.
+// tokens. The rules are documented in docs/formatting.md. Out of the feature `cli` but for its
+// command, `cli.rs`: the playground formats a file with it (v0.16, step 16d).
+#[cfg(feature = "cli")]
 pub mod cli;
 mod doc;
 mod syntax;
@@ -11,7 +13,9 @@ mod syntax;
 pub(crate) mod tests;
 
 use crate::ast;
+use crate::diagnostics::{Failure, Stage};
 use crate::parser::Parser;
+use std::path::Path;
 
 #[derive(Debug)]
 pub enum Error {
@@ -59,6 +63,19 @@ pub fn format(src: &str) -> Result<String, Error> {
         )));
     }
     Ok(out)
+}
+// The formatted text of a file, or what keeps it from being formatted, as `lucidc fmt` reports
+// it: the syntax errors of `lucidc`, each at its range, or a fault of the formatter.
+pub fn formatted(path: &Path, src: &str) -> Result<String, Failure> {
+    match format(src) {
+        Ok(out) => Ok(out),
+        Err(Error::Refused(errors)) => Err(crate::syntax(path, src, &errors)),
+        Err(Error::Internal(m)) => Err(Stage::Format.fail(format!(
+            "{}: the formatter failed ({m}); the file is left as it is. This is a fault of \
+             lucidc: please report it with the file",
+            path.display()
+        ))),
+    }
 }
 fn internal(what: &'static str) -> impl Fn(ast::Error) -> Error {
     move |e| Error::Internal(format!("could not {what}: {} (offset {})", e.message, e.at))

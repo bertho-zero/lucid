@@ -113,11 +113,19 @@
 // those of the compiler, then read from the Clarity written for it: an expression that is not a
 // literal is refused. A trait reference takes a contract.
 //
-// In WebAssembly (wasm/build.sh), eight functions: `lucid_alloc(len)` gives a buffer for the
+// `format`, a Lucid source formatted as `lucidc fmt` formats a file (v0.16, step 16d), in the one
+// layout of Lucid (fmt/mod.rs); the manifest is not read, as for a file given to `lucidc fmt`.
+// Input, JSON:
+//   {"file": "src/Token.luc", "source": "contract Token { … }"}
+// Output, JSON: {"formatted": "…"}, the text formatted, the same as `source` when it is formatted
+// already; or {"diagnostics": [ … ]}, why not, as `lucidc fmt --message-format json` writes them:
+// the syntax errors of the source at their range in `file`, or a fault of the formatter.
+//
+// In WebAssembly (wasm/build.sh), nine functions: `lucid_alloc(len)` gives a buffer for the
 // input, `lucid_compile(ptr, len)`, `lucid_build(ptr, len)`, `lucid_edit(ptr, len)`,
-// `lucid_deps(ptr, len)`, `lucid_linter(ptr, len)` and `lucid_value(ptr, len)` take it and return
-// a buffer, a length of 4 bytes, little endian, then the output, which `lucid_free(ptr, 4 +
-// length)` releases (wasm/lucidc.mjs).
+// `lucid_deps(ptr, len)`, `lucid_linter(ptr, len)`, `lucid_value(ptr, len)` and
+// `lucid_format(ptr, len)` take it and return a buffer, a length of 4 bytes, little endian, then
+// the output, which `lucid_free(ptr, 4 + length)` releases (wasm/lucidc.mjs).
 use crate::ast::{DeclKind, Origin, Type};
 use crate::clarinet::{self, Reported};
 use crate::diagnostics::{Diagnostic, Failure, Severity, Stage};
@@ -345,6 +353,36 @@ fn from_lucid(text: &str, ty: &Ty, deployer: Option<&str>) -> Result<value::Valu
         (why, whole)
     })?;
     Ok(found)
+}
+
+// The output of `format` for an input, both JSON.
+pub fn format(input: &str) -> String {
+    match formatting(input) {
+        Ok(text) => format!(r#"{{"formatted":{}}}"#, value::text(&text)),
+        Err(failure) => {
+            let diagnostics: Vec<String> = failure.0.iter().map(Diagnostic::json).collect();
+            format!(r#"{{"diagnostics":[{}]}}"#, diagnostics.join(","))
+        }
+    }
+}
+// A source formatted as `lucidc fmt` formats a file, or its refusal. The input is read as JSON
+// without a type of its own, as `deps`'s.
+fn formatting(input: &str) -> Result<String, Failure> {
+    use serde_json::Value;
+    let wrong = |what: &str| Stage::Cli.fail(format!("the input of the playground: {what}"));
+    let input: Value = serde_json::from_str(input).map_err(|e| wrong(&e.to_string()))?;
+    let fields = input.as_object().ok_or_else(|| wrong("not an object"))?;
+    if let Some(key) = fields
+        .keys()
+        .find(|k| !["file", "source"].contains(&k.as_str()))
+    {
+        return Err(wrong(&format!("unknown field `{key}`")));
+    }
+    let text = |key: &str| fields.get(key).and_then(Value::as_str);
+    match (text("file"), text("source")) {
+        (Some(file), Some(source)) => crate::fmt::formatted(Path::new(file), source),
+        _ => Err(wrong("`file`, its path, and `source`, its text")),
+    }
 }
 
 // The output of `deps` for an input, both JSON.
@@ -819,6 +857,10 @@ mod exports {
     #[no_mangle]
     pub extern "C" fn lucid_value(ptr: *mut u8, len: usize) -> *mut u8 {
         reply(ptr, len, super::value)
+    }
+    #[no_mangle]
+    pub extern "C" fn lucid_format(ptr: *mut u8, len: usize) -> *mut u8 {
+        reply(ptr, len, super::format)
     }
     // The output of `entry` for the input at `ptr`, after its length.
     fn reply(ptr: *mut u8, len: usize, entry: fn(&str) -> String) -> *mut u8 {
@@ -1464,5 +1506,45 @@ mod tests {
             .starts_with("the input of the playground: "));
         let both = deps(serde_json::json!({"add": oracle, "fetch": oracle, "manifest": manifest}));
         assert!(both["error"].as_str().unwrap().contains("`add` or `fetch`"));
+    }
+
+    // A source formatted as `lucidc fmt` formats a file: the text of the formatter, the same
+    // text when it is formatted; a syntax error refused at its range in the file, as the command
+    // reports it; an input that is not the playground's.
+    #[test]
+    fn a_source_is_formatted_as_lucidc_fmt_formats_a_file() {
+        let formatted = |input: serde_json::Value| -> serde_json::Value {
+            serde_json::from_str(&format(&input.to_string())).expect("JSON")
+        };
+        let source = "contract Counter{\n  state count:uint=0;\n}\n";
+        let expected = "contract Counter {\n    state count: uint = 0;\n}\n";
+        let out = formatted(serde_json::json!({"file": "src/Counter.luc", "source": source}));
+        assert_eq!(out, serde_json::json!({ "formatted": expected }));
+        let again = formatted(serde_json::json!({"file": "src/Counter.luc", "source": expected}));
+        assert_eq!(again["formatted"], expected);
+        let broken =
+            "contract Broken {\n    readonly fn f(): uint {\n        return 1 +;\n    }\n}\n";
+        let out = formatted(serde_json::json!({"file": "src/Broken.luc", "source": broken}));
+        let errors = crate::fmt::formatted(Path::new("src/Broken.luc"), broken).unwrap_err();
+        let expected: Vec<serde_json::Value> = errors
+            .0
+            .iter()
+            .map(|d| serde_json::from_str(&d.json()).expect("JSON"))
+            .collect();
+        assert_eq!(out, serde_json::json!({ "diagnostics": expected }));
+        assert_eq!(out["diagnostics"][0]["origin"], "syntax");
+        assert_eq!(out["diagnostics"][0]["file"], "src/Broken.luc");
+        assert_eq!(out["diagnostics"][0]["range"]["start"]["line"], 3);
+        for input in [
+            serde_json::json!({"source": source}),
+            serde_json::json!({"file": "A.luc", "source": source, "manifest": "{}"}),
+        ] {
+            let out = formatted(input);
+            assert_eq!(out["diagnostics"][0]["origin"], "cli");
+            assert!(out["diagnostics"][0]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("the input of the playground: "));
+        }
     }
 }

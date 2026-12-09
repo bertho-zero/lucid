@@ -1,8 +1,9 @@
 // The compiler of Lucid. The feature `cli`, on by default, adds the command line (`main`),
 // Clarinet (`validate`), the build of a project on disk, the language server and the network;
 // without it, the library is the stages of Lucid, the manifest of a project (`manifest`), what
-// `lucidc deps add` decides (`fetch`) and what Clarinet reports, read and placed (`clarinet`),
-// which the playground builds for WebAssembly (`playground`).
+// `lucidc deps add` decides (`fetch`), what Clarinet reports, read and placed (`clarinet`), and
+// the formatter (`fmt`, but its command), which the playground builds for WebAssembly
+// (`playground`).
 #![cfg_attr(not(feature = "cli"), allow(dead_code, unused_imports))]
 mod analysis;
 mod ast;
@@ -16,7 +17,6 @@ mod diagnostics;
 mod docs;
 mod exits;
 mod fetch;
-#[cfg(feature = "cli")]
 mod fmt;
 #[cfg(feature = "cli")]
 mod index;

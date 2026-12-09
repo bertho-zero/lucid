@@ -92,6 +92,7 @@ const label = key => data.examples.find(e => e.key === key).label;
         <span class="pg-filehead__kind" data-file-kind data-hidden-by-form>{kind.text}</span>
         <span class="pg-grow" data-hidden-by-form></span>
         <span class="pg-filehead__actions" data-file-actions data-hidden-by-form>
+          <button type="button" class="pg-btn pg-btn--small" data-format aria-keyshortcuts="Shift+Alt+F" title="Format, as lucidc fmt does (Shift+Alt+F)" data-ready disabled>Format</button>
           <button type="button" class="pg-btn pg-btn--small" data-rename-file data-ready disabled>Rename</button>
           <button type="button" class="pg-btn pg-btn--small" data-delete-file data-ready disabled>Delete</button>
         </span>
@@ -108,6 +109,7 @@ const label = key => data.examples.find(e => e.key === key).label;
         <p data-offer-text></p>
         <button type="button" class="pg-btn pg-btn--small" data-add>Add to lucid.json</button>
       </div>
+      <p class="pg-fmtnote" data-format-note role="status"></p>
       <div class="pg-scroll" id="pg-source-panel">
         <div class="pg-stack">
           <div class="pg-gutter pg-code" aria-hidden="true" data-lines={count}>{Array.from({ length: count }, (_, i) => i + 1).join('\n')}</div>
@@ -145,6 +147,7 @@ const label = key => data.examples.find(e => e.key === key).label;
 
     <p class="pg-foot">
       Built in your browser by lucidc {data.version}, compiled to WebAssembly: the compiler of the command line, which builds the project as <code>lucidc build</code> does.
+      The button <i>Format</i>, or Shift+Alt+F in the editor, lays out the Lucid file in the editor as <code>lucidc fmt</code> does, in one edit that undo takes back.
       Your changes stay in this browser, a draft for each example; a link carries them, and <i>Download project</i> gives the project as it stands here, laid out as <code>lucidc new</code> writes it.
       The examples leave out the <code>"deny_warnings": true</code> that <code>lucidc new</code> writes, so that a warning does not stop the build while you type: add it to <code>lucid.json</code>, and a warning refuses the build, as in <code>lucidc build</code>.
       A deployed contract is fetched by <i>Add dependency</i> as <code>lucidc deps add</code> fetches it, with the contracts that it calls, from <a href="https://docs.hiro.so/">Hiro's API</a> of its network, which your browser asks for those contracts only.

@@ -8,7 +8,9 @@
 // dependencies fetched from a node on disk as `lucidc deps add` fetches them; and with what
 // Clarinet found (v0.16, step 16f), `build` given in its field `clarinet` the report of the native
 // `clarinet check` on each project, and, once wasm/clarinet/build.sh has built it, Clarinet's
-// check for the playground compared with `clarinet check`.
+// check for the playground compared with `clarinet check`; and through `format` (v0.16, step 16d),
+// every source of the repository and variants of them formatted as `lucidc fmt` formats them, or
+// refused as it refuses them.
 //
 // The native compiler runs each program with Clarinet and `--message-format json`, and builds
 // each project, copied into a folder of its own, with `lucidc build`. The module must give, with
@@ -779,6 +781,72 @@ for (const [i, p] of projects.entries()) {
   }
 }
 
+// Format (v0.16, step 16d): every `.luc` of the repository, the inputs of refusals and the
+// reproductions included, then each with the indentation of its lines removed, each example cut at
+// 60% of its text, the Lucid files of the programs of the documentation, and the `lucid
+// unformatted` blocks of docs/formatting.md (a snippet inside `contract Snippet { … }`, as
+// tests/docs.mjs formats it): each copied into a folder, formatted there by `lucidc fmt
+// --message-format json`, all at once, and by `format`: the text that the command writes, byte for
+// byte, or the diagnostics of its refusal, the same messages at the same ranges.
+const lucFiles = folder => readdirSync(join(root, folder), {withFileTypes: true}).flatMap(e => e.isDirectory()
+  ? (e.name.startsWith('.') || e.name === 'node_modules' ? [] : lucFiles(join(folder, e.name)))
+  : e.name.endsWith('.luc') ? [join(folder, e.name).split(sep).join('/')] : []);
+const formatFolder = join(temporary, 'format');
+const toFormat = new Map();
+const repository = ['examples', 'corpus', 'tests', 'editors'].flatMap(lucFiles);
+for (const file of repository) {
+  const source = text(join(root, file));
+  toFormat.set(`repository/${file}`, source);
+  toFormat.set(`unindented/${file}`, source.replace(/^[ \t]+/gm, ''));
+  if (file.startsWith('examples/')) toFormat.set(`cut/${file}`, source.slice(0, Math.floor(source.length * 0.6)));
+}
+for (const [index, line] of listed.stdout.trim().split('\n').entries()) {
+  for (const [file, content] of Object.entries(JSON.parse(line).files)) if (file.endsWith('.luc')) toFormat.set(`docs-${index}/${file}`, content);
+}
+const snippetWhole = t => /^(@\S+\s+)*contract\s/m.test(t) || /^import\s/m.test(t);
+const unformattedBlocks = [...text(join(root, 'docs/formatting.md')).matchAll(/^```lucid unformatted\n([^]*?)^```$/gm)].map(m => m[1]);
+for (const [i, block] of unformattedBlocks.entries()) toFormat.set(`unformatted-${i}.luc`, snippetWhole(block) ? block : `contract Snippet {\n${block}}\n`);
+for (const [file, source] of toFormat) {
+  mkdirSync(dirname(join(formatFolder, file)), {recursive: true});
+  writeFileSync(join(formatFolder, file), source);
+}
+const formatRun = spawnSync(compiler, ['fmt', '--message-format', 'json', ...toFormat.keys()], {cwd: formatFolder, encoding: 'utf8'});
+const refusedNatively = new Map();
+for (const line of formatRun.stderr.split('\n').filter(Boolean)) {
+  const d = JSON.parse(line);
+  if (!toFormat.has(d.file)) failures.push(`format: a diagnostic of no file given: ${d.rendered}`);
+  else refusedNatively.set(d.file, [...refusedNatively.get(d.file) ?? [], d]);
+}
+if (formatRun.status !== (refusedNatively.size ? 1 : 0)) failures.push(`format: lucidc fmt exits with ${formatRun.status}\n${formatRun.stderr}`);
+const formatTally = {formatted: 0, changed: 0, refused: 0, diagnostics: 0};
+for (const [file, source] of toFormat) {
+  const out = lucidc.format({file, source});
+  const problem = message => failures.push(`format: ${file}: ${message}`);
+  const expected = refusedNatively.get(file);
+  if (expected) {
+    formatTally.refused++;
+    formatTally.diagnostics += expected.length;
+    if (!isDeepStrictEqual(out.diagnostics, expected)) differ(problem, 'the refusals', expected, out.diagnostics ?? []);
+    if (out.formatted !== undefined) problem('formatted by the module, refused natively');
+    continue;
+  }
+  const written = text(join(formatFolder, file));
+  formatTally.formatted++;
+  if (written !== source) formatTally.changed++;
+  if (out.formatted !== written) problem(out.diagnostics ? `refused by the module:\n${out.diagnostics.map(d => d.rendered).join('\n')}` : 'not the text of lucidc fmt');
+}
+// The time of `format` on the largest example and on the largest source of the repository.
+const formatTimes = Object.fromEntries(['examples/Collectible.luc', 'corpus/esbee-bond-staker/BondStaker.luc'].map(file => {
+  const source = text(join(root, file));
+  const runs = Array.from({length: 21}, () => {
+    const started = performance.now();
+    lucidc.format({file, source});
+    return performance.now() - started;
+  });
+  const sorted = [...runs].sort((a, b) => a - b);
+  return [file, {bytes: Buffer.byteLength(source), first: runs[0], median: sorted[10]}];
+}));
+
 if (failures.length) {
   console.error(failures.join('\n\n'));
   process.exit(1);
@@ -805,6 +873,11 @@ console.log(`wasm: with Clarinet, ${fed.projects} projects given the report of c
 console.log(`wasm: the run panel, ${valueCases.length} Lucid literals of every type converted by value as lucidc compiles them in a constant that Clarinet validates, written back in Lucid to the same Clarity, read back from it, and given back by the VM as an argument of their type; ` +
   `${refusedValues.length} literals refused with the native message at its range, one with a character that only Clarinet refuses natively, 4 expressions refused, ${unfit.length} Clarity values that do not fit refused (${unfitRefused} by the VM too) · ` +
   `${functionTally.projects} projects deployed in a simnet as the page deploys them: ${functionTally.functions} functions of ${functionTally.contracts} contracts and dependencies with the names, access, parameters and types deployed (${functionTally.unknown} results left unknown)`);
+const formatTime = file => `${basename(file)} (${formatTimes[file].bytes.toLocaleString('en')} bytes) ${ms(formatTimes[file].median)}, the first ${ms(formatTimes[file].first)}`;
+const formatKinds = prefix => [...toFormat.keys()].filter(f => f.startsWith(prefix)).length;
+console.log(`wasm: format, ${toFormat.size} sources (${repository.length} .luc of the repository, the same unindented, ${formatKinds('cut/')} examples cut, ${formatKinds('docs-')} Lucid files of the programs of the documentation, ` +
+  `${unformattedBlocks.length} unformatted blocks of docs/formatting.md): ${formatTally.formatted} formatted as lucidc fmt formats them, byte for byte (${formatTally.changed} changed), ` +
+  `${formatTally.refused} refused with the same ${formatTally.diagnostics} diagnostics · format: ${formatTime('examples/Collectible.luc')}; ${formatTime('corpus/esbee-bond-staker/BondStaker.luc')} (median of 21)`);
 if (checks) {
   const sorted = [...checks.times].sort((a, b) => a - b);
   console.log(`wasm: Clarinet's check for the playground, ${checks.bytes} bytes, ${checks.gzip} gzip, instantiation ${ms(checks.instantiated)} · ${checks.projects} projects checked as the page checks them: ` +

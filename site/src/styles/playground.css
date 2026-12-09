@@ -96,6 +96,11 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-form--inline .pg-form__hint, .pg-form--inline .pg-form__error { flex-basis: 100%; }
 .pg-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 7px 16px; background: var(--lx-warn-soft); border-bottom: 1px solid var(--lx-rule); font-size: 0.8125rem; }
 .pg-offer p { margin: 0; color: var(--lx-ink); }
+/* What Format says when it changes nothing (v0.16, step 16d), styled as the note over the Clarity
+   (.pg-outnote): formatted already, or refused. */
+.pg-fmtnote { line-height: 1.4; overflow-wrap: anywhere; }
+.pg-fmtnote:empty { display: none; }
+.pg-fmtnote--refused { color: var(--lx-ink) !important; background: var(--lx-warn-soft) !important; }
 
 /* Code, in the editor and in the output: one metric for the text area and the layer under it. */
 .pg-code { margin: 0; border: 0; font-family: var(--lx-mono); font-size: 0.84rem; line-height: 1.7; letter-spacing: 0; font-variant-ligatures: none; font-kerning: none; tab-size: 4; white-space: pre; padding: 12px 16px 24px; color: var(--lx-ink); background: none; box-sizing: border-box; }
@@ -123,7 +128,7 @@ button.pg-tab:hover { color: var(--lx-ink); }
 
 /* The Clarity: when the project is refused, that of the last build, greyed. */
 .pg-output { grid-area: output; }
-.pg-outnote { margin: 0; padding: 7px 16px; font-size: 0.8125rem; color: var(--lx-ink-2); background: var(--lx-surface-2); border-bottom: 1px solid var(--lx-rule); }
+.pg-outnote, .pg-fmtnote { margin: 0; padding: 7px 16px; font-size: 0.8125rem; color: var(--lx-ink-2); background: var(--lx-surface-2); border-bottom: 1px solid var(--lx-rule); }
 .is-refused [data-out-code] { opacity: 0.6; }
 
 /* Problems */
@@ -232,6 +237,9 @@ button.pg-tab:hover { color: var(--lx-ink); }
   .pg-files__actions { border-top: 0; }
   .pg-filehead__path { display: none; }
   .pg-filehead__kind { display: inline; }
+  /* Format, Rename and Delete go under what the file is when they do not fit beside it. */
+  .pg-filehead { flex-wrap: wrap; padding-top: 6px; padding-bottom: 6px; }
+  .pg-filehead__actions { margin-left: auto; }
   .pg-source .pg-scroll { max-height: 70vh; min-height: 18rem; }
   .pg-output .pg-scroll, .pg-problems .pg-scroll { max-height: 22rem; }
 }

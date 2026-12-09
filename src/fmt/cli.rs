@@ -1,6 +1,6 @@
 // `lucidc fmt`: formats files in place, the `.luc` files of folders, standard input, or the
 // sources of a project; `--check` writes nothing and reports each file that is not formatted.
-use super::{format, Error};
+use super::formatted;
 use crate::ast::Module;
 use crate::diagnostics::{Diagnostic, Failure, Severity, Stage};
 use crate::parser::Parser;
@@ -172,18 +172,6 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
         Ok(())
     } else {
         Err(Failure(diagnostics))
-    }
-}
-// The formatted text of a file, or what keeps it from being formatted.
-fn formatted(path: &Path, src: &str) -> Result<String, Failure> {
-    match format(src) {
-        Ok(out) => Ok(out),
-        Err(Error::Refused(errors)) => Err(crate::syntax(path, src, &errors)),
-        Err(Error::Internal(m)) => Err(Stage::Format.fail(format!(
-            "{}: the formatter failed ({m}); the file is left as it is. This is a fault of \
-             lucidc: please report it with the file",
-            path.display()
-        ))),
     }
 }
 // A source read on standard input, written formatted on standard output; with `check`, nothing

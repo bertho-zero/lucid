@@ -21,6 +21,9 @@
 // of Hiro of its network, which answers any origin: the module decides what to fetch and what to
 // write (`lucid_deps`), the page asks the network, and writes nothing until every contract is
 // fetched and checked.
+//
+// *Format* lays out the Lucid file in the editor as `lucidc fmt` lays out a file (v0.16, step 16d),
+// by the compiler (`lucid_format`): one edit of the text area, which its undo takes back.
 import { checkProject, EPOCHS } from '../../../wasm/clarinet/clarinet.mjs';
 import { load } from '../../../wasm/lucidc.mjs';
 import checkUrl from '../generated/clarinet_bg.wasm?url';
@@ -52,6 +55,8 @@ const outCode = $('[data-out-code]');
 const outNote = $('[data-out-note]');
 const problems = $('[data-problems]');
 const runBox = $('[data-run]');
+const formatButton = $('[data-format]');
+const formatNote = $('[data-format-note]');
 
 // The accounts of the simnet: those that `clarinet new` writes in settings/Devnet.toml, the
 // deployer and wallet_1 to wallet_8, each with its balance there, 100,000,000 STX (the faucet
@@ -280,12 +285,20 @@ function paintSource() {
   state.timings.highlight = performance.now() - started;
 }
 function insert(text) {
-  if (!document.execCommand('insertText', false, text)) input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end');
+  if (document.execCommand('insertText', false, text)) return;
+  input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end');
+  input.dispatchEvent(new Event('input'));
 }
 let escaped = false;
 input.addEventListener('keydown', e => {
   const unit = state.active?.endsWith('.json') ? '  ' : '    ';
   if (e.key === 'Escape') { escaped = true; return; }
+  // Shift+Alt+F, as in VS Code: the key F, whatever character Alt makes of it (macOS).
+  if (e.shiftKey && e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'KeyF' || e.key.toLowerCase() === 'f')) {
+    e.preventDefault();
+    format();
+    return;
+  }
   if (e.key === 'Tab' && !e.shiftKey && !escaped && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); insert(unit); }
   else if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
     const before = input.value.slice(0, input.selectionStart);
@@ -311,14 +324,20 @@ function scheduleCompile() {
   clearTimeout(compileTimer);
   compileTimer = setTimeout(compile, 120);
 }
-input.addEventListener('input', () => {
+// An edit of the text area: the file changed, painted, and built soon.
+function edited() {
+  formatNote.textContent = '';
   state.files.get(state.active).text = input.value;
   paintSource();
   revealCaret();
   changed();
   invalidate();
   scheduleCompile();
-});
+}
+// Format paints after its edit, not during it: Chrome takes some 600 ms to insert the 4 KB of
+// Collectible when the layer is painted during the insertion, 18 ms when it is painted after.
+let quiet = false;
+input.addEventListener('input', () => quiet || edited());
 input.addEventListener('keyup', revealCaret);
 input.addEventListener('click', revealCaret);
 function selectRange(d) {
@@ -331,6 +350,80 @@ function selectRange(d) {
   input.setSelectionRange(offset(d.range.start.line, d.range.start.column), offset(d.range.end.line, d.range.end.column));
   revealCaret();
 }
+
+// ---------------------------------------------------------------- format
+// *Format* (v0.16, step 16d): the Lucid file in the editor laid out as `lucidc fmt` lays out a
+// file, by the compiler. The text changes by one edit of the text area, which its undo takes back
+// as it takes back a keystroke, as does *Undo* in the bar; the caret stays at the same token, its
+// line where it was on the screen. A file that the parser refuses is not formatted, as by `lucidc
+// fmt`: the page gives its first error and selects it. lucid.json and the Clarity files are not
+// formatted: `lucidc fmt` formats Lucid only, the manifest keeps the layout that it is written in,
+// and a Clarity dependency is the source of a deployed contract, which `lucidc deps check`
+// compares byte for byte.
+const kept = ch => !/[\s,]/.test(ch);
+// Where an offset of `before` stands in `after`, whose characters are the same but the spaces and
+// the commas: after the same character, or before the next one when a space precedes it.
+function moved(before, after, at) {
+  let count = 0;
+  for (let i = 0; i < at; i++) if (kept(before[i])) count++;
+  let j = 0;
+  for (let seen = 0; j < after.length && seen < count; j++) if (kept(after[j])) seen++;
+  if (at > 0 && !kept(before[at - 1])) while (j < after.length && !kept(after[j])) j++;
+  return j;
+}
+const rowOf = (text, at) => text.slice(0, at).split('\n').length - 1;
+// What a format that changes nothing says, under the head of the file, until the next edit.
+function told(text, refused = false) {
+  formatNote.textContent = text;
+  formatNote.classList.toggle('pg-fmtnote--refused', refused);
+}
+function format() {
+  const path = state.active;
+  if (input.readOnly) return;
+  if (!path.endsWith('.luc')) {
+    told(`lucidc fmt formats Lucid sources: ${path} keeps its layout.`);
+    return;
+  }
+  const before = input.value;
+  const started = performance.now();
+  const out = lucidc.format({ file: path, source: before });
+  state.timings.format = performance.now() - started;
+  if (out.diagnostics) {
+    const [first, ...others] = out.diagnostics;
+    if (first.range) selectRange(first);
+    told(`Not formatted: ${first.rendered.split('\n')[0]}${others.length ? ` (and ${counted(others.length, 'other error')})` : ''}`, true);
+    return;
+  }
+  const after = out.formatted;
+  if (after === before) {
+    told(`${path} is already formatted.`);
+    input.focus();
+    return;
+  }
+  // Undo puts the caret and the scroll back too.
+  Object.assign(state.files.get(path), { start: input.selectionStart, end: input.selectionEnd, scroll: scroller.scrollTop, left: scroller.scrollLeft });
+  const undo = snapshot(`Formatted ${path}.`);
+  const [start, end] = [input.selectionStart, input.selectionEnd].map(at => moved(before, after, at));
+  const row = rowOf(before, input.selectionEnd);
+  const top = scroller.scrollTop;
+  // Only what differs is replaced: one edit, from the first character that changes to the last.
+  let head = 0;
+  while (head < before.length && before[head] === after[head]) head++;
+  let tail = 0;
+  while (tail < before.length - head && tail < after.length - head && before.at(-1 - tail) === after.at(-1 - tail)) tail++;
+  input.focus();
+  input.setSelectionRange(head, before.length - tail);
+  quiet = true;
+  insert(after.slice(head, after.length - tail));
+  quiet = false;
+  input.setSelectionRange(start, end);
+  edited();
+  scroller.scrollTop = top + (rowOf(after, end) - row) * parseFloat(getComputedStyle(input).lineHeight);
+  revealCaret();
+  state.undo = undo;
+  paintStatus();
+}
+formatButton.addEventListener('click', format);
 
 // ---------------------------------------------------------------- the files
 // The errors and the warnings of each file, from the last build.
@@ -363,6 +456,7 @@ function paintFiles() {
   $('[data-file-path]').textContent = state.active;
   $('[data-file-kind]').textContent = `${kind.text}${counts.get(state.active) ? `, ${problemsText(counts.get(state.active))}` : ''}`;
   $('[data-file-actions]').hidden = state.active === 'lucid.json';
+  formatButton.hidden = !state.active.endsWith('.luc');
   offer.hidden = kind.kind !== 'unlisted';
   if (kind.kind === 'unlisted') $('[data-offer-text]').textContent = `${kind.contract} is not in lucid.json, so the build leaves it out.`;
 }
@@ -371,6 +465,7 @@ function show(path) {
   const leaving = state.files.get(state.active);
   if (leaving) Object.assign(leaving, { start: input.selectionStart, end: input.selectionEnd, scroll: scroller.scrollTop, left: scroller.scrollLeft });
   state.active = path;
+  formatNote.textContent = '';
   const file = state.files.get(path);
   input.value = file.text;
   const what = { lucid: 'Lucid source', clarity: 'Clarity source', json: path === 'lucid.json' ? 'Manifest' : 'JSON' }[language(path)] ?? 'File';

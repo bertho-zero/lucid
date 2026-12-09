@@ -11,11 +11,12 @@
 //   const step = lucidc.deps({add: 'SP….name', manifest: text, answers});  // next, files or error
 //   const {lints} = lucidc.linter();     // the lints that a build gives Clarinet
 //   const {value, lucid, clarity} = lucidc.value({lucid: '100', type: 'uint128', deployer});
+//   const {formatted, diagnostics} = lucidc.format({file: 'src/Main.luc', source});
 //
 // The module imports nothing. A trap is a fault of the compiler: load it again after one.
 export async function load(bytes) {
   const {instance} = await WebAssembly.instantiate(bytes, {});
-  const {memory, lucid_alloc, lucid_compile, lucid_build, lucid_edit, lucid_deps, lucid_linter, lucid_value, lucid_free} = instance.exports;
+  const {memory, lucid_alloc, lucid_compile, lucid_build, lucid_edit, lucid_deps, lucid_linter, lucid_value, lucid_format, lucid_free} = instance.exports;
   // The output of an entry of the module for an input.
   const call = (entry, input) => {
     // A value of the SDK holds its integers as BigInt: written as their digits.
@@ -46,5 +47,7 @@ export async function load(bytes) {
     // checked against it, a value of the SDK, a value to start from, an event or a name; each
     // written in Lucid and in Clarity, the value in the JSON of the SDK.
     value: input => call(lucid_value, input),
+    // A source formatted as `lucidc fmt` formats a file: its text formatted, or its syntax errors.
+    format: input => call(lucid_format, input),
   };
 }
