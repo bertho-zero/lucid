@@ -1023,7 +1023,7 @@ mod tests {
              public fn give(id: uint, to: principal): Result<bool, uint> {
                  return as contract with nft(megapont_ape_club, [id]) { megapont_ape_club.transfer(id, contract.self, to)? };
              }
-             public fn remote(): Result<uint, uint> { return .`Remote_V2`.`legacyName`(); }",
+             public fn remote(): Result<uint, uint> { return .`Remote_V2`.legacyName(); }",
         );
         for expected in [
             "(define-data-var lastId uint u0)",
@@ -1154,7 +1154,7 @@ mod tests {
             ("readonly fn f(e: Entry): uint { return e.ownerId; }", "ownerId;",
              "`ownerId`: capital letter in a name, which is written in snake_case; close actual name: owner-id; write `owner_id`"),
             ("trait script { fn run_it(): Result<bool, uint>; } public fn f(s: Trait<script>): Result<bool, uint> { return s.runIt(); }", "runIt()",
-             "`runIt`: capital letter in a name, which is written in snake_case; close actual name: run-it; write `run_it`"),
+             "`runIt` is absent from the trait `script`; close actual name: run-it; write `run_it`"),
             ("readonly fn f(): uint { return `last-id`; }", "`last-id`",
              "`` `last-id` ``: backticks designate a name without a Lucid spelling; write `last_id`"),
             ("readonly fn f(): uint { return `native-count`; }", "`native-count`",
@@ -1168,13 +1168,13 @@ mod tests {
         }
     }
     #[test]
-    fn a_field_in_capitals_is_written_between_backticks() {
-        // A field is a name of the third class: the form of a constant is not its spelling, and a
-        // field published in capitals is declared and read between backticks (v0.17).
+    fn a_field_in_capitals_is_written_as_published() {
+        // A field in capitals is published as written, as a constant is (v0.17, step 17h): `L`
+        // declares and reads it, and backticks are for a name without a Lucid spelling.
         let code = compact(
-            "struct Bits { `L`: uint, `MASK`: uint, low: uint }
-             readonly fn f(b: Bits): Bits { return { ...b, `MASK`: b.`L` + b.low }; }
-             readonly fn g(): { `L`: uint } { return { `L`: 1u }; }",
+            "struct Bits { L: uint, MASK: uint, low: uint }
+             readonly fn f(b: Bits): Bits { return { ...b, MASK: b.L + b.low }; }
+             readonly fn g(): { L: uint } { return { L: 1u }; }",
         );
         assert!(
             code.contains("(merge b { MASK: (+ (get L b) (get low b)) })"),
@@ -1182,19 +1182,16 @@ mod tests {
         );
         assert!(code.contains("(define-read-only (g) { L: u1 })"), "{code}");
         for (body, at, message) in [
-            ("struct Bits { L: uint }", "L: uint",
-             "`L`: all capitals are reserved for constants; write `l`; to publish the field as `L`, write it between backticks: `` `L` ``"),
-            ("readonly fn f(): uint { return { MASK: 1u }.`MASK`; }", "MASK: 1u",
-             "`MASK`: all capitals are reserved for constants; write `mask`; to publish the field as `MASK`, write it between backticks: `` `MASK` ``"),
+            ("struct Bits { `L`: uint }", "`L`",
+             "`` `L` ``: backticks designate a name without a Lucid spelling; write `L`"),
+            ("struct Bits { L: uint } readonly fn f(b: Bits): uint { return b.`L`; }", "`L`",
+             "`` `L` ``: backticks designate a name without a Lucid spelling; write `L`"),
             ("struct Bits { Raw_Field: uint }", "Raw_Field",
              "`Raw_Field`: capital letter in a name. Names are written in snake_case: write `raw_field` (→ raw-field); to publish the field as `Raw_Field`, write it between backticks: `` `Raw_Field` ``"),
-            ("struct Bits { `L`: uint } readonly fn f(b: Bits): uint { return b.L; }", "L; }",
-             "`L`: all capitals are reserved for constants; close actual name: L; write `` `L` ``"),
             ("struct Bits { `low`: uint }", "`low`",
              "`` `low` ``: backticks designate a name without a Lucid spelling; write `low`"),
             ("struct Bits { low: uint } readonly fn f(b: Bits): uint { return b.`low`; }", "`low`",
              "`` `low` ``: backticks designate a name without a Lucid spelling; write `low`"),
-            // Out of a field, the form of a constant is the spelling of a constant.
             ("const L = 1u; readonly fn f(): uint { return `L`; }", "`L`",
              "`` `L` ``: backticks designate a name without a Lucid spelling; write `L`"),
         ] {
@@ -1475,19 +1472,23 @@ mod tests {
              "`` `clarity-coin` ``: backticks designate a name without a Lucid spelling; write `clarity_coin`"),
             ("public fn f(): Result<bool, uint> { return .clarity_coin.`transfer`(1u); }", "`transfer`",
              "write `transfer`"),
-            ("public fn f(): Result<uint, uint> { return .odd.`getOwnr`(); }", "`getOwnr`",
-             "`` `getOwnr` `` is absent from the public and readonly functions of `.odd`"),
-            // A capital: no Lucid name has one; the real names close to it say what to write.
+            ("public fn f(): Result<uint, uint> { return .odd.`getOwner`(); }", "`getOwner`",
+             "`` `getOwner` ``: backticks designate a name without a Lucid spelling; write `getOwner`"),
+            // A name of another contract keeps its capitals (step 17h): one that is not the
+            // name of the contract designates nothing, and the real names close to it say what
+            // to write.
+            ("public fn f(): Result<uint, uint> { return .odd.getOwnr(); }", "getOwnr()",
+             "`getOwnr` is absent from the public and readonly functions of `.odd`"),
             ("public fn f(): Result<bool, uint> { return .clarityCoin.transfer(1u); }", "clarityCoin.",
-             "`clarityCoin`: capital letter in a name, which is written in snake_case; close actual name: clarity-coin; write `.clarity_coin`"),
+             "unknown contract `clarityCoin`: neither a contract of the project nor a dependency of this name; close actual name: clarity-coin; write `.clarity_coin`"),
             ("public fn f(): Result<uint, uint> { return .bnsV2.get_bns_info(1u); }", "bnsV2.",
-             "`bnsV2`: capital letter in a name, which is written in snake_case; close actual name: BNS-V2; write `.BNS-V2`"),
-            ("public fn f(): Result<uint, uint> { return .odd.getOwner(); }", "getOwner()",
-             "`getOwner`: capital letter in a name, which is written in snake_case; close actual names: get-owner (`get_owner`), getOwner (`` `getOwner` ``)"),
+             "unknown contract `bnsV2`: neither a contract of the project nor a dependency of this name; close actual name: BNS-V2; write `.BNS-V2`"),
+            ("public fn f(): Result<uint, uint> { return .odd.GetOwner(); }", "GetOwner()",
+             "`GetOwner` is absent from the public and readonly functions of `.odd`; close actual names: get-owner (`get_owner`), getOwner (`getOwner`)"),
             ("import { sip_010Trait as T } from .traits;", "sip_010Trait as",
-             "`sip_010Trait`: capital letter in a name, which is written in snake_case; close actual name: sip-010-trait; write `sip_010_trait`"),
+             "`sip_010Trait` becomes `sip-010Trait`, absent from the traits of `.traits`; close actual name: sip-010-trait; write `sip_010_trait`"),
             ("import { sip-010-trait as Sip } from .traits; public fn f(token: Trait<Sip>): Result<uint, uint> { return token.getBalance(tx.sender); }", "getBalance(",
-             "`getBalance`: capital letter in a name, which is written in snake_case; close actual name: get-balance; write `get_balance`"),
+             "`getBalance` is absent from the trait `Sip`; close actual name: get-balance; write `get_balance`"),
         ] {
             let (found, position) = failure(&crate::ast::example(body), Some(&known));
             assert!(found.contains(message), "{body} : {found}");
@@ -1497,13 +1498,13 @@ mod tests {
     #[test]
     fn a_spelling_designates_the_real_name_its_conversion_gives() {
         let known = known();
-        // `get_owner` gives `get-owner`: no ambiguity with `getOwner`, reached between
-        // backticks. A name written with its hyphens is the real one.
-        let src = "import { my_trait as T, `myTrait` as U } from .odd; contract Example {
+        // `get_owner` gives `get-owner`: no ambiguity with `getOwner`, written as published
+        // (step 17h). A name written with its hyphens is the real one.
+        let src = "import { my_trait as T, myTrait as U } from .odd; contract Example {
             public fn f(t: Trait<T>, u: Trait<U>): Result<uint, uint> {
                 .stable_swap.swap()?; .stable-swap.swap()?; .`stable_swap`.swap()?;
                 .odd.get_owner()?;
-                return .odd.`getOwner`();
+                return .odd.getOwner();
             } }";
         let code = lower::compile_with(src, 7, Some(&known))
             .unwrap()

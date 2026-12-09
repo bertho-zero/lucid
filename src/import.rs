@@ -92,6 +92,19 @@ pub struct Imported {
     // The definitions of the source, `define-…` forms: those of the notes of kind `Clarity` with
     // a definition are in blocks, the others in Lucid.
     pub definitions: usize,
+    // The constants that the Lucid publishes under another name, and those that keep their name
+    // through `@name` because their spelling is taken (step 17h), in the order of the source.
+    pub constants: Vec<Constant>,
+}
+// A constant renamed by the import (`err-owner-only`, `ERR_OWNER_ONLY`), or kept under its name
+// (`@name("sBTC") const SBTC_2`) because the spelling of Lucid it would take is taken by another
+// constant or a definition (`taken`, that spelling).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Constant {
+    pub clarity: String,
+    pub lucid: String,
+    pub published: String,
+    pub taken: Option<String>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -135,6 +148,10 @@ const UNKNOWN_RESULT: &str = "LucidImportResult";
 const ALL_ASSETS: &str = "as contract with all_assets_unsafe";
 const AS_CONTRACT_NOTE: &str = "`as-contract` (Clarity 1–3) written `as contract with \
                                  all_assets_unsafe`: give the allowances that the body needs";
+// `try!` on a response that is never an error, in a `clarity` block (step 17h).
+const NEVER_ERRS_NOTE: &str = "`try!` on a response that is never an error written \
+                               `unwrap-panic`: Clarity 7 refuses `try!` where the type of the \
+                               error is undetermined";
 // The line above such a block (D9).
 const AS_CONTRACT_LINE: &str = "was `as-contract` (Clarity 1–3): write the allowances the body \
                                 needs";
@@ -206,6 +223,22 @@ pub fn import(input: &Input) -> Result<Imported, Refusal> {
             return Err(refused(&compiled));
         }
     };
+    // A definition that lucidc refuses as Clarity 7 refuses its Clarity (step 17h): kept in a
+    // block, it would not deploy.
+    for (&i, reason) in &fallen {
+        if let Some(m) = reason
+            .strip_prefix("lucidc: ")
+            .filter(|m| clarity7_refuses(m))
+        {
+            return Err(refusal(
+                Some(plan.lines.line(plan.forms[i].at)),
+                format!(
+                    "Clarity 7 refuses this Clarity, which Clarity {} admitted: {m}",
+                    plan.version
+                ),
+            ));
+        }
+    }
     let text = literals(&plan, &written, &compiled);
     let lucid = crate::fmt::format(&text).map_err(|e| {
         let why = match e {
@@ -229,6 +262,7 @@ pub fn import(input: &Input) -> Result<Imported, Refusal> {
         notes,
         comments: (written.comments_kept, plan.comments.len()),
         definitions: plan.forms.iter().filter(|f| defined(f).is_some()).count(),
+        constants: plan.constants.clone(),
     })
 }
 
@@ -274,12 +308,12 @@ fn lucid_lines(plan: &Plan, decls: &[Decl], lucid: &str, notes: &mut [Note]) {
             .collect()
     });
     let usable = found.len() == decls.len();
+    let (lines, src) = (Lines::new(lucid), &plan.lines);
     // How many notes of each declaration and marker were placed already.
     let mut placed: HashMap<(usize, String), usize> = HashMap::new();
     for note in notes.iter_mut() {
         // The form on the line of the note, the one of its definition when two share the line.
-        let covers =
-            |f: &Sexp| line(plan.src, f.at) <= note.line && note.line <= line(plan.src, end(f));
+        let covers = |f: &Sexp| src.line(f.at) <= note.line && note.line <= src.line(end(f));
         let named = |f: &Sexp| {
             let defines = defined(f).map(|(_, n)| n);
             note.definition.is_none() || defines == note.definition.as_deref()
@@ -292,12 +326,12 @@ fn lucid_lines(plan: &Plan, decls: &[Decl], lucid: &str, notes: &mut [Note]) {
             continue;
         };
         let decl = found[k];
-        let at = line(lucid, decl.at);
+        let at = lines.line(decl.at);
         if decls[k].clarity {
             // The line after `clarity {`, which holds the first form of the block.
             let open = lucid[decl.at..].find('\n').map_or(decl.at, |n| decl.at + n);
-            let first = line(plan.src, plan.forms[decls[k].forms[0]].at);
-            note.lucid_line = line(lucid, open) + 1 + note.line.saturating_sub(first);
+            let first = src.line(plan.forms[decls[k].forms[0]].at);
+            note.lucid_line = lines.line(open) + 1 + note.line.saturating_sub(first);
             continue;
         }
         let marker = note
@@ -310,13 +344,28 @@ fn lucid_lines(plan: &Plan, decls: &[Decl], lucid: &str, notes: &mut [Note]) {
             let n = placed.entry((k, marker.clone())).or_insert(0);
             let text = &lucid[decl.at..decl.end.max(decl.at).min(lucid.len())];
             if let Some((offset, _)) = text.match_indices(marker.as_str()).nth(*n) {
-                note.lucid_line = line(lucid, decl.at + offset);
+                note.lucid_line = lines.line(decl.at + offset);
             }
             *n += 1;
         }
     }
 }
 
+// Whether a refusal of lucidc on a definition written in Lucid is one that the analysis of
+// Clarity 7 makes of the same Clarity, which an older version admitted (step 17h): a call with
+// another number of arguments than the function takes, `default-to` whose default is a tuple
+// that the optional's does not join (Clarity 7 asks the same fields, as from epoch 4.1), `try!`
+// on a response whose error type is undetermined.
+fn clarity7_refuses(message: &str) -> bool {
+    let arity = message.starts_with('`')
+        && message.contains("` expects ")
+        && message.contains(" argument")
+        && message.contains(", found ");
+    let tuples =
+        message.starts_with("default value of `??`: expected {") && message.contains(", found {");
+    let always_ok = message.starts_with("`?` on a response that is always `ok(…)`");
+    arity || tuples || always_ok
+}
 fn refusal(line: Option<usize>, reason: impl Into<String>) -> Refusal {
     Refusal {
         line,
@@ -363,7 +412,7 @@ fn fall(
         if decl.clarity {
             let first = decl.forms[0];
             return Err(refusal(
-                Some(line(plan.src, plan.forms[first].at)),
+                Some(plan.lines.line(plan.forms[first].at)),
                 format!("lucidc refuses this Clarity: {message}"),
             ));
         }
@@ -383,6 +432,18 @@ fn refused(compiled: &Compiled) -> Refusal {
 // The line of the byte `at`, from 1.
 fn line(src: &str, at: At) -> usize {
     src[..at.min(src.len())].matches('\n').count() + 1
+}
+// The line breaks of a text, for the line of a byte read many times (step 17h): counting the
+// breaks before it each time made the import quadratic in the length of the source.
+struct Lines(Vec<At>);
+impl Lines {
+    fn new(src: &str) -> Self {
+        Lines(src.match_indices('\n').map(|(at, _)| at).collect())
+    }
+    // The line of the byte `at`, from 1, as `line` counts it.
+    fn line(&self, at: At) -> usize {
+        self.0.partition_point(|&b| b < at) + 1
+    }
 }
 
 // ---- The forms read ----
@@ -459,6 +520,12 @@ fn primitives() -> &'static BTreeMap<String, (u8, Option<u8>)> {
 fn primitive(name: &str) -> bool {
     primitives().contains_key(name)
 }
+// Whether Clarity `version` reserves `name`: a primitive it has.
+fn reserved_in(name: &str, version: u8) -> bool {
+    primitives()
+        .get(name)
+        .is_some_and(|(since, removed)| *since <= version && removed.is_none_or(|r| version < r))
+}
 // The primitives that return a response.
 const RESPONSES: &[&str] = &[
     "ok",
@@ -512,6 +579,8 @@ struct Def {
 struct Offered {
     functions: HashMap<String, Option<bool>>,
     traits: HashMap<String, HashMap<String, bool>>,
+    // The functions whose response is never an error, its error type `none` in the interface.
+    never_err: HashSet<String>,
 }
 struct Plan<'a> {
     input: &'a Input<'a>,
@@ -541,6 +610,10 @@ struct Plan<'a> {
     interface: HashMap<String, Ty>,
     // Every atom of the source: fresh names avoid them.
     atoms: HashSet<String>,
+    // The constants renamed, and those kept under their name through `@name`.
+    constants: Vec<Constant>,
+    // The line breaks of the source.
+    lines: Lines,
 }
 
 impl<'a> Plan<'a> {
@@ -567,6 +640,8 @@ impl<'a> Plan<'a> {
             offered: HashMap::new(),
             interface: HashMap::new(),
             atoms: HashSet::new(),
+            constants: vec![],
+            lines: Lines::new(src),
         };
         plan.refusals()?;
         plan.name_definitions()?;
@@ -577,7 +652,7 @@ impl<'a> Plan<'a> {
 
     // What has no exact form in Clarity 7 refuses the import.
     fn refusals(&mut self) -> Result<(), Refusal> {
-        let src = self.src;
+        let lines = &self.lines;
         let version = self.version;
         let mut found: Option<Refusal> = None;
         let mut atoms = HashSet::new();
@@ -589,7 +664,7 @@ impl<'a> Plan<'a> {
                 if found.is_some() {
                     return;
                 }
-                let at = Some(line(src, s.at));
+                let at = Some(lines.line(s.at));
                 match head(s) {
                     "at-block" => {
                         found = Some(refusal(
@@ -633,7 +708,7 @@ impl<'a> Plan<'a> {
             let Some((h, name)) = defined(form) else {
                 continue;
             };
-            let at = Some(line(src, form.at));
+            let at = Some(self.lines.line(form.at));
             if primitive(name) {
                 return Err(refusal(
                     at,
@@ -690,6 +765,55 @@ impl<'a> Plan<'a> {
                 ));
             }
         }
+        // A method of a trait defined by the contract named like a primitive of Clarity 7,
+        // `slice?` in a trait of Clarity 1: Clarity 7 refuses to define it (step 17h).
+        for form in &self.forms {
+            let Some(("define-trait", name)) = defined(form) else {
+                continue;
+            };
+            let methods = form.items.get(2).map_or(&[][..], |m| &m.items[..]);
+            let reserved = methods
+                .iter()
+                .filter_map(|m| m.items.first())
+                .find(|n| is_atom(n) && reserved_in(&n.text, 7));
+            if let Some(n) = reserved {
+                return Err(refusal(
+                    Some(self.lines.line(form.at)),
+                    format!(
+                        "the method `{}` of the trait `{name}` has the name of a primitive of \
+                         Clarity 7, which refuses to define the trait",
+                        n.text
+                    ),
+                ));
+            }
+        }
+        // A binding named like a primitive of the version of the source, `len` or `err`: its VM
+        // refuses the name where the binding runs, and aborts the call (step 17h); renamed, the
+        // binding would run.
+        for form in &self.forms {
+            let mut reserved = None;
+            walk(form, &mut |s| {
+                for b in bindings(s) {
+                    if reserved.is_none() && reserved_in(&b.text, version) {
+                        reserved = Some(b.text.clone());
+                    }
+                }
+            });
+            if let Some(b) = reserved {
+                let what = match defined(form) {
+                    Some((_, name)) => format!("in `{name}`"),
+                    None => "in code run at deployment".to_owned(),
+                };
+                return Err(refusal(
+                    Some(self.lines.line(form.at)),
+                    format!(
+                        "the binding `{b}` {what} has the name of a primitive of Clarity \
+                         {version}: the VM of Clarity {version} aborts the call where the \
+                         binding runs, and no form of Clarity 7 keeps that"
+                    ),
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -705,36 +829,44 @@ impl<'a> Plan<'a> {
         }
         let mut lucid_taken: HashSet<String> = HashSet::new();
         let mut defs = vec![];
-        // The constants first: their new Clarity names join the names taken.
+        // The constants first: their new Clarity names join the names taken. A constant whose
+        // spelling is taken, by another constant or by a definition of that Clarity name, keeps
+        // its name through `@name`, under a spelling of its own (step 17h).
         let mut constant_names: HashMap<usize, (String, String, bool)> = HashMap::new();
         for (i, form) in self.forms.iter().enumerate() {
             let Some(("define-constant", name)) = defined(form) else {
                 continue;
             };
-            let base = if names::is_constant(name) {
-                name.to_owned()
-            } else {
-                let s = names::constant_spelling(name);
-                if names::is_constant(&s) {
-                    s
-                } else {
-                    format!("C_{s}")
-                }
-            };
+            let base = constant_of(name);
+            let taken = |s: &str| lucid_taken.contains(s) || (s != name && clarity.contains(s));
             let mut spelling = base.clone();
             let mut n = 2;
-            while lucid_taken.contains(&spelling)
-                || (spelling != name && clarity.contains(&spelling))
-            {
+            while taken(&spelling) {
                 spelling = format!("{base}_{n}");
                 n += 1;
             }
             lucid_taken.insert(spelling.clone());
-            let (published, at_name) = if keep || spelling == name {
+            let collides = spelling != base;
+            let (published, at_name) = if keep || collides || spelling == name {
                 (name.to_owned(), spelling != name)
             } else {
                 (spelling.clone(), false)
             };
+            if published != name {
+                self.constants.push(Constant {
+                    clarity: name.to_owned(),
+                    lucid: spelling.clone(),
+                    published: published.clone(),
+                    taken: None,
+                });
+            } else if collides && !keep {
+                self.constants.push(Constant {
+                    clarity: name.to_owned(),
+                    lucid: spelling.clone(),
+                    published: published.clone(),
+                    taken: Some(base.clone()),
+                });
+            }
             constant_names.insert(i, (spelling, published, at_name));
         }
         let mut published_all: HashSet<String> = clarity.clone();
@@ -763,7 +895,7 @@ impl<'a> Plan<'a> {
             };
             if self.globals.insert(name.to_owned(), i).is_some() {
                 return Err(refusal(
-                    Some(line(self.src, form.at)),
+                    Some(self.lines.line(form.at)),
                     format!("`{name}` is defined twice"),
                 ));
             }
@@ -777,8 +909,11 @@ impl<'a> Plan<'a> {
                     at_name,
                 }
             } else {
-                let plain = names::spelled(name)
-                    .filter(|s| !s.starts_with('_') && !lucid_taken.contains(s));
+                // A name in capitals is a constant's spelling: a variable, a token, a function
+                // in capitals keeps its name through `@name` (step 17h).
+                let plain = names::spelled(name).filter(|s| {
+                    !s.starts_with('_') && !names::is_constant(s) && !lucid_taken.contains(s)
+                });
                 let (lucid, at_name) = match plain {
                     Some(s) => (s, false),
                     None => {
@@ -823,13 +958,13 @@ impl<'a> Plan<'a> {
             }
             let [_, alias, path] = form.items.as_slice() else {
                 return Err(refusal(
-                    Some(line(self.src, form.at)),
+                    Some(self.lines.line(form.at)),
                     "`use-trait` takes an alias and a trait",
                 ));
             };
             let Some((contract, t)) = trait_path(&path.text) else {
                 return Err(refusal(
-                    Some(line(self.src, form.at)),
+                    Some(self.lines.line(form.at)),
                     format!("`{}` is not the path of a trait", path.text),
                 ));
             };
@@ -869,7 +1004,7 @@ impl<'a> Plan<'a> {
             }
             let Some((contract, t)) = form.items.get(1).and_then(|p| trait_path(&p.text)) else {
                 return Err(refusal(
-                    Some(line(self.src, form.at)),
+                    Some(self.lines.line(form.at)),
                     "`impl-trait` takes the path of a trait",
                 ));
             };
@@ -928,8 +1063,11 @@ impl<'a> Plan<'a> {
             if let Some(functions) = interface.as_ref().and_then(|i| i["functions"].as_array()) {
                 for f in functions {
                     if let Some(n) = f["name"].as_str() {
-                        let response = f["outputs"]["type"].get("response").is_some();
-                        o.functions.insert(n.to_owned(), Some(response));
+                        let response = f["outputs"]["type"].get("response");
+                        o.functions.insert(n.to_owned(), Some(response.is_some()));
+                        if response.is_some_and(|r| r["error"] == "none") {
+                            o.never_err.insert(n.to_owned());
+                        }
                     }
                 }
             }
@@ -1088,18 +1226,29 @@ fn trait_path(text: &str) -> Option<(String, String)> {
     }
     Some((contract.to_owned(), t.to_owned()))
 }
-// A contract or trait name in a path: as written, or between backticks.
+// A contract or trait name in a path, as the contract publishes it: with its hyphens, which a
+// path reads as written (`.import-trait`, `.BNS-V2`); without one, its spelling, capitals
+// included (`.zvstBTC`, step 17h); otherwise between backticks (`.my_token`, whose `_` the
+// spelling would read as a `-`).
 fn path_name(n: &str) -> String {
     let b = n.as_bytes();
-    let plain = b.first().is_some_and(u8::is_ascii_alphabetic)
+    let segment = b.first().is_some_and(u8::is_ascii_alphabetic)
         && !n.ends_with('-')
         && !n.contains("--")
         && b.iter()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'));
-    if plain {
-        n.to_owned()
-    } else {
-        format!("`{n}`")
+    if segment && n.contains('-') {
+        return n.to_owned();
+    }
+    designated_name(n)
+}
+// A name of another contract (a contract, a trait, a function called) as Lucid writes it: as
+// published, capitals included, each `-` written `_` (names.rs, `designated`), or between
+// backticks; a spelling with a leading `_` too, which marks a binding ignored.
+fn designated_name(n: &str) -> String {
+    match names::designated(n) {
+        Some(s) if !s.starts_with('_') => s,
+        _ => format!("`{n}`"),
     }
 }
 // A contract principal as Lucid writes it: `.name`, `'ADDRESS.name`.
@@ -1147,9 +1296,32 @@ fn label_of(name: &str) -> String {
     }
     out
 }
+// The spelling of Lucid of a constant (step 17h): its name when it is one; a name without a
+// separator uppercased whole (`sBTC` gives `SBTC`, `stSTXbtc` gives `STSTXBTC`), its words being
+// no business of the import; any other converted word by word (`err-owner-only` gives
+// `ERR_OWNER_ONLY`), `C_` before one that does not start with a letter.
+fn constant_of(name: &str) -> String {
+    if names::is_constant(name) {
+        return name.to_owned();
+    }
+    let whole = name.to_ascii_uppercase();
+    if !name.contains(['-', '_']) && names::is_constant(&whole) {
+        return whole;
+    }
+    let s = names::constant_spelling(name);
+    if names::is_constant(&s) {
+        s
+    } else {
+        format!("C_{s}")
+    }
+}
 // The first spelling `base`, `base_2`, `base_3`… that `taken` refuses.
 fn fresh_spelling(base: &str, taken: &dyn Fn(&str) -> bool) -> String {
-    let fine = |s: &str| names::spelled(&names::kebab(s)).as_deref() == Some(s) && !taken(s);
+    let fine = |s: &str| {
+        names::spelled(&names::kebab(s)).as_deref() == Some(s)
+            && !names::is_constant(s)
+            && !taken(s)
+    };
     if fine(base) {
         return base.to_owned();
     }
@@ -1170,7 +1342,10 @@ fn lucid_type(ty: &Ty) -> Option<String> {
         Ty::Bool => "bool".into(),
         Ty::Principal | Ty::Contract(_) => "principal".into(),
         Ty::Trait(alias) if &**alias == "_" => return None,
-        Ty::Trait(alias) => format!("Trait<{alias}>"),
+        // An alias of an imported trait, or the Clarity name of a trait of the contract, which
+        // Lucid spells (step 17h).
+        Ty::Trait(alias) if names::is_type(alias) => format!("Trait<{alias}>"),
+        Ty::Trait(name) => format!("Trait<{}>", names::writing(name)),
         Ty::Buff(n) => format!("Buff<{n}>"),
         Ty::Ascii(n) => format!("Ascii<{n}>"),
         Ty::Utf8(n) => format!("Utf8<{n}>"),
@@ -1182,7 +1357,7 @@ fn lucid_type(ty: &Ty) -> Option<String> {
             for f in fields.iter() {
                 parts.push(format!(
                     "{}: {}",
-                    names::field_writing(&f.name),
+                    names::writing(&f.name),
                     lucid_type(&f.ty)?
                 ));
             }
@@ -1288,8 +1463,9 @@ struct Pass<'p> {
     // Every return type written `LucidImportResult`, for the type checker to infer it.
     unknown_results: bool,
     notes: Vec<Note>,
-    // The comments, by index: those written so far.
+    // The comments, by index: those written so far, and the first one not written.
     used: Vec<bool>,
+    unused: usize,
     // The definition being written: its bindings, by Clarity name, innermost last, and their
     // Lucid spellings; whether each binding holds a response, when known.
     scope: Vec<(String, String, Option<bool>)>,
@@ -1317,6 +1493,7 @@ impl<'p> Pass<'p> {
             unknown_results: false,
             notes: vec![],
             used: vec![false; plan.comments.len()],
+            unused: 0,
             scope: vec![],
             function: None,
             pending: vec![],
@@ -1467,12 +1644,16 @@ impl<'p> Pass<'p> {
     // The comments before `limit` not yet written, as `//` lines.
     fn claim(&mut self, limit: At) -> Vec<String> {
         let mut out = vec![];
-        for (k, &(at, end)) in self.plan.comments.iter().enumerate() {
-            if at >= limit {
-                break;
-            }
+        // The comments before the first unused one are all written.
+        while self.unused < self.used.len() && self.used[self.unused] {
+            self.unused += 1;
+        }
+        let comments = &self.plan.comments;
+        let stop = comments.partition_point(|&(at, _)| at < limit);
+        for k in self.unused..stop.max(self.unused) {
             if !self.used[k] {
                 self.used[k] = true;
+                let (at, end) = comments[k];
                 out.push(lucid_comment(&self.plan.src[at..end]));
             }
         }
@@ -1532,7 +1713,10 @@ impl<'p> Pass<'p> {
     fn trailing(&mut self, form: &Sexp) -> Option<String> {
         let src = self.plan.src;
         let after = end(form);
-        let k = self.plan.comments.iter().position(|&(at, _)| at >= after)?;
+        let k = self.plan.comments.partition_point(|&(at, _)| at < after);
+        if k == self.plan.comments.len() {
+            return None;
+        }
         let (at, stop) = self.plan.comments[k];
         if self.used[k]
             || src[after..at]
@@ -1587,17 +1771,17 @@ impl<'p> Pass<'p> {
         let at = plan.forms[first].at;
         let mut stop = end(&plan.forms[last]);
         // The comment on the line of the last form stays with it, in the block.
-        if let Some(k) = plan.comments.iter().position(|&(c, _)| c >= stop) {
-            let (c, e) = plan.comments[k];
+        let next = plan.comments.partition_point(|&(c, _)| c < stop);
+        if let Some(&(c, e)) = plan.comments.get(next) {
             if !src[stop..c].contains('\n') {
                 stop = e;
             }
         }
         // The comments inside are kept in Clarity.
-        for (k, &(c, _)) in plan.comments.iter().enumerate() {
-            if c >= at && c < stop {
-                self.used[k] = true;
-            }
+        let from = plan.comments.partition_point(|&(c, _)| c < at);
+        let to = plan.comments.partition_point(|&(c, _)| c < stop);
+        for used in &mut self.used[from..to.max(from)] {
+            *used = true;
         }
         let mut edits: Vec<(At, At, String)> = vec![];
         for form in &plan.forms[first..=last] {
@@ -1607,7 +1791,7 @@ impl<'p> Pass<'p> {
                 notes: vec![],
             };
             m.form(form)
-                .map_err(|e| refusal(Some(line(src, form.at)), e))?;
+                .map_err(|e| refusal(Some(plan.lines.line(form.at)), e))?;
             let Migrate {
                 edits: e, notes, ..
             } = m;
@@ -1615,7 +1799,7 @@ impl<'p> Pass<'p> {
             self.notes.extend(notes);
             let name = defined(form).map(|(_, n)| n.to_owned());
             self.notes.push(Note {
-                line: line(src, form.at),
+                line: plan.lines.line(form.at),
                 lucid_line: 0,
                 kind: Kind::Clarity,
                 definition: name,
@@ -1746,7 +1930,9 @@ impl<'p> Pass<'p> {
             let [n, params, result] = m.items.as_slice() else {
                 return Err("a method of a trait takes a name, its parameters and a result".into());
             };
-            let Some(spelled) = names::spelled(&n.text).filter(|s| !s.starts_with('_')) else {
+            let spelled = names::spelled(&n.text);
+            let Some(spelled) = spelled.filter(|s| !s.starts_with('_') && !names::is_constant(s))
+            else {
                 return Err(format!(
                     "the method `{}` has no Lucid spelling, and a method takes no `@name`",
                     n.text
@@ -1797,6 +1983,7 @@ impl<'p> Pass<'p> {
             });
             let plain = names::spelled(&n.text).filter(|s| {
                 (!s.starts_with('_') || !read)
+                    && !names::is_constant(s)
                     && !self.plan.taken.contains(&n.text)
                     && !self.scope.iter().any(|(_, l, _)| l == s)
             });
@@ -1839,10 +2026,18 @@ impl<'p> Pass<'p> {
                 _ => match a.strip_prefix('<').and_then(|x| x.strip_suffix('>')) {
                     Some(alias) => match self.plan.aliases.get(alias) {
                         Some((l, ..)) => Ok(format!("Trait<{l}>")),
-                        None => Err(format!(
-                            "the trait `{alias}` is defined by the contract: Lucid names an \
-                             imported trait only"
-                        )),
+                        // A trait that the contract defines, by its name (step 17h).
+                        None if self
+                            .plan
+                            .def(alias)
+                            .is_some_and(|d| d.kind == DefKind::Trait) =>
+                        {
+                            Ok(format!(
+                                "Trait<{}>",
+                                self.reference(alias).expect("a trait")
+                            ))
+                        }
+                        None => Err(format!("the trait `{alias}` is not defined nor imported")),
                     },
                     None => Err(format!("unknown type `{a}`")),
                 },
@@ -1882,11 +2077,7 @@ impl<'p> Pass<'p> {
             if !is_atom(k) {
                 return Err("a field of a tuple type is a name".into());
             }
-            parts.push(format!(
-                "{}: {}",
-                names::field_writing(&k.text),
-                self.ctype(v)?
-            ));
+            parts.push(format!("{}: {}", names::writing(&k.text), self.ctype(v)?));
         }
         if parts.is_empty() {
             return Err("an empty tuple type".into());
@@ -1904,6 +2095,7 @@ impl<'p> Pass<'p> {
     fn bind(&mut self, clarity: &str, response: Option<bool>) -> String {
         let own = names::spelled(clarity).filter(|s| {
             !s.starts_with('_')
+                && !names::is_constant(s)
                 && names::kebab(s) == clarity
                 && !primitive(clarity)
                 && !self.scope.iter().any(|(_, l, _)| l == s)
@@ -2385,6 +2577,10 @@ impl<'p> Pass<'p> {
                 if head(x) == "as-contract" && !self.as_contract_sender(x) {
                     return self.as_contract(x, AsContract::Try);
                 }
+                // A response that is never an error: nothing to propagate, `!` never panics.
+                if self.never_errs(x) {
+                    return Ok((format!("{}!", self.receiver(x)?), POSTFIX));
+                }
                 let r = self.receiver(x)?;
                 let r = if r.ends_with('?') {
                     format!("({r})")
@@ -2460,7 +2656,7 @@ impl<'p> Pass<'p> {
                     return Err("`get` takes the name of a field".into());
                 }
                 (
-                    format!("{}.{}", self.receiver(x)?, names::field_writing(&k.text)),
+                    format!("{}.{}", self.receiver(x)?, names::writing(&k.text)),
                     POSTFIX,
                 )
             }
@@ -2691,6 +2887,10 @@ impl<'p> Pass<'p> {
             "bit-shift-right" => (">>", SHIFT),
             _ => return Ok(None),
         };
+        // `(and x)`, `(or x)`: `x`, a `bool` (step 17h).
+        if matches!(h, "and" | "or") && a.len() == 1 {
+            return Ok(Some(self.expr(&a[0])?));
+        }
         if h == "-" && a.len() == 1 {
             return Ok(Some((
                 format!("-{}", paren(self.expr(&a[0])?, UNARY)),
@@ -2811,11 +3011,7 @@ impl<'p> Pass<'p> {
             if !is_atom(k) {
                 return Err("a field of a tuple is a name".into());
             }
-            parts.push(format!(
-                "{}: {}",
-                names::field_writing(&k.text),
-                self.expr(v)?.0
-            ));
+            parts.push(format!("{}: {}", names::writing(&k.text), self.expr(v)?.0));
         }
         if parts.is_empty() {
             return Err("an empty tuple".into());
@@ -2884,9 +3080,7 @@ impl<'p> Pass<'p> {
         let [_, target, method, rest @ ..] = g.items.as_slice() else {
             return Err("`contract-call?` takes a contract and a function".into());
         };
-        let m = names::spelled(&method.text)
-            .filter(|s| !s.starts_with('_'))
-            .unwrap_or_else(|| format!("`{}`", method.text));
+        let m = designated_name(&method.text);
         let args = self.list(rest)?;
         let t = if target.text.starts_with('\'') || target.text.starts_with('.') {
             contract_path(&target.text)
@@ -2986,6 +3180,7 @@ impl<'p> Pass<'p> {
             return Ok(("contract.self".into(), POSTFIX));
         }
         let response = self.response(body);
+        let never_errs = self.never_errs(body);
         let depth = self.scope.len();
         let (lines, value) = self.value_parts(body)?;
         self.scope.truncate(depth);
@@ -2995,6 +3190,15 @@ impl<'p> Pass<'p> {
             format!("{ALL_ASSETS} {{\n{}\n}}", all.join("\n"))
         };
         let (text, p) = match how {
+            // A response that is never an error: its value, `ok(…)` again where it is read.
+            AsContract::Plain | AsContract::Tail if never_errs => (
+                format!("ok({}!)", wrap(format!("{}!", paren(value, POSTFIX)))),
+                POSTFIX,
+            ),
+            AsContract::Try if never_errs => (
+                format!("{}!", wrap(format!("{}!", paren(value, POSTFIX)))),
+                POSTFIX,
+            ),
             AsContract::Plain => {
                 if response == Some(true) {
                     return Err(
@@ -3077,7 +3281,7 @@ impl<'p> Pass<'p> {
     fn migration(&mut self, g: &Sexp, reason: &str) {
         let name = self.current.clone();
         self.migrations.push(Note {
-            line: line(self.plan.src, g.at),
+            line: self.plan.lines.line(g.at),
             lucid_line: 0,
             kind: Kind::Migration,
             definition: name,
@@ -3144,6 +3348,36 @@ impl<'p> Pass<'p> {
                 } else {
                     None
                 }
+            }
+        }
+    }
+    // Whether a form gives a response that is never an error (step 17h): its error type is
+    // undetermined, `none`, and Clarity 7 refuses `try!` and `match` on it, which Clarity 1
+    // admitted. `(ok x)`, a function of the contract or of a contract called whose interface
+    // says so, a sequence or a branching whose values are such responses.
+    fn never_errs(&self, g: &Sexp) -> bool {
+        let it = &g.items;
+        match head(g) {
+            "ok" => it.len() == 2,
+            "begin" | "let" => it.len() > 1 && it.last().is_some_and(|x| self.never_errs(x)),
+            "if" => it.len() == 4 && self.never_errs(&it[2]) && self.never_errs(&it[3]),
+            "as-contract" => it.len() == 2 && self.never_errs(&it[1]),
+            "contract-call?" => {
+                let (Some(target), Some(method)) = (it.get(1), it.get(2)) else {
+                    return false;
+                };
+                let key = target.text.trim_start_matches(['\'', '.']);
+                (target.text.starts_with(['\'', '.']))
+                    && (self.plan.offered.get(key))
+                        .is_some_and(|o| o.never_err.contains(&method.text))
+            }
+            h => {
+                self.lookup(h).is_none()
+                    && self
+                        .plan
+                        .def(h)
+                        .is_some_and(|d| matches!(d.kind, DefKind::Function(_)))
+                    && matches!(self.plan.interface.get(h), Some(Ty::Response(_, e)) if matches!(**e, Ty::No))
             }
         }
     }
@@ -3270,7 +3504,7 @@ fn inert(g: &Sexp) -> bool {
         "tuple" => a.iter().all(|f| f.items.get(1).is_some_and(inert)),
         "merge" => a.len() == 2 && (is_tuple(&a[0]) || is_tuple(&a[1])) && a.iter().all(inert),
         "is-eq" => a.len() == 2 && a.iter().all(inert),
-        "and" | "or" => a.len() >= 2 && a.iter().all(inert),
+        "and" | "or" => !a.is_empty() && a.iter().all(inert),
         _ => false,
     }
 }
@@ -3287,9 +3521,8 @@ struct Migrate<'m, 'p> {
 }
 impl Migrate<'_, '_> {
     fn note(&mut self, g: &Sexp, reason: &str) {
-        let src = self.pass.plan.src;
         self.notes.push(Note {
-            line: line(src, g.at),
+            line: self.pass.plan.lines.line(g.at),
             lucid_line: 0,
             kind: Kind::Migration,
             definition: None,
@@ -3320,6 +3553,15 @@ impl Migrate<'_, '_> {
             head(form),
             "define-public" | "define-read-only" | "define-private"
         );
+        // The function whose body is migrated: `called` reads the traits of its parameters.
+        self.pass.scope.clear();
+        self.pass.function = defined(form)
+            .filter(|_| tail)
+            .map(|(_, name)| (name.to_owned(), false));
+        // Code run at deployment: the form itself (step 17h), `(as-contract …)` included.
+        if defined(form).is_none() {
+            return self.walk(form, false);
+        }
         let n = form.items.len();
         for (k, x) in form.items.iter().enumerate() {
             self.walk(x, tail && k == n - 1)?;
@@ -3421,6 +3663,9 @@ impl Migrate<'_, '_> {
                     // The form replaced whole: the edits inside it are those of `text_of`.
                     let body = self.text_of(&x.items[1])?;
                     let inner = match h {
+                        "try!" if self.pass.never_errs(&x.items[1]) => {
+                            format!("(unwrap-panic {body})")
+                        }
                         "try!" => format!("(try! {body})"),
                         "unwrap-panic" => format!("(unwrap-panic {body})"),
                         _ => format!("(unwrap! {body} {})", self.text_of(&it[2])?),
@@ -3434,6 +3679,19 @@ impl Migrate<'_, '_> {
                     return Ok(());
                 }
             }
+            // `try!` on a response that is never an error, which Clarity 7 refuses: `unwrap-panic`,
+            // which never panics on it (step 17h).
+            "try!"
+                if it.len() == 2
+                    && head(&it[1]) != "as-contract"
+                    && self.pass.never_errs(&it[1]) =>
+            {
+                let body = self.text_of(&it[1])?;
+                self.edits
+                    .push((g.at, end(g), format!("(unwrap-panic {body})")));
+                self.note(g, NEVER_ERRS_NOTE);
+                return Ok(());
+            }
             "as-contract" if it.len() == 2 && version <= 3 => {
                 if atom_is(&it[1], "tx-sender") {
                     self.edits.push((g.at, end(g), "current-contract".into()));
@@ -3446,7 +3704,10 @@ impl Migrate<'_, '_> {
                     .response(&it[1])
                     .unwrap_or_else(|| head(&it[1]) == "contract-call?");
                 let unsafe_ = "(with-all-assets-unsafe)";
-                let text = if !response {
+                let text = if self.pass.never_errs(&it[1]) {
+                    // A response that is never an error: its value, `(ok …)` again.
+                    format!("(ok (unwrap-panic (as-contract? ({unsafe_}) (unwrap-panic {body}))))")
+                } else if !response {
                     format!("(unwrap-panic (as-contract? ({unsafe_}) {body}))")
                 } else if tail {
                     format!("(ok (unwrap-panic (as-contract? ({unsafe_}) (try! {body}))))")
@@ -3780,13 +4041,74 @@ mod tests {
         let kept = imported(src, 2, true).expect("imported").lucid;
         assert!(kept.contains("@name(\"err-not-found\") const ERR_NOT_FOUND = err(404);"));
         assert!(kept.contains("const MAX = 3;"), "{kept}");
-        // Two constants that the spelling would merge stay apart.
+        // Two constants that the spelling would merge stay apart: the one renamed keeps its
+        // name through `@name` (step 17h).
         let both = lucid(
             "(define-constant err-x u1)\n(define-constant ERR_X u2)\n(define-read-only (f) (+ err-x ERR_X))",
             2,
         );
-        assert!(both.contains("const ERR_X_2 = 1"), "{both}");
+        assert!(
+            both.contains("@name(\"err-x\") const ERR_X_2 = 1"),
+            "{both}"
+        );
         assert!(both.contains("ERR_X_2 + ERR_X"), "{both}");
+    }
+
+    // A name without a separator is uppercased whole, its words left alone; a name with
+    // separators is converted word by word; one whose spelling another constant takes keeps its
+    // name through `@name`, and the import lists each (step 17h).
+    #[test]
+    fn a_constant_without_separator_is_uppercased_whole() {
+        let src = "(define-constant sBTC 'SP000000000000000000002Q6VF78)\n\
+                   (define-constant stSTXbtc u2)\n(define-constant zUSDC u3)\n\
+                   (define-constant err-owner-only (err u100))\n(define-constant SBTC u5)\n\
+                   (define-constant s-btc u6)\n(define-constant S_BTC u7)\n\
+                   (define-read-only (f) (+ stSTXbtc zUSDC SBTC s-btc S_BTC))";
+        let found = imported(src, 2, false).expect("imported");
+        let out = &found.lucid;
+        for written in [
+            "@name(\"sBTC\") const SBTC_2 = 'SP000000000000000000002Q6VF78;",
+            "const STSTXBTC = 2;",
+            "const ZUSDC = 3;",
+            "const ERR_OWNER_ONLY = err(100u);",
+            "const SBTC = 5;",
+            "@name(\"s-btc\") const S_BTC_2 = 6;",
+            "const S_BTC = 7;",
+            "STSTXBTC + ZUSDC + SBTC + S_BTC_2 + S_BTC",
+        ] {
+            assert!(out.contains(written), "{written}\n{out}");
+        }
+        let constant =
+            |clarity: &str, lucid: &str, published: &str, taken: Option<&str>| Constant {
+                clarity: clarity.into(),
+                lucid: lucid.into(),
+                published: published.into(),
+                taken: taken.map(str::to_owned),
+            };
+        assert_eq!(
+            found.constants,
+            [
+                constant("sBTC", "SBTC_2", "sBTC", Some("SBTC")),
+                constant("stSTXbtc", "STSTXBTC", "STSTXBTC", None),
+                constant("zUSDC", "ZUSDC", "ZUSDC", None),
+                constant("err-owner-only", "ERR_OWNER_ONLY", "ERR_OWNER_ONLY", None),
+                constant("s-btc", "S_BTC_2", "s-btc", Some("S_BTC")),
+            ]
+        );
+        // `--keep-names`: every constant keeps its name, nothing is listed.
+        let kept = imported(src, 2, true).expect("imported");
+        assert!(
+            kept.lucid.contains("@name(\"sBTC\") const SBTC_2"),
+            "{}",
+            kept.lucid
+        );
+        assert!(
+            kept.lucid
+                .contains("@name(\"stSTXbtc\") const STSTXBTC = 2;"),
+            "{}",
+            kept.lucid
+        );
+        assert!(kept.constants.is_empty());
     }
 
     #[test]
@@ -3807,7 +4129,7 @@ mod tests {
         ), "{out}");
         assert!(out.contains("let block_value = 1;"), "{out}");
         assert!(out.contains("let contract_value = 2;"), "{out}");
-        assert!(out.contains("{ `L`: 1u, low: 2u }.`L`"), "{out}");
+        assert!(out.contains("{ L: 1u, low: 2u }.L"), "{out}");
         assert_eq!(label_of("zonefile-resolver"), "ZonefileResolver");
         assert_eq!(label_of("BNS-V2"), "BnsV2");
         assert_eq!(label_of("a-b-c"), "AbC");
@@ -4121,5 +4443,168 @@ mod tests {
             "{}",
             out.lucid
         );
+    }
+
+    // What importing Zest Protocol found (step 17h): the names of other contracts as they publish
+    // them, a token or a variable in capitals through `@name`, a trait of the contract in its own
+    // signatures, `and` and `or` of one operand, a response that is never an error, the code run
+    // at deployment migrated, `as-contract` included.
+    #[test]
+    fn the_names_and_forms_that_importing_zest_found() {
+        let d = "SP2C2YFP12AJZB4MABJBAJ55XECVS7E4PMMZ89YZR";
+        let src = "(define-trait flash-callback ((callback (uint) (response bool uint))))\n\
+                   (define-trait flashloan ((flashloan (uint <flash-callback>) (response bool uint))))\n\
+                   (define-fungible-token TOKEN)\n\
+                   (define-data-var TOTAL uint u0)\n\
+                   (define-read-only (balance) (contract-call? 'D.zvstBTC getBalance))\n\
+                   (define-read-only (raw) (ok (try! (contract-call? 'D.zvstBTC getBalance))))\n\
+                   (define-public (run (cb <flash-callback>)) (contract-call? cb callback u1))\n\
+                   (define-read-only (check (a bool)) (and a))\n\
+                   (define-read-only (either (a bool)) (or (not a)))\n\
+                   (define-public (wrapped) (as-contract (contract-call? 'D.zvstBTC getBalance)))\n\
+                   (as-contract (contract-call? 'D.zvstBTC setup))"
+            .replace("'D.", &format!("'{d}."));
+        let zvst = Dependency {
+            name: format!("{d}.zvstBTC"),
+            source: "(define-read-only (getBalance) (ok u1))\n(define-public (setup) (ok true))"
+                .into(),
+            interface: Some(json!({ "functions": [
+                { "name": "getBalance", "access": "read_only", "args": [],
+                  "outputs": { "type": { "response": { "ok": "uint128", "error": "none" } } } },
+                { "name": "setup", "access": "public", "args": [],
+                  "outputs": { "type": { "response": { "ok": "bool", "error": "uint128" } } } } ] })),
+        };
+        let out = import(&Input {
+            source: &src,
+            version: 2,
+            name: "sample",
+            interface: None,
+            dependencies: &[zvst],
+            keep_names: false,
+            deployer: None,
+        })
+        .expect("imported");
+        let lucid = &out.lucid;
+        for text in [
+            "trait flash_callback {".to_owned(),
+            "fn flashloan(arg1: uint, arg2: Trait<flash_callback>): Result<bool, uint>;".to_owned(),
+            "@name(\"TOKEN\") fungible token: Token;".to_owned(),
+            "@name(\"TOTAL\") state total: uint = 0;".to_owned(),
+            format!("return '{d}.zvstBTC.getBalance();"),
+            format!("return ok('{d}.zvstBTC.getBalance()!);"),
+            "public fn run(cb: Trait<flash_callback>)".to_owned(),
+            "return cb.callback(".to_owned(),
+            "return a;".to_owned(),
+            "return !a;".to_owned(),
+            format!(
+                "return ok(\n            as contract with all_assets_unsafe {{\n                \
+                 '{d}.zvstBTC.getBalance()!\n            }}!,\n        );"
+            ),
+            "(as-contract? ((with-all-assets-unsafe))".to_owned(),
+        ] {
+            assert!(lucid.contains(&text), "{text}\n{lucid}");
+        }
+        assert!(!lucid.contains("(as-contract ("), "{lucid}");
+        let kept: Vec<&Note> = out
+            .notes
+            .iter()
+            .filter(|n| n.kind == Kind::Clarity)
+            .collect();
+        assert_eq!(kept.len(), 1, "{:?}", out.notes);
+        assert!(kept[0].definition.is_none());
+        // In a block, `try!` on a response that is never an error is `unwrap-panic`, which
+        // Clarity 7 admits; so is the body of an `as-contract`.
+        let block =
+            "(define-public (g) (begin (try! (contract-call? 'D.zvstBTC getBalance)) (ok true)))\n\
+                     (print (try! (contract-call? 'D.zvstBTC getBalance)))"
+                .replace("'D.", &format!("'{d}."));
+        let zvst = Dependency {
+            name: format!("{d}.zvstBTC"),
+            source: "(define-read-only (getBalance) (ok u1))".into(),
+            interface: Some(json!({ "functions": [
+                { "name": "getBalance", "access": "read_only", "args": [],
+                  "outputs": { "type": { "response": { "ok": "uint128", "error": "none" } } } } ] })),
+        };
+        let out = import(&Input {
+            source: &block,
+            version: 1,
+            name: "sample",
+            interface: None,
+            dependencies: &[zvst],
+            keep_names: false,
+            deployer: None,
+        })
+        .expect("imported");
+        assert!(
+            out.lucid.contains(&format!(
+                "(print (unwrap-panic (contract-call? '{d}.zvstBTC getBalance)))"
+            )),
+            "{}",
+            out.lucid
+        );
+        assert!(
+            out.lucid.contains(&format!("'{d}.zvstBTC.getBalance()!;")),
+            "{}",
+            out.lucid
+        );
+        assert!(
+            out.notes.iter().any(|n| n.reason == NEVER_ERRS_NOTE),
+            "{:?}",
+            out.notes
+        );
+    }
+
+    // What Clarity 7 refuses of an older version refuses the import (step 17h): a binding named
+    // like a primitive of the version, whose VM aborts where it runs; a method of a trait named
+    // like a primitive of Clarity 7; a call with another number of arguments; `default-to` with
+    // tuples of other fields.
+    #[test]
+    fn what_clarity_7_refuses_of_an_older_version_refuses_the_import() {
+        for (src, version, line, reason) in [
+            (
+                "(define-read-only (f (x (list 3 uint))) (let ((len (len x))) len))",
+                2,
+                1,
+                "the binding `len` in `f` has the name of a primitive of Clarity 2: the VM of \
+                 Clarity 2 aborts the call where the binding runs",
+            ),
+            (
+                "(define-data-var n uint u0)\n(define-read-only (f (x (response uint uint))) (match x v v err u0))",
+                1,
+                2,
+                "the binding `err` in `f` has the name of a primitive of Clarity 1",
+            ),
+            (
+                "(define-trait t ((slice? (int) (response bool uint))))",
+                1,
+                1,
+                "the method `slice?` of the trait `t` has the name of a primitive of Clarity 7",
+            ),
+            (
+                "(define-read-only (g (a uint) (b (optional uint))) a)\n(define-read-only (f) (g u1))",
+                3,
+                2,
+                "Clarity 7 refuses this Clarity, which Clarity 3 admitted: `g` expects 2 arguments",
+            ),
+            (
+                "(define-map m uint {a: bool, b: uint})\n\
+                 (define-read-only (f (k uint)) (get a (default-to {a: false} (map-get? m k))))",
+                1,
+                2,
+                "Clarity 7 refuses this Clarity, which Clarity 1 admitted: default value of `??`: \
+                 expected { a: bool, b: uint }",
+            ),
+        ] {
+            let refused = imported(src, version, false).expect_err(src);
+            assert!(refused.reason.starts_with(reason), "{src}\n{}", refused.reason);
+            assert_eq!(refused.line, Some(line), "{src}");
+        }
+        // A binding named like a primitive that its version did not have is renamed, which
+        // keeps what it does.
+        let renamed = lucid(
+            "(define-read-only (f (x uint)) (let ((tenure-height x)) tenure-height))",
+            2,
+        );
+        assert!(renamed.contains("let tenure_height_2 = x;"), "{renamed}");
     }
 }

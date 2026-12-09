@@ -10,7 +10,7 @@
 // type checker gives of the contract is compared with the original's, the node's or the one given
 // (`--interface`). Clarinet is left to `lucidc build` in the folder written, or to Clarinet's check
 // in the page: the import depends on neither.
-use super::{import, Dependency, Imported, Input, Kind, Refusal};
+use super::{import, Constant, Dependency, Imported, Input, Kind, Refusal};
 use crate::diagnostics::{Diagnostic, Severity, Stage};
 use crate::{fetch, manifest, names, types, verify, Failure};
 use serde_json::{json, Map, Value};
@@ -305,7 +305,7 @@ pub fn project(
     let differences = original
         .interface
         .as_ref()
-        .map(|theirs| differences(&interface, theirs));
+        .map(|theirs| differences(&interface, theirs, &imported.constants));
     if let Some(found) = differences.as_ref().filter(|d| !d.is_empty()) {
         if !allow_abi_change {
             return Err(Stage::Import.fail(format!(
@@ -422,20 +422,19 @@ fn built(out: &Path, files: &[(String, Vec<u8>)], name: &str) -> Result<Value, F
     Ok(contract.interface)
 }
 
-// The differences of the interface of the Lucid from the original's, in words. The constants are
-// compared by their name up to case and separators, the import spelling them as Lucid does
-// (`err-not-found`, `ERR_NOT_FOUND`).
-fn differences(lucid: &Value, original: &Value) -> Vec<String> {
-    let constants = |interface: &Value| {
-        let mut interface = interface.clone();
-        for v in interface["variables"].as_array_mut().into_iter().flatten() {
-            if v["access"] == "constant" {
-                let name = v["name"].as_str().unwrap_or_default();
-                v["name"] = name.to_uppercase().replace('-', "_").into();
-            }
+// The differences of the interface of the Lucid from the original's, in words. Each constant of
+// the original is compared under the name that the import publishes it with (step 17h): its
+// own, or the spelling of Lucid it renamed it to (`err-not-found`, `ERR_NOT_FOUND`), so that a
+// constant renamed matches its original and nothing else.
+fn differences(lucid: &Value, original: &Value, renamed: &[Constant]) -> Vec<String> {
+    let mut theirs = original.clone();
+    for v in theirs["variables"].as_array_mut().into_iter().flatten() {
+        let name = v["name"].as_str().unwrap_or_default();
+        let published = renamed.iter().find(|c| c.clarity == name);
+        if let Some(c) = published.filter(|_| v["access"] == "constant") {
+            v["name"] = c.published.as_str().into();
         }
-        interface
-    };
+    }
     let shown = |ty: &Value| format!("`{}`", types::from_written(ty));
     let access = |a: &Value| a.as_str().unwrap_or_default().replace('_', "-");
     let parameters = |f: &Value| {
@@ -447,7 +446,7 @@ fn differences(lucid: &Value, original: &Value) -> Vec<String> {
             .collect();
         format!("`({})`", all.join(", "))
     };
-    let items = verify::interface_differences(&constants(lucid), &constants(original));
+    let items = verify::interface_differences(lucid, &theirs);
     items
         .into_iter()
         .map(|item| {
@@ -587,6 +586,17 @@ pub fn json_report(
         "comments",
         json!({ "kept": imported.comments.0, "total": imported.comments.1 }),
     );
+    let constants: Vec<Value> = (imported.constants.iter())
+        .map(|c| {
+            json!({
+                "name": c.clarity,
+                "lucid": c.lucid,
+                "published": c.published,
+                "taken": c.taken,
+            })
+        })
+        .collect();
+    put("constants", Value::Array(constants));
     put(
         "interface",
         json!({
@@ -630,7 +640,7 @@ fn report_file(
         Some([]) => md.push_str(
             "The type checker gives it the interface of the original: the same functions, with \
              the same parameters and results, the same maps, variables and tokens, and the \
-             constants, by their name up to case and separators.\n\n",
+             constants, each under the name that the Lucid publishes (below).\n\n",
         ),
         Some(found) => {
             md.push_str(
@@ -686,6 +696,47 @@ fn report_file(
         );
         md.push_str(&kept);
     }
+    let renamed: Vec<&Constant> = (imported.constants.iter())
+        .filter(|c| c.published != c.clarity)
+        .collect();
+    let kept: Vec<&Constant> = (imported.constants.iter())
+        .filter(|c| c.published == c.clarity)
+        .collect();
+    if !imported.constants.is_empty() {
+        md.push_str("\n## Constants\n\n");
+    }
+    if !renamed.is_empty() {
+        md.push_str(
+            "Each takes the spelling of Lucid, which publishes it under that name: a constant \
+             is part of the interface, and a caller that reads it by its old name reads nothing.\n\n\
+             | Original | Lucid and published |\n|---|---|\n",
+        );
+        for c in &renamed {
+            md.push_str(&format!(
+                "| `{}` | `{}` |\n",
+                cell(&c.clarity),
+                cell(&c.lucid)
+            ));
+        }
+    }
+    if !kept.is_empty() {
+        if !renamed.is_empty() {
+            md.push('\n');
+        }
+        md.push_str(
+            "Each keeps its name through `@name`, under a spelling of its own: the spelling of \
+             Lucid it would take is that of another constant or definition.\n\n\
+             | Original | Lucid | Spelling taken |\n|---|---|---|\n",
+        );
+        for c in &kept {
+            md.push_str(&format!(
+                "| `{}` | `{}` | `{}` |\n",
+                cell(&c.clarity),
+                cell(&c.lucid),
+                cell(c.taken.as_deref().unwrap_or_default())
+            ));
+        }
+    }
     md.push_str("\n## Migrated\n\n");
     let migrated = rows(Kind::Migration);
     if migrated.is_empty() {
@@ -698,4 +749,62 @@ fn report_file(
         md.push_str(&migrated);
     }
     md
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Each constant of the original is compared under the name the import gave it (step 17h):
+    // `zUSDC` renamed `ZUSDC` matches it, `sBTC` kept through `@name` matches itself, and a
+    // constant under another name is a difference, which comparing up to case and separators
+    // missed or invented.
+    #[test]
+    fn the_constants_are_compared_through_the_renames_of_the_import() {
+        let constant =
+            |name: &str| json!({ "name": name, "type": "uint128", "access": "constant" });
+        let interface = |names: &[&str]| {
+            json!({
+                "functions": [],
+                "variables": names.iter().map(|n| constant(n)).collect::<Vec<_>>(),
+                "maps": [], "fungible_tokens": [], "non_fungible_tokens": [],
+            })
+        };
+        let renamed = [
+            Constant {
+                clarity: "zUSDC".into(),
+                lucid: "ZUSDC".into(),
+                published: "ZUSDC".into(),
+                taken: None,
+            },
+            Constant {
+                clarity: "err-x".into(),
+                lucid: "ERR_X".into(),
+                published: "ERR_X".into(),
+                taken: None,
+            },
+        ];
+        let original = interface(&["zUSDC", "err-x", "sBTC"]);
+        assert!(
+            differences(&interface(&["ZUSDC", "ERR_X", "sBTC"]), &original, &renamed).is_empty()
+        );
+        assert_eq!(
+            differences(
+                &interface(&["Z_USDC", "ERR_X", "sBTC"]),
+                &original,
+                &renamed
+            ),
+            [
+                "the variable `ZUSDC`, which the original has and the Lucid not",
+                "the variable `Z_USDC`, which the Lucid has and the original not",
+            ]
+        );
+        assert_eq!(
+            differences(&interface(&["ZUSDC", "ERR_X", "SBTC"]), &original, &renamed),
+            [
+                "the variable `SBTC`, which the Lucid has and the original not",
+                "the variable `sBTC`, which the original has and the Lucid not",
+            ]
+        );
+    }
 }

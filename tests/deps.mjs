@@ -17,7 +17,7 @@
 //     deployed; one that a source calls stays a refusal; a dependency that names back the
 //     contract being built, whose earlier version the node has: the project built, Clarinet given
 //     the contract being built at that id, which the dependency recognises in the simnet; the
-//     field `L` of an interface read between backticks;
+//     field `L` of an interface read as published;
 //   - a dependency file missing: the build names `lucidc deps add`; curl missing: said so.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -159,7 +159,7 @@ try {
   // contract that names it and the earlier vault fetched.
   const pool = project('pool');
   const poolReader = `import token from '${deployer}.token;\n\ncontract Reader {\n    readonly fn known(): bool {\n        return token.is_known(contract.self);\n    }\n` +
-    '    readonly fn flags(): uint {\n        return token.get_flags().`L` + token.get_flags().`MASK`;\n    }\n}\n';
+    '    readonly fn flags(): uint {\n        return token.get_flags().L + token.get_flags().MASK;\n    }\n}\n';
   writeFileSync(join(pool.folder, 'Reader.luc'), poolReader);
   const recorded = run(['deps', 'add', `${deployer}.token`, '--api', url], pool.folder);
   assert.equal(recorded.status, 0, recorded.stderr);

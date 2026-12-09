@@ -1,9 +1,0 @@
-// Rule 1: a field declared between backticks is read between backticks (v0.17).
-// expected 7:18: error: `MASK`: all capitals are reserved for constants; close actual name: MASK; write `` `MASK` ``
-
-contract Invalid {
-    struct Masked { `MASK`: uint }
-    readonly fn f(m: Masked): uint {
-        return m.MASK;
-    }
-}

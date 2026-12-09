@@ -1,5 +1,5 @@
 // Rule 1: method of a trait of the contract called under another spelling.
-// expected 7:18: error: `runIt`: capital letter in a name, which is written in snake_case; close actual name: run-it; write `run_it`
+// expected 7:18: error: `runIt` is absent from the trait `script`; close actual name: run-it; write `run_it`
 
 contract Invalid {
     trait script { fn run_it(): Result<bool, uint>; }

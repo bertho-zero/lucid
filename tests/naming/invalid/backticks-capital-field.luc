@@ -1,0 +1,10 @@
+// Rule 3: a field in capitals has a Lucid spelling, its name, as a constant has (v0.17, step
+// 17h): it is written without backticks.
+// expected 6:21: error: `` `MASK` ``: backticks designate a name without a Lucid spelling; write `MASK`
+
+contract Invalid {
+    struct Masked { `MASK`: uint }
+    readonly fn f(m: Masked): uint {
+        return m.MASK;
+    }
+}

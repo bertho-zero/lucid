@@ -1,0 +1,10 @@
+// Rule 4: a name of another contract is written as that contract publishes it, capitals
+// included (v0.17, step 17h): backticks are for a name that no spelling gives.
+// --dep traits=../traits.clar
+// expected 8:24: error: `` `getRawValue` ``: backticks designate a name without a Lucid spelling; write `getRawValue`
+
+contract Invalid {
+    readonly fn f(): uint {
+        return .traits.`getRawValue`().`Raw_Field`;
+    }
+}

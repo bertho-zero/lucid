@@ -189,7 +189,77 @@ fn check(
     if !messages.is_empty() {
         return Err(Failure(messages));
     }
-    Err(Stage::Clarinet.fail(format!("validation failed ({kind}): {report}")))
+    Err(Stage::Clarinet.fail(format!(
+        "validation failed ({kind}): {}",
+        silent_failure(
+            &contracts.iter().map(|c| c.name()).collect::<Vec<_>>(),
+            deps,
+            &output.stderr,
+            &report
+        )
+    )))
+}
+// What a check that fails without an error says (step 17h). Clarinet deploys the dependencies
+// before the contracts, in a chain of its own, and reports no error of a dependency that does not
+// deploy: the check fails with no diagnostic. The causes that the dependencies show are named:
+// a contract that one calls and that the project does not have, or a dependency that runs code at
+// deployment, which may abort in that empty chain; then Clarinet's own words, if any, and its
+// report.
+fn silent_failure(
+    contracts: &[&str],
+    deps: &[(String, PathBuf)],
+    stderr: &[u8],
+    report: &Value,
+) -> String {
+    let given: BTreeSet<&str> = deps.iter().map(|(id, _)| id.as_str()).collect();
+    let built: BTreeSet<&str> = contracts.iter().copied().collect();
+    let mut causes = vec![];
+    for (id, path) in deps {
+        let Ok(source) = fs::read_to_string(path) else {
+            continue;
+        };
+        let deployer = id.split_once('.').map(|(address, _)| address);
+        for (called, calls) in crate::fetch::references(&source, deployer) {
+            let boot = called.starts_with("SP000000000000000000002Q6VF78.")
+                || called.starts_with("ST000000000000000000002AMW42H.");
+            let known = given.contains(called.as_str())
+                || built.contains(called.as_str())
+                || crate::names::provided(&called).is_some()
+                || boot
+                || called == *id;
+            if calls && !known {
+                causes.push(format!(
+                    "`{id}` calls `{called}`, which is not among the dependencies                      (`lucidc deps add {called}` fetches it)"
+                ));
+            }
+        }
+        let Ok(read) = crate::lexer::Lexer::clarity_source(&source) else {
+            continue;
+        };
+        let deploying = read.forms.iter().any(|f| {
+            let head = f.head();
+            !(head.starts_with("define-") || matches!(head, "use-trait" | "impl-trait"))
+        });
+        if deploying {
+            causes.push(format!(
+                "`{id}` runs code at deployment, which may abort in the empty chain of the check"
+            ));
+        }
+    }
+    let mut message = "Clarinet refuses the deployment without an error: it deploys the \
+                       dependencies first, and does not say which one fails"
+        .to_owned();
+    if causes.is_empty() {
+        message.push_str("; the dependencies show no cause");
+    } else {
+        message.push_str(&format!("; possible causes: {}", causes.join("; ")));
+    }
+    let said = String::from_utf8_lossy(stderr);
+    if !said.trim().is_empty() {
+        message.push_str(&format!("; Clarinet says: {}", said.trim()));
+    }
+    message.push_str(&format!("; its report: {report}"));
+    message
 }
 
 // The `[linter]` section of the Clarinet.toml of a build: the lints of the contracts written in
@@ -325,7 +395,8 @@ pub fn validate(
 
 #[cfg(test)]
 mod tests {
-    use super::deployment;
+    use super::{deployment, silent_failure};
+    use std::fs;
     use std::io::Write;
     fn read(text: &str) -> Result<(String, u8), String> {
         let mut file = tempfile::NamedTempFile::new().unwrap();
@@ -370,5 +441,60 @@ mod tests {
                 "{text}: {error}"
             );
         }
+    }
+    // A check that fails without an error (step 17h) names what the dependencies show: a
+    // contract one calls that the project does not have, a dependency that runs code at
+    // deployment; then Clarinet's words and its report.
+    #[test]
+    fn a_silent_failure_names_its_possible_causes() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, text).expect("written");
+            path
+        };
+        const A: &str = "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00";
+        let router = write(
+            "router.clar",
+            "(define-public (swap) (contract-call? .pools route              (list {pool: 'SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.pool-a, n: u1})))",
+        );
+        let pools = write(
+            "pools.clar",
+            "(define-public (route (xs (list 2 {pool: principal, n: uint}))) (ok true))\n\
+             (map-set seen u1 true)",
+        );
+        let deps = [
+            (format!("{A}.router"), router),
+            (format!("{A}.pools"), pools),
+        ];
+        let report = serde_json::json!({"success": false, "diagnostics": {}});
+        let message = silent_failure(&["main"], &deps, b"", &report);
+        assert!(
+            message.starts_with("Clarinet refuses the deployment without an error"),
+            "{message}"
+        );
+        assert!(
+            message.contains(&format!(
+                "`{A}.router` calls `{A}.pool-a`, which is not among the dependencies"
+            )),
+            "{message}"
+        );
+        assert!(
+            message.contains(&format!("`{A}.pools` runs code at deployment")),
+            "{message}"
+        );
+        assert!(
+            !message.contains(&format!("calls `{A}.pools`")),
+            "{message}"
+        );
+        assert!(
+            message.ends_with(&format!("; its report: {report}")),
+            "{message}"
+        );
+        let quiet = silent_failure(&["main"], &[], b"error: boom\n", &report);
+        assert!(
+            quiet.contains("the dependencies show no cause; Clarinet says: error: boom"),
+            "{quiet}"
+        );
     }
 }

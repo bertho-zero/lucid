@@ -11,10 +11,10 @@ contract NamingClient {
         return ok(asset_quote.unit_price + asset_quote.last_update);
     }
 
-    // The actual name is `getRawValue`, which no Lucid spelling gives (a Lucid name has no
-    // capital): backticks, as for the field `Raw_Field`.
+    // The actual name is `getRawValue`, written as the dependency publishes it (v0.17); the
+    // field `Raw_Field`, which no spelling gives, between backticks.
     readonly fn raw_value(): uint {
-        return .legacy_oracle.`getRawValue`().`Raw_Field`;
+        return .legacy_oracle.getRawValue().`Raw_Field`;
     }
 
     // Method called through a trait: `get-price`.

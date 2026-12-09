@@ -1210,7 +1210,7 @@ impl Server {
                         .map(|(n, t)| format!("{n}: {t}"))
                         .collect();
                     let detail = format!("({}): {}", params.join(", "), signature.result);
-                    function(crate::names::writing(name), detail)
+                    function(crate::names::designated_writing(name), detail)
                 })
                 .collect();
         }
@@ -1328,7 +1328,7 @@ impl Server {
                 .signatures
                 .functions
                 .iter()
-                .find(|(real, _)| *real == name || crate::names::writing(real) == name)
+                .find(|(real, _)| *real == name || crate::names::designated_writing(real) == name)
                 .map(|(_, s)| s.result.clone());
         }
         let file = self.place(from, contract)?;
@@ -1347,17 +1347,16 @@ impl Server {
         name: &str,
     ) -> Vec<lsp::SignatureInformation> {
         if let Some((interface, _)) = self.external(from, contract) {
-            let found = interface
-                .signatures
-                .functions
-                .iter()
-                .find(|(real, _)| *real == name || crate::names::writing(real) == name);
+            let found =
+                interface.signatures.functions.iter().find(|(real, _)| {
+                    *real == name || crate::names::designated_writing(real) == name
+                });
             return found
                 .map(|(real, s)| {
                     let params: Vec<String> =
                         s.params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
                     information(
-                        &crate::names::writing(real),
+                        &crate::names::designated_writing(real),
                         &params,
                         &format!(": {}", s.result),
                     )
@@ -1443,7 +1442,7 @@ fn declaration(interface: &Interface, name: &str) -> Option<String> {
     let params: Vec<String> = s.params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
     Some(format!(
         "{kind} {}({}): {}",
-        crate::names::writing(name),
+        crate::names::designated_writing(name),
         params.join(", "),
         s.result
     ))

@@ -95,7 +95,7 @@ pub fn field(name: &str, ty: Ty) -> Field {
 pub fn clarity_field(name: &str, ty: Ty) -> Field {
     Field {
         name: name.to_owned(),
-        shown: crate::names::field_writing(name),
+        shown: crate::names::writing(name),
         ty,
     }
 }

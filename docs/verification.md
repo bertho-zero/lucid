@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 301 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 306 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,255 names that the compiler resolves designates the same declaration in the index of the language server.
@@ -123,7 +123,7 @@ The project commands do what [Building a project](project.md) says. The suite ch
 - A contract that calls another one of its deployer and the sBTC token brings the first, and leaves the token to the compiler. The project that calls it builds with these files alone, the result of the call typed by the interface.
 - A contract asked for that the node does not have, a contract that the compiler knows, a source that lacks a function of its interface and a dependency already there are refused, and nothing is written.
 - `deps check` finds the same files, then a source changed on the node, at its line.
-- A contract that names, as values, a contract never deployed and an earlier version of the contract that the project builds: the first recorded as not deployed, the second fetched, and the project built, the field `L` of the interface read between backticks; `deps check` finds the contract still not deployed, then reports it at its entry once the node has it. A contract that calls one the node does not have is refused, and nothing is written. The project that rebuilds the contract named back builds too, and in the simnet the dependency recognises the contract being built as the one it names.
+- A contract that names, as values, a contract never deployed and an earlier version of the contract that the project builds: the first recorded as not deployed, the second fetched, and the project built, the field `L` of the interface read as written; `deps check` finds the contract still not deployed, then reports it at its entry once the node has it. A contract that calls one the node does not have is refused, and nothing is written. The project that rebuilds the contract named back builds too, and in the simnet the dependency recognises the contract being built as the one it names.
 - A missing dependency file stops the build with the command that fetches it, and a `PATH` without curl is reported.
 
 ### Verified contracts
@@ -238,7 +238,7 @@ Twenty-three refusals are checked, each at its position.
 
 ### Naming
 
-Names are published as [Naming](naming.md) says, and called by those names. The suite builds [Vault.luc](../tests/naming/Vault.luc), [Client.luc](../tests/naming/Client.luc) and a Clarity dependency, then calls their functions in simnet under their kebab-case names and under the names that `@name` publishes, and makes three calls between contracts: to a Lucid contract, to the Clarity dependency, and through a trait. [naming/invalid](../tests/naming/invalid) holds 48 refused programs, and [naming/valid](../tests/naming/valid) five accepted ones, compiled with `--deny-warnings`, of which 36 fragments of Clarity are checked; among them, fields in capitals declared and read between backticks, from a struct and from a Clarity dependency.
+Names are published as [Naming](naming.md) says, and called by those names. The suite builds [Vault.luc](../tests/naming/Vault.luc), [Client.luc](../tests/naming/Client.luc) and a Clarity dependency, then calls their functions in simnet under their kebab-case names and under the names that `@name` publishes, and makes three calls between contracts: to a Lucid contract, to the Clarity dependency, and through a trait. [naming/invalid](../tests/naming/invalid) holds 47 refused programs, and [naming/valid](../tests/naming/valid) five accepted ones, compiled with `--deny-warnings`, of which 39 fragments of Clarity are checked; among them, fields in capitals declared and read as written, from a struct and from a Clarity dependency, and the names of other contracts in mixed case as they publish them, a contract, a function and a trait (v0.17).
 
 ### Type errors
 

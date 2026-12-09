@@ -170,7 +170,7 @@ SP….token-pool: not deployed, named by SP….token: recorded in `dependencies`
 { "name": "SP….token-pool", "deployed": false }
 ```
 
-The build does not give it to Clarinet, which needs only the contracts that a source calls. A contract that a source calls, or the one you ask for, must be deployed: otherwise nothing is written. When a dependency names one of the contracts of the project at the address that deploys the project in Clarinet's simnet (`ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM`), the build gives Clarinet the contract being built at that id, not the version that the node has.
+The build does not give it to Clarinet, which needs only the contracts that a source calls. A contract that a source calls, or the one you ask for, must be deployed: otherwise nothing is written. A contract given to a call counts as called, wherever it stands in the arguments, `{ pool: 'SP….pool, … }` included: Clarity checks it at deployment against a parameter that is a trait, and the contract must then exist. When a dependency names one of the contracts of the project at the address that deploys the project in Clarinet's simnet (`ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM`), the build gives Clarinet the contract being built at that id, not the version that the node has.
 
 `lucidc deps check` fetches the dependencies again, compares them with their files, writes nothing, and fails if a file differs from what is deployed, or if a contract recorded as not deployed has been deployed since:
 

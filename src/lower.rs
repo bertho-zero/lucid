@@ -294,21 +294,10 @@ const RENAMED_NATIVES: &[(&str, &str)] = &[
     ("block-height", "height"),
     ("stx-liquid-supply", "liquid_supply"),
 ];
-// How a contract or a trait of a path is written: its Lucid spelling, the name itself when
-// a path can read it (with hyphens, as in Clarity), or the name between backticks.
+// How a contract or a trait of a path is written: as the contract publishes it, capitals
+// included (names.rs, `path_writing`, step 17h).
 fn path_writing(real: &str) -> String {
-    if let Some(spelled) = names::spelled(real) {
-        return spelled;
-    }
-    let segment = real.starts_with(|c: char| c.is_ascii_alphabetic())
-        && real
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-');
-    if segment && real.contains('-') && !real.ends_with('-') {
-        real.to_owned()
-    } else {
-        format!("`{real}`")
-    }
+    names::path_writing(real)
 }
 // Context values `root.field`: Lucid spelling and Clarity keyword.
 pub const CONTEXT: &[(&str, &str, &str)] = &[
@@ -994,26 +983,14 @@ impl<'a> Lower<'a> {
             Ty::Optional(inner) => inner.shape().0,
             other => other,
         };
-        // A field is never written in the form of a constant (v0.17): `` x.`L` ``, not `x.L`.
-        if names::capital(&n.text) || names::is_constant(&n.text) {
+        // A field in capitals is written as published, as a constant is (step 17h): `x.MASK`.
+        if names::capital(&n.text) {
             let real: Vec<String> = match tuple {
                 Ty::Tuple(fields) => fields.iter().map(|f| f.name.clone()).collect(),
                 _ => vec![],
             };
-            let advice = (!real.is_empty())
-                .then(|| names::advice(&n.text, &real, "field", names::field_writing));
-            if names::is_constant(&n.text) {
-                let advice = advice.unwrap_or_else(|| {
-                    format!(
-                        "write `` `{n}` `` for a field published as `{n}`, or `{}`",
-                        names::snake_case(&n.text)
-                    )
-                });
-                return fail_on(
-                    &n,
-                    format!("`{n}`: all capitals are reserved for constants; {advice}"),
-                );
-            }
+            let advice =
+                (!real.is_empty()).then(|| names::advice(&n.text, &real, "field", names::writing));
             return fail_on(&n, Self::capital(n, advice));
         }
         Ok(clarity)
@@ -1353,12 +1330,6 @@ impl<'a> Lower<'a> {
         // A close name is written with the address of the reference, when it has one.
         let prefix = c.address.as_deref().unwrap_or("");
         let written = |real: &str| format!("{prefix}.{}", path_writing(real));
-        if !n.exact && !n.text.contains('-') && names::capital(&n.text) {
-            let advice = self
-                .env
-                .map(|env| names::advice(&n.text, &env.names(address), "contract", written));
-            return fail_on(&n, Self::capital(n, advice));
-        }
         let name = match self.env {
             Some(env) if !n.exact => {
                 let known = env.names(address);
@@ -1415,19 +1386,10 @@ impl<'a> Lower<'a> {
         owner: &str,
         write: fn(&str) -> String,
     ) -> Result<String> {
-        let capital = !n.exact && !n.text.contains('-') && names::capital(&n.text);
+        // Capitals included (step 17h): the name is written as that contract publishes it.
         let Some(real) = real else {
-            if capital {
-                return fail_on(&n, Self::capital(n, None));
-            }
             return Ok(unresolved(n));
         };
-        if capital {
-            return fail_on(
-                &n,
-                Self::capital(n, Some(names::advice(&n.text, real, "such", write))),
-            );
-        }
         let found = if n.exact {
             real.get(&n.text).cloned()
         } else {
@@ -4428,7 +4390,7 @@ impl<'a> Lower<'a> {
                             method,
                             interface.map(|i| &i.functions),
                             &format!("from the public and readonly functions of `{callee}`"),
-                            names::writing,
+                            names::designated_writing,
                         )?;
                         prefix.extend([atom(at, callee), atom(at, name)]);
                         "contract-call?".to_owned()
@@ -4443,7 +4405,7 @@ impl<'a> Lower<'a> {
                             method,
                             interface.map(|i| &i.functions),
                             &format!("from the public and readonly functions of `{callee}`"),
-                            names::writing,
+                            names::designated_writing,
                         )?;
                         prefix.extend([atom(at, name), atom(at, method)]);
                         "contract-call?".to_owned()
@@ -4460,7 +4422,7 @@ impl<'a> Lower<'a> {
                             method,
                             methods,
                             &format!("from the trait `{shown}`"),
-                            names::writing,
+                            names::designated_writing,
                         )?;
                         prefix.extend([atom(at, local.published), atom(at, name)]);
                         "contract-call?".to_owned()

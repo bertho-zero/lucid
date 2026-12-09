@@ -96,8 +96,8 @@ A contract of the same deployer, `.feed` in the original, is written `'SP….fee
 
 ## What the Lucid keeps
 
-- **The published names.** Functions, parameters, variables, maps and tokens keep their Clarity names, through `@name("…")` where Lucid spells the name otherwise, `@name("getBalance") readonly fn get_balance`; a field in capitals between backticks ([Naming](naming.md)).
-- **The constants** take the spelling of Lucid, `err-too-big` becoming `ERR_TOO_BIG`: no other contract reads them. `--keep-names` keeps their Clarity names, through `@name`.
+- **The published names.** Functions, parameters, variables, maps and tokens keep their Clarity names, through `@name("…")` where Lucid spells the name otherwise, `@name("getBalance") readonly fn get_balance`, `@name("TOTAL") state total`; a field keeps its name, between backticks when Lucid has no spelling for it; a contract, a function or a trait of another contract is written as that contract publishes it, `'SP….zvstBTC.getBalance()` ([Naming](naming.md)).
+- **The constants** take the spelling of Lucid, `err-too-big` becoming `ERR_TOO_BIG`, a name without a separator uppercased whole, `sBTC` becoming `SBTC`: no other contract reads them. One whose spelling another constant or definition takes keeps its Clarity name through `@name`, `@name("sBTC") const SBTC_2`; `IMPORT.md` lists them all. `--keep-names` keeps every Clarity name, through `@name`.
 - **The return types** come from the interface. Without one, the type checker infers them, the calls to another contract typed by that contract's interface; a function whose result nothing types stays Clarity.
 - **The comments**, as `//` before the declaration or the statement that held them.
 
@@ -126,7 +126,7 @@ SP….old:3:1: error: the import is refused: `at-block` reads the state of a pas
 
 ## Checking the import
 
-Before it writes, the import compiles the project as `lucidc build` does, Clarinet apart, and compares the interface that the type checker gives with the original's: the node's, or that of `--interface`. A difference refuses the import, and nothing is written; `--allow-abi-change` writes it anyway, the differences listed in `IMPORT.md` and in the output. Without an interface, nothing is compared, and the output says so.
+Before it writes, the import compiles the project as `lucidc build` does, Clarinet apart, and compares the interface that the type checker gives with the original's: the node's, or that of `--interface`, each constant of the original under the name that the import gave it. A difference refuses the import, and nothing is written; `--allow-abi-change` writes it anyway, the differences listed in `IMPORT.md` and in the output. Without an interface, nothing is compared, and the output says so.
 
 Then, in the folder:
 
@@ -148,4 +148,4 @@ The import is a second module of the compiler for WebAssembly, which the page lo
 
 ## As JSON
 
-`--message-format json` writes what was done as one JSON object on standard output, `{"schema":1,"type":"import",…}`: the `compiler`, the `original` (`id` or `file`, `api`, `clarity_version`, `publish_height`), the `contract` and its `label`, the folder `out`, the `files` written, the `dependencies` as `lucid.json` lists them, the counts of `definitions` (`lucid`, `clarity`, `deployment`) and `migrations`, each of the `notes` (`kind`, `line`, `lucid_line`, `definition`, `reason`), the `comments` kept, and the `interface` check (`compared`, `same`, `differences`). An error is written as the JSON diagnostics of every command, on standard error, a refusal at its line with the origin `"import"` ([Diagnostics as JSON](project.md#diagnostics-as-json)).
+`--message-format json` writes what was done as one JSON object on standard output, `{"schema":1,"type":"import",…}`: the `compiler`, the `original` (`id` or `file`, `api`, `clarity_version`, `publish_height`), the `contract` and its `label`, the folder `out`, the `files` written, the `dependencies` as `lucid.json` lists them, the counts of `definitions` (`lucid`, `clarity`, `deployment`) and `migrations`, each of the `notes` (`kind`, `line`, `lucid_line`, `definition`, `reason`), the `comments` kept, the `constants` renamed or kept through `@name` (`name`, `lucid`, `published`, and `taken`, the spelling another took), and the `interface` check (`compared`, `same`, `differences`). An error is written as the JSON diagnostics of every command, on standard error, a refusal at its line with the origin `"import"` ([Diagnostics as JSON](project.md#diagnostics-as-json)).

@@ -175,14 +175,51 @@ pub fn reserved(spelling: &str) -> bool {
 pub fn writing(clarity: &str) -> String {
     spelled(clarity).unwrap_or_else(|| format!("`{clarity}`"))
 }
-// The Lucid spelling of a field (v0.17). A field is a name of the third class, in snake_case:
-// a name in the form of a constant (`L`, `MASK`), which no conversion gives it and which reads
-// as a constant, has none, and is written between backticks, as `Raw_Field` is.
-pub fn field_spelled(clarity: &str) -> Option<String> {
-    spelled(clarity).filter(|s| !is_constant(s))
+// How a name that the source designates in another contract is spelled (v0.17, step 17h): a
+// contract, a trait, a function, a method. Nothing is published there, and a spelling that names
+// nothing is refused, so the name is written as that contract publishes it, capitals and mixed
+// case included: its Lucid spelling when it has one (`get-price` as `get_price`), otherwise the
+// name itself, each `-` written `_` (`getRaw`, `zvstBTC`, `Wrapped-Bitcoin` as
+// `Wrapped_Bitcoin`), when that spelling publishes it. `None` for a name that no spelling gives
+// (`a_sum`, `slice?`, a word of the language): it is written between backticks.
+pub fn designated(clarity: &str) -> Option<String> {
+    if let Some(spelled) = spelled(clarity) {
+        return Some(spelled);
+    }
+    let plain = clarity
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphabetic)
+        && clarity
+            .split('-')
+            .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_alphanumeric()));
+    let spelling = clarity.replace('-', "_");
+    (plain
+        && publish(&spelling) == clarity
+        && !RESERVED.contains(&spelling.as_str())
+        && !reserved(&spelling))
+    .then_some(spelling)
 }
-pub fn field_writing(clarity: &str) -> String {
-    field_spelled(clarity).unwrap_or_else(|| format!("`{clarity}`"))
+// How a name designated in another contract is written: its spelling, or the name between
+// backticks.
+pub fn designated_writing(clarity: &str) -> String {
+    designated(clarity).unwrap_or_else(|| format!("`{clarity}`"))
+}
+// How a contract or a trait of a path is written: as `designated_writing`, or the name itself
+// when a path reads it with its hyphens, as in Clarity (`.BNS-V2`).
+pub fn path_writing(real: &str) -> String {
+    if let Some(spelled) = designated(real) {
+        return spelled;
+    }
+    let segment = real.starts_with(|c: char| c.is_ascii_alphabetic())
+        && real
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-');
+    if segment && real.contains('-') && !real.ends_with('-') {
+        real.to_owned()
+    } else {
+        format!("`{real}`")
+    }
 }
 // The words of a spelling, lowercased, for suggestions: `_` or `-` separates, a capital after a
 // lowercase letter or a digit opens a word, and so does the last capital of a run followed
@@ -384,15 +421,12 @@ pub fn key(name: &str) -> String {
         .collect()
 }
 
-// The real name a spelling designates among `real` (v0.11): written with hyphens (a path),
-// the name itself; otherwise the name its conversion gives, and no other. A spelling with a
-// capital, neither a constant nor written with hyphens, designates nothing: no Lucid name
-// has one (`getRawValue` is written between backticks).
+// The real name that a spelling designates among `real`, the names of another contract (v0.11):
+// written with hyphens (a path), the name itself; otherwise the name its conversion gives, and
+// no other, capitals included since v0.17 (step 17h): `getRaw` designates `getRaw`.
 pub fn find<'a>(wanted: &str, real: impl IntoIterator<Item = &'a String>) -> Option<String> {
     let target = if wanted.contains('-') {
         wanted.to_owned()
-    } else if capital(wanted) {
-        return None;
     } else {
         publish(wanted)
     };
@@ -1094,20 +1128,31 @@ mod tests {
         assert_eq!(writing("get-raw"), "get_raw");
         assert_eq!(writing("getRawValue"), "`getRawValue`");
         assert_eq!(writing("a_sum"), "`a_sum`");
-        // A field is never in the form of a constant (v0.17): `L` is a constant's spelling, and
-        // the field `L` is written between backticks.
+        // A field in capitals is written as a constant is, as published (step 17h).
         assert_eq!(writing("L"), "L");
-        for (clarity, field) in [
-            ("L", "`L`"),
-            ("MASK", "`MASK`"),
-            ("ERR_X", "`ERR_X`"),
+        assert_eq!(writing("MASK"), "MASK");
+        assert_eq!(writing("Raw_Field"), "`Raw_Field`");
+        // A name designated in another contract is written as published, capitals included,
+        // each `-` written `_` (step 17h); a name that no spelling publishes, between backticks.
+        for (clarity, written) in [
+            ("get-price", "get_price"),
+            ("getRaw", "getRaw"),
+            ("zvstBTC", "zvstBTC"),
+            ("Wrapped-Bitcoin", "Wrapped_Bitcoin"),
+            ("PRICE", "PRICE"),
+            ("MY_PRICE", "MY_PRICE"),
+            ("MY-PRICE", "`MY-PRICE`"),
             ("Raw_Field", "`Raw_Field`"),
-            ("last-id", "last_id"),
-            ("ok", "`ok`"),
-            ("a1", "a1"),
+            ("a_sum", "`a_sum`"),
+            ("slice?", "`slice?`"),
+            ("a--b", "`a--b`"),
+            ("map", "`map`"),
+            ("block", "`block`"),
         ] {
-            assert_eq!(field_writing(clarity), field, "{clarity}");
-            assert_eq!(field_spelled(clarity).is_some(), !field.starts_with('`'));
+            assert_eq!(designated_writing(clarity), written, "{clarity}");
+            if let Some(spelling) = designated(clarity) {
+                assert_eq!(publish(&spelling), clarity, "{clarity}");
+            }
         }
     }
     #[test]
@@ -1289,18 +1334,19 @@ mod tests {
         assert_eq!(find("naming_vault", &real).as_deref(), Some("naming-vault"));
         // Written with hyphens, a path is the name itself.
         assert_eq!(find("BNS-V2", &real).as_deref(), Some("BNS-V2"));
-        // A spelling with a capital designates nothing: no Lucid name has one.
-        assert_eq!(find("getRawValue", &real), None);
+        // A name of another contract keeps its capitals (step 17h): `getRawValue` designates
+        // `getRawValue`, and `bnsV2` nothing.
+        assert_eq!(find("getRawValue", &real).as_deref(), Some("getRawValue"));
         assert_eq!(find("bnsV2", &real), None);
         assert_eq!(nearest("bnsV2", &real), ["BNS-V2"]);
         let only = ["getRawValue".to_owned()];
-        assert_eq!(find("getRawValue", &only), None);
+        assert_eq!(find("getRawValue", &only).as_deref(), Some("getRawValue"));
         assert_eq!(
-            advice("getRawValue", &only, "function", writing),
-            "close actual name: getRawValue; write `` `getRawValue` ``"
+            advice("getRawvalue", &only, "function", designated_writing),
+            "close actual name: getRawValue; write `getRawValue`"
         );
         assert_eq!(
-            advice("getRawValue", &real[..1], "function", writing),
+            advice("getRawValue", &real[..1], "function", designated_writing),
             "close actual name: get-raw-value; write `get_raw_value`"
         );
     }

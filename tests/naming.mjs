@@ -144,10 +144,11 @@ function checkDiagnostics() {
     // External references: conversion without a match, then unknown contract name.
     ['contract Rejected {\n  readonly fn f(): Result<uint, uint> { return .legacy_oracle.get_asset_prise(1u).unit_price; }\n}\n',
       'Rejected.luc:2:63: error: `get_asset_prise` becomes `get-asset-prise`, absent from the public and readonly functions of `.legacy-oracle`; close actual name: get-asset-price; write `get_asset_price`'],
-    ['contract Rejected {\n  readonly fn f(): uint { return .legacy_oracle.getRawValue().`Raw_Field`; }\n}\n',
-      'Rejected.luc:2:49: error: `getRawValue`: capital letter in a name, which is written in snake_case; close actual name: getRawValue; write `` `getRawValue` ``'],
+    // A name of another contract is written as it publishes it, capitals included (step 17h).
+    ['contract Rejected {\n  readonly fn f(): uint { return .legacy_oracle.`getRawValue`().`Raw_Field`; }\n}\n',
+      'Rejected.luc:2:49: error: `` `getRawValue` ``: backticks designate a name without a Lucid spelling; write `getRawValue`'],
     ['contract Rejected {\n  readonly fn f(): Result<uint, uint> { return .legacy_oracle.getAssetPrice(1u); }\n}\n',
-      'Rejected.luc:2:63: error: `getAssetPrice`: capital letter in a name, which is written in snake_case; close actual name: get-asset-price; write `get_asset_price`'],
+      'Rejected.luc:2:63: error: `getAssetPrice` is absent from the public and readonly functions of `.legacy-oracle`; close actual name: get-asset-price; write `get_asset_price`'],
     ['import { price_sources as Source } from .naming_vault;\ncontract Rejected {}\n',
       'Rejected.luc:1:10: error: `price_sources` becomes `price-sources`, absent from the traits of `.naming-vault`; close actual name: price-source; write `price_source`'],
     ['import { price_source as Source } from .naming_vault;\ncontract Rejected {\n  public fn f(feed: Trait<Source>): Result<uint, uint> { return feed.get_prices(1u); }\n}\n',
@@ -155,7 +156,7 @@ function checkDiagnostics() {
     ['contract Rejected {\n  public fn f(): Result<uint, uint> { return .legacy_oracles.get_price(1u); }\n}\n',
       'Rejected.luc:2:47: error: unknown contract `legacy_oracles` (`legacy-oracles`): neither a contract of the project nor a dependency of this name; close actual name: legacy-oracle; write `.legacy_oracle`'],
     ['contract Rejected {\n  public fn f(): Result<uint, uint> { return .legacyOracle.get_price(1u); }\n}\n',
-      'Rejected.luc:2:47: error: `legacyOracle`: capital letter in a name, which is written in snake_case; close actual name: legacy-oracle; write `.legacy_oracle`'],
+      'Rejected.luc:2:47: error: unknown contract `legacyOracle`: neither a contract of the project nor a dependency of this name; close actual name: legacy-oracle; write `.legacy_oracle`'],
   ];
   for (const [source, message] of cases) {
     const result = attempt(source, oracle);
@@ -164,12 +165,12 @@ function checkDiagnostics() {
     assert.ok(result.stderr.includes(message), source + ' → ' + result.stderr);
     assert.doesNotMatch(result.stderr, /generated contract|Lucid annotation|Runtime Error/, source);
   }
-  // Two actual names that differ only by case: the conversion designates one, backticks the
-  // other, which has no Lucid spelling; no more ambiguity.
+  // Two actual names that differ only by case: the conversion designates one, the name as
+  // published the other (step 17h); no ambiguity.
   const twin = join(temporary, 'twin.clar');
   writeFileSync(twin, '(define-read-only (get-owner) u1)\n(define-read-only (getOwner) u2)\n');
   const call = name => 'contract Rejected {\n  readonly fn f(): uint { return .twin.' + name + '(); }\n}\n';
-  for (const [written, real] of [['get_owner', 'get-owner'], ['`getOwner`', 'getOwner']]) {
+  for (const [written, real] of [['get_owner', 'get-owner'], ['getOwner', 'getOwner']]) {
     const settled = attempt(call(written), ['--dep', 'twin=' + twin]);
     assert.equal(settled.status, 0, settled.stderr);
     assert.ok(settled.stdout.includes('(contract-call? .twin ' + real + ')'), settled.stdout);
@@ -177,9 +178,12 @@ function checkDiagnostics() {
   const quoted = attempt(call('`get-owner`'), ['--dep', 'twin=' + twin]);
   assert.equal(quoted.status, 1);
   assert.ok(quoted.stderr.includes('Rejected.luc:2:40: error: `` `get-owner` ``: backticks designate a name without a Lucid spelling; write `get_owner`'), quoted.stderr);
-  const camel = attempt(call('getOwner'), ['--dep', 'twin=' + twin]);
+  const camel = attempt(call('GetOwner'), ['--dep', 'twin=' + twin]);
   assert.equal(camel.status, 1);
-  assert.ok(camel.stderr.includes('Rejected.luc:2:40: error: `getOwner`: capital letter in a name, which is written in snake_case; close actual names: get-owner (`get_owner`), getOwner (`` `getOwner` ``)'), camel.stderr);
+  assert.ok(camel.stderr.includes('Rejected.luc:2:40: error: `GetOwner` is absent from the public and readonly functions of `.twin`; close actual names: get-owner (`get_owner`), getOwner (`getOwner`)'), camel.stderr);
+  const backticked = attempt(call('`getOwner`'), ['--dep', 'twin=' + twin]);
+  assert.equal(backticked.status, 1);
+  assert.ok(backticked.stderr.includes('Rejected.luc:2:40: error: `` `getOwner` ``: backticks designate a name without a Lucid spelling; write `getOwner`'), backticked.stderr);
   // Default deployment name: `contract NamingVault` deploys as `naming-vault`, and the
   // contract recognises itself under this name. `@abi(kebab)` is still accepted, without effect.
   const self = 'contract NamingVault {\n  readonly fn is_self(who: principal): bool { return who == .naming_vault; }\n}\n';
@@ -234,11 +238,11 @@ function checkAccepted() {
 try {
   assert.equal(execFileSync(clarinet, ['--version'], { encoding: 'utf8' }).trim(), 'clarinet 4.2.0');
   cpSync(join(root, 'tests', 'naming'), project, { recursive: true });
-  // Outside comments, two names between backticks, those that no Lucid spelling gives:
-  // the function `getRawValue` and the field `Raw_Field` of the dependency.
+  // Outside comments, one name between backticks, the only one that no Lucid spelling gives:
+  // the field `Raw_Field` of the dependency; its function `getRawValue` is written as published.
   for (const source of ['Vault.luc', 'Client.luc']) {
     const code = readFileSync(join(project, source), 'utf8').replace(/\/\/[^\n]*/g, '');
-    assert.doesNotMatch(code.replace('.`getRawValue`().`Raw_Field`', ''), /`|@abi/, source);
+    assert.doesNotMatch(code.replace('.getRawValue().`Raw_Field`', ''), /`|@abi/, source);
   }
   const built = await deploy('4.1');
   checkShape(built);

@@ -803,7 +803,7 @@ fn interfaced(interface: &serde_json::Value) -> Vec<serde_json::Value> {
             let result = typed(&f["outputs"]["type"], None);
             let access = f["access"].as_str().unwrap_or_default();
             function(
-                names::writing(clarity),
+                names::designated_writing(clarity),
                 clarity,
                 access,
                 args.collect(),
@@ -834,7 +834,7 @@ fn from_source(source: &str) -> Vec<serde_json::Value> {
             };
             let result = typed(&types::interface(&signature.result), None);
             function(
-                names::writing(clarity),
+                names::designated_writing(clarity),
                 clarity,
                 access,
                 args.collect(),

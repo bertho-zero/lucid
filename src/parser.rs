@@ -1196,8 +1196,8 @@ impl<'a> Parser<'a> {
         n.published = Some((at, text));
         Ok(())
     }
-    // A name being declared: written without backticks (a field excepted), in the form of its
-    // class (names.rs).
+    // A name being declared: written without backticks (a field excepted, whose name has no
+    // Lucid spelling), in the form of its class (names.rs).
     fn declared(&mut self, place: Place) -> Result<Name> {
         let at = self.t.at;
         if self.t.kind == Kind::Quoted && place != Place::Field {
@@ -1241,7 +1241,7 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let n = self.bare_name()?;
-                Self::quoted(&n, place == Place::Field)?;
+                Self::quoted(&n, names::spelled)?;
                 n
             }
         };
@@ -1290,6 +1290,10 @@ impl<'a> Parser<'a> {
                     ))
                 }
             }
+        }
+        // A field in capitals is published as written, as a constant is (step 17h): `{ MASK: … }`.
+        if place == Place::Field && names::is_constant(text) {
+            return None;
         }
         let problem = names::other_problem(text, place.publishable())?;
         // A field publishes a name with capitals when written between backticks (v0.17), as
@@ -1376,7 +1380,7 @@ impl<'a> Parser<'a> {
     }
     fn name(&mut self) -> Result<Name> {
         let n = self.bare_name()?;
-        Self::quoted(&n, false)?;
+        Self::quoted(&n, names::spelled)?;
         Ok(n)
     }
     // A name, its backticks not yet checked (`quoted`).
@@ -1391,18 +1395,14 @@ impl<'a> Parser<'a> {
             fail(self.t.at, "expected an identifier")
         }
     }
-    // Backticks hold a name without a Lucid spelling. `field`: the name is that of a field, which
-    // is never in the form of a constant (v0.17): `` `L` `` is a field's spelling, `L` a constant's.
-    fn quoted(n: &Name, field: bool) -> Result<()> {
+    // Backticks hold a name without a Lucid spelling. `spelling`: how the name is spelled where
+    // it stands, `names::spelled`, or `names::designated` for a name of another contract (a
+    // contract, a trait, a function called; v0.17, step 17h), which keeps its capitals.
+    fn quoted(n: &Name, spelling: fn(&str) -> Option<String>) -> Result<()> {
         if !n.exact {
             return Ok(());
         }
-        let spelled = if field {
-            names::field_spelled(&n.text)
-        } else {
-            names::spelled(&n.text)
-        };
-        match spelled {
+        match spelling(&n.text) {
             Some(spelled) => fail(n.at, Self::spelled_between_backticks(&n.text, &spelled)),
             None => Ok(()),
         }
@@ -1421,7 +1421,9 @@ impl<'a> Parser<'a> {
     fn segment(&mut self) -> Result<Name> {
         let at = self.t.at;
         if self.t.kind == Kind::Quoted {
-            return self.name();
+            let n = self.bare_name()?;
+            Self::quoted(&n, names::designated)?;
+            return Ok(n);
         }
         if self.t.kind != Kind::Word || !self.t.text.as_bytes()[0].is_ascii_alphabetic() {
             return fail(at, "expected a contract or trait name");
@@ -3126,10 +3128,18 @@ impl<'a> Parser<'a> {
                     }
                     Name::new(token.at, token.text, false)
                 } else {
-                    // Before `(`, a method; otherwise a field, whose spelling is never in the
-                    // form of a constant (v0.17).
+                    // Before `(`, a method or a function of another contract, spelled as
+                    // published (step 17h); otherwise a field.
                     let n = self.bare_name()?;
-                    Self::quoted(&n, !self.is("("))?;
+                    let designated = self.is("(");
+                    Self::quoted(
+                        &n,
+                        if designated {
+                            names::designated
+                        } else {
+                            names::spelled
+                        },
+                    )?;
                     n
                 };
                 ExprKind::Member(Box::new(e), n)

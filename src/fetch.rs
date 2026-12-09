@@ -104,11 +104,17 @@ pub fn metadata(interface: &Value) -> String {
 }
 
 // The contracts that a Clarity source names, `'ADDRESS.name` and `.name` (of its deployer), with
-// a trait after them or not; not in a comment nor in a string. Each with whether the source calls
-// it (v0.17): `contract-call?` on its literal or on a constant that holds it, or one of its traits
-// (`use-trait`, `impl-trait`), which Clarity checks at deployment. A contract named only as a value,
-// a principal compared or stored, may never have been deployed. Without a deployer (`lucidc
-// import FILE.clar`, step 17e), `.token` is given by its name, `token`.
+// a trait after them or not; not in a comment nor in a string. The source is read as `lucidc
+// import` reads it (lexer.rs, `clarity_source`, v0.17): inside the braces of a tuple, `:` and `,`
+// separate, so that `{ pool: 'SP….pool, … }` names `'SP….pool`, which the reader of `clarity`
+// blocks keeps as `'SP….pool,`. Each with whether the source calls it (v0.17): `contract-call?` on
+// its literal or on a constant that holds it, one of its traits (`use-trait`, `impl-trait`), or
+// the literal given to a call, `contract-call?` or a function of the contract, anywhere in its
+// arguments (in a tuple, a list…), the literal or a constant that holds it: Clarity checks it at
+// deployment against a parameter that is a trait (step 17h), and the contract must then exist. A
+// contract named only as a value otherwise, a principal compared or stored, may never have been
+// deployed. Without a deployer (`lucidc import FILE.clar`, step 17e), `.token` is given by its
+// name, `token`.
 pub fn references(source: &str, deployer: Option<&str>) -> Vec<(String, bool)> {
     // The contract that an atom names, and whether it names one of its traits.
     let contract = |text: &str| -> Option<(String, bool)> {
@@ -128,47 +134,84 @@ pub fn references(source: &str, deployer: Option<&str>) -> Vec<(String, bool)> {
     };
     // The contracts named, and those called.
     type Found = (BTreeSet<String>, BTreeSet<String>);
-    fn walk(
-        form: &Sexp,
-        contract: &dyn Fn(&str) -> Option<(String, bool)>,
-        constants: &[(&str, String)],
-        found: &mut Found,
-    ) {
+    struct Read<'r> {
+        contract: &'r dyn Fn(&str) -> Option<(String, bool)>,
+        // `(define-constant TOKEN 'SP….token)`: the constants that hold a contract.
+        constants: Vec<(&'r str, String)>,
+        // The functions that the source defines.
+        functions: BTreeSet<&'r str>,
+    }
+    // `argument`: the form stands in the arguments of a call.
+    fn walk(form: &Sexp, read: &Read, argument: bool, found: &mut Found) {
         if form.items.is_empty() {
-            if let Some((id, trait_of)) = contract(&form.text) {
-                if trait_of {
+            if let Some((id, trait_of)) = (read.contract)(&form.text) {
+                if trait_of || argument {
                     found.1.insert(id.clone());
                 }
                 found.0.insert(id);
+            } else if argument {
+                if let Some((_, id)) = read.constants.iter().find(|(n, _)| *n == form.text) {
+                    found.1.insert(id.clone());
+                }
             }
             return;
         }
-        if form.head() == "contract-call?" {
+        let head = form.head();
+        if head == "contract-call?" {
             let callee = form.items.get(1).map_or("", |c| c.text.as_str());
-            let constant = constants.iter().find(|(name, _)| *name == callee);
-            let id = contract(callee)
+            let constant = read.constants.iter().find(|(name, _)| *name == callee);
+            let id = (read.contract)(callee)
                 .map(|(id, _)| id)
                 .or_else(|| constant.map(|(_, id)| id.clone()));
             if let Some(id) = id {
                 found.0.insert(id.clone());
                 found.1.insert(id);
             }
+            for (k, item) in form.items.iter().enumerate() {
+                walk(item, read, argument || k > 2, found);
+            }
+            return;
         }
-        for item in &form.items {
-            walk(item, contract, constants, found);
+        // A call of a function of the contract: its arguments; not the definition itself.
+        let call = !form.text.starts_with('{') && read.functions.contains(head);
+        for (k, item) in form.items.iter().enumerate() {
+            walk(item, read, argument || (call && k > 0), found);
         }
     }
-    let closed = format!("{source}\n}}");
-    let forms = Lexer::new(&closed).native_forms(0).unwrap_or_default();
-    // `(define-constant TOKEN 'SP….token)`: `(contract-call? TOKEN …)` calls it (Clarity 2).
+    let forms = Lexer::clarity_source(source)
+        .map(|read| read.forms)
+        .unwrap_or_default();
     let constants: Vec<(&str, String)> = forms
         .iter()
         .filter(|f| f.head() == "define-constant" && f.items.len() == 3)
         .filter_map(|f| Some((f.items[1].text.as_str(), contract(&f.items[2].text)?.0)))
         .collect();
+    let functions: BTreeSet<&str> = forms
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.head(),
+                "define-public" | "define-read-only" | "define-private"
+            )
+        })
+        .filter_map(|f| Some(f.items.get(1)?.items.first()?.text.as_str()))
+        .collect();
+    let read = Read {
+        contract: &contract,
+        constants,
+        functions,
+    };
     let mut found = Found::default();
     for form in &forms {
-        walk(form, &contract, &constants, &mut found);
+        // The signature of a definition is no call: `(define-private (f (x uint)) …)`.
+        match form.head() {
+            "define-public" | "define-read-only" | "define-private" => {
+                for item in form.items.iter().skip(2) {
+                    walk(item, &read, false, &mut found);
+                }
+            }
+            _ => walk(form, &read, false, &mut found),
+        }
     }
     let (named, called) = found;
     named
@@ -494,7 +537,8 @@ mod tests {
 
     // The contracts named in code, qualified or of the deployer, a trait after them or not;
     // not those of a comment or a string, nor a standard principal. Called (v0.17): through
-    // `contract-call?`, on a literal or on a constant, or for a trait; or named as a value.
+    // `contract-call?`, on a literal or on a constant, or for a trait, or given to a call, in a
+    // tuple too (step 17h); or named as a value.
     #[test]
     fn a_source_names_the_contracts_it_calls() {
         let source = "(use-trait ft 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard.sip-010-trait)\n\
@@ -506,7 +550,12 @@ mod tests {
             (define-read-only (g) (contract-call? 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token get-balance tx-sender))\n\
             (define-read-only (h) (is-eq tx-sender 'SP000000000000000000002Q6VF78))\n\
             (define-read-only (i) (contract-call? VAULT total))\n\
-            (define-read-only (j) (or (is-eq contract-caller DEX) (is-eq contract-caller .router)))";
+            (define-read-only (j) (or (is-eq contract-caller DEX) (is-eq contract-caller .router)))\n\
+            (define-constant POOL 'SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.pool-e)\n\
+            (define-private (helper (p principal) (q principal)) (ok p))\n\
+            (define-public (k) (contract-call? .swap route (list {pool: 'SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.pool-a, x: .token-b,})))\n\
+            (define-public (l) (helper .pool-c POOL))\n\
+            (define-read-only (m) {owner: 'SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.owner-d, n: u1})";
         let found = references(source, Some("SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00"));
         assert_eq!(
             found.into_iter().collect::<Vec<_>>(),
@@ -521,12 +570,36 @@ mod tests {
                     true
                 ),
                 (
+                    "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.owner-d".to_owned(),
+                    false
+                ),
+                (
+                    "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.pool-a".to_owned(),
+                    true
+                ),
+                (
+                    "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.pool-c".to_owned(),
+                    true
+                ),
+                (
+                    "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.pool-e".to_owned(),
+                    true
+                ),
+                (
                     "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.registry".to_owned(),
                     true
                 ),
                 (
                     "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.router".to_owned(),
                     false
+                ),
+                (
+                    "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.swap".to_owned(),
+                    true
+                ),
+                (
+                    "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.token-b".to_owned(),
+                    true
                 ),
                 (
                     "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.token-dex".to_owned(),

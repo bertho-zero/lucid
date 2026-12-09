@@ -1,8 +1,0 @@
-// Rule 7: a field in the form of a constant is published between backticks (v0.17).
-// expected 5:24: error: `L`: all capitals are reserved for constants; write `l`; to publish the field as `L`, write it between backticks: `` `L` ``
-
-contract Invalid {
-    readonly fn f(a: { L: uint }): uint {
-        return 1;
-    }
-}

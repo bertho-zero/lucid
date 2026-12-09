@@ -1,37 +1,48 @@
 // Rule 4: an external name is designated by the spelling whose conversion gives its actual name
-// (`_` becomes `-`), a path by its hyphens, a name without a Lucid spelling between
-// backticks. The field of a Clarity type is read the same way: a field in capitals has no
-// Lucid spelling, the form of a constant being a constant's (v0.17). The same Clarity file is
-// deployed twice, as `traits` and as `BNS-V2`: its trait is imported from each.
+// (`_` becomes `-`), a path by its hyphens, a name in capitals or in mixed case as published
+// (v0.17, step 17h), a name without a Lucid spelling between backticks. The field of a Clarity
+// type is read the same way, a field in capitals as published. The same Clarity file is deployed
+// three times, as `traits`, `BNS-V2` and `zvstBTC`: its trait is imported from each.
 // --dep traits=../traits.clar
 // --dep BNS-V2=../traits.clar
+// --dep zvstBTC=../traits.clar
 // clarity: (use-trait Fungible .traits.sip-010-trait)
 // clarity: (use-trait Same .BNS-V2.sip-010-trait)
+// clarity: (use-trait Dispatcher .zvstBTC.dispatcherTrait)
 // clarity: (+ (get unit-price (contract-call? .traits get-quote id)) (get last-update (contract-call? .traits get-quote id)))
 // clarity: (get Raw_Field (contract-call? .traits getRawValue))
 // clarity: (+ (get L (contract-call? .traits get-flags)) (get MASK (contract-call? .traits get-flags)))
 // clarity: (contract-call? .BNS-V2 get-price id)
+// clarity: (contract-call? .zvstBTC get-price id)
 // clarity: (contract-call? token get-balance who)
+// clarity: (contract-call? target dispatchCall id)
 import { sip_010_trait as Fungible } from .traits;
 import { sip-010-trait as Same } from .BNS-V2;
+import { dispatcherTrait as Dispatcher } from .zvstBTC;
 
 contract Externals {
     readonly fn quoted(id: uint): uint {
         return .traits.get_quote(id).unit_price + .traits.get_quote(id).last_update;
     }
     readonly fn raw(): uint {
-        return .traits.`getRawValue`().`Raw_Field`;
+        return .traits.getRawValue().`Raw_Field`;
     }
     readonly fn flags(): uint {
-        return .traits.get_flags().`L` + .traits.get_flags().`MASK`;
+        return .traits.get_flags().L + .traits.get_flags().MASK;
     }
     readonly fn price(id: uint): Result<uint, uint> {
         return .BNS-V2.get_price(id);
+    }
+    readonly fn mixed(id: uint): Result<uint, uint> {
+        return .zvstBTC.get_price(id);
     }
     public fn balance(token: Trait<Fungible>, who: principal): Result<uint, uint> {
         return token.get_balance(who);
     }
     public fn same(token: Trait<Same>, who: principal): Result<uint, uint> {
         return token.get_balance(who);
+    }
+    public fn dispatch(target: Trait<Dispatcher>, id: uint): Result<bool, uint> {
+        return target.dispatchCall(id);
     }
 }
