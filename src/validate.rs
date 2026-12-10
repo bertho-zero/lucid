@@ -174,11 +174,69 @@ fn at_id(dir: &Path, manifest: &mut String, id: &str, epoch: &str) -> Result<()>
 // mainnet, as far as the project gives it. Clarinet generates the plan; lucidc then gives each
 // address that publishes a contract a genesis wallet funded as Clarinet's `deployer`, and orders
 // the publishes of each epoch: the requirements by their height on mainnet (`publish_height`), one
-// without a height first, a SIP trait that lucidc ships; the contracts of the project after them,
-// in Clarinet's order. Clarinet orders the requirements by the dependencies that its detector
-// finds, which misses a contract given to a trait parameter through a constant, and funds no
-// address but its own accounts, where a dependency may pay at deployment.
+// without a height first, a SIP trait that lucidc ships, unless it needs another (`needed_heights`);
+// the contracts of the project after them, in Clarinet's order. Clarinet orders the requirements
+// by the dependencies that its detector finds, which misses a contract given to a trait parameter
+// through a constant, and funds no address but its own accounts, where a dependency may pay at
+// deployment.
 const PLAN: &str = "deployments/default.simnet-plan.yaml";
+// The heights of the requirements, with one for each requirement without a height that needs
+// another deployed before it (v0.18, step 18f): a contract that Clarinet fetches from Hiro's API
+// because a dependency calls it, which the manifest does not record (the original of a contract
+// that the project converts at its id, called back by a dependency). It takes the height of the
+// last requirement that its source needs (`fetch::needed`, as Clarinet orders a deployment), so
+// that it comes after them, and Clarinet's order, which put it after what its detector found,
+// decides between equal heights; one that needs none with a height, a SIP trait that lucidc ships,
+// stays first. `sources`: the id and the Clarity of each requirement without a height.
+fn needed_heights(sources: &[(String, String)], order: &Order) -> BTreeMap<String, u64> {
+    let mut heights = order.heights.clone();
+    let needs: Vec<(&str, BTreeSet<String>)> = sources
+        .iter()
+        .filter(|(id, _)| !heights.contains_key(id) && !order.own.contains(id))
+        .map(|(id, source)| {
+            let deployer = id.split_once('.').map(|(address, _)| address);
+            (id.as_str(), crate::fetch::needed(source, deployer))
+        })
+        .collect();
+    // One may need another: to a fixed point, the heights only growing.
+    loop {
+        let mut grown = false;
+        for (id, needed) in &needs {
+            let last = needed.iter().filter_map(|n| heights.get(n)).max().copied();
+            if let Some(h) = last.filter(|h| heights.get(*id).is_none_or(|old| old < h)) {
+                heights.insert((*id).to_owned(), h);
+                grown = true;
+            }
+        }
+        if !grown {
+            return heights;
+        }
+    }
+}
+// The Clarity of each requirement of the workspace `dir` that has no height, as Clarinet keeps it
+// in its cache, the contracts that it fetched included.
+fn unranked_sources(dir: &Path, order: &Order) -> Vec<(String, String)> {
+    let Ok(entries) = fs::read_dir(dir.join(".cache/requirements")) else {
+        return vec![];
+    };
+    let mut sources: Vec<(String, String)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let id = path
+                .file_name()?
+                .to_str()?
+                .strip_suffix(".clar")?
+                .to_owned();
+            if order.heights.contains_key(&id) || order.own.contains(&id) || !contract_id(&id) {
+                return None;
+            }
+            Some((id, fs::read_to_string(&path).ok()?))
+        })
+        .collect();
+    sources.sort();
+    sources
+}
 // How the publishes of an epoch are ordered: the contracts of the project, `own`, by their ids,
 // and the height of each dependency that the manifest gives.
 struct Order<'a> {
@@ -343,7 +401,12 @@ fn plan(dir: &Path, tool: &Path, order: &Order, stop: Stop) -> std::result::Resu
     }
     let path = dir.join(PLAN);
     let text = fs::read_to_string(&path).map_err(|e| clarinet(format!("{PLAN}: {e}")))?;
-    let edited = edit_plan(&text, order).map_err(clarinet)?;
+    let heights = needed_heights(&unranked_sources(dir, order), order);
+    let order = Order {
+        own: order.own.clone(),
+        heights: &heights,
+    };
+    let edited = edit_plan(&text, &order).map_err(clarinet)?;
     fs::write(&path, edited).map_err(|e| clarinet(format!("{PLAN}: {e}")))
 }
 fn write_contracts(dir: &Path, contracts: &[impl Validated], annotations: bool) -> Result<()> {
@@ -566,7 +629,7 @@ pub fn validate(
 
 #[cfg(test)]
 mod tests {
-    use super::{deployment, edit_plan, silent_failure, Order};
+    use super::{deployment, edit_plan, needed_heights, silent_failure, Order};
     use std::collections::BTreeMap;
     use std::io::Write;
     fn read(text: &str) -> Result<(String, u8), String> {
@@ -723,5 +786,96 @@ mod tests {
                 "{from}: {refused}"
             );
         }
+    }
+    // Step 18f: a requirement without a height that needs another comes after it.
+    #[test]
+    fn a_requirement_that_clarinet_fetches_comes_after_what_it_needs() {
+        let heights: BTreeMap<String, u64> = [
+            (format!("{A}.token"), 30),
+            (format!("{A}.pool"), 20),
+            (format!("{A}.oracle"), 10),
+            (format!("{A}.vault"), 40),
+        ]
+        .into_iter()
+        .collect();
+        let own = [format!("{D}.main"), format!("{D}.helper")]
+            .into_iter()
+            .collect();
+        let order = Order {
+            own,
+            heights: &heights,
+        };
+        // A contract that Clarinet fetched because a dependency calls it, `reserve`, the
+        // original of a contract converted at its id, has no height; its source needs `pool`
+        // (`contract-call?`) and `oracle` (`use-trait`), so it takes the height of `pool` and
+        // comes after it, Clarinet's order between the two; `vault`, which calls it, after it. A
+        // SIP trait, which needs nothing, stays first; a requirement that names another only as a
+        // value needs nothing either.
+        let sources = [
+            (
+                format!("{A}.reserve"),
+                format!(
+                    "(use-trait o '{A}.oracle.oracle-trait)\n(define-public (f) (contract-call? \
+                     '{A}.pool swap u1))\n(define-constant OWNER '{A}.vault)"
+                ),
+            ),
+            (
+                format!("{A}.helper"),
+                format!("(define-constant P '{A}.vault)"),
+            ),
+            (
+                format!("{D}.main"),
+                format!("(contract-call? '{A}.vault f)"),
+            ),
+            (
+                format!("{T}.sip-010-trait-ft-standard"),
+                "(define-trait sip-010-trait ((get-decimals () (response uint uint))))".into(),
+            ),
+        ];
+        let derived = needed_heights(&sources, &order);
+        assert_eq!(derived.get(&format!("{A}.reserve")), Some(&20));
+        assert_eq!(derived.get(&format!("{A}.helper")), None);
+        assert_eq!(derived.get(&format!("{D}.main")), None);
+        assert_eq!(derived.get(&format!("{T}.sip-010-trait-ft-standard")), None);
+        assert_eq!(derived.len(), heights.len() + 1);
+        let fetched = Order {
+            own: order.own.clone(),
+            heights: &derived,
+        };
+        let generated = plan(&[
+            ("2.1", &[(A, "token"), (T, "sip-010-trait-ft-standard")]),
+            ("2.1", &[(A, "pool"), (A, "oracle"), (A, "reserve")]),
+            ("3.0", &[(A, "vault")]),
+            ("4.1", &[(D, "main"), (D, "helper")]),
+        ]);
+        let edited = edit_plan(&generated, &fetched).unwrap();
+        let ids: Vec<&str> = (edited.lines())
+            .filter_map(|l| l.strip_prefix("      contract-name: "))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "sip-010-trait-ft-standard",
+                "oracle",
+                "pool",
+                "reserve",
+                "token",
+                "vault",
+                "main",
+                "helper"
+            ]
+        );
+        // The batches keep their sizes: 2, 3, 1 and 2 publishes.
+        let batches: Vec<&str> = edited.split("  - id: ").skip(1).collect();
+        let sizes: Vec<usize> = (batches.iter())
+            .map(|b| b.matches("contract-name: ").count())
+            .collect();
+        assert_eq!(sizes, [2, 3, 1, 2]);
+        // Without that height, as 18e did: first, before what it needs.
+        let first = edit_plan(&generated, &order).unwrap();
+        let ids: Vec<&str> = (first.lines())
+            .filter_map(|l| l.strip_prefix("      contract-name: "))
+            .collect();
+        assert_eq!(ids[..3], ["sip-010-trait-ft-standard", "reserve", "oracle"]);
     }
 }
