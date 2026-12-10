@@ -92,7 +92,7 @@ In the folder that the import writes, `lucidc build` has Clarinet validate the p
 | A dependency that does not deploy there, with no code at deployment | 15 |
 | The contract's own code at deployment aborts there | 6 |
 
-The Lucid is not at fault: lucidc refuses none of the 160, and the simnet validates their Clarity. Of the 187 dependencies whose code at deployment aborts, mostly a mint, a transfer or a write of storage, 182 deploy in a chain where their deployers hold STX; the empty chain of the check gives them none. 14 of the 15 projects of the second kind share one dependency that does not deploy there, for a reason not found yet. Validating such a project offline is a candidate for v0.18, the main obstacle left to `lucidc build` on the contracts of mainnet ([PLAN.md](../PLAN.md#v018--candidates-next)).
+The Lucid is not at fault: lucidc refuses none of the 160, and the simnet validates their Clarity. Of the 187 dependencies whose code at deployment aborts, mostly a mint, a transfer or a write of storage, 182 deploy in a chain where their deployers hold STX; the empty chain of the check gives them none. 14 of the 15 projects of the second kind share one dependency that does not deploy there, for a reason not found yet. Validating such a project offline, the main obstacle left to `lucidc build` on the contracts of mainnet, is step 18e of v0.18 ([PLAN.md](../PLAN.md#v018--code-at-deployment-as-contract-read-offline-validation-in-progress)).
 
 ## Time
 
