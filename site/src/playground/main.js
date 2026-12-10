@@ -270,8 +270,12 @@ function writeHash(now = false) {
     const link = await linkFor();
     if (run !== hashRun) return;
     state.link = link;
-    if (location.hash !== link.hash) history.replaceState(null, '', link.hash);
-    try { sessionStorage.setItem(ADDRESS, link.hash); } catch { /* a reload opens the link as another's */ }
+    // In the view of a new project, the address stays the one that asked for it (a link
+    // #convert=…, #deployed=…) or the project left, until a project opens (17m).
+    if (!away) {
+      if (location.hash !== link.hash) history.replaceState(null, '', link.hash);
+      try { sessionStorage.setItem(ADDRESS, link.hash); } catch { /* a reload opens the link as another's */ }
+    }
     paintLink();
   }, now ? 0 : 250);
 }
@@ -397,6 +401,7 @@ function leaveWorkspace(command, form) {
   startView.hidden = false;
   root.classList.add('is-starting');
   select.value = command;
+  paintTitle();
 }
 function backToWorkspace() {
   if (!away) return;
@@ -409,6 +414,8 @@ function backToWorkspace() {
   for (const [el, top, left] of scrolls) Object.assign(el, { scrollTop: top, scrollLeft: left });
   scrollTo(scrollX, y);
   paintSelect();
+  paintTitle();
+  writeHash();
 }
 
 // The message line: what the last action gave, with its action (Undo, Back to, Cancel); else a
@@ -1544,7 +1551,8 @@ async function convertContract(target, { form = false, deps = false, version = n
   const note = version && version !== data.version ? ` · converted by lucidc ${data.version}; the link was made with ${version}` : '';
   openConverted(target, out, answers, { made: true, note });
   input.focus();
-  if (deps) await convertDependencies(note);
+  // A link's conversion is the project as the link gives it: nothing of the reader's to undo (17m).
+  if (deps) await convertDependencies(note, { undo: false });
 }
 
 // *Convert all to Lucid* (step 17n), at the right of the heading *Dependencies* of the list, beside
@@ -1579,7 +1587,7 @@ function usersFirst(deps, text) {
   }
   return order;
 }
-async function convertDependencies(note = '') {
+async function convertDependencies(note = '', { undo = true } = {}) {
   const found = dependenciesOf();
   if (!found || converting) return;
   const run = converting = { controller: new AbortController(), all: true };
@@ -1673,7 +1681,7 @@ async function convertDependencies(note = '') {
   const what = total === 1 ? `${short(found.deps[0].id)} at its id` : `the ${total} dependencies at their ids`;
   const iface = same === total ? `same interface${total === 1 ? '' : 's'}` : total === 1 ? 'another interface' : `${total - same} of ${total} with another interface`;
   const gone = found.left.length ? `; the original${found.left.length === 1 ? '' : 's'} ${found.left.map(o => short(o.id)).join(', ')} left the project` : '';
-  say(`Converted ${what}: ${counted(definitions, 'definition')}, ${iface}${gone}${note}`, { undo: kept, lints: true });
+  say(`Converted ${what}: ${counted(definitions, 'definition')}, ${iface}${gone}${note}`, { undo: undo ? kept : null, lints: true });
   if (focus) statusBox.querySelector('[data-undo]')?.focus();
   invalidate();
   compile();
@@ -1735,7 +1743,9 @@ function paintOutput() {
   const c = shown.find(c => c.name === tab);
   if (clarity) {
     const name = short(entry?.name || state.active.slice(state.active.lastIndexOf('/') + 1).replace(/\.clar$/, ''));
-    outCode.innerHTML = `<span class="pg-empty">${esc(name)} is Clarity: the editor shows it.</span>`;
+    // The tabs above are another thing, the Clarity that the project's Lucid compiles to (17m).
+    const above = shown.length ? ` ${shown.length === 1 ? 'The tab above is' : 'The tabs above are'} the Clarity of its Lucid.` : '';
+    outCode.innerHTML = `<span class="pg-empty">${esc(name)} is Clarity: the editor shows it.${esc(above)}</span>`;
     paintedClarity = null;
   } else if (c?.clarity !== paintedClarity || !c) {
     outCode.innerHTML = c?.clarity ? lines(c.clarity.replace(/\n$/, ''), 'clarity').join('\n') + '\n'
@@ -2576,7 +2586,7 @@ function paintAbout() {
   $('[data-about]').innerHTML = about({ ...example, what });
   $('[data-about]').title = what.replace(/`/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
 }
-const paintTitle = () => { document.title = `${state.project?.name ?? state.example.label} · Playground | Lucid`; };
+const paintTitle = () => { document.title = `${away ? { 'new=convert': 'Convert a contract', 'new=deployed': 'Call a deployed contract' }[away.command] : state.project?.name ?? state.example.label} · Playground | Lucid`; };
 // An example, its draft if it has one.
 function openExample(example, active = null, keep = null) {
   const draft = readDraft(example);

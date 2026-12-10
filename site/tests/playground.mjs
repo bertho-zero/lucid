@@ -1759,11 +1759,15 @@ try {
     await elsewhere.locator('[data-convert-contract]').waitFor({ state: 'visible' });
     assert.equal(await elsewhere.locator('[data-convert-contract] textarea').inputValue(), ORACLE);
     assert.ok(await elsewhere.locator('[data-convert-contract] [data-form-progress]').isVisible(), `${hash}: its progress is not in the form`);
+    // Meanwhile the address is still the link and the title the command's (17m).
+    assert.equal(await elsewhere.evaluate(() => location.hash), hash);
+    assert.match(await elsewhere.title(), /^Convert a contract · Playground/);
     await elsewhere.waitForFunction(f => window.__playground.project && [...window.__playground.files.keys()].length === f, Object.keys(files).length, { timeout: 60000 });
     await elsewhere.waitForFunction(() => /^Converted/.test(document.querySelector('[data-status]').textContent));
     assert.deepEqual(await projectOf(elsewhere), files, `${hash} does not convert the same`);
     assert.equal(await elsewhere.evaluate(() => window.__playground.project.name), 'price-oracle');
     assert.match(await elsewhere.locator('[data-status]').textContent(), said);
+    assert.equal(await elsewhere.locator('[data-status] [data-undo]').count(), 0, `${hash}: Undo offered for a conversion the reader did not make`);
     assert.equal(toHiro.length, 4, `${hash}: the contracts are not fetched once`);
     const made = await elsewhere.evaluate(() => window.__playground.project.id);
     await elsewhere.goto('about:blank');
@@ -1904,7 +1908,7 @@ try {
   assert.equal(await converting.evaluate(() => { const t = document.querySelector('.pg-input'); return t.value.slice(t.selectionStart, t.selectionEnd); }), past.split('\n')[1], 'the line refused is not selected');
   assert.deepEqual(JSON.parse(await converting.evaluate(id => localStorage.getItem(`lucid-playground:project:${id}`), fileProject)).edits['src/Contract.luc'], `${contractLucid}// edited\n`, 'a refusal changed the project converted before');
   // The Clarity pane on a Clarity file in the editor says so, its tabs at hand (step 17l, D1).
-  assert.equal(await converting.locator('[data-out-code]').textContent(), 'contract is Clarity: the editor shows it.');
+  assert.match(await converting.locator('[data-out-code]').textContent(), /^contract is Clarity: the editor shows it\. The tabs? above (?:is|are) the Clarity of its Lucid\.$/);
   assert.equal(await converting.locator('[data-out-tabs] [aria-selected="true"]').count(), 0);
   // An edit takes the refusal away.
   await converting.locator('.pg-input').press('End');
@@ -2394,8 +2398,9 @@ try {
       ? { project: null, example: 'example=token', origin: 'example', select: 'Token', hash: '#example=token', forms: 0, status: `The project of this link, ${name}, is not in this browser, and its link holds no files.` }
       : now.origin === 'draft'
         ? { ...elsewhere, project: name, origin: 'project', select: name, status: AT_REST.project, hash: now.hash.replace(/^#([^&]+)/, `#project=ID&$1&name=${encodeURIComponent(name)}`) }
-        // Converted again elsewhere, under the contract's name, which says what it did.
-        : kind.convert ? { ...elsewhere, project: kind.convert, select: kind.convert, status: now.status.replace(/^(Converted [^:]+:.*?)(?: · \d+ lints? on the original)?(Undo)?$/, '$1$2') }
+        // Converted again elsewhere, under the contract's name, which says what it did; nothing of
+        // the reader's to undo there (17m).
+        : kind.convert ? { ...elsewhere, project: kind.convert, select: kind.convert, status: now.status.replace(/^(Converted [^:]+:.*?)(?: · \d+ lints? on the original)?(Undo)?$/, '$1') }
           : elsewhere;
   }
   const fetched = toHiro.length;
