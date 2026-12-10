@@ -40,6 +40,7 @@
 |---|---|
 | [Building a project](project.md) | `lucidc new`, `lucidc build`, the `lucid.json` manifest, build outputs, `--check` and the pin of the compiler, `lucidc check`, a single contract, dependencies and `lucidc deps`, a deployed contract verified with `lucidc verify`, error messages and their JSON |
 | [Importing a Clarity contract](import.md) | `lucidc import`: a Lucid project from a deployed contract or a file, what it keeps in Clarity, migrates or refuses, said in the Lucid at its line, and how to check the import |
+| [The mainnet, imported](mainnet.md) | What `lucidc import` gives on a sample of 2,000 families of mainnet contracts: how many import with no `clarity` block, what stays in blocks and why, what is refused, the behaviour against the originals, `lucidc build` offline, the time of an import |
 | [Formatting](formatting.md) | `lucidc fmt`: the one layout of Lucid, `--check` for continuous integration, and the rules: blank lines, blocks, lists, operators, parentheses, comments |
 | [Editors](editors.md) | The VS Code extension, the language server `lucidc lsp`, Neovim and Helix, `lucidc check` and `lucidc fmt -` in any other editor, the tree-sitter grammar |
 | [Deploying on testnet](testnet.md) | The mainnet ids in the sources, what Clarinet replaces on testnet by itself, `[remaps]` for the other contracts, the copies of the SIP traits, the addresses on both networks |

@@ -37,6 +37,7 @@ const NAV = [
   ['Using the compiler', [
     ['Building a project', 'project.md'],
     ['Importing a Clarity contract', 'import.md'],
+    ['The mainnet, imported', 'mainnet.md'],
     ['Formatting', 'formatting.md'],
     ['Editors', 'editors.md'],
     ['Deploying on testnet', 'testnet.md'],

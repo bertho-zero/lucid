@@ -33,6 +33,18 @@ jobs:
         with:
           persist-credentials: false
 
+      # The repository holds no source of mainnet: the contracts that docs/mainnet.md measures keep
+      # their authors' licences (most have none) and stay outside it, with the scripts that measure
+      # them. No Clarity file under docs/.
+      - name: No Clarity under docs/
+        run: |
+          found=$(find docs -name '*.clar')
+          if [ -n "$found" ]; then
+            echo "$found"
+            echo "::error::docs/ holds Clarity files: the documentation gives aggregate figures of mainnet, never a source"
+            exit 1
+          fi
+
       - name: Install Rust (rust-toolchain.toml)
         run: |
           rustup toolchain install

@@ -1,6 +1,6 @@
 # Importing a Clarity contract
 
-`lucidc import` writes a Lucid project from a Clarity contract, a deployed one or a file, or converts the contract into a project that you have. The Lucid behaves as the original: what Lucid cannot write stays Clarity, in a block, and what Clarity 7 cannot say refuses the import. What the import did is said in the Lucid itself, at its line. This page imports a contract, says what the project holds, how to check it, and how to convert the contracts of a project one by one.
+`lucidc import` writes a Lucid project from a Clarity contract, a deployed one or a file, or converts the contract into a project that you have. The Lucid behaves as the original: what Lucid cannot write stays Clarity, in a block, and what Clarity 7 cannot say refuses the import. What the import did is said in the Lucid itself, at its line. This page imports a contract, says what the project holds, how to check it, and how to convert the contracts of a project one by one. On the contracts of mainnet, 78 % of the families import with no `clarity` block, and none fails for a fault of the import ([The mainnet, imported](mainnet.md)).
 
 ## A contract in a file
 
@@ -119,7 +119,7 @@ A form of Clarity 1 to 3 that Clarity 7 writes otherwise is migrated, under a `/
 
 In a `clarity` block, they are written in Clarity 7: `tenure-height`, `current-contract`, `as-contract?`.
 
-What has no exact form in Clarity 7 refuses the import, at its line, and nothing is written: `at-block`, which no Clarity since version 5 has; `get-block-info?` in Clarity 1 and 2, whose height is a tenure height since epoch 3.0, which no later form reads; `with-stacking`; a definition under a name that Clarity 7 reserves; a parameter or a binding named like a definition; a word that Clarity reads as a number, `u` and a digit, which only a file can hold (`u1x`), or a contract so named, `.u1-token`, which Clarity 1 named and Clarity 7 cannot.
+What has no exact form in Clarity 7 refuses the import, at its line, and nothing is written: `at-block`, which no Clarity since version 5 has; `get-block-info?` in Clarity 1 and 2, whose height is a tenure height since epoch 3.0, which no later form reads; `with-stacking`; a definition under a name that Clarity 7 reserves, and a method of a trait of the contract named like a primitive of Clarity 7, which refuses to define the trait; a parameter or a binding named like a definition; a binding named like a primitive of the original's own version, `len` or `err`, whose VM aborts the call where the binding runs; what Clarity 7 refuses and the original's version admitted, `default-to` whose default is a tuple of other fields than the optional's, or a call with another number of arguments than the function takes; a word that Clarity reads as a number, `u` and a digit, which only a file can hold (`u1x`), or a contract so named, `.u1-token`, which Clarity 1 named and Clarity 7 cannot.
 
 ```text
 $ lucidc import SP….old
