@@ -1669,15 +1669,17 @@ impl<'p> Pass<'p> {
         let mut body: Vec<(String, Vec<usize>, bool, bool)> = vec![];
         let mut header: Vec<String> = self.file_header();
         let mut fallen_now: Vec<(usize, String)> = vec![];
-        // The code run at deployment, in `init` at the end of the contract (step 18d), unless
-        // it stays in blocks at its place, all of it, with this reason: a definition written
-        // after it that `init` would change (`Plan::observed`), a form that Lucid cannot write,
-        // or a refusal of lucidc in `init`.
+        // The code run at deployment, in one `init` at the place of its first form (step 18d),
+        // unless it stays in blocks at its place, all of it, with this reason: a definition
+        // written after it that `init` would change (`Plan::observed`), a form that Lucid cannot
+        // write, or a refusal of lucidc in `init`.
         let kept = plan
             .kept
             .clone()
             .or_else(|| (plan.deployment.iter()).find_map(|k| self.fallen.get(k).cloned()));
         let mut init: Vec<String> = vec![];
+        // Where `init` stands among the declarations, and whether a blank line precedes it.
+        let mut init_at: Option<(usize, bool)> = None;
         let mut init_scope = vec![];
         let mut unwritten: Option<String> = None;
         let mut i = 0;
@@ -1693,6 +1695,7 @@ impl<'p> Pass<'p> {
             }
             let deployed = defined(form).is_none();
             if deployed && kept.is_none() {
+                init_at.get_or_insert((body.len(), self.blank_before(i)));
                 // Its bindings stay in scope until the end of `init`, the declarations between
                 // the forms apart.
                 std::mem::swap(&mut self.scope, &mut init_scope);
@@ -1772,10 +1775,10 @@ impl<'p> Pass<'p> {
             for &k in &plan.deployment {
                 fallen_now.push((k, why.clone()));
             }
-        } else if kept.is_none() && !plan.deployment.is_empty() {
+        } else if let (None, Some((at, blank))) = (&kept, init_at) {
             init_forms = plan.deployment.len();
             let text = format!("init {{\n{}\n}}", init.join("\n"));
-            body.push((text, plan.deployment.clone(), false, true));
+            body.insert(at, (text, plan.deployment.clone(), false, blank));
         }
         // The comments after the last form.
         let tail = self.claim(self.src().len());
@@ -4524,10 +4527,10 @@ mod tests {
         );
     }
 
-    // Step 18d: the code run at deployment in one `init` at the end of the contract, each form
-    // a statement in the order of the source, its comments before it; or all of it in blocks at
-    // its place, with the reason, when a definition written after it would see it run later, or
-    // when one form has no Lucid form.
+    // Step 18d: the code run at deployment in one `init` at the place of its first form, each
+    // form a statement in the order of the source, its comments before it; or all of it in
+    // blocks at its place, with the reason, when a definition written after it would see it run
+    // later, or when one form has no Lucid form.
     #[test]
     fn the_code_run_at_deployment_is_written_in_init() {
         let src = "(define-fungible-token t)\n(define-data-var n uint u0)\n\
@@ -4538,16 +4541,24 @@ mod tests {
                    (let ((a u2)) (try! (f)) (asserts! (> a u1) (err u3)) (print (f)))\n\
                    (define-read-only (get-n) (var-get n))";
         let out = imported(src, 2, false).expect("imported");
-        let body = out.lucid.split_once("    init {\n").expect("an init").1;
+        // At the place of the first form: after `n`, before `f`.
+        let (before, rest) = out.lucid.split_once("    init {\n").expect("an init");
+        assert!(
+            before.ends_with("    state n: uint = 0;\n\n"),
+            "{}",
+            out.lucid
+        );
+        let (body, after) = rest.split_once("    }\n").expect("its end");
         assert_eq!(
             body,
             "        // first\n        let _ = t.mint(5, tx.sender); // unchecked\n        \
              let a = 1u;\n        print(a);\n        n = 2;\n        let _ = f();\n        \
              let a_2 = 2u;\n        f()?;\n        require(a_2 > 1u, err(3u));\n        \
-             let _ = print(f());\n    }\n}\n",
+             let _ = print(f());\n",
             "{}",
             out.lucid
         );
+        assert!(after.starts_with("\n    private fn f()"), "{}", out.lucid);
         assert!(out
             .lucid
             .contains("const C = 1u + 2u;\n\n    readonly fn get_n()"));

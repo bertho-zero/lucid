@@ -47,6 +47,12 @@ contract Counter {
     state count: uint = 0;
     state started: uint = 0;
 
+    init {
+        // Run once, at deployment.
+        // lucidc import: `block-height` (Clarity 1–2) written `block.tenure_height`: since epoch 3.0 it reads the tenure height
+        started = block.tenure_height;
+    }
+
     public fn add(n: uint): Result<uint, uint> {
         require(n < 10, ERR_TOO_BIG);
         count += n;
@@ -56,12 +62,6 @@ contract Counter {
     readonly fn age(): uint {
         // lucidc import: `block-height` (Clarity 1–2) written `block.tenure_height`: since epoch 3.0 it reads the tenure height
         return block.tenure_height - started;
-    }
-
-    init {
-        // Run once, at deployment.
-        // lucidc import: `block-height` (Clarity 1–2) written `block.tenure_height`: since epoch 3.0 it reads the tenure height
-        started = block.tenure_height;
     }
 }
 ```
@@ -120,7 +120,7 @@ The Lucid keeps what other contracts call, and what you need to read it against 
 
 ## Code run at deployment
 
-The forms that the original runs at deployment, outside any definition, become one `init { … }` at the end of the contract, in the order of the source ([Code run at deployment](contracts.md#code-run-at-deployment)). A mint, a transfer or a call whose response the original ignores is written `let _ = …;`, which ignores it too.
+The forms that the original runs at deployment, outside any definition, become one `init { … }` where the first of them stood, in the order of the source ([Code run at deployment](contracts.md#code-run-at-deployment)). A mint, a transfer or a call whose response the original ignores is written `let _ = …;`, which ignores it too.
 
 `init` runs after every declaration, where Clarity runs each form at its place. So the code stays in `clarity` blocks, each at its place, when:
 

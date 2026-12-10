@@ -2,7 +2,7 @@
 ;; expect: lucid
 ;; dep: import-counter
 ;; migration: written `block.tenure_height`
-;; lucid: init { // A mint whose response nothing reads. let _ = share.mint(1000, OWNER);
+;; lucid: map admins: Map<principal, bool>; init { // A mint whose response nothing reads. let _ = share.mint(1000, OWNER);
 ;; lucid: admins[OWNER] = true; // the deployer
 ;; lucid: started = block.tenure_height > 0;
 ;; lucid: let _ = register('ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5); let _ = refuse();
@@ -13,7 +13,7 @@
 ;; lucid: let amount_2 = 7; print(amount_2); let _ = share.burn(amount_2, OWNER);
 ;; lucid: print("begun"); total += 1; let _ = share.mint(3, OWNER); }
 ;; Code run at deployment (step 18d), each kind of form that mainnet runs there, in one `init`
-;; at the end of the contract: a mint, a map write, a variable, calls of the contract's own
+;; at the place of the first: a mint, a map write, a variable, calls of the contract's own
 ;; functions and of another contract, print, try!, asserts!, let, begin (Clarity 2).
 (define-fungible-token share u1000000)
 (define-constant owner tx-sender)
