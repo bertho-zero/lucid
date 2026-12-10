@@ -25,8 +25,9 @@
 //      on the first line of the Lucid, each migration under a comment at its line, no file of
 //      notes (step 17l), the code run at deployment in `init` (step 18d); the folder refused when it exists, `--keep-names`, a refusal at its line and a
 //      contract not deployed, nothing written; the JSON; a file whose `.feed` is given or missing;
-//      an interface that differs, refused, then written with `--allow-abi-change`; the arguments
-//      refused and the help.
+//      an interface that differs, refused, then written with `--allow-abi-change`; a contract that
+//      a dependency calls back, kept among the dependencies and built offline (step 19a); the
+//      arguments refused and the help.
 //
 // Usage: node import.mjs [cases|corpus|command]: the three parts, or one.
 import assert from 'node:assert/strict';
@@ -147,7 +148,8 @@ function compared(face) {
     non_fungible_tokens: face.non_fungible_tokens,
   }, null, 1);
 }
-// A call and what it gives: its result and its events, or the abort of the VM.
+// A call and what it gives: its result and its events, or the abort of the VM, without the frames
+// of its stack, which follow the forms of the Clarity (a `let` that binds an exit value, step 19a).
 function called(simnet, contract, f) {
   try {
     const r = f.access === 'public'
@@ -157,7 +159,7 @@ function called(simnet, contract, f) {
       (k, v) => (k === 'raw_value' ? undefined : typeof v === 'bigint' ? String(v) : v));
     return `${cvToString(r.result)} ${events}`;
   } catch (e) {
-    return 'abort: ' + String(e.message ?? e).split('\n')[0];
+    return 'abort: ' + String(e.message ?? e).split('\n')[0].replace(/, Some\(\[FunctionIdentifier [^\]]*\]\)/, '');
   }
 }
 
@@ -388,6 +390,9 @@ const VAULT = `;; A vault that reads the feed of its deployer (Clarity 2).
 (define-read-only (age) (- block-height (var-get opened)))
 `;
 const OLD = ';; Reads the past (Clarity 2).\n(define-data-var n uint u0)\n(define-read-only (then) (at-block 0x0101010101010101010101010101010101010101010101010101010101010101 (var-get n)))\n';
+// A market that its launcher, deployed after it, calls back (step 19a).
+const MARKET = ';; A market that its launcher calls back (Clarity 2).\n(define-constant launcher .launcher)\n(define-data-var reserve uint u10)\n(define-read-only (get-reserve) (ok (var-get reserve)))\n(define-read-only (is-launcher (who principal)) (is-eq who launcher))\n';
+const LAUNCHER = ';; Calls back the market that names it (Clarity 7).\n(define-read-only (reserve) (contract-call? .market get-reserve))\n';
 
 async function theCommand() {
   const node = join(temporary, 'node');
@@ -396,15 +401,17 @@ async function theCommand() {
   // The originals, deployed in a simnet for their interfaces, then on the node.
   const files = join(temporary, 'command');
   mkdirSync(files, {recursive: true});
-  for (const [name, text] of [['feed', FEED], ['vault', VAULT], ['old', OLD]]) writeFileSync(join(files, name + '.clar'), text);
+  const served = [['feed', FEED], ['vault', VAULT], ['old', OLD], ['market', MARKET], ['launcher', LAUNCHER]];
+  for (const [name, text] of served) writeFileSync(join(files, name + '.clar'), text);
   const marker = join(files, 'marker.clar');
   writeFileSync(marker, '(define-read-only (epoch) true)\n');
   const originals = await initSimnet(clarinetProject(join(temporary, 'command-originals'),
-    [['feed', join(files, 'feed.clar'), 2], ['vault', join(files, 'vault.clar'), 2], ['old', join(files, 'old.clar'), 2], ['marker', marker, 7]]),
+    [['feed', join(files, 'feed.clar'), 2], ['vault', join(files, 'vault.clar'), 2], ['old', join(files, 'old.clar'), 2],
+      ['market', join(files, 'market.clar'), 2], ['launcher', join(files, 'launcher.clar'), 7], ['marker', marker, 7]]),
   true, {trackCosts: false, trackCoverage: false});
   const faces = new Map([...originals.getContractsInterfaces()].map(([i, face]) => [i.split('.')[1], face]));
-  const heights = {feed: 40, vault: 41, old: 42};
-  for (const [name, text] of [['feed', FEED], ['vault', VAULT], ['old', OLD]]) {
+  const heights = {feed: 40, vault: 41, old: 42, market: 43, launcher: 44};
+  for (const [name, text] of served) {
     for (const kind of ['interface', 'source']) mkdirSync(join(node, 'v2/contracts', kind, nodeDeployer), {recursive: true});
     writeFileSync(join(node, 'v2/contracts/interface', nodeDeployer, name), JSON.stringify(faces.get(name)));
     writeFileSync(join(node, 'v2/contracts/source', nodeDeployer, name), JSON.stringify({source: text, publish_height: heights[name], proof: ''}));
@@ -668,6 +675,37 @@ The type checker gives src/Feed.luc the interface of ${id('feed')}.
   const fileBuilt = run(['build', '--clarinet', clarinet], fileInto);
   assert.equal(fileBuilt.status, 0, fileBuilt.stdout + fileBuilt.stderr);
 
+  // A contract that a contract it names calls back (step 19a): the original kept among the
+  // dependencies at its height, as on chain, where that contract calls it, so that the project
+  // builds with no request to a node, every request sent to a proxy that does not answer. Into a
+  // project, the Lucid takes the original's id, and no dependency keeps it (the build of that
+  // project is left: a contract of the project is published after the dependencies of its epoch,
+  // PLAN.md, Later).
+  const offline = {...process.env, HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9'};
+  const market = lucidc(['import', id('market'), '--api', api]);
+  assert.equal(market.status, 0, market.stderr);
+  assert.ok(market.stdout.includes(`\n  deps/${id('market')}.clar: ${id('market')}, published at height 43, called by ${id('launcher')}\n`), market.stdout);
+  assert.deepEqual(JSON.parse(readFileSync(join(here, 'market', 'lucid.json'), 'utf8')).dependencies, [
+    {name: id('market'), source: `deps/${id('market')}.clar`, publish_height: 43},
+    {name: id('launcher'), source: `deps/${id('launcher')}.clar`, publish_height: 44},
+  ]);
+  assert.equal(readFileSync(join(here, 'market', 'deps', `${id('market')}.clar`), 'utf8'), MARKET);
+  const marketBuilt = spawnSync(compiler, ['build', '--clarinet', clarinet], {cwd: join(here, 'market'), encoding: 'utf8', env: offline});
+  assert.equal(marketBuilt.status, 0, marketBuilt.stdout + marketBuilt.stderr);
+  const marketVm = await initSimnet(marketBuilt.stdout.trim(), true, {trackCosts: false, trackCoverage: false});
+  assert.equal(compared(marketVm.getContractsInterfaces().get(`${marketVm.deployer}.market`)), compared(faces.get('market')));
+  assert.equal(read(marketVm, id('launcher'), 'reserve'), '(ok u10)');
+  assert.equal(read(originals, 'launcher', 'reserve'), '(ok u10)');
+  const callBack = join(here, 'call-back');
+  mkdirSync(join(callBack, 'src'), {recursive: true});
+  writeFileSync(join(callBack, 'lucid.json'), `{\n  "lucidc": "${version}",\n  "epoch": "4.1",\n  "out_dir": "contracts",\n  "contracts": [\n    { "name": "main", "source": "src/Main.luc" }\n  ]\n}\n`);
+  writeFileSync(join(callBack, 'src', 'Main.luc'), 'contract Main {\n    readonly fn base(): uint {\n        return 40;\n    }\n}\n');
+  const marketIn = run(['import', id('market'), '--api', api, '--into', 'lucid.json'], callBack);
+  assert.equal(marketIn.status, 0, marketIn.stderr);
+  const callBackManifest = JSON.parse(readFileSync(join(callBack, 'lucid.json'), 'utf8'));
+  assert.deepEqual([callBackManifest.contracts.map(c => c.name), callBackManifest.dependencies.map(d => d.name)], [['main', id('market')], [id('launcher')]]);
+  assert.deepEqual(readdirSync(join(callBack, 'deps')).sort(), [`${id('launcher')}.clar`, `${id('launcher')}.json`, `${id('market')}.json`]);
+
   // Arguments refused, and the help.
   for (const [args, message] of [
     [['import'], '`lucidc import` takes the id of a deployed contract, ADDRESS.name, or a Clarity file, FILE.clar'],
@@ -690,7 +728,8 @@ The type checker gives src/Feed.luc the interface of ${id('feed')}.
     'and a call the same; where it comes from on its first line, its code run at deployment in `init` and its migrations under comments at their lines; the folder refused; --keep-names; refused at its line and not deployed, nothing written; ' +
     'JSON; a file, its `.feed` given or missing; an interface that differs, refused, then written with --allow-abi-change; ' +
     '--into: the feed refused before the vault that calls it, the vault then the feed converted at their ids, their interfaces kept, built with Clarinet, which requires each id once, and called, ' +
-    'a file of a project converted under its name, one that it does not list from another folder, 3 refusals; 6 arguments refused');
+    'a file of a project converted under its name, one that it does not list from another folder, 3 refusals; ' +
+    'a contract that its dependency calls back, kept among the dependencies and built offline, and converted into a project at its id, not kept; 6 arguments refused');
 }
 
 const part = process.argv[2];

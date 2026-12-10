@@ -497,8 +497,9 @@ impl Add {
     // What is written, in the order where the contracts were fetched: the source of each, the
     // interface as served beside the one asked for and the epoch and the version beside the
     // others, and the entry of each in `dependencies` with the height that published it; then
-    // the entry of each contract not deployed. For an import, the contract imported is left out,
-    // and the interface as served is written beside each contract that it names.
+    // the entry of each contract not deployed. For an import, the contract imported is left out
+    // unless a contract that it names calls it back, and the interface as served is written
+    // beside each contract that it names.
     pub fn written(&self) -> Written {
         let mut written = Written {
             files: vec![],
@@ -510,8 +511,17 @@ impl Add {
             .imported()
             .filter(|_| self.imported)
             .map(|(r, _)| &r.id);
+        // The contract imported, called back by a contract that it names: a dependency too, as on
+        // chain, where that contract calls the original, not the Lucid deployed from another
+        // address (step 19a).
+        let back = imported.and_then(|root| {
+            (self.calls.iter())
+                .find(|(by, id)| id == root && by != root)
+                .map(|(by, _)| by)
+        });
         for (contract, caller) in &self.fetched {
-            if imported.is_some() && caller.is_none() {
+            let root = imported.is_some() && caller.is_none();
+            if root && back.is_none() {
                 continue;
             }
             let named = self.named.as_ref().filter(|_| caller.is_none());
@@ -524,6 +534,7 @@ impl Add {
                 .files
                 .push((source.clone(), contract.source.clone().into_bytes()));
             let interface = match caller {
+                None if root => metadata(&contract.interface).into_bytes(),
                 None => contract.served.clone(),
                 Some(c) if imported == Some(c) => contract.served.clone(),
                 Some(_) => metadata(&contract.interface).into_bytes(),
@@ -538,10 +549,13 @@ impl Add {
                 Some(_) => {}
                 None => written.entries.push(entry(contract, &source)),
             }
-            let called = caller.as_ref().map_or(String::new(), |c| {
-                let calls = (self.calls.iter()).any(|(by, id)| by == c && *id == contract.id);
-                format!(", {} by {c}", if calls { "called" } else { "named" })
-            });
+            let called = match (caller, back) {
+                (None, Some(by)) if root => format!(", called by {by}"),
+                _ => caller.as_ref().map_or(String::new(), |c| {
+                    let calls = (self.calls.iter()).any(|(by, id)| by == c && *id == contract.id);
+                    format!(", {} by {c}", if calls { "called" } else { "named" })
+                }),
+            };
             written.lines.push(format!(
                 "{source}: {}, published at height {}{called}",
                 contract.id, contract.publish_height
@@ -926,6 +940,74 @@ mod tests {
                 ("traits".to_owned(), true),
             ]
         );
+    }
+
+    // The contract imported, which a contract that it names calls back (step 19a): a dependency
+    // too, at the height that published it, its epoch and version beside it, as on chain, where
+    // that contract calls the original; named only as a value, it stays out.
+    #[test]
+    fn a_contract_imported_that_a_dependency_calls_back_is_a_dependency_too() {
+        let pool = format!("{DEPLOYER}.pool");
+        let launcher = format!("{DEPLOYER}.launcher");
+        let pool_source = "(define-constant LAUNCHER .launcher)\n\
+                           (define-read-only (get-price) (ok u100))\n";
+        let is_pool = serde_json::json!([{"name": "is-pool", "access": "read_only",
+            "args": [{"name": "p", "type": "principal"}], "outputs": {"type": "bool"}}]);
+        for (calls, functions, kept) in [
+            (
+                "(define-read-only (get-price) (contract-call? .pool get-price))\n",
+                get_price(),
+                true,
+            ),
+            (
+                "(define-read-only (is-pool (p principal)) (is-eq p .pool))\n",
+                is_pool,
+                false,
+            ),
+        ] {
+            let mut adding = Add::import(&pool).unwrap();
+            let base = node(&pool, None);
+            let (served, body) = answers(pool_source, get_price(), 50);
+            adding.take(&base, Some(served), Some(&body)).unwrap();
+            let (served, body) = answers(calls, functions, 51);
+            adding.take(&base, Some(served), Some(&body)).unwrap();
+            assert_eq!(adding.next(), None);
+            let written = adding.written();
+            let paths: Vec<&str> = written.files.iter().map(|(p, _)| p.as_str()).collect();
+            let entries: Vec<String> = written.entries.iter().map(manifest::entry_text).collect();
+            if !kept {
+                assert_eq!(
+                    paths,
+                    [
+                        format!("deps/{launcher}.clar"),
+                        format!("deps/{launcher}.json")
+                    ]
+                );
+                continue;
+            }
+            assert_eq!(
+                paths,
+                [
+                    format!("deps/{pool}.clar"),
+                    format!("deps/{pool}.json"),
+                    format!("deps/{launcher}.clar"),
+                    format!("deps/{launcher}.json")
+                ]
+            );
+            assert_eq!(written.files[0].1, pool_source.as_bytes());
+            assert_eq!(
+                written.files[1].1,
+                b"{\"clarity_version\":\"Clarity3\",\"epoch\":\"Epoch30\"}\n"
+            );
+            assert_eq!(
+                entries[0],
+                format!("{{ \"name\": \"{pool}\", \"source\": \"deps/{pool}.clar\", \"publish_height\": 50 }}")
+            );
+            assert_eq!(
+                written.lines[0],
+                format!("deps/{pool}.clar: {pool}, published at height 50, called by {launcher}")
+            );
+        }
     }
 
     // A dependency that the manifest names, its files missing: fetched into its source, its

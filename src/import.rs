@@ -1440,16 +1440,17 @@ fn label_of(name: &str) -> String {
     }
     out
 }
-// The spelling of Lucid of a constant (step 17h): its name when it is one; a name without a
-// separator uppercased whole (`sBTC` gives `SBTC`, `stSTXbtc` gives `STSTXBTC`), its words being
-// no business of the import; any other converted word by word (`err-owner-only` gives
-// `ERR_OWNER_ONLY`), `C_` before one that does not start with a letter.
+// The spelling of Lucid of a constant (steps 17h, 19a): its name when it is one; otherwise its
+// name uppercased whole, each `-` written `_` (`err-owner-only` gives `ERR_OWNER_ONLY`, `sBTC`
+// gives `SBTC`, `T_atALEX` gives `T_ATALEX`), so that it differs from the original by case and
+// `-` only, its words being no business of the import; a name that this does not make a
+// constant (`err--x`) converted word by word, `C_` before one that does not start with a letter.
 pub(crate) fn constant_of(name: &str) -> String {
     if names::is_constant(name) {
         return name.to_owned();
     }
-    let whole = name.to_ascii_uppercase();
-    if !name.contains(['-', '_']) && names::is_constant(&whole) {
+    let whole = name.to_ascii_uppercase().replace('-', "_");
+    if names::is_constant(&whole) {
         return whole;
     }
     let s = names::constant_spelling(name);
@@ -1461,7 +1462,7 @@ pub(crate) fn constant_of(name: &str) -> String {
 }
 // Whether the constant `clarity`, published as `published`, is renamed beyond the rule of Naming
 // (step 17l): more than each `-` written `_` of a name in lowercase or in capitals, `sBTC` published
-// `SBTC` or `T_atALEX` published `T_AT_ALEX`, which a comment at its declaration then says;
+// `SBTC` or `T_atALEX` published `T_ATALEX`, which a comment at its declaration then says;
 // `err-too-big` published `ERR_TOO_BIG` follows the rule, and has none.
 fn renamed(clarity: &str, published: &str) -> bool {
     let kebab = published.replace('_', "-");
@@ -2674,6 +2675,33 @@ impl<'p> Pass<'p> {
             "print",
         ];
         let h = head(g);
+        // `(unwrap! x e)` whose exit value is not inert (step 19a): Clarity evaluates `x`, then
+        // `e`, then unwraps, where `?? return e` would evaluate `e` only on failure. Both bound
+        // first, in their order, then `value ?? return exit_value`, whose operands are inert.
+        if matches!(h, "unwrap!" | "unwrap-err!") && g.items.len() == 3 && !inert(&g.items[2]) {
+            let mut pre = vec![];
+            let mut items = vec![g.items[0].clone()];
+            for (value, base) in [(&g.items[1], "value"), (&g.items[2], "exit_value")] {
+                let response = self.response(value);
+                let text = self.expr(value)?.0;
+                let lucid = self.fresh_binding(base);
+                // A key that no Clarity name can be: the binding is the import's own.
+                let key = format!(" {lucid}");
+                self.scope.push((key.clone(), lucid.clone(), response));
+                pre.push(format!("let {lucid} = {text};"));
+                items.push(Sexp {
+                    text: key,
+                    items: vec![],
+                    at: value.at,
+                });
+            }
+            let bound = Sexp {
+                text: g.text.clone(),
+                items,
+                at: g.at,
+            };
+            return Ok((pre, Cow::Owned(bound)));
+        }
         if !WRAPPERS.contains(&h) || g.items.len() != 2 {
             return Ok((vec![], Cow::Borrowed(g)));
         }
@@ -4346,16 +4374,18 @@ mod tests {
         assert!(both.contains("ERR_X_2 + ERR_X"), "{both}");
     }
 
-    // A name without a separator is uppercased whole, its words left alone; a name with
-    // separators is converted word by word; one whose spelling another constant takes keeps its
-    // name through `@name`, and the import lists each (step 17h).
+    // A name is uppercased whole, each `-` written `_`, its words left alone (step 19a: a name
+    // with a separator too, `T_atALEX` no longer split at the change of case); one whose spelling
+    // another constant takes keeps its name through `@name`, and the import lists each (step
+    // 17h).
     #[test]
-    fn a_constant_without_separator_is_uppercased_whole() {
+    fn a_constant_is_uppercased_whole() {
         let src = "(define-constant sBTC 'SP000000000000000000002Q6VF78)\n\
                    (define-constant stSTXbtc u2)\n(define-constant zUSDC u3)\n\
                    (define-constant err-owner-only (err u100))\n(define-constant SBTC u5)\n\
                    (define-constant s-btc u6)\n(define-constant S_BTC u7)\n\
-                   (define-read-only (f) (+ stSTXbtc zUSDC SBTC s-btc S_BTC))";
+                   (define-constant T_atALEX u8)\n(define-constant err-notOwner-x u9)\n\
+                   (define-read-only (f) (+ stSTXbtc zUSDC SBTC s-btc S_BTC T_atALEX err-notOwner-x))";
         let found = imported(src, 2, false).expect("imported");
         let out = &found.lucid;
         for written in [
@@ -4366,16 +4396,18 @@ mod tests {
             "const SBTC = 5;",
             "@name(\"s-btc\") const S_BTC_2 = 6;",
             "const S_BTC = 7;",
-            "STSTXBTC + ZUSDC + SBTC + S_BTC_2 + S_BTC",
+            "STSTXBTC + ZUSDC + SBTC + S_BTC_2 + S_BTC + T_ATALEX + ERR_NOTOWNER_X",
             // A rename beyond each `-` written `_` says the name in the original, at its
             // declaration; `err-owner-only` follows the rule of Naming (step 17l).
             "    // stSTXbtc in the original\n    const STSTXBTC = 2;",
             "    // zUSDC in the original\n    const ZUSDC = 3;",
+            "    // T_atALEX in the original\n    const T_ATALEX = 8;",
+            "    // err-notOwner-x in the original\n    const ERR_NOTOWNER_X = 9;",
         ] {
             assert!(out.contains(written), "{written}\n{out}");
         }
-        assert_eq!(out.matches("in the original").count(), 2, "{out}");
-        assert!(renamed("T_atALEX", "T_AT_ALEX") && renamed("sBTC", "SBTC"));
+        assert_eq!(out.matches("in the original").count(), 4, "{out}");
+        assert!(renamed("T_atALEX", "T_ATALEX") && renamed("sBTC", "SBTC"));
         assert!(!renamed("err-x", "ERR_X") && !renamed("ERR-X", "ERR_X") && !renamed("X", "X"));
         let constant =
             |clarity: &str, lucid: &str, published: &str, taken: Option<&str>| Constant {
@@ -4392,8 +4424,13 @@ mod tests {
                 constant("zUSDC", "ZUSDC", "ZUSDC", None),
                 constant("err-owner-only", "ERR_OWNER_ONLY", "ERR_OWNER_ONLY", None),
                 constant("s-btc", "S_BTC_2", "s-btc", Some("S_BTC")),
+                constant("T_atALEX", "T_ATALEX", "T_ATALEX", None),
+                constant("err-notOwner-x", "ERR_NOTOWNER_X", "ERR_NOTOWNER_X", None),
             ]
         );
+        // What uppercasing does not make a constant is converted word by word.
+        assert_eq!(constant_of("err--x"), "ERR_X");
+        assert_eq!(constant_of("max-"), "MAX");
         // `--keep-names`: every constant keeps its name, nothing is listed.
         let kept = imported(src, 2, true).expect("imported");
         assert!(

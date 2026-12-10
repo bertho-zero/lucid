@@ -635,7 +635,9 @@ pub fn into(
                 .map(|(_, b)| b)
         };
         let present = deps.iter().find(|d| d["name"] == named);
-        if is_contract(named) {
+        // The original itself, which a dependency calls back (fetch.rs, `written`): the Lucid
+        // takes its id here, and that dependency calls the Lucid.
+        if is_contract(named) || named == name {
             continue;
         }
         if let Some(present) = present {

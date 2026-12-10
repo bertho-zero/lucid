@@ -97,7 +97,7 @@ In vault, `lucidc build` compiles the project and has Clarinet validate it.
 
 The contracts that the vault names are fetched as `lucidc deps add` fetches them ([Fetching a deployed contract](project.md#fetching-a-deployed-contract)): the feed that it calls, with its interface, and the pool, never deployed, recorded as such.
 
-A contract of the same deployer, `.feed` in the original, is written by its id, `'SP….feed`: deployed from another address, the Lucid would find no `.feed` of its own. The contract itself, `.vault`, stays `.vault`.
+A contract of the same deployer, `.feed` in the original, is written by its id, `'SP….feed`: deployed from another address, the Lucid would find no `.feed` of its own. The contract itself, `.vault`, stays `.vault`. When a contract that it names calls it back, the original is fetched among the dependencies too: on chain, that contract calls the original, not the Lucid deployed from another address.
 
 From a file or from a node, the folder holds:
 
@@ -113,10 +113,11 @@ From a file or from a node, the folder holds:
 The Lucid keeps what other contracts call, and what you need to read it against the original:
 
 - **The published names.** Functions, parameters, variables, maps and tokens keep their Clarity names, through `@name` where Lucid spells them otherwise: `@name("getBalance") readonly fn get_balance`. A field that Lucid cannot spell is written between backticks ([Naming](naming.md)).
-- **The constants** take the spelling of Lucid, `err-too-big` becoming `ERR_TOO_BIG`: no other contract can read a constant. A name in mixed case gets a comment that gives the original, `// maxFee in the original` above `const MAXFEE`. A constant whose new spelling is already taken keeps its own name through `@name`: `@name("sBTC") const SBTC_2`. `--keep-names` keeps every Clarity name.
+- **The constants** take their name in capitals, each `-` written `_`, `err-too-big` becoming `ERR_TOO_BIG`: no other contract can read a constant. A name in mixed case gets a comment that gives the original, `// maxFee in the original` above `const MAXFEE`. A constant whose new spelling is already taken keeps its own name through `@name`: `@name("sBTC") const SBTC_2`. `--keep-names` keeps every Clarity name.
 - **The bindings** keep their names, in snake_case: `totalAmount` becomes `total_amount`.
 - **The return types** come from the interface. Without one, the type checker infers them, typing each call to another contract by that contract's interface; a function whose result nothing types stays in a `clarity` block.
 - **The comments**, as `//` before the declaration or the statement that held them.
+- **The order of evaluation.** `unwrap!` computes its exit value even when the value is there, where `?? return e` computes `e` only on failure. When that exit value is more than a literal or a name, both are bound first, in their order: `let value = f(); let exit_value = err(code()); value ?? return exit_value;`.
 
 ## Code run at deployment
 

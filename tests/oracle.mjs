@@ -225,8 +225,11 @@ for (const run of readdirSync(folder).sort()) {
   }
   const real = simnet.getContractsInterfaces();
   for (const c of contracts) {
-    // A contract named by an id is deployed there (v0.17, step 17j).
-    const id = [...real.keys()].find(k => k === c.name || k.endsWith('.' + c.name));
+    // A contract named by an id is deployed there (v0.17, step 17j); any other, by the deployer
+    // of the project, which a dependency of the same name at another address does not change
+    // (the original of an imported contract kept for the check, v0.19, step 19a).
+    const mine = `${simnet.deployer}.${c.name}`;
+    const id = real.has(c.name) ? c.name : real.has(mine) ? mine : [...real.keys()].find(k => k.endsWith('.' + c.name));
     assert.ok(id, `${c.source}: contract ${c.name} missing from the Clarinet interface`);
     totals.contracts += 1;
     try {

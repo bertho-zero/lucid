@@ -11,8 +11,11 @@
 ;; lucid: return if true { ERR_NOT_FOUND } else { ok(1) };
 ;; lucid: _memo: Buff<4>?
 ;; lucid: @name("is-it?") readonly fn is_it(): bool {
+;; lucid: // T_atBAR in the original
+;; lucid: const T_ATBAR = "n";
 (define-constant err-not-found (err u404))
 (define-constant MAX_SUPPLY u100)
+(define-constant T_atBAR "n")
 (define-data-var lastId uint u0)
 (define-map userData principal uint)
 (define-read-only (getBalance (who principal)) (default-to u0 (map-get? userData who)))
@@ -21,3 +24,4 @@
 (define-read-only (fails) (if true err-not-found (ok u1)))
 (define-read-only (ignored (memo_ (optional (buff 4)))) MAX_SUPPLY)
 (define-read-only (is-it?) (is-eq (getBalance tx-sender) u0))
+(define-read-only (bar) T_atBAR)
