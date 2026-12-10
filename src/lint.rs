@@ -2990,6 +2990,9 @@ mod tests {
                 ("public fn f(): Result<bool, uint> { return as contract { contract.caller == tx.sender }; }", &["contract.caller", "tx.sender"]),
                 ("public fn f(): Result<bool, uint> { return as contract { if true { let who = tx.sender; who == contract.self } else { false } }; }", &["tx.sender"]),
                 ("public fn f(a: uint): Result<bool, uint> { return as contract with stx(a) { (restrict assets of contract.self with stx(a) { tx.sender == contract.self })? }; }", &["tx.sender"]),
+                // A body that ends with a response, which the block gives (v0.18).
+                ("public fn f(a: uint): Result<bool, uint> { return as contract with stx(a) { stx.transfer(a, contract.self, tx.sender) }?; }", &["tx.sender"]),
+                ("public fn f(a: uint): Result<Result<bool, uint>, uint> { return as contract { restrict assets of contract.caller { ok(true) }? }; }", &["contract.caller"]),
             ],
         );
         silent(&[
@@ -3006,6 +3009,11 @@ mod tests {
         let script = "trait script { fn run(): Result<bool, uint>; }";
         assert_eq!(
             warnings(&format!("{script} public fn f(s: Trait<script>): Result<bool, uint> {{ return as contract with all_assets_unsafe {{ s.run()? }}; }}")),
+            [(ALL_ASSETS_UNSAFE, "all_assets_unsafe".to_owned())]
+        );
+        // A body that ends with a response, which the block gives (v0.18).
+        assert_eq!(
+            warnings(&format!("{script} public fn f(s: Trait<script>): Result<bool, uint> {{ return as contract with all_assets_unsafe {{ s.run() }}?; }}")),
             [(ALL_ASSETS_UNSAFE, "all_assets_unsafe".to_owned())]
         );
         silent(&[

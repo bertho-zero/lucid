@@ -29,6 +29,12 @@ contract Deployment {
         let total = count + 10;
         count = total;
         let _ = note(total);
+        // A body that ends with a response gives it inside the result of the block: `?` reads
+        // the allowances, `given?` the transfer; an allowance exceeded, ignored, undoes its
+        // transfer.
+        let given = as contract with stx(50) { stx.transfer(50, contract.self, BENEFICIARY) }?;
+        given?;
+        let _ = as contract with stx(1) { stx.transfer(2, contract.self, BENEFICIARY) };
     }
 
     // Declared below `init`, computed before it: it does not see what `init` writes.

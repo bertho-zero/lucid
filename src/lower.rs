@@ -600,6 +600,15 @@ pub fn side_call(e: &Expr) -> Option<(&Expr, bool)> {
     }
     side_method(base, method).map(|err| (base.as_ref(), err))
 }
+// `form` followed by `unwrap-panic` when it reads an asset block whose body ends with a response
+// (`Lower::operand`): the content of `(some r)`, which is always there.
+fn carry(at: At, carried: bool, form: Form) -> Form {
+    if carried {
+        app(at, "unwrap-panic", vec![form])
+    } else {
+        form
+    }
+}
 // Whether a value method applies to a receiver of type `ty`, for the list that a diagnostic
 // gives; `None` when the type is not known.
 fn applies(method: &str, ty: &Ty) -> Option<bool> {
@@ -2556,12 +2565,19 @@ impl<'a> Lower<'a> {
             }
             Stmt::If(cond) => return self.conditional(cond, locals, terminal, steps),
             Stmt::Eval(e) if matches!(e.kind, ExprKind::Assets(_)) => {
+                // A body that ends with a response (v0.18): what propagates its error.
+                let carried = self.typed.carrier(e).map_or(String::new(), |scope| {
+                    let written = |x: &Expr| self.written(x);
+                    format!(". {}", crate::typer::carried_hint(scope, &written, true))
+                });
                 return fail_on(
                     &e,
-                    "ignored result: this block returns a Result<T, uint> that says whether the \
-                     allocations were respected; handle it with `?`, \
-                     `?? return e`, `match` or `let _ = … ;`",
-                )
+                    format!(
+                        "ignored result: this block returns a Result<T, uint> that says whether \
+                         the allocations were respected; handle it with `?`, `?? return e`, \
+                         `match` or `let _ = … ;`{carried}"
+                    ),
+                );
             }
             Stmt::Eval(e) => {
                 let what = "a statement whose branches end with values";
@@ -4076,9 +4092,13 @@ impl<'a> Lower<'a> {
                 }
             }
             Call(target, args) => self.call(at, target, args, locals)?,
+            // On an asset block whose body ends with a response (v0.18), `?`, `!` and
+            // `?? return e` read the result of its form, then `unwrap-panic` takes the response
+            // out of `(some r)`: `(unwrap-panic (try! R))`, where the block alone is a `match`.
             Try(x) => {
-                let value = self.reading("the value of `?`", |l| l.expr(x, locals))?;
-                app(at, "try!", vec![value])
+                let (value, carried) =
+                    self.reading("the value of `?`", |l| l.operand(x, locals))?;
+                carry(at, carried, app(at, "try!", vec![value]))
             }
             // `r.err()!` (v0.14): the error of a Result, the transaction aborted on `ok(…)`.
             Force(x) => match side_call(x) {
@@ -4089,8 +4109,9 @@ impl<'a> Lower<'a> {
                     app(at, "unwrap-err-panic", vec![value])
                 }
                 None => {
-                    let value = self.reading("the value of `!`", |l| l.expr(x, locals))?;
-                    app(at, "unwrap-panic", vec![value])
+                    let (value, carried) =
+                        self.reading("the value of `!`", |l| l.operand(x, locals))?;
+                    carry(at, carried, app(at, "unwrap-panic", vec![value]))
                 }
             },
             List(items) => {
@@ -4135,14 +4156,16 @@ impl<'a> Lower<'a> {
                 }
             }
             Unwrap(x, exit) => {
-                let subject = self.reading("the value of `?? return`", |l| l.expr(x, locals))?;
+                let (subject, carried) =
+                    self.reading("the value of `?? return`", |l| l.operand(x, locals))?;
                 let value =
                     self.reading("the exit value of `?? return`", |l| l.exit(exit, locals))?;
-                if self.inert(exit, locals) {
+                let form = if self.inert(exit, locals) {
                     app(at, "unwrap!", vec![subject, value])
                 } else {
                     self.lazy_exit(at, x, subject, value)?
-                }
+                };
+                carry(at, carried, form)
             }
             Unary(op, x) => {
                 let mut v =
@@ -4197,7 +4220,14 @@ impl<'a> Lower<'a> {
                     ],
                 )
             }
-            Assets(scope) => self.asset_scope(at, scope, locals)?,
+            Assets(scope) => {
+                let (form, carried) = self.asset_scope(at, scope, locals)?;
+                if carried {
+                    self.carried(at, form)
+                } else {
+                    form
+                }
+            }
             Tuple(fields) => {
                 let mut out = vec![];
                 for (n, x) in fields {
@@ -4227,8 +4257,10 @@ impl<'a> Lower<'a> {
             }
         })
     }
-    // `as contract with … { … }` and `restrict assets of owner with … { … }`.
-    fn asset_scope(&mut self, at: At, scope: &AssetScope, locals: &Locals) -> Result<Form> {
+    // `as contract with … { … }` and `restrict assets of owner with … { … }`, and whether its
+    // body ends with a response, which the form carries out as `(some r)` (v0.18, step 18c):
+    // Clarity 7 refuses a response there, not an optional.
+    fn asset_scope(&mut self, at: At, scope: &AssetScope, locals: &Locals) -> Result<(Form, bool)> {
         let (written, form) = match scope.owner {
             None => ("as contract", "as-contract?"),
             Some(_) => ("restrict assets", "restrict-assets?"),
@@ -4254,17 +4286,57 @@ impl<'a> Lower<'a> {
             allowances.push(self.allowance(a, scope, locals)?);
         }
         args.push(list(at, allowances));
-        // The target wraps the value of the body in `ok(…)` and refuses a response there:
-        // the checker reports a body whose value is one (typer.rs, `assets`). Its value is
-        // read: a `return` cannot end it, a guard before its end can.
+        // The target wraps the value of the body in `ok(…)` and refuses a response there: a
+        // response that ends the body is carried as `(some r)`. Its value is read: a `return`
+        // cannot end it, a guard before its end can.
         if scope.body.end == End::Return {
             return fail(exit_at(&scope.body), RETURN_IN_ASSET_SCOPE);
         }
-        let body = self.reading(format!("the body of `{written}`"), |l| {
+        let mut body = self.reading(format!("the body of `{written}`"), |l| {
             l.block_forms(&scope.body, locals, Pos::Value)
         })?;
+        let carried = self.typed.carried(scope);
+        if carried {
+            let last = body.pop_back().expect("a body has a value");
+            let range = last.range;
+            let mut some = app(last.at, "some", vec![last]);
+            some.range = range;
+            body.push_back(some);
+        }
         args.extend(body);
-        Ok(app(at, form, args))
+        Ok((app(at, form, args), carried))
+    }
+    // The value of an asset block whose body ends with a response `r`: its form gives
+    // `(ok (some r))` or `(err i)`, the block `(ok r)` or `(err i)`. `(unwrap-panic o)` never
+    // aborts, the body ending with `(some r)` unless it leaves the function or aborts.
+    fn carried(&mut self, at: At, form: Form) -> Form {
+        let (o, i) = (self.fresh("ok"), self.fresh("err"));
+        app(
+            at,
+            "match",
+            vec![
+                form,
+                atom(at, &o),
+                app(at, "ok", vec![app(at, "unwrap-panic", vec![atom(at, o)])]),
+                atom(at, &i),
+                app(at, "err", vec![atom(at, i)]),
+            ],
+        )
+    }
+    // The operand of `?`, `!` or `?? return e`, and whether it is an asset block whose body ends
+    // with a response: its form is then the one of `as-contract?` or `restrict-assets?`, without
+    // the `match` that `carried` adds, and the operator is followed by `unwrap-panic`, which
+    // takes the response out of `(some r)` (v0.18, step 18c).
+    fn operand(&mut self, x: &Expr, locals: &Locals) -> Result<(Form, bool)> {
+        let ExprKind::Assets(scope) = &x.kind else {
+            return Ok((self.expr(x, locals)?, false));
+        };
+        let (mut form, carried) = self.asset_scope(x.at, scope, locals)?;
+        // Its range in the source map, as `expr_in` gives it.
+        if form.range.is_none() {
+            form.range = Some((x.at, x.end));
+        }
+        Ok((form, carried))
     }
     fn allowance(&mut self, a: &Allowance, scope: &AssetScope, locals: &Locals) -> Result<Form> {
         let n = &a.name;

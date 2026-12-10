@@ -176,7 +176,7 @@ contract Payer {
   { height: stacks-block-height, caller: contract-caller, self: current-contract })
 ```
 
-A trait is imported with the contract that defines it, and `use-trait` is written for you when a type names it; `impl-trait` is `implements` in the header of the contract ([Traits](imports.md#traits)). A contract call is a method call on the contract, imported by name or written `.name`; a call on a `Trait<I>` parameter is the dynamic `contract-call?`. `as-contract?` and `restrict-assets?` are `as contract with …` and `restrict assets of … with …` ([Asset outflows](assets.md)); `map`, `filter` and `fold` are methods of the list ([Lists](lists.md)).
+A trait is imported with the contract that defines it, and `use-trait` is written for you when a type names it; `impl-trait` is `implements` in the header of the contract ([Traits](imports.md#traits)). A contract call is a method call on the contract, imported by name or written `.name`; a call on a `Trait<I>` parameter is the dynamic `contract-call?`. `as-contract?` and `restrict-assets?` are `as contract with …` and `restrict assets of … with …` ([Asset outflows](assets.md)); a body that ends with a response, which Clarity refuses there, gives it inside the result of the block, a `Result<Result<T, E>, uint>`, where the `as-contract` of Clarity 1 to 3 gave the response of its body alone: `as contract with all_assets_unsafe { … }!` reads it as that `as-contract` did, its `!` never aborting since nothing exceeds `all_assets_unsafe` ([The end of the body](assets.md#the-end-of-the-body)). `map`, `filter` and `fold` are methods of the list ([Lists](lists.md)).
 
 ## Names, and Clarity written as is
 

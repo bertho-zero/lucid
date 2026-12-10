@@ -4366,27 +4366,76 @@ mod tests {
             "(as-contract? ((with-stx a)) (asserts! (> a u0) E) (try! (stx-burn? a tx-sender)) (unwrap! o E))"
         ), "{code}");
     }
+    // A body that ends with a response gives it inside the result of the block (v0.18, step
+    // 18c): `(some r)` carried out of the form, then a `match`; under `?`, `!` and `?? return e`,
+    // the operator on the form, then `unwrap-panic`. In `init` too.
     #[test]
-    fn a_response_is_refused_as_the_value_of_an_asset_scope() {
-        let message = "cannot end with a response";
+    fn an_asset_scope_gives_the_response_that_ends_its_body() {
+        let code = compact(&format!(
+            "{ASSETS}
+             const BENEFICIARY = 'ST2CY5V39NHDPWSXMW9QDT3HC3GD6Q6XX4CFRK9AG;
+             private fn g(): Result<bool, uint> {{ return ERR_LIMIT; }}
+             public fn whole(a: uint, to: principal): Result<Result<bool, uint>, uint> {{
+                 return as contract with stx(a) {{ log = 1u; stx.transfer(a, contract.self, to) }};
+             }}
+             public fn tried(a: uint, to: principal): Result<bool, uint> {{
+                 return as contract with stx(a) {{ stx.transfer(a, contract.self, to) }}?;
+             }}
+             public fn forced(): Result<bool, uint> {{ return as contract {{ g() }}!; }}
+             public fn unwrapped(owner: principal): Result<bool, uint> {{
+                 let r = restrict assets of owner {{ g() }} ?? return ERR_LIMIT;
+                 return r;
+             }}
+             public fn lazy(): Result<bool, uint> {{ return as contract {{ g() }} ?? return g(); }}
+             public fn nested(): Result<Result<Result<bool, uint>, uint>, uint> {{
+                 return as contract {{ as contract {{ ok(true) }} }};
+             }}
+             public fn value(a: uint): Result<uint, uint> {{
+                 return as contract with stx(a) {{ stx.transfer(a, contract.self, BENEFICIARY)?; a }};
+             }}
+             init {{
+                 let _ = as contract with stx(1u) {{ stx.transfer(1u, contract.self, BENEFICIARY) }};
+                 (as contract with stx(1u) {{ stx.transfer(1u, contract.self, BENEFICIARY) }}?)?;
+             }}"
+        ));
+        for expected in [
+            "(match (as-contract? ((with-stx a)) (var-set log u1) (some (stx-transfer? a current-contract to))) \
+             lucid-ok-0 (ok (unwrap-panic lucid-ok-0)) lucid-err-1 (err lucid-err-1))",
+            "(unwrap-panic (try! (as-contract? ((with-stx a)) (some (stx-transfer? a current-contract to)))))",
+            "(unwrap-panic (unwrap-panic (as-contract? () (some (g)))))",
+            "(let ((r (unwrap-panic (unwrap! (restrict-assets? owner () (some (g))) ERR_LIMIT)))) r)",
+            "(unwrap-panic (let ((lucid-x-2 (as-contract? () (some (g))))) (asserts! (is-ok lucid-x-2) (g)) \
+             (unwrap-panic lucid-x-2)))",
+            "(match (as-contract? () (some (match (as-contract? () (some (ok true))) lucid-ok-3 \
+             (ok (unwrap-panic lucid-ok-3)) lucid-err-4 (err lucid-err-4)))) lucid-ok-5 \
+             (ok (unwrap-panic lucid-ok-5)) lucid-err-6 (err lucid-err-6))",
+            // A body whose value is no response: the form alone, as before.
+            "(as-contract? ((with-stx a)) (try! (stx-transfer? a current-contract BENEFICIARY)) a)",
+            // `let _` in `init`, the form alone at the top level; `(x?)?`.
+            "(match (as-contract? ((with-stx u1)) (some (stx-transfer? u1 current-contract BENEFICIARY))) \
+             lucid-ok-7 (ok (unwrap-panic lucid-ok-7)) lucid-err-8 (err lucid-err-8)) \
+             (try! (unwrap-panic (try! (as-contract? ((with-stx u1)) \
+             (some (stx-transfer? u1 current-contract BENEFICIARY))))))",
+        ] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+        assert!(code.ends_with("BENEFICIARY))))))"), "{code}");
+        // A `return` still cannot end the body, a response or not; a body left unhandled is
+        // refused with what propagates the error of its response.
         refused(&[
-            ("public fn f(a: uint): Result<bool, uint> { return as contract with stx(a) { ok(true) }; }", "ok(true)", message),
-            ("public fn f(a: uint): Result<bool, uint> { return as contract with stx(a) { stx.transfer(a, tx.sender, tx.sender) }; }",
-             "stx.transfer(", "the call of `transfer`, which returns a Result"),
-            ("fungible coin: Token; public fn f(a: uint): Result<bool, uint> { return as contract { coin.mint(a, tx.sender) }; }",
-             "coin.mint(", message),
-            ("trait dex { fn swap(a: uint): Result<bool, uint>; } public fn f(d: Trait<dex>, a: uint): Result<bool, uint> { return restrict assets of tx.sender { d.swap(a) }; }",
-             "d.swap(", "the call of `swap`, which returns a Result"),
-            ("public fn f(a: uint, burn: bool): Result<bool, uint> { return as contract with stx(a) { if burn { stx.burn(a, tx.sender) } else { stx.transfer(a, tx.sender, tx.sender) } }; }",
-             "if burn {", "but it ends with a value of type Result<bool, uint>"),
-            ("public fn g(): Result<bool, uint> { return ok(true); } public fn f(): Result<bool, uint> { return as contract { g() }; }",
-             "g() }", "the call of `g`, which returns a Result"),
-            ("public fn f(): Result<bool, uint> { return as contract { as contract { true } }; }", "as contract { true }", "another assets block"),
+            ("public fn f(a: uint): Result<bool, uint> { return as contract with stx(a) { return stx.transfer(a, contract.self, tx.sender); }; }",
+             "return stx.transfer(", "return is not accepted at the end of the body of `as contract`"),
             ("public fn f(a: uint): Result<bool, uint> { as contract with stx(a) { true }; return ok(true); }",
-             "as contract with stx(a) { true };", "ignored result"),
+             "as contract with stx(a) { true };", "ignored result: this block returns a Result<T, uint> that says whether the allocations were respected; handle it with `?`, `?? return e`, `match` or `let _ = … ;`"),
+            ("public fn f(a: uint, to: principal): Result<bool, uint> { as contract with stx(a) { stx.transfer(a, contract.self, to) }; return ok(true); }",
+             "as contract with stx(a) {", "`let _ = … ;`. The body of `as contract` ends with a response, which the block gives as its value: to propagate its error, end the body with `stx.transfer(…)?`"),
             ("public fn f(a: uint): Result<bool, uint> { as contract with stx(a) { true } return ok(true); }",
              "return ok(true);", "the result of this block is a Result<T, uint>"),
         ]);
+        let src = crate::ast::example(
+            "public fn f(a: uint): Result<bool, uint> { as contract with stx(a) { true }; return ok(true); }",
+        );
+        assert!(failure(&src, None).0.ends_with("`let _ = … ;`"));
     }
     #[test]
     fn malformed_allowances_are_refused_at_their_position() {

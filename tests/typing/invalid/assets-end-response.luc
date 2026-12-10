@@ -1,5 +1,5 @@
 // Invalid program: the type checker answers before Clarinet, on the faulty expression.
-// expected 7:13: error: the body of `as contract` cannot end with a response, but it ends with a value of type Result<bool, uint>. Clarity already wraps its value: a body that ends with `v` gives `ok(v)`, of type Result<T, uint>. Write the value alone, or handle the response with `?` or `?? return e`
+// expected 6:16: error: return type: `pay` is declared to return Result<bool, uint>, but this value is of type Result<Result<bool, uint>, uint>; the ok value must be of type bool, this one is of type Result<bool, uint>; the body of `as contract` ends with a response, which the block gives as its value: to propagate its error, follow the response that ends the body with `?`
 
 contract Invalid {
     public fn pay(amount: uint, to: principal, burn: bool): Result<bool, uint> {

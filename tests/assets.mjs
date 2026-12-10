@@ -9,7 +9,9 @@ import { temporaryFolder } from './temporary.mjs';
 
 // Asset outflows: `as contract`, `restrict assets`, allocations and burn. The Clarity produced is
 // run in simnet at epoch 4.1 (Clarity 7). Each scenario checks the result, the STX and token
-// balances, the events and the state variable `log`, which tells which writes survived.
+// balances, the events and the state variable `log`, which tells which writes survived. A body
+// that ends with a response gives it inside the result of the block (v0.18): read by `match`,
+// `?`, `!` and `?? return`, with an allowance exceeded, and a called contract that fails.
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const binaryPath = value => value.includes('/') ? resolve(value) : value;
 const compiler = binaryPath(process.env.LUCIDC || join(root, 'target', 'release', 'lucidc'));
@@ -61,6 +63,16 @@ function checkShape(code) {
     '(try! (nft-burn? art id tx-sender))',
     '(as-contract? ((with-stx allowed)) (try! (stx-burn? amount tx-sender)))',
     '(try! (stx-transfer? amount tx-sender to)) (unwrap-panic bonus))',
+    // A body that ends with a response (v0.18): `(some r)`, then a `match`, or `unwrap-panic` after
+    // the operator.
+    '(let ((given (match (as-contract? ((with-stx allowed)) (var-set log u12) (some (stx-transfer? amount tx-sender to))) lucid-ok-0 (ok (unwrap-panic lucid-ok-0)) lucid-err-1 (err lucid-err-1))))',
+    '(unwrap-panic (try! (as-contract? ((with-stx allowed)) (var-set log u13) (some (stx-transfer? amount tx-sender to)))))',
+    '(unwrap-panic (unwrap-panic (as-contract? ((with-stx allowed)) (some (stx-transfer? amount tx-sender to)))))',
+    '(unwrap-panic (unwrap! (as-contract? ((with-stx allowed)) (var-set log u14) (some (stx-transfer? amount tx-sender to))) ERR_LIMIT))',
+    '(unwrap-panic (try! (as-contract? () (var-set log u31) (some (contract-call? .taker count fail)))))',
+    '(ok (match (restrict-assets? tx-sender ((with-stx allowed)) (var-set log u46) (some (contract-call? .taker take amount))) lucid-ok-2 (ok (unwrap-panic lucid-ok-2)) lucid-err-3 (err lucid-err-3)))',
+    '(unwrap-panic (try! (restrict-assets? tx-sender ((with-stx allowed)) (var-set log u47) (some (contract-call? .taker take amount)))))',
+    '(unwrap-panic (unwrap! (restrict-assets? tx-sender ((with-stx allowed)) (some (contract-call? .taker take amount))) ERR_LIMIT))',
   ]) assert.ok(compact.includes(expected), 'expected Clarity: ' + expected);
 }
 
@@ -217,6 +229,51 @@ function checkBehaviour(sim) {
   undone(play('nested', [u(100), u(10), u(11), p(bob)]), err(u(0)), 'inner block, propagated by ?');
   undone(play('nested', [u(5), u(10), u(10), p(bob)]), ok(err(u(0))), 'outer block');
 
+  // A body that ends with a response (v0.18): the block gives `ok(r)`, `r` the response of the
+  // body, when the allowances held, and `err(i)` otherwise. Read by `match`: the err of the body
+  // keeps what the body wrote, the function returning ok; an allowance exceeded undoes it.
+  o = play('give-match', [u(100), u(100), p(bob)]);
+  assert.deepEqual(o.result, ok(Cl.tuple({ paid: yes, code: u(0) })));
+  assert.deepEqual(o.delta, moved({ 0: -100n, 2: 100n }));
+  assert.equal(o.log, 12n);
+  o = play('give-match', [u(100), u(0), p(bob)]);
+  undone(o, ok(Cl.tuple({ paid: Cl.bool(false), code: u(3) })), 'the err of the body, read by match');
+  assert.equal(o.log, 12n, 'the write of the body kept');
+  o = play('give-match', [u(100), u(101), p(bob)]);
+  undone(o, ok(Cl.tuple({ paid: Cl.bool(false), code: u(1_000) })), 'the allowance exceeded, read by match');
+  assert.equal(o.log, 0n);
+  // `?` propagates the error of the block, then gives the response of the body.
+  o = play('give-try', [u(100), u(100), p(bob)]);
+  assert.deepEqual(o.result, ok(yes));
+  assert.deepEqual(o.delta, moved({ 0: -100n, 2: 100n }));
+  assert.equal(o.log, 13n);
+  o = play('give-try', [u(100), u(0), p(bob)]);
+  undone(o, err(u(3)), '? gives the err of the body');
+  assert.equal(o.log, 0n, 'the public function returned err: the write of the body is undone');
+  undone(play('give-try', [u(100), u(101), p(bob)]), err(u(0)), '? propagates the allowance exceeded');
+  // `!`: the response of the body, the transaction aborted when an allowance is exceeded.
+  assert.deepEqual(play('give-force', [u(100), u(100), p(bob)]).result, ok(yes));
+  undone(play('give-force', [u(100), u(0), p(bob)]), err(u(3)), '! gives the err of the body');
+  const kept = stx(self);
+  assert.throws(() => play('give-force', [u(100), u(101), p(bob)]), /UnwrapFailure/);
+  assert.equal(stx(self), kept, 'abort: transfer undone');
+  // `?? return e`: e for the allowance exceeded, the response of the body otherwise.
+  o = play('give-or-limit', [u(100), u(100), p(bob)]);
+  assert.deepEqual(o.result, ok(yes));
+  assert.equal(o.log, 15n);
+  undone(play('give-or-limit', [u(100), u(0), p(bob)]), err(u(3)), '?? return gives the err of the body');
+  undone(play('give-or-limit', [u(100), u(101), p(bob)]), err(u(900)), '?? return replaces the allowance exceeded');
+  // A call that fails at the end of the body: its write undone at its contract-call?, the
+  // write of the body kept.
+  const calls = () => sim.callReadOnlyFn('taker', 'get-calls', [], alice).result;
+  o = play('relay', [Cl.bool(true)]);
+  assert.deepEqual(o.result, ok(Cl.tuple({ r: err(u(71)), seen: u(31) })));
+  assert.deepEqual(calls(), u(0), 'the write of the callee undone');
+  assert.equal(o.log, 31n);
+  o = play('relay', [Cl.bool(false)]);
+  assert.deepEqual(o.result, ok(Cl.tuple({ r: ok(u(1)), seen: u(31) })));
+  assert.deepEqual(calls(), u(1));
+
   // 7. restrict assets: the called contract takes from tx.sender what the allocation allows, no more.
   o = play('guarded', [u(100), u(100)]);
   assert.deepEqual(o.result, ok(ok(yes)));
@@ -241,6 +298,26 @@ function checkBehaviour(sim) {
   undone(play('guarded-other', [p(alice), u(50)]), err(u(128)), 'no allocation for alice');
   assert.deepEqual(play('guarded-coin', [u(20), u(20), p(bob)]).delta, moved({ 5: -20n, 6: 20n }));
   undone(play('guarded-coin', [u(20), u(21), p(bob)]), err(u(0)), 'token of tx.sender');
+  // A body that ends with a response (v0.18), the response of the called contract.
+  o = play('guarded-give', [u(100), u(100)]);
+  assert.deepEqual(o.result, ok(ok(ok(yes))));
+  assert.deepEqual(o.delta, moved({ 1: -100n, 3: 100n }));
+  assert.equal(o.log, 46n);
+  o = play('guarded-give', [u(100), u(0)]);
+  undone(o, ok(ok(err(u(3)))), 'the err of the called contract, inside the result');
+  assert.equal(o.log, 46n, 'the write of the body kept');
+  o = play('guarded-give', [u(100), u(101)]);
+  undone(o, ok(err(u(0))), 'the called contract takes more than allowed');
+  assert.equal(o.log, 0n);
+  o = play('guarded-give-try', [u(100), u(40)]);
+  assert.deepEqual(o.result, ok(yes));
+  assert.deepEqual(o.delta, moved({ 1: -40n, 3: 40n }));
+  assert.equal(o.log, 47n);
+  undone(play('guarded-give-try', [u(100), u(0)]), err(u(3)), 'restrict assets, ? gives the err of the body');
+  undone(play('guarded-give-try', [u(100), u(101)]), err(u(0)), 'restrict assets, ? propagates the allowance exceeded');
+  assert.deepEqual(play('guarded-give-or', [u(100), u(40)]).log, 48n);
+  undone(play('guarded-give-or', [u(100), u(0)]), err(u(3)), 'restrict assets, ?? return gives the err of the body');
+  undone(play('guarded-give-or', [u(100), u(101)]), err(u(900)), 'restrict assets, ?? return replaces the allowance exceeded');
 
   // 8. burn: outside a block, then from the contract, where the burn counts as an outflow.
   o = play('burn-coin', [u(30)]);
@@ -282,8 +359,12 @@ function checkRejections() {
     // the end exits the function, see tests/flow.mjs).
     ['public fn f(a: uint): Result<bool, uint> { return as contract with stx(a) { return true; }; }', 'return true;', 'return is not accepted at the end of the body of `as contract` or `restrict assets`'],
     ['public fn f(a: uint): Result<bool, uint> { return restrict assets of tx.sender { if a > 1u { return err(1u); } else { return ok(true); } }; }', 'return err(1u);', 'To leave the function from the body: a guard `if c { return e; }`, require(c, e), x? or x ?? return e'],
-    ['public fn f(a: uint): Result<bool, uint> { return as contract with stx(a) { ok(true) }; }', 'ok(true)', 'the body of `as contract` cannot end with a response, but it ends with `ok(…)`'],
-    ['public fn f(a: uint): Result<bool, uint> { return as contract with stx(a) { stx.transfer(a, tx.sender, tx.sender) }; }', 'stx.transfer(', 'the call of `transfer`, which returns a Result'],
+    // A body that ends with a response gives it inside the result of the block (v0.18): where the
+    // body was meant to propagate its error, the diagnostic says what ends it.
+    ['public fn f(a: uint): Result<bool, uint> { return as contract with stx(a) { ok(true) }; }', 'as contract', 'but this value is of type Result<Result<bool, _>, uint>; the ok value must be of type bool, this one is of type Result<bool, _>; the body of `as contract` ends with `ok(…)`, which the block gives as its value: end the body with the value alone, `true`'],
+    ['public fn f(a: uint): Result<bool, uint> { return as contract with stx(a) { stx.transfer(a, tx.sender, tx.sender) }; }', 'as contract', 'the body of `as contract` ends with a response, which the block gives as its value: to propagate its error, end the body with `stx.transfer(…)?`'],
+    ['public fn f(a: uint): Result<bool, uint> { as contract with stx(a) { stx.transfer(a, tx.sender, tx.sender) }?; return ok(true); }', 'as contract', 'ignored response: this statement returns a Result<bool, uint> that nothing handles. Clarity refuses a response left in the middle of a block: handle it with `?`, `?? return e`, `!`, `match` or `let _ = …;`. The body of `as contract` ends with a response'],
+    ['public fn f(a: uint): Result<bool, uint> { restrict assets of tx.sender { .taker.take(a) }; return ok(true); }', 'restrict assets', '`let _ = … ;`. The body of `restrict assets` ends with a response, which the block gives as its value: to propagate its error, end the body with `.taker.take(…)?`'],
     ['public fn f(a: uint): Result<bool, uint> { as contract with stx(a) { true }; return ok(true); }', 'as contract', 'ignored result: this block returns a Result<T, uint>'],
     ['public fn f(a: uint): Result<bool, uint> { as contract with stx(a) { true } return ok(true); }', 'return ok(true)', 'the result of this block is a Result<T, uint>'],
     ['public fn f(a: uint): Result<bool, uint> { return as contract with stx(a), all_assets_unsafe { true }; }', 'all_assets_unsafe', '`all_assets_unsafe` allows everything and is used alone'],
@@ -322,7 +403,8 @@ try {
   checkShape(code);
   checkBehaviour(sim);
   checkRejections();
-  console.log('assets: as contract, restrict assets, allocations and burn run in Clarity 7 (epoch 4.1)');
+  console.log('assets: as contract, restrict assets, allocations and burn run in Clarity 7 (epoch 4.1), ' +
+    'a body that ends with a response read by match, ?, ! and ?? return');
 } finally {
   rmSync(temporary, { recursive: true, force: true });
 }

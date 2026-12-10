@@ -231,6 +231,52 @@ contract Assets {
         });
     }
 
+    // A body that ends with a response gives it (v0.18): the block is `ok(r)` when the
+    // allowances held, `r` the response of the body, and `err(i)` otherwise.
+    public fn give_match(
+        allowed: uint,
+        amount: uint,
+        to: principal,
+    ): Result<{ paid: bool, code: uint }, uint> {
+        let given = as contract with stx(allowed) {
+            log = 12u;
+            stx.transfer(amount, tx.sender, to)
+        };
+        return match given {
+            ok(r) => match r {
+                ok(done) => ok({ paid: done, code: 0u }),
+                err(e) => ok({ paid: false, code: e }),
+            },
+            err(index) => ok({ paid: false, code: index + 1000u }),
+        };
+    }
+    public fn give_try(allowed: uint, amount: uint, to: principal): Result<bool, uint> {
+        return as contract with stx(allowed) {
+            log = 13u;
+            stx.transfer(amount, tx.sender, to)
+        }?;
+    }
+    @allow(unwrap-panic)
+    public fn give_force(allowed: uint, amount: uint, to: principal): Result<bool, uint> {
+        return as contract with stx(allowed) { stx.transfer(amount, tx.sender, to) }!;
+    }
+    public fn give_or_limit(allowed: uint, amount: uint, to: principal): Result<bool, uint> {
+        let r = as contract with stx(allowed) {
+            log = 14u;
+            stx.transfer(amount, tx.sender, to)
+        } ?? return ERR_LIMIT;
+        log = log + 1u;
+        return r;
+    }
+    // A call that fails at the end of the body: its writes undone, the body's kept.
+    public fn relay(fail: bool): Result<{ r: Result<uint, uint>, seen: uint }, uint> {
+        let r = as contract {
+            log = 31u;
+            .taker.count(fail)
+        }?;
+        return ok({ r: r, seen: log });
+    }
+
     // restrict assets: what a called contract can take from tx.sender.
     public fn guarded(allowed: uint, amount: uint): Result<Result<bool, uint>, uint> {
         let r = restrict assets of tx.sender with stx(allowed) {
@@ -253,6 +299,28 @@ contract Assets {
         };
         log = 8u;
         return ok(r);
+    }
+    // A body that ends with a response (v0.18): the response of the call, inside the result.
+    public fn guarded_give(
+        allowed: uint,
+        amount: uint,
+    ): Result<Result<Result<bool, uint>, uint>, uint> {
+        return ok(restrict assets of tx.sender with stx(allowed) {
+            log = 46u;
+            .taker.take(amount)
+        });
+    }
+    public fn guarded_give_try(allowed: uint, amount: uint): Result<bool, uint> {
+        return restrict assets of tx.sender with stx(allowed) {
+            log = 47u;
+            .taker.take(amount)
+        }?;
+    }
+    public fn guarded_give_or(allowed: uint, amount: uint): Result<bool, uint> {
+        let r = restrict assets of tx.sender with stx(allowed) { .taker.take(amount) }
+            ?? return ERR_LIMIT;
+        log = 48u;
+        return r;
     }
     public fn guarded_other(owner: principal, amount: uint): Result<bool, uint> {
         return restrict assets of owner { .taker.take(amount)? };

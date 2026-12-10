@@ -119,6 +119,67 @@ impl Typed {
     pub fn contract(&self, constant: &str) -> Option<&ContractRef> {
         self.contracts.get(constant)
     }
+    // Whether the body of an asset block ends with a response, which the block gives inside its
+    // own, `Result<Result<T, E>, uint>` (v0.18, step 18c): Clarity 7 refuses a response there,
+    // and the lowering carries it out as `(some r)`.
+    pub fn carried(&self, scope: &AssetScope) -> bool {
+        scope.body.end == End::Value && self.of(&scope.body.tail).is_response()
+    }
+    // The asset block whose body ends with a response, when `e` is one, or `?`, `!` or
+    // `?? return e` on one.
+    pub fn carrier<'e>(&self, e: &'e Expr) -> Option<&'e AssetScope> {
+        let x = match &e.kind {
+            ExprKind::Try(x) | ExprKind::Force(x) | ExprKind::Unwrap(x, _) => x,
+            _ => e,
+        };
+        match &x.kind {
+            ExprKind::Assets(scope) if self.carried(scope) => Some(scope),
+            _ => None,
+        }
+    }
+}
+
+// Why a `Result` that is not handled, or not of the type wanted, comes from an asset block whose
+// body ends with a response (v0.18, step 18c): the block gives that response as its value, where
+// the body may have been meant to propagate its error. `written` quotes an expression as the
+// source writes it; `capital` starts the sentence.
+pub(crate) fn carried_hint(
+    scope: &AssetScope,
+    written: &dyn Fn(&Expr) -> String,
+    capital: bool,
+) -> String {
+    let block = match scope.owner {
+        Some(_) => "restrict assets",
+        None => "as contract",
+    };
+    let the = if capital { "The" } else { "the" };
+    let tail = &scope.body.tail;
+    let short = |x: &Expr| Some(written(x)).filter(|text| text.len() <= 40);
+    if let ExprKind::Call(target, args) = &tail.kind {
+        if let (ExprKind::Name(n), [value]) = (&target.kind, args.as_slice()) {
+            if !n.exact && n.text == "ok" {
+                let alone = short(value).map_or(String::new(), |v| format!(", `{v}`"));
+                return format!(
+                    "{the} body of `{block}` ends with `ok(…)`, which the block gives as its \
+                     value: end the body with the value alone{alone}"
+                );
+            }
+        }
+    }
+    let end = match &tail.kind {
+        ExprKind::Call(target, _) => format!("end the body with `{}(…)?`", written(target)),
+        ExprKind::Name(_) | ExprKind::Member(..) | ExprKind::Index(..) | ExprKind::Path(_) => {
+            match short(tail) {
+                Some(text) => format!("end the body with `{text}?`"),
+                None => "follow the response that ends the body with `?`".to_owned(),
+            }
+        }
+        _ => "follow the response that ends the body with `?`".to_owned(),
+    };
+    format!(
+        "{the} body of `{block}` ends with a response, which the block gives as its value: to \
+         propagate its error, {end}"
+    )
 }
 
 // ---- Clarity declarations: dependencies and `clarity { … }` blocks ----
@@ -1205,7 +1266,34 @@ impl<'a> Checker<'a> {
     // What usually repairs a value of type `found` where `expected` is wanted.
     fn hint(&self, expected: &Ty, found: &Ty, e: Option<&Expr>) -> String {
         let hint = self.repair(expected, found, e);
-        hint + &self.trait_note(expected, found, e)
+        hint + &self.trait_note(expected, found, e) + &self.carried_note(expected, found, e)
+    }
+    // A value of an asset block whose body ends with a response (v0.18, step 18c), refused where
+    // the value that the block would give if the body propagated its error is admitted: the hint
+    // names the end of the body.
+    fn carried_note(&self, expected: &Ty, found: &Ty, e: Option<&Expr>) -> String {
+        let Some((e, scope)) = e.and_then(|e| Some(e).zip(self.out.carrier(e))) else {
+            return String::new();
+        };
+        let ok = |t: &Ty| match t.shape().0 {
+            Ty::Response(ok, _) => Some((**ok).clone()),
+            _ => None,
+        };
+        // The block itself: `Result<Result<T, E>, uint>` for `Result<T, uint>`; under `?`, `!` or
+        // `?? return e`, `Result<T, E>` for `T`.
+        let propagated = match (&e.kind, found.shape().0) {
+            (ExprKind::Assets(_), Ty::Response(inner, index)) => {
+                ok(inner).map(|t| response(t, (**index).clone()))
+            }
+            (ExprKind::Assets(_), _) => None,
+            _ => ok(found),
+        };
+        match propagated {
+            Some(t) if admits(expected, &t) => {
+                format!("; {}", carried_hint(scope, &|x| self.written(x), false))
+            }
+            _ => String::new(),
+        }
     }
     fn repair(&self, expected: &Ty, found: &Ty, e: Option<&Expr>) -> String {
         use Ty::*;
@@ -1836,13 +1924,17 @@ impl<'a> Checker<'a> {
             Stmt::Eval(e) => {
                 let found = self.expr(e, scope);
                 if found.is_response() && !matches!(e.kind, ExprKind::Assets(_)) {
+                    // `as contract { … r }?;`: the response `r` that ends the body (v0.18).
+                    let carried = self.out.carrier(e).map_or(String::new(), |scope| {
+                        format!(". {}", carried_hint(scope, &|x| self.written(x), true))
+                    });
                     self.error(
                         e,
                         format!(
                             "ignored response: this statement returns a {found} that nothing \
                              handles. Clarity refuses a response left in the middle of a block: \
                              handle it with `?`, `?? return e`, `!`, `match` or \
-                             `let _ = …;`"
+                             `let _ = …;`{carried}"
                         ),
                     );
                 }
@@ -4573,13 +4665,8 @@ impl<'a> Checker<'a> {
     // ---- Asset scopes ----
 
     // `as contract with … { … }` and `restrict assets of owner with … { … }` give a
-    // `Result<T, uint>`, `T` being the value of the body.
+    // `Result<T, uint>`, `T` being the value of the body, a response included.
     fn assets(&mut self, scoped: &'a AssetScope, scope: &Scope) -> Ty {
-        let written = if scoped.owner.is_some() {
-            "restrict assets"
-        } else {
-            "as contract"
-        };
         if let Some(owner) = &scoped.owner {
             let found = self.expr(owner, scope);
             self.expects(
@@ -4671,34 +4758,10 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+        // A body that ends with a response gives it inside the result of the block, `ok(r)`
+        // when the allowances held (v0.18, step 18c): `Result<Result<T, E>, uint>`. A `return`
+        // at its end is refused by the lowering.
         let value = self.block(&scoped.body, scope);
-        let tail = &scoped.body.tail;
-        if value.is_response() && scoped.body.returns.is_none() {
-            let what = match &tail.kind {
-                ExprKind::Assets(_) => "another assets block".to_owned(),
-                ExprKind::Call(target, _) => match &target.kind {
-                    ExprKind::Name(n) if !n.exact && matches!(n.text.as_str(), "ok" | "err") => {
-                        format!("`{}(…)`", n.text)
-                    }
-                    ExprKind::Name(n) => format!("the call of `{n}`, which returns a Result"),
-                    ExprKind::Member(_, method) => {
-                        format!("the call of `{method}`, which returns a Result")
-                    }
-                    _ => format!("a value of type {value}"),
-                },
-                _ => format!("a value of type {value}"),
-            };
-            self.error(
-                tail,
-                format!(
-                    "the body of `{written}` cannot end with a response, but it ends \
-                     with {what}. Clarity already wraps its value: a body that ends with \
-                     `v` gives `ok(v)`, of type Result<T, uint>. Write the value alone, or \
-                     handle the response with `?` or `?? return e`"
-                ),
-            );
-            return response(Ty::Unknown, Ty::Uint);
-        }
         response(value, Ty::Uint)
     }
 
@@ -6142,7 +6205,7 @@ mod tests {
         }
     }
     #[test]
-    fn asset_scopes_give_a_result_and_refuse_a_response_as_their_value() {
+    fn asset_scopes_give_a_result_the_response_of_their_body_included() {
         let d = "fungible coin: Token; nonfungible art: Token<uint>;";
         for (expr, expected) in [
             ("as contract { true }", "Result<bool, uint>"),
@@ -6150,26 +6213,56 @@ mod tests {
             ("as contract with ft(coin, 1u), nft(art, [1u]), staking(1u), pox { print(1u); }", "Result<bool, uint>"),
             ("restrict assets of tx.sender with ft(.token, \"coin\", 1u), nft(.art, \"*\", [0x01]) { none }", "Result<_?, uint>"),
             ("as contract with all_assets_unsafe { as contract { 1u }! }", "Result<uint, uint>"),
+            // A body that ends with a response (v0.18, step 18c): the block gives it in `ok`.
+            ("as contract { ok(true) }", "Result<Result<bool, _>, uint>"),
+            ("restrict assets of tx.sender { coin.mint(1u, tx.sender) }", "Result<Result<bool, uint>, uint>"),
+            ("as contract { stx.transfer(1u, contract.self, tx.sender) }!", "Result<bool, uint>"),
+            ("as contract { as contract { 1u } }", "Result<Result<uint, uint>, uint>"),
         ] {
             assert_eq!(ty_in(d, expr), expected, "{expr}");
         }
         let with = |body: &str| format!("{d} {body}");
+        // Where the body was meant to propagate its error, the hint names its end: a value of the
+        // block refused where the one that the body would give then is admitted, and a statement
+        // that leaves the response of the body.
+        let hint = "the body of `as contract` ends with a response, which the block gives as its \
+                    value: to propagate its error, ";
         for (body, underlined, message) in [
-            ("public fn f(a: uint): Result<bool, uint> { return as contract with stx(a) { ok(true) }; }", "ok(true)", "cannot end with a response, but it ends with `ok(…)`"),
-            ("public fn f(a: uint): Result<bool, uint> { return restrict assets of tx.sender { coin.mint(a, tx.sender) }; }", "coin.mint(a, tx.sender)", "the body of `restrict assets` cannot end with a response, but it ends with the call of `mint`, which returns a Result"),
-            ("public fn f(a: uint, c: bool): Result<bool, uint> { return as contract { if c { ok(true) } else { err(a) } }; }", "if c { ok(true) } else { err(a) }", "but it ends with a value of type Result<bool, uint>"),
-            ("public fn f(a: uint): Result<bool, uint> { return as contract with stx(true) { true }; }", "true", "argument `amount` of allocation `stx`: expected uint, found bool"),
-            ("public fn f(a: uint): Result<bool, uint> { return as contract with ft(coin, -1) { true }; }", "-1", "argument `amount` of allocation `ft`: expected uint, found int"),
-            ("public fn f(a: uint): Result<bool, uint> { return as contract with ft(a, \"coin\", 1u) { true }; }", "a", "argument `contract` of allocation `ft`: expected principal, found uint"),
-            ("public fn f(a: uint): Result<bool, uint> { return as contract with nft(art, a) { true }; }", "a", "argument `ids` of allocation `nft`: expected a list of identifiers, found uint; for a single token: `[id]`"),
-            ("public fn f(a: uint): Result<bool, uint> { return restrict assets of a { true }; }", "a", "owner of `restrict assets of`: expected principal, found uint"),
-            ("public fn f(a: uint): Result<bool, uint> { return as contract with stx(a) { a }; }", "as contract with stx(a) { a }", "return type: `f` is declared to return Result<bool, uint>, but this value is of type Result<uint, uint>"),
-            ("public fn f(a: uint): Result<bool, bool> { as contract { true }?; return ok(true); }", "as contract { true }?", "`?` propagates an error of type uint"),
+            ("public fn f(a: uint): Result<bool, uint> { return as contract with stx(a) { ok(true) }; }", "as contract with stx(a) { ok(true) }",
+             "return type: `f` is declared to return Result<bool, uint>, but this value is of type Result<Result<bool, _>, uint>; the ok value must be of type bool, this one is of type Result<bool, _>; the body of `as contract` ends with `ok(…)`, which the block gives as its value: end the body with the value alone, `true`".to_owned()),
+            ("public fn f(a: uint): Result<bool, uint> { return restrict assets of tx.sender { coin.mint(a, tx.sender) }; }", "restrict assets of tx.sender { coin.mint(a, tx.sender) }",
+             "; the body of `restrict assets` ends with a response, which the block gives as its value: to propagate its error, end the body with `coin.mint(…)?`".to_owned()),
+            ("public fn f(a: uint, c: bool): Result<bool, uint> { return as contract { if c { ok(true) } else { err(a) } }; }", "as contract { if c { ok(true) } else { err(a) } }",
+             format!("{hint}follow the response that ends the body with `?`")),
+            ("public fn f(a: uint): Result<bool, uint> { as contract with stx(a) { stx.transfer(a, contract.self, tx.sender) }?; return ok(true); }", "as contract with stx(a) { stx.transfer(a, contract.self, tx.sender) }?",
+             format!("ignored response: this statement returns a Result<bool, uint> that nothing handles. Clarity refuses a response left in the middle of a block: handle it with `?`, `?? return e`, `!`, `match` or `let _ = …;`. The {}end the body with `stx.transfer(…)?`", &hint[4..])),
+            ("public fn f(r: Result<bool, uint>): Result<bool, uint> { as contract { r } ?? return err(1u); return ok(true); }", "as contract { r } ?? return err(1u)",
+             format!("`let _ = …;`. The {}end the body with `r?`", &hint[4..])),
+            ("public fn f(a: uint): Result<bool, uint> { let x: bool = as contract { coin.mint(a, tx.sender) }!; return ok(x); }", "as contract { coin.mint(a, tx.sender) }!",
+             format!("`x` is annotated bool, but this value is of type Result<bool, uint>; handle the response with `?`, `?? return e`, `!` or `match`; {hint}end the body with `coin.mint(…)?`")),
+            ("public fn f(a: uint): Result<bool, uint> { return as contract with stx(true) { true }; }", "true", "argument `amount` of allocation `stx`: expected uint, found bool".to_owned()),
+            ("public fn f(a: uint): Result<bool, uint> { return as contract with ft(coin, -1) { true }; }", "-1", "argument `amount` of allocation `ft`: expected uint, found int".to_owned()),
+            ("public fn f(a: uint): Result<bool, uint> { return as contract with ft(a, \"coin\", 1u) { true }; }", "a", "argument `contract` of allocation `ft`: expected principal, found uint".to_owned()),
+            ("public fn f(a: uint): Result<bool, uint> { return as contract with nft(art, a) { true }; }", "a", "argument `ids` of allocation `nft`: expected a list of identifiers, found uint; for a single token: `[id]`".to_owned()),
+            ("public fn f(a: uint): Result<bool, uint> { return restrict assets of a { true }; }", "a", "owner of `restrict assets of`: expected principal, found uint".to_owned()),
+            ("public fn f(a: uint): Result<bool, uint> { return as contract with stx(a) { a }; }", "as contract with stx(a) { a }", "return type: `f` is declared to return Result<bool, uint>, but this value is of type Result<uint, uint>".to_owned()),
+            ("public fn f(a: uint): Result<bool, bool> { as contract { true }?; return ok(true); }", "as contract { true }?", "`?` propagates an error of type uint".to_owned()),
         ] {
             let found = diagnostics(&with(body));
             assert_eq!(found.len(), 1, "{body} : {found:?}");
             assert_eq!(found[0].0, underlined, "{body}");
-            assert!(found[0].1.contains(message), "{body} : {}", found[0].1);
+            assert!(found[0].1.contains(&message), "{body} : {}", found[0].1);
+        }
+        // No hint where the response of the body is not what is refused: the error of the block,
+        // or a value that the body would not give either.
+        for body in [
+            "public fn f(a: uint): Result<bool, bool> { return as contract { coin.mint(a, tx.sender) }; }",
+            "public fn f(a: uint): Result<uint, uint> { return as contract { coin.mint(a, tx.sender) }; }",
+            "public fn f(a: uint): Result<bool, bool> { return as contract { coin.mint(a, tx.sender) }?; }",
+        ] {
+            let found = diagnostics(&with(body));
+            assert_eq!(found.len(), 1, "{body} : {found:?}");
+            assert!(!found[0].1.contains("the body of"), "{body} : {}", found[0].1);
         }
     }
     #[test]

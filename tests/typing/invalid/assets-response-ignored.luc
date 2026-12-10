@@ -1,0 +1,9 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// expected 6:9: error: ignored response: this statement returns a Result<bool, uint> that nothing handles. Clarity refuses a response left in the middle of a block: handle it with `?`, `?? return e`, `!`, `match` or `let _ = …;`. The body of `as contract` ends with a response, which the block gives as its value: to propagate its error, end the body with `stx.transfer(…)?`
+
+contract Invalid {
+    public fn pay(amount: uint, to: principal): Result<bool, uint> {
+        as contract with stx(amount) { stx.transfer(amount, contract.self, to) }?;
+        return ok(true);
+    }
+}

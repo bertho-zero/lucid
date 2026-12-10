@@ -14,7 +14,8 @@ import { temporaryFolder } from './temporary.mjs';
 //      constant declared below `init` among them; `let _` before any `let` is the form alone,
 //      after one it is bound in its body; the exits are `try!` and `asserts!`.
 //   2. Both are deployed in simnet at epoch 4.1 (Clarity 7): the state that `init` sets (a map
-//      entry, a mint, an event, STX sent to the contract and given by it in `as contract`), a
+//      entry, a mint, an event, STX sent to the contract and given by it in `as contract`, a body
+//      that ends with the transfer read by `?`, another beyond its allowance ignored), a
 //      `let _` over an err that undoes nothing, a public function that undoes its own writes,
 //      the public function named `init` called from `init`, and the constant below `init`,
 //      computed before it. Guarded, deployed by its owner, then by another account: its `require`
@@ -62,8 +63,13 @@ function checkShape(deployment, guarded) {
     '(init)',
     '(try! (stx-transfer? u1000 tx-sender current-contract))',
     '(try! (as-contract? ((with-stx u100)) (try! (stx-transfer? u100 current-contract BENEFICIARY)) true))',
-    // After a `let`: bound in its body, where Clarity checks every response.
-    '(let ((total (+ (var-get count) u10))) (var-set count total) (let ((lucid-unused-0 (note total))) true))',
+    // After a `let`: bound in its body, where Clarity checks every response. A body that ends
+    // with a response (v0.18, step 18c): `(some r)`, under `?` then `unwrap-panic`, or a `match`.
+    '(let ((total (+ (var-get count) u10))) (var-set count total) (let ((lucid-unused-0 (note total))',
+    '(given (unwrap-panic (try! (as-contract? ((with-stx u50)) (some (stx-transfer? u50 current-contract BENEFICIARY)))))))',
+    '(try! given)',
+    '(let ((lucid-unused-3 (match (as-contract? ((with-stx u1)) (some (stx-transfer? u2 current-contract BENEFICIARY)))',
+    'lucid-ok-1 (ok (unwrap-panic lucid-ok-1)) lucid-err-2 (err lucid-err-2)))) true)))',
   ].join(' ')), code);
   assert.ok(compact(guarded).endsWith(
     '(try! (stx-transfer? u500 tx-sender BENEFICIARY)) (var-set opened true) (asserts! (is-eq tx-sender OWNER) ERR_NOT_OWNER)'),
@@ -105,9 +111,11 @@ async function checkBehaviour(deployment, guarded) {
   // below `init` was computed before it.
   assert.equal(read('get-count'), 'u11');
   assert.equal(read('count-at-deployment'), 'u0');
-  // `as contract`: the contract holds what `init` sent it, but what it gave.
-  assert.equal(stx(id), 900n);
-  assert.equal(stx(beneficiary), given + 100n);
+  // `as contract`: the contract holds what `init` sent it, but what it gave, 100 then 50 from a
+  // body that ends with the transfer (v0.18); the transfer beyond its allowance undone.
+  assert.equal(stx(id), 850n);
+  assert.equal(stx(beneficiary), given + 150n);
+  assert.deepEqual(receipt.events.filter(e => e.event === 'stx_transfer_event').map(e => e.data.amount), ['1000', '100', '50']);
   // `init` stays a public function, which anyone calls.
   assert.equal(cvToString(sim.callPublicFn(id, 'init', [], other).result), '(ok true)');
   assert.equal(read('get-count'), 'u12');
@@ -116,14 +124,14 @@ async function checkBehaviour(deployment, guarded) {
   assert.equal(cvToString(sim.deployContract('guarded', guarded, { clarityVersion: 7 }, deployer).result), '(ok true)');
   assert.ok(deployed(deployer + '.guarded'));
   assert.equal(cvToString(sim.callReadOnlyFn(deployer + '.guarded', 'is-opened', [], other).result), 'true');
-  assert.equal(stx(beneficiary), given + 600n);
+  assert.equal(stx(beneficiary), given + 650n);
   // By another account: `require` stops the deployment, at its error, and nothing that `init`
   // did remains: no contract, and the transfer made before the `require` undone.
   const before = stx(other);
   assert.throws(() => sim.deployContract('guarded', guarded, { clarityVersion: 7 }, other),
     /EarlyReturn\(AssertionFailed\(Response\(ResponseData \{ committed: false, data: UInt\(401\) \}\)\)\)/);
   assert.equal(deployed(other + '.guarded'), false);
-  assert.equal(stx(beneficiary), given + 600n);
+  assert.equal(stx(beneficiary), given + 650n);
   assert.equal(stx(other), before);
 }
 

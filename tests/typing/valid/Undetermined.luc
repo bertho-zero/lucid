@@ -83,6 +83,17 @@ contract Undetermined {
     readonly fn compared(): bool {
         return ok(1u) == err(2u) && [] == [1u] && none == some(true);
     }
+    // A body of `as contract` that ends with a response (v0.18): the block gives it inside its
+    // own result, the side that the body never builds undetermined.
+    readonly fn carried(): Result<Result<bool, uint>, uint> {
+        return as contract { ok(true) };
+    }
+    readonly fn carried_refused(): Result<Result<uint, uint>, uint> {
+        return as contract { refused() };
+    }
+    readonly fn carried_value(): Result<uint, uint> {
+        return as contract { accepted() }?;
+    }
 
     public fn store(value: uint): Result<bool, uint> {
         last = some(value);

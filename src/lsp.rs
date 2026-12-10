@@ -3343,6 +3343,61 @@ mod tests {
         }
     }
 
+    // An asset block whose body ends with a response (v0.18, step 18c): the binding of its value
+    // and the type that a function publishes show the response of the body inside the result of
+    // the block, in the hints and in the hovers.
+    #[test]
+    fn the_response_of_an_asset_block_shows_in_the_hints() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Vault.luc");
+        let text = "contract Vault {\n    \
+                    public fn pay(amount: uint, to: principal): Result<Result<bool, uint>, uint> {\n        \
+                    let paid = as contract with stx(amount) { stx.transfer(amount, contract.self, to) };\n        \
+                    return paid;\n    }\n\n    \
+                    public fn sure(): Result<Result<bool, uint>, uint> {\n        \
+                    return as contract { ok(true) };\n    }\n}\n";
+        fs::write(&file, text).unwrap();
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
+        client.notify("textDocument/didOpen", opened(&file, text));
+        assert!(client.diagnostics(&file, |_| true).is_empty());
+        let why = "Clarity infers it from the body: `ok(err(…))` never constructed.";
+        let expected: Vec<(u64, u64, String, String)> = [
+            ("let paid", ": Result<Result<bool, uint>, uint>", ""),
+            (
+                "sure(): Result<Result<bool, uint>, uint>",
+                "⇒ Result<Result<bool, _>, uint>",
+                why,
+            ),
+        ]
+        .iter()
+        .map(|(after, label, why)| {
+            let p = position(text, text.find(after).unwrap() + after.len());
+            (
+                p.line.into(),
+                p.character.into(),
+                label.to_string(),
+                why.to_string(),
+            )
+        })
+        .collect();
+        assert_eq!(hints(&mut client, &file, lines(0, 99)), expected);
+        let hover = |client: &mut Client, needle: &str, nth: usize| -> String {
+            let found = client.request("textDocument/hover", at(&file, text, needle, nth, 0));
+            found["contents"]["value"].as_str().unwrap_or("").to_owned()
+        };
+        let binding = "```lucid\n(binding) paid: Result<Result<bool, uint>, uint>\n```";
+        assert_eq!(hover(&mut client, "paid", 0), binding);
+        assert_eq!(hover(&mut client, "paid", 1), binding);
+        assert_eq!(
+            hover(&mut client, "sure", 0),
+            format!(
+                "```lucid\npublic fn sure(): Result<Result<bool, uint>, uint>\n```\n\n\
+                 Published: `Result<Result<bool, _>, uint>`  \n{why}"
+            )
+        );
+        client.stop();
+    }
+
     // A client that asks for the hints again when told (v0.17, step 17c): a change of one contract
     // of a project analyses the other, open, whose hints may change; the server says so.
     #[test]

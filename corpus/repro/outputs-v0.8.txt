@@ -159,9 +159,9 @@ compiles:
     (define-read-only (f (xs (list 3 uint)))
       (element-at? xs u0))
 ## 29-response-at-end-of-assets-block.luc
-29-response-at-end-of-assets-block.luc:5:13: error: the body of `as contract` cannot end with a response, but it ends with `ok(…)`. Clarity already wraps its value: a body that ends with `v` gives `ok(v)`, of type Result<T, uint>. Write the value alone, or handle the response with `?` or `?? return e`
- 5 |             ok(true)
-   |             ^^^^^^^^
+29-response-at-end-of-assets-block.luc:3:16: error: return type: `pay` is declared to return Result<bool, uint>, but this value is of type Result<Result<bool, _>, uint>; the ok value must be of type bool, this one is of type Result<bool, _>; the body of `as contract` ends with `ok(…)`, which the block gives as its value: end the body with the value alone, `true`
+ 3 |         return as contract with stx(amount) {
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 29-response-at-end-of-assets-block.luc:4:34: warning[sender-in-as-contract]: in the body of `as contract`, tx.sender is the contract itself, not the caller. For the caller, bind it before the block (`let caller = tx.sender;`); for the contract, write contract.self
  4 |             stx.transfer(amount, tx.sender, to)?;
    |                                  ^^^^^^^^^
@@ -175,9 +175,9 @@ compiles:
         (asserts! (not (is-eq amount u0)) (err u1))
         (try! (stx-transfer? amount tx-sender to))))
 ## 31-unrecognized-response-at-end-of-block.luc
-31-unrecognized-response-at-end-of-block.luc:4:13: error: the body of `as contract` cannot end with a response, but it ends with a value of type Result<bool, uint>. Clarity already wraps its value: a body that ends with `v` gives `ok(v)`, of type Result<T, uint>. Write the value alone, or handle the response with `?` or `?? return e`
- 4 |             if burn { stx.burn(amount, tx.sender) } else { stx.transfer(amount, tx.sender, to) }
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+31-unrecognized-response-at-end-of-block.luc:3:16: error: return type: `pay` is declared to return Result<bool, uint>, but this value is of type Result<Result<bool, uint>, uint>; the ok value must be of type bool, this one is of type Result<bool, uint>; the body of `as contract` ends with a response, which the block gives as its value: to propagate its error, follow the response that ends the body with `?`
+ 3 |         return as contract with stx(amount) {
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 31-unrecognized-response-at-end-of-block.luc:4:40: warning[sender-in-as-contract]: in the body of `as contract`, tx.sender is the contract itself, not the caller. For the caller, bind it before the block (`let caller = tx.sender;`); for the contract, write contract.self
  4 |             if burn { stx.burn(amount, tx.sender) } else { stx.transfer(amount, tx.sender, to) }
    |                                        ^^^^^^^^^

@@ -545,7 +545,8 @@ pub enum ExprKind {
     // `{ f: x, ...base }`: `(merge { f: x } base)`, the fields evaluated first and those of the
     // base winning. Either way the later part wins, as in `merge`.
     Spread(Box<Expr>, Vec<(Name, Expr)>, bool),
-    // `as-contract?` or `restrict-assets?`: a `Result<T, uint>` where `T` is the body value.
+    // `as-contract?` or `restrict-assets?`: a `Result<T, uint>` where `T` is the body value, a
+    // response included (v0.18).
     Assets(Box<AssetScope>),
     Native(Type, Sexp),
     // `from_consensus_buff<T>(buffer)`: `(from-consensus-buff? T buffer)`, a `T?`.

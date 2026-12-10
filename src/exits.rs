@@ -177,7 +177,14 @@ impl<'a> Sets<'a> {
             }
             // `x ?? d`: the content of `x`, or `d`.
             Binary(op, _, fallback) if op == "??" => self.value(fallback, found, exit),
-            // An asset block gives the value of its body in `ok`, or an error code of Clarity.
+            // `?`, `!` or `?? return e` on an asset block whose body ends with a response
+            // (v0.18): that response.
+            Try(_) | Force(_) | Unwrap(..) if self.typed.carrier(e).is_some() => {
+                let scope = self.typed.carrier(e).unwrap();
+                self.value(&scope.body.tail, found, exit);
+            }
+            // An asset block gives the value of its body in `ok`, a response included, or an
+            // error code of Clarity.
             Assets(_) | Literal(_) | List(_) | Tuple(_) | Spread(..) | Decode(..) => {}
             _ => found.open |= self.may_fail(e),
         }
@@ -396,6 +403,28 @@ mod tests {
         // The result of `fold` is the last response of `step`, or the initial value.
         assert_eq!(sets["folded"].0, ["ERR_D through step"]);
         assert_eq!(sets["swallowed"], (vec!["ERR_B".into()], true));
+        // An asset block whose body ends with a response (v0.18): `?`, `!` and `?? return e`
+        // give that response; the block itself, its own error only.
+        let body = with(
+            "private fn check(): Result<bool, uint> { require(!paused, ERR_A); return ok(true); }
+            public fn tried(): Result<bool, uint> { return as contract { check() }?; }
+            @allow(unwrap-panic) public fn forced(): Result<bool, uint> {
+                return as contract { if paused { ERR_C } else { check() } }!;
+            }
+            public fn unwrapped(): Result<bool, uint> { return as contract { check() } ?? return ERR_B; }
+            public fn whole(): Result<Result<bool, uint>, uint> { return as contract { check() }; }",
+        );
+        let sets = sets_of(&body);
+        assert_eq!(sets["tried"], (vec!["ERR_A through check".into()], true));
+        assert_eq!(
+            sets["forced"],
+            (vec!["ERR_A through check".into(), "ERR_C".into()], true)
+        );
+        assert_eq!(
+            sets["unwrapped"],
+            (vec!["ERR_A through check".into(), "ERR_B".into()], true)
+        );
+        assert_eq!(sets["whole"], (vec![], true));
     }
     #[test]
     fn an_error_that_no_constant_names_leaves_the_set_open() {
