@@ -147,7 +147,7 @@ The boot contracts, `pox-5` among them, the sBTC token, registry and deposit, an
 
 ### A contract deployed at an id
 
-A contract written in Lucid may be named by the id of a deployed contract, `SP….vault`: it replaces that contract in the project, which `lucidc import SP….vault --into lucid.json` writes from a dependency ([Into a project](import.md#into-a-project)).
+A contract written in Lucid may be named by the id of a deployed contract, `SP….vault`: it replaces that contract in the project, which `lucidc import SP….vault --into lucid.json` writes from a dependency ([Converting into a project](import.md#converting-into-a-project)).
 
 ```json
 "contracts": [
@@ -156,7 +156,7 @@ A contract written in Lucid may be named by the id of a deployed contract, `SP�
 ]
 ```
 
-The build deploys it at that id, in Clarinet's simnet, as it deploys a dependency: every contract that names `SP….vault` calls the Lucid, unchanged, and the Clarity is written to `out_dir` as `SP….vault.clar`. Clarinet lints no dependency, and does not report the errors of one, which the stages of Lucid have checked. In the contract, `.name` names a contract of that address, as Clarity reads it, which the compiler refuses: write its id. On chain, only the owner of the address can deploy a contract at that id. A dependency of the same id, or an id where Clarinet deploys a contract itself, a boot contract or the sBTC token, refuses the build; so does a Clarity dependency deployed in an earlier epoch that uses it, to call it or for a trait, which Clarinet deploys first and cannot move to epoch 4.1, which takes Clarity 7 only: convert that dependency first ([Into a project](import.md#into-a-project)).
+The build deploys it at that id, in Clarinet's simnet, as it deploys a dependency: every contract that names `SP….vault` calls the Lucid, unchanged, and the Clarity is written to `out_dir` as `SP….vault.clar`. Clarinet lints no dependency, and does not report the errors of one, which the stages of Lucid have checked. In the contract, `.name` names a contract of that address, as Clarity reads it, which the compiler refuses: write its id. On chain, only the owner of the address can deploy a contract at that id. A dependency of the same id, or an id where Clarinet deploys a contract itself, a boot contract or the sBTC token, refuses the build; so does a Clarity dependency deployed in an earlier epoch that uses it, to call it or for a trait, which Clarinet deploys first and cannot move to epoch 4.1, which takes Clarity 7 only: convert that dependency first ([Converting into a project](import.md#converting-into-a-project)).
 
 ## Fetching a deployed contract
 

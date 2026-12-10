@@ -27,7 +27,7 @@ By the version of Clarity of the original:
 
 ## What stays in Clarity
 
-A definition that Lucid cannot write stays in a `clarity { }` block, under a line that says why ([Clarity blocks, migrations and refusals](import.md#clarity-blocks-migrations-and-refusals)). Of the 46,338 definitions of the imported contracts, 122 do (0.3 %), besides the 26,209 forms run at deployment, which all do. By reason, the families that have at least one such block:
+A definition that Lucid cannot write stays in a `clarity { }` block, under a line that says why ([Clarity blocks](import.md#clarity-blocks)). Of the 46,338 definitions of the imported contracts, 122 do (0.3 %), besides the 26,209 forms run at deployment, which all do. By reason, the families that have at least one such block:
 
 | Reason | Families, estimated (95 % CI) | Deployments, estimated |
 |---|---:|---:|
