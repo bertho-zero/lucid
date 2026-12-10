@@ -78,6 +78,18 @@ What the maintainer does once, with their own accounts:
 - **The grammars follow the parser.** A change of the syntax (`src/lexer.rs`, `src/parser.rs`) changes [editors/tree-sitter-lucid/grammar.js](editors/tree-sitter-lucid/grammar.js) and its tests in the same step, with the generated parser, and the TextMate grammar of the VS Code extension, [editors/vscode/syntaxes/lucid.tmLanguage.json](editors/vscode/syntaxes/lucid.tmLanguage.json), with its tests; `test/parsed-refusals.txt` stays exact, and a reserved word of `src/names.rs` is a word of the tree-sitter grammar, highlighted by both.
 - **Real output in the documentation.** Every diagnostic or Clarity excerpt shown in the documentation is the actual output of the current compiler. Regenerate it when a message changes. Since v0.12, `tests/docs.mjs` checks it for the Lucid programs of README.md, SPEC.md and docs/ and the output shown next to them: write a program as ```` ```lucid ```` (or `lucid error`, `lucid fragment`, `lucid file=PATH`), see [Documentation snippets](docs/testing.md#documentation-snippets). A diagnostic whose program the page does not show gets it in an HTML comment, `<!-- lucid program F.luc` … `-->`, invisible on GitHub and compiled by the suite.
 
+## Writing the docs
+
+The pages of `docs/` are arranged by what the reader comes for: Start, Guides, The language, Using the compiler, Reference. A page of the language teaches; [Storage](docs/storage.md) is the model. Read it before you write one.
+
+- **A page** opens with a short title, then one sentence that says what it covers.
+- **A section** has a short noun or task title, one or two sentences on what the form is and when to use it, a small checked snippet, then the Clarity when it teaches something. Add a remark only if the reader needs it.
+- **Keep what someone writing or auditing a contract needs**: what aborts, what the compiler warns about, the pitfall that makes a bug, each in the section it applies to.
+- **Do not say everything.** Implementer precision (evaluation order, every edge case, the exact text of a refusal that a suite already checks, an internal error of a tool) goes to [SPEC.md](SPEC.md) when it is a rule of the language that SPEC lacks; otherwise it goes nowhere. A table or a list beats a paragraph that chains the rules.
+- **No meta and no history in a page that teaches or guides**: no test suites, measurements, timings, step numbers, "since v0.x" or "a candidate for". [How Lucid is verified](docs/verification.md) and [The mainnet, imported](docs/mainnet.md) hold the meta, [CHANGELOG.md](CHANGELOG.md) the history, [PLAN.md](PLAN.md) what comes next.
+- **The playground's interface** is said where the reader needs it, in a sentence; it is not described control by control.
+- **Judge a page by reading it.** There is no word count or code-ratio target. A step that changes a page rereads the whole section, not only the sentence it adds.
+
 ## Generated files
 
 - The parser of the tree-sitter grammar, `editors/tree-sitter-lucid/src/` but `scanner.c`, is generated from its `grammar.js` by `npm run generate --prefix editors/tree-sitter-lucid` (and by its `npm test`): commit it with the grammar.
