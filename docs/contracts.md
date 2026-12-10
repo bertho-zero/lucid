@@ -137,13 +137,12 @@ contract Shares {
 (print { event: "deployed", owner: OWNER })
 ```
 
-`init` runs after every declaration, wherever it is written: its forms come last in the Clarity, so every constant and every initial value is computed first, and none sees what `init` writes, even one written below it. A contract has one `init`, which takes no arguments: a deployment gives none.
+- **It runs last.** The forms of `init` come after every declaration in the Clarity, wherever `init` is written: no constant and no initial value sees what it writes.
+- **An exit stops the deployment.** When `require`, `x?`, `x ?? return e` or `x!` leaves, the contract is not created, and nothing that `init` did remains ([Exits in `init`](control-flow.md#exits-in-init)). `init` has no result, so `return` cannot leave it.
+- **An ignored `err` stops nothing.** A `Result` that `init` does not handle is refused, as in a function. `let _ = f();` ignores one on purpose: if it is an `err`, the deployment goes on.
+- **Post-conditions apply.** A deployment is a transaction: in deny mode, a transfer of the deployer's STX that no post-condition covers aborts it.
 
-An exit stops the deployment: `require`, `x?`, `x ?? return e` and `x!` are written as in a function, and when one leaves, the contract is not created and nothing that `init` did remains ([Exits in `init`](control-flow.md#exits-in-init)). `init` has no result: `return` cannot leave it, and its block ends without a value. A `Result` that it does not handle is refused, as in a function; `let _ = f();` ignores one on purpose, and then an `err` stops nothing: what `init` did before stays, and so does what a private function wrote before it returned the `err`. A public function of the contract that returns an `err` undoes its own writes, as in any call.
-
-A deployment is a transaction, and its post-conditions apply to what `init` moves: in deny mode, a transfer of the deployer's STX that no post-condition covers aborts the deployment.
-
-`init` is a word of the language only there, before `{`: `public fn init()` is a function like any other, and `init()` calls it, from `init` too.
+A contract has at most one `init`, which takes no arguments: a deployment gives none. Elsewhere, `init` is an ordinary name: `public fn init()` is a function like any other.
 
 ## Recursion
 
@@ -170,9 +169,9 @@ Ladder.luc:10:16: error: recursive call `steps → down → steps`: Clarity has 
     |                ^^^^^^^^^^^^
 ```
 
-A list is walked with `map`, `filter` and `fold` instead ([Lists](lists.md)); a function given to them counts as called. A constant, a `state` or the supply cap of a token cannot read itself either, through a function that reads it: `const LIMIT: uint = limit();`, with `limit` returning `LIMIT`, is a circular definition.
+A list is walked with `map`, `filter` and `fold` instead ([Lists](lists.md)); a function given to them counts as called. A constant, a `state` or the supply cap of a token cannot read itself through a function either: `const LIMIT: uint = limit();`, with `limit` returning `LIMIT`, is a circular definition.
 
-Clarity finds the cycles by the names that each definition writes, wherever they stand, and some of those names are no call. A function named like the property of a block that it reads, or `optional` with a parameter of type `uint?`, which Clarity writes `(optional uint)`, is a recursion for Clarity. The compiler says so, and another name is enough:
+Clarity finds a cycle by the names that a definition mentions, and some of them are no call: a function named `time` that reads `block.info(h).time`, or one named `optional` with a parameter of type `uint?`, which Clarity writes `(optional uint)`, is recursive for Clarity. The compiler says so, and another name is enough:
 
 ```lucid error
 contract Clock {

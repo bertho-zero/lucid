@@ -15,7 +15,7 @@ lucidc fmt - < Token.luc    # standard input to standard output, for an editor
 
 A file that the parser refuses is left as it is, with the errors that `lucidc` gives, and the exit status is 1. `--exclude PATH` leaves out a file or the files of a folder. A project that pins another version of the compiler is refused, as by `lucidc build`: another version may lay out the sources otherwise.
 
-An editor formats through the language server ([Editors](editors.md)). In the [playground](https://bertho-zero.github.io/lucid/playground/), *Format*, or Shift+Alt+F, lays out the Lucid file in the editor as `lucidc fmt` lays out a file, with the same formatter built into the page, and refuses a file that does not parse with the same error.
+An editor formats through the language server ([Editors](editors.md)), and the [playground](https://bertho-zero.github.io/lucid/playground/) with *Format*, or Shift+Alt+F, both as `lucidc fmt` does.
 
 ## The layout
 

@@ -59,7 +59,7 @@ The manifest that `lucidc new` writes:
 
 | Field | Content |
 |---|---|
-| `contracts` | The contracts written in Lucid: the `name` they are deployed under, by which other contracts call them, and their `source`; a name may be the id of a deployed contract that the project replaces, deployed at that id ([A contract deployed at an id](#a-contract-deployed-at-an-id)) |
+| `contracts` | The contracts written in Lucid: the `name` they are deployed under, by which other contracts call them, and their `source`; the name may be the id of a deployed contract that the Lucid replaces ([A contract deployed at an id](#a-contract-deployed-at-an-id)) |
 | `dependencies` | The contracts written in Clarity that they call, as `name` and `source` pairs ([Dependencies](#dependencies)), and those that `lucidc deps add` records as not deployed ([Fetching a deployed contract](#fetching-a-deployed-contract)) |
 | `out_dir` | The folder where `lucidc build` writes the Clarity to publish, one `<name>.clar` per contract ([Build outputs](#build-outputs)) |
 | `lucidc` | The exact version of the compiler that builds the project ([Pinning the compiler](#pinning-the-compiler)) |
@@ -139,7 +139,7 @@ A contract written in Clarity that a source calls is a dependency, given by its 
 ]
 ```
 
-The file `name.json` beside the `.clar` gives the epoch and the Clarity version of the contract: a published contract keeps its version forever, and Lucid calls one deployed in Clarity 2 as it is. The file is required for `ADDRESS.name`. A dependency whose source, or whose `.json` for `ADDRESS.name`, is missing refuses the build, at its `source` in the manifest. It may be the interface of the contract, as a Stacks node or the Clarinet SDK gives it: a Clarity source does not declare what its functions return, and the interface gives those types to the type checker.
+The file `name.json` beside the `.clar` gives the epoch and the Clarity version of the contract: a published contract keeps its version forever, and Lucid calls one deployed in Clarity 2 as it is. The file is required for `ADDRESS.name`. It may be the interface of the contract, as a Stacks node or the Clarinet SDK gives it: a Clarity source does not declare what its functions return, and the interface gives those types to the type checker.
 
 A contract written in Lucid is given by its source, `--dep NAME=File.luc`: it is compiled with the input and validated with it, and only the input is written. In a project, it belongs to `contracts`.
 
@@ -147,7 +147,7 @@ The boot contracts, `pox-5` among them, the sBTC token, registry and deposit, an
 
 ### A contract deployed at an id
 
-A contract written in Lucid may be named by the id of a deployed contract, `SP….vault`: it replaces that contract in the project, which `lucidc import SP….vault --into lucid.json` writes from a dependency ([Converting into a project](import.md#converting-into-a-project)).
+A contract written in Lucid may be named by the id of a deployed contract, `SP….vault`, to replace that contract in the project. `lucidc import SP….vault --into lucid.json` converts a dependency so ([Converting into a project](import.md#converting-into-a-project)).
 
 ```json
 "contracts": [
@@ -156,7 +156,13 @@ A contract written in Lucid may be named by the id of a deployed contract, `SP�
 ]
 ```
 
-The build deploys it at that id, in Clarinet's simnet, as it deploys a dependency: every contract that names `SP….vault` calls the Lucid, unchanged, and the Clarity is written to `out_dir` as `SP….vault.clar`. Clarinet lints no dependency, and does not report the errors of one, which the stages of Lucid have checked. In the contract, `.name` names a contract of that address, as Clarity reads it, which the compiler refuses: write its id. On chain, only the owner of the address can deploy a contract at that id. A dependency of the same id, or an id where Clarinet deploys a contract itself, a boot contract or the sBTC token, refuses the build; so does a Clarity dependency deployed in an earlier epoch that uses it, to call it or for a trait, which Clarinet deploys first and cannot move to epoch 4.1, which takes Clarity 7 only: convert that dependency first ([Converting into a project](import.md#converting-into-a-project)).
+The build deploys it at that id in Clarinet's simnet, so every contract that names `SP….vault` calls the Lucid, unchanged; its Clarity is written to `out_dir` as `SP….vault.clar`. On chain, only the owner of the address can deploy a contract at that id. In that contract, `.feed` would name a contract of the address `SP…`, not one of the project, so the compiler asks for its id, `'SP….feed`.
+
+The build refuses the id when:
+
+- a dependency has the same id;
+- Clarinet deploys a contract there itself, a boot contract or the sBTC token;
+- a Clarity dependency deployed in an earlier epoch uses the contract, to call it or for a trait: Clarinet deploys that dependency first, in its epoch, where the Lucid cannot be. Convert the dependency first.
 
 ## Fetching a deployed contract
 
@@ -171,9 +177,9 @@ deps/SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal.clar: SM3VDXK3WZZ
 { "name": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal", "source": "deps/SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal.clar", "publish_height": 328228 }
 ```
 
-It writes the source and the interface beside it, and keeps the rest of `lucid.json` as it is. The node is Hiro's for the network of the address, or the one of `--api URL`. A contract that the project has in Lucid, deployed at its id ([A contract deployed at an id](#a-contract-deployed-at-an-id)), is neither fetched nor added.
+It writes the source and the interface beside it, and keeps the rest of `lucid.json` as it is. The node is Hiro's for the network of the address, or the one of `--api URL`. A contract that the project has in Lucid at its id ([A contract deployed at an id](#a-contract-deployed-at-an-id)) is neither fetched nor added.
 
-A source may name a contract that was never deployed, as a value that it compares or stores: a token names the pool that will list it, a contract its next version. Clarity lets it, and so does `lucidc deps add`, which records the contract in `dependencies` instead of fetching it, wherever the source names it, a value or an argument of a call, since the chain deployed that source without the contract:
+A source may name a contract that was never deployed, as a value that it compares or stores: a token names the pool that will list it, a contract its next version. `lucidc deps add` records such a contract in `dependencies` instead of fetching it:
 
 ```text
 SP….token-pool: not deployed, named by SP….token: recorded in `dependencies`, not fetched
@@ -183,7 +189,7 @@ SP….token-pool: not deployed, named by SP….token: recorded in `dependencies`
 { "name": "SP….token-pool", "deployed": false }
 ```
 
-The build does not give it to Clarinet, which needs only the contracts that a source calls. Only the contract that you ask for must be deployed: otherwise nothing is written. The contracts named inside a tuple are followed too, `{ pool: 'SP….pool, … }`. When a dependency names one of the contracts of the project at the address that deploys the project in Clarinet's simnet (`ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM`), the build gives Clarinet the contract being built at that id, not the version that the node has.
+The build does not give it to Clarinet, which needs only the contracts that a source calls. The contract that you ask for must be deployed itself; otherwise nothing is written.
 
 `lucidc deps check` fetches the dependencies again, compares them with their files, writes nothing, and fails if a file differs from what is deployed, or if a contract recorded as not deployed has been deployed since:
 
@@ -192,42 +198,52 @@ $ lucidc deps check
 1 dependency of lucid.json, as deployed
 ```
 
-These two commands, `lucidc verify` and `lucidc import` are the only ones that use the network, through `curl`; a build reads the files, and names the command that fetches a missing one.
+`lucidc deps add`, `lucidc deps check`, `lucidc verify` and `lucidc import` are the only commands that use the network, through `curl`. A build reads the files, and names the command that fetches a missing one.
 
-The [playground](https://bertho-zero.github.io/lucid/playground/) fetches the same way. *Add dependency* takes the id, and writes what `lucidc deps add` writes; a dependency that `lucid.json` names but the project lacks offers *Fetch* beside its error, which writes its files where its entry says. Your browser asks Hiro's API of the network of the address, and the page writes nothing until every contract is fetched: a refusal, an error of the network or *Cancel* leaves the project as it was. *New project*, *Call a deployed contract…*, asks an id and fetches the contract into a new project, named after it and made once it is fetched, for the run panel to call; its simnet starts empty, not from the state of the contract on chain. A link `…/playground/#deployed=SP….name` opens that form with the id filled in, and nothing is fetched until you press *Fetch*. In the list of files, the dependencies stand under their own heading, a deployed contract by its name, its source read-only; the interface beside each is kept, as `lucidc deps add` writes it, and left out of the list. *Convert to Lucid*, above the contract fetched, writes it in Lucid as `lucidc import` does, in the project at its id or in a new project ([In the playground](import.md#in-the-playground)).
+The [playground](https://bertho-zero.github.io/lucid/playground/) fetches the same way, from your browser: *Add dependency* writes what `lucidc deps add` writes, and *New project*, *Call a deployed contract…*, fetches a contract into a new project for the run panel to call. Its simnet starts empty, not from the state of the contract on chain.
 
 ## Verifying a deployed contract
 
-`lucidc verify ADDRESS.name` says whether a deployed contract is the Clarity that the project compiles. It compiles the contract of `lucid.json` whose name is the name of the id, as `lucidc build` compiles it but without Clarinet, which does not change the text; it fetches the source deployed and its Clarity version from the node, as `lucidc deps add` does; and it compares them:
+`lucidc verify ADDRESS.name` says whether a deployed contract is the Clarity that the project compiles. It compiles the contract of `lucid.json` named like the id, fetches the deployed source from the node, and compares them:
 
 ```text
 $ lucidc verify SP….clarity-coin
 SP….clarity-coin: identical: the Clarity that lucidc 0.17.0 compiles from `clarity-coin` of lucid.json, byte for byte (1344 bytes), deployed in Clarity 7 at height …
 ```
 
-The verdict is also the exit status, so that a script tells them apart:
+The verdict is also the exit status:
 
 | Verdict | Exit status | What it means |
 |---|---|---|
-| `identical` | 0 | The source deployed is the Clarity compiled, byte for byte, deployed in Clarity 7 |
-| `equivalent` | 3 | The same tokens of Clarity, comments, whitespace and the commas of tuples aside: the same code, which behaves the same. Each call that loads a contract pays for its length, in `read_length` and in runtime, so the command says how many bytes more or fewer the deployed contract costs |
-| `different` | 2 | Another program: the command names the first definition that differs, `define-public transfer`, with its line in each text, and says whether the interface differs too, compared with the one that the type checker infers. The same text deployed in another version of Clarity is different too, since that version may read it otherwise |
+| `identical` | 0 | The deployed source is the compiled Clarity, byte for byte, deployed in Clarity 7 |
+| `equivalent` | 3 | The same code, comments, whitespace and the commas of tuples aside. It behaves the same, but each call that loads the contract pays for its length: the command says how many bytes more or fewer it costs |
+| `different` | 2 | Another program, or the same text deployed in another version of Clarity. The command names the first definition that differs, and says whether the interface differs too |
 
-Only `identical` is a success. An error exits with 1: a contract that the node does not have, the network, a project that does not compile.
+Only `identical` is a success; an error exits with 1. The verdict is that of the compiler that runs, so run the one that the manifest pins: any other refuses the project ([Pinning the compiler](#pinning-the-compiler)).
 
-The verdict is that of the compiler that runs, so it must be the one that the manifest pins: another version refuses the project with the message of `lucidc build` ([Pinning the compiler](#pinning-the-compiler)). Without a pin, a verdict other than `identical` reminds you that another version may have compiled the deployed contract.
+`--contract NAME` gives the contract of `lucid.json` deployed under another name, `token` for `SP….token-v2`.
 
-`--contract NAME` gives the contract of `lucid.json` deployed under another name, `token-v2` for the contract that the manifest names `token`. A contract that the manifest names by the id itself is the one compared, before the one named `token`.
-
-The comparison uses the `doc_comments` of `lucid.json`. A doc comment is a comment in the Clarity, so another mode gives the same tokens in other bytes: when the verdict is `equivalent`, the command compiles the contract in the two other modes, and says which one gives the bytes deployed:
+The comparison uses the `doc_comments` of `lucid.json`: a doc comment is a comment in the Clarity, so another mode changes the bytes but not the code. When the verdict is `equivalent`, the command compiles the contract in the other modes, and says which one gives the deployed bytes:
 
 ```text
 identical with "doc_comments": "full"; the manifest says "none"
 ```
 
-The verdict stays `equivalent` until `lucid.json` says `"doc_comments": "full"`.
+Set that mode in `lucid.json` to get `identical`.
 
-`--message-format json` writes the verdict as one JSON object on standard output, `{"schema":1,"type":"verify",…}`: the `id` and the `contract`, the `verdict`, the `compiler`, `doc_comments` with the mode of the manifest and `identical_with`, the length of each text in `bytes`, what the node gave in `deployed` (`clarity_version`, `epoch`, `publish_height`), `first_difference` (`definition`, `deployed_line`, `compiled_line`), or `null`, and `interface_differs`. An error is written as the JSON diagnostics of every command, on standard error ([Diagnostics as JSON](#diagnostics-as-json)).
+`--message-format json` writes the verdict as one JSON object on standard output, `{"schema":1,"type":"verify",…}`:
+
+| Key | Content |
+|---|---|
+| `id`, `contract` | The id verified, and the name of the contract in `lucid.json` |
+| `verdict`, `compiler` | The verdict, and the version of lucidc |
+| `doc_comments` | `manifest`, the mode of `lucid.json`, and `identical_with`, the mode that gives the deployed bytes, or `null` |
+| `bytes` | The length of each text: `deployed`, `compiled` |
+| `deployed` | What the node gave: `clarity_version`, `epoch`, `publish_height` |
+| `first_difference` | `definition`, `deployed_line`, `compiled_line`, or `null` |
+| `interface_differs` | Whether the interface differs |
+
+An error is written as the JSON diagnostics of every command, on standard error ([Diagnostics as JSON](#diagnostics-as-json)).
 
 ## Error messages
 

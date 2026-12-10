@@ -32,19 +32,19 @@ A warning links to its section of [Warnings](warnings.md), and an unused name is
 `lucidc lsp` speaks the Language Server Protocol on its standard input and output. An editor starts it as a program, and it is the compiler itself, of the version that the editor finds. It:
 
 - checks each `.luc` document as it is typed, saved or not, through every stage of Lucid, with the other open documents;
-- runs Clarinet when a document is saved, in the background, as `lucidc check` does; an [`init`](contracts.md#code-run-at-deployment) that stops the deployment there has its error at `init`;
+- runs Clarinet when a document is saved, in the background, as `lucidc check` does;
 - checks again what a file changed on disk concerns, a module, a Clarity dependency or a `lucid.json`, when the editor watches the files;
 - formats, as `lucidc fmt -`;
-- gives the hover of a name: its declaration, its type and its doc comment; for a function of another contract, its signature; for the standard library, its Lucid form and its Clarity; for the keyword `init`, what it does;
-- shows types inside the text, as inlay hints: the type that a public or read-only function publishes when it is not the one it declares, and the type of a `let` or a `const` written without one;
+- gives the hover of a name: its declaration, its type and its doc comment; for a function of another contract, its signature; for the standard library, its Lucid form and its Clarity;
+- shows types inside the text, as inlay hints: the type that a function publishes when it is not the one it declares ([below](#the-type-a-function-publishes)), and the type of a `let` or a `const` written without one;
 - goes to the definition of a name, across the files, the contracts of the project and the Clarity dependencies;
-- gives the outline of a document, `init` in it as a constructor; the completion after `.`, and of the names in scope and the words of the place, `init` among the declarations of a contract that has none; the signature of the call being written; and the kind of each name for its colour.
+- gives the outline of a document, the completion after `.` and of the names in scope, the signature of the call being written, and the kind of each name for its colour.
 
-A document belongs to the project of the nearest `lucid.json` that lists it, and the whole project is checked, the errors of that manifest shown on it at their place; a contract that no manifest lists is checked alone, as `lucidc check FILE.luc` does. The client can pass `{"clarinetOnSave": false}` in its `initializationOptions` so that Clarinet does not run on save, and `{"inlayHints": {"published": false, "bindings": false}}` to leave out either kind of inlay hint. References and renaming are not there yet.
+A document belongs to the project of the nearest `lucid.json` that lists it, and the whole project is checked, the errors of the manifest included; a contract that no manifest lists is checked alone, as `lucidc check FILE.luc` does. In its `initializationOptions`, a client can pass `{"clarinetOnSave": false}` so that Clarinet does not run on save, and `{"inlayHints": {"published": false, "bindings": false}}` to leave out either kind of inlay hint. References and renaming are not there yet.
 
 ### The type a function publishes
 
-Clarity gives a function the type of its body, not the return type that Lucid declares: that inferred type is the interface of the contract, the one that Clarinet shows and that other contracts see. Lucid checks that the body fits the declared type, and the two can still differ, by a side that no value constructs or by a bound narrower than declared. Here `deposit` never returns an error:
+Clarity gives a function the type of its body, not the return type that Lucid declares, and that type is the interface that other contracts see. Lucid checks that the body fits the declared type, but the two can still differ: by a side that no value constructs, or by a bound narrower than declared. Here `deposit` never returns an error:
 
 ```lucid
 contract Vault {
@@ -67,7 +67,13 @@ public fn deposit(amount: uint): Result<bool, uint> ⇒ Result<bool, _> {
     let net: uint = amount - FEE;
 ```
 
-The hover of `deposit` gives its declaration, then `Published: Result<bool, _>` and why: `err(…)` never constructed. `_` is a side that Clarity could not determine, which any type admits. The difference is legal, and often what was meant; the hint is there so that the interface is never a surprise. A function that publishes what it declares shows nothing; neither does a private function, which no other contract calls. Where the checker leaves part of a type to Clarinet, the hint shows `…`, or `≤` before the bound it knows.
+The hover of `deposit` adds `Published: Result<bool, _>` and why: `err(…)` never constructed. The difference is legal, and often what was meant; the hint is there so that the interface is never a surprise. A function that publishes what it declares shows nothing, nor does a private function, which no other contract calls.
+
+| In a hint | Meaning |
+|---|---|
+| `_` | A side that Clarity could not determine, which any type admits |
+| `…` | A part that the type checker leaves to Clarinet |
+| `≤` before a type | A part that the type checker only bounds, by that type |
 
 ## Neovim and Helix
 

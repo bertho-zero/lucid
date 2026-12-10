@@ -1,33 +1,33 @@
 # Migration notes
 
-How to move a project to a newer version of Lucid. Since v0.11, an abandoned form is refused, so the compiler points at each place to change, with a message that gives the new one but for `interface` in v0.16; these notes collect the rules. What each version changed, and why, is in [CHANGELOG.md](../CHANGELOG.md).
+How to move a project to a newer version of Lucid. Since v0.11, the compiler refuses an abandoned form at each place to change, and its message gives the new one, but for `interface` in v0.16; these notes collect the rules. What each version changed, and why, is in [CHANGELOG.md](../CHANGELOG.md).
 
 ## From v0.16 to v0.17
 
-v0.17 brings contracts of mainnet to Lucid: `lucidc import` writes a Lucid project from a deployed contract or a Clarity file, `lucidc verify` compares a deployed contract with the Clarity of the project, the editor shows the type that a function publishes, and the playground converts a contract. Two rules of naming change: a name of another contract is written as that contract publishes it, and a field in capitals as it is published. The published Clarity does not change. Two things that 0.16 accepted are refused or reported; the other changes refuse the same programs as 0.16, at another place, or accept what 0.16 refused ([CHANGELOG](../CHANGELOG.md#0170--the-mainnet-in-lucid)).
+The published Clarity does not change. Two things that 0.16 accepted are refused or reported; the other rows refuse the same programs at another place, or accept what 0.16 refused. What 0.17 adds, `lucidc import` and `lucidc verify` among it, is in the [CHANGELOG](../CHANGELOG.md#0170--the-mainnet-in-lucid).
 
 | v0.16 | v0.17 | See |
 |---|---|---|
-| A name of another contract in mixed case, between backticks: a contract, ``.`zvstBTC` ``; a trait imported, ``import { `dispatcherTrait` as Dispatcher } from .traits;``; a function or a method called, ``.legacy_oracle.`getRawValue`()``, ``t.`dispatchCall`(1)`` | Written as that contract publishes it, capitals included, each `-` still written `_`: `.zvstBTC`, `import { dispatcherTrait as Dispatcher } from .traits;`, `.legacy_oracle.getRawValue()`, `t.dispatchCall(1)`. The backticks are refused, with the spelling to write; they stay for a name that no spelling gives, `` `a_sum` ``, `` `slice?` `` | [Names of other contracts](naming.md#names-of-other-contracts) |
-| `@allow(unused-binding)` before a binding read only in a tuple of a `clarity` block, `{x: fee, y: b}`, which `unused-binding` reported as never read | The binding is read there, and nothing is reported: the `@allow` silences nothing, and `unused-allow` reports it. Remove it | [`unused-allow`](warnings.md#unused-allow) |
-| A field in capitals, `{ MASK: uint }` or `struct Flags { MASK: uint }`: refused, `` all capitals are reserved for constants; write `mask` `` | Written as published, as a constant is: `{ MASK: uint }`, read `x.MASK`, as 0.16 already read a field of another contract's result, `.oracle.get_flags().L`. Between backticks, `` `MASK` ``, it stays refused; a field in mixed case keeps them, `` `Raw_Field` `` | [Constants and type names](naming.md#constants-and-type-names) |
-| A name whose Clarity spelling starts with `u` and a digit, `u2_share`, `u1x`, a field `u1`, `@name("u9")`, a contract `.u1_token`: compiled, then refused by Clarinet in the Clarity written, `invalid character, '-', in uint literal` for `u2-share`, with the origin `clarinet` | Refused by lucidc where it is declared, or at the contract named, `` `u2_share` becomes `u2-share`, which is read by Clarity as a uint literal, `u` and a digit: the deployment would fail; rename the parameter, for example `u_2_share` `` | [Names in snake_case](naming.md#names-in-snake_case) |
-| A `Trait<I>` value where a `principal` is declared, `return ok(t);`: refused by Clarinet on the copy that checks the annotations, `` Lucid annotation: expecting expression of type 'principal' … ``, at the function | Refused by the type checker at the value: `contract.of(t)` gives the principal of the contract that `t` designates | [A trait as a parameter](imports.md#a-trait-as-a-parameter) |
-| `x??` with no default value after it: `` expected an expression, found `;` `` | At the operator: `` `x??` is read as `x ?? …`, the operator `??` without its default value (found `;`); two propagations are written `(x?)?` `` | [Passing an error on](errors.md#passing-an-error-on) |
+| A name of another contract in mixed case, between backticks: ``.`zvstBTC` ``, ``.legacy_oracle.`getRawValue`()`` | Written as that contract publishes it, without backticks, which are refused: `.zvstBTC`, `.legacy_oracle.getRawValue()` | [Names of other contracts](naming.md#names-of-other-contracts) |
+| `@allow(unused-binding)` before a binding read only in a tuple of a `clarity` block | The binding is read, so `unused-allow` reports the `@allow`: remove it | [`unused-allow`](warnings.md#unused-allow) |
+| A field in capitals, `{ MASK: uint }`: refused | Accepted, written as published, read `x.MASK` | [Constants and type names](naming.md#constants-and-type-names) |
+| A name whose Clarity spelling starts with `u` and a digit, `u2_share`: refused by Clarinet | Refused by lucidc where it is declared | [Names in snake_case](naming.md#names-in-snake_case) |
+| A `Trait<I>` value where a `principal` is declared: refused by Clarinet | Refused by the type checker at the value: write `contract.of(t)` | [A trait as a parameter](imports.md#a-trait-as-a-parameter) |
+| `x??` without a default value: `` expected an expression `` | Refused at the operator; two propagations are written `(x?)?` | [Passing an error on](errors.md#passing-an-error-on) |
 
-A project pinned to 0.16.0 keeps its published Clarity. To move it: write the names of other contracts without their backticks, remove an `@allow(unused-binding)` that `unused-allow` reports, pin `"lucidc": "0.17.0"`, review the differences with `lucidc build --check` (none), then rewrite with `lucidc build`. The VS Code extension 0.17 goes with `lucidc` 0.17 ([Editors](editors.md)).
+A project pinned to 0.16.0 keeps its published Clarity. To move it: remove the backticks around the names of other contracts and the `@allow(unused-binding)` that `unused-allow` reports, pin `"lucidc": "0.17.0"`, review the differences with `lucidc build --check` (none), then rewrite with `lucidc build`. The VS Code extension 0.17 goes with `lucidc` 0.17 ([Editors](editors.md)).
 
 ## From v0.15 to v0.16
 
-v0.16 makes the playground a project, and changes the language in one word: a trait is declared with `trait`. The published Clarity does not change. Two things that 0.15 accepted are refused; the other changes refuse the same programs as 0.15, at another place ([CHANGELOG](../CHANGELOG.md#0160--the-playground-as-a-project)).
+A trait is declared with `trait`. The published Clarity does not change. Two things that 0.15 accepted are refused; the other rows refuse the same programs at another place ([CHANGELOG](../CHANGELOG.md#0160--the-playground-as-a-project)).
 
 | v0.15 | v0.16 | See |
 |---|---|---|
-| `interface feed { … }` | `trait feed { … }`, a plain rename. 0.16 refuses `interface` there as `` unknown declaration `interface` ``, with no message that names `trait`; `interface` is now an ordinary name | [Traits](imports.md#traits) |
-| `trait` as a name: a parameter, a binding, a field | Refused: `trait` is a keyword. Rename it, as the error says, `trait_value` for example; before a parameter, `@name("trait")` keeps the name that it publishes | [Collisions](naming.md#collisions) |
-| An error of `lucid.json` without a position, `lucidc: error: <path>/lucid.json: …` | At the key or the value that it is about, `<path>/lucid.json:LINE:COLUMN: error: …`, the line underlined; as JSON, with its `file` and its `range` | [Error messages](project.md#error-messages) |
-| A Clarity dependency that the project lacks, refused when the build copied it for Clarinet, without a position (but `ADDRESS.name`, refused before Clarinet already) | Refused by the analysis, before Clarinet, at its `source` in `lucid.json` | [Dependencies](project.md#dependencies) |
-| A recursion refused by Clarinet, `detected interdependent functions (…)`, at the start of the contract, with the origin `clarinet` | Refused by the type checker at the call that closes the cycle, `` recursive call `steps → down → steps` ``, with the origin `types` | [Recursion](contracts.md#recursion) |
+| `interface feed { … }` | `trait feed { … }`. 0.16 refuses `interface` as `` unknown declaration `interface` ``, without naming `trait` | [Traits](imports.md#traits) |
+| `trait` as a name: a parameter, a binding, a field | Refused, since `trait` is a keyword: rename it; before a parameter, `@name("trait")` keeps the published name | [Collisions](naming.md#collisions) |
+| An error of `lucid.json`, without a position | At the key or the value that it is about, `lucid.json:LINE:COLUMN` | [Error messages](project.md#error-messages) |
+| A Clarity dependency that the project lacks, refused by Clarinet | Refused before Clarinet, at its `source` in `lucid.json` | [Dependencies](project.md#dependencies) |
+| A recursion, refused by Clarinet at the start of the contract | Refused by the type checker at the call that closes the cycle | [Recursion](contracts.md#recursion) |
 
 A project pinned to 0.15.0 keeps its published Clarity. To move it: rename `interface` to `trait`, and any name `trait`, pin `"lucidc": "0.16.0"`, review the differences with `lucidc build --check` (none, unless a renamed `trait` is published), then rewrite with `lucidc build`. The VS Code extension 0.16 goes with `lucidc` 0.16 ([Editors](editors.md)).
 

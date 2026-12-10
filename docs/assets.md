@@ -145,7 +145,7 @@ An `as contract` or `restrict assets` block is a `Result<T, uint>`, where `T` is
 
 | When | The block gives | What the body did |
 |---|---|---|
-| The body ends within the allowances | `ok(v)`, `v` the value of the body, `true` when it ends with `;`, a response included ([below](#the-end-of-the-body)) | Kept |
+| The body ends within the allowances | `ok(v)`, `v` the value of the body, or `true` when it ends with `;`; `v` may be a response ([The end of the body](#the-end-of-the-body)) | Kept |
 | An allowance is exceeded | `err(i)`, `i` the index of the first exceeded allowance, from 0 | Undone: transfers, writes, events |
 | An asset leaves that no allowance covers | `err(128)` | Undone |
 | The body leaves the function, with `?`, `require`, `?? return` or a guard | Nothing: the function returns the exit value | Kept by the block, and undone if a public function then returns `err` |
@@ -194,7 +194,14 @@ Vault.luc:9:13: error: return is not accepted at the end of the body of `as cont
    |             ^^^^^^
 ```
 
-A body that ends with a response, the transfer or the call that it makes last, gives that response as its value: the block is a `Result<Result<T, E>, uint>`, `ok(r)` with `r` the response of the body when the allowances held, and `err(i)` when one was exceeded. The two errors stay apart: a transfer of 0 µSTX at the end of the body gives `ok(err(3))`, the first allowance exceeded `err(0)`. Most bodies end with `?`, `stx.transfer(…)?`, so that the error of the transfer leaves the function and the block is a `Result<bool, uint>`. Reading the response serves a function that returns what a call answered:
+A body that ends with a response, the transfer or the call that it makes last, gives that response as its value:
+
+| The body ends with | The block is | It gives |
+|---|---|---|
+| `stx.transfer(…)?` | `Result<bool, uint>` | `ok(true)`, or `err(i)` when an allowance is exceeded; an error of the transfer leaves the function |
+| `stx.transfer(…)` | `Result<Result<bool, uint>, uint>` | `ok(r)`, `r` the response of the transfer, `ok(err(3))` for a transfer of 0 µSTX; or `err(i)` when an allowance is exceeded |
+
+Most bodies end with `?`. Without it, the two errors stay apart, which serves a function that returns what a call answered:
 
 ```lucid
 contract Relay {
@@ -215,9 +222,9 @@ contract Relay {
     paid))
 ```
 
-Clarity refuses a response in the body of `as-contract?` and `restrict-assets?`, the last expression included: the compiler carries it out of the block as an optional, `(some r)`, and takes it back with `unwrap-panic`, which cannot abort there. Under `?`, `!` and `?? return e`, the operator applies to the block, then `unwrap-panic`, as above; anywhere else, a `match` gives the `Result<Result<T, E>, uint>`. The same holds in `restrict assets`, where the body often ends with the call that the block watches.
+Clarity refuses a response as the value of `as-contract?`: the compiler carries it out of the block as `(some r)`, and takes it back with `unwrap-panic`, which cannot abort there. `restrict assets` works the same way.
 
-When the `?` at the end of the body is forgotten, the response is still there one step further, where the block is read, and the compiler says where it comes from:
+When the `?` at the end of the body is forgotten, the response turns up where the block is read, and the compiler says where it comes from:
 
 <!-- lucid program Vault.luc
 contract Vault {

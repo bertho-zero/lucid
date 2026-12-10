@@ -1,6 +1,6 @@
 # Getting started
 
-This page installs the compiler, `lucidc`, starts a project, builds it into Clarity and checks it. To try Lucid without installing anything, open the [playground](https://bertho-zero.github.io/lucid/playground/): it builds a project with the same compiler in the browser, the templates of `lucidc new` among its examples; Clarinet checks and lints its Clarity as in `lucidc build`, and the Clarinet SDK runs its contracts in a simnet, their arguments and their results written in Lucid. *Download project* gives the project as it stands there, laid out as `lucidc new` writes it.
+This page installs the compiler, `lucidc`, starts a project, builds it into Clarity and checks it. To try Lucid without installing anything, open the [playground](https://bertho-zero.github.io/lucid/playground/), which runs the same compiler in the browser ([The playground](#the-playground)).
 
 ## Install
 
@@ -72,14 +72,14 @@ The compiler is also a language server, `lucidc lsp`, which gives errors as you 
 
 ## The playground
 
-The [playground](https://bertho-zero.github.io/lucid/playground/) is a project in the browser. lucidc, compiled to WebAssembly, builds it on each change as `lucidc build` builds it; Clarinet's check, built for WebAssembly from its source, validates and lints its Clarity, and the Clarinet SDK for the Web runs its contracts in a simnet, both under the GPL-3.0, their sources on the [licences page](https://bertho-zero.github.io/lucid/licences/). Both load once the compiler has built the project, or by a button when the browser asks to save data.
+The [playground](https://bertho-zero.github.io/lucid/playground/) is a project in the browser. lucidc, compiled to WebAssembly, builds it as you type, as `lucidc build` does; Clarinet's check validates and lints its Clarity, and the Clarinet SDK runs its contracts in a simnet, their arguments and their results written in Lucid. Both are under the GPL-3.0, their sources on the [licences page](https://bertho-zero.github.io/lucid/licences/).
 
-- **A Clarity contract in Lucid.** *New project*, *Convert a contract…*, takes the id of a deployed contract or its Clarity, pasted, opened or dropped on the page, and converts it as `lucidc import` does, the original beside it: its Clarity tab says *same interface* while it is, and its warnings are lints on the original. Its link, `#convert=SP….name`, converts it again ([In the playground](import.md#in-the-playground)).
-- **Your work stays in this browser.** Each example keeps a draft of your changes; *Save as project* copies it into a project of yours, and *New project* starts one: empty, a contract converted, or a deployed contract to call, the last two from a form in place of the project shown, which *Cancel* gives back. A project is renamed and deleted from the bar, *Undo* taking a deletion back; open in two tabs, each shows what the other changes; its calls in the run panel are offered to replay when you come back to it. When the storage of the browser is full, the page says so, and the changes stay in the page until a write succeeds.
-- **A link carries the changes**, compressed, up to 8,000 characters, and opens as a new project in another browser. Past that, *Copy link* says so, and *Download* gives the project, laid out as `lucidc new` writes it and pinned to the compiler of the page, which `lucidc build` builds to the same Clarity.
-- **A deployed contract** is fetched by your browser from Hiro's API of its network, as `lucidc deps add` fetches it ([Fetching a deployed contract](project.md#fetching-a-deployed-contract)), and *Convert to Lucid*, above a Clarity file, converts it as `lucidc import` does; *Convert all to Lucid*, on the heading *Dependencies*, converts the contract and those that it names, each at its id. *Undo* takes a conversion back. The simnet starts empty, not from the state of the contract on chain.
-- **The line under the bar** says what the last action did, or why it did nothing, the whole of a long message in its tooltip. *Problems*, a tab beside *Validate and run*, lists the errors and warnings of lucidc and Clarinet by file and by rule, each place with its line, and `?` to the section of [Warnings](warnings.md) of each warning.
-- **The keyboard.** In the editor, Tab indents; Esc, then Tab, leaves it. Shift+Alt+F formats the Lucid file, as `lucidc fmt` does ([Formatting](formatting.md)).
+- **Start** from an example, the templates of `lucidc new` among them, or with *New project*: an empty project, a deployed contract to call, or a Clarity contract converted as `lucidc import` converts it ([In the playground](import.md#in-the-playground)).
+- **Keep your work.** It stays in this browser: an example keeps a draft of your changes, and *Save as project* makes it a project of yours.
+- **Share it.** A link carries the changes, up to 8,000 characters. *Download* gives the project, laid out as `lucidc new` writes it, which `lucidc build` builds to the same Clarity.
+- **Call a deployed contract.** *Add dependency* fetches it as `lucidc deps add` does ([Fetching a deployed contract](project.md#fetching-a-deployed-contract)). The simnet starts empty, not from the state of the contract on chain.
+- **Read the diagnostics.** *Problems* lists the errors and warnings of lucidc and Clarinet, each at its line, and links each warning to its section of [Warnings](warnings.md).
+- **Format.** Shift+Alt+F lays out the Lucid file as `lucidc fmt` does. In the editor, Tab indents; Esc, then Tab, leaves it.
 
 ## Where to go next
 

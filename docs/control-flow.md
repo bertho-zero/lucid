@@ -205,7 +205,7 @@ An exit from the body follows the rule of the allowances: if one is already exce
 
 ## Exits in `init`
 
-In [`init`](contracts.md#code-run-at-deployment), the code that the contract runs at deployment, an exit stops the deployment: `require(c, e)` is an `asserts!`, `x?` a `try!`, `x ?? return e` an `unwrap!`, and `x!` an `unwrap-panic`, at the top level of the contract. When one leaves, the contract is not created, nothing that `init` did remains, and its value, which any type may have, is only the error of the transaction. A guard cannot be written with `return`, which has nowhere to go:
+In [`init`](contracts.md#code-run-at-deployment), the code run at deployment, an exit stops the deployment: the contract is not created, and nothing that `init` did remains. The exits are those of a function, `require(c, e)`, `x?`, `x ?? return e` and `x!`, with an exit value of any type, which is only the error of the transaction. `return` has nowhere to go:
 
 <!-- lucid program Launch.luc
 contract Launch {
@@ -227,7 +227,7 @@ Launch.luc:6:13: error: `init` has no result, and `return` cannot leave it: to s
 
 `require(block.height <= 1_000_000, err(1));` says it.
 
-`lucidc` checks a contract by having Clarinet deploy it, in a chain of its own, so `init` runs there, deployed by the first account of Clarinet's devnet. An exit there stops the check, and the error stands at `init`, with the deployer and the value of the exit:
+To check a contract, `lucidc` has Clarinet deploy it in a simnet of its own, from the first account of the devnet: `init` runs there too, and an exit refuses the contract, at `init`:
 
 <!-- lucid program Owned.luc
 contract Owned {

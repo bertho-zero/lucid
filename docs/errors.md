@@ -125,7 +125,7 @@ public fn deposit(amount: uint): Result<bool, uint> {
 
 In a function that returns a `Result`, `?` on an optional would leave with `none`, which is not a response: the compiler refuses it and asks for `?? return err(…)`.
 
-A value nested twice, such as a response that holds another one, takes `?` twice, written `(x?)?`. Written together, `x??` is the default operator `??` of the next section, and with no default value after it the compiler says so and gives `(x?)?`.
+A value nested twice, such as a response that holds another one, takes `?` twice, written `(x?)?`. Written together, `x??` is the operator `??` of the next section: without a default value after it, the compiler says so and gives `(x?)?`.
 
 ## A default value
 

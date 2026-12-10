@@ -46,7 +46,7 @@ A digit stays where it is written, and an acronym is a word like any other. To m
 | `sip_010_trait`, `sip010_trait` | `sip-010-trait`, `sip010-trait` |
 | `amount_1`, `amount1` | `amount-1`, `amount1` |
 
-A name does not start with `u` and a digit: Clarity reads `u2` as a number, and `u2-share` as a number that fails at its `-`, so that the deployment would fail. Such a name is refused where it is declared, a field or `@name("…")` included, with a spelling that Clarity reads as a name, `u_2_share` (→ `u-2-share`). A contract may be deployed under such a name, but no Clarity source can name it, and a reference to it is refused too:
+A name cannot start with `u` and a digit, which Clarity reads as a number: `u2_share` would publish `u2-share`, and the deployment would fail. The compiler refuses such a name wherever it is declared, a field and `@name` included, and gives a spelling that Clarity reads as a name:
 
 <!-- lucid program Vault.luc
 contract Vault {
@@ -103,7 +103,7 @@ In a `clarity { … }` block, the text is Clarity, and Clarity names are written
 
 ## Constants and type names
 
-The case of a name tells its class. A constant is written in capitals, `ERR_NOT_FOUND`, and published as written, as Clarity contracts name their constants; so is a field in capitals, `MASK`. A type name is written in PascalCase: a struct, a type alias, a trait alias and the `contract` label. Everything else that the contract declares is in snake_case; a name of another contract is written as that contract publishes it ([Names of other contracts](#names-of-other-contracts)).
+The case of a name tells its class. A constant is written in capitals, `ERR_NOT_FOUND`, and published as written, as Clarity contracts name their constants; so is a field in capitals, `{ MASK: uint }`, read `entry.MASK`. A type name is written in PascalCase: a struct, a type alias, a trait alias and the `contract` label. Everything else that the contract declares is in snake_case; a name of another contract is written as that contract publishes it ([Names of other contracts](#names-of-other-contracts)).
 
 ```lucid
 contract Registry {
@@ -199,7 +199,7 @@ public fn give(id: uint, to: principal): Result<bool, uint> {
     (as-contract? ((with-nft current-contract "Megapont-Ape-Club" (list id))) (try! (nft-transfer? Megapont-Ape-Club id current-contract to)))))
 ```
 
-`@name` stands before a function, a `state`, a `map`, a token, a constant or a parameter; the Clarity uses the published name everywhere, the string of an allowance included. It is not written before `contract`, whose deployment name has [its own rule](#deployment-name), nor on a field: a field whose name has no Lucid spelling is declared between backticks, `` { `Raw_Field`: uint } ``, and read the same way, `` entry.`Raw_Field` ``. A field in capitals is written as published, as a constant is: `{ MASK: uint }` declares the field `MASK`, and `entry.MASK` reads it.
+`@name` stands before a function, a `state`, a `map`, a token, a constant or a parameter; the Clarity uses the published name everywhere, the string of an allowance included. It is not written before `contract`, whose deployment name has [its own rule](#deployment-name), nor on a field: a field whose name has no Lucid spelling is written between backticks, `` { `Raw_Field`: uint } ``, `` entry.`Raw_Field` ``.
 
 ## The `_` prefix: a binding ignored on purpose
 
@@ -226,7 +226,7 @@ The prefix goes on a parameter, a `let` and a binder of `match` or `if let`: `le
 
 ## Names of other contracts
 
-A contract, its functions and its traits are written as that contract publishes them, each `-` written `_`, since `-` is a minus: `.legacy_oracle` for `.legacy-oracle`, `get_asset_price` for `get-asset-price`, and capitals as they are, `.zvstBTC`, `getRawValue`, `PRICE`. Nothing is published there, and a spelling that names nothing is refused, so no rule of case applies. Only a name that no spelling gives is written between backticks: `` `a_sum` ``, whose `_` would be read as a `-`, `` `slice?` ``, or a word of the language. A field of the result follows the rule of fields: `` `Raw_Field` `` between backticks, `L` as written.
+A contract, its functions and its traits are written as that contract publishes them, each `-` written `_`, since `-` is a minus: `.legacy_oracle` for `.legacy-oracle`, `get_asset_price` for `get-asset-price`. Capitals stay as they are, `.zvstBTC`, `getRawValue`: the name is not yours to publish, and the compiler checks that it exists. Backticks are only for a name that no spelling gives: `` `a_sum` ``, whose `_` would be read as a `-`, `` `slice?` ``, or a word of the language.
 
 ```lucid
 contract Client {
@@ -248,7 +248,7 @@ contract Client {
   (get Raw_Field (contract-call? .legacy-oracle getRawValue)))
 ```
 
-A field in capitals is read as written, `.oracle.get_flags().L`.
+A field of the result follows the rule of fields: `` `Raw_Field` `` between backticks, a field in capitals as written, `.oracle.get_flags().L`.
 
 The compiler checks each such name against the contracts it knows: those of the project, the dependencies, and the contracts that Clarinet provides. A name that matches none is refused, with the close one:
 
