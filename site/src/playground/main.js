@@ -25,9 +25,10 @@
 // A deployed contract is fetched as `lucidc deps add` fetches it (v0.16, step 16b-3), from the API
 // of Hiro of its network, which answers any origin: the module decides what to fetch and what to
 // write (`lucid_deps`), the page asks the network, and writes nothing until every contract is
-// fetched and checked. *Call a deployed contract…*, in the select with *Empty*, opens that form
-// over the project shown, and makes a project, named after the contract, once it is fetched (step
-// 17k); a link `#deployed=SP….name` fills it in, and nothing is fetched until the reader asks.
+// fetched and checked. *Call a deployed contract…*, in the select with *Empty*, opens that form in
+// place of the project shown (step 17m), and makes a project, named after the contract, once it is
+// fetched (step 17k); a link `#deployed=SP….name` fills it in, and nothing is fetched until the
+// reader asks.
 //
 // *Format* lays out the Lucid file in the editor as `lucidc fmt` lays out a file (v0.16, step 16d),
 // by the compiler (`lucid_format`): one edit of the text area, which its undo takes back.
@@ -53,7 +54,7 @@ import checkUrl from '../generated/clarinet_bg.wasm?url';
 import dataUrl from '../generated/playground.json?url';
 import wasmUrl from '../generated/lucidc.wasm?url';
 import sdkUrl from '@stacks/clarinet-sdk-wasm-browser/clarinet_sdk_bg.wasm?url';
-import { about, allowed, counted, deployed, esc, fileOptions, fileRows, kindOf, language, listed, nameProblem, ordered, plain, problemsText, readManifest, readOnly, short } from './project.js';
+import { about, allowed, bare, counted, deployed, esc, fileOptions, fileRows, inline, kindOf, language, listed, nameProblem, ordered, originals, plain, problemsText, readManifest, readOnly, short } from './project.js';
 import { zip } from './zip.js';
 
 const root = document.querySelector('[data-playground]');
@@ -89,6 +90,7 @@ const convertButton = $('[data-convert]');
 const convertForm = $('[data-convert-form]');
 const contractForm = $('[data-convert-contract]');
 const convertDepsButton = $('[data-convert-deps]');
+const startView = $('[data-start]');
 
 // The accounts of the simnet: those that `clarinet new` writes in settings/Devnet.toml, the
 // deployer and wallet_1 to wallet_8, each with its balance there, 100,000,000 STX (the faucet
@@ -378,7 +380,34 @@ function paintSelect() {
     group('New project', data.news.map(n => option(n.key, n.label))),
     ...data.groups.map(([label, keys]) => group(label, keys.map(k => option(k, data.examples.find(e => e.key === k).label)))),
   ].join('');
-  select.value = state.project ? `project=${state.project.id}` : state.example.key;
+  select.value = away?.command ?? (state.project ? `project=${state.project.id}` : state.example.key);
+}
+// *New project*'s forms, *Call a deployed contract…* and *Convert a contract…*, in a view of their
+// own in place of the files, the editor, the Clarity and the run, the select on the command chosen
+// (step 17m): starting a project leaves the one shown, which nothing changes until the new one is
+// made, and *Cancel* gives back as it was, its scroll with it, the caret kept by the editor.
+let away = null;
+function leaveWorkspace(command, form) {
+  away ??= { scrolls: [...root.querySelectorAll('.pg-scroll, .pg-filelists, .pg-head')].map(el => [el, el.scrollTop, el.scrollLeft]), y: scrollY };
+  away.command = command;
+  if (form.parentElement !== startView.firstElementChild) startView.firstElementChild.prepend(form);
+  const docs = startView.querySelector('[data-start-docs]');
+  [docs.textContent, docs.href] = command === 'new=deployed' ? ['How fetching works', '../docs/project/#fetching-a-deployed-contract'] : ['How converting works', '../docs/import/#in-the-playground'];
+  startView.hidden = false;
+  root.classList.add('is-starting');
+  select.value = command;
+}
+function backToWorkspace() {
+  if (!away) return;
+  const { scrolls, y } = away;
+  away = null;
+  root.classList.remove('is-starting');
+  startView.hidden = true;
+  // The form of *Call a deployed contract…* is that of the files, back under them.
+  if (newForm.parentElement !== fileList.closest('section')) fileList.closest('section').append(newForm);
+  for (const [el, top, left] of scrolls) Object.assign(el, { scrollTop: top, scrollLeft: left });
+  scrollTo(scrollX, y);
+  paintSelect();
 }
 
 // The message line: what the last action gave, with its action (Undo, Back to, Cancel); else a
@@ -401,9 +430,9 @@ function paintStatus() {
     : state.origin === 'draft' ? { text: 'Your draft, saved in this browser', tone: 'quiet', mark: true }
     : { text: '', tone: 'quiet' };
   // A message names a contract by its name, the whole in its title; `code` for its backquotes.
-  const shown = esc(short(line.text)).replace(/`([^`]+)`/g, '<code>$1</code>');
+  const shown = inline(short(line.text));
   const action = line.undo ? `<button type="button" class="pg-link" data-undo>${esc(line.undo.label ?? 'Undo')}</button>` : '';
-  const html = `${line.mark ? '<span class="pg-status__mark" aria-hidden="true"></span>' : ''}<span class="pg-status__text"${line.unsaved ? ' data-unsaved' : ''} title="${esc(line.text.replace(/`/g, ''))}">${shown}</span>${action}`;
+  const html = `${line.mark ? '<span class="pg-status__mark" aria-hidden="true"></span>' : ''}<span class="pg-status__text"${line.unsaved ? ' data-unsaved' : ''} title="${esc(bare(line.text))}">${shown}</span>${action}`;
   // Painted again only when it changes: its action keeps the focus.
   if (paintedStatus !== html) statusBox.innerHTML = paintedStatus = html;
   statusBox.dataset.tone = line.tone;
@@ -751,6 +780,7 @@ let opener = null;
 function openForm(form, mode, value = '', focus = true) {
   closeForms();
   opener = document.activeElement;
+  if (mode === 'deployed') leaveWorkspace('new=deployed', form);
   form.dataset.mode = mode;
   form.hidden = false;
   const field = form.querySelector('input');
@@ -758,6 +788,7 @@ function openForm(form, mode, value = '', focus = true) {
   if (label) label.textContent = { contract: 'New contract', file: 'New file', dependency: 'Add dependency', fetch: 'Fetch a dependency', deployed: 'Call a deployed contract' }[mode] ?? `Rename ${short(state.active)}`;
   if (form === newForm) form.querySelector('[data-form-submit]').textContent = fetches(mode) ? 'Fetch' : 'Create';
   field.value = value;
+  field.placeholder = mode === 'deployed' ? 'SP….name' : '';
   field.readOnly = mode === 'fetch';
   formProgress.hidden = true;
   field.removeAttribute('aria-invalid');
@@ -772,6 +803,7 @@ function openForm(form, mode, value = '', focus = true) {
 function closeForms(restore = false) {
   cancelFetch();
   if (converting?.form) cancelConvert();
+  backToWorkspace();
   for (const form of [newForm, renameForm, convertForm, contractForm]) {
     if (form.hidden) continue;
     form.hidden = true;
@@ -898,8 +930,9 @@ function remove(path) {
   if (path === 'lucid.json') return;
   const kept = snapshot();
   const entry = lists().get(path);
+  const interfaces = originals(texts(), lists());
   const refusal = entry && editManifest({ remove: [entry.list, entry.index] });
-  const order = ordered(state.files.keys()).filter(p => p === path || kindOf(p, textOf(p), lists()).kind !== 'interface');
+  const order = ordered(state.files.keys()).filter(p => p === path || kindOf(p, textOf(p), lists(), interfaces).kind !== 'interface');
   const next = order[order.indexOf(path) + 1] ?? order[order.indexOf(path) - 1];
   state.files.delete(path);
   // A dependency goes with its interface, which the list does not show.
@@ -1338,9 +1371,10 @@ function openConverted(target, out, answers, { made = false, note = '' } = {}) {
   say(`Converted ${target.id ?? target.path} to a new project: ${result(out)}${apart}`, { undo: { label: `Back to ${from.name}`, run: back }, lints: true });
 }
 
-// *Convert a contract…* (step 17l), in the select: a form over the project shown, one field, the id
-// of a deployed contract, or its Clarity, pasted, opened as a .clar or dropped anywhere on the page;
-// for Clarity, its version, which the source does not say, the last one chosen remembered. The
+// *Convert a contract…* (step 17l), in the select: a form in place of the project shown (step 17m),
+// one field, the id of a deployed contract, or its Clarity, pasted, opened as a .clar or dropped
+// anywhere on the page; for Clarity, its version, which the source does not say, the last one
+// chosen remembered. The
 // contract is converted to a new project named after it, made once the conversion is decided, the
 // Lucid in the editor and the original beside it; a refusal under the field, and Cancel leave
 // nothing. A link `#convert=SP….name` converts it again, a contract deployed being the same for good.
@@ -1359,10 +1393,9 @@ const idOf = text => {
 };
 function openConvertContract({ text = '', name = null } = {}) {
   closeForms();
-  paintSelect();
   opener = document.activeElement;
+  leaveWorkspace('new=convert', contractForm);
   contractForm.hidden = false;
-  contractForm.closest('[data-hides]').querySelectorAll('[data-hidden-by-form]').forEach(el => (el.hidden = true));
   sourceField.value = text;
   sourceName = name;
   sourceVersion.value = '';
@@ -1572,7 +1605,15 @@ async function convertDependencies(note = '') {
   const entry = lists().get(found.original);
   const refused = editManifest({ remove: ['dependencies', entry.index] });
   if (refused) failure = `lucid.json could not be edited (${refused}).`;
-  else for (const path of [found.original, found.original.replace(/\.clar$/, '.json')]) state.files.delete(path);
+  else {
+    // Its interface kept, `deps/ID.json`, as a conversion into the project keeps it (step 17m).
+    const beside = found.original.replace(/\.clar$/, '.json'), interfaceKept = `deps/${found.id}.json`;
+    state.files.delete(found.original);
+    if (beside !== interfaceKept && state.files.has(beside)) {
+      state.files.set(interfaceKept, state.files.get(beside));
+      state.files.delete(beside);
+    }
+  }
   const queue = failure ? [] : usersFirst(found.deps);
   let tries = 0;
   try {
@@ -1696,37 +1737,133 @@ outTabs.addEventListener('click', e => {
 });
 // The id of the deployed contract whose files a diagnostic says are missing: it offers *Fetch*.
 const fetchable = d => d.message.match(/`lucidc deps add (S[0-9A-Z]+\.[A-Za-z][\w-]*)` fetches/)?.[1];
-// The problems of the build, Clarinet's among them once it has checked the project: each at its
-// place, with its origin; one that says what the one above it says shows only its place. Their
-// count in the tab, coloured by the worst.
+// The problems of the build, Clarinet's among them once it has checked the project, as the Problems
+// panel of an editor lists them (step 17m): by file, with its count, those with an error first,
+// those without a file before them; in a file, by rule and message, the errors first, each once
+// with its count, a warning by its name, an error by the stage that refused it; its message on
+// one line, its code spans as code, the whole in its title, and `?` to the warning's section of
+// Warnings; under it, each place, its line and column and the line of the file there, which
+// selects it in the editor. A problem without a place says its message whole. Each group folds,
+// by a click, Enter or Space, and the arrows move between the rows as in a tree. Their count in
+// the tab, coloured by the worst.
+const folded = new Set();
+let paintedProblems = null;
+const CHEVRON = '<svg class="pg-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
+const ICONS = {
+  error: '<svg class="pg-sevicon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m5.7 5.7 4.6 4.6m0-4.6-4.6 4.6"/></svg>',
+  warning: '<svg class="pg-sevicon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.3 14.2 13.2H1.8Z"/><path d="M8 6.5v3.2m0 1.8v.2"/></svg>',
+};
+// A warning's section of Warnings, as the language server links it (lsp.rs, `warning_anchor`).
+const anchorOf = name => (name.startsWith('clarinet:') ? 'lints-of-clarinet' : name);
+// The line of a file at a place, without its indentation, the range marked; from just before the
+// range when it starts far in.
+function excerpt(rows, d) {
+  const row = rows[d.range.start.line - 1] ?? '';
+  const from = charToUnit(row, d.range.start.column);
+  const to = d.range.end.line === d.range.start.line ? Math.max(charToUnit(row, d.range.end.column), from) : row.length;
+  const indent = row.length - row.trimStart().length;
+  const start = from - indent > 48 ? from - 16 : Math.min(indent, from);
+  return `${start > indent ? '…' : ''}${esc(row.slice(start, from))}<span class="pg-ploc__mark">${esc(row.slice(from, to))}</span>${esc(row.slice(to).trimEnd())}`;
+}
 function paintProblems() {
   const all = problemsOf();
-  const same = (a, b) => b && a.severity === b.severity && a.name === b.name && a.message === b.message;
-  const items = all.map((d, i) => {
-    const repeated = same(d, all[i - 1]);
-    const sev = `<span class="pg-sev pg-sev--${d.severity}">${repeated ? '' : `${d.severity}${d.name ? ` <code>${esc(d.name)}</code>` : ''}`}</span>`;
-    const msg = repeated ? `<span class="pg-sr">${esc(d.severity)}, the same: ${esc(d.message)}</span>` : `<span class="pg-msg">${esc(d.message)}</span>`;
-    const classes = [fetchable(d) && 'pg-problem--fetch', repeated && 'pg-problem--same'].filter(Boolean).join(' ');
-    return `<li${classes ? ` class="${classes}"` : ''}><button type="button" data-problem="${i}"${d.range && state.files.has(fileOf(d)) ? '' : ' disabled'}>
-      ${sev}${repeated ? '' : '\n      '}${msg}
-      <span class="pg-at">${esc(short(fileOf(d) ?? ''))}${d.range ? `:${d.range.start.line}:${d.range.start.column}` : ''} · ${esc(d.origin)}</span></button>${fetchable(d) ? `<button type="button" class="pg-btn pg-btn--small" data-fetch="${esc(fetchable(d))}" aria-label="Fetch ${esc(fetchable(d))}">Fetch</button>` : ''}</li>`;
+  const files = new Map();
+  all.forEach((d, i) => {
+    const file = fileOf(d) ?? '';
+    if (!files.has(file)) files.set(file, { file, errors: 0, count: 0, rules: new Map() });
+    const f = files.get(file);
+    const key = `${d.severity}\n${d.name ?? d.origin}\n${d.message}`;
+    if (!f.rules.has(key)) f.rules.set(key, { key, d, at: [] });
+    f.rules.get(key).at.push(i);
+    f.count++;
+    if (d.severity === 'error') f.errors++;
   });
-  problems.innerHTML = items.join('');
+  const place = i => (all[i].range ? all[i].range.start.line * 1e6 + all[i].range.start.column : 0);
+  const worse = (a, b) => (b.d.severity === 'error') - (a.d.severity === 'error') || place(a.at[0]) - place(b.at[0]);
+  let n = 0;
+  const rule = (f, r, rows) => {
+    const { d } = r;
+    const placed = r.at.filter(i => all[i].range).sort((a, b) => place(a) - place(b));
+    const name = d.name ? `<code class="pg-prule__name">${esc(d.name)}</code>` : `<span class="pg-prule__name">${esc(d.origin === 'clarinet' ? 'Clarinet' : d.origin)}</span>`;
+    const head = `${ICONS[d.severity] ?? ''}<span class="pg-sr">${esc(d.severity)}: </span>${name}${r.at.length > 1 ? `<span class="pg-prule__n">×${r.at.length}</span>` : ''}<span class="pg-prule__msg">${inline(d.message)}</span>`;
+    const id = fetchable(d);
+    const after = (id ? `<button type="button" class="pg-btn pg-btn--small" data-fetch="${esc(id)}" aria-label="Fetch ${esc(id)}">Fetch</button>` : '')
+      + (d.name ? `<a class="pg-help" href="../docs/warnings/#${esc(anchorOf(d.name))}" title="${esc(d.name)}, in Warnings and lints" aria-label="${esc(d.name)}, in Warnings and lints">?</a>` : '');
+    const attrs = `class="pg-prule pg-prule--${esc(d.severity)}${placed.length ? '' : ' pg-prule--whole'}" data-rule="${esc(d.name ?? d.origin)}" data-severity="${esc(d.severity)}" data-origin="${esc(d.origin)}"`;
+    if (!placed.length) return `<li ${attrs}><div class="pg-prule__head"><span class="pg-prule__fold"><span class="pg-chev"></span>${head}</span>${after}</div></li>`;
+    const key = `r\n${f.file}\n${r.key}`, list = `pg-pr-${n++}`, open = !folded.has(key);
+    const rowsOf = placed.map(i => {
+      const p = all[i], at = `${p.range.start.line}:${p.range.start.column}`;
+      return `<li><button type="button" class="pg-ploc" data-problem="${i}" data-key="${esc(`l\n${f.file}\n${at}\n${r.key}`)}"${rows ? '' : ' disabled'}>`
+        + `<span class="pg-ploc__at">${at}</span><span class="pg-ploc__line">${rows ? excerpt(rows, p) : ''}</span></button></li>`;
+    }).join('');
+    return `<li ${attrs} data-group><div class="pg-prule__head"><button type="button" class="pg-prule__fold" data-fold="${esc(key)}" data-key="${esc(key)}" aria-expanded="${open}" aria-controls="${list}" title="${esc(bare(d.message))}">${CHEVRON}${head}</button>${after}</div>`
+      + `<ul class="pg-plocs" id="${list}" role="list"${open ? '' : ' hidden'}>${rowsOf}</ul></li>`;
+  };
+  const html = [...files.values()].sort((a, b) => (b.file === '') - (a.file === '') || (b.errors > 0) - (a.errors > 0)).map(f => {
+    const rows = state.files.has(f.file) ? textOf(f.file).split('\n') : null;
+    const rules = [...f.rules.values()].sort(worse).map(r => rule(f, r, rows)).join('');
+    if (!f.file) return rules;
+    const key = `f\n${f.file}`, list = `pg-pf-${n++}`, open = !folded.has(key);
+    const shown = short(f.file), cut = shown.lastIndexOf('/') + 1;
+    return `<li class="pg-pfile" data-file="${esc(f.file)}" data-group><button type="button" class="pg-pfile__head" data-fold="${esc(key)}" data-key="${esc(key)}" aria-expanded="${open}" aria-controls="${list}" title="${esc(f.file)}">`
+      + `${CHEVRON}<span class="pg-file__name"><span class="pg-file__dir">${esc(shown.slice(0, cut))}</span>${esc(shown.slice(cut))}</span><span class="pg-pfile__count"> · ${f.count}</span></button>`
+      + `<ul class="pg-prules" id="${list}" role="list"${open ? '' : ' hidden'}>${rules}</ul></li>`;
+  }).join('');
+  // Painted again only when it changes, the focus kept on its row.
+  if (html !== paintedProblems) {
+    const focused = document.activeElement?.closest?.('[data-problems] [data-key]')?.dataset.key;
+    problems.innerHTML = paintedProblems = html;
+    if (focused) problems.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+  }
   // The warnings of a contract as its conversion wrote it are what lucidc and Clarinet find in the
   // original (step 17l): said so above them, with the page that explains each.
   const lints = lintsOnOriginal().length;
   const head = $('[data-problems-head]');
   head.hidden = !lints;
-  head.innerHTML = lints ? `${esc(counted(lints, 'lint'))} on the original, whose code the conversion keeps as it was · <a href="../docs/warnings/">Warnings and lints</a>` : '';
+  head.innerHTML = lints ? `${esc(counted(lints, 'lint'))} on the original · <a href="../docs/warnings/">Warnings and lints</a>` : '';
+  head.title = lints ? `${counted(lints, 'lint')} on the original, whose code the conversion keeps as it was` : '';
   const count = $('[data-problems-count]');
-  count.textContent = items.length ? String(items.length) : '';
-  count.dataset.severity = all.some(d => d.severity === 'error') ? 'error' : items.length ? 'warning' : '';
-  $('[data-problems-empty]').hidden = items.length > 0;
+  count.textContent = all.length ? String(all.length) : '';
+  count.dataset.severity = all.some(d => d.severity === 'error') ? 'error' : all.length ? 'warning' : '';
+  $('[data-problems-empty]').hidden = all.length > 0;
+}
+// A group folded or unfolded, kept so for the next builds.
+function fold(button, open = button.getAttribute('aria-expanded') !== 'true') {
+  button.setAttribute('aria-expanded', String(open));
+  $(`#${button.getAttribute('aria-controls')}`).hidden = !open;
+  if (open) folded.delete(button.dataset.fold);
+  else folded.add(button.dataset.fold);
 }
 problems.addEventListener('click', e => {
   if (offerFetch(e)) return;
+  const toggle = e.target.closest('[data-fold]');
+  if (toggle) { fold(toggle); return; }
   const b = e.target.closest('[data-problem]');
   if (b) selectRange(problemsOf()[Number(b.dataset.problem)]);
+});
+// The arrows as in a tree: up and down between the rows shown, Home and End; right unfolds a group
+// or enters it, left folds it or goes up to the group that holds the row.
+problems.addEventListener('keydown', e => {
+  const row = e.target.closest('[data-key]');
+  if (!row || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const rows = [...problems.querySelectorAll('[data-key]')].filter(r => !r.closest('ul[hidden]'));
+  const at = rows.indexOf(row);
+  // `true` or `false` for a group, null for a place; the group that holds the row.
+  const open = row.getAttribute('aria-expanded');
+  const holder = (open ? row.closest('[data-group]').parentElement : row).closest('[data-group]');
+  let next = null;
+  if (e.key === 'ArrowDown') next = rows[at + 1];
+  else if (e.key === 'ArrowUp') next = rows[at - 1];
+  else if (e.key === 'Home') next = rows[0];
+  else if (e.key === 'End') next = rows.at(-1);
+  else if (e.key === 'ArrowRight' && open === 'false') fold(row, true);
+  else if (e.key === 'ArrowRight' && open === 'true') next = rows[at + 1];
+  else if (e.key === 'ArrowLeft' && open === 'true') fold(row, false);
+  else if (e.key === 'ArrowLeft') next = holder?.querySelector('[data-fold]');
+  else if (e.key !== 'ArrowRight') return;
+  e.preventDefault();
+  next?.focus();
 });
 // The two tabs under the Clarity (step 17k): the run, and the problems, which leave the editor
 // the height of the page; the arrows move between them.
@@ -2405,7 +2542,7 @@ function open(example, { changes = null, active = null, origin = 'example', aske
   compile();
   paintStatus();
 }
-// *Call a deployed contract…* (step 17k): its form, over the project shown, which the page keeps
+// *Call a deployed contract…* (step 17k): its form, in place of the project shown, which the page keeps
 // until the contract is fetched, then a new project named after it; *Cancel* leaves nothing. The
 // id that a link gives is checked, not fetched.
 function startDeployed(asked = '') {
@@ -2466,7 +2603,7 @@ async function openAddress(own = false) {
   openExample(link.example, link.active);
 }
 // *New project*: an empty project, made at once; *Convert a contract…* and *Call a deployed
-// contract…*, their forms over the project shown, which make a project once they have done so. A
+// contract…*, their forms in place of the project shown, which make a project once they have done so. A
 // project opens as it is, whatever it started from: the forms of *New project* open on that command
 // only (step 17k).
 select.addEventListener('change', () => {

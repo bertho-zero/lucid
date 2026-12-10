@@ -116,6 +116,19 @@ button.pg-tab:hover { color: var(--lx-ink); }
    few lines (step 17l). */
 .pg-form__area { resize: vertical; min-height: 4.2em; max-height: 14em; line-height: 1.4; overflow-wrap: anywhere; overflow: auto; }
 
+/* *New project*'s forms, *Call a deployed contract…* and *Convert a contract…*, in a view of their
+   own in place of the workspace, the bar left with the title and the select (step 17m). */
+.pg.is-starting { grid-template-areas: 'bar bar bar' 'start start start' 'start start start' 'foot foot foot'; }
+.pg.is-starting > :is(.pg-files, .pg-source, .pg-output, .pg-run), .pg.is-starting :is(.pg-actions, .pg-states) { display: none; }
+.pg.is-starting .pg-status { visibility: hidden; }
+.pg-start { grid-area: start; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 24px 16px 48px; overflow: auto; }
+.pg-start__box { display: grid; gap: 10px; width: min(100%, 34rem); padding: 20px 24px 22px; border: 1px solid var(--lx-rule); border-radius: 8px; background: var(--lx-surface); }
+.pg-start .pg-form { padding: 0; gap: 8px; font-size: 0.8125rem; }
+.pg-start .pg-form__label { font-size: 1.0625rem; font-weight: 700; margin-bottom: 2px; }
+.pg-start .pg-form__input { font-size: 0.875rem; padding: 8px 10px; }
+.pg-start .pg-btn--small { font-size: 0.8125rem; padding: 8px 12px; min-height: 34px; }
+.pg-start__docs { justify-self: start; font-size: 0.8125rem; color: var(--lx-ink-2); }
+
 /* The editor: the head of its file, what it is and its actions, or a form: rename, convert. */
 .pg-source { grid-area: source; position: relative; }
 .pg-filehead { gap: 6px 10px; padding: 0 8px 0 16px; }
@@ -172,28 +185,52 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-outnote { margin-left: auto; font-size: 0.75rem; color: var(--lx-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .is-refused [data-out-code] { opacity: 0.6; }
 
-/* Problems, a tab beside the run (step 17k); a problem the same as the one above it shows only
-   where it stands. */
-.pg-list { list-style: none; margin: 0; padding: 4px 0; font-size: 0.875rem; }
+/* Problems, a tab beside the run (step 17k), as the Problems panel of an editor (step 17m): by file,
+   then by rule and message, each place a row under it, a line each, the whole in its title; on a
+   narrow panel, the message under the rule. */
+.pg-problems { container-type: inline-size; }
 /* Lints on the original of a contract as its conversion wrote it (step 17l), above them. */
-.pg-problems__head { margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--lx-rule); font-size: 0.8125rem; color: var(--lx-ink-2); }
+.pg-problems__head { margin: 0; padding: 7px 12px; border-bottom: 1px solid var(--lx-rule); font-size: 0.8125rem; color: var(--lx-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pg-problems__head a { color: var(--lx-ink-2); }
-.pg-list li + li { border-top: 1px solid var(--lx-rule); }
-.pg-list button { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; width: 100%; text-align: left; padding: 8px 16px; background: none; border: 0; font: inherit; color: inherit; cursor: pointer; }
-.pg-list button:hover:not(:disabled) { background: var(--lx-bg); }
-.pg-list button:disabled { cursor: default; }
-.pg-list .pg-problem--fetch { display: flex; align-items: center; }
-.pg-list .pg-problem--fetch [data-problem] { flex: 1; min-width: 0; }
-.pg-list .pg-problem--fetch .pg-btn { display: inline-block; width: auto; flex: none; margin-right: 16px; padding: 6px 9px; background: var(--lx-bg); border: 1px solid var(--lx-rule-strong); }
-.pg-list .pg-problem--fetch .pg-btn:hover:not(:disabled) { background: var(--lx-surface); }
-.pg-sev { font: 700 0.75rem/1.6 var(--lx-font); text-transform: none; white-space: nowrap; }
-.pg-sev code { font: 600 0.75rem var(--lx-mono); }
-.pg-sev--error { color: var(--lx-err); }
-.pg-sev--warning { color: var(--lx-warn); }
-.pg-msg { color: var(--lx-ink); overflow-wrap: anywhere; }
-.pg-at { grid-column: 2; color: var(--lx-ink-3); font: 0.78rem var(--lx-mono); }
-.pg-list .pg-problem--same button { padding-top: 2px; }
-.pg-list li.pg-problem--same { border-top: 0; }
+.pg-plist, .pg-prules, .pg-plocs { list-style: none; margin: 0; padding: 0; }
+.pg-plist { padding: 4px 0 8px; font-size: 0.8125rem; }
+.pg-pfile + .pg-pfile, .pg-prule + .pg-pfile { margin-top: 4px; }
+.pg-pfile__head, .pg-prule__fold, .pg-ploc { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 26px; padding: 2px 8px; border: 0; background: none; font: inherit; color: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
+:is(.pg-pfile__head, .pg-prule__fold, .pg-ploc):hover:not(:disabled) { background: var(--lx-bg); }
+:is(.pg-pfile__head, .pg-prule__fold, .pg-ploc):focus-visible { outline-offset: -2px; }
+.pg-ploc:disabled { cursor: default; }
+.pg-chev { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--lx-ink-3); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+[aria-expanded='true'] > .pg-chev { transform: rotate(90deg); }
+.pg-pfile__head .pg-file__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pg-pfile__count { flex: none; color: var(--lx-ink-3); }
+.pg-prule__head { display: flex; align-items: center; gap: 4px; min-width: 0; padding-right: 8px; }
+.pg-prule__head > .pg-prule__fold { flex: 1; }
+.pg-prules .pg-prule__fold { padding-left: 28px; }
+.pg-sevicon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.pg-prule__name { flex: none; font-size: 0.75rem; font-weight: 600; }
+code.pg-prule__name { font: 600 0.75rem var(--lx-mono); }
+.pg-prule--error :is(.pg-sevicon, .pg-prule__name) { color: var(--lx-err); }
+.pg-prule--warning :is(.pg-sevicon, .pg-prule__name) { color: var(--lx-warn); }
+.pg-prule__n { flex: none; font-size: 0.75rem; color: var(--lx-ink-2); font-variant-numeric: tabular-nums; }
+.pg-prule__msg { flex: 1 1 0; min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; color: var(--lx-ink); }
+.pg-prule__msg code { font-size: 0.75rem; }
+/* A problem without a place: its message whole. */
+.pg-prule--whole .pg-prule__fold { cursor: default; white-space: normal; }
+.pg-prule--whole .pg-prule__fold:hover { background: none; }
+.pg-prule--whole .pg-prule__msg { overflow-wrap: anywhere; }
+.pg-ploc { padding-left: 70px; color: var(--lx-ink-2); }
+.pg-ploc__at { flex: none; min-width: 7ch; font: 0.75rem var(--lx-mono); color: var(--lx-ink-3); font-variant-numeric: tabular-nums; }
+.pg-ploc__line { min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 0.78rem/1.8 var(--lx-mono); }
+.pg-ploc__mark { text-decoration: underline wavy; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
+.pg-prule--error .pg-ploc__mark { text-decoration-color: var(--lx-err); }
+.pg-prule--warning .pg-ploc__mark { text-decoration-color: var(--lx-warn); }
+.pg-help { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--lx-rule-strong); border-radius: 50%; font-size: 0.75rem; font-weight: 600; color: var(--lx-ink-2); text-decoration: none; }
+.pg-help:hover { color: var(--lx-ink); background: var(--lx-bg); }
+.pg-prule__head .pg-btn { flex: none; }
+@container (max-width: 30rem) {
+  .pg-prule__fold { flex-wrap: wrap; row-gap: 0; }
+  .pg-prule__msg { flex-basis: calc(100% - 42px); margin-left: 42px; }
+}
 
 /* Validate and run (v0.16, step 16c): the switch Lucid · Clarity in its head; the call, a field per
    parameter; the chain and the accounts; the calls, the last first, each with its cost, its events
@@ -295,6 +332,9 @@ button.pg-tab:hover { color: var(--lx-ink); }
   .pg-filehead { flex-wrap: wrap; padding-top: 6px; padding-bottom: 6px; }
   .pg-filehead__actions { margin-left: auto; }
   .pg-source .pg-scroll { max-height: 70vh; min-height: 18rem; }
+  .pg.is-starting { grid-template-areas: 'bar' 'start' 'foot'; }
+  .pg-start { place-items: start center; min-height: 60vh; padding-top: 32px; }
+  .pg-start__box { padding: 16px; }
   .pg-output .pg-scroll, .pg-run .pg-scroll { max-height: 22rem; }
 }
 @media (max-width: 560px) {

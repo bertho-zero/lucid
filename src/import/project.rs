@@ -14,8 +14,9 @@
 // Into a project (step 17j, `--into lucid.json`, the page's *Convert in this project*): the same
 // import, its Lucid added to the contracts of an existing project, in place of the Clarity it
 // converts. A deployed contract keeps its id, which names the Lucid contract in the manifest: the
-// build deploys it there, so that each contract that names it is unchanged; a file keeps its
-// name. The project's own files give what a file needs (`into`).
+// build deploys it there, so that each contract that names it is unchanged; its interface stays
+// in the project, `deps/ID.json`, which no entry lists (step 17m). A file keeps its name. The
+// project's own files give what a file needs (`into`).
 //
 // What the import did is said in the Lucid, and in the report at the time of the import (step
 // 17l): its first line, where it comes from, `// Imported from SP….vault.` or `// Imported from
@@ -45,6 +46,9 @@ pub struct Original {
     pub version: u8,
     pub source: String,
     pub interface: Option<Value>,
+    // A deployed contract's interface as the node served it, which a conversion into a project
+    // keeps (step 17m).
+    pub served: Option<Vec<u8>>,
     pub deployer: Option<String>,
     pub dependencies: Vec<Dependency>,
     // The dependencies written: their files, by their path in the project, their entries in the
@@ -122,6 +126,7 @@ impl Original {
             version,
             source: contract.source.clone(),
             interface: Some(contract.interface.clone()),
+            served: Some(contract.served.clone()),
             deployer: Some(address.to_owned()),
             dependencies,
             files: written.files,
@@ -179,6 +184,7 @@ impl Original {
             version,
             source,
             interface,
+            served: None,
             deployer: None,
             dependencies: vec![],
             files: vec![],
@@ -370,7 +376,7 @@ impl Target {
 // the folder of the manifest (`within`, none outside it), with its version, its name and its
 // interface when given, which its entry in the manifest and the `.json` beside it give otherwise.
 pub enum Converting {
-    Deployed(Original),
+    Deployed(Box<Original>),
     File {
         file: File,
         within: Option<String>,
@@ -404,11 +410,12 @@ fn beside(source: &str) -> String {
 // `contracts` in place of its entry in
 // `dependencies`, the files of that entry removed, and the contracts that it names and the project
 // lacks added as `lucidc deps add` adds them. A deployed contract is named by its id, where the
-// build deploys it; a file keeps its name. The project must compile before, and does after, its
-// interface the original's unless `allow_abi_change`. Refused: a contract that Clarinet deploys
-// itself, one that the project has in Lucid already, a file of a deployed dependency (converted by
-// its id), and a contract that a dependency deployed in an earlier epoch needs before it, which
-// Clarinet could not deploy after the Lucid, in epoch 4.1.
+// build deploys it, and its interface stays, `deps/ID.json`, in no entry; a file keeps its name.
+// The project must compile before, and does after, its interface the original's unless
+// `allow_abi_change`. Refused: a contract that Clarinet deploys itself, one that the project has
+// in Lucid already, a file of a deployed dependency (converted by its id), and a contract that a
+// dependency deployed in an earlier epoch needs before it, which Clarinet could not deploy after
+// the Lucid, in epoch 4.1.
 pub fn into(
     target: &Target,
     converting: Converting,
@@ -438,7 +445,8 @@ pub fn into(
     // The file converted, by its path in the project, when it is in it and listed nowhere.
     let mut unlisted: Option<String> = None;
     let (mut original, name, replaced) = match converting {
-        Converting::Deployed(mut original) => {
+        Converting::Deployed(original) => {
+            let mut original = *original;
             let id = original.id.clone().expect("a deployed contract");
             if names::known_to_clarinet(&id) {
                 return Err(fail(format!(
@@ -595,11 +603,18 @@ pub fn into(
         .find(|path| target.read(path).is_none())
         .expect("a free path");
     // The files of the entry replaced, and those of the file converted when it is in the project.
+    // A deployed contract leaves its interface (step 17m): `deps/ID.json`, as `lucidc deps add`
+    // writes it beside a contract, listed by no entry, so that the build of the playground still
+    // compares the Lucid's interface with it; the Lucid deploys at the id.
+    let kept = original.id.as_ref().map(|id| format!("deps/{id}.json"));
     let mut removed: Vec<String> = vec![];
     let replaced_source = replaced.and_then(|i| source_of(&deps[i]));
     for source in replaced_source.iter().chain(&unlisted) {
         for path in [source.clone(), beside(source)] {
-            if target.read(&path).is_some() && !removed.contains(&path) {
+            if target.read(&path).is_some()
+                && !removed.contains(&path)
+                && kept.as_deref() != Some(path.as_str())
+            {
                 removed.push(path);
             }
         }
@@ -652,6 +667,9 @@ pub fn into(
         }
         entries.push(entry.clone());
         lines.push(line.clone());
+    }
+    if let (Some(path), Some(served)) = (&kept, &original.served) {
+        files.push((path.clone(), served.clone()));
     }
     // The manifest: the entry replaced removed, the list too when it is left empty; the contract
     // added; the dependencies added.
@@ -1122,10 +1140,10 @@ mod tests {
         }
     }
 
-    // Into a project (step 17j): a deployed dependency converted at its id, its files removed, its
-    // entry moved to the contracts, the interface of what it calls written as served, where it
-    // comes from on the first line of its Lucid (step 17l); `.price-oracle`, itself, written by its
-    // id. The feed, which the oracle deployed in
+    // Into a project (step 17j): a deployed dependency converted at its id, its source removed and
+    // its interface kept (step 17m), its entry moved to the contracts, the interface of what it
+    // calls written as served, where it comes from on the first line of its Lucid (step 17l);
+    // `.price-oracle`, itself, written by its id. The feed, which the oracle deployed in
     // epoch 3.0 calls, is refused until the oracle is converted; then converted, the dependencies
     // left empty go.
     #[test]
@@ -1155,7 +1173,7 @@ mod tests {
         let project = target(&files);
         let Err(Failure(refused)) = into(
             &project,
-            Converting::Deployed(fetched(&feed, &node)),
+            Converting::Deployed(Box::new(fetched(&feed, &node))),
             false,
             false,
         ) else {
@@ -1167,7 +1185,7 @@ mod tests {
         );
         let (original, decided) = into(
             &project,
-            Converting::Deployed(fetched(&oracle, &node)),
+            Converting::Deployed(Box::new(fetched(&oracle, &node))),
             false,
             false,
         )
@@ -1175,11 +1193,22 @@ mod tests {
         assert_eq!(original.name, oracle);
         let paths: Vec<&str> = decided.files.iter().map(|(p, _)| p.as_str()).collect();
         let feed_json = format!("deps/{feed}.json");
-        assert_eq!(paths, ["lucid.json", "src/PriceOracle.luc", &feed_json]);
+        let oracle_kept = format!("deps/{oracle}.json");
+        assert_eq!(
+            paths,
+            [
+                "lucid.json",
+                "src/PriceOracle.luc",
+                &feed_json,
+                &oracle_kept
+            ]
+        );
         assert_eq!(
             decided.removed.as_deref().unwrap(),
-            [format!("deps/{oracle}.clar"), format!("deps/{oracle}.json")]
+            [format!("deps/{oracle}.clar")]
         );
+        // Its interface kept as served (step 17m), which no entry lists.
+        assert_eq!(decided.files[3].1, oracle_json.as_bytes());
         let text = String::from_utf8_lossy(&decided.files[0].1);
         assert_eq!(
             text,
@@ -1218,18 +1247,33 @@ mod tests {
             .collect();
         let (_, last) = into(
             &target(&after),
-            Converting::Deployed(fetched(&feed, &node)),
+            Converting::Deployed(Box::new(fetched(&feed, &node))),
             false,
             false,
         )
         .unwrap();
         assert!(!String::from_utf8_lossy(&last.files[0].1).contains("dependencies"));
         assert_eq!(last.files[1].0, "src/PriceFeed.luc");
+        // The feed's interface written as served over its epoch and version, and kept.
+        assert_eq!(
+            last.removed.as_deref().unwrap(),
+            [format!("deps/{feed}.clar")]
+        );
+        let feed_served = served(&["get-price"]).to_string().into_bytes();
+        assert_eq!(
+            last.files.last().unwrap(),
+            &(feed_json.clone(), feed_served)
+        );
         // Not one that Clarinet deploys itself, nor one that the project has in Lucid.
         let sbtc = "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token";
         let mut known = fetched(&feed, &node);
         known.id = Some(sbtc.into());
-        let Err(Failure(found)) = into(&project, Converting::Deployed(known), false, false) else {
+        let Err(Failure(found)) = into(
+            &project,
+            Converting::Deployed(Box::new(known)),
+            false,
+            false,
+        ) else {
             panic!("a contract that Clarinet deploys converted");
         };
         assert!(found[0]
@@ -1237,7 +1281,7 @@ mod tests {
             .starts_with(&format!("`{sbtc}` is deployed by Clarinet at its id")));
         let Err(Failure(found)) = into(
             &target(&after),
-            Converting::Deployed(fetched(&oracle, &node)),
+            Converting::Deployed(Box::new(fetched(&oracle, &node))),
             false,
             false,
         ) else {

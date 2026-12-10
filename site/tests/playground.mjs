@@ -56,7 +56,13 @@
 // contract… converts (step 17l), opened again by the select, after another, reloaded, by its link,
 // through the history, by an unknown id, in another browser, with a storage full and in two tabs,
 // as it was; a change reloaded at once; a caret kept in a file that another tab did not change; a
-// deletion undone, in another tab too, and gone after a reload. No request leaves the test.
+// deletion undone, in another tab too, and gone after a reload. Problems (step 17m): by file, then
+// by rule and message, each place a row with its line of the file, which selects it; code for the
+// backquotes, `?` to each section of Warnings, which the site has; folded by the keyboard; within
+// 390 pixels. *New project*'s forms in a view of their own, Cancel giving the project back as it
+// was; the interface of an original kept in the project after Convert in this project and Convert
+// its dependencies too, its mark gone with an edit that changes the interface. No request leaves
+// the test.
 // Prints what it measured: the loads, the first compilation, a keystroke, the validations, and the
 // time from the navigation to the first validation.
 //
@@ -155,6 +161,16 @@ const rebuilt = async (page, change) => {
 const lineOf = (text, part) => text.split('\n').findIndex(l => l.includes(part)) + 1;
 const columnOf = (text, part) => text.split('\n')[lineOf(text, part) - 1].indexOf(part) + 1;
 const marked = page => page.locator('.pg-layer .pg-mark--error').first();
+// The problems listed (step 17m), one per place: its file, its line and column, its severity, its
+// rule (a warning's name, or the stage of an error), its origin, its message as shown, and the line
+// of the file there; a problem without a place, without them.
+const problemsListed = page => page.locator('[data-problems]').evaluate(list => [...list.querySelectorAll('[data-rule]')].flatMap(rule => {
+  const one = place => ({ file: rule.closest('[data-file]')?.dataset.file ?? null, severity: rule.dataset.severity, rule: rule.dataset.rule, origin: rule.dataset.origin, message: rule.querySelector('.pg-prule__msg').textContent, ...place });
+  const places = [...rule.querySelectorAll('[data-problem]')];
+  return places.length ? places.map(p => one({ at: p.querySelector('.pg-ploc__at').textContent, line: p.querySelector('.pg-ploc__line').textContent })) : [one({})];
+}));
+// The row of a place in Problems, by its file and its line and column.
+const placeOf = (page, file, at) => page.locator(`[data-problems] [data-file="${file}"] [data-problem]`, { has: page.locator('.pg-ploc__at', { hasText: new RegExp(`^${at}$`) }) });
 // The text underlined as an error, across the tokens that it spans.
 const underlined = async page => (await page.locator('.pg-layer .pg-mark--error').allTextContents()).join('');
 // The bar (step 17k): its first line, the project, its actions and the verdicts, on one line, none
@@ -286,8 +302,8 @@ try {
     return range.toString().split('\n').length;
   });
   assert.equal(markLine, line, 'the underline is not on the line of the error');
-  const problem = page.locator('[data-problems] li').first();
-  assert.match(await problem.textContent(), new RegExp(`src/Token\\.luc:${line}:${column}`), 'the list does not give the place of the error');
+  const [problem] = await problemsListed(page);
+  assert.deepEqual([problem.file, problem.at, problem.line], ['src/Token.luc', `${line}:${column}`, 'require(amont > 0, ZERO_AMOUNT);'], 'the list does not give the place of the error');
   assert.match(await page.locator('[data-files] [data-path="src/Token.luc"]').textContent(), /1 error/);
   // A refused build keeps the last Clarity, greyed, and says so.
   assert.equal(await page.locator('[data-out-code]').textContent(), clarityOf('token'));
@@ -305,8 +321,8 @@ try {
   // is, and Problems lists the warning at its place. `"deny_warnings": true`, added to lucid.json
   // where `lucidc new` writes it, refuses the build on that warning.
   const unusedLet = token.replace('require(amount > 0, ZERO_AMOUNT);', 'let unused = 1;\n        require(amount > 0, ZERO_AMOUNT);');
-  const warningAt = `src/Token.luc:${lineOf(unusedLet, 'let unused')}:${columnOf(unusedLet, 'unused')}`;
-  const warning = new RegExp(`^\\s*warning unused-binding\\s+\`unused\` is never read[^]*${warningAt.replace(/\./g, '\\.')} · `);
+  const warningAt = `${lineOf(unusedLet, 'let unused')}:${columnOf(unusedLet, 'unused')}`;
+  const isWarning = p => p.severity === 'warning' && p.rule === 'unused-binding' && p.message.startsWith('unused is never read') && p.file === 'src/Token.luc' && p.at === warningAt && p.line === 'let unused = 1;';
   await rebuilt(page, () => page.locator('.pg-input').fill(unusedLet));
   assert.equal(await lucid.getAttribute('data-state'), 'ok', 'a warning refuses the build');
   const warned = (await built(page)).contracts;
@@ -314,9 +330,9 @@ try {
   assert.match(warned[0].clarity, /\(let \(\(unused /, 'the Clarity is not that of the source with its warning');
   assert.equal(await page.locator('[data-out-code]').textContent(), warned[0].clarity, 'the Clarity pane does not show the build with a warning');
   assert.ok(await page.locator('[data-out-note]').isHidden(), 'the Clarity of a build with a warning is said to be the last one');
-  const warnings = await page.locator('[data-problems] li').allTextContents();
+  const warnings = await problemsListed(page);
   assert.equal(warnings.length, 1, 'Problems does not list the warning alone');
-  assert.match(warnings[0], warning);
+  assert.ok(isWarning(warnings[0]), JSON.stringify(warnings[0]));
   assert.match(await page.locator('[data-files] [data-path="src/Token.luc"]').textContent(), /1 warning/);
   await open(page, 'lucid.json');
   const singleManifest = await textOf(page);
@@ -325,10 +341,13 @@ try {
   await rebuilt(page, () => page.locator('.pg-input').fill(denying));
   assert.equal(await lucid.getAttribute('data-state'), 'error', 'deny_warnings does not refuse the build on a warning');
   assert.deepEqual((await built(page)).contracts, []);
-  const refusal = await page.locator('[data-problems] li').allTextContents();
+  // The refusal, which has no file, first, whole; its code spans as code (step 17m).
+  const refusal = await problemsListed(page);
   assert.equal(refusal.length, 2);
-  assert.match(refusal[0], warning);
-  assert.match(refusal[1], /^\s*error\s+compilation refused: 1 warning with --deny-warnings/);
+  assert.deepEqual([refusal[0].file, refusal[0].severity, refusal[0].at], [null, 'error', undefined]);
+  assert.match(refusal[0].message, /^compilation refused: 1 warning with --deny-warnings; fix it, or silence an intended warning with @allow\(name\)$/);
+  assert.ok(isWarning(refusal[1]), JSON.stringify(refusal[1]));
+  assert.equal(await page.locator('[data-problems] .pg-prule--whole code').first().textContent(), '@allow(name)');
   assert.equal(await page.locator('[data-out-code]').textContent(), warned[0].clarity, 'a build refused by deny_warnings does not keep the last Clarity');
   assert.ok(await page.locator('[data-out-note]').isVisible(), 'a build refused by deny_warnings does not say that the Clarity is the last one');
   await page.click('[data-reset]');
@@ -347,7 +366,7 @@ try {
   const saleLine = lineOf(brokenSale, 'revision uint,'), saleColumn = brokenSale.split('\n')[saleLine - 1].indexOf('uint') + 1;
   await page.locator('.pg-input').fill(brokenSale);
   await lucid.and(page.locator('[data-state="error"]')).waitFor();
-  const saleProblem = page.locator('[data-problems] li', { hasText: `src/types/Sale.luc:${saleLine}:${saleColumn}` });
+  const saleProblem = placeOf(page, 'src/types/Sale.luc', `${saleLine}:${saleColumn}`);
   assert.equal(await saleProblem.count(), 1, 'the error of the module is not listed with its file');
   assert.equal(await marked(page).textContent(), 'uint', 'the error is not underlined in the module');
   assert.match(await page.locator('[data-path="src/types/Sale.luc"]').textContent(), /module · 1 error/);
@@ -360,7 +379,7 @@ try {
   // Problems, a tab beside the run (step 17k): the arrows move between them.
   await page.click('[data-bottom="problems"]');
   assert.ok(await page.locator('[data-run]').isHidden(), 'the run panel shows beside Problems');
-  await saleProblem.locator('button').click();
+  await saleProblem.click();
   assert.equal(await page.locator('[data-path="src/types/Sale.luc"]').getAttribute('aria-current'), 'true', 'the problem does not open its file');
   assert.equal(await page.locator('.pg-input').evaluate(t => t.value.slice(t.selectionStart, t.selectionEnd)), 'uint');
   await page.focus('[data-bottom="problems"]');
@@ -381,12 +400,14 @@ try {
   await page.locator('.pg-input').fill(misspelt);
   await lucid.and(page.locator('[data-state="error"]')).waitFor();
   assert.equal(await underlined(page), '"deny_warning"', 'the error of the manifest is not underlined at its key');
-  assert.match(await page.locator('[data-problems] li').first().textContent(), new RegExp(`unknown field \`deny_warning\`[^]*lucid\\.json:${lineOf(misspelt, 'deny_warning')}:3 · project`));
+  const [unknown] = await problemsListed(page);
+  assert.deepEqual([unknown.file, unknown.at, unknown.origin], ['lucid.json', `${lineOf(misspelt, 'deny_warning')}:3`, 'project']);
+  assert.match(unknown.message, /^unknown field deny_warning/);
   assert.match(await page.locator('[data-path="lucid.json"]').textContent(), /manifest · 1 error/);
   const lacking = manifest.replace('\n  ]\n}', '\n  ],\n  "dependencies": [\n    { "name": "oracle", "source": "deps/oracle.clar" }\n  ]\n}');
   await rebuilt(page, () => page.locator('.pg-input').fill(lacking));
   assert.equal(await underlined(page), '"deps/oracle.clar"', 'a dependency that the project lacks is not underlined at its source');
-  assert.match(await page.locator('[data-problems] li').first().textContent(), /deps\/oracle\.clar: No such file or directory/);
+  assert.match((await problemsListed(page))[0].message, /deps\/oracle\.clar: No such file or directory/);
   await page.locator('.pg-input').fill(manifest);
   await lucid.and(page.locator('[data-state="ok"]')).waitFor();
 
@@ -651,10 +672,11 @@ try {
   const recursive = token.replace(/\n\}\s*$/, '\n\n    private fn count_down(n: uint): uint {\n        if n == 0 {\n            return 0;\n        }\n        return count_down(n - 1);\n    }\n}\n');
   await page.locator('.pg-input').fill(recursive);
   await lucid.and(page.locator('[data-state="error"]')).waitFor({ timeout: 30000 });
-  const recursionAt = `src/Token.luc:${lineOf(recursive, 'return count_down(n - 1)')}:${columnOf(recursive, 'count_down(n - 1)')}`;
-  const recursion = await page.locator('[data-problems] li').allTextContents();
-  assert.equal(recursion.length, 1, `Problems does not list the recursion alone: ${recursion}`);
-  assert.match(recursion[0], new RegExp(`^\\s*error\\s+recursive call \`count_down → count_down\`: Clarity has no recursion[^]*${recursionAt.replace(/\./g, '\\.')} · types`));
+  const recursionAt = `${lineOf(recursive, 'return count_down(n - 1)')}:${columnOf(recursive, 'count_down(n - 1)')}`;
+  const recursion = await problemsListed(page);
+  assert.equal(recursion.length, 1, `Problems does not list the recursion alone: ${JSON.stringify(recursion)}`);
+  assert.deepEqual([recursion[0].severity, recursion[0].rule, recursion[0].file, recursion[0].at], ['error', 'types', 'src/Token.luc', recursionAt]);
+  assert.match(recursion[0].message, /^recursive call count_down → count_down: Clarity has no recursion/);
   assert.equal(await underlined(page), 'count_down(n - 1)', 'the recursion is not underlined at the call');
   assert.match(await page.locator('[data-run]').textContent(), /Nothing to run: lucidc refused the project/);
 
@@ -714,31 +736,34 @@ try {
   const spare = token.replace('    const OWNER = tx.sender;\n', '    const OWNER = tx.sender;\n    const SPARE = 5u;\n');
   assert.notEqual(spare, token, 'the token example changed: update tests/playground.mjs');
   await validated('ok', () => lints.locator('.pg-input').fill(spare));
-  const lintAt = `src/Token.luc:${lineOf(spare, 'SPARE')}:${columnOf(spare, 'SPARE')}`;
-  const lintItems = await lints.locator('[data-problems] li').allTextContents();
-  assert.equal(lintItems.length, 1, `Problems does not list the lint alone: ${lintItems}`);
-  assert.match(lintItems[0], new RegExp(`^\\s*warning clarinet:unused_const\\s+constant \`SPARE\` is never used[^]*${lintAt.replace(/\./g, '\\.')} · clarinet`));
+  const lintAt = `${lineOf(spare, 'SPARE')}:${columnOf(spare, 'SPARE')}`;
+  const lintItems = await problemsListed(lints);
+  assert.equal(lintItems.length, 1, `Problems does not list the lint alone: ${JSON.stringify(lintItems)}`);
+  assert.deepEqual(lintItems[0], { file: 'src/Token.luc', severity: 'warning', rule: 'clarinet:unused_const', origin: 'clarinet', message: 'constant SPARE is never used', at: lintAt, line: 'const SPARE = 5u;' });
+  // Its `?`, to the section of Warnings on the lints of Clarinet (step 17m).
+  assert.equal(await lints.locator('[data-problems] .pg-help').getAttribute('href'), '../docs/warnings/#lints-of-clarinet');
   assert.equal(await lints.locator('.pg-layer .pg-mark--warning').allTextContents().then(t => t.join('')), 'SPARE', 'the lint is not underlined at the constant');
   assert.match(await lints.locator('[data-files] [data-path="src/Token.luc"]').textContent(), /1 warning/);
   assert.equal(await checkedLucid.getAttribute('data-state'), 'ok');
   const allowing = spare.replace('\ncontract Token {', '\n@allow(clarinet:unused_const)\ncontract Token {');
   await validated('ok', () => lints.locator('.pg-input').fill(allowing));
-  assert.deepEqual(await lints.locator('[data-problems] li').allTextContents(), [], '@allow does not silence the lint');
+  assert.deepEqual(await problemsListed(lints), [], '@allow does not silence the lint');
   const blocked = spare.replace('    readonly fn count(who: principal): uint {', '    readonly fn plus(x: uint): uint {\n        return clarity<uint> { (+ x 1) };\n    }\n\n    readonly fn count(who: principal): uint {');
   await validated('error', () => lints.locator('.pg-input').fill(blocked));
   assert.match(await checking.textContent(), /Refused by Clarinet: 1 error/);
   assert.equal(await checkedLucid.getAttribute('data-state'), 'ok', 'lucidc should compile the clarity block');
-  const blockAt = `src/Token.luc:${lineOf(blocked, '(+ x 1)')}:${columnOf(blocked, '(+ x 1)')}`;
-  const blockItems = await lints.locator('[data-problems] li').allTextContents();
-  assert.equal(blockItems.length, 1, `Problems does not list the error alone: ${blockItems}`);
-  assert.match(blockItems[0], new RegExp(`^\\s*error\\s+generated contract: expecting expression of type 'uint', found 'int'[^]*${blockAt.replace(/\./g, '\\.')} · clarinet`));
+  const blockAt = `${lineOf(blocked, '(+ x 1)')}:${columnOf(blocked, '(+ x 1)')}`;
+  const blockItems = await problemsListed(lints);
+  assert.equal(blockItems.length, 1, `Problems does not list the error alone: ${JSON.stringify(blockItems)}`);
+  assert.deepEqual([blockItems[0].severity, blockItems[0].rule, blockItems[0].file, blockItems[0].at], ['error', 'clarinet', 'src/Token.luc', blockAt]);
+  assert.match(blockItems[0].message, /^generated contract: expecting expression of type 'uint', found 'int'/);
   assert.equal(await underlined(lints), '(+ x 1)', 'the error is not underlined at the clarity block');
   assert.match(await lints.locator('[data-files] [data-path="src/Token.luc"]').textContent(), /1 error/);
   // Problems, a tab beside the run (step 17k), its count coloured by the worst.
   assert.equal(await lints.locator('[data-problems-count]').textContent(), '1');
   assert.equal(await lints.locator('[data-problems-count]').getAttribute('data-severity'), 'error');
   await lints.click('[data-bottom="problems"]');
-  await lints.locator('[data-problems] li button').first().click();
+  await lints.locator('[data-problems] [data-problem]').first().click();
   assert.equal(await lints.locator('.pg-input').evaluate(t => t.value.slice(t.selectionStart, t.selectionEnd)), '(+ x 1)', 'the error does not select its range');
   // A second contract refused too, by New contract: both errors listed, each at its line in its file.
   await lints.click('[data-new-contract]');
@@ -747,12 +772,77 @@ try {
   const vault = 'contract Vault {\n    readonly fn less(x: uint): uint {\n        return clarity<uint> { (- x 1) };\n    }\n}\n';
   await validated('error', () => lints.locator('.pg-input').fill(vault));
   assert.match(await checking.textContent(), /Refused by Clarinet: 2 errors/);
-  const twice = await lints.locator('[data-problems] li').allTextContents();
-  assert.equal(twice.length, 2, `Problems does not list both errors: ${twice}`);
-  assert.match(twice[0], new RegExp(`${blockAt.replace(/\./g, '\\.')} · clarinet`));
-  assert.match(twice[1], new RegExp(`src/Vault\\.luc:3:32 · clarinet`));
+  const twice = await problemsListed(lints);
+  assert.equal(twice.length, 2, `Problems does not list both errors: ${JSON.stringify(twice)}`);
+  assert.deepEqual(twice.map(p => [p.file, p.at, p.origin]), [['src/Token.luc', blockAt, 'clarinet'], ['src/Vault.luc', '3:32', 'clarinet']]);
   for (const path of ['src/Token.luc', 'src/Vault.luc']) assert.match(await lints.locator(`[data-files] [data-path="${path}"]`).textContent(), /1 error/);
   assert.match(await lints.locator('[data-run]').textContent(), /Clarinet refused the project/);
+  // The panel as an editor's (step 17m): by file, with its count, those with an error first; in a
+  // file, by rule and message, the errors first, a count when more than one, each place a row with
+  // the line of the file there, which selects it; the code spans of a message as code, never its
+  // backquotes, the message on one line, its whole in its title, and `?` to its section of
+  // Warnings, which the site has; each group folded and unfolded by the keyboard, and kept so across
+  // builds; nothing wider than the panel at 390 pixels, each target of 24 pixels at least.
+  await open(lints, 'src/Token.luc');
+  const bangs = token.replace('require(amount > 0, ZERO_AMOUNT);', 'let unused = 1;\n        let _a = mints[to]!;\n        let _b = mints[to]!;\n        require(amount > 0, ZERO_AMOUNT);');
+  await validated('error', () => lints.locator('.pg-input').fill(bangs));
+  assert.deepEqual(await lints.locator('[data-problems] .pg-pfile__head').allTextContents(), ['src/Vault.luc · 1', 'src/Token.luc · 3']);
+  const bangAt = lineOf(bangs, 'let _a'), bangColumn = columnOf(bangs, 'mints[to]!');
+  assert.deepEqual((await problemsListed(lints)).map(p => [p.file, p.severity, p.rule, p.at, p.line]), [
+    ['src/Vault.luc', 'error', 'clarinet', '3:32', 'return clarity<uint> { (- x 1) };'],
+    ['src/Token.luc', 'warning', 'unused-binding', `${bangAt - 1}:13`, 'let unused = 1;'],
+    ['src/Token.luc', 'warning', 'unwrap-panic', `${bangAt}:${bangColumn}`, 'let _a = mints[to]!;'],
+    ['src/Token.luc', 'warning', 'unwrap-panic', `${bangAt + 1}:${bangColumn}`, 'let _b = mints[to]!;'],
+  ]);
+  const panic = lints.locator('[data-problems] [data-rule="unwrap-panic"]');
+  assert.equal(await panic.locator('.pg-prule__n').textContent(), '×2');
+  assert.ok(!(await lints.locator('[data-problems]').textContent()).includes('`'), 'a backquote in Problems');
+  assert.deepEqual(await panic.locator('.pg-prule__msg code').allTextContents(), ['!', '?? return err(…)', '?', 'match', '@allow(unwrap-panic)']);
+  assert.match(await panic.locator('[data-fold]').getAttribute('title'), /^! aborts the transaction without an error code .* say so with @allow\(unwrap-panic\)$/);
+  assert.ok(await panic.locator('.pg-prule__msg').evaluate(m => m.getBoundingClientRect().height < 24 && m.scrollWidth > m.clientWidth), 'the message is not one line, cut');
+  assert.equal(await panic.locator('.pg-ploc__mark').first().textContent(), 'mints[to]!');
+  const helps = await lints.locator('[data-problems] .pg-help').evaluateAll(links => links.map(a => a.getAttribute('href')));
+  assert.deepEqual(helps, ['../docs/warnings/#unused-binding', '../docs/warnings/#unwrap-panic']);
+  const warningsPage = readFileSync(join(dist, 'docs', 'warnings', 'index.html'), 'utf8');
+  const sections = [...read('docs/warnings.md').matchAll(/^### `([a-z-]+)`$/gm)].map(m => m[1]);
+  assert.ok(sections.length > 15);
+  for (const anchor of [...sections, 'lints-of-clarinet']) assert.ok(warningsPage.includes(`id="${anchor}"`), `docs/warnings has no #${anchor}`);
+  await panic.locator('[data-problem]').nth(1).click();
+  assert.deepEqual(await lints.locator('.pg-input').evaluate(t => [t.value.slice(0, t.selectionStart).split('\n').length, t.value.slice(t.selectionStart, t.selectionEnd)]), [bangAt + 1, 'mints[to]!'], 'a place does not select its range');
+  // The keyboard: left folds the file, right unfolds it; down to the rule; Enter folds it, kept
+  // across a build; Space unfolds it; down to a place, left back to its rule.
+  const tokenHead = lints.locator('[data-problems] [data-file="src/Token.luc"] > [data-fold]');
+  const focusedRow = () => lints.evaluate(() => { const e = document.activeElement; return `${e.closest('[data-rule]')?.dataset.rule ?? e.closest('[data-file]')?.dataset.file}${e.hasAttribute('data-problem') ? ' place' : ''}`; });
+  await tokenHead.focus();
+  await lints.keyboard.press('ArrowLeft');
+  assert.equal(await tokenHead.getAttribute('aria-expanded'), 'false');
+  assert.ok(await panic.isHidden(), 'a file folded shows its problems');
+  await lints.keyboard.press('ArrowRight');
+  assert.equal(await tokenHead.getAttribute('aria-expanded'), 'true');
+  for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown']) await lints.keyboard.press(key);
+  assert.equal(await focusedRow(), 'unwrap-panic');
+  await lints.keyboard.press('Enter');
+  assert.equal(await panic.locator('[data-fold]').getAttribute('aria-expanded'), 'false');
+  assert.ok(await panic.locator('[data-problem]').first().isHidden(), 'a rule folded shows its places');
+  await lints.locator('.pg-input').press('Control+End');
+  await validated('error', () => lints.keyboard.type('// folded\n'));
+  assert.equal(await panic.locator('[data-fold]').getAttribute('aria-expanded'), 'false', 'a rule folded unfolds at the next build');
+  await panic.locator('[data-fold]').focus();
+  await lints.keyboard.press('Space');
+  assert.equal(await panic.locator('[data-fold]').getAttribute('aria-expanded'), 'true');
+  await lints.keyboard.press('ArrowDown');
+  assert.equal(await focusedRow(), 'unwrap-panic place');
+  await lints.keyboard.press('ArrowLeft');
+  assert.equal(await focusedRow(), 'unwrap-panic');
+  await lints.keyboard.press('Home');
+  assert.equal(await focusedRow(), 'src/Vault.luc');
+  await lints.setViewportSize({ width: 390, height: 844 });
+  const fit = await lints.evaluate(() => {
+    const panel = document.querySelector('#pg-problems-panel');
+    const targets = [...panel.querySelectorAll('button, a')].map(e => e.getBoundingClientRect());
+    return { page: document.documentElement.scrollWidth, panel: panel.scrollWidth - panel.clientWidth, right: Math.max(...targets.map(r => r.right)), small: targets.filter(r => r.width < 24 || r.height < 24).length };
+  });
+  assert.deepEqual(fit, { page: 390, panel: 0, right: Math.min(fit.right, 390), small: 0 }, `Problems overflows at 390 pixels: ${JSON.stringify(fit)}`);
   await lints.context().close();
 
   // The time from the navigation to the first validation, nothing held back.
@@ -924,7 +1014,7 @@ try {
   await open(deps, 'lucid.json');
   const naming = tokenManifest.replace('  ]\n}', `  ],\n  "dependencies": [\n    { "name": "${FEED}", "source": "deps/feed.clar" }\n  ]\n}`);
   await rebuilt(deps, () => deps.locator('.pg-input').fill(naming));
-  const missingProblem = deps.locator('[data-problems] li', { hasText: `deps/feed.clar: missing; \`lucidc deps add ${FEED}\` fetches` });
+  const missingProblem = deps.locator('[data-problems] [data-rule]', { hasText: `deps/feed.clar: missing; lucidc deps add ${FEED} fetches` });
   assert.equal(await missingProblem.count(), 1, 'the missing dependency is not in Problems');
   const missingRow = deps.locator('[data-files] .pg-missing');
   assert.match(await missingRow.textContent(), /^deps\/feed\.clar missing, with its interface\s*Fetch$/);
@@ -1280,9 +1370,10 @@ try {
   assert.equal(emptyBuild.stderr, '', 'lucidc build reports something on the empty project');
   assert.match(readFileSync(join(scratch, 'started', 'empty-project', 'contracts', 'main.clar'), 'utf8'), /\(define-read-only \(one\)/);
   await empty.context().close();
-  // Call a deployed contract, by the select: its form over the project shown, the focus in its
-  // field; Cancel leaves nothing, and the select on the project shown (step 17k). Fetched, a new
-  // project, named after the contract.
+  // Call a deployed contract, by the select: its form in a view of its own in place of the project
+  // shown, the select on it, the focus in its field (step 17m); Cancel leaves nothing, and gives the
+  // project back as it was, the select on it, its file, its caret and its scroll (step 17k). Fetched,
+  // a new project, named after the contract.
   const starting = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
   await starting.route(HIRO, hiro);
   await starting.goto(`${playground}#example=token`);
@@ -1290,20 +1381,36 @@ try {
   const tokenFiles = await projectOf(starting);
   const storedProjects = page => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('lucid-playground:project:')).length);
   toHiro.length = 0;
+  // Where the editor stands: its caret and its scroll, kept through the view and back.
+  const standing = page => page.evaluate(() => { const t = document.querySelector('.pg-input'); return [window.__playground.active, t.selectionStart, t.selectionEnd, document.querySelector('.pg-source .pg-scroll').scrollTop]; });
+  await starting.setViewportSize({ width: 1440, height: 500 });
+  await starting.locator('.pg-input').evaluate(t => { t.focus(); t.setSelectionRange(400, 410); });
+  await starting.locator('.pg-source .pg-scroll').evaluate(s => { s.scrollTop = 120; });
+  const stood = await standing(starting);
+  assert.ok(stood[3] > 0, 'the editor does not scroll');
   await starting.focus('#pg-example');
   await starting.selectOption('#pg-example', 'new=deployed');
   assert.deepEqual(await projectOf(starting), tokenFiles, 'Call a deployed contract changes the project shown before its fetch');
   assert.equal(await starting.evaluate(() => window.__playground.project), null, 'Call a deployed contract makes a project before its fetch');
-  assert.ok(await starting.locator('[data-new]').isVisible(), 'the form of Call a deployed contract is not open');
+  assert.ok(await starting.locator('[data-start] [data-new]').isVisible(), 'the form of Call a deployed contract is not open in its view');
+  for (const panel of ['.pg-files', '.pg-source', '.pg-output', '.pg-run', '.pg-actions', '.pg-states']) assert.ok(await starting.locator(panel).isHidden(), `${panel} beside the form of Call a deployed contract`);
   assert.equal(await starting.locator('[data-new] [data-form-label]').textContent(), 'Call a deployed contract');
+  assert.equal(await starting.locator('[data-start-docs]').getAttribute('href'), '../docs/project/#fetching-a-deployed-contract');
   assert.equal(await starting.inputValue('#pg-new-input'), '');
   assert.equal(await starting.evaluate(() => document.activeElement.id), 'pg-new-input', 'the field of the id has not the focus');
-  assert.equal(await starting.inputValue('#pg-example'), 'example=token', 'the select leaves the project shown');
+  assert.equal(await starting.inputValue('#pg-example'), 'new=deployed', 'the select is not on the command chosen');
   await starting.click('[data-new] [data-form-cancel]');
-  assert.ok(await starting.locator('[data-new]').isHidden());
+  assert.ok(await starting.locator('[data-new]').isHidden() && await starting.locator('[data-start]').isHidden());
   assert.equal(await storedProjects(starting), 0, 'Cancel leaves a project');
   assert.equal(await starting.inputValue('#pg-example'), 'example=token');
   assert.deepEqual(await projectOf(starting), tokenFiles);
+  assert.deepEqual(await standing(starting), stood, 'Cancel does not give the editor back as it was');
+  assert.ok(await starting.locator('.pg-files [data-new-contract]').isVisible(), 'the actions of the files stay hidden');
+  // Esc, the same.
+  await starting.selectOption('#pg-example', 'new=deployed');
+  await starting.press('#pg-new-input', 'Escape');
+  assert.deepEqual([await starting.locator('[data-start]').isHidden(), await starting.inputValue('#pg-example'), await standing(starting)], [true, 'example=token', stood]);
+  await starting.setViewportSize({ width: 1440, height: 900 });
   await starting.selectOption('#pg-example', 'new=deployed');
   await starting.fill('#pg-new-input', ORACLE);
   await rebuilt(starting, () => starting.press('#pg-new-input', 'Enter'));
@@ -1328,7 +1435,7 @@ try {
   await starting.waitForFunction(id => location.hash.startsWith(`#project=${id}&example=deployed&name=price-oracle&edits=`), deployedProject);
   await starting.selectOption('#pg-example', 'new=empty');
   assert.deepEqual(await projectOf(starting), blank, 'the empty project holds the contract fetched');
-  assert.ok(await starting.locator('[data-new]').isHidden());
+  assert.ok(await starting.locator('[data-new]').isHidden() && await starting.locator('.pg-source').isVisible());
   await starting.selectOption('#pg-example', `project=${deployedProject}`);
   assert.deepEqual(await projectOf(starting), startedFrom, 'the project started from a deployed contract is not kept');
   assert.ok(await starting.locator('[data-new]').isHidden(), 'the form of Call a deployed contract opens on a project');
@@ -1350,8 +1457,9 @@ try {
   assert.equal(await starting.locator('[data-replay]').textContent(), 'Replay 1 call', 'the calls of a project are not offered when it opens again');
   // `#example=deployed`, typed by hand, is the form of Call a deployed contract (D7).
   await starting.goto(`${playground}#example=deployed`);
-  await starting.locator('[data-lucid][data-state="ok"]').waitFor({ timeout: 30000 });
-  assert.ok(await starting.locator('[data-new]').isVisible(), '#example=deployed does not open the form of Call a deployed contract');
+  await starting.locator('[data-lucid][data-state="ok"]').waitFor({ state: 'attached', timeout: 30000 });
+  assert.ok(await starting.locator('[data-start] [data-new]').isVisible(), '#example=deployed does not open the form of Call a deployed contract');
+  assert.equal(await starting.inputValue('#pg-example'), 'new=deployed');
   assert.equal(await starting.evaluate(() => window.__playground.project), null, '#example=deployed makes a project');
   // A link that names the contract: the form filled in and focused, over the first example, and
   // nothing asked of Hiro's API until the reader fetches; then the project, named after it.
@@ -1359,12 +1467,12 @@ try {
   await linkedFrom.route(HIRO, hiro);
   toHiro.length = 0;
   await linkedFrom.goto(`${playground}#deployed=${ORACLE}`);
-  await linkedFrom.locator('[data-lucid][data-state="ok"]').waitFor({ timeout: 30000 });
+  await linkedFrom.locator('[data-lucid][data-state="ok"]').waitFor({ state: 'attached', timeout: 30000 });
   assert.deepEqual(await linkedFrom.evaluate(() => [window.__playground.example.key, window.__playground.project]), ['example=token', null]);
   assert.equal(await linkedFrom.inputValue('#pg-new-input'), ORACLE);
   assert.equal(await linkedFrom.evaluate(() => document.activeElement.id), 'pg-new-input', 'the field of the link has not the focus');
   assert.match(await linkedFrom.locator('[data-new] [data-form-hint]').textContent(), /^Fetched from api\.hiro\.so \(mainnet\)/);
-  await linkedFrom.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
+  await linkedFrom.locator('[data-clarinet][data-state="ok"]').waitFor({ state: 'attached', timeout: 120000 });
   assert.deepEqual(toHiro, [], 'a link asks Hiro\'s API before the reader fetches');
   await rebuilt(linkedFrom, () => linkedFrom.press('#pg-new-input', 'Enter'));
   assert.equal(toHiro.length, 4);
@@ -1551,10 +1659,12 @@ try {
   await byId.locator('[data-lucid][data-state="ok"]').waitFor({ timeout: 30000 });
   const tokenShown = await projectOf(byId);
   await byId.selectOption('#pg-example', 'new=convert');
-  assert.ok(await byId.locator('[data-convert-contract]').isVisible(), 'Convert a contract… opens no form');
+  assert.ok(await byId.locator('[data-start] [data-convert-contract]').isVisible(), 'Convert a contract… opens no form in its view');
+  assert.ok(await byId.locator('.pg-source').isHidden() && await byId.locator('.pg-files').isHidden(), 'the project shown beside the form of Convert a contract…');
   assert.equal(await byId.locator('[data-convert-contract] [data-form-label]').textContent(), 'Convert a contract');
+  assert.equal(await byId.locator('[data-start-docs]').getAttribute('href'), '../docs/import/#in-the-playground');
   assert.equal(await byId.evaluate(() => document.activeElement.id), 'pg-contract-input', 'the field has not the focus');
-  assert.equal(await byId.inputValue('#pg-example'), 'example=token', 'the select leaves the project shown');
+  assert.equal(await byId.inputValue('#pg-example'), 'new=convert', 'the select is not on the command chosen');
   assert.deepEqual(await projectOf(byId), tokenShown, 'Convert a contract… changes the project shown');
   await byId.fill('#pg-contract-input', ORACLE);
   assert.equal(await byId.locator('[data-convert-contract] [data-form-hint]').textContent(), 'Fetched from api.hiro.so with the contracts it names, then converted.');
@@ -1589,11 +1699,11 @@ try {
   assert.equal(await shownTab(byId), 'price-oracle.clarsame interface');
   await byId.waitForFunction(h => location.hash === h, convertLink);
   // Its dependency: the button above the contract converted; the result, as `lucidc import --into`
-  // converts the feed in the project without its original.
+  // converts the feed in the project without its original, whose interface stays (step 17m).
   assert.equal(await byId.locator('[data-convert-deps]').innerText(), 'Convert its dependency too');
   const withoutOriginal = join(scratch, 'without-original');
   for (const [path, text] of Object.entries(convertedOracle)) {
-    if (path.startsWith(`deps/${ORACLE}.`)) continue;
+    if (path === `deps/${ORACLE}.clar`) continue;
     mkdirSync(dirname(join(withoutOriginal, path)), { recursive: true });
     writeFileSync(join(withoutOriginal, path), path === 'lucid.json' ? text.replace(`,\n${entryOf(ORACLE, 42)}`, '') : text);
   }
@@ -1616,7 +1726,19 @@ try {
   await byId.locator('[data-call]').waitFor({ timeout: 120000 });
   assert.deepEqual(await byId.locator('[data-contract] option').allTextContents(), ['price-oracle', 'price-feed']);
   assert.equal(await callOn(byId, 'price-oracle', 'get-price'), 'ok(100)');
-  assert.equal(await shownTab(byId), 'price-oracle.clar', 'the interface said the same without the original');
+  // Each interface the original's, kept in the project out of the list (step 17m): both marks; a
+  // function added to the feed takes its mark away, the oracle's staying.
+  assert.ok(withDeps[`deps/${ORACLE}.json`] && withDeps[`deps/${FEED}.json`] && !withDeps[`deps/${FEED}.clar`]);
+  assert.deepEqual(await filesOf(byId), ['lucid.json', 'src/PriceFeed.luc', 'src/PriceOracle.luc'], 'an interface kept is in the list');
+  const feedTab = byId.locator(`[data-out-tabs] [data-tab="${FEED}"]`);
+  assert.deepEqual([await shownTab(byId), await feedTab.textContent()], ['price-oracle.clarsame interface', 'price-feed.clarsame interface'], 'the interface is not said the same after the dependencies are converted');
+  await open(byId, 'src/PriceFeed.luc');
+  await rebuilt(byId, () => byId.locator('.pg-input').fill(withDeps['src/PriceFeed.luc'].replace(/\n\}\n$/, '\n\n    readonly fn added(): uint {\n        return 1;\n    }\n}\n')));
+  assert.equal(await feedTab.textContent(), 'price-feed.clar', 'the interface of the feed is said the same after a function is added');
+  assert.equal(await byId.locator('[data-out-tabs] [data-tab="price-oracle"]').textContent(), 'price-oracle.clarsame interface');
+  await rebuilt(byId, () => byId.locator('.pg-input').fill(withDeps['src/PriceFeed.luc']));
+  assert.equal(await feedTab.textContent(), 'price-feed.clarsame interface');
+  await open(byId, 'src/PriceOracle.luc');
   // Its links, in another browser: converted again, the same project; opened again, the same.
   for (const [hash, files, said] of [[`#convert=${ORACLE}&deps&lucidc=${version}`, withDeps, /^Converted the dependency of price-oracle: /], [`#convert=${ORACLE}&lucidc=0.0.1`, convertedOracle, new RegExp(`^Converted price-oracle: 2 definitions, same interface · converted by lucidc ${version.replace(/\./g, '\\.')}; the link was made with 0\\.0\\.1(?: · \\d+ lints? on the original)?$`)]]) {
     const elsewhere = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
@@ -1687,7 +1809,8 @@ try {
   const linted = `${lintCount} lint${lintCount === 1 ? '' : 's'}`;
   assert.equal(await converting.locator('[data-status]').textContent(), `${fileResult} · ${linted} on the original`);
   assert.match(await converting.locator('[data-clarinet]').getAttribute('title'), new RegExp(`^Validated by Clarinet in [\\d.]+ ms, ${linted} on the original$`));
-  assert.equal(await converting.locator('[data-problems-head]').textContent(), `${linted} on the original, whose code the conversion keeps as it was · Warnings and lints`);
+  assert.equal(await converting.locator('[data-problems-head]').textContent(), `${linted} on the original · Warnings and lints`);
+  assert.equal(await converting.locator('[data-problems-head]').getAttribute('title'), `${linted} on the original, whose code the conversion keeps as it was`);
   assert.equal(await converting.locator('[data-problems-head] a').getAttribute('href'), '../docs/warnings/');
   assert.match(await converting.locator('[data-files] [data-path="src/Contract.luc"]').textContent(), new RegExp(`· ${linted}$`));
   assert.deepEqual(await converting.locator('[data-contract] option').allTextContents(), ['contract', 'contract-original']);
@@ -1760,9 +1883,9 @@ try {
   assert.match(await converting.locator('[data-status]').textContent(), /^Not converted, line 2: at-block reads the state of a past block: .*\.$/);
   assert.equal(await converting.locator('[data-status]').getAttribute('data-tone'), 'error');
   assert.equal(await converting.locator('[data-bottom="problems"]').getAttribute('aria-selected'), 'true', 'Problems is not shown with the refusal');
-  const refusedRow = await converting.locator('[data-problems] li').first().textContent();
-  assert.match(refusedRow, /the import is refused: `at-block`/);
-  assert.match(refusedRow, /contract\.clar:2:1 · import/);
+  const [refusedRow] = await problemsListed(converting);
+  assert.match(refusedRow.message, /^the import is refused: at-block/);
+  assert.deepEqual([refusedRow.file, refusedRow.at, refusedRow.origin], ['contract.clar', '2:1', 'import']);
   assert.match(await converting.locator('[data-files] [data-path="contract.clar"]').textContent(), /1 error/);
   assert.equal(await converting.evaluate(() => { const t = document.querySelector('.pg-input'); return t.value.slice(t.selectionStart, t.selectionEnd); }), past.split('\n')[1], 'the line refused is not selected');
   assert.deepEqual(JSON.parse(await converting.evaluate(id => localStorage.getItem(`lucid-playground:project:${id}`), fileProject)).edits['src/Contract.luc'], `${contractLucid}// edited\n`, 'a refusal changed the project converted before');
@@ -1772,7 +1895,7 @@ try {
   // An edit takes the refusal away.
   await converting.locator('.pg-input').press('End');
   await rebuilt(converting, () => converting.keyboard.type(' '));
-  assert.equal(await converting.locator('[data-problems] li').count(), 0, 'the refusal stays after an edit');
+  assert.deepEqual(await problemsListed(converting), [], 'the refusal stays after an edit');
 
   // A trap, a fault of lucidc in a call (v0.17): said where that call says its failures, lucidc
   // started again from the module that the page compiled at its opening, nothing downloaded, and
@@ -1795,11 +1918,12 @@ try {
   await converting.locator('.pg-input').press('End');
   await rebuilt(converting, () => converting.keyboard.type(' '));
   assert.match(await converting.locator('[data-lucid]').textContent(), /Not compiled: 1 error/);
-  assert.match(await converting.locator('[data-problems] li').first().textContent(), /lucidc build failed: memory access out of bounds\s*· lucidc/);
+  const [trapped] = await problemsListed(converting);
+  assert.deepEqual([trapped.message, trapped.origin, trapped.file], ['lucidc build failed: memory access out of bounds', 'lucidc', null]);
   assert.equal(await converting.evaluate(() => window.__instances), 3, 'lucidc is not started again after a trap in a build');
   await rebuilt(converting, () => converting.keyboard.type(' '));
   await converting.locator('[data-lucid][data-state="ok"]').waitFor();
-  assert.equal(await converting.locator('[data-problems] li').count(), 0, 'the fault of the build stays after an edit');
+  assert.deepEqual(await problemsListed(converting), [], 'the fault of the build stays after an edit');
   await open(converting, 'src/Main.luc');
   await rebuilt(converting, () => converting.click('[data-format]'));
   assert.equal((await projectOf(converting))['src/Main.luc'], 'contract Main {}\n', 'Format after a trap does not format');
@@ -1975,9 +2099,11 @@ try {
     assert.deepEqual(after, expected, `${id} is not converted as lucidc import --into converts it`);
     const short = id.slice(id.indexOf('.') + 1);
     assert.match(await here.locator('[data-status]').textContent(), new RegExp(`^Converted ${short}: \\d+ definitions, same interface(?: · \\d+ lints? on the original)?Undo$`));
-    // The Clarity pane on the contract converted, by its name, its id in its title (step 17k).
+    // The Clarity pane on the contract converted, by its name, its id in its title (step 17k), its
+    // interface the original's, kept in the project (step 17m).
     const tab = here.locator('[data-out-tabs] [aria-selected="true"]');
-    assert.deepEqual([await tab.textContent(), await tab.getAttribute('title')], [`${short}.clar`, id], 'the Clarity pane does not follow the conversion');
+    assert.deepEqual([await tab.textContent(), await tab.getAttribute('title')], [`${short}.clarsame interface`, id], 'the Clarity pane does not follow the conversion, or the interface is not said the same');
+    assert.ok(after[`deps/${id}.json`] && !after[`deps/${id}.clar`], 'the interface of the original is not kept');
   };
   assert.match(await here.locator('[data-status]').textContent(), /^Fetched price-oracle/);
   await atId(FEED, 'PriceFeed', 'Not converted: price-oracle (epoch 3.0) uses price-feed: convert price-oracle first.');
@@ -1996,6 +2122,13 @@ try {
   await here.locator('[data-call]').waitFor({ timeout: 120000 });
   assert.equal(await here.inputValue('[data-fn]'), 'set-price', 'the function chosen is lost by the conversion');
   assert.deepEqual(await here.locator('[data-contract] option').allTextContents(), ['main', 'price-oracle', 'price-feed']);
+  // The oracle's mark, gone with a function added, back when it goes.
+  await open(here, 'src/PriceOracle.luc');
+  const oracleHere = await textOf(here);
+  await rebuilt(here, () => here.locator('.pg-input').fill(oracleHere.replace(/\n\}\n$/, '\n\n    readonly fn added(): uint {\n        return 1;\n    }\n}\n')));
+  assert.equal(await here.locator('[data-out-tabs] [aria-selected="true"]').textContent(), 'price-oracle.clar', 'the interface is said the same after a function is added');
+  await rebuilt(here, () => here.locator('.pg-input').fill(oracleHere));
+  assert.equal(await here.locator('[data-out-tabs] [aria-selected="true"]').textContent(), 'price-oracle.clarsame interface');
   // The bar keeps its two lines with a message and a count of warnings, at 1440 and 1024; the
   // page, Problems shown, the height of the window.
   await here.click('[data-bottom="problems"]');
@@ -2044,7 +2177,8 @@ try {
   const life = await lifeContext();
   const home = watch(await life.newPage());
   // What a visitor sees of a project: which one, its files, the file in the editor, its link, a
-  // form open, the message line, the select, and the tab of the Clarity pane.
+  // form open or the view of New project (step 17m), the message line, the select, and the tab of
+  // the Clarity pane.
   const seen = page => page.evaluate(() => {
     const s = window.__playground, q = sel => document.querySelector(sel);
     return {
@@ -2052,7 +2186,7 @@ try {
       files: Object.fromEntries([...s.files].map(([path, f]) => [path, f.text]).sort()),
       hash: location.hash.replace(/^#project=[a-z0-9]+/, '#project=ID'),
       select: q('#pg-example option:checked')?.textContent ?? null,
-      forms: ['[data-new]', '[data-rename]', '[data-convert-form]', '[data-project-form]'].filter(f => !q(f).hidden).length,
+      forms: ['[data-new]', '[data-rename]', '[data-convert-form]', '[data-project-form]', '[data-convert-contract]', '[data-start]'].filter(f => !q(f).hidden).length,
       status: q('[data-status]').textContent, tab: q('[data-out-tabs] [aria-selected="true"]')?.textContent ?? null,
     };
   });
@@ -2307,9 +2441,10 @@ try {
     `New contract and Add to lucid.json in the manifest's layout, a rename and a deletion with it, undone; a project's link and 3 links of the old playground opened; a link of ${length.toLocaleString('en')} characters given up for a .zip built by lucidc build to the page's Clarity; a draft kept, a link of other changes opened as a project, once, the draft's link as the draft, reset and undone, and one that denies warnings kept; ` +
     `Clarinet's check loaded by itself while they compiled, then the token validated with no click and the SDK loaded, mint, balance and a refused mint called, the marketplace validated (3 contracts) and collectible called, a recursion refused by lucidc at its call (${recursionAt}); a failed load of each retried; nothing loaded under save-data until the button; ` +
     `a lint of Clarinet at its Lucid line (${lintAt}), silenced by @allow, an error of a clarity block at its line (${blockAt}), two contracts refused at once; ` +
+    `Problems by file and by rule, the errors first, a count, each place with its line, selected by a click, code for the backquotes, ? to each section of Warnings, folded by the keyboard and kept so, within 390 pixels; ` +
     `a dependency added with the contract that it calls (${fetchTimings.contracts} contracts in ${t(fetchTimings.took)}, routed) as lucidc deps add adds it, called from Lucid, validated and called, undone and added again, carried by a link, another fetched from its error into the source that lucid.json gives, a known contract refused, a 404 on testnet, the network gone, a 429 and a cancel leaving the project as it was; ` +
     `the run panel in Lucid, a call with an argument of each kind (uint, int, a checkbox, a principal from the list and one typed, a string, a buffer, an optional, a list, a struct), its result in Lucid then in Clarity, the switch kept after a reload, arguments refused at their field in Clarity and in Lucid, an STX transfer by wallet_1 with its cost and the balances it changed, 10 blocks advanced, a call refused, 4 calls and an advance replayed after a change, the chain reset (the project deployed again in ${t(resetTook)}) and the call made since replayed alone; ` +
-    `a new empty project built with no warning and validated with no lint, its link and its download built by lucidc build; a new project from a deployed contract in one step from the select and called at once, apart from the empty one, and from a link #deployed=…, which asks nothing of Hiro's API before the reader fetches; ` +
+    `a new empty project built with no warning and validated with no lint, its link and its download built by lucidc build; a new project from a deployed contract in one step from the select, its form in a view of its own, Cancel and Esc giving the project back as it was, and called at once, apart from the empty one, and from a link #deployed=…, which asks nothing of Hiro's API before the reader fetches; ` +
     `Convert to Lucid to a new project on the deployed contract fetched, with no request more, the project of lucidc import and the original beside it at its id, validated, both called, its link and Back (${t(oracleTimings.took)}, by the module loaded with the page), the same after a reload, its contracts fetched again; Convert a contract… by its id, cancelled, then the same project, its interface the original's on its tab until a function is added, its dependency converted as lucidc import --into converts it (${t(dependenciesTook.took)}), undone, its links #convert= converting the same in another browser, once, another lucidc said; from Clarity pasted, its version asked, its clarity block and its migrations under their comments, both called, its warnings lints on the original until it is edited, its download built by lucidc build (${t(fileTimings.took)}), a .clar opened and dropped, at-block refused under the field, and at its line from the head of a file, the project untouched; a trap of lucidc in the import and in a build said where each says its failures, lucidc started again from its module, not downloaded, then a build, a format and the conversion; ` +
     `an example saved as a project, renamed, a name taken refused, deleted and undone, a storage full said and the change kept until there is room, its link a new project once in another browser; Convert in this project as lucidc import --into converts it, a Clarity file under its name, undone, and a deployed dependency at its id, refused while an older one calls it, the oracle then the feed converted at their ids, validated and called in the run panel, its download built by lucidc build; ` +
     `the life of a project, ${kinds.length + 1} kinds opened again ${cellCount} times as they were, by the select, after another, reloaded, by their link, through the history, by an unknown id, in another browser, with a storage full and in two tabs, edited in each, a caret kept (${t(matrixTook)}); ` +

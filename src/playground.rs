@@ -658,7 +658,7 @@ fn importing(input: &str) -> Result<serde_json::Value, Failure> {
         }
     };
     if let Some((target, _)) = &into {
-        let converting = project::Converting::Deployed(original);
+        let converting = project::Converting::Deployed(Box::new(original));
         return converted(
             target,
             converting,
@@ -972,8 +972,9 @@ fn build_project(project: Project, dependencies: &mut Vec<serde_json::Value>) ->
     for (file, text) in &project.files {
         modules.sources.open(Path::new(file), text.as_str());
     }
-    let (mut contracts, setup) = match project_contracts(Path::new(&project.manifest), &mut modules)
-    {
+    let manifest = Path::new(&project.manifest);
+    let root = manifest.parent().unwrap_or(Path::new(""));
+    let (mut contracts, setup) = match project_contracts(manifest, &mut modules) {
         Ok(built) => built,
         Err(failure) => return ((vec![], failure.0), false),
     };
@@ -1010,7 +1011,7 @@ fn build_project(project: Project, dependencies: &mut Vec<serde_json::Value>) ->
             // by `deny_warnings` (lib.rs, `with_warnings`); the Clarity that it refused.
             let warnings = warnings_of(&contracts, &modules.warnings);
             let diagnostics = errors.into_iter().chain(warnings).collect();
-            let built = originals(contracts_of(&contracts), &contracts, &setup, &modules);
+            let built = originals(contracts_of(&contracts), &contracts, &setup, &modules, root);
             return ((built, diagnostics), false);
         }
         let lints = clarinet::lints(&program, &contracts);
@@ -1022,19 +1023,21 @@ fn build_project(project: Project, dependencies: &mut Vec<serde_json::Value>) ->
         warnings.push(crate::deny_refusal(warnings.len()));
         return ((vec![], warnings), false);
     }
-    let built = originals(contracts_of(&contracts), &contracts, &setup, &modules);
+    let built = originals(contracts_of(&contracts), &contracts, &setup, &modules, root);
     ((built, warnings), validated)
 }
 // A contract converted from a deployed one (v0.17, step 17l), which its first line says, `//
-// Imported from SP….vault.`, whose original the project holds with its interface, the dependency
-// of that id: `"original": {"id": …, "same_interface": …}`, whether the interface that the type
-// checker gives it now is the original's, as the import compares them. Computed at each build,
-// never written: an edit that changes the interface takes it away.
+// Imported from SP….vault.`, whose original's interface the project holds: beside the dependency
+// of that id, or, once the original has left the project (a conversion into it, step 17m),
+// `deps/ID.json`, which no entry lists. `"original": {"id": …, "same_interface": …}`, whether the
+// interface that the type checker gives it now is the original's, as the import compares them.
+// Computed at each build, never written: an edit that changes the interface takes it away.
 fn originals(
     mut built: Vec<serde_json::Value>,
     contracts: &[Contract],
     setup: &manifest::Setup,
     modules: &modules::Modules,
+    root: &Path,
 ) -> Vec<serde_json::Value> {
     for (out, c) in built.iter_mut().zip(contracts) {
         let first = modules.sources.read(&c.path).ok();
@@ -1044,10 +1047,11 @@ fn originals(
             names::contract_id(id).then(|| id.to_owned())
         });
         let Some(id) = id else { continue };
-        let Some((_, path)) = setup.deps.iter().find(|(name, _)| *name == id) else {
-            continue;
+        let path = match setup.deps.iter().find(|(name, _)| *name == id) {
+            Some((_, source)) => source.with_extension("json"),
+            None => root.join(format!("deps/{id}.json")),
         };
-        let interface = (modules.sources.read(&path.with_extension("json")).ok())
+        let interface = (modules.sources.read(&path).ok())
             .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
             .filter(|i| i["functions"].is_array());
         if let Some(theirs) = interface {
@@ -1801,7 +1805,8 @@ mod tests {
     // its reason, where it comes from on its first line (step 17l); a refusal at its line of the
     // original; a file without its version, a contract called and not given; an input that is not
     // the playground's. Then the build of the project converted, the original beside it: its
-    // interface the original's, computed, until an edit changes it (step 17l).
+    // interface the original's, computed, until an edit changes it (step 17l); and after its
+    // original left and its dependency was converted into it, its interface kept (step 17m).
     #[test]
     fn a_contract_is_imported_as_lucidc_import_imports_it() {
         let import = |input: serde_json::Value| -> serde_json::Value {
@@ -1819,7 +1824,7 @@ mod tests {
                 "source": serde_json::json!({"source": source, "publish_height": height}).to_string()})
         };
         let vault_source = ";; Reads the feed of its deployer.\n(define-read-only (get-price) (contract-call? .feed get-price))\n";
-        let feed_source = "(define-read-only (get-price) (ok u1))\n";
+        let feed_source = "(define-read-only (get-price) (if (> u2 u1) (ok u1) (err u2)))\n";
         let first = import(serde_json::json!({"import": vault}));
         assert_eq!(first["next"]["id"], vault.as_str());
         assert_eq!((&first["done"], &first["known"]), (&0.into(), &1.into()));
@@ -1961,6 +1966,41 @@ mod tests {
             out["contracts"][0]["original"]["same_interface"], false,
             "{out}"
         );
+
+        // The original out of the project, its interface kept, as *Convert its N dependencies
+        // too* leaves it, and the feed converted into the project at its id (step 17m): each
+        // original's interface in `deps/ID.json`, which no entry lists, the two interfaces said
+        // the original's; an edit that changes one takes its mark away.
+        files.insert("src/Vault.luc".into(), done["files"][1][1].clone());
+        files.insert("lucid.json".into(), done["files"][0][1].clone());
+        files.remove(&format!("deps/{vault}.clar"));
+        let into = import(serde_json::json!({"import": feed, "answers": answers, "into": files}));
+        let removed = into["removed"].as_array().expect("removed");
+        assert_eq!(removed, &[serde_json::json!(deps.0)], "{into}");
+        for path in removed {
+            files.remove(path.as_str().unwrap());
+        }
+        for f in into["files"].as_array().unwrap() {
+            files.insert(f[0].as_str().unwrap().to_owned(), f[1].clone());
+        }
+        assert_eq!(files[&deps.1], answers[&feed]["interface"]);
+        let out = built(&files);
+        assert_eq!(out["contracts"][1]["name"], feed.as_str(), "{out}");
+        for (contract, id) in [(0, &vault), (1, &feed)] {
+            assert_eq!(
+                out["contracts"][contract]["original"],
+                serde_json::json!({"id": id, "same_interface": true}),
+                "{out}"
+            );
+        }
+        let feed_lucid = files["src/Feed.luc"].as_str().unwrap().replace(
+            "readonly fn get_price()",
+            "readonly fn other(): uint {\n        return 1;\n    }\n\n    readonly fn get_price()",
+        );
+        files.insert("src/Feed.luc".into(), feed_lucid.into());
+        let out = built(&files);
+        assert_eq!(out["contracts"][1]["original"]["same_interface"], false);
+        assert_eq!(out["contracts"][0]["original"]["same_interface"], true);
     }
 
     // A source formatted as `lucidc fmt` formats a file: the text of the formatter, the same

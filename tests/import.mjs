@@ -547,8 +547,8 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
 
   // --into (step 17j): a project that reads the vault, fetched by `lucidc deps add` with the feed
   // that it calls. The feed refused first, which the vault, deployed in epoch 2.1, calls; the vault
-  // converted at its id, its files removed, its entry moved to the contracts, the interface of the
-  // feed written as served, where it comes from on its first line, `.vault` written by its id; then the feed, the
+  // converted at its id, its source removed and its interface kept, listed by no entry (step 17m),
+  // its entry moved to the contracts, the interface of the feed written as served, where it comes from on its first line, `.vault` written by its id; then the feed, the
   // dependencies left with the pool, never deployed. Built by `lucidc build`, Clarinet deploying
   // each Lucid at its id, and called: the results of the originals. Then a file of a project,
   // converted under the name that the manifest gives it, and the refusals.
@@ -567,8 +567,8 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   assert.equal(moved.status, 0, moved.stderr);
   const movedReport = JSON.parse(moved.stdout);
   assert.deepEqual([movedReport.contract, movedReport.into, movedReport.out], [id('vault'), 'lucid.json', undefined]);
-  assert.deepEqual(movedReport.files, ['lucid.json', 'src/Vault.luc', `deps/${id('feed')}.json`]);
-  assert.deepEqual(movedReport.removed, [`deps/${id('vault')}.clar`, `deps/${id('vault')}.json`]);
+  assert.deepEqual(movedReport.files, ['lucid.json', 'src/Vault.luc', `deps/${id('feed')}.json`, `deps/${id('vault')}.json`]);
+  assert.deepEqual(movedReport.removed, [`deps/${id('vault')}.clar`]);
   assert.deepEqual(movedReport.dependencies, []);
   assert.deepEqual(movedReport.interface, {compared: true, same: true, differences: []});
   assert.equal(readFileSync(join(into, 'lucid.json'), 'utf8'), `{
@@ -585,8 +585,9 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   ]
 }
 `);
-  assert.deepEqual(readdirSync(join(into, 'deps')).sort(), [`${id('feed')}.clar`, `${id('feed')}.json`]);
+  assert.deepEqual(readdirSync(join(into, 'deps')).sort(), [`${id('feed')}.clar`, `${id('feed')}.json`, `${id('vault')}.json`]);
   assert.deepEqual(JSON.parse(readFileSync(join(into, 'deps', `${id('feed')}.json`), 'utf8')), faces.get('feed'));
+  assert.deepEqual(JSON.parse(readFileSync(join(into, 'deps', `${id('vault')}.json`), 'utf8')), faces.get('vault'));
   const movedLucid = readFileSync(join(into, 'src', 'Vault.luc'), 'utf8');
   for (const text of [`'${id('feed')}.get_price()`, `who == '${id('pool')}`, `who == '${id('vault')}`]) {
     assert.ok(movedLucid.includes(text), `the Lucid holds \`${text}\`:\n${movedLucid}`);
@@ -599,15 +600,23 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   assert.equal(feedIn.stdout, `lucid.json: ${id('feed')}, deployed in Clarity 2 at height 40, converted into the project at its id
   lucid.json: \`${id('feed')}\` among the contracts, written in Lucid
   src/Feed.luc: 2 definitions in Lucid, 0 in \`clarity\` blocks, 0 migrations
-  removed: deps/${id('feed')}.clar, deps/${id('feed')}.json; the original stays on chain
+  removed: deps/${id('feed')}.clar; the original stays on chain
+  deps/${id('feed')}.json: the interface of the original, kept to compare with; no dependency
 The type checker gives src/Feed.luc the interface of ${id('feed')}.
 \`lucidc build\` deploys it at ${id('feed')} in Clarinet's simnet, in place of the original: the contracts that name it are unchanged. On chain, only the owner of ${nodeDeployer} can deploy a contract there.
 `);
   assert.deepEqual(JSON.parse(readFileSync(join(into, 'lucid.json'), 'utf8')).dependencies, [{name: id('pool'), deployed: false}]);
-  assert.deepEqual(readdirSync(join(into, 'deps')), []);
+  assert.deepEqual(readdirSync(join(into, 'deps')).sort(), [`${id('feed')}.json`, `${id('vault')}.json`]);
   assert.deepEqual(readdirSync(join(into, 'src')).sort(), ['Feed.luc', 'Main.luc', 'Vault.luc']);
   const intoBuilt = run(['build', '--clarinet', clarinet], into);
   assert.equal(intoBuilt.status, 0, intoBuilt.stdout + intoBuilt.stderr);
+  // The interfaces kept are no dependency: Clarinet requires each id once, the Lucid's, in epoch
+  // 4.1 and Clarity 7, not the original's of deps/.
+  const workspace = intoBuilt.stdout.trim();
+  assert.deepEqual([...readFileSync(workspace, 'utf8').matchAll(/contract_id = "([^"]+)"/g)].map(m => m[1]), [id('vault'), id('feed')]);
+  for (const name of ['vault', 'feed']) {
+    assert.deepEqual(JSON.parse(readFileSync(join(dirname(workspace), '.cache', 'requirements', `${id(name)}.json`), 'utf8')), {epoch: 'Epoch41', clarity_version: 'Clarity7'});
+  }
   const both = await initSimnet(intoBuilt.stdout.trim(), true, {trackCosts: false, trackCoverage: false});
   assert.equal(read(both, id('vault'), 'price'), '(ok u100)');
   assert.equal(read(originals, 'vault', 'price'), '(ok u100)');
@@ -669,7 +678,7 @@ The type checker gives src/Feed.luc the interface of ${id('feed')}.
   console.log('import: the command against a node on disk: a contract and the feed of its deployer, its project built with Clarinet, the interface ' +
     'and a call the same; where it comes from on its first line, its block and migrations under comments at their lines; the folder refused; --keep-names; refused at its line and not deployed, nothing written; ' +
     'JSON; a file, its `.feed` given or missing; an interface that differs, refused, then written with --allow-abi-change; ' +
-    '--into: the feed refused before the vault that calls it, the vault then the feed converted at their ids, built with Clarinet and called, ' +
+    '--into: the feed refused before the vault that calls it, the vault then the feed converted at their ids, their interfaces kept, built with Clarinet, which requires each id once, and called, ' +
     'a file of a project converted under its name, one that it does not list from another folder, 3 refusals; 6 arguments refused');
 }
 

@@ -48,7 +48,8 @@ in the contracts of the manifest, in place of the Clarity that it converts, whos
 removed. A deployed contract keeps its id,
 which names it in the manifest: the build deploys the Lucid at that id in Clarinet's simnet,
 so that every contract that names it is unchanged; on chain, only the owner of the address
-can deploy it there. A file keeps the name that the manifest gives it, or its file name.
+can deploy it there. Its interface stays in deps/ADDRESS.name.json, which no entry lists, to
+compare the Lucid's with. A file keeps the name that the manifest gives it, or its file name.
 The project gives what a file calls, its version and its interface beside it, FILE.json,
 unless given. The contracts that the Lucid names and the project lacks are added as `lucidc
 deps add` adds them. The project must compile, and the import is refused as above.
@@ -301,7 +302,7 @@ fn run_into(input: &str, deployed: bool, into: &Path, options: &Options) -> Resu
         sources: crate::analysis::Sources::default(),
     };
     let converting = if deployed {
-        project::Converting::Deployed(from_node(input, options.api.as_deref())?)
+        project::Converting::Deployed(Box::new(from_node(input, options.api.as_deref())?))
     } else {
         let source = fs::read_to_string(input).map_err(|e| cli(format!("{input}: {e}")))?;
         // Its path from the folder of the manifest, when it is in it.
@@ -404,6 +405,11 @@ fn human_into(original: &Original, decided: &project::Project, into: &Path) -> S
             "the Lucid replaces it"
         };
         text.push_str(&format!("  removed: {}; {whence}\n", removed.join(", ")));
+    }
+    if let Some(id) = &original.id {
+        text.push_str(&format!(
+            "  deps/{id}.json: the interface of the original, kept to compare with; no dependency\n"
+        ));
     }
     match decided.differences.as_deref() {
         None => text.push_str(&format!(

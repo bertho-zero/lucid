@@ -12,9 +12,32 @@
 //
 // The list shows a contract by its name, `v0-vault-sbtc`, the id `SP….v0-vault-sbtc` in its title
 // (v0.17, step 17k); the dependencies under their own heading, a deployed one read-only, the
-// interface beside each left out of the list, which the page still reads and the download holds.
+// interface beside each left out of the list, which the page still reads and the download holds;
+// so is the interface of the original of a contract converted, kept once the original has left
+// the project, `deps/ID.json` (step 17m).
 
 export const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// The code spans of a message, `x` or `` a`b ``, as Markdown reads them: a run of backquotes
+// that the next run of as many closes, a space inside each end dropped; one without its pair is
+// text (step 17m). As HTML, each span `code`, the rest escaped; bare, without the backquotes.
+function spans(text) {
+  const s = String(text), parts = [];
+  let at = 0;
+  for (const open of s.matchAll(/`+/g)) {
+    if (open.index < at) continue;
+    const from = open.index + open[0].length;
+    const close = new RegExp(`(?<!\`)${open[0]}(?!\`)`, 'g');
+    close.lastIndex = from;
+    const found = close.exec(s);
+    if (!found) continue;
+    const code = s.slice(from, found.index);
+    parts.push({ text: s.slice(at, open.index) }, { code: true, text: /^ .*[^ ].* $/s.test(code) ? code.slice(1, -1) : code });
+    at = found.index + found[0].length;
+  }
+  return [...parts, { text: s.slice(at) }];
+}
+export const inline = text => spans(text).map(p => (p.code ? `<code>${esc(p.text)}</code>` : esc(p.text))).join('');
+export const bare = text => spans(text).map(p => p.text).join('');
 
 // `path` written plainly: no `.` nor empty step, a `..` folded into the step before it.
 export function plain(path) {
@@ -73,8 +96,12 @@ export function listed(manifest) {
   }
   return found;
 }
+// The ids of the originals whose interfaces the project keeps: those that the first line of a
+// contract names, `// Imported from SP….vault.` (step 17m).
+export const originals = (files, lists) => new Set([...lists].filter(([, e]) => e.list === 'contracts')
+  .map(([path]) => /^\/\/ Imported from (S[0-9A-Z]+\.[A-Za-z][\w-]*)\.\n/.exec(files.get(path) ?? '')?.[1]).filter(Boolean));
 // What a file of the project is, `kind`, and how the list says it, `text`.
-export function kindOf(path, text, lists) {
+export function kindOf(path, text, lists, kept = new Set()) {
   if (path === 'lucid.json') return { kind: 'manifest', text: 'manifest' };
   const entry = lists.get(path);
   if (entry?.list === 'contracts') return { kind: 'contract', text: `contract ${short(entry.name)}`, name: entry.name };
@@ -88,6 +115,7 @@ export function kindOf(path, text, lists) {
     return contract ? { kind: 'unlisted', text: 'contract, not in lucid.json', contract } : { kind: 'module', text: 'module' };
   }
   if (path.endsWith('.json') && lists.get(path.replace(/\.json$/, '.clar'))?.list === 'dependencies') return { kind: 'interface', text: 'interface of a dependency' };
+  if (kept.has(/^deps\/(.+)\.json$/.exec(path)?.[1])) return { kind: 'interface', text: 'interface of the original' };
   if (path.endsWith('.clar')) return { kind: 'clarity', text: 'Clarity, not in lucid.json' };
   if (path.endsWith('.md')) return { kind: 'file', text: 'notes' };
   return { kind: 'file', text: 'JSON' };
@@ -114,9 +142,10 @@ export const counted = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 export const problemsText = c => c ? (c.errors ? counted(c.errors, 'error') : counted(c.warnings, c.lints ? 'lint' : 'warning')) : '';
 
 // The files that the list shows, in its order, each with what it is: the project's, then the
-// dependencies (`dependency`); not the interface beside a dependency.
+// dependencies (`dependency`); not the interface beside a dependency, nor an original's.
 function shown(files, lists) {
-  return ordered(files.keys()).map(path => ({ path, ...kindOf(path, files.get(path), lists) }))
+  const kept = originals(files, lists);
+  return ordered(files.keys()).map(path => ({ path, ...kindOf(path, files.get(path), lists, kept) }))
     .filter(f => f.kind !== 'interface')
     .sort((a, b) => (a.kind === 'dependency') - (b.kind === 'dependency'));
 }
