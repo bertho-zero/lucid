@@ -16,7 +16,7 @@
     }
   ],
   "metadata": {
-    "version": "0.17.0",
+    "version": "0.18.0",
     "license": "MIT OR Apache-2.0",
     "description": "Lucid grammar for tree-sitter",
     "links": {

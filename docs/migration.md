@@ -2,6 +2,20 @@
 
 How to move a project to a newer version of Lucid. Since v0.11, the compiler refuses an abandoned form at each place to change, and its message gives the new one, but for `interface` in v0.16; these notes collect the rules. What each version changed, and why, is in [CHANGELOG.md](../CHANGELOG.md).
 
+## From v0.17 to v0.18
+
+The published Clarity does not change, and no program that 0.17 accepted is refused: the rows accept what 0.17 refused, or change what `lucidc import` writes and what the check of `lucidc build` does. `init` is a word only at the start of a declaration and before `{`: a function, a parameter or a binding named `init` stays a name. What 0.18 adds, `init { … }` among it, is in the [CHANGELOG](../CHANGELOG.md#0180--code-at-deployment-as-contract-read-offline-validation).
+
+| v0.17 | v0.18 | See |
+|---|---|---|
+| A body of `as contract` or `restrict assets` that ends with a response: refused | Accepted: the block is a `Result<Result<T, E>, uint>`. To propagate the error, end the body with `?`, as before | [The end of the body](assets.md#the-end-of-the-body) |
+| `lucidc import`: code run at deployment kept in `clarity` blocks, an `as-contract` whose response is read refused | One `init { … }`, unless a value declared after that code reads the state; `as contract with all_assets_unsafe { … }!`; `definitions.init` in the JSON | [Code run at deployment](import.md#code-run-at-deployment) |
+| The check of `lucidc build`: the deployers of the dependencies hold no STX, and Clarinet orders the dependencies | They hold 100,000,000 STX, and the dependencies come in the order of their `publish_height`; the playground's check and run panel fund them too | [Building](project.md#building) |
+| The plan of the generation, `deployments/default.simnet-plan.yaml`: the one that Clarinet computes | The plan of the check, its deployers funded and its dependencies in that order: `clarinet console -d` deploys it, where without `-d` Clarinet computes its own | [Building](project.md#building) |
+| A dependency that does not deploy in that check: `Clarinet refuses the deployment without an error`, with possible causes | Named at its file: ``the dependency `SP….name` does not deploy in the chain of the check: …`` | [Building](project.md#building) |
+
+A project pinned to 0.17.0 keeps its published Clarity. To move it: pin `"lucidc": "0.18.0"`, review the differences with `lucidc build --check` (none), then rewrite with `lucidc build`. Code run at deployment can then move from a `clarity` block into `init`, unless a constant or a variable declared after it reads what it writes: `init` runs after every declaration, and a deployment that it stops is reported at `init` ([Code run at deployment](contracts.md#code-run-at-deployment)). The VS Code extension 0.18 goes with `lucidc` 0.18 ([Editors](editors.md)).
+
 ## From v0.16 to v0.17
 
 The published Clarity does not change. Two things that 0.16 accepted are refused or reported; the other rows refuse the same programs at another place, or accept what 0.16 refused. What 0.17 adds, `lucidc import` and `lucidc verify` among it, is in the [CHANGELOG](../CHANGELOG.md#0170--the-mainnet-in-lucid).

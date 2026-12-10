@@ -1,10 +1,10 @@
 # Lucid language specification
 
-Language implemented by `lucidc` 0.17.0 · First drafted as v0.1 on December 4, 2026 · Source extension `.luc` · Output `.clar` · Reference implementation in Rust ([src/](src/)).
+Language implemented by `lucidc` 0.18.0 · First drafted as v0.1 on December 4, 2026 · Source extension `.luc` · Output `.clar` · Reference implementation in Rust ([src/](src/)).
 
 Lucid lets you write a Stacks contract with blocks, infix operators and explicit types. The published contract is the Clarity file the compiler produces. A reader must be able to relate a Lucid operation to the read, the write or the early exit that appears in that file.
 
-**Project status.** The syntax and rules below are those implemented by `lucidc` 0.17.0; the reference implementation is in [src/](src/). The user guide is in [docs/](docs/README.md) and the version history in [CHANGELOG.md](CHANGELOG.md). Sections marked with a version (v0.8, v0.9, …) were added to the v0.1 draft by that version. The registry was extracted from the engine. The two reference Clarity contracts were analysed and run in Clarinet; their Lucid sources, first written as test inputs for the future compiler, are now compiled and compared with them by the test suite ([section 7](#7-conformance-cases-and-results)).
+**Project status.** The syntax and rules below are those implemented by `lucidc` 0.18.0; the reference implementation is in [src/](src/). The user guide is in [docs/](docs/README.md) and the version history in [CHANGELOG.md](CHANGELOG.md). Sections marked with a version (v0.8, v0.9, …) were added to the v0.1 draft by that version. The registry was extracted from the engine. The two reference Clarity contracts were analysed and run in Clarinet; their Lucid sources, first written as test inputs for the future compiler, are now compiled and compared with them by the test suite ([section 7](#7-conformance-cases-and-results)).
 
 ## 1. A contract written in Lucid
 
