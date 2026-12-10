@@ -1885,15 +1885,16 @@ mod tests {
             file["files"][3],
             serde_json::json!(["deps/feed.json", interface])
         );
-        assert_eq!(file["definitions"]["deployment"], 1);
-        assert_eq!(file["notes"][0]["kind"], "clarity");
+        assert_eq!(file["definitions"]["deployment"], 0);
+        assert_eq!(file["definitions"]["init"], 1);
+        assert_eq!(file["notes"][0]["kind"], "migration");
         assert_eq!(
             file["files"].as_array().unwrap().last().unwrap()[0],
             ".gitignore"
         );
         let lucid = file["files"][1][1].as_str().unwrap();
         assert!(lucid.starts_with("// Imported from counter.clar.\n\ncontract Counter {"));
-        assert!(lucid.contains("    // lucidc import: code run at deployment: Lucid has no form for it (an `init` block is a candidate for v0.18)\n    // lucidc import: `block-height` (Clarity 1–2) written `tenure-height`: since epoch 3.0 it reads the tenure height\n    clarity {\n"), "{lucid}");
+        assert!(lucid.contains("    init {\n        // lucidc import: `block-height` (Clarity 1–2) written `block.tenure_height`: since epoch 3.0 it reads the tenure height\n        count = block.tenure_height;\n    }\n"), "{lucid}");
         assert_eq!(file["interface"]["compared"], false);
         let manifest = file["files"][0][1].as_str().unwrap();
         assert!(manifest.contains(r#"{ "name": "feed", "source": "deps/feed.clar" }"#));

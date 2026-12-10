@@ -96,6 +96,8 @@ pub struct Imported {
     // The definitions of the source, `define-…` forms: those of the notes of kind `Clarity` with
     // a definition are in blocks, the others in Lucid.
     pub definitions: usize,
+    // The forms run at deployment written in `init` (step 18d); those kept in blocks are notes.
+    pub init: usize,
     // The constants that the Lucid publishes under another name, and those that keep their name
     // through `@name` because their spelling is taken (step 17h), in the order of the source.
     pub constants: Vec<Constant>,
@@ -156,6 +158,8 @@ const AS_CONTRACT_NOTE: &str = "`as-contract` (Clarity 1–3) written `as contra
 const NEVER_ERRS_NOTE: &str = "`try!` on a response that is never an error written \
                                `unwrap-panic`: Clarity 7 refuses `try!` where the type of the \
                                error is undetermined";
+// The reason of the code run at deployment kept in blocks when lucidc refuses it in `init`.
+const IN_INIT: &str = "code run at deployment: lucidc refuses it in `init`: ";
 // The line above such a block (D9).
 const AS_CONTRACT_LINE: &str = "was `as-contract` (Clarity 1–3): write the allowances the body \
                                 needs";
@@ -230,9 +234,9 @@ pub fn import(input: &Input) -> Result<Imported, Refusal> {
     // A definition that lucidc refuses as Clarity 7 refuses its Clarity (step 17h): kept in a
     // block, it would not deploy.
     for (&i, reason) in &fallen {
-        if let Some(m) = reason
-            .strip_prefix("lucidc: ")
-            .filter(|m| clarity7_refuses(m))
+        let message = reason.strip_prefix("lucidc: ");
+        if let Some(m) =
+            (message.or_else(|| reason.strip_prefix(IN_INIT))).filter(|m| clarity7_refuses(m))
         {
             return Err(refusal(
                 Some(plan.lines.line(plan.forms[i].at)),
@@ -266,6 +270,7 @@ pub fn import(input: &Input) -> Result<Imported, Refusal> {
         notes,
         comments: (written.comments_kept, plan.comments.len()),
         definitions: plan.forms.iter().filter(|f| defined(f).is_some()).count(),
+        init: written.init,
         constants: plan.constants.clone(),
     })
 }
@@ -453,9 +458,15 @@ fn fall(
                 format!("lucidc refuses this Clarity: {message}"),
             ));
         }
+        // `init`: the code at deployment stays in blocks, all of it (step 18d).
+        let reason = if plan.deployment.first() == decl.forms.first() {
+            format!("{IN_INIT}{message}")
+        } else {
+            format!("lucidc: {message}")
+        };
         for &i in &decl.forms {
             if let std::collections::btree_map::Entry::Vacant(e) = fallen.entry(i) {
-                e.insert(format!("lucidc: {message}"));
+                e.insert(reason.clone());
                 more = true;
             }
         }
@@ -645,12 +656,14 @@ struct Plan<'a> {
     offered: HashMap<String, Offered>,
     // The type of the result of each function, as the interface gives it.
     interface: HashMap<String, Ty>,
-    // Every atom of the source: fresh names avoid them.
-    atoms: HashSet<String>,
     // The constants renamed, and those kept under their name through `@name`.
     constants: Vec<Constant>,
     // The line breaks of the source.
     lines: Lines,
+    // The top-level expressions, the code run at deployment, in the order of the source.
+    deployment: Vec<usize>,
+    // Why that code stays in `clarity` blocks rather than in `init` (step 18d), when it does.
+    kept: Option<String>,
 }
 
 impl<'a> Plan<'a> {
@@ -677,15 +690,109 @@ impl<'a> Plan<'a> {
             traits: HashMap::new(),
             offered: HashMap::new(),
             interface: HashMap::new(),
-            atoms: HashSet::new(),
             constants: vec![],
             lines: Lines::new(src),
+            deployment: vec![],
+            kept: None,
         };
         plan.refusals()?;
         plan.name_definitions()?;
         plan.read_traits();
         plan.read_interface()?;
+        plan.deployment = (plan.forms.iter().enumerate())
+            .filter(|(_, f)| defined(f).is_none() && !matches!(head(f), "use-trait" | "impl-trait"))
+            .map(|(i, _)| i)
+            .collect();
+        plan.kept = plan.observed();
         Ok(plan)
+    }
+
+    // Whether the code run at deployment can move to `init` (step 18d), which runs after every
+    // declaration (D2 of v0.18): Clarity runs each top-level expression in the order of the
+    // source, after the definitions it names, so that a definition written after the first one
+    // may be computed after it. Computed first, its value must not depend on that code, nor show
+    // when it runs: a constant, a variable or a supply written after it that reads the state,
+    // writes it, prints or calls keeps all of that code in blocks, at its place; its reason,
+    // when one does.
+    fn observed(&self) -> Option<String> {
+        let first = *self.deployment.first()?;
+        for form in &self.forms[first + 1..] {
+            let value = match (defined(form), form.items.as_slice()) {
+                (Some(("define-constant", _)), [_, _, v])
+                | (Some(("define-data-var", _)), [_, _, _, v])
+                | (Some(("define-fungible-token", _)), [_, _, v]) => v,
+                _ => continue,
+            };
+            let mut found: Option<String> = None;
+            walk(value, &mut |s| {
+                if found.is_none() {
+                    found = self.effect(s);
+                }
+            });
+            if let (Some(what), Some((_, name))) = (found, defined(form)) {
+                return Some(format!(
+                    "code run at deployment: the value of `{name}`, declared after it, {what}; \
+                     `init` runs after every declaration"
+                ));
+            }
+        }
+        None
+    }
+    // What a node of a value does that the code at deployment can change or see: it reads the
+    // state, writes it, prints, or calls a function, which may do any of these.
+    fn effect(&self, s: &Sexp) -> Option<String> {
+        const STATE: &[&str] = &[
+            "var-get",
+            "map-get?",
+            "stx-get-balance",
+            "stx-account",
+            "ft-get-balance",
+            "ft-get-supply",
+            "nft-get-owner?",
+        ];
+        const WRITES: &[&str] = &[
+            "var-set",
+            "map-set",
+            "map-insert",
+            "map-delete",
+            "stx-transfer?",
+            "stx-transfer-memo?",
+            "stx-burn?",
+            "ft-mint?",
+            "ft-transfer?",
+            "ft-burn?",
+            "nft-mint?",
+            "nft-transfer?",
+            "nft-burn?",
+        ];
+        let function = |n: &str| {
+            self.def(n)
+                .is_some_and(|d| matches!(d.kind, DefKind::Function(_)))
+        };
+        if is_atom(s) {
+            return (s.text == "stx-liquid-supply")
+                .then(|| "reads the state (`stx-liquid-supply`)".into());
+        }
+        let h = head(s);
+        // A function of the contract given to `map`, `filter` or `fold`.
+        let callback = matches!(h, "map" | "filter" | "fold")
+            .then(|| s.items.get(1).filter(|f| is_atom(f) && function(&f.text)))
+            .flatten();
+        if let Some(f) = callback {
+            Some(format!("calls `{}`", f.text))
+        } else if STATE.contains(&h) {
+            Some(format!("reads the state (`{h}`)"))
+        } else if WRITES.contains(&h) {
+            Some(format!("writes the state (`{h}`)"))
+        } else if h == "print" {
+            Some("prints".into())
+        } else if h == "contract-call?" {
+            Some("calls another contract".into())
+        } else if function(h) {
+            Some(format!("calls `{h}`"))
+        } else {
+            None
+        }
     }
 
     // What has no exact form in Clarity 7 refuses the import.
@@ -693,12 +800,8 @@ impl<'a> Plan<'a> {
         let lines = &self.lines;
         let version = self.version;
         let mut found: Option<Refusal> = None;
-        let mut atoms = HashSet::new();
         for form in &self.forms {
             walk(form, &mut |s| {
-                if is_atom(s) {
-                    atoms.insert(s.text.clone());
-                }
                 if found.is_some() {
                     return;
                 }
@@ -738,7 +841,6 @@ impl<'a> Plan<'a> {
         if let Some(r) = found {
             return Err(r);
         }
-        self.atoms = atoms;
         // Names that Clarity 7 refuses.
         let mut definitions = HashSet::new();
         for form in &self.forms {
@@ -1463,6 +1565,8 @@ struct Written {
     // Definitions that the converter itself cannot write, with the reason.
     fallen: Vec<(usize, String)>,
     comments_kept: usize,
+    // The forms run at deployment written in `init`.
+    init: usize,
 }
 // Where a block of Lucid stands: the body of a function (its value is the result), a value
 // read, or statements whose value is dropped.
@@ -1527,7 +1631,8 @@ struct Pass<'p> {
     current: Option<String>,
     // The migrations of the definition being written.
     migrations: Vec<Note>,
-    counter: usize,
+    // The top-level expression being written in `init`.
+    top: Option<usize>,
 }
 
 impl<'p> Pass<'p> {
@@ -1549,7 +1654,7 @@ impl<'p> Pass<'p> {
             pending: vec![],
             current: None,
             migrations: vec![],
-            counter: 0,
+            top: None,
         }
     }
     fn src(&self) -> &'p str {
@@ -1564,6 +1669,17 @@ impl<'p> Pass<'p> {
         let mut body: Vec<(String, Vec<usize>, bool, bool)> = vec![];
         let mut header: Vec<String> = self.file_header();
         let mut fallen_now: Vec<(usize, String)> = vec![];
+        // The code run at deployment, in `init` at the end of the contract (step 18d), unless
+        // it stays in blocks at its place, all of it, with this reason: a definition written
+        // after it that `init` would change (`Plan::observed`), a form that Lucid cannot write,
+        // or a refusal of lucidc in `init`.
+        let kept = plan
+            .kept
+            .clone()
+            .or_else(|| (plan.deployment.iter()).find_map(|k| self.fallen.get(k).cloned()));
+        let mut init: Vec<String> = vec![];
+        let mut init_scope = vec![];
+        let mut unwritten: Option<String> = None;
         let mut i = 0;
         while i < forms.len() {
             let form = &forms[i];
@@ -1575,8 +1691,35 @@ impl<'p> Pass<'p> {
                 i += 1;
                 continue;
             }
+            let deployed = defined(form).is_none();
+            if deployed && kept.is_none() {
+                // Its bindings stay in scope until the end of `init`, the declarations between
+                // the forms apart.
+                std::mem::swap(&mut self.scope, &mut init_scope);
+                match self.deployed_form(i) {
+                    Ok(lines) => {
+                        init.extend(lead);
+                        init.extend(lines);
+                        self.notes.append(&mut self.migrations);
+                    }
+                    Err(why) => {
+                        self.migrations.clear();
+                        let line = plan.lines.line(form.at);
+                        unwritten
+                            .get_or_insert(format!("code run at deployment: line {line}: {why}"));
+                    }
+                }
+                std::mem::swap(&mut self.scope, &mut init_scope);
+                i += 1;
+                continue;
+            }
             let reason = match self.fallen.get(&i) {
                 Some(r) => Some(r.clone()),
+                None if deployed => {
+                    let reason = kept.clone().unwrap_or_default();
+                    fallen_now.push((i, reason.clone()));
+                    Some(reason)
+                }
                 None => match self.declaration(i) {
                     Ok(text) => {
                         let mut lines = lead;
@@ -1601,12 +1744,12 @@ impl<'p> Pass<'p> {
             let reason = reason.unwrap_or_default();
             // Consecutive top-level expressions with one reason share a block.
             let mut last = i;
-            if defined(form).is_none() {
+            if deployed {
                 while last + 1 < forms.len()
                     && defined(&forms[last + 1]).is_none()
                     && !matches!(head(&forms[last + 1]), "use-trait" | "impl-trait")
                     && self.fallen.get(&(last + 1)).map_or_else(
-                        || top_level_reason(&forms[last + 1]).as_deref() == Some(reason.as_str()),
+                        || kept.as_deref() == Some(reason.as_str()),
                         |r| *r == reason,
                     )
                 {
@@ -1623,6 +1766,16 @@ impl<'p> Pass<'p> {
                 self.blank_before(i),
             ));
             i = last + 1;
+        }
+        let mut init_forms = 0;
+        if let Some(why) = unwritten {
+            for &k in &plan.deployment {
+                fallen_now.push((k, why.clone()));
+            }
+        } else if kept.is_none() && !plan.deployment.is_empty() {
+            init_forms = plan.deployment.len();
+            let text = format!("init {{\n{}\n}}", init.join("\n"));
+            body.push((text, plan.deployment.clone(), false, true));
         }
         // The comments after the last form.
         let tail = self.claim(self.src().len());
@@ -1694,6 +1847,7 @@ impl<'p> Pass<'p> {
             notes: self.notes,
             fallen: fallen_now,
             comments_kept,
+            init: init_forms,
         })
     }
 
@@ -1923,7 +2077,10 @@ impl<'p> Pass<'p> {
         self.pending.clear();
         self.migrations.clear();
         let Some(def) = plan.defs[i].as_ref() else {
-            return Err(top_level_reason(form).unwrap_or_default());
+            return Err(format!(
+                "`{}` is not a definition that Lucid writes",
+                head(form)
+            ));
         };
         self.current = Some(def.clarity.clone());
         let it = &form.items;
@@ -2299,10 +2456,8 @@ impl<'p> Pass<'p> {
     // Whether a binding of the function written is read: any atom of that name in its body
     // after its own binding (Clarity forbids shadowing).
     fn read_later(&self, clarity: &str) -> bool {
-        let Some((name, _)) = self.function.as_ref().map(|f| (f.0.clone(), f.1)) else {
-            return true;
-        };
-        let Some(&i) = self.plan.globals.get(&name) else {
+        let function = self.function.as_ref();
+        let Some(i) = function.map_or(self.top, |f| self.plan.globals.get(&f.0).copied()) else {
             return true;
         };
         let mut count = 0;
@@ -2312,6 +2467,76 @@ impl<'p> Pass<'p> {
             }
         });
         count > 1
+    }
+
+    // ---- Code run at deployment (step 18d) ----
+
+    // The top-level expression `i` as statements of `init`, the comments in it and on its line
+    // with them.
+    fn deployed_form(&mut self, i: usize) -> R<Vec<String>> {
+        let form = &self.plan.forms[i];
+        self.current = None;
+        self.function = None;
+        self.pending.clear();
+        self.migrations.clear();
+        self.top = Some(i);
+        let mut out = vec![];
+        let written = self.statement(&mut out, form, |p| p.deployed(form));
+        self.top = None;
+        written?;
+        if let Some(c) = self.trailing(form) {
+            out.push(c);
+        }
+        Ok(out)
+    }
+    // A form run at deployment, `begin` and `let` opened: its last form, or the form itself,
+    // ignored by `let _ = …;` when its value may be a response, which Clarity leaves unchecked at
+    // the top level and Lucid refuses to (D4 of v0.18). The forms before the last one are
+    // statements, a response among them refused by Clarity as in a function.
+    fn deployed(&mut self, g: &Sexp) -> R<Vec<String>> {
+        let it = &g.items;
+        let mut out = vec![];
+        let rest = match head(g) {
+            "begin" if it.len() > 1 => &it[1..],
+            "let" if it.len() > 2 => {
+                self.let_bindings(&mut out, &it[1])?;
+                &it[2..]
+            }
+            _ => {
+                let (mut pre, g) = self.hoist(g)?;
+                if !inert(&g) && self.may_respond(&g) {
+                    let e = self.expr(&g)?.0;
+                    pre.push(format!("let _ = {e};"));
+                } else {
+                    pre.extend(self.stmt(&g)?);
+                }
+                return Ok(pre);
+            }
+        };
+        let (last, before) = rest.split_last().expect("a form");
+        for x in before {
+            self.statement(&mut out, x, |p| p.stmt(x))?;
+        }
+        self.statement(&mut out, last, |p| p.deployed(last))?;
+        Ok(out)
+    }
+    // Whether the value of a form may be a response: known, or a call whose result is not known
+    // (`let _ = …;` takes any value).
+    fn may_respond(&self, g: &Sexp) -> bool {
+        if let Some(known) = self.response(g) {
+            return known;
+        }
+        match head(g) {
+            "as-contract" => {
+                g.items.len() == 2 && !self.as_contract_sender(g) && self.may_respond(&g.items[1])
+            }
+            "contract-call?" => true,
+            "print" => g.items.len() == 2 && self.may_respond(&g.items[1]),
+            h => {
+                self.lookup(h).is_none()
+                    && (self.plan.def(h)).is_some_and(|d| matches!(d.kind, DefKind::Function(_)))
+            }
+        }
     }
 
     // A form whose value is dropped.
@@ -2490,11 +2715,14 @@ impl<'p> Pass<'p> {
     fn if_chain(&mut self, g: &Sexp, mode: Mode) -> R<Vec<String>> {
         let mut text = String::new();
         let mut g = g;
+        // What a migration in a test says stands above the `if`, not in its first branch.
+        let mut above = vec![];
         loop {
             let [_, c, a, b] = g.items.as_slice() else {
                 return Err("`if` takes a test and two branches".into());
             };
             let c = self.expr(c)?.0;
+            above.append(&mut self.pending);
             let then = self.branch(a, mode)?;
             text.push_str(&format!("if {c} {then}"));
             if head(b) == "if" && b.items.len() == 4 {
@@ -2512,6 +2740,8 @@ impl<'p> Pass<'p> {
             text.push_str(&format!(" else {{\n{}\n}}", other.join("\n")));
             break;
         }
+        above.append(&mut self.pending);
+        self.pending = above;
         Ok(vec![text])
     }
     // A branch of an `if` or a `match`: a block in `mode`.
@@ -2528,6 +2758,8 @@ impl<'p> Pass<'p> {
             _ => return Err("`match` takes 4 or 6 arguments".into()),
         };
         let subject = self.expr(&it[1])?.0;
+        // Above the `match`, what a migration in its subject says.
+        let above = std::mem::take(&mut self.pending);
         let arm = |p: &mut Self, binding: Option<&Sexp>, body: &Sexp| -> R<(String, String)> {
             let depth = p.scope.len();
             let name = match binding {
@@ -2557,6 +2789,8 @@ impl<'p> Pass<'p> {
             let (_, b) = arm(self, None, &it[4])?;
             vec![format!("some({v}) => {a}"), format!("none => {b}")]
         };
+        let mut later = std::mem::replace(&mut self.pending, above);
+        self.pending.append(&mut later);
         let text = format!("match {subject} {{\n{},\n}}", arms.join(",\n"));
         Ok(vec![match mode {
             Mode::Statement if !arms.iter().any(|a| a.ends_with('}')) => format!("{text};"),
@@ -3280,16 +3514,10 @@ impl<'p> Pass<'p> {
                 format!("{}!", wrap(format!("{}!", paren(value, POSTFIX)))),
                 POSTFIX,
             ),
-            AsContract::Plain => {
-                if response == Some(true) {
-                    return Err(
-                        "`as-contract` whose response is read: Clarity 7 has no form for it \
-                         that Lucid writes"
-                            .into(),
-                    );
-                }
-                (format!("{}!", wrap(value.0)), POSTFIX)
-            }
+            // A response read gives the body's response under `!` (step 18d): the block is a
+            // `Result<Result<T, E>, uint>` (D5 of v0.18), whose `!` never panics here, since
+            // nothing exceeds `all_assets_unsafe`.
+            AsContract::Plain => (format!("{}!", wrap(value.0)), POSTFIX),
             AsContract::Try => (format!("{}!", wrap(try_of(value))), POSTFIX),
             AsContract::Unwrap(e) => (
                 format!("{}!", wrap(format!("{} ?? return {e}", paren(value, OR)))),
@@ -3395,6 +3623,8 @@ impl<'p> Pass<'p> {
         }
         match h {
             "begin" | "let" => it.last().and_then(|x| self.response(x)),
+            // `print` gives its argument (step 18d: `(print (f))` at the top level).
+            "print" if it.len() == 2 => self.response(&it[1]),
             "if" if it.len() == 4 => match (self.response(&it[2]), self.response(&it[3])) {
                 (Some(true), _) | (_, Some(true)) => Some(true),
                 (Some(false), Some(false)) => Some(false),
@@ -3505,14 +3735,6 @@ fn flat(g: &Sexp) -> bool {
         ) || (head(s) == "begin" && s.items.len() > 2);
     });
     !found
-}
-// What reads a form at the top level, when it defines nothing: the reason it stays Clarity.
-fn top_level_reason(form: &Sexp) -> Option<String> {
-    defined(form).is_none().then(|| {
-        "code run at deployment: Lucid has no form for it (an `init` block is a candidate for \
-         v0.18)"
-            .to_owned()
-    })
 }
 // `v?`, in parentheses when `v` binds less tightly or ends with `?` (`x??` reads as the operator
 // `??`).
@@ -3799,17 +4021,11 @@ impl Migrate<'_, '_> {
                 } else if tail {
                     format!("(ok (unwrap-panic (as-contract? ({unsafe_}) (try! {body}))))")
                 } else {
-                    // The response read: carried out of `as-contract?` as a tuple of optionals.
-                    let k = self.fresh();
-                    let (r, v, e) = (
-                        format!("lucid-as-contract-{k}"),
-                        format!("lucid-ok-{k}"),
-                        format!("lucid-err-{k}"),
-                    );
+                    // The response read: carried out of `as-contract?` in an optional, which
+                    // Clarity 7 admits as the value of its body, as Lucid lowers it (D5 of
+                    // v0.18).
                     format!(
-                        "(let (({r} (unwrap-panic (as-contract? ({unsafe_}) (match {body} {v} \
-                         {{ok: (some {v}), err: none}} {e} {{ok: none, err: (some {e})}}))))) \
-                         (match (get ok {r}) {v} (ok {v}) (err (unwrap-panic (get err {r})))))"
+                        "(unwrap-panic (unwrap-panic (as-contract? ({unsafe_}) (some {body}))))"
                     )
                 };
                 self.edits.push((g.at, end(g), text));
@@ -3850,20 +4066,6 @@ impl Migrate<'_, '_> {
             text.replace_range(s - g.at..e - g.at, &rep);
         }
         Ok(text)
-    }
-    fn fresh(&mut self) -> usize {
-        loop {
-            self.pass.counter += 1;
-            let k = self.pass.counter;
-            let names = [
-                format!("lucid-as-contract-{k}"),
-                format!("lucid-ok-{k}"),
-                format!("lucid-err-{k}"),
-            ];
-            if names.iter().all(|n| !self.pass.plan.atoms.contains(n)) {
-                return k;
-            }
-        }
     }
 }
 
@@ -4280,13 +4482,15 @@ mod tests {
 
     #[test]
     fn what_lucid_cannot_write_stays_clarity_migrated_to_clarity_7() {
+        // The code run at deployment, which a constant declared after it reads.
         let src = "(define-constant owner tx-sender)\n(define-map m uint principal)\n\
                    (map-set m u1 owner)\n(map-set m u2 owner)\n\
+                   (define-constant first (map-get? m u1))\n\
                    (define-read-only (h) (+ u1 (let ((a block-height)) a)))\n\
                    (define-read-only (get-owner) (map-get? m u1))";
         let out = imported(src, 1, false).expect("imported");
         assert!(out.lucid.contains(
-            "    // lucidc import: code run at deployment: Lucid has no form for it (an `init` block is a candidate for v0.18)\n    \
+            "    // lucidc import: code run at deployment: the value of `first`, declared after it, reads the state (`map-get?`); `init` runs after every declaration\n    \
              clarity {\n        (map-set m u1 OWNER)\n        (map-set m u2 OWNER)\n    }"
         ), "{}", out.lucid);
         assert!(
@@ -4314,9 +4518,118 @@ mod tests {
             [
                 (3, Kind::Clarity),
                 (4, Kind::Clarity),
-                (5, Kind::Clarity),
-                (5, Kind::Migration)
+                (6, Kind::Clarity),
+                (6, Kind::Migration)
             ]
+        );
+    }
+
+    // Step 18d: the code run at deployment in one `init` at the end of the contract, each form
+    // a statement in the order of the source, its comments before it; or all of it in blocks at
+    // its place, with the reason, when a definition written after it would see it run later, or
+    // when one form has no Lucid form.
+    #[test]
+    fn the_code_run_at_deployment_is_written_in_init() {
+        let src = "(define-fungible-token t)\n(define-data-var n uint u0)\n\
+                   ;; first\n(ft-mint? t u5 tx-sender) ;; unchecked\n\
+                   (define-private (f) (begin (asserts! (< (var-get n) u5) (err u4)) (ok true)))\n\
+                   (let ((a u1)) (print a))\n(begin (var-set n u2) (f))\n\
+                   (define-constant c (+ u1 u2))\n\
+                   (let ((a u2)) (try! (f)) (asserts! (> a u1) (err u3)) (print (f)))\n\
+                   (define-read-only (get-n) (var-get n))";
+        let out = imported(src, 2, false).expect("imported");
+        let body = out.lucid.split_once("    init {\n").expect("an init").1;
+        assert_eq!(
+            body,
+            "        // first\n        let _ = t.mint(5, tx.sender); // unchecked\n        \
+             let a = 1u;\n        print(a);\n        n = 2;\n        let _ = f();\n        \
+             let a_2 = 2u;\n        f()?;\n        require(a_2 > 1u, err(3u));\n        \
+             let _ = print(f());\n    }\n}\n",
+            "{}",
+            out.lucid
+        );
+        assert!(out
+            .lucid
+            .contains("const C = 1u + 2u;\n\n    readonly fn get_n()"));
+        assert_eq!((out.init, out.notes.len()), (4, 0));
+        // A definition written after the code that reads the state, prints or calls: blocks.
+        for (value, what) in [
+            ("(var-get n)", "reads the state (`var-get`)"),
+            ("(print u1)", "prints"),
+            ("(f)", "calls `f`"),
+            ("(fold g (list u1) u0)", "calls `g`"),
+        ] {
+            let src = format!(
+                "(define-data-var n uint u0)\n(define-private (f) u1)\n\
+                 (define-private (g (x uint) (y uint)) (+ x y))\n(var-set n u1)\n\
+                 (define-constant c {value})\n(var-set n u2)"
+            );
+            let out = imported(&src, 2, false).expect("imported");
+            let reason = format!(
+                "code run at deployment: the value of `c`, declared after it, {what}; `init` runs \
+                 after every declaration"
+            );
+            assert!(!out.lucid.contains("init {"), "{}", out.lucid);
+            assert_eq!(out.init, 0);
+            let lines: Vec<(usize, &str)> = (out.notes.iter())
+                .map(|n| (n.line, n.reason.as_str()))
+                .collect();
+            assert_eq!(lines, [(4, reason.as_str()), (6, reason.as_str())]);
+        }
+        // A form that Lucid cannot write: all of the code in blocks, each at its place.
+        let out = imported(
+            "(define-data-var n uint u0)\n(var-set n u1)\n(define-read-only (g) u1)\n\
+             (print (+ u1 (let ((a u2)) a)))\n(var-set n u3)",
+            2,
+            false,
+        )
+        .expect("imported");
+        let reason = "code run at deployment: line 4: `let` in an expression: Lucid has no block \
+                      expression";
+        assert!(
+            out.lucid.contains(&format!(
+                "    // lucidc import: {reason}\n    clarity {{\n        (var-set n u1)\n    }}"
+            )),
+            "{}",
+            out.lucid
+        );
+        assert!(out
+            .lucid
+            .contains("(print (+ u1 (let ((a u2)) a)))\n        (var-set n u3)"));
+        assert_eq!(out.notes.len(), 3);
+        // What lucidc refuses in `init`: in blocks; refused if Clarity 7 refuses it too.
+        let out = imported(
+            "(define-map m uint (response uint uint))\n(map-set m u1 (ok u1))\n\
+             (print (unwrap-panic (map-get? m u1)))",
+            2,
+            false,
+        )
+        .expect("imported");
+        assert!(
+            (out.notes[0].reason).starts_with(
+                "code run at deployment: lucidc refuses it in `init`: ignored response"
+            ),
+            "{:?}",
+            out.notes
+        );
+        let refused =
+            imported("(define-public (g) (ok u1))\n(try! (g))", 2, false).expect_err("refused");
+        assert_eq!(refused.line, Some(2));
+        assert!(refused.reason.starts_with("Clarity 7 refuses this Clarity"));
+        // A function named `init`, called there.
+        let out = lucid(
+            "(define-data-var n uint u0)\n\
+             (define-public (init) (begin (asserts! (is-eq (var-get n) u0) (err u1)) (ok true)))\n\
+             (init)",
+            2,
+        );
+        assert!(
+            out.contains("    public fn init(): Result<bool, uint> {"),
+            "{out}"
+        );
+        assert!(
+            out.contains("    init {\n        let _ = init();\n    }"),
+            "{out}"
         );
     }
 
@@ -4422,7 +4735,7 @@ mod tests {
     }
 
     #[test]
-    fn as_contract_is_written_exactly_where_its_response_is_not_read() {
+    fn as_contract_is_written_exactly_where_its_response_is_propagated_or_read() {
         let w = "'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
         let out = lucid(
             &format!(
@@ -4446,8 +4759,26 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("// lucidc import: was `as-contract`"), "{out}");
-        assert!(out.contains("(match (stx-transfer? u1 tx-sender"), "{out}");
-        assert!(out.contains("{ok: (some lucid-ok-1), err: none}"), "{out}");
+        // Read (step 18d): the block gives the body's response, under a `!` that never panics.
+        assert!(
+            out.contains(&format!(
+                "return ok( as contract with all_assets_unsafe {{ stx.transfer(1, tx.sender, {w}) }}!.is_ok(), );"
+            )),
+            "{out}"
+        );
+        // In a block, kept for another reason, carried out of `as-contract?` in an optional.
+        let block = lucid(
+            &format!(
+                "(define-public (d) (ok (+ u1 (let ((a u1)) (if (is-ok (as-contract (stx-transfer? u1 tx-sender {w}))) a u0)))))"
+            ),
+            2,
+        );
+        assert!(
+            block.contains(&format!(
+                "(unwrap-panic (unwrap-panic (as-contract? ((with-all-assets-unsafe)) (some (stx-transfer? u1 tx-sender {w})))))"
+            )),
+            "{block}"
+        );
     }
     // Step 17e: in a contract imported from its id, a contract of its deployer is named by its
     // id, a trait of one too, and the contract itself stays `.name`; the lines do not move.
@@ -4644,23 +4975,25 @@ mod tests {
                 "return ok(\n            as contract with all_assets_unsafe {{\n                \
                  '{d}.zvstBTC.getBalance()!\n            }}!,\n        );"
             ),
-            "(as-contract? ((with-all-assets-unsafe))".to_owned(),
+            format!(
+                "init {{\n        // lucidc import: was `as-contract` (Clarity 1–3): write the allowances the body needs\n        \
+                 let _ = as contract with all_assets_unsafe {{\n            '{d}.zvstBTC.setup()\n        }}!;\n    }}"
+            ),
         ] {
             assert!(lucid.contains(&text), "{text}\n{lucid}");
         }
         assert!(!lucid.contains("(as-contract ("), "{lucid}");
-        let kept: Vec<&Note> = out
-            .notes
-            .iter()
-            .filter(|n| n.kind == Kind::Clarity)
-            .collect();
-        assert_eq!(kept.len(), 1, "{:?}", out.notes);
-        assert!(kept[0].definition.is_none());
+        assert!(
+            out.notes.iter().all(|n| n.kind == Kind::Migration),
+            "{:?}",
+            out.notes
+        );
         // In a block, `try!` on a response that is never an error is `unwrap-panic`, which
         // Clarity 7 admits; so is the body of an `as-contract`.
         let block =
             "(define-public (g) (begin (try! (contract-call? 'D.zvstBTC getBalance)) (ok true)))\n\
-                     (print (try! (contract-call? 'D.zvstBTC getBalance)))"
+                     (define-public (h) (begin (print (try! (contract-call? 'D.zvstBTC getBalance))) \
+                     (ok (+ u1 (let ((a u1)) a)))))"
                 .replace("'D.", &format!("'{d}."));
         let zvst = Dependency {
             name: format!("{d}.zvstBTC"),

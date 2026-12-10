@@ -1780,7 +1780,8 @@ try {
 
   // Convert a contract… from Clarity pasted: its version, which the first line says, chosen; none,
   // asked; the project of `lucidc import contract.clar --clarity-version 2`, named after the
-  // contract, its `clarity { }` block under its reason and its migrations under theirs, the original
+  // contract, its code run at deployment in `init` (step 18d) and its migrations under their
+  // comments, no `clarity { }` block, the original
   // beside it as `contract-original` in Clarity 2, in epoch 4.0, both called. Its warnings, lints on
   // the original (step 17l): on the message line once validated, in the verdict, above Problems and
   // beside the file; once the file is edited, the visitor's warnings. Its download built by `lucidc
@@ -1815,9 +1816,10 @@ try {
   assert.deepEqual(Object.keys(convertedFile).sort(), ['deps/contract-original.clar', 'deps/contract-original.json', 'lucid.json', 'src/Contract.luc']);
   const contractLucid = convertedFile['src/Contract.luc'];
   assert.ok(contractLucid.startsWith('// Imported from contract.clar.\n\ncontract Contract {'), contractLucid);
-  assert.ok(contractLucid.includes('    // lucidc import: code run at deployment: Lucid has no form for it (an `init` block is a candidate for v0.18)\n    // lucidc import: `block-height` (Clarity 1–2) written `tenure-height`: since epoch 3.0 it reads the tenure height\n    clarity {\n        (var-set started tenure-height)\n    }\n'), contractLucid);
+  assert.ok(contractLucid.includes('    init {\n        // Run once, at deployment.\n        // lucidc import: `block-height` (Clarity 1–2) written `block.tenure_height`: since epoch 3.0 it reads the tenure height\n        started = block.tenure_height;\n    }\n'), contractLucid);
+  assert.ok(!contractLucid.includes('clarity {'), contractLucid);
   assert.ok(contractLucid.includes('        // lucidc import: `block-height` (Clarity 1–2) written `block.tenure_height`: since epoch 3.0 it reads the tenure height\n        return block.tenure_height - started;'), contractLucid);
-  const fileResult = 'Converted contract.clar: 7 definitions, interface not compared; code run at deployment kept in Clarity, 2 migrated';
+  const fileResult = 'Converted contract.clar: 7 definitions, interface not compared; 2 migrated';
   assert.match(await converting.locator('[data-status]').textContent(), new RegExp(`^${fileResult.replace(/[.()]/g, '\\$&')}(?: · \\d+ lints? on the original)?$`));
   await converting.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
   await converting.locator('[data-call]').waitFor({ timeout: 120000 });
@@ -2072,7 +2074,7 @@ try {
   await here.click('[data-convert-here]');
   await here.waitForFunction(() => window.__playground.active === 'src/Contract.luc', null, { timeout: 60000 });
   assert.deepEqual(await projectOf(here), treeOf(nativeHere), 'the project is not what lucidc import --into writes');
-  assert.match(await here.locator('[data-status]').textContent(), /^Converted contract\.clar: 7 definitions, interface not compared; code run at deployment kept in Clarity, 2 migrated(?: · \d+ lints? on the original)?Undo$/);
+  assert.match(await here.locator('[data-status]').textContent(), /^Converted contract\.clar: 7 definitions, interface not compared; 2 migrated(?: · \d+ lints? on the original)?Undo$/);
   // The Clarity pane on the contract converted (step 17k).
   assert.equal(await here.locator('[data-out-tabs] [aria-selected="true"]').textContent(), 'contract.clar');
   await here.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });

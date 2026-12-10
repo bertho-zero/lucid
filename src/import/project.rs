@@ -959,11 +959,12 @@ fn differences(lucid: &Value, original: &Value, renamed: &[Constant]) -> Vec<Str
 }
 
 // What the import counted: the definitions in Lucid and in blocks, the forms run at deployment
-// kept in blocks, the migrations.
+// kept in blocks and those written in `init` (step 18d), the migrations.
 pub struct Counts {
     pub lucid: usize,
     pub clarity: usize,
     pub deployment: usize,
+    pub init: usize,
     pub migrations: usize,
 }
 pub fn counts(imported: &Imported) -> Counts {
@@ -980,6 +981,7 @@ pub fn counts(imported: &Imported) -> Counts {
         lucid: imported.definitions - defined.len(),
         clarity: defined.len(),
         deployment,
+        init: imported.init,
         migrations,
     }
 }
@@ -1055,7 +1057,7 @@ pub fn json_report(
     put("dependencies", json!(original.entries));
     put(
         "definitions",
-        json!({ "lucid": c.lucid, "clarity": c.clarity, "deployment": c.deployment }),
+        json!({ "lucid": c.lucid, "clarity": c.clarity, "deployment": c.deployment, "init": c.init }),
     );
     put("migrations", json!(c.migrations));
     put("notes", Value::Array(notes));

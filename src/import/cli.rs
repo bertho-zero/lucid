@@ -379,6 +379,12 @@ fn human_into(original: &Original, decided: &project::Project, into: &Path) -> S
             plural(c.deployment, "form", "forms")
         ));
     }
+    if c.init > 0 {
+        what.push(format!(
+            "{} run at deployment in `init`",
+            plural(c.init, "form", "forms")
+        ));
+    }
     what.push(plural(c.migrations, "migration", "migrations"));
     let name = &original.name;
     let removed = decided.removed.as_deref().unwrap_or_default();
@@ -481,6 +487,12 @@ fn human_report(original: &Original, decided: &project::Project, out: &Path) -> 
         what.push(format!(
             "{} run at deployment in blocks",
             plural(c.deployment, "form", "forms")
+        ));
+    }
+    if c.init > 0 {
+        what.push(format!(
+            "{} run at deployment in `init`",
+            plural(c.init, "form", "forms")
         ));
     }
     what.push(plural(c.migrations, "migration", "migrations"));

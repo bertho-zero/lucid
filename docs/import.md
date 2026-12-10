@@ -29,7 +29,7 @@ A file says nothing of its version of Clarity, which changes how it reads: `--cl
 $ lucidc import counter.clar --clarity-version 2
 counter: imported counter.clar, in Clarity 2, deployed as `counter`
   lucid.json
-  src/Counter.luc: 5 definitions in Lucid, 0 in `clarity` blocks, 1 form run at deployment in blocks, 2 migrations
+  src/Counter.luc: 5 definitions in Lucid, 0 in `clarity` blocks, 1 form run at deployment in `init`, 2 migrations
 The interface is not compared: no interface of counter.clar is given (--interface).
 In counter, `lucidc build` compiles the project and has Clarinet validate it.
 ```
@@ -45,13 +45,6 @@ contract Counter {
     state count: uint = 0;
     state started: uint = 0;
 
-    // Run once, at deployment.
-    // lucidc import: code run at deployment: Lucid has no form for it (an `init` block is a candidate for v0.18)
-    // lucidc import: `block-height` (Clarity 1–2) written `tenure-height`: since epoch 3.0 it reads the tenure height
-    clarity {
-        (var-set started tenure-height)
-    }
-
     public fn add(n: uint): Result<uint, uint> {
         require(n < 10, ERR_TOO_BIG);
         count += n;
@@ -61,6 +54,12 @@ contract Counter {
     readonly fn age(): uint {
         // lucidc import: `block-height` (Clarity 1–2) written `block.tenure_height`: since epoch 3.0 it reads the tenure height
         return block.tenure_height - started;
+    }
+
+    init {
+        // Run once, at deployment.
+        // lucidc import: `block-height` (Clarity 1–2) written `block.tenure_height`: since epoch 3.0 it reads the tenure height
+        started = block.tenure_height;
     }
 }
 ```
@@ -77,7 +76,7 @@ A file that calls another contract needs its source, `--dep NAME=FILE.clar`, cop
 $ lucidc import SP….vault
 vault: imported SP….vault, deployed in Clarity 2 at height 41
   lucid.json
-  src/Vault.luc: 9 definitions in Lucid, 0 in `clarity` blocks, 1 form run at deployment in blocks, 2 migrations
+  src/Vault.luc: 9 definitions in Lucid, 0 in `clarity` blocks, 1 form run at deployment in `init`, 2 migrations
   deps/SP….feed.clar: SP….feed, published at height 40, called by SP….vault
   SP….pool: not deployed, named by SP….vault: recorded in `dependencies`, not fetched
 The type checker gives src/Vault.luc the interface of SP….vault.
@@ -107,7 +106,7 @@ A contract of the same deployer, `.feed` in the original, is written `'SP….fee
 
 ## Clarity blocks, migrations and refusals
 
-What Lucid has no form for is kept whole in a `clarity { }` block, under a `// lucidc import:` line that says why: code run at deployment, an `as-contract` whose response is read, or a definition that the compiler refuses, with its message. The rest of the contract calls it by name ([Names, and Clarity written as is](guide-clarity.md#names-and-clarity-written-as-is)).
+What Lucid has no form for is kept whole in a `clarity { }` block, under a `// lucidc import:` line that says why: code run at deployment that `init` cannot hold, or a definition that the compiler refuses, with its message. The rest of the contract calls it by name ([Names, and Clarity written as is](guide-clarity.md#names-and-clarity-written-as-is)).
 
 A form of Clarity 1 to 3 that Clarity 7 writes otherwise is migrated, under a `// lucidc import:` line that says what changed, above the statement or the block that holds it:
 
@@ -147,7 +146,7 @@ Then, in the folder:
 $ lucidc import SP….vault --into lucid.json
 lucid.json: SP….vault, deployed in Clarity 2 at height 41, converted into the project at its id
   lucid.json: `SP….vault` among the contracts, written in Lucid
-  src/Vault.luc: 9 definitions in Lucid, 0 in `clarity` blocks, 1 form run at deployment in blocks, 2 migrations
+  src/Vault.luc: 9 definitions in Lucid, 0 in `clarity` blocks, 1 form run at deployment in `init`, 2 migrations
   deps/SP….feed.json: the interface of SP….feed, which the Lucid calls
   removed: deps/SP….vault.clar; the original stays on chain
   deps/SP….vault.json: the interface of the original, kept to compare with; no dependency
@@ -196,4 +195,4 @@ The line under the bar says what was done, `Converted v0-vault-sbtc: 153 definit
 
 ## As JSON
 
-`--message-format json` writes what was done as one JSON object on standard output, `{"schema":1,"type":"import",…}`: the `compiler`, the `original` (`id` or `file`, `api`, `clarity_version`, `publish_height`), the `contract` and its `label`, the folder `out`, the `files` written, the `dependencies` as `lucid.json` lists them, the counts of `definitions` (`lucid`, `clarity`, `deployment`) and `migrations`, each of the `notes` (`kind`, `line` in the original, `lucid_line`, the line of the Lucid under its comment, `definition`, `reason`), the `comments` kept, the `constants` renamed or kept through `@name` (`name`, `lucid`, `published`, and `taken`, the spelling another took), and the `interface` check (`compared`, `same`, `differences`). An error is written as the JSON diagnostics of every command, on standard error, a refusal at its line with the origin `"import"` ([Diagnostics as JSON](project.md#diagnostics-as-json)).
+`--message-format json` writes what was done as one JSON object on standard output, `{"schema":1,"type":"import",…}`: the `compiler`, the `original` (`id` or `file`, `api`, `clarity_version`, `publish_height`), the `contract` and its `label`, the folder `out`, the `files` written, the `dependencies` as `lucid.json` lists them, the counts of `definitions` (`lucid`, `clarity`, `deployment`, `init`) and `migrations`, each of the `notes` (`kind`, `line` in the original, `lucid_line`, the line of the Lucid under its comment, `definition`, `reason`), the `comments` kept, the `constants` renamed or kept through `@name` (`name`, `lucid`, `published`, and `taken`, the spelling another took), and the `interface` check (`compared`, `same`, `differences`). An error is written as the JSON diagnostics of every command, on standard error, a refusal at its line with the origin `"import"` ([Diagnostics as JSON](project.md#diagnostics-as-json)).

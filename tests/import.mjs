@@ -10,8 +10,9 @@
 //      inferred by the type checker (D5): the same Lucid; every case built by `lucidc build` with
 //      Clarinet in one project, and deployed in a second simnet in Clarity 7: the interfaces
 //      equal (the constants by their name up to case and separators, as the corpus compares
-//      them), and each public and read-only function without parameters called in both, in the
-//      order of the source, the same result and the same events. Every function and keyword of
+//      them), the data variables after the deployment the same, what the code run at deployment
+//      wrote (step 18d), and each public and read-only function without parameters called in
+//      both, in the order of the source, the same result and the same events. Every function and keyword of
 //      primitives.json has a case that holds it: a case converted, or, for the three forms
 //      refused, a case refused;
 //   2. the originals of the corpus (corpus/SOURCES.md), imported with their interface, which the
@@ -21,8 +22,8 @@
 //      imported with the contract of its deployer that it calls, its project built by `lucidc
 //      build` with Clarinet and deployed, the interface and a call the same; `.name` written by
 //      its id, the contract itself kept, a contract never deployed recorded; where it comes from
-//      on the first line of the Lucid, each block and migration under a comment at its line, no
-//      file of notes (step 17l); the folder refused when it exists, `--keep-names`, a refusal at its line and a
+//      on the first line of the Lucid, each migration under a comment at its line, no file of
+//      notes (step 17l), the code run at deployment in `init` (step 18d); the folder refused when it exists, `--keep-names`, a refusal at its line and a
 //      contract not deployed, nothing written; the JSON; a file whose `.feed` is given or missing;
 //      an interface that differs, refused, then written with `--allow-abi-change`; the arguments
 //      refused and the help.
@@ -239,7 +240,8 @@ async function theCases() {
 
   // Every case converted built with Clarinet, in one project, then deployed in Clarity 7.
   mkdirSync(join(project, 'deps'), {recursive: true});
-  for (const n of helpers) cpSync(join(folder, 'deps', n + '.clar'), join(project, 'deps', n + '.clar'));
+  // Each with its interface beside it, as the import was given them: it types their results.
+  cpSync(join(temporary, 'helpers'), join(project, 'deps'), {recursive: true});
   writeFileSync(join(project, 'lucid.json'), JSON.stringify({
     epoch: '4.1', contracts: entries, dependencies: helpers.map(n => ({name: n, source: `deps/${n}.clar`})),
   }, null, 1));
@@ -253,17 +255,23 @@ async function theCases() {
     ...helperContracts, ...deployed.map(c => [c.name, join(out, c.name + '.clar'), 7]), ['marker', marker, 7],
   ]), true, {trackCosts: false, trackCoverage: false});
   const portFaces = new Map([...ports.getContractsInterfaces()].map(([id, face]) => [id.split('.')[1], face]));
-  let calls = 0;
+  let calls = 0, variables = 0;
   for (const c of deployed) {
     const a = compared(faces.get(c.name)), b = compared(portFaces.get(c.name));
     if (a !== b) fail(c.file, `the interface differs:\n${a}\n${b}`);
+    // The state after the deployment, before any call: what the code run at deployment wrote.
+    for (const v of faces.get(c.name).variables.filter(v => v.access === 'variable')) {
+      const x = cvToString(originals.getDataVar(c.name, v.name)), y = cvToString(ports.getDataVar(c.name, v.name));
+      variables++;
+      if (x !== y) fail(c.file, `the variable ${v.name} after the deployment:\n  original: ${x}\n  import:   ${y}`);
+    }
     for (const f of faces.get(c.name).functions.filter(f => f.access !== 'private' && f.args.length === 0)) {
       const x = called(originals, c.name, f), y = called(ports, c.name, f);
       calls++;
       if (x !== y) fail(c.file, `${f.name}:\n  original: ${x}\n  import:   ${y}`);
     }
   }
-  console.log(`import: the ${deployed.length} cases converted built with Clarinet, their interfaces compared, ${calls} calls compared`);
+  console.log(`import: the ${deployed.length} cases converted built with Clarinet, their interfaces compared, ${variables} variables after the deployment and ${calls} calls compared`);
 }
 
 // ---- 2. The corpus ----
@@ -437,19 +445,21 @@ async function theCommand() {
   }
   assert.equal(vault.stdout, `vault: imported ${id('vault')}, deployed in Clarity 2 at height 41
   lucid.json
-  src/Vault.luc: 9 definitions in Lucid, 0 in \`clarity\` blocks, 1 form run at deployment in blocks, 2 migrations
+  src/Vault.luc: 9 definitions in Lucid, 0 in \`clarity\` blocks, 1 form run at deployment in \`init\`, 2 migrations
   deps/${id('feed')}.clar: ${id('feed')}, published at height 40, called by ${id('vault')}
   ${id('pool')}: not deployed, named by ${id('vault')}: recorded in \`dependencies\`, not fetched
 The type checker gives src/Vault.luc the interface of ${id('vault')}.
 In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
 `);
-  // Where it comes from, on the first line of the Lucid; the block and the migrations under a
-  // comment at their line, which says why (step 17l). No file of notes.
+  // Where it comes from, on the first line of the Lucid; the migrations under a comment at their
+  // line, which says why (step 17l), the code run at deployment in `init` (step 18d). No file of
+  // notes.
   assert.ok(lucid.startsWith(`// Imported from ${id('vault')}.\n\n`), lucid);
   const above = text => lines(lucid)[lines(lucid).findIndex(l => l.trim() === text) - 1].trim();
   assert.ok(above('return block.tenure_height - opened;').startsWith('// lucidc import: `block-height` (Clarity 1–2) written `block.tenure_height`'), lucid);
-  assert.ok(above('clarity {').startsWith('// lucidc import: `block-height` (Clarity 1–2) written `tenure-height`'), lucid);
-  assert.equal(lines(lucid).filter(l => l.trim().startsWith('// lucidc import:')).length, 3, lucid);
+  assert.ok(above('opened = block.tenure_height;').startsWith('// lucidc import: `block-height` (Clarity 1–2) written `block.tenure_height`'), lucid);
+  assert.ok(lucid.includes('    init {\n        // Code run at deployment.\n'), lucid);
+  assert.equal(lines(lucid).filter(l => l.trim().startsWith('// lucidc import:')).length, 2, lucid);
   const at = n => lines(lucid)[n - 1].trim();
   // Built by `lucidc build`, Clarinet included, and deployed: the interface of the original, and
   // the feed of the deployer read through its id.
@@ -492,13 +502,12 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   assert.deepEqual(report.original, {id: id('vault'), file: null, api, clarity_version: 2, publish_height: 41});
   assert.deepEqual(report.files, ['lucid.json', 'src/Vault.luc', `deps/${id('feed')}.clar`, `deps/${id('feed')}.json`, '.gitignore']);
   assert.deepEqual(report.dependencies, [{name: id('feed'), source: `deps/${id('feed')}.clar`, publish_height: 40}, {name: id('pool'), deployed: false}]);
-  assert.deepEqual([report.definitions, report.migrations], [{lucid: 9, clarity: 0, deployment: 1}, 2]);
-  // Each note at its line in the Lucid: the form run at deployment and its migration in the block,
-  // the migration of `age` in Lucid, under the comment that says it.
+  assert.deepEqual([report.definitions, report.migrations], [{lucid: 9, clarity: 0, deployment: 0, init: 1}, 2]);
+  // Each note at its line in the Lucid: the migration of the code run at deployment in `init`,
+  // that of `age`, each under the comment that says it.
   assert.deepEqual(report.notes.map(n => [n.kind, n.line, at(n.lucid_line), n.definition]), [
-    ['clarity', 7, '(var-set opened tenure-height)', null], ['migration', 7, '(var-set opened tenure-height)', null], ['migration', 17, 'return block.tenure_height - opened;', 'age'],
+    ['migration', 7, 'opened = block.tenure_height;', null], ['migration', 17, 'return block.tenure_height - opened;', 'age'],
   ]);
-  assert.ok(report.notes[0].reason.startsWith('code run at deployment'), report.notes[0].reason);
   assert.deepEqual(report.comments, {kept: 2, total: 2});
   assert.deepEqual(report.interface, {compared: true, same: true, differences: []});
   const refusal = lucidc(['import', id('old'), '--api', api, '--message-format', 'json']);
@@ -596,7 +605,7 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   }
   assert.ok(movedLucid.startsWith(`// Imported from ${id('vault')}.\n\n`), movedLucid);
   const movedAt = n => lines(movedLucid)[n - 1].trim();
-  assert.deepEqual(movedReport.notes.map(n => [n.line, movedAt(n.lucid_line)]), [[7, '(var-set opened tenure-height)'], [7, '(var-set opened tenure-height)'], [17, 'return block.tenure_height - opened;']]);
+  assert.deepEqual(movedReport.notes.map(n => [n.line, movedAt(n.lucid_line)]), [[7, 'opened = block.tenure_height;'], [17, 'return block.tenure_height - opened;']]);
   const feedIn = inProject(['import', id('feed'), '--api', api, '--into', 'lucid.json']);
   assert.equal(feedIn.status, 0, feedIn.stderr);
   assert.equal(feedIn.stdout, `lucid.json: ${id('feed')}, deployed in Clarity 2 at height 40, converted into the project at its id
@@ -678,7 +687,7 @@ The type checker gives src/Feed.luc the interface of ${id('feed')}.
   assert.match(help.stdout, /^Usage: lucidc import ADDRESS\.name /);
   assert.match(run(['--help']).stdout, /\n {7}lucidc import ADDRESS\.name \| FILE\.clar /);
   console.log('import: the command against a node on disk: a contract and the feed of its deployer, its project built with Clarinet, the interface ' +
-    'and a call the same; where it comes from on its first line, its block and migrations under comments at their lines; the folder refused; --keep-names; refused at its line and not deployed, nothing written; ' +
+    'and a call the same; where it comes from on its first line, its code run at deployment in `init` and its migrations under comments at their lines; the folder refused; --keep-names; refused at its line and not deployed, nothing written; ' +
     'JSON; a file, its `.feed` given or missing; an interface that differs, refused, then written with --allow-abi-change; ' +
     '--into: the feed refused before the vault that calls it, the vault then the feed converted at their ids, their interfaces kept, built with Clarinet, which requires each id once, and called, ' +
     'a file of a project converted under its name, one that it does not list from another folder, 3 refusals; 6 arguments refused');
