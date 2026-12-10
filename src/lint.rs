@@ -342,8 +342,8 @@ struct Lint<'a> {
     // function returns, computed when a doc comment lists one (exits.rs).
     scope: Scope,
     errors: BTreeMap<String, ErrorSet>,
-    // Whether the walk is in a function, for the message of `unused-doc`.
-    function: bool,
+    // What the walk is in, a function or `init`, for the message of `unused-doc`.
+    body: Option<&'static str>,
     // Whether the contract was lowered, and `deep-nesting` computed.
     lowered: bool,
     out: Vec<Diagnostic>,
@@ -369,7 +369,7 @@ pub fn lint<'a>(module: &'a Module, typed: &'a Typed, deep: Option<&[Deep]>) -> 
         strays: module.strays.iter().map(|s| (s, false)).collect(),
         scope: Scope::of(module),
         errors: BTreeMap::new(),
-        function: false,
+        body: None,
         lowered,
         out: vec![],
     };
@@ -396,11 +396,15 @@ pub fn lint<'a>(module: &'a Module, typed: &'a Typed, deep: Option<&[Deep]>) -> 
         functions.push(l.allowed[mark..].to_vec());
         // What the imports bring is checked in its own file.
         if matches!(d.origin, Origin::Source | Origin::Header(_)) {
-            l.function = matches!(d.kind, DeclKind::Fn(..));
+            l.body = match d.kind {
+                DeclKind::Fn(..) => Some("a function"),
+                DeclKind::Init(_) => Some("`init`"),
+                _ => None,
+            };
             l.declaration(d);
             l.docs(d);
             l.strays_within(d.at, d.end);
-            l.function = false;
+            l.body = None;
         }
         for nested in deep {
             l.deep(d, nested);
@@ -542,7 +546,7 @@ impl<'a> Lint<'a> {
                 continue;
             }
             self.strays[i].1 = true;
-            let f = docs::stray(stray, self.function, true);
+            let f = docs::stray(stray, self.body, true);
             self.warn(f.name, f.at, f.end, f.message);
         }
     }
@@ -734,7 +738,7 @@ impl<'a> Lint<'a> {
                     .entry(n.text.clone())
                     .or_insert(Global { used: false });
             }
-            Struct(..) | Alias(..) | Implements(_) | Contract(..) => {}
+            Struct(..) | Alias(..) | Implements(_) | Contract(..) | Init(_) => {}
             Native(forms) => {
                 for f in forms {
                     let Some(arg) = f.items.get(1) else { continue };
@@ -793,6 +797,12 @@ impl<'a> Lint<'a> {
                 }
                 self.ty(result);
                 self.block(body, &locals);
+                self.unused(first);
+            }
+            // The code run at deployment (v0.18): a function called there is used.
+            Init(body) => {
+                let first = self.bindings.len();
+                self.block(body, &Locals::new());
                 self.unused(first);
             }
             Trait(_, methods) => {
@@ -2449,7 +2459,7 @@ pub fn relay(
         // function's, the contract's.
         let mut scope: Vec<&Allow> = vec![];
         if let Some(d) = enclosing(module, at) {
-            if let DeclKind::Fn(.., body) = &d.kind {
+            if let DeclKind::Fn(.., body) | DeclKind::Init(body) = &d.kind {
                 if declared.is_none() {
                     statement_allows(body, (at, end), &mut scope);
                 }
@@ -2486,7 +2496,7 @@ pub fn relay(
     let mut idle = vec![];
     let mut scopes: Vec<(Vec<&Allow>, Vec<&Allow>)> = vec![(module.allow.iter().collect(), vec![])];
     for d in &module.decls {
-        if let DeclKind::Fn(.., body) = &d.kind {
+        if let DeclKind::Fn(.., body) | DeclKind::Init(body) = &d.kind {
             scopes.push((d.allow.iter().collect(), module.allow.iter().collect()));
             let around: Vec<&Allow> = d.allow.iter().chain(&module.allow).collect();
             every_statement_allow(body, &around, &mut scopes);
@@ -3049,6 +3059,53 @@ mod tests {
             "public fn f(): Result<bool, uint> { return ok(true); } readonly fn g(): uint { return 1u; }",
             "@allow(unused-private) private fn kept(): uint { return 1u; }",
         ]);
+    }
+    // `init` (v0.18) is walked as a function body: what it calls is used, and the warnings of a
+    // body apply in it but `unchecked-sender` and `doc-errors`.
+    #[test]
+    fn the_code_run_at_deployment_is_walked_as_a_function_body() {
+        silent(&[
+            "private fn setup(n: uint): Result<bool, uint> { require(n > 0u, err(1u)); return ok(true); } init { setup(1u)?; }",
+            "private fn double(a: uint): uint { return a * 2u; } init { print([1u].map(double)); }",
+            "map m: Map<uint, uint>; @allow(unwrap-panic) init { m[1u] = m[2u]!; }",
+            "init { let _ = 1u; let _seed = 2u; }",
+        ]);
+        let mut found = warnings(
+            "map m: Map<uint, uint>;\n/// a\ninit {\n/// b\nlet a = 1u; m[2u] = m[3u]!; m.insert(4u, 5u);\n\
+             as contract { print(tx.sender); }?; }",
+        );
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                (SENDER_IN_AS_CONTRACT, "tx.sender".to_owned()),
+                (UNCHECKED_INSERT, "m.insert(4u, 5u)".to_owned()),
+                (UNUSED_BINDING, "a".to_owned()),
+                (UNUSED_DOC, "/// a".to_owned()),
+                (UNUSED_DOC, "/// b".to_owned()),
+                (UNWRAP_PANIC, "m[3u]!".to_owned()),
+            ]
+        );
+        assert_eq!(
+            warnings("@allow(unwrap-panic) init { print(1u); }"),
+            [(UNUSED_ALLOW, "unwrap-panic".to_owned())]
+        );
+        // The doc comments: before `init`, which defines nothing, and inside it.
+        let src = "contract C {\n/// a\ninit {\n/// b\nprint(1u); }\n}";
+        let module = Parser::parse(src).unwrap();
+        let typed = typer::check(&module, None);
+        let messages: Vec<String> = lint(&module, &typed, Some(&[]))
+            .into_iter()
+            .map(|d| d.message)
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "`init` takes no doc comment: Clarity defines nothing there to document; write `//`",
+                "this doc comment documents nothing: a `///` comment documents a declaration; \
+                 inside `init`, write `//`",
+            ]
+        );
     }
     #[test]
     fn allowance_identifiers_of_another_type_than_the_token_are_reported() {

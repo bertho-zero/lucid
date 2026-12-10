@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 311 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 317 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,255 names that the compiler resolves designates the same declaration in the index of the language server.
@@ -181,6 +181,18 @@ Early exits keep or roll back the writes as documented. The suite runs [Control.
 
 Every form of control flow behaves as its Clarity written by hand. The suite compiles [Flow.luc](../tests/flow/Flow.luc) with `--deny-warnings` and runs it next to [reference.clar](../tests/flow/reference.clar): 73 steps with the same results, events, state and STX balance, and 29 functions with the same interface. They cover the guards, in a statement `if`, in `as contract`, forty flattened and fifteen nested; `if let` in each of its forms; `match` as a statement; a statement `if` around `x?;` alone, against its twin in the general form; and `?` on an optional. [flow/invalid](../tests/flow/invalid) adds 29 refused forms.
 
+### Code at deployment
+
+`init` runs at deployment as [Code run at deployment](contracts.md#code-run-at-deployment) says. The suite compiles [Deployment.luc](../tests/deployment/Deployment.luc) and [Guarded.luc](../tests/deployment/Guarded.luc) with `--deny-warnings`, Clarinet's check deploying them and so running their `init`, and checks that the forms of `init` come last, a constant written below it among the definitions before them. It deploys them in simnet at epoch 4.1:
+
+- a map entry, a mint and an event set by `init`, and STX sent to the contract and given by it in `as contract`;
+- `let _` over an `err`, which stops nothing and undoes nothing, and a public function that undoes its own write;
+- the public function named `init`, called from `init`, then by an account;
+- a constant written below `init`, which does not see its write;
+- Guarded, deployed by its owner, then by another account, whose deployment its `require` stops: no contract, and the transfer made before it undone.
+
+[deployment/invalid](../tests/deployment/invalid) holds 8 refused forms; the response left in `init`, which Clarinet confirms after a `let`, is among the type errors.
+
 ### Depth
 
 The Clarity stays within what the simnet and Clarinet accept ([Depth of the produced Clarity](control-flow.md#depth-of-the-produced-clarity)). The suite generates programs:
@@ -242,7 +254,7 @@ Names are published as [Naming](naming.md) says, and called by those names. The 
 
 ### Type errors
 
-Each type error that the type checker reports, Clarinet reports too. [tests/typing/invalid](../tests/typing/invalid) holds 204 programs, one type error each, with its message and position in a comment (`// expected LINE:COLUMN: error: message`). The suite checks that the type checker refuses each one, then, with the type checker silent (`LUCID_TYPER=off`), that Clarinet refuses it too. Ten of them are recursions, which Clarinet refuses without a position: a function that calls itself, cycles through two and three functions, through `map`, `filter` and `fold` and through a private function, a constant that reads itself through a function, and the two names that Clarity reads as a function, a property and a type ([Recursion](contracts.md#recursion)); [NotRecursive.luc](../tests/typing/valid/NotRecursive.luc), among the valid programs, holds names that look like a recursion and are none.
+Each type error that the type checker reports, Clarinet reports too. [tests/typing/invalid](../tests/typing/invalid) holds 205 programs, one type error each, with its message and position in a comment (`// expected LINE:COLUMN: error: message`). The suite checks that the type checker refuses each one, then, with the type checker silent (`LUCID_TYPER=off`), that Clarinet refuses it too. Ten of them are recursions, which Clarinet refuses without a position: a function that calls itself, cycles through two and three functions, through `map`, `filter` and `fold` and through a private function, a constant that reads itself through a function, and the two names that Clarity reads as a function, a property and a type ([Recursion](contracts.md#recursion)); [NotRecursive.luc](../tests/typing/valid/NotRecursive.luc), among the valid programs, holds names that look like a recursion and are none.
 
 ### Warnings
 
@@ -285,8 +297,8 @@ The rules of the layout are checked by the Rust tests of `src/fmt/`, and on ever
 The tree-sitter grammar parses what `lucidc` parses. `npm test --prefix editors/tree-sitter-lucid`, outside `npm test --prefix tests`:
 
 - generates its parser again, which the continuous integration then finds unchanged;
-- checks the tree of each construct of the specification (22 cases) and the highlighting of each kind of token (107 assertions);
-- parses every `.luc` of the repository: the 441 files that `lucidc fmt -` accepts parse without an error node, and of the 96 that it refuses, 44 give one and the 52 others are listed with the rule that the grammar leaves to `lucidc`;
+- checks the tree of each construct of the specification (23 cases) and the highlighting of each kind of token (110 assertions);
+- parses every `.luc` of the repository: the 446 files that `lucidc fmt -` accepts parse without an error node, and of the 102 that it refuses, 47 give one and the 55 others are listed with the rule that the grammar leaves to `lucidc`;
 - checks that the operators group as in `lucidc`, on the mixed expressions of `test/precedence.txt`;
 - checks its version, and its words and roots against those of the compiler.
 
@@ -295,7 +307,7 @@ The tree-sitter grammar parses what `lucidc` parses. `npm test --prefix editors/
 The extension speaks to the real language server as VS Code does. `npm test --prefix editors/vscode`, outside `npm test --prefix tests`, runs without VS Code:
 
 - 7 tests that find the compiler that `lucid.path` names and its version, then speak to the real `lucidc lsp` as the client of the extension does: its capabilities, inlay hints among them, an error then the warning that replaces it in an unsaved document, formatting, its exit;
-- 152 assertions on the TextMate grammar, each word and root of the language coloured as such, and a field in capitals as a field;
+- 156 assertions on the TextMate grammar, each word and root of the language coloured as such, and a field in capitals as a field;
 - `tsc` on the JavaScript, against the API of VS Code 1.91, and the icon of the package.
 
 `npm run test:e2e --prefix editors/vscode` starts VS Code itself ([The editors](testing.md#the-editors)). In it, [e2e/suite.js](../editors/vscode/e2e/suite.js) waits for the error of the real server, edits the file and waits for the warning, asks the hover, the definition, a completion, a semantic token, an inlay hint and a signature, formats, restarts the server twice at once, and changes a module on disk to see its error go. Once VS Code has exited, no server of that workspace may be left running.

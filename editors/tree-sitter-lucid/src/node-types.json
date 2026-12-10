@@ -20,6 +20,10 @@
         "named": true
       },
       {
+        "type": "init_declaration",
+        "named": true
+      },
+      {
         "type": "map_declaration",
         "named": true
       },
@@ -1427,6 +1431,32 @@
     }
   },
   {
+    "type": "init_declaration",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "block",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "attribute",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "let_condition",
     "named": true,
     "fields": {
@@ -2655,6 +2685,10 @@
   },
   {
     "type": "import",
+    "named": false
+  },
+  {
+    "type": "init",
     "named": false
   },
   {

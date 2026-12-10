@@ -35,6 +35,22 @@ contract Counter {
 
 A `public fn` is an external function that may write; a `readonly fn` is a `view`; a `private fn` is internal. `print` is the event. A `trait` is an `interface`, which a contract `implements` and a parameter of type `Trait<I>` receives ([Traits](imports.md#traits)). Tests keep their language: the Clarinet SDK runs the published Clarity from TypeScript.
 
+## The constructor is `init`
+
+`init { … }` runs once, at deployment, with the deployer as `tx.sender`: what a constructor does. A deployment passes no arguments, so it takes none; what the deployer would give is a constant of the source.
+
+```lucid
+const OWNER = tx.sender;
+
+fungible share: Token;
+
+init {
+    share.mint(1_000_000, OWNER)?;
+}
+```
+
+It runs after every declaration, wherever it is written: the initial values of `state` and the constants are set first, and none sees what `init` writes. An exit in `init`, `require` or `?`, stops the deployment as a revert stops a constructor: the contract is not created ([Code run at deployment](contracts.md#code-run-at-deployment)).
+
 ## Calling back: no function runs twice at once
 
 Sending STX or a token runs no code at the receiver: there is no `receive` and no fallback. A function that is running cannot be called again before it returns: the node refuses the call (`CircularReference`), and a contract cannot call itself through a trait. The classic reentrancy, `withdraw` called again from the receiver before the balance is written, cannot happen. A contract that you call can still call another public function of yours while yours runs: write your state before calling out, as you would in Solidity.

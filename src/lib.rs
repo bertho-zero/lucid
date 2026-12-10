@@ -4470,6 +4470,152 @@ mod tests {
         let burn = "contract Example { fungible coin: Token; public fn f(a: uint): Result<bool, uint> { return coin.burn(a, tx.sender); } }";
         assert!(lower::compile(burn, 1).is_ok());
     }
+    // ---- The code run at deployment (v0.18) ----
+
+    #[test]
+    fn init_runs_after_every_declaration_its_statements_as_top_level_forms() {
+        // Its forms come last, after every definition, wherever the block is written: the
+        // constant below it is computed before it, and does not see its write. A `let _` before
+        // any other `let` is the form alone; after one, it is bound in its body, as in a
+        // function. The final `true` of the block is dropped.
+        let src = crate::ast::example(
+            "const OWNER = tx.sender;
+             fungible share: Token(max_supply: 1_000u);
+             map admins: Map<principal, bool>;
+             state count: uint = 0u;
+             init {
+                 admins[OWNER] = true;
+                 share.mint(250u, OWNER)?;
+                 print({ event: \"deployed\", owner: OWNER });
+                 let _ = init();
+                 let next = count + 1u;
+                 count = next;
+                 let _ = init();
+             }
+             const SNAP = count;
+             public fn init(): Result<bool, uint> { count += 1u; return ok(true); }
+             readonly fn snap(): uint { return SNAP; }",
+        );
+        let output = lower::compile(&src, 7).unwrap_or_else(|e| panic!("{}", e.message));
+        let code = output
+            .program
+            .text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            code.ends_with(
+                "(define-read-only (snap) SNAP) (map-set admins OWNER true) \
+                 (try! (ft-mint? share u250 OWNER)) (print { event: \"deployed\", owner: OWNER }) \
+                 (init) (let ((next (+ (var-get count) u1))) (var-set count next) \
+                 (let ((lucid-unused-0 (init))) true))"
+            ),
+            "{code}"
+        );
+        assert!(code.contains("(define-constant SNAP (var-get count)) (define-public (init)"));
+        // The annotated copy: after the helpers that check the declared types.
+        let probe = output.probe.text;
+        let helper = probe.rfind("(define-private (lucid-").expect("a helper");
+        assert!(
+            probe.find("(map-set admins OWNER true)").unwrap() > helper,
+            "{probe}"
+        );
+        // The exits stop the deployment: `?`, `require`, `?? return` and `!` lower as in a
+        // function, with errors of any type; `as contract` as anywhere.
+        let code = compact(
+            "map m: Map<uint, uint>; state paid: bool = false;
+             private fn check(n: uint): Result<bool, bool> { return if n > 0u { ok(true) } else { err(false) }; }
+             init {
+                 require(m[1u].is_none(), 5);
+                 check(1u)?;
+                 let v = m[2u] ?? return err(\"absent\");
+                 m[3u] = m[4u]!;
+                 @allow(unwrap-panic)
+                 stx.transfer(100u, tx.sender, contract.self)?;
+                 as contract with stx(10u) { stx.transfer(10u, contract.self, OWNER)?; }?;
+                 paid = v > 0u;
+             }
+             const OWNER = 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5;",
+        );
+        assert!(
+            code.ends_with(
+                "(asserts! (is-none (map-get? m u1)) 5) (try! (check u1)) \
+                 (let ((v (unwrap! (map-get? m u2) (err \"absent\")))) \
+                 (map-set m u3 (unwrap-panic (map-get? m u4))) \
+                 (try! (stx-transfer? u100 tx-sender current-contract)) \
+                 (try! (as-contract? ((with-stx u10)) (try! (stx-transfer? u10 current-contract OWNER)) true)) \
+                 (var-set paid (> v u0)))"
+            ),
+            "{code}"
+        );
+        // An empty `init` adds nothing; the other forms of the contract keep their order, those
+        // of a `clarity` block included.
+        assert_eq!(
+            compact("init {} clarity { (print u1) } const A = 1u;"),
+            "(print u1) (define-constant A u1)"
+        );
+        assert_eq!(
+            compact("init { print(A); } clarity { (print u1) } const A = 1u;"),
+            "(print u1) (define-constant A u1) (print A)"
+        );
+    }
+    #[test]
+    fn init_is_a_word_of_the_language_only_before_a_block() {
+        // A function, a binding, a parameter, a field, a variable may be named `init`, and
+        // `init()` calls the function, from `init` itself.
+        let code = compact(
+            "private fn init(seed: uint): Result<uint, uint> { return ok(seed); }
+             init { let _ = init(1u); }",
+        );
+        assert!(
+            code.contains("(define-private (init (seed uint))"),
+            "{code}"
+        );
+        assert!(code.ends_with("(init u1)"), "{code}");
+        let code = compact(
+            "private fn first(init: uint): uint { let next = { init: init }; return next.init; }
+             init { let init = first(2u); print(init); }",
+        );
+        assert!(
+            code.ends_with("(let ((init (first u2))) (print init))"),
+            "{code}"
+        );
+        assert!(compile("state init: uint = 0u; init { init = 1u; }").is_ok());
+    }
+    #[test]
+    fn init_is_refused_where_it_cannot_say_what_the_deployment_does() {
+        let returns =
+            "`init` has no result, and `return` cannot leave it: to stop the deployment, \
+                       `require(c, e);` or `x?` (the contract is then not created)";
+        refused(&[
+            ("state n: uint = 0u; init { n = 1u; } init { n = 2u; }", "init { n = 2u",
+             "a contract has one `init` block, at line 1: write these statements in it"),
+            ("init { return true; }", "return true", returns),
+            ("state n: uint = 0u; init { if n == 0u { return err(1u); } n = 1u; }", "return err", returns),
+            ("map m: Map<uint, uint>; init { match m[1u] { some(v) => return v, none => print(1u) }; }", "return v", returns),
+            ("init(owner: principal) { }", "(owner", "Clarity gives the deployment no arguments: `init { … }` takes none"),
+            ("init;", ";", "expected `{`: `init { … }` holds the code run at deployment"),
+            ("@name(\"x\") init { }", "@name", "`@name(\"…\")` is written before a published declaration"),
+            ("state n: uint = 0u; init { n = 1u; n }", "n }", "the block of `init` has no value: end `n` with `;`"),
+            ("fungible t: Token; init { let a = 1u; t.mint(a, tx.sender) }", "t.mint(a",
+             "the block of `init` has no value: handle `t.mint(a, tx.sender)` with `?`, which stops \
+              the deployment on an error, or ignore it with `let _ = …;`"),
+            // A response left in `init` is refused, as in a function (D4 of v0.18), although
+            // Clarity checks none at the top level.
+            ("fungible t: Token; init { t.mint(1u, tx.sender); }", "t.mint(1u", "ignored response"),
+            ("init { as contract { true }; }", "as contract", "ignored result"),
+        ]);
+        // A file without `contract` is not deployed.
+        assert_eq!(
+            refusal("const A = 1u;\ninit { }\n", None),
+            (
+                "a file without `contract` is not deployed and has no `init`: the code run at \
+                 deployment belongs to the contract"
+                    .to_owned(),
+                "init { }\n".to_owned()
+            )
+        );
+    }
     #[test]
     fn the_type_of_the_receiver_tells_a_contract_call_from_a_value_method() {
         let code = compact(

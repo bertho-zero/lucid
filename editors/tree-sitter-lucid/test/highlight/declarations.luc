@@ -75,4 +75,13 @@ contract Token implements Sip010 {
         //                      ^ string
         //                           ^ comment
     }
+    init {
+    // <- keyword
+        let _ = init();
+        //      ^ function.call
+    }
+    private fn init(): Result<bool, uint> {
+    //         ^ function
+        return ok(true);
+    }
 }

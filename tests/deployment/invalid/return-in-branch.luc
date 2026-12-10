@@ -1,0 +1,11 @@
+// `return` in a branch of `init`: a guard of a function, which `require` writes there.
+// expected 7:13: error: `init` has no result, and `return` cannot leave it: to stop the deployment, `require(c, e);` or `x?` (the contract is then not created)
+contract Probe {
+    state count: uint = 0;
+    init {
+        if block.height == 0 {
+            return err(1);
+        }
+        count = 1;
+    }
+}

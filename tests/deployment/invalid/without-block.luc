@@ -1,0 +1,5 @@
+// `init` at the start of a declaration, without its block.
+// expected 4:10: error: expected `{`: `init { … }` holds the code run at deployment
+contract Probe {
+    init = 1;
+}

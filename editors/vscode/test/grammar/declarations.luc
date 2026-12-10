@@ -85,4 +85,15 @@ contract Token implements Sip010, .traits::reader {
     const AFTER = none;
 //  ^^^^^ keyword.declaration.lucid
 //                ^^^^ constant.language.none.lucid
+    init {
+//  ^^^^ keyword.declaration.init.lucid
+        let _ = init();
+//              ^^^^ entity.name.function.call.lucid
+        if init { }
+//         ^^^^ variable.other.lucid
+    }
+    private fn init(): Result<bool, uint> {
+//             ^^^^ entity.name.function.lucid
+        return ok(true);
+    }
 }

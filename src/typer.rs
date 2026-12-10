@@ -425,6 +425,9 @@ struct Frame {
     readonly: bool,
     // What its body does that Clarity counts as a write, in source order.
     effects: Vec<Site>,
+    // The block of `init` (v0.18), which has no result: its exits stop the deployment, whatever
+    // their value.
+    init: bool,
 }
 // Effects, as the read-only checker of Clarity counts them (stacks-core 4.1.0,
 // `clarity/src/vm/analysis/read_only_checker/mod.rs`). An expression writes if it applies one
@@ -863,7 +866,7 @@ impl<'a> Checker<'a> {
             }
             Trait(n, methods) => self.declare(n, Global::Trait(methods)),
             Use(n, path) => self.define(n.text.clone(), Global::Use(path)),
-            Implements(_) | Contract(..) => {}
+            Implements(_) | Contract(..) | Init(_) => {}
             Native(forms) => {
                 for f in forms {
                     let Some(arg) = f.items.get(1) else { continue };
@@ -1003,8 +1006,26 @@ impl<'a> Checker<'a> {
             Fn(_, n, ..) => {
                 self.function(&n.clarity());
             }
+            Init(body) => self.init(body),
             _ => {}
         }
+    }
+    // `init { … }` (v0.18): its statements as those of a function that writes. It has no result:
+    // its exits stop the deployment, with any value. A final value is refused by the lowering.
+    fn init(&mut self, body: &'a Block) {
+        let outer = self.frame.replace(Frame {
+            name: "init".to_owned(),
+            declared: Ty::Unknown,
+            shown: String::new(),
+            exits: None,
+            readonly: false,
+            effects: vec![],
+            init: true,
+        });
+        let inits = std::mem::take(&mut self.inits);
+        self.block(body, &Scope::new());
+        self.inits = inits;
+        self.frame = outer;
     }
     // The type of a constant is the one of its value; an annotation only has to admit it.
     fn constant(&mut self, key: &str) -> Ty {
@@ -1071,6 +1092,7 @@ impl<'a> Checker<'a> {
             exits: None,
             readonly: visibility == "readonly",
             effects: vec![],
+            init: false,
         });
         let reported = self.out.errors.len();
         let inits = std::mem::take(&mut self.inits);
@@ -2028,6 +2050,10 @@ impl<'a> Checker<'a> {
     // declared result has to admit it, and Clarity joins it with the type of the body.
     fn leave(&mut self, e: &Expr, thrown: Ty, how: Leave, scope: &Scope) {
         let Some(frame) = &self.frame else { return };
+        // An exit of `init` stops the deployment (v0.18): no result to admit it.
+        if frame.init {
+            return;
+        }
         let declared = frame.declared.clone();
         let shown = frame.shown.clone();
         let function = frame.name.clone();

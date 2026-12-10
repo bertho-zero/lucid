@@ -397,6 +397,14 @@
           }
         },
         {
+          "match": "^\\s*(init)\\s*(?=\\{)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.init.lucid"
+            }
+          }
+        },
+        {
           "match": "(?<![.\\w])(let)\\s+(?!(?:some|ok|err)\\s*\\()([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": {

@@ -577,6 +577,12 @@ impl<'a> Reader<'a> {
                 let block = self.block()?;
                 parts.push(lines(block));
             }
+            // `init { … }` (v0.18): its statements one per line, as a function body's.
+            "init" => {
+                parts.push(text(" "));
+                let block = self.block()?;
+                parts.push(lines(block));
+            }
             "struct" => parts.extend([text(" "), self.word()?, text(" "), self.fields(true)?]),
             "type" => {
                 parts.extend([

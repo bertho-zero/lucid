@@ -203,6 +203,30 @@ public fn pay(amount: uint, to: principal): Result<bool, uint> {
 
 An exit from the body follows the rule of the allowances: if one is already exceeded when the body exits, Clarity undoes the body, drops the exit, and the block gives `err(i)` ([The value of the block](assets.md#the-value-of-the-block)).
 
+## Exits in `init`
+
+In [`init`](contracts.md#code-run-at-deployment), the code that the contract runs at deployment, an exit stops the deployment: `require(c, e)` is an `asserts!`, `x?` a `try!`, `x ?? return e` an `unwrap!`, and `x!` an `unwrap-panic`, at the top level of the contract. When one leaves, the contract is not created, nothing that `init` did remains, and its value, which any type may have, is only the error of the transaction. A guard cannot be written with `return`, which has nowhere to go:
+
+<!-- lucid program Launch.luc
+contract Launch {
+    state open: bool = false;
+
+    init {
+        if block.height > 1_000_000 {
+            return err(1);
+        }
+        open = true;
+    }
+}
+-->
+```text
+Launch.luc:6:13: error: `init` has no result, and `return` cannot leave it: to stop the deployment, `require(c, e);` or `x?` (the contract is then not created)
+ 6 |             return err(1);
+   |             ^^^^^^
+```
+
+`require(block.height <= 1_000_000, err(1));` says it.
+
 ## Depth of the produced Clarity
 
 A guard with statements in the body of a function puts the rest of the function in a branch, so a long series of them nests the Clarity deeply; so do statements nested in the blocks of other statements. Clarity bounds the depth, and the compiler measures the Clarity it produces, function by function:

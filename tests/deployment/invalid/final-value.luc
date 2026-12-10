@@ -1,0 +1,9 @@
+// A final value in `init`: the block has none.
+// expected 7:9: error: the block of `init` has no value: end `count + 1` with `;`
+contract Probe {
+    state count: uint = 0;
+    init {
+        count = 1;
+        count + 1
+    }
+}

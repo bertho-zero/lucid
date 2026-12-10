@@ -186,3 +186,71 @@ contract Traits {
               (clarity_atom)
               (clarity_string)))
           (clarity_comment))))))
+
+=====================================================================
+The code run at deployment, and init as a name everywhere else (v0.18)
+=====================================================================
+
+contract Deployed {
+    state count: uint = 0;
+    @allow(unused-binding)
+    init {
+        let _ = init();
+        count = 1;
+        require(count > 0, err(1));
+    }
+    private fn init(): Result<bool, uint> {
+        let init = 1;
+        return ok(init > 0);
+    }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (state_declaration
+        name: (identifier)
+        type: (primitive_type)
+        value: (integer))
+      (init_declaration
+        (attribute
+          (lint_name))
+        body: (block
+          (let_declaration
+            name: (identifier)
+            value: (call_expression
+              function: (identifier)
+              arguments: (arguments)))
+          (assignment_statement
+            place: (identifier)
+            value: (integer))
+          (require_statement
+            (require_expression
+              condition: (binary_expression
+                left: (identifier)
+                right: (integer))
+              error: (call_expression
+                function: (identifier)
+                arguments: (arguments
+                  (integer)))))))
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters)
+        return_type: (result_type
+          ok: (primitive_type)
+          err: (primitive_type))
+        body: (block
+          (let_declaration
+            name: (identifier)
+            value: (integer))
+          (return_statement
+            value: (call_expression
+              function: (identifier)
+              arguments: (arguments
+                (binary_expression
+                  left: (identifier)
+                  right: (integer))))))))))

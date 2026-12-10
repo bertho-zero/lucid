@@ -1,0 +1,11 @@
+// A second `init`: a contract has one.
+// expected 8:5: error: a contract has one `init` block, at line 5: write these statements in it
+contract Probe {
+    state count: uint = 0;
+    init {
+        count = 1;
+    }
+    init {
+        count = 2;
+    }
+}

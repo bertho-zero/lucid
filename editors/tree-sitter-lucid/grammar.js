@@ -133,6 +133,7 @@ module.exports = grammar({
         $.nonfungible_token_declaration,
         $.trait_declaration,
         $.clarity_declaration,
+        $.init_declaration,
       ),
 
     // `@allow(unwrap-panic, clarinet:unused_const)`, `@name("published-name")`, `@abi(kebab)`.
@@ -257,6 +258,9 @@ module.exports = grammar({
         ';',
       ),
     clarity_declaration: ($) => seq('clarity', field('body', $.clarity_block)),
+    // `init { … }` (v0.18), the code run at deployment: `init` is a keyword at the start of a
+    // declaration only, a name everywhere else (`word`).
+    init_declaration: ($) => seq(repeat($.attribute), 'init', field('body', $.block)),
 
     // ------------------------------------------------------------------------------ Clarity text
 

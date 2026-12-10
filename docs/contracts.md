@@ -55,6 +55,7 @@ contract Raffle {
 | `public fn`, `readonly fn`, `private fn` | `define-public`, `define-read-only`, `define-private` |
 | `struct S { … }`, `type T = …;` | Nothing: the type is written out wherever it stands |
 | `trait t { … }` | `define-trait` ([Traits](imports.md#traits)) |
+| `init { … }` | Its statements, after every definition ([Code run at deployment](#code-run-at-deployment)) |
 | `clarity { … }` | The Clarity forms, as written |
 
 The label names the source, not the deployed contract: a project deploys it under its `name` in `lucid.json`, and a contract compiled alone under its label converted, `Raffle` as `raffle` ([Deployment name](naming.md#deployment-name)). The imports and `implements`, before the declarations, are the subject of [Imports and traits](imports.md).
@@ -101,6 +102,48 @@ contract Shop {
 ```
 
 A public function returns a `Result`: `ok` keeps what it wrote, `err` undoes it all ([What an exit undoes](errors.md#what-an-exit-undoes)). A read-only function writes nothing, nor does anything it calls; the compiler checks it ([Read-only functions](types.md#read-only-functions)). A private function returns any type; when it returns an `err`, what it wrote stands, unless the public function that called it returns an `err` too.
+
+## Code run at deployment
+
+`init { … }` holds what the contract does once, when it is deployed: register its first administrator, mint a supply, send an event. Its statements are those of a function body, with the deployer as `tx.sender`.
+
+```lucid
+contract Shares {
+    const OWNER = tx.sender;
+    const ERR_ADMIN_ONLY = err(100);
+
+    fungible share: Token(max_supply: 1_000_000);
+    map admins: Map<principal, bool>;
+
+    init {
+        admins[OWNER] = true;
+        share.mint(250_000, OWNER)?;
+        print({ event: "deployed", owner: OWNER });
+    }
+
+    public fn add_admin(who: principal): Result<bool, uint> {
+        require(admins[contract.caller] ?? false, ERR_ADMIN_ONLY);
+        admins[who] = true;
+        return ok(true);
+    }
+}
+```
+
+```clarity
+(map-set admins OWNER true)
+
+(try! (ft-mint? share u250000 OWNER))
+
+(print { event: "deployed", owner: OWNER })
+```
+
+`init` runs after every declaration, wherever it is written: its forms come last in the Clarity, so every constant and every initial value is computed first, and none sees what `init` writes, even one written below it. A contract has one `init`, which takes no arguments: a deployment gives none.
+
+An exit stops the deployment: `require`, `x?`, `x ?? return e` and `x!` are written as in a function, and when one leaves, the contract is not created and nothing that `init` did remains ([Exits in `init`](control-flow.md#exits-in-init)). `init` has no result: `return` cannot leave it, and its block ends without a value. A `Result` that it does not handle is refused, as in a function; `let _ = f();` ignores one on purpose, and then an `err` stops nothing: what `init` did before stays, and so does what a private function wrote before it returned the `err`. A public function of the contract that returns an `err` undoes its own writes, as in any call.
+
+A deployment is a transaction, and its post-conditions apply to what `init` moves: in deny mode, a transfer of the deployer's STX that no post-condition covers aborts the deployment.
+
+`init` is a word of the language only there, before `{`: `public fn init()` is a function like any other, and `init()` calls it, from `init` too.
 
 ## Recursion
 

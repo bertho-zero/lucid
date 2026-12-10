@@ -362,6 +362,10 @@ pub enum DeclKind {
     // each use with the contract literal; nothing is emitted.
     Contract(Name, ContractRef),
     Native(Vec<Sexp>),
+    // `init { … }` (v0.18): the code that the contract runs once, at its deployment. Its
+    // statements are lowered last, after every declaration, wherever the block is written; it
+    // has no value, and its exits stop the deployment. One per contract.
+    Init(Block),
 }
 #[derive(Clone)]
 pub enum Type {

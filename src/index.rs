@@ -402,7 +402,7 @@ impl Walker<'_> {
                     self.record(f.at, named.at, end, "clarity", &named.text, d);
                 }
             }
-            Implements(_) => {}
+            Implements(_) | Init(_) => {}
         }
         // An imported declaration leads to where it is declared.
         if let Origin::Imported { at, .. } = &d.origin {
@@ -639,6 +639,8 @@ impl Walker<'_> {
                 }
                 self.block(body, &locals);
             }
+            // The code run at deployment (v0.18), which binds no parameter.
+            Init(body) => self.block(body, &none),
             _ => {}
         }
     }

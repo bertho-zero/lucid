@@ -529,6 +529,10 @@
         {
           "type": "SYMBOL",
           "name": "clarity_declaration"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "init_declaration"
         }
       ]
     },
@@ -1409,6 +1413,30 @@
           "content": {
             "type": "SYMBOL",
             "name": "clarity_block"
+          }
+        }
+      ]
+    },
+    "init_declaration": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "SYMBOL",
+            "name": "attribute"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "init"
+        },
+        {
+          "type": "FIELD",
+          "name": "body",
+          "content": {
+            "type": "SYMBOL",
+            "name": "block"
           }
         }
       ]

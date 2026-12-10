@@ -109,6 +109,9 @@ contract Registry {
 | `get`, `merge` | `t.field`, `{ ...t, field: v }` |
 | `let`, `begin` | `let` and statements, in a block |
 | `ft-mint?`, `nft-mint?`, `ft-get-balance` | `t.mint(…)`, `t.balance_of(who)`: the methods of the token |
+| An expression at the top level, run at deployment | a statement of `init { … }` |
+
+Clarity runs the expressions at the top level in the order written, each after the definitions it names. Lucid writes them in one `init { … }`, which runs after every definition, wherever it stands: a constant never reads what it writes. A response that Clarity leaves unchecked at the top level is ignored with `let _ = …;`, and `try!` and `asserts!` there stop the deployment, as `?` and `require` do in `init` ([Code run at deployment](contracts.md#code-run-at-deployment)).
 
 A tuple type used in several places gets a name, `struct`, which the Clarity writes out where it stands. A guard that returns, `if c { return e; }`, is an `asserts!`; [Control flow](control-flow.md) shows the Clarity of the forms that a block takes, and the [specification](../SPEC.md#5-ast-and-translation) lists them all.
 

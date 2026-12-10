@@ -1311,7 +1311,7 @@ impl<'a> Lower<'a> {
                 self.traits.insert(n.text.clone(), methods);
                 self.declare(n, Role::Trait, true, origin)
             }
-            Implements(_) => Ok(()),
+            Implements(_) | Init(_) => Ok(()),
             Native(forms) => {
                 let mut interface = names::Interface::default();
                 for f in forms {
@@ -1856,7 +1856,13 @@ impl<'a> Lower<'a> {
         // The doc comments of the forms, when the published Clarity holds them (v0.13).
         let mut comments: Vec<Comments> = vec![];
         let names = (m.emission != Mode::None).then(|| self.published_names(m));
+        // The code run at deployment (v0.18), lowered in its place and emitted last.
+        let mut deployed = vec![];
         for d in &m.decls {
+            if let DeclKind::Init(body) = &d.kind {
+                deployed = self.init(body)?;
+                continue;
+            }
             let lowered = self.decl(d)?;
             if let DeclKind::Use(alias, _) = &d.kind {
                 uses.push((forms.len(), alias.text.clone()));
@@ -1868,7 +1874,11 @@ impl<'a> Lower<'a> {
             }
             forms.extend(lowered)
         }
+        // `init` runs after every declaration, wherever it is written (v0.18): its forms come
+        // after every form of the contract and the helpers, those that it adds included. Nothing
+        // is written above them in the modes `summary` and `full`.
         forms.append(&mut self.helpers);
+        forms.extend(deployed);
         // An imported trait is declared by `use-trait` when the contract names it in a type,
         // `<Alias>`, in Lucid or in a `clarity` block; `implements` takes its path.
         let others: Vec<Form> = forms
@@ -1949,7 +1959,7 @@ impl<'a> Lower<'a> {
                         out.names.insert(name.clone(), name);
                     }
                 }
-                DeclKind::Implements(_) => {}
+                DeclKind::Implements(_) | DeclKind::Init(_) => {}
             }
         }
         out
@@ -2216,7 +2226,8 @@ impl<'a> Lower<'a> {
                 }
                 return Ok(vec![]);
             }
-            Contract(..) => return Ok(vec![]),
+            // Lowered after every declaration (`module`).
+            Contract(..) | Init(_) => return Ok(vec![]),
             Const(n, t, e) => {
                 self.copying = matches!(d.origin, Origin::Imported { .. } | Origin::Hidden { .. });
                 // Its annotation was written in another file: no range from it (`braces`).
@@ -2359,6 +2370,68 @@ impl<'a> Lower<'a> {
     }
     fn block(&mut self, b: &Block, parent: &Locals, pos: Pos) -> Result<Form> {
         Ok(sequence(self.block_forms(b, parent, pos)?))
+    }
+    // The block of `init` (v0.18): an instruction block, each of its forms a top-level form, in
+    // order, without the `true` that ends it. A `let` takes the rest of the block into its body,
+    // as in a function. `let _ = e;` before any other `let` is `e` alone: Clarity leaves a
+    // response unchecked at the top level, and refuses one in the body of a `let`, where it
+    // stays bound. Its exits stop the deployment: `?`, `require` and `?? return` lower as in a
+    // function, to forms that Clarity accepts at the top level.
+    fn init(&mut self, b: &Block) -> Result<Vec<Form>> {
+        self.inside = true;
+        let forms = self.init_forms(b);
+        self.inside = false;
+        let mut forms = Vec::from(forms?);
+        // The deployment has no result: a final value is refused, a response with what handles
+        // it (Clarity would leave it unchecked at the top level).
+        if b.end == End::Value {
+            let written = self.written(&b.tail);
+            return fail_on(
+                &b.tail,
+                if self.typed.of(&b.tail).is_response() {
+                    format!(
+                        "the block of `init` has no value: handle `{written}` with `?`, which \
+                         stops the deployment on an error, or ignore it with `let _ = …;`"
+                    )
+                } else {
+                    format!("the block of `init` has no value: end `{written}` with `;`")
+                },
+            );
+        }
+        let ends_true = |f: &Form| matches!(&f.body, Body::Atom(t) if t == "true");
+        if forms.last().is_some_and(ends_true) {
+            forms.pop();
+        }
+        // Nor in the body of a `let` that holds another form.
+        if let Some(Form {
+            body: Body::List(v),
+            ..
+        }) = forms.last_mut()
+        {
+            let head = matches!(v.first().map(|h| &h.body), Some(Body::Atom(h)) if h == "let");
+            if head && v.len() > 3 && v.last().is_some_and(ends_true) {
+                v.pop();
+            }
+        }
+        Ok(forms)
+    }
+    fn init_forms(&mut self, b: &Block) -> Result<VecDeque<Form>> {
+        let mut locals = Locals::new();
+        let mut steps = Vec::new();
+        for s in &b.stmts {
+            match s {
+                Stmt::Let(at, n, t, e)
+                    if n.placeholder() && steps.iter().all(|s| !matches!(s, Step::Bind(..))) =>
+                {
+                    let expr =
+                        self.reading(format!("the value of `{n}`"), |l| l.expr(e, &locals))?;
+                    steps.push(Step::Value(self.annotated(*at, t.as_ref(), expr)?));
+                }
+                _ => self.step(s, &mut locals, false, &mut steps)?,
+            }
+        }
+        let tail = self.expr_in(&b.tail, &locals, Pos::Instruction)?;
+        Ok(fold(steps, VecDeque::from([tail])))
     }
     // `return` ends a block whose value is read: the diagnostic says what reads it.
     fn misplaced_return(&self) -> String {

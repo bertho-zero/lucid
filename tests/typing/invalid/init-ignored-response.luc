@@ -1,0 +1,11 @@
+// Invalid program: a response left in `init`, as in a function. Clarity checks none at the top
+// level, but refuses one in the body of a `let`.
+// expected 8:9: error: ignored response: this statement returns a Result<bool, uint> that nothing handles
+contract Invalid {
+    fungible share: Token;
+    init {
+        let amount = 100u;
+        share.mint(amount, tx.sender);
+        print(amount);
+    }
+}

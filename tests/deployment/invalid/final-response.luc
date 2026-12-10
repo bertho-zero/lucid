@@ -1,0 +1,9 @@
+// A response as the final value of `init`: what handles it.
+// expected 7:9: error: the block of `init` has no value: handle `share.mint(amount, tx.sender)` with `?`, which stops the deployment on an error, or ignore it with `let _ = …;`
+contract Probe {
+    fungible share: Token;
+    init {
+        let amount = 100;
+        share.mint(amount, tx.sender)
+    }
+}

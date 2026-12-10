@@ -1,0 +1,6 @@
+// `init` in a file without `contract`, which is not deployed.
+// expected 4:1: error: a file without `contract` is not deployed and has no `init`: the code run at deployment belongs to the contract
+const LIMIT = 10u;
+init {
+    print(LIMIT);
+}

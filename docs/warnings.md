@@ -389,7 +389,7 @@ A trait named only by `implements` is used.
 
 ### `unused-doc`
 
-A `///` doc comment that documents no declaration: inside a function, before an import or a parameter, after code on its line ([Doc comments](documentation.md#doc-comments)).
+A `///` doc comment that documents no declaration: inside a function or `init`, before an import, a parameter or `init`, after code on its line ([Doc comments](documentation.md#doc-comments)).
 
 <!-- lucid program Vault.luc
 contract Vault {
@@ -589,7 +589,7 @@ A project that `lucidc new` writes sets `"deny_warnings": true`.
 
 ## Silencing a warning
 
-`@allow(name)` silences a warning where it is written: before a statement, a function, an import or `contract`. A comment says why, for the reviewer:
+`@allow(name)` silences a warning where it is written: before a statement, a function, `init`, an import or `contract`. A comment says why, for the reviewer:
 
 <!-- lucid context: const ERR_NOT_APPROVED = err(403); trait proposal { fn execute(): Result<bool, uint>; } map approved: Map<principal, bool>; public fn approve(target: principal): Result<bool, uint> { approved[target] = true; return ok(true); } -->
 ```lucid

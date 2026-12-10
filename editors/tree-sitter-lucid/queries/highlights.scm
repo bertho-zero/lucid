@@ -114,6 +114,7 @@
   "type"
   "trait"
   "clarity"
+  "init"
   "const"
   "state"
   "map"

@@ -1,0 +1,8 @@
+// Parameters for `init`: the deployment gives none.
+// expected 5:9: error: Clarity gives the deployment no arguments: `init { … }` takes none
+contract Probe {
+    state owner: principal = tx.sender;
+    init(who: principal) {
+        owner = who;
+    }
+}

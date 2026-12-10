@@ -3968,7 +3968,7 @@ fn each_expr<'e>(d: &'e crate::ast::DeclKind, f: &mut dyn FnMut(&'e crate::ast::
     use crate::ast::DeclKind::*;
     match d {
         Const(_, _, e) | State(_, _, e) | Ft(_, Some(e)) => crate::lint::visit(e, f),
-        Fn(.., body) => crate::lint::visit_block(body, f),
+        Fn(.., body) | Init(body) => crate::lint::visit_block(body, f),
         _ => {}
     }
 }

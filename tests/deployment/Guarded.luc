@@ -1,0 +1,18 @@
+/// A contract that only its owner deploys (v0.18): `require` in `init` stops any other
+/// deployment, and the contract is then not created.
+contract Guarded {
+    const OWNER = 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM;
+    const BENEFICIARY = 'ST2CY5V39NHDPWSXMW9QDT3HC3GD6Q6XX4CFRK9AG;
+    const ERR_NOT_OWNER = err(401u);
+    state opened: bool = false;
+
+    init {
+        stx.transfer(500, tx.sender, BENEFICIARY)?;
+        opened = true;
+        require(tx.sender == OWNER, ERR_NOT_OWNER);
+    }
+
+    readonly fn is_opened(): bool {
+        return opened;
+    }
+}

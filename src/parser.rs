@@ -82,6 +82,10 @@ const MIXED_BRANCHES: &str = "inconsistent branches: used as a value, each branc
     with return";
 const UNREACHABLE: &str = "unreachable statement: all the preceding branches end with \
     return";
+// `return` in `init` (v0.18): the deployment has no result, and Clarity has no top-level exit
+// that does not abort it.
+const RETURN_IN_INIT: &str = "`init` has no result, and `return` cannot leave it: to stop the \
+    deployment, `require(c, e);` or `x?` (the contract is then not created)";
 // Where a declared name stands: its class (names.rs), whether `@name` and a leading `_` are
 // allowed there, and how the diagnostics call it.
 #[derive(Clone, Copy, PartialEq)]
@@ -156,6 +160,10 @@ pub struct Parser<'a> {
     types: Vec<Name>,
     // Where the return type of each function ends (v0.17, step 17c): `Module::results`.
     results: Vec<(At, At)>,
+    // The `init` of the contract, once read (v0.18): a second one is refused. Whether the parser
+    // reads its block, where `return` is refused.
+    init: Option<At>,
+    in_init: bool,
 }
 // The words that start a declaration and nothing else: a line that starts with one of them is
 // where the parser resumes after an error (`recover`). `state`, `map` and `type` are also names:
@@ -367,6 +375,8 @@ impl<'a> Parser<'a> {
             errors: vec![],
             types: vec![],
             results: vec![],
+            init: None,
+            in_init: false,
         };
         p.gap(p.t.gap, p.t.at);
         Ok(p)
@@ -439,7 +449,11 @@ impl<'a> Parser<'a> {
                         && matches!(ahead.next(), Ok(n) if n.text == ":" || n.text == "=")
                 };
             let attribute = t.kind == Kind::Symbol && t.text == "@" && open.is_empty();
-            if after && first_on_line(t.at) && (word || named || attribute) {
+            // `init {` (v0.18): `init` is a name elsewhere.
+            let init = matches!(t.kind, Kind::Word)
+                && t.text == "init"
+                && matches!(lex.clone().next(), Ok(n) if n.text == "{");
+            if after && first_on_line(t.at) && (word || named || attribute || init) {
                 break Some(t.gap);
             }
             if t.kind != Kind::Symbol {
@@ -582,13 +596,18 @@ impl<'a> Parser<'a> {
         let doc = if self.is("clarity") {
             self.refuse_doc(from, StrayKind::Clarity);
             None
+        } else if self.is("init") {
+            self.refuse_doc(from, StrayKind::Init);
+            None
         } else {
             self.take_doc(from)
         };
         let mut decl = self.decl()?;
         decl.doc = doc;
         decl.end = self.end;
-        if !attributes.allow.is_empty() && !matches!(decl.kind, DeclKind::Fn(..)) {
+        if !attributes.allow.is_empty()
+            && !matches!(decl.kind, DeclKind::Fn(..) | DeclKind::Init(_))
+        {
             return fail(
                 at,
                 "`@allow(…)` is written before a function, before a statement, before an \
@@ -988,24 +1007,30 @@ impl<'a> Parser<'a> {
         if self.is("module") {
             return fail(at, self.module_form());
         }
-        let what = match self.t.text.as_str() {
-            "public" | "private" | "readonly" | "fn" => "a function",
-            "state" => "a state variable",
-            "map" => "a map",
-            "fungible" | "nonfungible" => "a token",
-            "trait" => "a trait",
-            "use" | "implements" => "a trait import",
-            "clarity" => "a `clarity` block",
-            _ => {
-                return fail(
+        let what =
+            match self.t.text.as_str() {
+                "public" | "private" | "readonly" | "fn" => "a function",
+                "state" => "a state variable",
+                "map" => "a map",
+                "fungible" | "nonfungible" => "a token",
+                "trait" => "a trait",
+                "use" | "implements" => "a trait import",
+                "clarity" => "a `clarity` block",
+                "init" => return fail(
                     at,
-                    format!(
-                        "expected `contract`, `struct`, `type` or `const`, found `{}`",
-                        self.t.text
-                    ),
-                )
-            }
-        };
+                    "a file without `contract` is not deployed and has no `init`: the code run \
+                     at deployment belongs to the contract",
+                ),
+                _ => {
+                    return fail(
+                        at,
+                        format!(
+                            "expected `contract`, `struct`, `type` or `const`, found `{}`",
+                            self.t.text
+                        ),
+                    )
+                }
+            };
         fail(
             at,
             format!(
@@ -1533,6 +1558,37 @@ impl<'a> Parser<'a> {
         let mut members = vec![];
         let kind = match tag.as_str() {
             "clarity" => Native(self.native()?),
+            // `init { … }` (v0.18): a keyword only here, before `{`; a name everywhere else.
+            "init" => {
+                if self.is("(") {
+                    return fail(
+                        self.t.at,
+                        "Clarity gives the deployment no arguments: `init { … }` takes none",
+                    );
+                }
+                if !self.is("{") {
+                    return fail(
+                        self.t.at,
+                        "expected `{`: `init { … }` holds the code run at deployment",
+                    );
+                }
+                if let Some(first) = self.init {
+                    let line = self.lex.src[..first].matches('\n').count() + 1;
+                    return fail_span(
+                        at,
+                        at + tag.len(),
+                        format!(
+                            "a contract has one `init` block, at line {line}: write these \
+                             statements in it"
+                        ),
+                    );
+                }
+                self.init = Some(at);
+                self.in_init = true;
+                let body = self.block_body(Mode::Any);
+                self.in_init = false;
+                Init(body?)
+            }
             "trait" => {
                 let n = self.declared(Place::Trait)?;
                 self.expect("{")?;
@@ -1979,6 +2035,9 @@ impl<'a> Parser<'a> {
                 }
                 self.bump()?;
                 break (Self::open_tail(at), End::Open);
+            }
+            if self.in_init && self.is("return") {
+                return fail_span(at, at + "return".len(), RETURN_IN_INIT);
             }
             if self.take("return")? {
                 if self.is(";") || self.is("}") {
@@ -3051,6 +3110,9 @@ impl<'a> Parser<'a> {
         if self.is("{") && !self.tuple_ahead()? {
             return Ok(Body::Block(self.block_body(Mode::Any)?));
         }
+        if self.in_init && self.is("return") {
+            return fail_span(at, at + "return".len(), RETURN_IN_INIT);
+        }
         if self.take("return")? {
             let e = self.expr(0)?;
             return Ok(Body::Block(Block {
@@ -3476,6 +3538,11 @@ mod tests {
             (
                 "contract A {\n    @allow(unused-import)\n    type Fee = uint;\n    readonly fn f(): uint { return ; }\n}\n",
                 &["2:5: `@allow(…)` is written before a function, before a statement, before an import, or before `contract` for the whole contract", "4:36: return expects a value: `return e;`. A function always returns a value, for example ok(true) or true"],
+            ),
+            // `init {` starts a declaration (v0.18); a second one is refused, and `return` in it.
+            (
+                "contract A {\n    state x: uint = 0\n    init {\n        return 1;\n    }\n    init {\n        x = 1;\n    }\n}\n",
+                &["3:5: expected `;`, found `init`", "4:9: `init` has no result, and `return` cannot leave it: to stop the deployment, `require(c, e);` or `x?` (the contract is then not created)", "6:5: a contract has one `init` block, at line 3: write these statements in it"],
             ),
             // A library.
             (

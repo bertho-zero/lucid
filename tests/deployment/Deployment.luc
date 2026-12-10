@@ -1,0 +1,71 @@
+/// The code run at deployment (v0.18): `init { … }` runs once, after every declaration, wherever
+/// it is written.
+contract Deployment {
+    const BENEFICIARY = 'ST2CY5V39NHDPWSXMW9QDT3HC3GD6Q6XX4CFRK9AG;
+    fungible share: Token(max_supply: 1_000_000);
+    map admins: Map<principal, bool>;
+    state count: uint = 0;
+    state noted: uint = 0;
+    state refused: bool = false;
+
+    init {
+        // State set at deployment: a map entry, a mint, an event.
+        admins[tx.sender] = true;
+        share.mint(250_000, tx.sender)?;
+        print({ event: "deployed", owner: tx.sender });
+        // Responses ignored with `let _`: an err does not stop the deployment, and undoes
+        // nothing; a public function undoes its own writes when it returns one.
+        let _ = share.mint(0, tx.sender);
+        let _ = note(7);
+        let _ = refuse();
+        // The public function named `init`, called from `init`.
+        let _ = init();
+        // The contract holds what `init` sends it, and gives part of it.
+        stx.transfer(1_000, tx.sender, contract.self)?;
+        as contract with stx(100) {
+            stx.transfer(100, contract.self, BENEFICIARY)?;
+        }?;
+        // After a `let`, `let _` is bound in its body, as in a function.
+        let total = count + 10;
+        count = total;
+        let _ = note(total);
+    }
+
+    // Declared below `init`, computed before it: it does not see what `init` writes.
+    const COUNT_AT_DEPLOYMENT = count;
+
+    private fn note(n: uint): Result<bool, uint> {
+        noted = n;
+        return err(n);
+    }
+
+    public fn refuse(): Result<bool, uint> {
+        refused = true;
+        return err(9);
+    }
+
+    public fn init(): Result<bool, uint> {
+        count += 1;
+        return ok(true);
+    }
+
+    readonly fn is_admin(who: principal): bool {
+        return admins[who] ?? false;
+    }
+
+    readonly fn get_count(): uint {
+        return count;
+    }
+
+    readonly fn count_at_deployment(): uint {
+        return COUNT_AT_DEPLOYMENT;
+    }
+
+    readonly fn get_noted(): uint {
+        return noted;
+    }
+
+    readonly fn is_refused(): bool {
+        return refused;
+    }
+}

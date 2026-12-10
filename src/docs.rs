@@ -54,6 +54,8 @@ pub enum StrayKind {
     Parameter,
     TupleField,
     Clarity,
+    // `///` lines before `init` (v0.18), which defines nothing.
+    Init,
     // `/** … */` before a declaration (`doc-tag`): an ordinary comment in Lucid.
     Block,
     // `//!` at the top of the file (`doc-tag`): an ordinary comment in Lucid.
@@ -523,7 +525,7 @@ impl Scope {
                     let methods = methods.iter().map(|(m, ..)| m.text.clone()).collect();
                     members.insert(n.text.clone(), ("method", methods));
                 }
-                DeclKind::Implements(_) => {}
+                DeclKind::Implements(_) | DeclKind::Init(_) => {}
                 // A definition of a `clarity` block, by its Clarity name.
                 DeclKind::Native(forms) => {
                     for f in forms {
@@ -1091,19 +1093,22 @@ pub fn library(module: &Module) -> Vec<Finding> {
             out.extend(check(doc, &Subject::of(Documented::Field), &scope, src));
         }
     }
-    out.extend(module.strays.iter().map(|s| stray(s, false, false)));
+    out.extend(module.strays.iter().map(|s| stray(s, None, false)));
     out.sort_by_key(|f| (f.at, f.end));
     out
 }
-// The warning of a stray comment (`unused-doc` or `doc-tag`). `function`: it stands in the body
-// or the signature of a function; `contract`: the file has a `contract`.
-pub fn stray(stray: &Stray, function: bool, contract: bool) -> Finding {
+// The warning of a stray comment (`unused-doc` or `doc-tag`). `body`: what it stands in, the
+// body or the signature of a function (`a function`), or the block of `init` (v0.18);
+// `contract`: the file has a `contract`.
+pub fn stray(stray: &Stray, body: Option<&str>, contract: bool) -> Finding {
     let (name, message) = match stray.kind {
-        StrayKind::Nothing if function => (
+        StrayKind::Nothing if body.is_some() => (
             UNUSED_DOC,
-            "this doc comment documents nothing: a `///` comment documents a declaration; inside \
-             a function, write `//`"
-                .to_owned(),
+            format!(
+                "this doc comment documents nothing: a `///` comment documents a declaration; \
+                 inside {}, write `//`",
+                body.unwrap_or_default()
+            ),
         ),
         StrayKind::Nothing => (
             UNUSED_DOC,
@@ -1144,6 +1149,11 @@ pub fn stray(stray: &Stray, function: bool, contract: bool) -> Finding {
         StrayKind::Clarity => (
             UNUSED_DOC,
             "a `clarity` block takes no doc comment: write `//`".to_owned(),
+        ),
+        StrayKind::Init => (
+            UNUSED_DOC,
+            "`init` takes no doc comment: Clarity defines nothing there to document; write `//`"
+                .to_owned(),
         ),
         StrayKind::Block => (
             DOC_TAG,

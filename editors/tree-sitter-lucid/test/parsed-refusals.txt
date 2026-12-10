@@ -2,7 +2,8 @@
 # the grammar accepts a superset of Lucid, and leaves these rules to lucidc. The list is exact: a
 # file that lucidc accepts, or that has an error here, is not listed.
 
-# names: a duplicate, an unknown alias (3)
+# names: a duplicate, an unknown alias (4)
+tests/deployment/invalid/second-init.luc
 tests/modules/invalid/implements-duplicate.luc
 tests/modules/invalid/implements-unknown-alias.luc
 tests/modules/invalid/import-duplicate-contract.luc
@@ -49,7 +50,9 @@ tests/naming/invalid/uint-literal-name.luc
 # placement and form: what an import, a file or a form may hold (1)
 tests/modules/invalid/import-contract-in-library.luc
 
-# shape: the branches and the end of a block (11)
+# shape: the branches and the end of a block (13)
+tests/deployment/invalid/return-in-branch.luc
+tests/deployment/invalid/return.luc
 tests/flow/invalid/end-without-value.luc
 tests/flow/invalid/if-let-value-without-else.luc
 tests/flow/invalid/if-without-value.luc

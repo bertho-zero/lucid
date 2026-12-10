@@ -713,6 +713,19 @@ fn files_without_declarations_line_endings_and_empty_bodies() {
     );
 }
 #[test]
+fn the_code_run_at_deployment_is_laid_out_as_a_function_body() {
+    // `init {` at the indentation of declarations, its statements one per line, `init {}` when
+    // empty; a function named `init` stays a function.
+    check(
+        "contract E {\n  state n:uint=0;\n@allow(unwrap-panic)  init   {n=1;let _=init();\n\n\n  print(n);}\n\
+         private fn init():Result<bool,uint>{return ok(true);}\n}",
+        "contract E {\n    state n: uint = 0;\n    @allow(unwrap-panic)\n    init {\n        n = 1;\n        \
+         let _ = init();\n\n        print(n);\n    }\n    private fn init(): Result<bool, uint> {\n        \
+         return ok(true);\n    }\n}\n",
+    );
+    check("contract E { init{ } }", "contract E {\n    init {}\n}\n");
+}
+#[test]
 fn a_source_the_parser_refuses_is_not_formatted() {
     // The parser's diagnostic, as `lucidc` gives it: a name it refuses, a syntax error.
     for src in [

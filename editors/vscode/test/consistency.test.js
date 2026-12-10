@@ -35,6 +35,7 @@ const lines = {
   type: 'type Memo = Buff<34>;',
   trait: 'trait feed {',
   clarity: 'clarity { (define-constant A u1) }',
+  init: 'init {',
   const: 'const X = 1;',
   state: 'state x: uint = 0;',
   map: 'map m: Map<uint, uint>;',
