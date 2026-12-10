@@ -97,4 +97,10 @@ contract Expressions {
 //                                      ^^^^ variable.other.lucid
 //                                               ^^^ keyword.operator.lucid
     }
+    @allow(unused-binding) init {
+//  ^^^^^^^^^^^^^^^^^^^^^^ meta.attribute.lucid
+//                         ^^^^ keyword.declaration.init.lucid
+//                         ^^^^ - meta.attribute.lucid
+        let x = 1;
+    }
 }

@@ -123,6 +123,9 @@ pub struct Index {
     pub scopes: Vec<(At, At, At)>,
     // The types shown inside the text, in its order, when the checker gave them.
     pub hints: Vec<Hint>,
+    // Where the keyword of `init { … }` stands (v0.18), which is not a name: its hover, and the
+    // completion of `init` among the declarations of a contract that has none.
+    pub init: Option<At>,
 }
 impl Index {
     // The innermost name at `offset`, its end included.
@@ -221,6 +224,11 @@ pub fn index(module: &Module, typed: Option<&Typed>) -> Index {
         w.body(d);
     }
     let mut out = w.out;
+    out.init = module
+        .decls
+        .iter()
+        .find(|d| d.origin == Origin::Source && matches!(d.kind, DeclKind::Init(_)))
+        .map(|d| d.at);
     out.hints.sort_by_key(|h| h.at);
     out.uses.sort_by_key(|u| (u.at, u.end));
     out.uses
@@ -1031,6 +1039,11 @@ pub fn symbols(module: &Module) -> Vec<Symbol> {
                 let children = fields.iter().map(|(f, _)| member(f, "field")).collect();
                 symbol(&n, "struct", d, children)
             }
+            // The code run at deployment (v0.18), named by its keyword.
+            Init(_) => Symbol {
+                detail: Some("at deployment".to_owned()),
+                ..symbol(&Name::new(d.at, "init", false), "init", d, vec![])
+            },
             _ => continue,
         };
         out.push(made);

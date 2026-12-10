@@ -388,8 +388,9 @@ pub fn storage_members(kind: &str) -> Vec<Item> {
         .map(|name| Item::new(name, Kind::Method, Some(format!("{kind} method"))))
         .collect()
 }
-// The keywords of a place, and in a function the roots.
-pub fn keywords(place: Place) -> Vec<Item> {
+// The keywords of a place, and in a function the roots. `init`: the contract has no `init { … }`
+// yet (v0.18), which is proposed among its declarations.
+pub fn keywords(place: Place, init: bool) -> Vec<Item> {
     let words = match place {
         Place::File => FILE,
         Place::Contract => CONTRACT,
@@ -399,6 +400,10 @@ pub fn keywords(place: Place) -> Vec<Item> {
         .iter()
         .map(|w| Item::new(*w, Kind::Keyword, None))
         .collect();
+    if place == Place::Contract && init {
+        let detail = Some("init { … }: the code run at deployment".to_owned());
+        out.push(Item::new("init", Kind::Keyword, detail));
+    }
     if place == Place::Body {
         out.extend(
             ROOTS

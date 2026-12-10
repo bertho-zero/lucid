@@ -27,6 +27,11 @@ use std::str::FromStr;
 // The guide of the standard library, which the hover of a primitive links to.
 const STDLIB: &str = "https://github.com/bertho-zero/lucid/blob/main/docs/stdlib.md";
 
+// The section of the guide on `init { … }` (v0.18), which its hover links to (a Rust test checks
+// the heading).
+const DEPLOYMENT: &str =
+    "https://github.com/bertho-zero/lucid/blob/main/docs/contracts.md#code-run-at-deployment";
+
 // The page of the warnings, whose sections a warning links to (a Rust test checks them).
 const WARNINGS: &str = "https://github.com/bertho-zero/lucid/blob/main/docs/warnings.md";
 
@@ -895,9 +900,28 @@ impl Server {
     }
 
     // The hover of a name: its declaration and its type, then its doc comment; or the entry of
-    // the standard library that it names, with a link to the guide.
+    // the standard library that it names, with a link to the guide. The keyword of `init { … }`
+    // (v0.18), which names nothing: what it does, with a link to its section of the guide.
     fn hover(&self, at: &lsp::TextDocumentPositionParams) -> Option<lsp::Hover> {
-        let (path, text, index, found) = self.named(at)?;
+        let path = path_of(&at.text_document.uri)?;
+        let (text, index) = self.view(&path)?;
+        let here = offset(&text, at.position);
+        let keyword = index.init.map(|from| (from, from + "init".len()));
+        if let Some((from, to)) = keyword.filter(|(from, to)| (*from..=*to).contains(&here)) {
+            let value = format!(
+                "```lucid\ninit {{ … }}\n```\n\nRuns once, when the contract is deployed, after \
+                 every declaration; its exits stop the deployment.\n\n[Code run at \
+                 deployment]({DEPLOYMENT})"
+            );
+            return Some(lsp::Hover {
+                contents: lsp::HoverContents::Markup(lsp::MarkupContent {
+                    kind: lsp::MarkupKind::Markdown,
+                    value,
+                }),
+                range: Some(lsp::Range::new(position(&text, from), position(&text, to))),
+            });
+        }
+        let found = index.at(here)?.clone();
         let value = match &found.target {
             Target::Declared(key) => described(index.declaration(*key)?),
             Target::Std(key) => {
@@ -1118,7 +1142,7 @@ impl Server {
                         }
                     }
                 }
-                items.extend(complete::keywords(place));
+                items.extend(complete::keywords(place, index.init.is_none()));
                 items
             }
         };
@@ -1404,6 +1428,7 @@ impl Server {
                 "trait" => lsp::SymbolKind::INTERFACE,
                 "struct" => lsp::SymbolKind::STRUCT,
                 "field" => lsp::SymbolKind::FIELD,
+                "init" => lsp::SymbolKind::CONSTRUCTOR,
                 _ => lsp::SymbolKind::TYPE_PARAMETER,
             };
             let range = |(at, end): (usize, usize)| {
@@ -3486,6 +3511,175 @@ mod tests {
             Some("variable declaration readonly")
         );
         assert_eq!(kind(&all, &broken, "deposit", 0), None);
+        client.stop();
+    }
+
+    // `init { … }` in the editor (v0.18, step 18b), in a contract whose public function is named
+    // `init` and called from the block: the outline gives a constructor; the keyword has a hover
+    // of its own and no token of a name, as a word of the language; in the block, the call leads
+    // to the function, has its hover and its token, and a binding its type; `init` is proposed
+    // among the declarations of a contract that has none. Then the deployment that `init` stops
+    // in Clarinet's check, at the keyword: the fake Clarinet answers as Clarinet 4.2.0 does.
+    #[test]
+    #[cfg(unix)]
+    fn init_in_the_editor() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let report = json!({"success": false, "diagnostics": {"contracts/deployed.clar": [{
+            "level": "Error",
+            "message": "Runtime Error: Runtime error while interpreting \
+                        ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.deployed: \
+                        EarlyReturn(AssertionFailed(Response(ResponseData { committed: false, \
+                        data: UInt(500) })))",
+            "spans": [],
+            "suggestion": null,
+        }]}});
+        let tool = dir.path().join("clarinet");
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\n--version) echo 'clarinet 4.2.0' ;;\n\
+             new) mkdir -p \"$2/contracts\" ;;\ncheck) echo '{report}' ;;\nesac\n"
+        );
+        fs::write(&tool, script).unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        let text = "contract Deployed {\n    state count: uint = 0;\n\n    init {\n        \
+                    let _ = init();\n        let total = count + 10;\n        \
+                    count = total;\n    }\n\n    public fn init(): Result<bool, uint> {\n        \
+                    count += 1;\n        require(count < 100, err(1));\n        \
+                    return ok(true);\n    }\n}\n";
+        let file = dir.path().join("Deployed.luc");
+        fs::write(&file, text).unwrap();
+        let mut client = Client::start(dir.path(), &tool, &[]);
+        client.notify("textDocument/didOpen", opened(&file, text));
+        let found = client.diagnostics(&file, |_| true);
+        assert!(found.is_empty(), "{found:?}");
+
+        // The outline: `init` a constructor, its range the block, its name the keyword.
+        let symbols = client.request("textDocument/documentSymbol", document(&file));
+        let children = symbols[0]["children"].as_array().unwrap();
+        let shown: Vec<String> = children
+            .iter()
+            .map(|s| format!("{} {} {}", s["kind"], s["detail"], s["name"]))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "13 \"state\" \"count\"",
+                "9 \"at deployment\" \"init\"",
+                "12 \"public\" \"init\""
+            ]
+        );
+        let keyword = position(text, text.find("init {").unwrap());
+        let selection: lsp::Range =
+            serde_json::from_value(children[1]["selectionRange"].clone()).unwrap();
+        assert_eq!((selection.start, selection.end.character), (keyword, 8));
+        assert_eq!(children[1]["range"]["end"]["line"], 7);
+
+        // The hover of the keyword, on it and at its end; the call and the declaration of the
+        // function, its own.
+        let hover = |client: &mut Client, needle: &str, nth: usize, shift: usize| -> String {
+            let found = client.request("textDocument/hover", at(&file, text, needle, nth, shift));
+            found["contents"]["value"].as_str().unwrap_or("").to_owned()
+        };
+        let said = "```lucid\ninit { … }\n```\n\nRuns once, when the contract is deployed, after \
+                    every declaration; its exits stop the deployment.\n\n[Code run at \
+                    deployment](https://github.com/bertho-zero/lucid/blob/main/docs/\
+                    contracts.md#code-run-at-deployment)";
+        assert_eq!(hover(&mut client, "init {", 0, 0), said);
+        assert_eq!(hover(&mut client, "init {", 0, 4), said);
+        assert!(include_str!("../docs/contracts.md")
+            .lines()
+            .any(|l| l == "## Code run at deployment"));
+        let function = "```lucid\npublic fn init(): Result<bool, uint>\n```";
+        assert_eq!(hover(&mut client, "init()", 0, 1), function);
+        assert_eq!(hover(&mut client, "init()", 1, 1), function);
+
+        // The call leads to the function; the keyword, nowhere.
+        let definition = |client: &mut Client, needle: &str, nth: usize| {
+            client.request("textDocument/definition", at(&file, text, needle, nth, 1))
+        };
+        let leads = definition(&mut client, "init()", 0);
+        assert_eq!(place(&leads), ("Deployed.luc".to_owned(), 10, 15));
+        assert_eq!(definition(&mut client, "init {", 0), Value::Null);
+
+        // The type of a binding of the block.
+        let found = hints(&mut client, &file, lines(0, 15));
+        assert_eq!(
+            found,
+            [(5, 17, ": uint".to_owned(), String::new())],
+            "{found:?}"
+        );
+
+        // Tokens: none on the keyword, left to the grammar; the function where it is named.
+        let found = client.request("textDocument/semanticTokens/full", document(&file));
+        let data: Vec<u32> = serde_json::from_value(found["data"].clone()).unwrap();
+        let rows: Vec<[u32; 5]> = data
+            .chunks(5)
+            .map(|c| [c[0], c[1], c[2], c[3], c[4]])
+            .collect();
+        let tokens = crate::semantic::tests::decoded(&rows);
+        let token = |nth: usize| {
+            let at = position(text, text.match_indices("init").nth(nth).unwrap().0);
+            tokens
+                .iter()
+                .find(|t| t.0 == at.line && t.1 == at.character)
+                .map(|&(_, _, length, t, m)| (length, semantic::TYPES[t as usize], m))
+        };
+        assert_eq!(token(0), None);
+        assert_eq!(token(1), Some((4, "function", 0)));
+        assert_eq!(token(2), Some((4, "function", 1)));
+
+        // `init` among the declarations of a contract that has none, a keyword; not again.
+        let complete = |client: &mut Client, text: &str| -> Vec<(String, u64)> {
+            let found = client.request(
+                "textDocument/completion",
+                at(&file, text, "    state", 0, 4),
+            );
+            let items = found.as_array().cloned().unwrap_or_default();
+            items
+                .iter()
+                .filter(|i| i["label"] == "init")
+                .map(|i| {
+                    (
+                        i["detail"].as_str().unwrap().to_owned(),
+                        i["kind"].as_u64().unwrap(),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(
+            complete(&mut client, text),
+            [("public fn init(): Result<bool, uint>".to_owned(), 3)]
+        );
+        let without = text.replace(
+            "    init {\n        let _ = init();\n        let total = count + 10;\n        \
+             count = total;\n    }\n\n",
+            "",
+        );
+        client.notify("textDocument/didChange", changed(&file, 2, &without));
+        client.diagnostics(&file, |_| true);
+        assert_eq!(
+            complete(&mut client, &without),
+            [
+                ("public fn init(): Result<bool, uint>".to_owned(), 3),
+                ("init { … }: the code run at deployment".to_owned(), 14)
+            ]
+        );
+
+        // Saved, the deployment that `init` stops in Clarinet's check, at the keyword.
+        client.notify("textDocument/didChange", changed(&file, 3, text));
+        client.diagnostics(&file, |_| true);
+        client.notify("textDocument/didSave", document(&file));
+        let found = client.diagnostics(&file, |d| d.iter().any(|d| code(d) == "clarinet"));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            found[0].message,
+            "the deployment stops in the chain of the check: `init`, run by \
+             ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM, exits with err(500u)"
+        );
+        assert_eq!(
+            (found[0].range.start, found[0].range.end.character),
+            (keyword, 8)
+        );
         client.stop();
     }
 }

@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 317 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 319 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,255 names that the compiler resolves designates the same declaration in the index of the language server.
@@ -191,7 +191,7 @@ Every form of control flow behaves as its Clarity written by hand. The suite com
 - a constant written below `init`, which does not see its write;
 - Guarded, deployed by its owner, then by another account, whose deployment its `require` stops: no contract, and the transfer made before it undone.
 
-[deployment/invalid](../tests/deployment/invalid) holds 8 refused forms; the response left in `init`, which Clarinet confirms after a `let`, is among the type errors.
+[deployment/invalid](../tests/deployment/invalid) holds 8 refused forms; the response left in `init`, which Clarinet confirms after a `let`, is among the type errors. Two contracts whose `init` stops the deployment in Clarinet's check, by a `require` and by a `?` over a transfer of more than the deployer holds, give one error each, at `init`, with the deployer and the value of the exit.
 
 ### Depth
 

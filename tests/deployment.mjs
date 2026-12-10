@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync, rmSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initSimnet } from '@stacks/clarinet-sdk';
@@ -24,6 +24,9 @@ import { temporaryFolder } from './temporary.mjs';
 //      LINE:COLUMN: error: message` gives the required diagnostic: the compiler answers before
 //      Clarinet (the given binary does not exist), with this diagnostic only. The response left
 //      in `init`, which Clarinet confirms after a `let`, is in typing/invalid.
+//   4. An exit of `init` that stops the deployment in the chain of Clarinet's check (step 18b),
+//      a `require` and a `?` over a transfer of more than the deployer holds: one error, at the
+//      keyword `init`, that names the deployer and gives the value in Lucid.
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const binaryPath = value => value.includes('/') ? resolve(value) : value;
 const compiler = binaryPath(process.env.LUCIDC || join(root, 'target', 'release', 'lucidc'));
@@ -143,6 +146,49 @@ function checkRefusals() {
   return files.length;
 }
 
+function checkStopped() {
+  const cases = [
+    ['Admin', [
+      'contract Admin {',
+      "    const OWNER = 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5;",
+      '    state opened: bool = false;',
+      '',
+      '    init {',
+      '        require(tx.sender == OWNER, err(401u));',
+      '        opened = true;',
+      '    }',
+      '',
+      '    readonly fn is_opened(): bool {',
+      '        return opened;',
+      '    }',
+      '}',
+    ], 5, 'err(401u)'],
+    ['Unfunded', [
+      'contract Unfunded {',
+      "    const BENEFICIARY = 'ST2CY5V39NHDPWSXMW9QDT3HC3GD6Q6XX4CFRK9AG;",
+      '',
+      '    init {',
+      '        stx.transfer(1_000_000_000_000_000, tx.sender, BENEFICIARY)?;',
+      '    }',
+      '}',
+    ], 4, 'err(1u)'],
+  ];
+  for (const [name, lines, line, value] of cases) {
+    const file = join(temporary, name + '.luc');
+    writeFileSync(file, lines.join('\n') + '\n');
+    const result = spawnSync(compiler, [file, '--clarinet', clarinet, '--message-format', 'json'], { cwd: temporary, encoding: 'utf8' });
+    assert.equal(result.status, 1, name + ': ' + result.stderr);
+    const errors = result.stderr.split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(d => d.severity === 'error');
+    assert.equal(errors.length, 1, name + ': ' + result.stderr);
+    const [error] = errors;
+    assert.equal(error.origin, 'clarinet', name);
+    assert.deepEqual([error.range.start.line, error.range.start.column, error.range.end.line, error.range.end.column], [line, 5, line, 9], name);
+    assert.equal(error.message, 'the deployment stops in the chain of the check: `init`, run by ' +
+      `ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM, exits with ${value}`, name);
+  }
+  return cases.length;
+}
+
 try {
   assert.equal(execFileSync(clarinet, ['--version'], { encoding: 'utf8' }).trim(), 'clarinet 4.2.0');
   const deployment = compile('Deployment');
@@ -150,10 +196,11 @@ try {
   checkShape(deployment, guarded);
   await checkBehaviour(deployment, guarded);
   const refused = checkRefusals();
+  const stopped = checkStopped();
   console.log('deployment: init run at deployment in Clarity 7 (epoch 4.1), after every declaration: a map entry, a mint, ' +
     'an event, as contract, a let _ over an err that undoes nothing, the public function init called from init, a constant ' +
     `below init that does not see its write; a require that stops the deployment, the contract absent · ${refused} forms ` +
-    'refused at the exact position (deployment/invalid)');
+    `refused at the exact position (deployment/invalid) · ${stopped} deployments stopped in Clarinet's check, at init`);
 } finally {
   rmSync(temporary, { recursive: true, force: true });
 }

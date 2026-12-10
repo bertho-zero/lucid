@@ -32,13 +32,13 @@ A warning links to its section of [Warnings](warnings.md), and an unused name is
 `lucidc lsp` speaks the Language Server Protocol on its standard input and output. An editor starts it as a program, and it is the compiler itself, of the version that the editor finds. It:
 
 - checks each `.luc` document as it is typed, saved or not, through every stage of Lucid, with the other open documents;
-- runs Clarinet when a document is saved, in the background, as `lucidc check` does;
+- runs Clarinet when a document is saved, in the background, as `lucidc check` does; an [`init`](contracts.md#code-run-at-deployment) that stops the deployment there has its error at `init`;
 - checks again what a file changed on disk concerns, a module, a Clarity dependency or a `lucid.json`, when the editor watches the files;
 - formats, as `lucidc fmt -`;
-- gives the hover of a name: its declaration, its type and its doc comment; for a function of another contract, its signature; for the standard library, its Lucid form and its Clarity;
+- gives the hover of a name: its declaration, its type and its doc comment; for a function of another contract, its signature; for the standard library, its Lucid form and its Clarity; for the keyword `init`, what it does;
 - shows types inside the text, as inlay hints: the type that a public or read-only function publishes when it is not the one it declares, and the type of a `let` or a `const` written without one;
 - goes to the definition of a name, across the files, the contracts of the project and the Clarity dependencies;
-- gives the outline of a document, the completion after `.` and of the names in scope, the signature of the call being written, and the kind of each name for its colour.
+- gives the outline of a document, `init` in it as a constructor; the completion after `.`, and of the names in scope and the words of the place, `init` among the declarations of a contract that has none; the signature of the call being written; and the kind of each name for its colour.
 
 A document belongs to the project of the nearest `lucid.json` that lists it, and the whole project is checked, the errors of that manifest shown on it at their place; a contract that no manifest lists is checked alone, as `lucidc check FILE.luc` does. The client can pass `{"clarinetOnSave": false}` in its `initializationOptions` so that Clarinet does not run on save, and `{"inlayHints": {"published": false, "bindings": false}}` to leave out either kind of inlay hint. References and renaming are not there yet.
 

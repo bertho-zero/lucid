@@ -4,8 +4,8 @@
 // check built for WebAssembly (wasm/clarinet) and gives what it found to the module
 // (playground.rs, the field `clarinet` of `build`). Both read it here, the same way: the lints of
 // a report that accepts every contract, relayed by lint.rs; the errors of one that refuses a
-// contract, at the Lucid source of the flagged Clarity, or in a Clarity dependency at Clarinet's
-// range.
+// contract, at the Lucid source of the flagged Clarity, an exit of `init` that stops the
+// deployment at `init` (v0.18), or in a Clarity dependency at Clarinet's range.
 use crate::{
     clarity::Document,
     diagnostics::{Location, Stage},
@@ -152,7 +152,20 @@ pub fn errors(
             let span = &d["spans"][0];
             let number = |key: &str| span[key].as_u64().unwrap_or(1) as usize;
             let (line, col) = (number("start_line"), number("start_column"));
-            let diagnostic = if let Some(c) = source {
+            let stopped =
+                source.and_then(|c| Some((c, c.built().init?, stopped(message, c.name())?)));
+            let diagnostic = if let Some((c, keyword, said)) = stopped {
+                // An exit of `init` that stops the deployment, at its keyword (v0.18).
+                let range = (keyword, keyword + "init".len());
+                Diagnostic::at(
+                    c.path(),
+                    c.source(),
+                    range,
+                    Severity::Error,
+                    Stage::Clarinet,
+                    said,
+                )
+            } else if let Some(c) = source {
                 // At the Lucid source of the flagged Clarity: its start, as before the source
                 // map, and the range the map gives from there, or the token there.
                 let document = document(c, annotations);
@@ -192,4 +205,135 @@ pub fn errors(
         }
     }
     messages
+}
+
+// An exit of `init { … }` that stops the deployment of `name` in the chain of Clarinet's check
+// (v0.18), which Clarinet reports without a position: `Runtime Error: Runtime error while
+// interpreting ADDRESS.name: EarlyReturn(AssertionFailed(VALUE))` for `asserts!` (`require`),
+// `EarlyReturn(UnwrapFailed(VALUE))` for `try!` and `unwrap!` (`?`, `?? return`). Only a form at
+// the top level exits so, and those of a contract written in Lucid are its `init`'s when no
+// `clarity` block runs code at deployment (lower.rs, `Output::init`). Its message names the
+// deployer, `tx.sender` in `init`, and the value in Lucid when Clarinet's text gives a plain one,
+// Clarinet's words otherwise.
+fn stopped(message: &str, name: &str) -> Option<String> {
+    let (_, rest) = message.split_once("Runtime error while interpreting ")?;
+    let (id, error) = rest.split_once(": ")?;
+    let (deployer, contract) = id.split_once('.')?;
+    if contract != name {
+        return None;
+    }
+    let exit = error.strip_prefix("EarlyReturn(")?;
+    let value = exit
+        .strip_prefix("AssertionFailed(")
+        .or_else(|| exit.strip_prefix("UnwrapFailed("))?;
+    let exits = match debug_value(value) {
+        Some((v, "))")) => format!(
+            "exits with {}",
+            crate::value::lucid(&v, &crate::types::Ty::Unknown, Some(deployer))
+        ),
+        _ => format!("exits: {error}"),
+    };
+    Some(format!(
+        "the deployment stops in the chain of the check: `init`, run by {deployer}, {exits}"
+    ))
+}
+// A value as Clarity's `Debug` writes it in a message of Clarinet, when it is a plain one: an
+// integer, a boolean, a standard principal, or an optional or a response of one; and the text
+// after it.
+fn debug_value(text: &str) -> Option<(crate::value::Value, &str)> {
+    use crate::value::Value;
+    let (head, rest) = text.split_once('(')?;
+    match head {
+        "Int" | "UInt" | "Bool" => {
+            let (written, rest) = rest.split_once(')')?;
+            let v = match head {
+                "Int" => Value::Int(written.parse().ok()?),
+                "UInt" => Value::Uint(written.parse().ok()?),
+                _ => Value::Bool(written.parse().ok()?),
+            };
+            Some((v, rest))
+        }
+        "Principal" => {
+            let rest = rest.strip_prefix("Standard(StandardPrincipalData(")?;
+            let (address, rest) = rest.split_once(")))")?;
+            Some((Value::Principal(address.to_owned()), rest))
+        }
+        "Optional" => {
+            let rest = rest.strip_prefix("OptionalData { data: ")?;
+            if let Some(rest) = rest.strip_prefix("None })") {
+                return Some((Value::Optional(None), rest));
+            }
+            let (v, rest) = debug_value(rest.strip_prefix("Some(")?)?;
+            Some((
+                Value::Optional(Some(Box::new(v))),
+                rest.strip_prefix(") })")?,
+            ))
+        }
+        "Response" => {
+            let rest = rest.strip_prefix("ResponseData { committed: ")?;
+            let (committed, rest) = rest.split_once(", data: ")?;
+            let (v, rest) = debug_value(rest)?;
+            let ok = committed.parse().ok()?;
+            Some((Value::Response(ok, Box::new(v)), rest.strip_prefix(" })")?))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stopped;
+
+    // An exit of `init` in Clarinet's words (v0.18): its value in Lucid, the deployer named; a
+    // value that is not a plain one in Clarinet's words; any other error, or another contract's,
+    // left where it was.
+    #[test]
+    fn an_exit_of_init_is_said_in_lucid() {
+        let said = |error: &str| {
+            let message = format!(
+                "Runtime Error: Runtime error while interpreting \
+                 ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.aborts: {error}"
+            );
+            stopped(&message, "aborts")
+        };
+        let run = "the deployment stops in the chain of the check: `init`, run by \
+                   ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM,";
+        let cases = [
+            (
+                "EarlyReturn(AssertionFailed(Response(ResponseData { committed: false, data: \
+                 UInt(500) })))",
+                "exits with err(500u)",
+            ),
+            (
+                "EarlyReturn(UnwrapFailed(Response(ResponseData { committed: false, data: \
+                 Int(-3) })))",
+                "exits with err(-3)",
+            ),
+            (
+                "EarlyReturn(UnwrapFailed(Optional(OptionalData { data: None })))",
+                "exits with none",
+            ),
+            (
+                "EarlyReturn(AssertionFailed(Response(ResponseData { committed: false, data: \
+                 Optional(OptionalData { data: Some(Principal(Standard(StandardPrincipalData(\
+                 ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM)))) }) })))",
+                "exits with err(some('ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM))",
+            ),
+            (
+                "EarlyReturn(AssertionFailed(Bool(false)))",
+                "exits with false",
+            ),
+            (
+                "EarlyReturn(AssertionFailed(Sequence(String(ASCII(\"no\")))))",
+                "exits: EarlyReturn(AssertionFailed(Sequence(String(ASCII(\"no\")))))",
+            ),
+        ];
+        for (error, exits) in cases {
+            assert_eq!(said(error), Some(format!("{run} {exits}")), "{error}");
+        }
+        assert_eq!(said("Runtime(DivisionByZero, Some([]))"), None);
+        let other = "Runtime Error: Runtime error while interpreting ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.other: EarlyReturn(AssertionFailed(Bool(false)))";
+        assert_eq!(stopped(other, "aborts"), None);
+        assert_eq!(stopped("use of unresolved function 'f'", "aborts"), None);
+    }
 }

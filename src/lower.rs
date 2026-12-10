@@ -765,6 +765,10 @@ pub struct Output {
     pub probe: Document,
     // The function bodies nested beyond what the simnet of Clarinet deploys.
     pub deep: Vec<Deep>,
+    // The keyword of `init { … }`, when its forms are the only code that the contract runs at
+    // deployment, no `clarity` block running any (v0.18): where an exit that stops the
+    // deployment in Clarinet's check stands (clarinet.rs, `stopped`).
+    pub init: Option<At>,
     // Each name of the source that the lowering resolved, by its position, and the position of
     // the declaration it designates (v0.14, step 14b-7): what the tests check the index of the
     // names (index.rs) against.
@@ -941,10 +945,23 @@ pub fn lower(
     l.check = true;
     l.serial = 0;
     let probe = l.module(module)?;
+    let source = || module.decls.iter().filter(|d| d.origin == Origin::Source);
+    let native = source().any(|d| match &d.kind {
+        DeclKind::Native(forms) => forms.iter().any(|f| {
+            let head = f.head();
+            !(head.starts_with("define-") || matches!(head, "use-trait" | "impl-trait"))
+        }),
+        _ => false,
+    });
+    let init = source()
+        .find(|d| matches!(d.kind, DeclKind::Init(_)))
+        .map(|d| d.at)
+        .filter(|_| !native);
     Ok(Output {
         program,
         probe,
         deep,
+        init,
         #[cfg(test)]
         resolved: l.resolved.take().into_iter().collect(),
     })

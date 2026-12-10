@@ -227,6 +227,29 @@ Launch.luc:6:13: error: `init` has no result, and `return` cannot leave it: to s
 
 `require(block.height <= 1_000_000, err(1));` says it.
 
+`lucidc` checks a contract by having Clarinet deploy it, in a chain of its own, so `init` runs there, deployed by the first account of Clarinet's devnet. An exit there stops the check, and the error stands at `init`, with the deployer and the value of the exit:
+
+<!-- lucid program Owned.luc
+contract Owned {
+    const OWNER = 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5;
+    state open: bool = false;
+
+    init {
+        require(tx.sender == OWNER, err(401u));
+        open = true;
+    }
+
+    readonly fn is_open(): bool {
+        return open;
+    }
+}
+-->
+```text
+Owned.luc:5:5: error: the deployment stops in the chain of the check: `init`, run by ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM, exits with err(401u)
+ 5 |     init {
+   |     ^^^^
+```
+
 ## Depth of the produced Clarity
 
 A guard with statements in the body of a function puts the rest of the function in a branch, so a long series of them nests the Clarity deeply; so do statements nested in the blocks of other statements. Clarity bounds the depth, and the compiler measures the Clarity it produces, function by function:
