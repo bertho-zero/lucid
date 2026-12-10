@@ -470,6 +470,7 @@ function undo() {
   state.project = s.project;
   state.message = null;
   store(storedKey(), s.stored);
+  paintAbout();
   state.active = null;
   show(s.active);
   invalidate();
@@ -1580,6 +1581,7 @@ function restore(s) {
   state.converted = s.converted;
   state.project = s.project;
   store(storedKey(), s.stored);
+  paintAbout();
   state.active = null;
   show(s.active);
   invalidate();
@@ -1652,6 +1654,7 @@ async function convertDependencies(note = '') {
   }
   state.timings.dependencies = { took: performance.now() - started, contracts: total };
   if (state.project?.convert) state.project = { ...state.project, convert: { ...state.project.convert, deps: true, hash: changesHash(edits()) } };
+  paintAbout();
   // The file in the editor, or the contract converted when it was the original.
   const active = state.files.has(state.active) ? state.active : found.path;
   state.active = null;
@@ -2534,8 +2537,7 @@ function open(example, { changes = null, active = null, origin = 'example', aske
   if (!state.files.size) state.files.set('lucid.json', { text: example.files['lucid.json'], start: 0, end: 0, scroll: 0, left: 0 });
   paintTitle();
   paintSelect();
-  $('[data-about]').innerHTML = about(example);
-  $('[data-about]').title = example.what.replace(/`/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+  paintAbout();
   state.active = null;
   show([active, example.open, ...ordered(state.files.keys())].find(p => state.files.has(p)));
   invalidate();
@@ -2552,6 +2554,14 @@ function startDeployed(asked = '') {
   if (out?.problem) refuse(newForm, out.problem);
 }
 // The title of the page, the project's name or the example's (step 17l, D5).
+// What the project is, under Files: its example's text; once *Convert its dependencies too* took
+// the original out, the dependencies converted with it (step 17m).
+function paintAbout() {
+  const example = state.example;
+  const what = state.project?.convert?.deps ? example.what.replace('the original beside it', 'with its dependencies') : example.what;
+  $('[data-about]').innerHTML = about({ ...example, what });
+  $('[data-about]').title = what.replace(/`/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+}
 const paintTitle = () => { document.title = `${state.project?.name ?? state.example.label} · Playground | Lucid`; };
 // An example, its draft if it has one.
 function openExample(example, active = null, keep = null) {
@@ -2573,8 +2583,10 @@ async function openAddress(own = false) {
     const { id, deps, version } = link.convert;
     const mine = projects().find(p => p.convert?.id === id && Boolean(p.convert.deps) === deps && p.convert.hash === changesHash(p.edits));
     if (mine && openProject(mine.id, link.active)) return;
+    // Its progress in the view of *Convert a contract…*, not over the first example (step 17m).
     openExample(first);
-    convertContract({ id }, { deps, version });
+    openConvertContract({ text: id });
+    convertContract({ id }, { form: true, deps, version });
     return;
   }
   if (link.asked !== undefined) {

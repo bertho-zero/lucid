@@ -1716,8 +1716,11 @@ try {
   assert.match(await byId.locator('[data-status]').textContent(), /^Converted the dependency of price-oracle: 3 definitions, same interface; its original left the project(?: · \d+ lints? on the original)?Undo$/);
   await byId.waitForFunction(h => location.hash === h, `#convert=${ORACLE}&deps&lucidc=${version}`);
   assert.ok(await byId.locator('[data-convert-deps]').isHidden(), 'Convert its dependency too stays');
+  // The description says what the project holds now: no original beside it (step 17m).
+  assert.match(await byId.locator('[data-about]').innerText(), /^A contract converted to Lucid, with its dependencies\./);
   await rebuilt(byId, () => byId.click('[data-status] [data-undo]'));
   assert.deepEqual(await projectOf(byId), convertedOracle, 'Undo does not give the project back');
+  assert.match(await byId.locator('[data-about]').innerText(), /^A contract converted to Lucid, the original beside it\./);
   await byId.waitForFunction(h => location.hash === h, convertLink);
   await rebuilt(byId, () => byId.click('[data-convert-deps]'));
   assert.deepEqual(await projectOf(byId), withDeps);
@@ -1742,9 +1745,14 @@ try {
   // Its links, in another browser: converted again, the same project; opened again, the same.
   for (const [hash, files, said] of [[`#convert=${ORACLE}&deps&lucidc=${version}`, withDeps, /^Converted the dependency of price-oracle: /], [`#convert=${ORACLE}&lucidc=0.0.1`, convertedOracle, new RegExp(`^Converted price-oracle: 2 definitions, same interface · converted by lucidc ${version.replace(/\./g, '\\.')}; the link was made with 0\\.0\\.1(?: · \\d+ lints? on the original)?$`)]]) {
     const elsewhere = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
-    await elsewhere.route(HIRO, hiro);
+    // Hiro answers late, for the conversion to be seen: in the view of Convert a contract…, its id
+    // in the field, not over the first example (step 17m).
+    await elsewhere.route(HIRO, async r => { await new Promise(done => setTimeout(done, 300)); return hiro(r); });
     toHiro.length = 0;
     await elsewhere.goto(`${playground}${hash}`);
+    await elsewhere.locator('[data-convert-contract]').waitFor({ state: 'visible' });
+    assert.equal(await elsewhere.locator('[data-convert-contract] textarea').inputValue(), ORACLE);
+    assert.ok(await elsewhere.locator('[data-convert-contract] [data-form-progress]').isVisible(), `${hash}: its progress is not in the form`);
     await elsewhere.waitForFunction(f => window.__playground.project && [...window.__playground.files.keys()].length === f, Object.keys(files).length, { timeout: 60000 });
     await elsewhere.waitForFunction(() => /^Converted/.test(document.querySelector('[data-status]').textContent));
     assert.deepEqual(await projectOf(elsewhere), files, `${hash} does not convert the same`);
