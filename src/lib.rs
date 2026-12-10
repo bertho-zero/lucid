@@ -759,6 +759,7 @@ fn compile_file(
         &epoch,
         &contracts,
         &deps,
+        &Default::default(),
         work.path(),
         Stage::Cli,
         None,

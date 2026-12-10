@@ -113,7 +113,7 @@ Lucid adds a syntax, and the tools that check it:
 - doc comments whose names and errors the compiler checks;
 - a formatter, `lucidc fmt`, and a language server, `lucidc lsp`.
 
-It never adds a runtime, a hidden call or a guessed default. Tests in simnet, deployment plans and the console stay Clarinet's: `lucidc build` writes the Clarity and the `Clarinet.toml` they use. [Why Lucid](https://bertho-zero.github.io/lucid/why/) sets each form beside its Clarity, and lists what was proposed and refused.
+It never adds a runtime, a hidden call or a guessed default. Tests in simnet, deployment plans and the console stay Clarinet's: `lucidc build` writes the Clarity and the `Clarinet.toml` they use, with the simnet plan of its check. [Why Lucid](https://bertho-zero.github.io/lucid/why/) sets each form beside its Clarity, and lists what was proposed and refused.
 
 ## Limits
 

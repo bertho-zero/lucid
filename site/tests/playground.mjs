@@ -18,7 +18,8 @@
 // fetches it (v0.16, step 16b-3), from Hiro's API replaced by routes that serve two small
 // contracts written for this test, as if deployed: added with the contract that it calls, built,
 // validated and called; fetched from its error when the manifest names it; refused, missing,
-// unreachable, rate limited or cancelled, the project left as it was. The run panel (v0.16, step
+// unreachable, rate limited or cancelled, the project left as it was; one that pays from its
+// deployer at deployment, validated and called, its deployer funded (v0.18). The run panel (v0.16, step
 // 16c): in Lucid by default, a contract written for this test called with an argument of each kind,
 // its result written as Lucid writes it, then in Clarity, the switch kept after a reload; an
 // argument refused at its field; an STX transfer by another sender, its cost and the balances that
@@ -1032,6 +1033,20 @@ try {
   assert.equal(await deps.locator('[data-lucid]').getAttribute('data-state'), 'ok');
   assert.equal(await deps.locator('[data-files] .pg-missing').count(), 0);
   assert.match(await deps.locator('[data-status]').textContent(), /Fetched price-feed\./);
+  // A dependency whose code at deployment pays from its deployer (v0.18), served at an address of
+  // its own: Clarinet's check and the run panel fund each address that deploys, as `lucidc build`
+  // does; validated, deployed, and called.
+  const VAULT = 'SP2DP6AHTRJD4JGPYYRDGWCACN4D3EV6SHWA94XCQ.vault';
+  deployedHere[VAULT] = { height: 43, source: ';; Seeds itself with 1 STX of its deployer at deployment, written for the tests of the playground.\n(define-read-only (reserve) (stx-get-balance (as-contract tx-sender)))\n(try! (stx-transfer? u1000000 tx-sender (as-contract tx-sender)))\n',
+    functions: [{ name: 'reserve', access: 'read_only', args: [], outputs: { type: 'uint128' } }], variables: [] };
+  await rebuilt(deps, () => addDependency(VAULT));
+  await deps.waitForFunction(() => {
+    const p = window.__playground;
+    return p.verdict?.generation === p.generation && document.querySelector('[data-clarinet]').dataset.state === 'ok';
+  }, null, { timeout: 120000 });
+  await deps.locator(`[data-contract] option[value="${VAULT}"]`).waitFor({ state: 'attached', timeout: 120000 });
+  await deps.click('[data-bottom="run"]');
+  assert.equal(await callHere(VAULT, 'reserve'), '1000000');
   await deps.context().close();
 
   // 16. The run panel (v0.16, step 16c), in Lucid by default. A contract written for the test: its

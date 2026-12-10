@@ -247,16 +247,16 @@ impl Diagnostic {
             self.message
         );
         let width = if l.end.line == l.start.line {
-            l.end.column - l.start.column
+            l.end.column.saturating_sub(l.start.column)
         } else {
-            l.line_text.chars().count() + 1 - l.start.column
+            (l.line_text.chars().count() + 1).saturating_sub(l.start.column)
         };
         let gutter = l.start.line.to_string();
         format!(
             "{first}\n {gutter} | {}\n {} | {}{}",
             l.line_text.replace('\t', " "),
             " ".repeat(gutter.len()),
-            " ".repeat(l.start.column - 1),
+            " ".repeat(l.start.column.saturating_sub(1)),
             "^".repeat(width.max(1))
         )
     }

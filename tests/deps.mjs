@@ -18,6 +18,10 @@
 //     that names back the contract being built, whose earlier version the node has: the project
 //     built, Clarinet given the contract being built at that id, which the dependency recognises
 //     in the simnet; the field `L` of an interface read as published;
+//   - the chain of the check (v0.18), with dependencies written in the project: one whose code at
+//     deployment pays from its deployer, built, the plan kept in the generation funding that
+//     deployer; one that gives a constant contract to a trait parameter of a dependency that
+//     Clarinet's own order publishes after it, built; one that does not deploy, named in the error;
 //   - a dependency file missing: the build names `lucidc deps add`; curl missing: said so.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -216,6 +220,52 @@ try {
   assert.deepEqual(vm.callReadOnlyFn('vault', 'known', [], vm.deployer).result, Cl.bool(true));
   assert.deepEqual(vm.callReadOnlyFn(`${deployer}.token`, 'is-known', [Cl.contractPrincipal(deployer, 'vault')], vm.deployer).result, Cl.bool(true));
 
+  // The chain of the check (v0.18): each address that publishes funded as Clarinet's deployer, the
+  // dependencies in the order of their heights. Dependencies written for this test, at addresses
+  // that nobody holds (hashes of sentences), each in its own project: a vault whose code at
+  // deployment pays 1 STX of its deployer into it; a pool that holds its token in a constant and
+  // gives it to a trait parameter, which Clarinet's own order publishes before the token; a gate
+  // that only its owner may deploy, which does not deploy, named in the error.
+  const [payer, other, owner] = ['SP2DP6AHTRJD4JGPYYRDGWCACN4D3EV6SHWA94XCQ', 'SPHE524BZRASHMEBTJ2GE9127W930QAW3E0VTNAJ', 'SPW4P7SBWTYR7Q1C0KSWX3DGQ5WVRGZYJ4D0KGXZ'];
+  const sip10 = "'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard.sip-010-trait";
+  const offline = (name, dependencies, lucid) => {
+    const folder = join(temporary, name);
+    mkdirSync(join(folder, 'deps'), {recursive: true});
+    const entries = dependencies.map(([id, , height]) => `    { "name": "${id}", "source": "deps/${id}.clar", "publish_height": ${height} }`);
+    writeFileSync(join(folder, 'lucid.json'), `{\n  "epoch": "4.1",\n  "contracts": [\n    { "name": "reader", "source": "Reader.luc" }\n  ],\n  "dependencies": [\n${entries.join(',\n')}\n  ]\n}\n`);
+    for (const [id, source] of dependencies) {
+      writeFileSync(join(folder, `deps/${id}.clar`), source);
+      writeFileSync(join(folder, `deps/${id}.json`), '{"epoch":"Epoch33","clarity_version":"Clarity3"}');
+    }
+    writeFileSync(join(folder, 'Reader.luc'), lucid);
+    return run(['build', '--clarinet', clarinet], folder);
+  };
+  const vault = `${payer}.vault`;
+  const paid = offline('paid', [[vault, ';; Seeds itself with 1 STX of its deployer at deployment.\n(define-read-only (reserve) (stx-get-balance (as-contract tx-sender)))\n(try! (stx-transfer? u1000000 tx-sender (as-contract tx-sender)))\n', 7]],
+    `import vault from '${vault};\n\ncontract Reader {\n    readonly fn reserve(): uint {\n        return vault.reserve();\n    }\n}\n`);
+  assert.equal(paid.status, 0, paid.stderr);
+  // The generation keeps the plan of the check: the deployer of the vault holds what Clarinet's
+  // deployer holds.
+  const plan = readFileSync(join(dirname(paid.stdout.trim()), 'deployments/default.simnet-plan.yaml'), 'utf8');
+  const wallet = (address, text) => text.match(new RegExp(`  - name: \\S+\\n    address: ${address}\\n    balance: "(\\d+)"\\n`))?.[1];
+  assert.equal(wallet(payer, plan), wallet(deployer, plan));
+  assert.equal(wallet(payer, plan), '100000000000000');
+  const [assets, coin] = [`${other}.pool`, `${other}.token`];
+  const coinSource = `;; A token that the pool takes as its asset.\n(impl-trait ${sip10})\n(define-fungible-token coin)\n` +
+    '(define-public (transfer (amount uint) (from principal) (to principal) (memo (optional (buff 34)))) (ft-transfer? coin amount from to))\n' +
+    '(define-read-only (get-name) (ok "Coin"))\n(define-read-only (get-symbol) (ok "C"))\n(define-read-only (get-decimals) (ok u0))\n' +
+    '(define-read-only (get-balance (who principal)) (ok (ft-get-balance coin who)))\n(define-read-only (get-total-supply) (ok (ft-get-supply coin)))\n(define-read-only (get-token-uri) (ok none))\n';
+  const poolSource = `;; Holds its asset in a constant, given to a trait parameter.\n(use-trait ft ${sip10})\n(define-constant ASSET '${coin})\n` +
+    '(define-private (symbol-of (asset <ft>)) (contract-call? asset get-symbol))\n(define-public (symbol) (symbol-of ASSET))\n';
+  const ordered = offline('ordered', [[assets, poolSource, 20], [coin, coinSource, 10]],
+    `import pool from '${assets};\n\ncontract Reader {\n    public fn symbol(): Result<Ascii<32>, uint> {\n        return pool.symbol();\n    }\n}\n`);
+  assert.equal(ordered.status, 0, ordered.stderr);
+  const gate = `${payer}.gate`;
+  const closed = offline('closed', [[gate, `;; Only its owner may deploy it.\n(define-read-only (open) true)\n(asserts! (is-eq tx-sender '${owner}) (err u7))\n`, 9]],
+    `import gate from '${gate};\n\ncontract Reader {\n    readonly fn open(): bool {\n        return gate.open();\n    }\n}\n`);
+  assert.equal(closed.status, 1);
+  assert.ok(closed.stderr.includes(`deps/${gate}.clar:1:1: error: the dependency \`${gate}\` does not deploy in the chain of the check: its code at deployment exits with (err u7)\n`), closed.stderr);
+
   // A dependency file missing; curl missing.
   rmSync(join(closure.folder, `deps/${deployer}.price-feed.clar`));
   const missing = run(['check', '--clarinet', clarinet], closure.folder);
@@ -231,7 +281,8 @@ try {
   const noCurl = run(['deps', 'add', `${deployer}.price-feed`, '--api', url], refused.folder, {...process.env, PATH: tools});
   assert.equal(noCurl.stderr, 'lucidc: error: lucidc fetches with curl, which is not in the PATH: install it (macOS and Windows 10 or later ship it)\n');
   console.log('deps: a contract, a closure of 2 (the sBTC token left to the compiler), built offline · 5 refusals, nothing written · deps check: the same, then a source changed, then a height, at its place in the manifest · ' +
-    'a contract never deployed recorded and built, reported once deployed; one given to a call recorded and built; a dependency that names back the contract built, built and run · a missing file, curl missing');
+    'a contract never deployed recorded and built, reported once deployed; one given to a call recorded and built; a dependency that names back the contract built, built and run · ' +
+    'the chain of the check: a dependency that pays at deployment built, its deployer funded in the plan kept; one published after a constant that names it, built; one that does not deploy, named · a missing file, curl missing');
 } finally {
   rmSync(temporary, {recursive: true, force: true});
 }

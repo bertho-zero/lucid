@@ -18,7 +18,9 @@
 // their address, neither linted nor reported, as the SIP traits beside a build. `contracts`:
 // deployed in their order, by the deployer of Clarinet's devnet unless `issuer` names another, in
 // Clarity `version` (7 unless given) at `epoch` (4.1), the session moved forward to it if it is
-// later; `lint: false` leaves out the linter, as a build leaves out its Clarity dependencies.
+// later; `lint: false` leaves out the linter, as a build leaves out its Clarity dependencies. The
+// deployer and each issuer hold first what Clarinet's deployer holds (v0.18), as in the chain of
+// `lucidc build`'s check, where a dependency may pay at deployment.
 //
 // Output:
 //   {"contracts": {"token": {"deployed": true, "diagnostics": [ … ]},
@@ -29,6 +31,7 @@
 // `lint_name` for a lint; those of the deployment first, then the lints. A contract that Clarinet
 // refuses is not deployed. An input that is not one gives {"error": "…"}.
 use clarity::types::StacksEpochId;
+use clarity::vm::types::PrincipalData;
 use clarity::vm::ClarityVersion;
 use clarity_repl::analysis::{LintDiagnostic, Settings, SettingsFile};
 use clarity_repl::repl::post_conditions::PostConditionCheck;
@@ -41,8 +44,10 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use wasm_bindgen::prelude::wasm_bindgen;
 
-// The deployer of Clarinet's devnet, which `clarinet new` writes in settings/Devnet.toml.
+// The deployer of Clarinet's devnet, which `clarinet new` writes in settings/Devnet.toml, and
+// its balance there, in µSTX.
 const DEPLOYER: &str = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM";
+const BALANCE: u64 = 100_000_000_000_000;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -137,6 +142,16 @@ fn run(input: Input) -> Result<Value, String> {
         });
         Ok(moved.clone())
     })?;
+    // The deployer and each issuer, funded once, before any contract is deployed.
+    let mut funded = vec![DEPLOYER];
+    for address in input.contracts.iter().filter_map(|c| c.issuer.as_deref()) {
+        if !funded.contains(&address) {
+            funded.push(address);
+        }
+    }
+    for address in funded {
+        fund(&mut session, address)?;
+    }
     let mut contracts = Map::new();
     for c in &input.contracts {
         let (deployed, diagnostics) = match deploy(&mut session, c)? {
@@ -153,6 +168,12 @@ fn run(input: Input) -> Result<Value, String> {
     Ok(json!({ "contracts": contracts }))
 }
 
+// The balance of Clarinet's deployer minted to `address`.
+fn fund(session: &mut Session, address: &str) -> Result<(), String> {
+    let principal = PrincipalData::parse(address).map_err(|e| format!("`{address}`: {e}"))?;
+    session.interpreter.mint_stx_balance(principal, BALANCE)?;
+    Ok(())
+}
 // A session under the lints given, the traits deployed in it.
 fn with_traits(lints: Value, traits: Vec<Trait>) -> Result<Session, String> {
     let file: SettingsFile =

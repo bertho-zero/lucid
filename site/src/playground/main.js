@@ -2068,7 +2068,8 @@ async function validate() {
 }
 // The plan that Clarinet accepted, deployed in a simnet of the SDK, for the calls of the run panel:
 // the SIP traits in the epoch the session starts in (2.05), then the dependencies and the
-// contracts, each in its epoch (wasm/clarinet/clarinet.mjs, `deployments`).
+// contracts, each in its epoch (wasm/clarinet/clarinet.mjs, `deployments`). Each issuer holds the
+// deployer's balance, as in Clarinet's check, where a dependency may pay at deployment.
 async function deploy() {
   const { generation } = state.verdict;
   const plan = state.plan;
@@ -2077,7 +2078,7 @@ async function deploy() {
   await simnet.initEmptySession({ enabled: false, api_url: '', initial_height: null });
   simnet.deployer = DEPLOYER;
   simnet.setLocalAccounts(ACCOUNTS.map(([, a]) => a));
-  for (const [, a] of ACCOUNTS) simnet.mintSTX(a, BALANCE);
+  for (const a of new Set([...ACCOUNTS.map(([, a]) => a), ...plan.deployments.map(d => d.issuer)])) simnet.mintSTX(a, BALANCE);
   const failures = [];
   const refusal = e => String(e?.message ?? e).replace(/^Contract deployment runtime error: /, '');
   for (const t of plan.traits) {

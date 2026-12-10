@@ -22,13 +22,18 @@
 // vm.Value`, docs/control-flow.md, "Depth of the produced Clarity"), which `clarinet check`
 // accepts: such a workspace is not compared, and it is accepted only when the compiler
 // reported those functions (`deep` in the record, warning `deep-nesting`); it is counted apart.
+//
+// `initSimnet` computes its own plan of deployment, and a dependency may deploy only in the chain
+// of the check (v0.18), whose publishers lucidc funds and whose order it edits: a workspace that
+// `initSimnet` cannot deploy is deployed by the plan that lucidc kept, replayed in an empty
+// session.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync} from 'node:fs';
 import {dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {initSimnet} from '@stacks/clarinet-sdk';
+import {getSDK, initSimnet} from '@stacks/clarinet-sdk';
 import {temporaryFolder} from './temporary.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -112,6 +117,36 @@ function within(real, bound) {
   }
 }
 
+// The plan of the check, `text`, in `dir`, deployed publish by publish in an empty session: each
+// wallet of its genesis funded, then each batch in its epoch, reached in its order. A publish
+// refused throws.
+const EPOCHS = ['2.0', '2.05', '2.1', '2.2', '2.3', '2.4', '2.5', '3.0', '3.1', '3.2', '3.3', '3.4', '4.0', '4.1'];
+async function replay(dir, text) {
+  const simnet = await getSDK();
+  await simnet.initEmptySession({enabled: false, api_url: '', initial_height: null});
+  const lines = text.split('\n');
+  const field = (line, key) => (line?.startsWith(key) ? line.slice(key.length).replace(/^"(.*)"$/, '$1') : null);
+  let epoch = '2.05';
+  const batch = [];
+  for (const [i, line] of lines.entries()) {
+    const address = field(line, '    address: ');
+    if (address) simnet.mintSTX(address, BigInt(field(lines[i + 1], '    balance: ')));
+    if (line.startsWith('    - transaction-type: ')) batch.push({});
+    for (const key of ['contract-name', 'emulated-sender', 'path', 'clarity-version']) {
+      const value = field(line, `      ${key}: `);
+      if (value !== null) batch.at(-1)[key] = value === '>-' ? lines[i + 1].trim() : value;
+    }
+    const at = field(line, '    epoch: ');
+    if (at === null) continue;
+    if (EPOCHS.indexOf(at) > EPOCHS.indexOf(epoch)) simnet.setEpoch(epoch = at);
+    for (const p of batch.splice(0)) {
+      const source = readFileSync(join(dir, p.path), 'utf8');
+      simnet.deployContract(p['contract-name'], source, {clarityVersion: Number(p['clarity-version'])}, p['emulated-sender']);
+    }
+  }
+  return simnet;
+}
+
 const byName = list => new Map(list.map(item => [item.name, item]));
 function compare(label, mine, real, totals) {
   const check = (kind, ours, theirs, each) => {
@@ -142,7 +177,7 @@ function compare(label, mine, real, totals) {
 }
 
 const totals = {records: 0, distinct: 0, contracts: 0, functions: 0, public: 0, read_only: 0, private: 0,
-  parameters: 0, results: 0, constants: 0, variables: 0, maps: 0, tokens: 0, types: 0, bounded: 0, deep: 0};
+  parameters: 0, results: 0, constants: 0, variables: 0, maps: 0, tokens: 0, types: 0, bounded: 0, deep: 0, replayed: 0};
 const sources = new Set();
 const texts = new Set();
 const seen = new Set();
@@ -172,13 +207,21 @@ for (const run of readdirSync(folder).sort()) {
   seen.add(key);
   totals.distinct += 1;
   let simnet;
+  // Read before `initSimnet`, which writes its own plan there.
+  const plan = join(dir, 'deployments/default.simnet-plan.yaml');
+  const kept = existsSync(plan) ? readFileSync(plan, 'utf8') : null;
   try {
     simnet = await initSimnet(join(dir, 'Clarinet.toml'), true);
   } catch (error) {
     const deep = contracts.flatMap(c => c.deep ?? []);
-    if (deep.length === 0 || !/Failed to deserialize vm\.Value/.test(String(error.message ?? error))) throw error;
-    totals.deep += 1;
-    continue;
+    if (deep.length === 0 || !/Failed to deserialize vm\.Value/.test(String(error.message ?? error))) {
+      if (!kept) throw error;
+      simnet = await replay(dir, kept);
+      totals.replayed += 1;
+    } else {
+      totals.deep += 1;
+      continue;
+    }
   }
   const real = simnet.getContractsInterfaces();
   for (const c of contracts) {
@@ -224,4 +267,5 @@ console.log(`concordance oracle: ${totals.contracts} contracts (${totals.distinc
   `readonly, ${totals.private} private) · ${totals.parameters} parameters, ${totals.results} results, ${totals.constants} constants, ` +
   `${totals.variables} state variables, ${totals.maps} maps, ${totals.tokens} tokens · ${totals.types} types compared, ` +
   `${totals.types - totals.bounded} identical, ${totals.bounded} bounded (left to Clarinet), 0 mismatches` +
-  (totals.deep ? ` · ${totals.deep} projects too deep for the simnet, as the compiler reported (deep-nesting), not compared` : ''));
+  (totals.deep ? ` · ${totals.deep} projects too deep for the simnet, as the compiler reported (deep-nesting), not compared` : '') +
+  (totals.replayed ? ` · ${totals.replayed} deployed by the plan of the check` : ''));

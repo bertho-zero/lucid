@@ -243,6 +243,17 @@ const alpha = '{"name": "alpha", "source": "A.luc"}';
 const AT_ID = 'SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF.price-feed';
 const FEED_AT_ID = `contract PriceFeed {\n    state price: uint = 100;\n\n    readonly fn get_price(): Result<uint, uint> {\n        return ok(price);\n    }\n\n    readonly fn me(): bool {\n        return contract.self == '${AT_ID};\n    }\n}\n`;
 const OMICRON = `import feed from '${AT_ID};\n\ncontract Omicron {\n    readonly fn price(): Result<uint, uint> {\n        return feed.get_price();\n    }\n}\n`;
+// Dependencies at an address of their own (v0.18): one whose code at deployment pays from its
+// deployer, whom the chain of the check funds; one that does not deploy there.
+const PAYER = 'SP2DP6AHTRJD4JGPYYRDGWCACN4D3EV6SHWA94XCQ';
+const paying = (name, source, lucid) => ({
+  'lucid.json': `{"contracts": [{"name": "reader", "source": "R.luc"}], "dependencies": [{"name": "${PAYER}.${name}", "source": "deps/${PAYER}.${name}.clar", "publish_height": 7}]}`,
+  [`deps/${PAYER}.${name}.clar`]: source, [`deps/${PAYER}.${name}.json`]: '{"epoch":"Epoch33","clarity_version":"Clarity3"}', 'R.luc': lucid,
+});
+const PAYS = paying('vault', '(define-read-only (reserve) (stx-get-balance (as-contract tx-sender)))\n(try! (stx-transfer? u1000000 tx-sender (as-contract tx-sender)))\n',
+  `import vault from '${PAYER}.vault;\n\ncontract Reader {\n    readonly fn reserve(): uint {\n        return vault.reserve();\n    }\n}\n`);
+const CLOSED = paying('gate', "(define-read-only (open) true)\n(asserts! (is-eq tx-sender 'SPW4P7SBWTYR7Q1C0KSWX3DGQ5WVRGZYJ4D0KGXZ) (err u7))\n",
+  `import gate from '${PAYER}.gate;\n\ncontract Reader {\n    readonly fn open(): bool {\n        return gate.open();\n    }\n}\n`);
 const made = {
   'a legacy key': {'lucid.json': `{"denyWarnings": true, "contracts": [${alpha}]}`, 'A.luc': A},
   'an unknown key': {'lucid.json': `{"contracts": [${alpha}], "colour": 1}`, 'A.luc': A},
@@ -285,12 +296,13 @@ const made = {
   'a contract deployed at an id': {'lucid.json': `{"out_dir": "out", "contracts": [{"name": "omicron", "source": "O.luc"}, {"name": "${AT_ID}", "source": "Feed.luc"}]}`, 'O.luc': OMICRON, 'Feed.luc': FEED_AT_ID},
   'a contract deployed at an id that names .name': {'lucid.json': `{"contracts": [{"name": "${AT_ID}", "source": "Feed.luc"}]}`, 'Feed.luc': FEED_AT_ID.replace(`'${AT_ID}`, '.omicron')},
   'a contract at an id that Clarinet deploys': {'lucid.json': '{"contracts": [{"name": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token", "source": "Feed.luc"}]}', 'Feed.luc': FEED_AT_ID},
+  'a dependency that pays at deployment': PAYS,
 };
 // Projects that only Clarinet judges (v0.16, step 16f), compared with Clarinet only: the lints of
 // tests/warnings/clarinet relayed at their Lucid source, one silenced by `@allow` and one
 // `@allow` that silences nothing; errors that only Clarinet finds, in the `clarity` blocks of two
-// contracts, in a Lucid annotation that a `clarity` block contradicts, and in a Clarity
-// dependency; and a lint that `deny_warnings` refuses.
+// contracts, in a Lucid annotation that a `clarity` block contradicts, in a Clarity dependency,
+// and in one that does not deploy (v0.18); and a lint that `deny_warnings` refuses.
 const warned = file => text(join(root, 'tests/warnings/clarinet', file));
 const KAPPA = 'contract Kappa {\n    readonly fn add(x: uint): uint {\n        return clarity<uint> { (+ x 1) };\n    }\n}\n';
 const LAMBDA = 'contract Lambda {\n    readonly fn twice(x: uint): uint {\n        let y = x * 2;\n        return clarity<uint> { (* y -1) };\n    }\n}\n';
@@ -304,6 +316,7 @@ const judged = {
   'a Lucid annotation refused by Clarinet': {'lucid.json': '{"contracts": [{"name": "mu", "source": "M.luc"}]}', 'M.luc': MU},
   'a Clarity dependency refused by Clarinet': {'lucid.json': '{"contracts": [{"name": "nu", "source": "N.luc"}], "dependencies": [{"name": "broken", "source": "deps/broken.clar"}]}', 'N.luc': NU, 'deps/broken.clar': '(define-read-only (price)\n  (ok (+ u1 1)))\n'},
   'a lint of Clarinet under deny_warnings': {'lucid.json': '{"deny_warnings": true, "contracts": [{"name": "xi", "source": "X.luc"}]}', 'X.luc': XI},
+  'a dependency that does not deploy': CLOSED,
 };
 for (const [where, given] of [...Object.entries(made), ...Object.entries(judged)]) {
   const top = projectFolder();
@@ -636,7 +649,7 @@ async function simnetOf(plan) {
   await simnet.initEmptySession({enabled: false, api_url: '', initial_height: null});
   simnet.deployer = DEPLOYER;
   simnet.setLocalAccounts([DEPLOYER]);
-  simnet.mintSTX(DEPLOYER, 100_000_000_000_000n);
+  for (const a of new Set([DEPLOYER, ...plan.deployments.map(d => d.issuer)])) simnet.mintSTX(a, 100_000_000_000_000n);
   for (const t of plan.traits) {
     const [address, name] = t.id.split('.');
     simnet.deployContract(name, t.source, {clarityVersion: t.version}, address);

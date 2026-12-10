@@ -6,7 +6,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -170,6 +170,182 @@ fn at_id(dir: &Path, manifest: &mut String, id: &str, epoch: &str) -> Result<()>
     ));
     Ok(())
 }
+// The simnet plan of the check (v0.18, step 18e), where Clarinet reads it: its chain is that of
+// mainnet, as far as the project gives it. Clarinet generates the plan; lucidc then gives each
+// address that publishes a contract a genesis wallet funded as Clarinet's `deployer`, and orders
+// the publishes of each epoch: the requirements by their height on mainnet (`publish_height`), one
+// without a height first, a SIP trait that lucidc ships; the contracts of the project after them,
+// in Clarinet's order. Clarinet orders the requirements by the dependencies that its detector
+// finds, which misses a contract given to a trait parameter through a constant, and funds no
+// address but its own accounts, where a dependency may pay at deployment.
+const PLAN: &str = "deployments/default.simnet-plan.yaml";
+// How the publishes of an epoch are ordered: the contracts of the project, `own`, by their ids,
+// and the height of each dependency that the manifest gives.
+struct Order<'a> {
+    own: BTreeSet<String>,
+    heights: &'a BTreeMap<String, u64>,
+}
+impl Order<'_> {
+    // A requirement without a height, those with one by their height, then a contract of the
+    // project. A requirement is any other publish: a dependency, a SIP trait, or a contract that
+    // Clarinet adds because a dependency calls it.
+    fn rank(&self, id: &str) -> (u8, u64) {
+        match self.heights.get(id) {
+            _ if self.own.contains(id) => (2, 0),
+            Some(height) => (1, *height),
+            None => (0, 0),
+        }
+    }
+}
+// The plan that Clarinet 4.2.0 generated, `text`, edited as above. It is read line by line, as
+// Clarinet writes it: any other line is refused, never guessed at.
+fn edit_plan(text: &str, order: &Order) -> Result<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let refused = |at: usize| {
+        let line = lines.get(at).copied().unwrap_or("the end of the file");
+        format!(
+            "{PLAN}, line {}: not what Clarinet 4.2.0 writes there, `{line}`; the plan is \
+             not edited",
+            at + 1
+        )
+    };
+    let expect = |at: usize, line: &str| {
+        if lines.get(at) == Some(&line) {
+            Ok(at + 1)
+        } else {
+            Err(refused(at))
+        }
+    };
+    // The lines of the entry that starts at `at`: those below it indented by `indent`.
+    let entry = |at: usize, indent: &str| {
+        (at + 1..lines.len())
+            .find(|&i| !lines[i].starts_with(indent))
+            .unwrap_or(lines.len())
+    };
+    let genesis = lines.iter().position(|l| *l == "genesis:");
+    // The wallets: a name, an address, then the balances.
+    let mut at = expect(genesis.map_or(lines.len(), |g| g + 1), "  wallets:")?;
+    let mut addresses = BTreeSet::new();
+    let mut funded = None;
+    while let Some(name) = lines.get(at).and_then(|l| l.strip_prefix("  - name: ")) {
+        let address = (lines.get(at + 1))
+            .and_then(|l| l.strip_prefix("    address: "))
+            .ok_or_else(|| refused(at + 1))?;
+        let end = entry(at, "    ");
+        addresses.insert(address);
+        if name == "deployer" {
+            funded = Some(&lines[at + 2..end]);
+        }
+        at = end;
+    }
+    let wallets = at;
+    let funded = funded.ok_or_else(|| refused(wallets))?;
+    at = expect(at, "  contracts:")?;
+    while lines.get(at).is_some_and(|l| l.starts_with("  - ")) {
+        at += 1;
+    }
+    at = expect(expect(at, "plan:")?, "  batches:")?;
+    let start = at;
+    // The batches: their epoch, and their publishes, each its id and its lines.
+    type Publish<'a> = (String, &'a [&'a str]);
+    let mut batches: Vec<(&str, Vec<Publish>)> = vec![];
+    while at < lines.len() {
+        at = expect(at, &format!("  - id: {}", batches.len()))?;
+        at = expect(at, "    transactions:")?;
+        let mut publishes = vec![];
+        while lines.get(at) == Some(&"    - transaction-type: emulated-contract-publish") {
+            let end = entry(at, "      ");
+            let publish = &lines[at..end];
+            // A value that YAML would read as another type is quoted.
+            let value = |key: &str| {
+                let found = publish.iter().find_map(|l| l.strip_prefix(key));
+                found.map(|v| v.trim_matches('\''))
+            };
+            let sender = value("      emulated-sender: ").ok_or_else(|| refused(at))?;
+            let name = value("      contract-name: ").ok_or_else(|| refused(at))?;
+            let id = format!("{sender}.{name}");
+            if !contract_id(&id) {
+                return Err(refused(at));
+            }
+            publishes.push((id, publish));
+            at = end;
+        }
+        let epoch = (lines.get(at))
+            .and_then(|l| l.strip_prefix("    epoch: "))
+            .filter(|_| !publishes.is_empty())
+            .ok_or_else(|| refused(at))?;
+        batches.push((epoch, publishes));
+        at += 1;
+    }
+    // The publishes of each epoch in their order, then back into its batches, whose sizes are
+    // kept.
+    let mut edited = vec![];
+    let mut first = 0;
+    while first < batches.len() {
+        let epoch = batches[first].0;
+        let next = (first..batches.len())
+            .find(|&i| batches[i].0 != epoch)
+            .unwrap_or(batches.len());
+        let mut publishes: Vec<_> = batches[first..next]
+            .iter()
+            .flat_map(|(_, p)| p.iter())
+            .collect();
+        publishes.sort_by_key(|(id, _)| order.rank(id));
+        let mut publishes = publishes.into_iter();
+        for (_, batch) in &batches[first..next] {
+            let batch: Vec<_> = publishes.by_ref().take(batch.len()).collect();
+            edited.push((epoch, batch));
+        }
+        first = next;
+    }
+    // A wallet for each address that publishes and has none, in the order of the plan.
+    let mut out: Vec<String> = lines[..wallets].iter().map(|l| l.to_string()).collect();
+    let publishers = edited.iter().flat_map(|(_, p)| p.iter());
+    let mut count = 0;
+    for (id, _) in publishers {
+        let (address, _) = id.split_once('.').expect("a contract id");
+        if addresses.insert(address) {
+            count += 1;
+            out.push(format!("  - name: dependency_{count}"));
+            out.push(format!("    address: {address}"));
+            out.extend(funded.iter().map(|l| l.to_string()));
+        }
+    }
+    out.extend(lines[wallets..start].iter().map(|l| l.to_string()));
+    for (n, (epoch, publishes)) in edited.iter().enumerate() {
+        out.push(format!("  - id: {n}"));
+        out.push("    transactions:".into());
+        out.extend(
+            publishes
+                .iter()
+                .flat_map(|(_, p)| p.iter().map(|l| l.to_string())),
+        );
+        out.push(format!("    epoch: {epoch}"));
+    }
+    Ok(out.join("\n") + "\n")
+}
+// Generates the plan of the check in the workspace `dir`, then edits it (`edit_plan`).
+fn plan(dir: &Path, tool: &Path, order: &Order, stop: Stop) -> std::result::Result<(), Failure> {
+    let clarinet = |e: String| Stage::Clarinet.fail(e);
+    let generated = run(
+        Command::new(tool)
+            .args(["deployments", "generate", "--simnet"])
+            .current_dir(dir),
+        stop,
+    )
+    .map_err(|e| clarinet(e.to_string()))?
+    .ok_or_else(stopped)?;
+    if !generated.status.success() {
+        return Err(clarinet(format!(
+            "Clarinet did not generate the plan of the check: {}",
+            String::from_utf8_lossy(&generated.stderr).trim()
+        )));
+    }
+    let path = dir.join(PLAN);
+    let text = fs::read_to_string(&path).map_err(|e| clarinet(format!("{PLAN}: {e}")))?;
+    let edited = edit_plan(&text, order).map_err(clarinet)?;
+    fs::write(&path, edited).map_err(|e| clarinet(format!("{PLAN}: {e}")))
+}
 fn write_contracts(dir: &Path, contracts: &[impl Validated], annotations: bool) -> Result<()> {
     for contract in contracts {
         let path = checked_file(dir, contract.name());
@@ -178,8 +354,9 @@ fn write_contracts(dir: &Path, contracts: &[impl Validated], annotations: bool) 
     }
     Ok(())
 }
-// Runs `clarinet check` on the workspace: the lints of the contracts written in Lucid when it
-// accepts them, or its errors, read and placed as the playground places them (clarinet.rs).
+// Runs `clarinet check` on the workspace, in the chain of the plan on disk (`plan`): the lints of
+// the contracts written in Lucid when it accepts them, or its errors, read and placed as the
+// playground places them (clarinet.rs).
 fn check(
     dir: &Path,
     tool: &Path,
@@ -191,7 +368,7 @@ fn check(
     let kind = clarinet::kind(annotations);
     let output = run(
         Command::new(tool)
-            .args(["check", "--output", "json"])
+            .args(["check", "--output", "json", "--use-on-disk-deployment-plan"])
             .current_dir(dir),
         stop,
     )
@@ -218,78 +395,14 @@ fn check(
     }
     Err(Stage::Clarinet.fail(format!(
         "validation failed ({kind}): {}",
-        silent_failure(
-            &contracts.iter().map(|c| c.name()).collect::<Vec<_>>(),
-            deps,
-            &output.stderr,
-            &report
-        )
+        silent_failure(&output.stderr, &report)
     )))
 }
-// What a check that fails without an error says (step 17h). Clarinet deploys the dependencies
-// before the contracts, in a chain of its own, and reports no error of a dependency that does not
-// deploy: the check fails with no diagnostic. The causes that the dependencies show are named:
-// a contract that one calls and that the project does not have, or a dependency that runs code at
-// deployment, which may abort in that empty chain; then Clarinet's own words, if any, and its
-// report.
-fn silent_failure(
-    contracts: &[&str],
-    deps: &[(String, PathBuf)],
-    stderr: &[u8],
-    report: &Value,
-) -> String {
-    let given: BTreeSet<&str> = deps.iter().map(|(id, _)| id.as_str()).collect();
-    let built: BTreeSet<&str> = contracts.iter().copied().collect();
-    let mut causes = vec![];
-    // A contract of the build deployed at its id (step 17j), which Clarinet deploys as a
-    // dependency.
-    for id in contracts.iter().filter(|c| contract_id(c)) {
-        causes.push(format!(
-            "`{id}`, written in Lucid, is deployed at its id as Clarinet deploys a dependency, \
-             and Clarinet reports no error of it"
-        ));
-    }
-    for (id, path) in deps {
-        let Ok(source) = fs::read_to_string(path) else {
-            continue;
-        };
-        let deployer = id.split_once('.').map(|(address, _)| address);
-        for (called, calls) in crate::fetch::references(&source, deployer) {
-            let boot = called.starts_with("SP000000000000000000002Q6VF78.")
-                || called.starts_with("ST000000000000000000002AMW42H.");
-            let known = given.contains(called.as_str())
-                || built.contains(called.as_str())
-                || crate::names::provided(&called).is_some()
-                || boot
-                || called == *id;
-            if calls && !known {
-                causes.push(format!(
-                    "`{id}` calls `{called}`, which is not among the dependencies (`lucidc deps \
-                     add {called}` fetches it, unless the manifest records it as not deployed)"
-                ));
-            }
-        }
-        let Ok(read) = crate::lexer::Lexer::clarity_source(&source) else {
-            continue;
-        };
-        let deploying = read.forms.iter().any(|f| {
-            let head = f.head();
-            !(head.starts_with("define-") || matches!(head, "use-trait" | "impl-trait"))
-        });
-        if deploying {
-            causes.push(format!(
-                "`{id}` runs code at deployment, which may abort in the empty chain of the check"
-            ));
-        }
-    }
-    let mut message = "Clarinet refuses the deployment without an error: it deploys the \
-                       dependencies first, and does not say which one fails"
-        .to_owned();
-    if causes.is_empty() {
-        message.push_str("; the dependencies show no cause");
-    } else {
-        message.push_str(&format!("; possible causes: {}", causes.join("; ")));
-    }
+// What a check that fails without an error says (step 17h): Clarinet's own words, if any, and its
+// report. With the plan on disk (v0.18), Clarinet reports the error of every contract that it
+// publishes, a dependency included, which it did not when it computed the plan itself.
+fn silent_failure(stderr: &[u8], report: &Value) -> String {
+    let mut message = "Clarinet refuses the deployment without an error".to_owned();
     let said = String::from_utf8_lossy(stderr);
     if !said.trim().is_empty() {
         message.push_str(&format!("; Clarinet says: {}", said.trim()));
@@ -320,14 +433,17 @@ fn stopped() -> Failure {
     Stage::Clarinet.fail("Clarinet stopped")
 }
 // Only real generated contracts are left in this private workspace on success. Gives the
-// workspace, and the lints of Clarinet on each Lucid contract. `setup`: where the contracts and
-// the dependencies are given, the command line or the manifest, for the errors of their names
-// and of the files of the dependencies.
+// workspace, and the lints of Clarinet on each Lucid contract. `heights`: the height that
+// published each dependency on mainnet, which the manifest records (v0.18). `setup`: where the
+// contracts and the dependencies are given, the command line or the manifest, for the errors of
+// their names and of the files of the dependencies.
+#[allow(clippy::too_many_arguments)]
 pub fn validate(
     tool: &Path,
     epoch: &str,
     contracts: &[impl Validated],
     deps: &[(String, PathBuf)],
+    heights: &BTreeMap<String, u64>,
     work: &Path,
     setup: Stage,
     stop: Stop,
@@ -423,6 +539,19 @@ pub fn validate(
     manifest.push_str(&linter(contracts));
     fs::write(dir.join("Clarinet.toml"), manifest).map_err(|e| clarinet(e.to_string()))?;
     write_contracts(&dir, contracts, false).map_err(clarinet)?;
+    // The contracts of the Clarinet project: those of the build, and the local dependencies,
+    // which the deployer publishes.
+    let locals = deps
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .filter(|id| !id.contains('.'));
+    let own = (built.iter().copied().chain(locals))
+        .map(|name| match contract_id(name) {
+            true => name.to_owned(),
+            false => format!("{SIMNET_DEPLOYER}.{name}"),
+        })
+        .collect();
+    plan(&dir, &tool, &Order { own, heights }, stop)?;
     let lints = check(&dir, &tool, contracts, deps, false, stop)?;
     if contracts
         .iter()
@@ -437,8 +566,8 @@ pub fn validate(
 
 #[cfg(test)]
 mod tests {
-    use super::{deployment, silent_failure};
-    use std::fs;
+    use super::{deployment, edit_plan, silent_failure, Order};
+    use std::collections::BTreeMap;
     use std::io::Write;
     fn read(text: &str) -> Result<(String, u8), String> {
         let mut file = tempfile::NamedTempFile::new().unwrap();
@@ -484,59 +613,115 @@ mod tests {
             );
         }
     }
-    // A check that fails without an error (step 17h) names what the dependencies show: a
-    // contract one calls that the project does not have, a dependency that runs code at
-    // deployment; then Clarinet's words and its report.
+    // A check that fails without an error (step 17h): Clarinet's words, then its report.
     #[test]
-    fn a_silent_failure_names_its_possible_causes() {
-        let dir = tempfile::tempdir().expect("a folder");
-        let write = |name: &str, text: &str| {
-            let path = dir.path().join(name);
-            fs::write(&path, text).expect("written");
-            path
-        };
-        const A: &str = "SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00";
-        let router = write(
-            "router.clar",
-            "(define-public (swap) (contract-call? .pools route              (list {pool: 'SPFCGF789WX1B737VQYAQ6BG3QYVMJGPDKRKYK00.pool-a, n: u1})))",
-        );
-        let pools = write(
-            "pools.clar",
-            "(define-public (route (xs (list 2 {pool: principal, n: uint}))) (ok true))\n\
-             (map-set seen u1 true)",
-        );
-        let deps = [
-            (format!("{A}.router"), router),
-            (format!("{A}.pools"), pools),
-        ];
+    fn a_silent_failure_gives_what_clarinet_said() {
         let report = serde_json::json!({"success": false, "diagnostics": {}});
-        let message = silent_failure(&["main"], &deps, b"", &report);
-        assert!(
-            message.starts_with("Clarinet refuses the deployment without an error"),
-            "{message}"
+        let message = silent_failure(b"error: boom\n", &report);
+        assert_eq!(
+            message,
+            format!(
+                "Clarinet refuses the deployment without an error; Clarinet says: error: boom; \
+                 its report: {report}"
+            )
         );
-        assert!(
-            message.contains(&format!(
-                "`{A}.router` calls `{A}.pool-a`, which is not among the dependencies"
-            )),
-            "{message}"
+        let quiet = silent_failure(b"", &report);
+        assert_eq!(
+            quiet,
+            format!("Clarinet refuses the deployment without an error; its report: {report}")
         );
-        assert!(
-            message.contains(&format!("`{A}.pools` runs code at deployment")),
-            "{message}"
+    }
+    // A plan as Clarinet 4.2.0 writes it: its genesis, then batches of publishes by epoch.
+    const D: &str = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM";
+    const A: &str = "SP2C2YFP12AJZB4MABJBAJ55XECVS7E4PMMZ89YZR";
+    const T: &str = "SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE";
+    fn publish(sender: &str, name: &str) -> String {
+        let path = if sender == D {
+            format!("contracts/{name}.clar")
+        } else {
+            format!(">-\n        .cache/requirements/{sender}.{name}.clar")
+        };
+        format!(
+            "    - transaction-type: emulated-contract-publish\n      contract-name: {name}\n      \
+             emulated-sender: {sender}\n      path: {path}\n      clarity-version: 2\n"
+        )
+    }
+    fn plan(batches: &[(&str, &[(&str, &str)])]) -> String {
+        let mut text = format!(
+            "id: 0\nname: >-\n  Simulated deployment\nnetwork: simnet\ngenesis:\n  wallets:\n  - \
+             name: deployer\n    address: {D}\n    balance: \"100000000000000\"\n    sbtc-balance: \
+             \"1000000000\"\n  - name: faucet\n    address: STNHKEPYEPJ8ET55ZZ0M5A34J0R3N5FM2CMMMAZ6\n    \
+             balance: \"100000000000000\"\n    sbtc-balance: \"1000000000\"\n  contracts:\n  - genesis\n  \
+             - pox-4\nplan:\n  batches:\n"
         );
-        assert!(
-            !message.contains(&format!("calls `{A}.pools`")),
-            "{message}"
+        for (n, (epoch, publishes)) in batches.iter().enumerate() {
+            text.push_str(&format!("  - id: {n}\n    transactions:\n"));
+            for (sender, name) in *publishes {
+                text.push_str(&publish(sender, name));
+            }
+            text.push_str(&format!("    epoch: \"{epoch}\"\n"));
+        }
+        text
+    }
+    // The plan of the check (v0.18): a wallet funded as the deployer for each address that
+    // publishes and has none; in each epoch, a requirement without a height first, the others by
+    // their height, the contracts of the project after them in Clarinet's order, the batches of
+    // the epoch keeping their sizes; anything else refused.
+    #[test]
+    fn the_plan_of_the_check_funds_and_orders_the_requirements() {
+        let heights: BTreeMap<String, u64> = [
+            (format!("{A}.token"), 30),
+            (format!("{A}.pool"), 20),
+            (format!("{A}.oracle"), 10),
+            (format!("{A}.vault"), 40),
+        ]
+        .into_iter()
+        .collect();
+        let own = [format!("{D}.main"), format!("{D}.helper")]
+            .into_iter()
+            .collect();
+        let order = Order {
+            own,
+            heights: &heights,
+        };
+        let generated = plan(&[
+            ("2.1", &[(A, "token"), (T, "sip-010-trait-ft-standard")]),
+            ("2.1", &[(A, "pool"), (A, "oracle")]),
+            ("3.0", &[(A, "vault")]),
+            ("4.1", &[(D, "main"), (D, "helper")]),
+        ]);
+        let expected = plan(&[
+            ("2.1", &[(T, "sip-010-trait-ft-standard"), (A, "oracle")]),
+            ("2.1", &[(A, "pool"), (A, "token")]),
+            ("3.0", &[(A, "vault")]),
+            ("4.1", &[(D, "main"), (D, "helper")]),
+        ])
+        .replace(
+            "  contracts:\n",
+            &format!(
+                "  - name: dependency_1\n    address: {T}\n    balance: \"100000000000000\"\n    \
+                 sbtc-balance: \"1000000000\"\n  - name: dependency_2\n    address: {A}\n    \
+                 balance: \"100000000000000\"\n    sbtc-balance: \"1000000000\"\n  contracts:\n"
+            ),
         );
-        assert!(
-            message.ends_with(&format!("; its report: {report}")),
-            "{message}"
-        );
-        let quiet = silent_failure(&["main"], &[], b"error: boom\n", &report);
-        assert!(
-            quiet.contains("the dependencies show no cause; Clarinet says: error: boom"),
-            "{quiet}"
-        );
+        assert_eq!(edit_plan(&generated, &order), Ok(expected));
+        // Nothing to fund or to move: the plan as Clarinet wrote it.
+        let alone = plan(&[("4.1", &[(D, "main"), (D, "helper")])]);
+        assert_eq!(edit_plan(&alone, &order), Ok(alone.clone()));
+        // A line that Clarinet 4.2.0 does not write there.
+        for (from, to, line) in [
+            ("emulated-contract-publish", "emulated-contract-call", 22),
+            ("  wallets:", "  accounts:", 6),
+            ("    epoch: \"4.1\"", "    epoch: \"4.1\"\n  - id: 7", 33),
+            ("plan:\n", "", 18),
+        ] {
+            let refused = edit_plan(&alone.replacen(from, to, 1), &order).unwrap_err();
+            assert!(
+                refused.starts_with(&format!(
+                    "deployments/default.simnet-plan.yaml, line {line}: "
+                )),
+                "{from}: {refused}"
+            );
+        }
     }
 }

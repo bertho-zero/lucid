@@ -40,6 +40,8 @@ $ clarinet console -m "$(lucidc build)" -e '(contract-call? .clarity-coin get-sy
 (ok "CC")
 ```
 
+Clarinet checks the project in a chain of its own: the dependencies first, in the order of their `publish_height` on mainnet, then the contracts of the project; every address that deploys there holds 100,000,000 STX, as Clarinet's `deployer` does. The build keeps the plan of that chain beside its `Clarinet.toml`: `clarinet console -d` deploys it, where without `-d` Clarinet computes a plan of its own.
+
 A build checks each contract in stages: its syntax and its imports, its names and its translation into Clarity, its types ([What the type checker checks](types.md#what-the-type-checker-checks)), then the warnings. Clarinet then analyses the Clarity with its dependencies, and its errors and lints are placed in the Lucid source ([Error messages](#error-messages)). Nothing is written until every stage has passed. `--manifest PATH` builds the project of another folder, and `lucidc build --help` lists the other options.
 
 ## The manifest

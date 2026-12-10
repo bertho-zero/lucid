@@ -9,6 +9,7 @@ use crate::{clarity_version, names, Failure, Parsed};
 use serde::Deserialize;
 use serde_json::error::Category;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
@@ -53,7 +54,8 @@ struct Dependency {
     #[serde(default)]
     source: Option<PathBuf>,
     // The block that published it, written by `lucidc deps add` (v0.15): its provenance, which
-    // `lucidc deps check` compares with the node; the build does not read it.
+    // `lucidc deps check` compares with the node, and the order of the publishes in the chain of
+    // the build's check (v0.18, validate.rs).
     #[serde(default)]
     publish_height: Option<u64>,
     // `false`: a contract that a dependency names as a value and that the node did not have,
@@ -660,6 +662,8 @@ pub fn pinned(version: &str, format: bool) -> Result<(), String> {
 pub struct Setup {
     pub contracts: Vec<(String, PathBuf)>,
     pub deps: Vec<(String, PathBuf)>,
+    // The height that published each dependency, when the manifest records it.
+    pub heights: BTreeMap<String, u64>,
     pub epoch: String,
     pub version: u8,
     pub emission: crate::docs::Mode,
@@ -798,6 +802,9 @@ pub fn setup(
             .contracts
             .into_iter()
             .map(|c| (c.name, root.join(c.source)))
+            .collect(),
+        heights: (manifest.dependencies.iter())
+            .filter_map(|d| Some((d.name.clone(), d.publish_height?)))
             .collect(),
         // A contract recorded as not deployed is no dependency of the build (v0.17).
         deps: manifest

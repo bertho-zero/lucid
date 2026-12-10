@@ -5,7 +5,8 @@
 // (playground.rs, the field `clarinet` of `build`). Both read it here, the same way: the lints of
 // a report that accepts every contract, relayed by lint.rs; the errors of one that refuses a
 // contract, at the Lucid source of the flagged Clarity, an exit of `init` that stops the
-// deployment at `init` (v0.18), or in a Clarity dependency at Clarinet's range.
+// deployment at `init` (v0.18), or in a Clarity dependency at Clarinet's range, one deployed at
+// its id named (v0.18).
 use crate::{
     clarity::Document,
     diagnostics::{Location, Stage},
@@ -149,8 +150,9 @@ pub fn errors(
             .map_or(Path::new(r.file), |(_, p)| p.as_path());
         for d in r.diagnostics.iter().filter(|d| d["level"] == "Error") {
             let message = d["message"].as_str().unwrap_or("Clarity error");
+            // Clarinet writes a span without a position as line 0, column 0.
             let span = &d["spans"][0];
-            let number = |key: &str| span[key].as_u64().unwrap_or(1) as usize;
+            let number = |key: &str| span[key].as_u64().filter(|&n| n > 0).unwrap_or(1) as usize;
             let (line, col) = (number("start_line"), number("start_column"));
             let stopped =
                 source.and_then(|c| Some((c, c.built().init?, stopped(message, c.name())?)));
@@ -188,14 +190,21 @@ pub fn errors(
                 )
             } else {
                 // A Clarity dependency, at Clarinet's range in the file it checked, a copy of
-                // the dependency; Clarinet's end column is the last one of the range.
+                // the dependency; Clarinet's end column is the last one of the range. One
+                // deployed at its id, which the chain of the check publishes before the project,
+                // is named (v0.18).
                 let checked = read(r);
                 let end = (number("end_line"), number("end_column") + 1);
                 let location = Location::lines(dependency, &checked, (line, col), end);
+                let message = if crate::names::contract_id(r.name) {
+                    undeployed(message, r.name)
+                } else {
+                    message.to_owned()
+                };
                 Diagnostic {
                     severity: Severity::Error,
                     origin: Stage::Clarinet,
-                    message: message.to_owned(),
+                    message,
                     location: Some(location),
                     replacement: None,
                     related: vec![],
@@ -219,23 +228,47 @@ fn stopped(message: &str, name: &str) -> Option<String> {
     let (_, rest) = message.split_once("Runtime error while interpreting ")?;
     let (id, error) = rest.split_once(": ")?;
     let (deployer, contract) = id.split_once('.')?;
-    if contract != name {
+    // A contract of the build is named by its name, or by its id when deployed there (v0.17).
+    if contract != name && id != name {
         return None;
     }
-    let exit = error.strip_prefix("EarlyReturn(")?;
-    let value = exit
-        .strip_prefix("AssertionFailed(")
-        .or_else(|| exit.strip_prefix("UnwrapFailed("))?;
-    let exits = match debug_value(value) {
-        Some((v, "))")) => format!(
+    let exits = match exit(error)? {
+        Some(v) => format!(
             "exits with {}",
             crate::value::lucid(&v, &crate::types::Ty::Unknown, Some(deployer))
         ),
-        _ => format!("exits: {error}"),
+        None => format!("exits: {error}"),
     };
     Some(format!(
         "the deployment stops in the chain of the check: `init`, run by {deployer}, {exits}"
     ))
+}
+// The value of an exit at the top level in Clarinet's words, `EarlyReturn(AssertionFailed(VALUE))`
+// or `EarlyReturn(UnwrapFailed(VALUE))`: `Some(None)` when it is not a plain one.
+fn exit(error: &str) -> Option<Option<crate::value::Value>> {
+    let exit = error.strip_prefix("EarlyReturn(")?;
+    let value = exit
+        .strip_prefix("AssertionFailed(")
+        .or_else(|| exit.strip_prefix("UnwrapFailed("))?;
+    Some(match debug_value(value) {
+        Some((v, "))")) => Some(v),
+        _ => None,
+    })
+}
+// The error of a Clarity dependency deployed at its id, `id`, which does not deploy in the chain
+// of the check (v0.18): Clarinet's message without the words that name it again, an exit of its
+// code at deployment with its value in Clarity.
+fn undeployed(message: &str, id: &str) -> String {
+    let running = format!("Runtime Error: Runtime error while interpreting {id}: ");
+    let error = message.strip_prefix(&running).unwrap_or(message);
+    let said = match exit(error) {
+        Some(Some(v)) => format!(
+            "its code at deployment exits with {}",
+            crate::value::clarity(&v)
+        ),
+        _ => error.to_owned(),
+    };
+    format!("the dependency `{id}` does not deploy in the chain of the check: {said}")
 }
 // A value as Clarity's `Debug` writes it in a message of Clarinet, when it is a plain one: an
 // integer, a boolean, a standard principal, or an optional or a response of one; and the text
@@ -282,7 +315,7 @@ fn debug_value(text: &str) -> Option<(crate::value::Value, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::stopped;
+    use super::{stopped, undeployed};
 
     // An exit of `init` in Clarinet's words (v0.18): its value in Lucid, the deployer named; a
     // value that is not a plain one in Clarinet's words; any other error, or another contract's,
@@ -335,5 +368,52 @@ mod tests {
         let other = "Runtime Error: Runtime error while interpreting ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.other: EarlyReturn(AssertionFailed(Bool(false)))";
         assert_eq!(stopped(other, "aborts"), None);
         assert_eq!(stopped("use of unresolved function 'f'", "aborts"), None);
+        // A contract deployed at an id (v0.17), named by it.
+        let id = "SP2DP6AHTRJD4JGPYYRDGWCACN4D3EV6SHWA94XCQ.gate";
+        let at_id = format!(
+            "Runtime Error: Runtime error while interpreting {id}: \
+             EarlyReturn(AssertionFailed(Bool(false)))"
+        );
+        assert_eq!(
+            stopped(&at_id, id),
+            Some(
+                "the deployment stops in the chain of the check: `init`, run by \
+                 SP2DP6AHTRJD4JGPYYRDGWCACN4D3EV6SHWA94XCQ, exits with false"
+                    .into()
+            )
+        );
+    }
+    // A dependency deployed at its id that does not deploy in the chain of the check (v0.18):
+    // named; an exit of its code at deployment with its value in Clarity, any other error in
+    // Clarinet's words.
+    #[test]
+    fn a_dependency_that_does_not_deploy_is_named() {
+        let id = "SP2DP6AHTRJD4JGPYYRDGWCACN4D3EV6SHWA94XCQ.vault";
+        let head = format!("the dependency `{id}` does not deploy in the chain of the check: ");
+        let running = format!("Runtime Error: Runtime error while interpreting {id}: ");
+        for (message, said) in [
+            (
+                format!(
+                    "{running}EarlyReturn(UnwrapFailed(Response(ResponseData {{ committed: \
+                     false, data: UInt(1) }})))"
+                ),
+                "its code at deployment exits with (err u1)",
+            ),
+            (
+                format!("{running}Runtime(DivisionByZero, Some([]))"),
+                "Runtime(DivisionByZero, Some([]))",
+            ),
+            (
+                "use of unresolved contract 'SP2DP6AHTRJD4JGPYYRDGWCACN4D3EV6SHWA94XCQ.token'"
+                    .into(),
+                "use of unresolved contract 'SP2DP6AHTRJD4JGPYYRDGWCACN4D3EV6SHWA94XCQ.token'",
+            ),
+        ] {
+            assert_eq!(
+                undeployed(&message, id),
+                format!("{head}{said}"),
+                "{message}"
+            );
+        }
     }
 }

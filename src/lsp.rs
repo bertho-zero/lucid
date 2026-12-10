@@ -95,7 +95,7 @@ struct Job {
     generation: u64,
     setup: Stage,
     epoch: String,
-    deps: Vec<(String, PathBuf)>,
+    deps: Dependencies,
     contracts: Vec<Copied>,
 }
 struct Done {
@@ -1721,7 +1721,9 @@ fn clarity_definition(text: &str, name: &str) -> Option<(usize, usize)> {
 // Clarinet validates, with its dependencies and its target. A file with a syntax error gives its
 // syntax errors only, the other contracts of its project knowing it by its name; a module of a
 // project open in the editor (`documents`) that no contract imports yet, its syntax errors.
-type Accepted = (Vec<Contract>, Vec<(String, PathBuf)>, String);
+type Accepted = (Vec<Contract>, Dependencies, String);
+// The dependencies of a scope, and the height that published each one, when its manifest gives it.
+type Dependencies = (Vec<(String, PathBuf)>, BTreeMap<String, u64>);
 #[derive(Default)]
 struct Analysis {
     found: Vec<Found>,
@@ -1862,7 +1864,10 @@ fn analysed(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis
         .is_empty()
         .then(|| analysis::outcome(analysed, &[], usize::MAX).ok())
         .flatten()
-        .map(|contracts| (contracts, deps, epoch));
+        .map(|contracts| {
+            let heights = manifest.map(|m| m.heights).unwrap_or_default();
+            (contracts, (deps, heights), epoch)
+        });
     Analysis {
         found,
         accepted,
@@ -1912,7 +1917,8 @@ fn clarinet(tool: &Path, queue: Receiver<Job>, finished: Sender<Done>) {
                 tool,
                 &job.epoch,
                 &job.contracts,
-                &job.deps,
+                &job.deps.0,
+                &job.deps.1,
                 work.path(),
                 job.setup,
                 Some(&newer),
@@ -2071,6 +2077,14 @@ mod tests {
     use serde_json::{json, Value};
     use std::fs;
     use std::time::Duration;
+
+    // What a stand-in for Clarinet answers to `deployments generate --simnet` (v0.18): the plan of
+    // a chain with the deployer alone and nothing published, which the build edits as Clarinet's.
+    const GENERATE: &str =
+        "deployments) mkdir -p deployments && printf 'genesis:\\n  wallets:\\n  \
+         - name: deployer\\n    address: ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM\\n    \
+         balance: \"100000000000000\"\\n  contracts:\\nplan:\\n  batches:\\n' > \
+         deployments/default.simnet-plan.yaml ;;\n";
 
     // A client of a server that runs in a thread, over a connection in memory. The messages
     // given are queued before the server starts, so that it reads them in one batch. The server
@@ -2458,7 +2472,7 @@ mod tests {
         let tool = dir.path().join("clarinet");
         let script = format!(
             "#!/bin/sh\ncase \"$1\" in\n--version) echo 'clarinet 4.2.0' ;;\nnew) mkdir -p \"$2/contracts\" ;;\n\
-             check)\n    echo $$ >> '{log}'\n    if [ \"$(wc -l < '{log}')\" -eq 1 ]; then exec sleep 60; fi\n    \
+             {GENERATE}check)\n    echo $$ >> '{log}'\n    if [ \"$(wc -l < '{log}')\" -eq 1 ]; then exec sleep 60; fi\n    \
              echo 'the second check' ;;\nesac\n",
             log = log.display()
         );
@@ -3592,7 +3606,7 @@ mod tests {
         let tool = dir.path().join("clarinet");
         let script = format!(
             "#!/bin/sh\ncase \"$1\" in\n--version) echo 'clarinet 4.2.0' ;;\n\
-             new) mkdir -p \"$2/contracts\" ;;\ncheck) echo '{report}' ;;\nesac\n"
+             new) mkdir -p \"$2/contracts\" ;;\n{GENERATE}check) echo '{report}' ;;\nesac\n"
         );
         fs::write(&tool, script).unwrap();
         fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();

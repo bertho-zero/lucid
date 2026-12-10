@@ -167,6 +167,7 @@ fn compile_project(
         &epoch,
         &contracts,
         &deps,
+        &setup.heights,
         work.path(),
         Stage::Project,
         None,
@@ -280,7 +281,8 @@ fn copy_directory(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-// What a validated Clarinet workspace needs to be opened again elsewhere.
+// What a validated Clarinet workspace needs to be opened again elsewhere, and the simnet plan of
+// its check (v0.18), which `clarinet console -d` deploys.
 pub fn copy_workspace(checked: &Path, dir: &Path) -> Result<(), String> {
     validate::copy_file(&checked.join("Clarinet.toml"), &dir.join("Clarinet.toml"))?;
     copy_directory(&checked.join("contracts"), &dir.join("contracts"))?;
@@ -289,6 +291,10 @@ pub fn copy_workspace(checked: &Path, dir: &Path) -> Result<(), String> {
         &checked.join("settings/Devnet.toml"),
         &dir.join("settings/Devnet.toml"),
     )?;
+    let plan = checked.join("deployments");
+    if plan.is_dir() {
+        copy_directory(&plan, &dir.join("deployments"))?;
+    }
     let cache = checked.join(".cache/requirements");
     if cache.is_dir() {
         copy_directory(&cache, &dir.join(".cache/requirements"))?;

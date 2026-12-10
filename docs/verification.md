@@ -15,7 +15,7 @@ The types that the type checker infers are those that Clarinet reports. For each
 
 In this edition: 434 contracts, 3,672 functions, 8,453 types compared, of which 8,081 are identical and 372 are left to Clarinet (mostly the results of the native functions of the matrix, written in `clarity` blocks), with no mismatch.
 
-The bound `N` of each `to_consensus_buff(x)`, a `Buff<N>?`, is compared like any other type. A contract that the simnet cannot deploy, because a function nests too deep ([Depth](control-flow.md#depth-of-the-produced-clarity)), is accepted without comparison only when the compiler reported those functions with the warning [`deep-nesting`](warnings.md#deep-nesting): 9 in this edition. The run also fails if a `.luc` file of the repository that compiles alone did not go through the oracle.
+The bound `N` of each `to_consensus_buff(x)`, a `Buff<N>?`, is compared like any other type. A contract that the simnet cannot deploy, because a function nests too deep ([Depth](control-flow.md#depth-of-the-produced-clarity)), is accepted without comparison only when the compiler reported those functions with the warning [`deep-nesting`](warnings.md#deep-nesting): 9 in this edition. A project whose dependency deploys only in the chain of the check ([Building](project.md#building)), which the SDK's `initSimnet` does not read, is deployed by the plan that the build kept. The run also fails if a `.luc` file of the repository that compiles alone did not go through the oracle.
 
 ## Mutations
 
