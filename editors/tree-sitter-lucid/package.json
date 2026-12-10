@@ -1,6 +1,6 @@
 {
   "name": "tree-sitter-lucid",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "private": true,
   "description": "Lucid grammar for tree-sitter",
   "license": "MIT OR Apache-2.0",

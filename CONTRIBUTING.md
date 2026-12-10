@@ -26,7 +26,7 @@ npm test --prefix site                 # the playground of site/dist in Chrome (
 
 The suites use `target/release/lucidc`: rebuild it before running them.
 
-The manifest of the examples, [lucid.json](lucid.json), pins the version of `Cargo.toml`: the release, `0.16.0`, and between two releases the version under development, such as `0.17.0-dev` ([Pinning the compiler](docs/project.md#pinning-the-compiler)).
+The manifest of the examples, [lucid.json](lucid.json), pins the version of `Cargo.toml`: the release, `0.17.0`, and between two releases the version under development, such as `0.18.0-dev` ([Pinning the compiler](docs/project.md#pinning-the-compiler)).
 
 ## Verification
 
@@ -57,7 +57,7 @@ The Lucid sources of the repository are formatted by `lucidc fmt` ([Formatting](
 
 ## Publishing the VS Code extension
 
-[.github/workflows/extension.yml](.github/workflows/extension.yml) publishes the extension of [editors/vscode](editors/vscode/README.md) on the Visual Studio Marketplace and on Open VSX, under the `publisher` of [editors/vscode/package.json](editors/vscode/package.json), `Bertho`. It runs on a tag `vX.Y.Z`, or by hand. Its job `build` builds and tests the package as the continuous integration does, the end-to-end test included. Its job `publish`, the only one allowed to ask GitHub for an OIDC token, publishes that package by Trusted Publishing, and runs only when the tag is the version of the extension and that version has no pre-release suffix. The version is that of `lucidc`, which its tests check: a release such as `0.16.0`, or between two releases a pre-release such as `0.17.0-dev`, for which a run publishes nothing.
+[.github/workflows/extension.yml](.github/workflows/extension.yml) publishes the extension of [editors/vscode](editors/vscode/README.md) on the Visual Studio Marketplace and on Open VSX, under the `publisher` of [editors/vscode/package.json](editors/vscode/package.json), `Bertho`. It runs on a tag `vX.Y.Z`, or by hand. Its job `build` builds and tests the package as the continuous integration does, the end-to-end test included. Its job `publish`, the only one allowed to ask GitHub for an OIDC token, publishes that package by Trusted Publishing, and runs only when the tag is the version of the extension and that version has no pre-release suffix. The version is that of `lucidc`, which its tests check: a release such as `0.17.0`, or between two releases a pre-release such as `0.18.0-dev`, for which a run publishes nothing.
 
 What the maintainer does once, with their own accounts:
 

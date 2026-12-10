@@ -8,7 +8,7 @@
 # its Cargo.lock, and the two upstream commits below.
 [package]
 name = "lucid-clarinet"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2021"
 description = "Clarinet 4.2.0's check of contracts, for the playground of Lucid"
 license = "MIT OR Apache-2.0"
