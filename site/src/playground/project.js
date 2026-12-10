@@ -100,13 +100,21 @@ export function listed(manifest) {
 // contract names, `// Imported from SP….vault.` (step 17m).
 export const originals = (files, lists) => new Set([...lists].filter(([, e]) => e.list === 'contracts')
   .map(([path]) => /^\/\/ Imported from (S[0-9A-Z]+\.[A-Za-z][\w-]*)\.\n/.exec(files.get(path) ?? '')?.[1]).filter(Boolean));
+// What *Convert all to Lucid* converts (step 17n): the deployed Clarity dependencies whose source
+// the project holds, each by its path and its id (`deps`); and the original of a contract converted
+// beside it (`left`), which leaves the project rather than converts, its Lucid being there already.
+export function dependenciesToConvert(files, lists) {
+  const kept = originals(files, lists);
+  const deployed = [...lists].filter(([path, e]) => e.list === 'dependencies' && e.name.includes('.') && files.has(path)).map(([path, e]) => ({ path, id: e.name }));
+  return { deps: deployed.filter(d => !kept.has(d.id)), left: deployed.filter(d => kept.has(d.id)) };
+}
 // What a file of the project is, `kind`, and how the list says it, `text`.
 export function kindOf(path, text, lists, kept = new Set()) {
   if (path === 'lucid.json') return { kind: 'manifest', text: 'manifest' };
   const entry = lists.get(path);
   if (entry?.list === 'contracts') return { kind: 'contract', text: `contract ${short(entry.name)}`, name: entry.name };
   if (entry?.list === 'dependencies') {
-    if (entry.name.includes('.')) return { kind: 'dependency', text: 'deployed, read-only', name: entry.name };
+    if (entry.name.includes('.')) return { kind: 'dependency', text: kept.has(entry.name) ? 'original, read-only' : 'deployed, read-only', name: entry.name };
     const file = path.slice(path.lastIndexOf('/') + 1).replace(/\.clar$/, '');
     return { kind: 'dependency', text: file === entry.name ? 'Clarity dependency' : `Clarity dependency ${entry.name}`, name: entry.name };
   }
@@ -149,9 +157,16 @@ function shown(files, lists) {
     .filter(f => f.kind !== 'interface')
     .sort((a, b) => (a.kind === 'dependency') - (b.kind === 'dependency'));
 }
+// *Convert all to Lucid* (step 17n), for `n` dependencies: its text at the right of the heading
+// *Dependencies*, which says the rest (`short`); beside the select of a narrow screen, which does
+// not (`long`); its name, and its title.
+export function convertAll(n) {
+  const name = n === 1 ? 'Convert the dependency to Lucid' : `Convert all ${n} dependencies to Lucid`;
+  return { short: n === 1 ? 'Convert' : `Convert all ${n}`, long: n === 1 ? name : `Convert all ${n} to Lucid`, name, title: 'Write each deployed dependency in Lucid at its id, as lucidc import --into does' };
+}
 // The list of the files: a button each, the one in the editor `aria-current`; under the heading
 // *Dependencies*, the Clarity dependencies, then those of a deployed contract that the project
-// lacks, each with *Fetch*.
+// lacks, each with *Fetch*; on the heading, *Convert all to Lucid* while a deployed one is Clarity.
 export function fileRows(files, active, problems = new Map()) {
   const manifest = readManifest(files.get('lucid.json'));
   const lists = listed(manifest);
@@ -173,8 +188,11 @@ export function fileRows(files, active, problems = new Map()) {
     + missing(files, manifest).map(({ id, paths }) => `<li class="pg-missing"><span class="pg-file pg-file--missing" title="${esc(paths[0])}">${name(paths[0])} `
       + `<span class="pg-file__kind">missing${paths.length > 1 ? ', with its interface' : ''}</span></span>`
       + `<button type="button" class="pg-btn pg-btn--small" data-fetch="${esc(id)}" aria-label="Fetch ${esc(id)}">Fetch</button></li>`).join('');
+  const n = dependenciesToConvert(files, lists).deps.length;
+  const said = n && convertAll(n);
+  const action = n ? `<button type="button" class="pg-btn pg-btn--small" data-convert-all aria-label="${esc(said.name)}" title="${esc(said.title)}">${esc(said.short)}</button>` : '';
   return `<ul class="pg-filelist" role="list" aria-labelledby="pg-files-title">${own}</ul>`
-    + (deps ? `<h3 class="pg-files__group" id="pg-deps-title">Dependencies</h3><ul class="pg-filelist" role="list" aria-labelledby="pg-deps-title">${deps}</ul>` : '');
+    + (deps ? `<div class="pg-files__group"><h3 id="pg-deps-title">Dependencies</h3>${action}</div><ul class="pg-filelist" role="list" aria-labelledby="pg-deps-title">${deps}</ul>` : '');
 }
 // The same as the options of the select of a narrow screen.
 export function fileOptions(files, active, problems = new Map()) {

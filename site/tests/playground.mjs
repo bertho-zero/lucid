@@ -61,8 +61,10 @@
 // backquotes, `?` to each section of Warnings, which the site has; folded by the keyboard; within
 // 390 pixels. *New project*'s forms in a view of their own, Cancel giving the project back as it
 // was; the interface of an original kept in the project after Convert in this project and Convert
-// its dependencies too, its mark gone with an edit that changes the interface. No request leaves
-// the test.
+// all to Lucid, its mark gone with an edit that changes the interface. Convert all to Lucid (step
+// 17n), on the heading Dependencies of any project and beside the select of a narrow screen: the
+// project of Call a deployed contract… converted as `lucidc import --into` converts each in turn,
+// cancelled, cancelled by a change, undone, its count. No request leaves the test.
 // Prints what it measured: the loads, the first compilation, a keystroke, the validations, and the
 // time from the navigation to the first validation.
 //
@@ -962,7 +964,7 @@ try {
   assert.match(await deps.locator('[data-status]').textContent(), /^Added price-oracle and 1 contract that it names\.\s*Undo$/);
   assert.equal(await deps.locator('[data-status] .pg-status__text').getAttribute('title'), `Added ${ORACLE} and 1 contract that it names.`, 'the message does not give the id in its title');
   // Under Dependencies, by their names, read-only, their interfaces left out of the list (step 17k).
-  assert.equal(await deps.locator('.pg-files__group').textContent(), 'Dependencies');
+  assert.equal(await deps.locator('.pg-files__group h3').textContent(), 'Dependencies');
   assert.equal(await deps.locator(`[data-files] [data-path="deps/${FEED}.clar"]`).textContent(), 'deps/price-feed.clar deployed, read-only');
   assert.equal(await deps.locator(`[data-files] [data-path="deps/${FEED}.clar"]`).getAttribute('title'), `deps/${FEED}.clar`);
   assert.equal(await deps.locator(`[data-files] [data-path="deps/${ORACLE}.json"]`).count(), 0, 'the interface of a dependency is in the list');
@@ -1648,9 +1650,10 @@ try {
   // Convert a contract… (step 17l), by its id, in a browser of its own: a form over the project
   // shown, its one field focused; cancelled while it fetches, nothing made; then the project that
   // the head of a file converts to, named after the contract, the original beside it, its
-  // interface the original's on its tab; its link `#convert=…`. Then Convert its dependency too:
-  // the feed converted at its id as `lucidc import --into` converts it once the original, which
-  // Clarinet cannot deploy after it, is out; undone, and done again; its link `&deps`. The links
+  // interface the original's on its tab; its link `#convert=…`. Then Convert all to Lucid (step
+  // 17n), which counts the feed and not the original, *original, read-only*: the feed converted at
+  // its id as `lucidc import --into` converts it once the original, which Clarinet cannot deploy
+  // after it, is out; undone, and done again; its link `&deps`. The links
   // opened in another browser convert the same again, once: opened twice, the same project, and
   // nothing asked of Hiro's API the second time; made by another lucidc, said.
   const byId = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
@@ -1698,9 +1701,12 @@ try {
   await rebuilt(byId, () => byId.locator('.pg-input').fill(oracleLucid));
   assert.equal(await shownTab(byId), 'price-oracle.clarsame interface');
   await byId.waitForFunction(h => location.hash === h, convertLink);
-  // Its dependency: the button above the contract converted; the result, as `lucidc import --into`
-  // converts the feed in the project without its original, whose interface stays (step 17m).
-  assert.equal(await byId.locator('[data-convert-deps]').innerText(), 'Convert its dependency too');
+  // Its dependency: Convert all on the heading Dependencies, one, the original apart; the result, as
+  // `lucidc import --into` converts the feed in the project without its original, whose interface
+  // stays (step 17m).
+  const convertAllOf = page => page.locator('[data-files] [data-convert-all]');
+  assert.deepEqual([await convertAllOf(byId).innerText(), await convertAllOf(byId).getAttribute('aria-label')], ['Convert', 'Convert the dependency to Lucid']);
+  assert.equal(await byId.locator(`[data-files] [data-path="deps/${ORACLE}.clar"] .pg-file__kind`).textContent(), 'original, read-only');
   const withoutOriginal = join(scratch, 'without-original');
   for (const [path, text] of Object.entries(convertedOracle)) {
     if (path === `deps/${ORACLE}.clar`) continue;
@@ -1709,20 +1715,20 @@ try {
   }
   const feedInto = spawnSync(LUCIDC, ['import', FEED, '--api', `file://${node}`, '--into', 'lucid.json'], { cwd: withoutOriginal, encoding: 'utf8' });
   assert.equal(feedInto.status, 0, feedInto.stderr);
-  await rebuilt(byId, () => byId.click('[data-convert-deps]'));
+  await rebuilt(byId, () => convertAllOf(byId).click());
   const withDeps = await projectOf(byId);
   const treeAt = folder => Object.fromEntries(readdirSync(folder, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => [relative(folder, join(e.parentPath, e.name)), readFileSync(join(e.parentPath, e.name), 'utf8')]));
   assert.deepEqual(withDeps, Object.fromEntries(Object.entries(treeAt(withoutOriginal)).map(([p, t]) => [p, t.replaceAll(`file://${node}`, 'https://api.hiro.so')])), 'the dependency is not converted as lucidc import --into converts it');
-  assert.match(await byId.locator('[data-status]').textContent(), /^Converted the dependency of price-oracle: 3 definitions, same interface; its original left the project(?: · \d+ lints? on the original)?Undo$/);
+  assert.match(await byId.locator('[data-status]').textContent(), /^Converted price-feed at its id: 3 definitions, same interface; the original price-oracle left the project(?: · \d+ lints? on the original)?Undo$/);
   await byId.waitForFunction(h => location.hash === h, `#convert=${ORACLE}&deps&lucidc=${version}`);
-  assert.ok(await byId.locator('[data-convert-deps]').isHidden(), 'Convert its dependency too stays');
+  assert.equal(await byId.locator('[data-convert-all]:visible').count(), 0, 'Convert all to Lucid stays');
   // The description says what the project holds now: no original beside it (step 17m).
   assert.match(await byId.locator('[data-about]').innerText(), /^A contract converted to Lucid, with its dependencies\./);
   await rebuilt(byId, () => byId.click('[data-status] [data-undo]'));
   assert.deepEqual(await projectOf(byId), convertedOracle, 'Undo does not give the project back');
   assert.match(await byId.locator('[data-about]').innerText(), /^A contract converted to Lucid, the original beside it\./);
   await byId.waitForFunction(h => location.hash === h, convertLink);
-  await rebuilt(byId, () => byId.click('[data-convert-deps]'));
+  await rebuilt(byId, () => convertAllOf(byId).click());
   assert.deepEqual(await projectOf(byId), withDeps);
   const dependenciesTook = await byId.evaluate(() => window.__playground.timings.dependencies);
   await byId.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
@@ -1743,7 +1749,7 @@ try {
   assert.equal(await feedTab.textContent(), 'price-feed.clarsame interface');
   await open(byId, 'src/PriceOracle.luc');
   // Its links, in another browser: converted again, the same project; opened again, the same.
-  for (const [hash, files, said] of [[`#convert=${ORACLE}&deps&lucidc=${version}`, withDeps, /^Converted the dependency of price-oracle: /], [`#convert=${ORACLE}&lucidc=0.0.1`, convertedOracle, new RegExp(`^Converted price-oracle: 2 definitions, same interface · converted by lucidc ${version.replace(/\./g, '\\.')}; the link was made with 0\\.0\\.1(?: · \\d+ lints? on the original)?$`)]]) {
+  for (const [hash, files, said] of [[`#convert=${ORACLE}&deps&lucidc=${version}`, withDeps, /^Converted price-feed at its id: /], [`#convert=${ORACLE}&lucidc=0.0.1`, convertedOracle, new RegExp(`^Converted price-oracle: 2 definitions, same interface · converted by lucidc ${version.replace(/\./g, '\\.')}; the link was made with 0\\.0\\.1(?: · \\d+ lints? on the original)?$`)]]) {
     const elsewhere = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
     // Hiro answers late, for the conversion to be seen: in the view of Convert a contract…, its id
     // in the field, not over the first example (step 17m).
@@ -2162,6 +2168,121 @@ try {
   assert.equal(hereBuild.status, 0, hereBuild.stderr);
   await here.context().close();
 
+  // Convert all to Lucid (step 17n), in a project that Call a deployed contract… made: on the
+  // heading Dependencies, its count, its name and its title, the heading of one height, its right
+  // edge on the rows'; beside the select of the files at 390 pixels, in a row of its height.
+  // Cancelled while it fetches, the project as it was meanwhile, the editor read-only, the focus
+  // back on it; cancelled by a change of the project; then the oracle and the feed converted at
+  // their ids as `lucidc import --into` converts the oracle then the feed, the focus on Undo, gone
+  // once nothing is left to convert, validated, each tab saying same interface, called; undone;
+  // refused, the project as it was; its count following a conversion by hand.
+  const all = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
+  await all.route(HIRO, hiro);
+  await all.goto(`${playground}#example=token`);
+  await all.locator('[data-lucid][data-state="ok"]').waitFor({ timeout: 30000 });
+  await all.selectOption('#pg-example', 'new=deployed');
+  await all.fill('#pg-new-input', ORACLE);
+  await rebuilt(all, () => all.press('#pg-new-input', 'Enter'));
+  const fetchedAll = await projectOf(all);
+  const allButton = all.locator('[data-files] [data-convert-all]');
+  assert.deepEqual([await allButton.innerText(), await allButton.getAttribute('aria-label'), await allButton.getAttribute('title')], ['Convert all 2', 'Convert all 2 dependencies to Lucid', 'Write each deployed dependency in Lucid at its id, as lucidc import --into does']);
+  assert.equal(await all.locator('.pg-files__group h3').textContent(), 'Dependencies');
+  const heading = () => all.evaluate(() => {
+    const box = el => el.getBoundingClientRect();
+    const group = document.querySelector('.pg-files__group'), button = group.querySelector('[data-convert-all]');
+    return { height: box(group).height, right: button && box(button).right, rows: box(document.querySelector('[data-files] .pg-file')).right };
+  });
+  const atRest = await heading();
+  assert.deepEqual([atRest.height, atRest.right], [28, atRest.rows], 'the heading Dependencies is not of its height, or its button not on the rows\' edge');
+  await all.setViewportSize({ width: 390, height: 844 });
+  const narrowAll = all.locator('.pg-filepick [data-convert-all]');
+  assert.equal(await narrowAll.innerText(), 'Convert all 2 to Lucid');
+  assert.equal((await narrowAll.boundingBox()).height, (await all.locator('#pg-file').boundingBox()).height, 'Convert all to Lucid is not of the height of the select');
+  await all.setViewportSize({ width: 1440, height: 900 });
+  assert.ok(await narrowAll.isHidden(), 'Convert all to Lucid twice at 1440 pixels');
+  // What `lucidc import --into` writes, the oracle, then the feed.
+  const folderAll = join(scratch, 'convert-all');
+  for (const [path, text] of Object.entries(fetchedAll)) {
+    mkdirSync(dirname(join(folderAll, path)), { recursive: true });
+    writeFileSync(join(folderAll, path), text);
+  }
+  for (const id of [ORACLE, FEED]) {
+    const into = spawnSync(LUCIDC, ['import', id, '--api', `file://${node}`, '--into', 'lucid.json'], { cwd: folderAll, encoding: 'utf8' });
+    assert.equal(into.status, 0, into.stderr);
+  }
+  const convertedAll = Object.fromEntries(Object.entries(treeOf(folderAll)).map(([path, text]) => [path, text.replaceAll(`file://${node}`, 'https://api.hiro.so')]));
+  // Cancelled while it fetches: reloaded, the page has no answer of Hiro's API.
+  await all.waitForFunction(() => location.hash.startsWith('#project='));
+  await all.reload();
+  await all.locator('[data-lucid][data-state="ok"]').waitFor({ timeout: 30000 });
+  const oracleAsked = /interface\/SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF\/price-oracle/;
+  const linkAll = await all.evaluate(() => location.hash);
+  let letGoAll = holding(oracleAsked);
+  await allButton.click();
+  await all.waitForFunction(() => /^Converting the dependencies: 1 of 2, fetching price-oracle…/.test(document.querySelector('[data-status]').textContent));
+  await all.waitForTimeout(300);
+  assert.equal(await all.evaluate(() => location.hash), linkAll, 'the link changes before the conversion is done');
+  assert.deepEqual([await allButton.isDisabled(), await allButton.getAttribute('aria-busy'), await all.locator('.pg-input').getAttribute('readonly')], [true, 'true', ''], 'Convert all to Lucid not busy, or the editor not read-only, while it converts');
+  assert.deepEqual(await projectOf(all), fetchedAll, 'the project changes before the conversion is done');
+  assert.deepEqual(await heading(), atRest, 'the heading moves while it converts');
+  await all.click('[data-status] [data-undo]');
+  letGoAll();
+  held = null;
+  assert.equal(await all.locator('[data-status]').textContent(), 'Conversion cancelled: nothing changed.');
+  assert.deepEqual(await projectOf(all), fetchedAll, 'a cancel changed the project');
+  assert.ok(!await allButton.isDisabled() && await allButton.evaluate(b => b === document.activeElement), 'Convert all to Lucid not back, with the focus, after a cancel');
+  // Cancelled by a change of the project, whose message stays.
+  letGoAll = holding(oracleAsked);
+  await allButton.click();
+  await all.waitForFunction(() => /^Converting the dependencies/.test(document.querySelector('[data-status]').textContent));
+  await open(all, 'src/Main.luc');
+  await all.click('[data-delete-file]');
+  letGoAll();
+  held = null;
+  assert.match(await all.locator('[data-status]').textContent(), /^Deleted src\/Main\.luc\.\s*Undo$/);
+  await all.waitForTimeout(300);
+  assert.ok(!(await projectOf(all))['src/PriceOracle.luc'] && await all.evaluate(() => window.__playground.files.has('deps/SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF.price-oracle.clar')), 'a conversion went on after the project changed');
+  await rebuilt(all, () => all.click('[data-status] [data-undo]'));
+  assert.deepEqual(await projectOf(all), fetchedAll);
+  // Converted: by the keyboard, the oracle, then the feed; the oracle's source in the editor.
+  await open(all, `deps/${ORACLE}.clar`);
+  await allButton.focus();
+  await all.keyboard.press('Enter');
+  await all.waitForFunction(() => /^(Converted|Not converted)/.test(document.querySelector('[data-status]').textContent), null, { timeout: 60000 });
+  assert.match(await all.locator('[data-status]').textContent(), /^Converted the 2 dependencies at their ids: 5 definitions, same interfaces(?: · \d+ lints? on the original)?Undo$/);
+  assert.deepEqual(await projectOf(all), convertedAll, 'Convert all to Lucid does not write what lucidc import --into writes, the oracle then the feed');
+  assert.equal(await all.evaluate(() => window.__playground.active), 'src/PriceOracle.luc', 'the editor is not on the Lucid of the file it showed');
+  assert.ok(await all.evaluate(() => document.activeElement.matches('[data-status] [data-undo]')), 'the focus is not on Undo');
+  assert.deepEqual([await all.locator('[data-convert-all]:visible').count(), await all.locator('.pg-files__group').count()], [0, 0], 'Convert all to Lucid stays with nothing to convert');
+  const convertAllTook = await all.evaluate(() => window.__playground.timings.dependencies);
+  await all.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
+  await all.locator('[data-call]').waitFor({ timeout: 120000 });
+  assert.deepEqual(await all.locator('[data-out-tabs] .pg-tab').allTextContents(), ['main.clar', 'price-oracle.clarsame interface', 'price-feed.clarsame interface']);
+  assert.equal(await callOn(all, ORACLE, 'get-price'), 'ok(100)');
+  assert.equal(await callOn(all, FEED, 'set-price', ['8']), 'ok(true)');
+  assert.equal(await callOn(all, ORACLE, 'get-price'), 'ok(8)');
+  await rebuilt(all, () => all.click('[data-status] [data-undo]'));
+  assert.deepEqual(await projectOf(all), fetchedAll, 'Undo does not give the project back');
+  assert.equal(await allButton.innerText(), 'Convert all 2');
+  // Refused, the project as it was: a project that does not compile.
+  await open(all, 'src/Main.luc');
+  await rebuilt(all, () => all.locator('.pg-input').fill('contract Main {\n'));
+  const brokenAll = await projectOf(all);
+  await allButton.click();
+  await all.waitForFunction(() => /^(Converted|Not converted)/.test(document.querySelector('[data-status]').textContent), null, { timeout: 60000 });
+  assert.match(await all.locator('[data-status]').textContent(), /^Not converted: price-oracle(?:, line \d+)?: .+\.$/);
+  assert.equal(await all.locator('[data-status]').getAttribute('data-tone'), 'error');
+  assert.deepEqual(await projectOf(all), brokenAll, 'a refusal changed the project');
+  assert.ok(!await allButton.isDisabled(), 'Convert all to Lucid not back after a refusal');
+  await rebuilt(all, () => all.locator('.pg-input').fill(fetchedAll['src/Main.luc']));
+  // The oracle converted by hand, In this project: one left, the feed.
+  await open(all, `deps/${ORACLE}.clar`);
+  await all.click('[data-convert]');
+  await all.click('[data-convert-here]');
+  await all.waitForFunction(() => window.__playground.active === 'src/PriceOracle.luc', null, { timeout: 60000 });
+  assert.deepEqual([await allButton.innerText(), await allButton.getAttribute('aria-label')], ['Convert', 'Convert the dependency to Lucid']);
+  await all.context().close();
+
   // 21. The life of a project across visits (step 17k). Each kind of project, made once, then
   // opened again in each way that a visitor comes back to it: by the select, after another project,
   // reloaded, by its link, through the history (a link typed, a page left), by a link of an id that
@@ -2238,8 +2359,9 @@ try {
     { name: 'an empty project', make: () => choose(home, 'new=empty') },
     { name: 'a project from a deployed contract', make: () => fetchInto(ORACLE), edit: 'src/Main.luc' },
     { name: 'the same, converted in it', make: async () => { await fetchInto(ORACLE); await home.click('[data-convert]'); await home.click('[data-convert-here]'); await convertedTo('src/PriceOracle.luc'); } },
+    { name: 'the same, all converted', make: async () => { await fetchInto(ORACLE); await reopened(home, () => home.click('[data-files] [data-convert-all]')); } },
     { name: 'a contract converted by its id', convert: 'price-oracle', make: convertById },
-    { name: 'the same, its dependency converted', convert: 'price-oracle', make: async () => { await convertById(); await reopened(home, () => home.click('[data-convert-deps]')); } },
+    { name: 'the same, its dependency converted', convert: 'price-oracle', make: async () => { await convertById(); await reopened(home, () => home.click('[data-files] [data-convert-all]')); } },
     { name: 'a contract converted from Clarity', make: async () => { await home.selectOption('#pg-example', 'new=convert'); await home.fill('#pg-contract-input', pasted); await reopened(home, () => home.click('[data-convert-contract] [data-form-submit]')); } },
     { name: 'a project with a Clarity file', make: async () => { await withClarityFile(home, pasted); clarityOption = await home.inputValue('#pg-example'); } },
     { name: 'the same, converted in it', make: async () => { await withClarityFile(home, pasted); await home.click('[data-convert]'); await home.click('[data-convert-here]'); await convertedTo('src/Contract.luc'); } },
@@ -2453,8 +2575,8 @@ try {
     `a dependency added with the contract that it calls (${fetchTimings.contracts} contracts in ${t(fetchTimings.took)}, routed) as lucidc deps add adds it, called from Lucid, validated and called, undone and added again, carried by a link, another fetched from its error into the source that lucid.json gives, a known contract refused, a 404 on testnet, the network gone, a 429 and a cancel leaving the project as it was; ` +
     `the run panel in Lucid, a call with an argument of each kind (uint, int, a checkbox, a principal from the list and one typed, a string, a buffer, an optional, a list, a struct), its result in Lucid then in Clarity, the switch kept after a reload, arguments refused at their field in Clarity and in Lucid, an STX transfer by wallet_1 with its cost and the balances it changed, 10 blocks advanced, a call refused, 4 calls and an advance replayed after a change, the chain reset (the project deployed again in ${t(resetTook)}) and the call made since replayed alone; ` +
     `a new empty project built with no warning and validated with no lint, its link and its download built by lucidc build; a new project from a deployed contract in one step from the select, its form in a view of its own, Cancel and Esc giving the project back as it was, and called at once, apart from the empty one, and from a link #deployed=…, which asks nothing of Hiro's API before the reader fetches; ` +
-    `Convert to Lucid to a new project on the deployed contract fetched, with no request more, the project of lucidc import and the original beside it at its id, validated, both called, its link and Back (${t(oracleTimings.took)}, by the module loaded with the page), the same after a reload, its contracts fetched again; Convert a contract… by its id, cancelled, then the same project, its interface the original's on its tab until a function is added, its dependency converted as lucidc import --into converts it (${t(dependenciesTook.took)}), undone, its links #convert= converting the same in another browser, once, another lucidc said; from Clarity pasted, its version asked, its clarity block and its migrations under their comments, both called, its warnings lints on the original until it is edited, its download built by lucidc build (${t(fileTimings.took)}), a .clar opened and dropped, at-block refused under the field, and at its line from the head of a file, the project untouched; a trap of lucidc in the import and in a build said where each says its failures, lucidc started again from its module, not downloaded, then a build, a format and the conversion; ` +
-    `an example saved as a project, renamed, a name taken refused, deleted and undone, a storage full said and the change kept until there is room, its link a new project once in another browser; Convert in this project as lucidc import --into converts it, a Clarity file under its name, undone, and a deployed dependency at its id, refused while an older one calls it, the oracle then the feed converted at their ids, validated and called in the run panel, its download built by lucidc build; ` +
+    `Convert to Lucid to a new project on the deployed contract fetched, with no request more, the project of lucidc import and the original beside it at its id, validated, both called, its link and Back (${t(oracleTimings.took)}, by the module loaded with the page), the same after a reload, its contracts fetched again; Convert a contract… by its id, cancelled, then the same project, its interface the original's on its tab until a function is added, its dependency converted by Convert all to Lucid as lucidc import --into converts it (${t(dependenciesTook.took)}), undone, its links #convert= converting the same in another browser, once, another lucidc said; from Clarity pasted, its version asked, its clarity block and its migrations under their comments, both called, its warnings lints on the original until it is edited, its download built by lucidc build (${t(fileTimings.took)}), a .clar opened and dropped, at-block refused under the field, and at its line from the head of a file, the project untouched; a trap of lucidc in the import and in a build said where each says its failures, lucidc started again from its module, not downloaded, then a build, a format and the conversion; ` +
+    `an example saved as a project, renamed, a name taken refused, deleted and undone, a storage full said and the change kept until there is room, its link a new project once in another browser; Convert in this project as lucidc import --into converts it, a Clarity file under its name, undone, and a deployed dependency at its id, refused while an older one calls it, the oracle then the feed converted at their ids, validated and called in the run panel, its download built by lucidc build; Convert all to Lucid on the project of Call a deployed contract…, counted, cancelled while it fetches and by a change, then the oracle and the feed as lucidc import --into converts them in that order (${t(convertAllTook.took)}), validated, marked, called, undone, refused, its count following a conversion by hand; ` +
     `the life of a project, ${kinds.length + 1} kinds opened again ${cellCount} times as they were, by the select, after another, reloaded, by their link, through the history, by an unknown id, in another browser, with a storage full and in two tabs, edited in each, a caret kept (${t(matrixTook)}); ` +
     `a contract formatted as lucidc fmt formats it by the button (${formatModule.toFixed(1)} ms in the module, ${t(formatTook)} for the click), the caret at its token, carried by the draft and a link, undone by Ctrl+Z and by Undo, formatted by Shift+Alt+F, a formatted file left as it is, a syntax error refused as lucidc fmt refuses it, no Format for lucid.json and a Clarity file · ` +
     `ready in ${t(ready)} (compiler and data ${t(timings.load)}, first build ${t(timings.firstCompile)} after the navigation), a build ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), ` +

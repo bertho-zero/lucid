@@ -80,7 +80,10 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-filepick { display: none; }
 .pg-filelists { overflow: auto; flex: 0 1 auto; min-height: 0; padding-bottom: 8px; }
 .pg-filelist { list-style: none; margin: 0; padding: 4px 8px 0; display: grid; align-content: start; gap: 1px; }
-.pg-files__group { margin: 10px 16px 0; font: 600 0.75rem/1.2 var(--lx-font); color: var(--lx-ink-3); }
+/* The heading *Dependencies*, of one height whether *Convert all to Lucid* is at its right or not,
+   the button's right edge on the rows' (step 17n). */
+.pg-files__group { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin: 4px 8px 0 16px; }
+.pg-files__group h3 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 0.75rem/1.2 var(--lx-font); color: var(--lx-ink-3); }
 .pg-file { display: grid; gap: 2px; width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: var(--lx-radius-s); background: none; font: inherit; color: var(--lx-ink-2); cursor: pointer; transition: background-color 150ms var(--lx-ease); }
 .pg-file:hover { background: var(--lx-surface); color: var(--lx-ink); }
 .pg-file[aria-current='true'] { background: var(--lx-brand-soft); color: var(--lx-ink); }
@@ -98,9 +101,9 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-file--missing .pg-file__kind { color: var(--lx-err); }
 .pg-missing .pg-btn { flex: none; }
 .pg-files__actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 16px 12px; }
-/* *Convert its N dependencies too*, under what the project is, a contract converted (step 17l). */
-.pg-files__convert { flex: none; padding: 0 16px; }
-.pg-files__convert .pg-btn { margin-bottom: 6px; text-align: left; line-height: 1.3; }
+/* *Convert all to Lucid* (step 17n): its label on one line; while it converts, disabled and busy. */
+:is(.pg-files__group, .pg-filepick) .pg-btn { flex: none; white-space: nowrap; }
+.pg-btn[aria-busy='true'] { cursor: progress; }
 .pg-form { display: grid; gap: 6px; padding: 6px 16px 12px; font-size: 0.75rem; }
 .pg-form__label { font-weight: 600; color: var(--lx-ink); font-size: 0.8125rem; }
 .pg-form__input { font: 0.8125rem/1.2 var(--lx-mono); color: var(--lx-ink); background: var(--lx-bg); border: 1px solid var(--lx-rule-strong); border-radius: 6px; padding: 6px 8px; min-width: 0; }
@@ -323,8 +326,11 @@ code.pg-prule__name { font: 600 0.75rem var(--lx-mono); }
   .pg-convert__what { margin-bottom: 4px; }
   .pg-files .pg-head, .pg-filelists { display: none; }
   .pg-about { margin-top: 12px; }
-  .pg-filepick { display: block; padding: 4px 12px 0; }
-  .pg-filepick select { width: 100%; font-family: var(--lx-mono); font-weight: 400; font-size: 0.8125rem; }
+  /* The select of the files, *Convert all to Lucid* beside it, in a row of the select's height. */
+  .pg-filepick { display: flex; align-items: center; gap: 8px; padding: 4px 12px 0; }
+  .pg-filepick label { display: flex; flex: 1; min-width: 0; }
+  .pg-filepick select { width: 100%; min-width: 0; text-overflow: ellipsis; font-family: var(--lx-mono); font-weight: 400; font-size: 0.8125rem; }
+  .pg-filepick .pg-btn { align-self: stretch; }
   .pg-files__actions { border-top: 0; }
   .pg-filehead__path { display: none; }
   .pg-filehead__kind { display: inline; }

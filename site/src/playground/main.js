@@ -40,9 +40,10 @@
 // To a new project: the project of `lucidc import`, the original beside it for the run panel to
 // call both. A refusal stands in Problems at its line. *Convert a contract…* (step 17l), in the
 // select, converts a deployed contract by its id, or Clarity pasted, opened or dropped on the page,
-// to a new project, and *Convert its N dependencies too* its Clarity dependencies at their ids; a
-// link `#convert=SP….name` converts it again. What the import did is in the Lucid, in comments at
-// their lines; whether the interface is still the original's, the build says (`original`).
+// to a new project; a link `#convert=SP….name` converts it again. *Convert all to Lucid* (step
+// 17n), on the heading *Dependencies* of any project, converts its deployed Clarity dependencies at
+// their ids. What the import did is in the Lucid, in comments at their lines; whether the interface
+// is still the original's, the build says (`original`).
 //
 // What an action gave is said on one line under the bar, which every action replaces (v0.17, step
 // 17k): one line, in the ink of the page for what was done, warn or error for what was not; a
@@ -54,7 +55,7 @@ import checkUrl from '../generated/clarinet_bg.wasm?url';
 import dataUrl from '../generated/playground.json?url';
 import wasmUrl from '../generated/lucidc.wasm?url';
 import sdkUrl from '@stacks/clarinet-sdk-wasm-browser/clarinet_sdk_bg.wasm?url';
-import { about, allowed, bare, counted, deployed, esc, fileOptions, fileRows, inline, kindOf, language, listed, nameProblem, ordered, originals, plain, problemsText, readManifest, readOnly, short } from './project.js';
+import { about, allowed, bare, convertAll, counted, dependenciesToConvert, deployed, esc, fileOptions, fileRows, inline, kindOf, language, listed, nameProblem, ordered, originals, plain, problemsText, readManifest, readOnly, short } from './project.js';
 import { zip } from './zip.js';
 
 const root = document.querySelector('[data-playground]');
@@ -89,7 +90,7 @@ const resetChainButton = $('[data-reset-chain]');
 const convertButton = $('[data-convert]');
 const convertForm = $('[data-convert-form]');
 const contractForm = $('[data-convert-contract]');
-const convertDepsButton = $('[data-convert-deps]');
+const convertAllButton = $('.pg-filepick [data-convert-all]');
 const startView = $('[data-start]');
 
 // The accounts of the simnet: those that `clarinet new` writes in settings/Devnet.toml, the
@@ -443,8 +444,10 @@ function paintStatus() {
   resetButton.disabled = !Object.keys(edits()).length;
 }
 // After a change of the files: the draft or the project stored, the link written; the message of
-// the last action gone.
+// the last action gone, and *Convert all to Lucid* in progress cancelled, which it would make stale
+// (step 17n).
 function changed() {
+  if (converting?.all) cancelConvert();
   state.message = null;
   state.asked = null;
   state.refusal = null;
@@ -674,16 +677,17 @@ function paintFiles() {
   const files = texts();
   const rows = fileRows(files, state.active, counts);
   if (rows !== painted) {
-    const focused = document.activeElement?.closest?.('[data-files] [data-path]')?.dataset.path;
+    const focused = document.activeElement?.closest?.('[data-files] :is([data-path], [data-convert-all])');
+    const path = focused?.dataset.path;
     fileList.innerHTML = rows;
     fileSelect.innerHTML = fileOptions(files, state.active, counts);
     painted = rows;
-    if (focused) fileList.querySelector(`[data-path="${CSS.escape(state.files.has(focused) ? focused : state.active)}"]`)?.focus();
+    if (focused) fileList.querySelector(path === undefined ? '[data-convert-all]' : `[data-path="${CSS.escape(state.files.has(path) ? path : state.active)}"]`)?.focus();
   }
   // The head of the editor: the file, what it is, its actions; a contract that the manifest does
   // not list is offered to it. A deployed contract by its name, its id in the title.
   const all = lists();
-  const kind = kindOf(state.active, textOf(state.active), all);
+  const kind = kindOf(state.active, textOf(state.active), all, originals(files, all));
   $('[data-file-path]').textContent = short(state.active);
   $('[data-file-path]').title = state.active;
   $('[data-file-kind]').textContent = `${kind.text}${counts.get(state.active) ? `, ${problemsText(counts.get(state.active))}` : ''}`;
@@ -693,19 +697,21 @@ function paintFiles() {
   const fixed = readOnly(state.active, all);
   formatButton.hidden = !state.active.endsWith('.luc');
   convertButton.hidden = !state.active.endsWith('.clar');
-  // *Convert its N dependencies too*, in a project that *Convert a contract…* made (step 17l).
-  const deps = dependenciesOf();
-  convertDepsButton.hidden = !deps;
-  // `too` left out on a narrower screen, where the files are narrower.
-  const label = deps && (deps.deps.length === 1 ? 'Convert its dependency' : `Convert its ${deps.deps.length} dependencies`);
-  if (deps && convertDepsButton.getAttribute('aria-label') !== `${label} too`) {
-    convertDepsButton.innerHTML = `${label}<span class="pg-wide"> too</span>`;
-    convertDepsButton.setAttribute('aria-label', `${label} too`);
+  // *Convert all to Lucid* (step 17n): on the heading of the list, which `fileRows` writes, and
+  // beside the select of a narrow screen, its text its name there; disabled and busy while it
+  // converts, the editor read-only.
+  const n = dependenciesToConvert(files, all).deps.length;
+  convertAllButton.hidden = !n;
+  if (n && convertAllButton.textContent !== convertAll(n).long) Object.assign(convertAllButton, { textContent: convertAll(n).long, title: convertAll(n).title });
+  for (const button of root.querySelectorAll('[data-convert-all]')) {
+    button.disabled = !state.ready || Boolean(converting?.all);
+    if (converting?.all) button.setAttribute('aria-busy', 'true');
+    else button.removeAttribute('aria-busy');
   }
   $('[data-rename-file]').hidden = fixed;
   addButton.hidden = kind.kind !== 'unlisted';
   if (kind.kind === 'unlisted') $('[data-file-kind]').textContent = `contract ${kind.contract}, not in lucid.json: the build leaves it out`;
-  input.readOnly = !state.ready || fixed;
+  input.readOnly = !state.ready || fixed || Boolean(converting?.all);
 }
 // Shows a file in the editor, with its own selection and scroll; the Clarity of a contract, as
 // soon as the build gives it (step 17k); the link on that file.
@@ -734,6 +740,7 @@ function show(path) {
 }
 fileList.addEventListener('click', e => {
   if (offerFetch(e)) return;
+  if (e.target.closest('[data-convert-all]')) { convertDependencies(); return; }
   const row = e.target.closest('[data-path]');
   if (row && row.dataset.path !== state.active) show(row.dataset.path);
 });
@@ -1280,18 +1287,19 @@ function result(out) {
   const noted = [clarity && `${clarity} kept in Clarity`, deployment && 'code run at deployment kept in Clarity', out.migrations && `${out.migrations} migrated`].filter(Boolean);
   return `${counted(inLucid + clarity, 'definition')}, ${check}${noted.length ? `; ${noted.join(', ')}` : ''}`;
 }
-// The files that a conversion into this project writes and removes, written in the page, the
-// Lucid among those that a conversion wrote (`converted`, step 17l); the path of the Lucid.
-function applyConversion(out) {
-  const files = out.files.filter(([path]) => allowed(path));
-  for (const path of out.removed) state.files.delete(path);
-  for (const [path, text] of files) {
-    const file = state.files.get(path);
+// The files that a conversion into this project writes and removes, written in the page, or in
+// the copy of *Convert all to Lucid* (step 17n), the Lucid among those that a conversion wrote
+// (`converted`, step 17l); the path of the Lucid.
+function applyConversion(out, files = state.files, converted = state.converted) {
+  const written = out.files.filter(([path]) => allowed(path));
+  for (const path of out.removed) files.delete(path);
+  for (const [path, text] of written) {
+    const file = files.get(path);
     if (file) Object.assign(file, { text, start: 0, end: 0, scroll: 0 });
-    else state.files.set(path, { text, start: 0, end: 0, scroll: 0, left: 0 });
+    else files.set(path, { text, start: 0, end: 0, scroll: 0, left: 0 });
   }
-  state.converted[files[1][0]] = hashOf(files[1][1]);
-  return files[1][0];
+  converted[written[1][0]] = hashOf(written[1][1]);
+  return written[1][0];
 }
 // The conversion in this project (step 17j), as `lucidc import --into` writes it: its files
 // written, those that it replaces removed, the Lucid in the editor and its Clarity beside it;
@@ -1539,31 +1547,28 @@ async function convertContract(target, { form = false, deps = false, version = n
   if (deps) await convertDependencies(note);
 }
 
-// *Convert its N dependencies too* (step 17l), under what the project is, when a contract that
-// *Convert a contract…* converted from its id has its original beside it: its Clarity dependencies converted in this project at their
-// ids, as *Convert in this project* converts each, in one go. The contracts that use others first,
-// the order in which Clarinet deploys them, which the import refuses otherwise (its refusal puts the
-// one refused after its user, and is never said); the original first out of the project, which
-// Clarinet cannot deploy after them (an older epoch, while the Lucid deploys in 4.1). Its progress
-// on the message line, with *Cancel*; one message, one *Undo*; a refusal or *Cancel* leaves the
-// project as it was. Not the default: a contract may have hundreds of dependencies.
+// *Convert all to Lucid* (step 17n), at the right of the heading *Dependencies* of the list, beside
+// the select of the files on a narrow screen, in any project: its deployed Clarity dependencies
+// converted in it at their ids, as *Convert in this project* converts each, in one go. It is
+// *Convert its N dependencies too* of step 17l, which only a project converted from an id offered.
+// The contracts that use others first, the order in which Clarinet deploys them, which the import
+// refuses otherwise (its refusal puts the one refused after its user, and is never said); before
+// them, the original of a contract converted beside it out of the project, its interface kept,
+// which Clarinet cannot deploy after them (an older epoch, while the Lucid deploys in 4.1). On a
+// copy of the files, which the project takes at the end: until then the page, its build, Clarinet
+// and the storage have the project as it was, and the editor is read-only; a refusal, *Cancel* or a
+// change of the project meanwhile leaves it so. Its progress on the message line, with *Cancel*;
+// one message, one *Undo*. Not the default: a contract may have hundreds of dependencies.
 function dependenciesOf() {
-  const all = lists();
-  const deployed = [...all].filter(([p, e]) => e.list === 'dependencies' && e.name.includes('.') && state.files.has(p));
-  for (const [path, entry] of all) {
-    const id = entry.list === 'contracts' && /^\/\/ Imported from (S[0-9A-Z]+\.[A-Za-z][\w-]*)\.\n/.exec(textOf(path) ?? '')?.[1];
-    const original = id && deployed.find(([, e]) => e.name === id);
-    const deps = deployed.filter(([, e]) => e.name !== id).map(([p, e]) => ({ path: p, id: e.name }));
-    if (original && deps.length) return { id, path, original: original[0], deps };
-  }
-  return null;
+  const found = dependenciesToConvert(texts(), lists());
+  return found.deps.length ? found : null;
 }
 // The contracts that use others before those, each source read for the ids it names, `'SP….name`,
 // or `.name` of its deployer: more than it uses, which orders them the same.
-function usersFirst(deps) {
+function usersFirst(deps, text) {
   const named = d => {
     const issuer = d.id.slice(0, d.id.indexOf('.'));
-    return new Set([...textOf(d.path).matchAll(/(?:'(S[0-9A-Z]+))?\.([A-Za-z][\w-]*)/g)].map(([, a, n]) => `${a ?? issuer}.${n}`));
+    return new Set([...text(d.path).matchAll(/(?:'(S[0-9A-Z]+))?\.([A-Za-z][\w-]*)/g)].map(([, a, n]) => `${a ?? issuer}.${n}`));
   };
   const uses = new Map(deps.map(d => [d.id, named(d)]));
   const order = [], left = [...deps];
@@ -1574,58 +1579,56 @@ function usersFirst(deps) {
   }
   return order;
 }
-// The project as it was before an action that changed several files, without a message.
-function restore(s) {
-  state.files = s.files;
-  state.origin = s.origin;
-  state.converted = s.converted;
-  state.project = s.project;
-  store(storedKey(), s.stored);
-  paintAbout();
-  state.active = null;
-  show(s.active);
-  invalidate();
-  compile();
-  writeHash();
-}
 async function convertDependencies(note = '') {
   const found = dependenciesOf();
   if (!found || converting) return;
-  const run = converting = { controller: new AbortController() };
+  const run = converting = { controller: new AbortController(), all: true };
   const kept = snapshot();
   const started = performance.now();
-  const contract = short(found.id);
   const total = found.deps.length;
-  convertDepsButton.disabled = true;
-  run.cancelled = () => {
-    convertDepsButton.disabled = false;
-    restore(kept);
+  // The copy that the conversion writes, and what a conversion wrote in it.
+  const work = new Map([...kept.files].map(([path, f]) => [path, { ...f }]));
+  const converted = { ...kept.converted };
+  convertButton.disabled = true;
+  paintFiles();
+  run.cancelled = said => {
+    paintFiles();
+    if (!said) return;
     say('Conversion cancelled: nothing changed.');
+    [...root.querySelectorAll('[data-convert-all]')].find(b => b.offsetParent)?.focus();
   };
   const cancel = { label: 'Cancel', run: () => cancelConvert(true) };
-  let failure = null, definitions = 0, same = true, done = 0;
-  const entry = lists().get(found.original);
-  const refused = editManifest({ remove: ['dependencies', entry.index] });
-  if (refused) failure = `lucid.json could not be edited (${refused}).`;
-  else {
-    // Its interface kept, `deps/ID.json`, as a conversion into the project keeps it (step 17m).
-    const beside = found.original.replace(/\.clar$/, '.json'), interfaceKept = `deps/${found.id}.json`;
-    state.files.delete(found.original);
-    if (beside !== interfaceKept && state.files.has(beside)) {
-      state.files.set(interfaceKept, state.files.get(beside));
-      state.files.delete(beside);
+  let failure = null, definitions = 0, same = 0, done = 0;
+  // The file that each one converted or gone leaves in its place: its Lucid.
+  const lucidOf = new Map();
+  // The originals out first, the last entry first; each interface kept, `deps/ID.json` (step 17m).
+  const all = lists();
+  let manifest = work.get('lucid.json').text;
+  for (const o of [...found.left].sort((a, b) => all.get(b.path).index - all.get(a.path).index)) {
+    const edited = lucidc.edit({ manifest, remove: ['dependencies', all.get(o.path).index] });
+    if (edited.error) { failure = `lucid.json could not be edited (${edited.error.replace(/^lucid\.json: /, '')}).`; break; }
+    manifest = edited.manifest;
+    const beside = o.path.replace(/\.clar$/, '.json'), interfaceKept = `deps/${o.id}.json`;
+    work.delete(o.path);
+    if (beside !== interfaceKept && work.has(beside)) {
+      work.set(interfaceKept, work.get(beside));
+      work.delete(beside);
     }
+    lucidOf.set(o.path, [...work].find(([path, f]) => path.endsWith('.luc') && f.text.startsWith(`// Imported from ${o.id}.\n`))?.[0]);
   }
-  const queue = failure ? [] : usersFirst(found.deps);
+  work.get('lucid.json').text = manifest;
+  const queue = failure ? [] : usersFirst(found.deps, path => work.get(path).text);
   let tries = 0;
   try {
     while (queue.length) {
       const d = queue.shift();
-      say(`Converting the dependencies of ${contract}: ${done + 1} of ${total}, ${short(d.id)}…`, { undo: cancel });
+      const at = `Converting the dependencies: ${done + 1} of ${total}`;
+      say(`${at}, ${short(d.id)}…`, { undo: cancel });
       // The page paints, and *Cancel* answers, between two conversions.
       await new Promise(go => setTimeout(go));
       if (converting !== run) return;
-      const { out } = await imported({ import: d.id, into: Object.fromEntries(texts()) }, run, o => say(`Converting the dependencies of ${contract}: ${fetchingText(o).replace(/^F/, 'f')}`, { undo: cancel }));
+      const into = Object.fromEntries([...work].map(([path, f]) => [path, f.text]));
+      const { out } = await imported({ import: d.id, into }, run, o => say(`${at}, ${fetchingText(o).replace(/^F/, 'f')}`, { undo: cancel }));
       if (out.diagnostics) {
         // A contract that uses it, converted first.
         const user = /^`(S[^`]+)` \(epoch [^)]+\) uses `[^`]+`: convert/.exec(out.diagnostics[0].message)?.[1];
@@ -1635,9 +1638,9 @@ async function convertDependencies(note = '') {
         failure = `${short(d.id)}${line ? `, line ${line}` : ''}: ${message}.`;
         break;
       }
-      applyConversion(out);
+      lucidOf.set(d.path, applyConversion(out, work, converted));
       definitions += out.definitions.lucid + out.definitions.clarity;
-      same &&= out.interface.same === true;
+      if (out.interface.same === true) same++;
       done++;
     }
   } catch (e) {
@@ -1646,25 +1649,36 @@ async function convertDependencies(note = '') {
   }
   if (converting !== run) return;
   converting = null;
-  convertDepsButton.disabled = false;
+  convertButton.disabled = false;
+  // Changed meanwhile by an action that does not cancel it: not written over.
+  if (!failure && (state.files.size !== kept.files.size || [...state.files].some(([path, f]) => kept.files.get(path)?.text !== f.text))) failure = 'the project changed meanwhile.';
   if (failure) {
-    restore(kept);
+    paintFiles();
     say(`Not converted: ${failure}`, { tone: 'error' });
     return;
   }
+  // The link of a conversion from an id, `&deps`, while it was the link of the project (step 17l).
+  const p = state.project, live = p?.convert?.hash === changesHash(edits());
+  state.files = work;
+  state.converted = converted;
   state.timings.dependencies = { took: performance.now() - started, contracts: total };
-  if (state.project?.convert) state.project = { ...state.project, convert: { ...state.project.convert, deps: true, hash: changesHash(edits()) } };
+  if (p?.convert && found.left.length) state.project = { ...p, convert: { ...p.convert, deps: true, hash: live ? changesHash(edits()) : p.convert.hash } };
   paintAbout();
-  // The file in the editor, or the contract converted when it was the original.
-  const active = state.files.has(state.active) ? state.active : found.path;
+  // The file in the editor, or the Lucid in its place; the focus, which the button had, on *Undo*.
+  const active = work.has(state.active) ? state.active : lucidOf.get(state.active) ?? ordered(work.keys())[0];
+  const focus = !document.activeElement || document.activeElement === document.body || document.activeElement.matches('[data-convert-all], [data-status] *');
   state.active = null;
   show(active);
   changed();
-  say(`Converted ${total === 1 ? 'the dependency' : `the ${total} dependencies`} of ${contract}: ${counted(definitions, 'definition')}, ${same ? `same interface${total === 1 ? '' : 's'}` : 'another interface'}; its original left the project${note}`, { undo: kept, lints: true });
+  const what = total === 1 ? `${short(found.deps[0].id)} at its id` : `the ${total} dependencies at their ids`;
+  const iface = same === total ? `same interface${total === 1 ? '' : 's'}` : total === 1 ? 'another interface' : `${total - same} of ${total} with another interface`;
+  const gone = found.left.length ? `; the original${found.left.length === 1 ? '' : 's'} ${found.left.map(o => short(o.id)).join(', ')} left the project` : '';
+  say(`Converted ${what}: ${counted(definitions, 'definition')}, ${iface}${gone}${note}`, { undo: kept, lints: true });
+  if (focus) statusBox.querySelector('[data-undo]')?.focus();
   invalidate();
   compile();
 }
-convertDepsButton.addEventListener('click', () => convertDependencies());
+convertAllButton.addEventListener('click', () => convertDependencies());
 
 // ---------------------------------------------------------------- compiling
 function compile() {
@@ -2554,8 +2568,8 @@ function startDeployed(asked = '') {
   if (out?.problem) refuse(newForm, out.problem);
 }
 // The title of the page, the project's name or the example's (step 17l, D5).
-// What the project is, under Files: its example's text; once *Convert its dependencies too* took
-// the original out, the dependencies converted with it (step 17m).
+// What the project is, under Files: its example's text; once *Convert all to Lucid* took the
+// original out, the dependencies converted with it (steps 17m, 17n).
 function paintAbout() {
   const example = state.example;
   const what = state.project?.convert?.deps ? example.what.replace('the original beside it', 'with its dependencies') : example.what;

@@ -75,10 +75,10 @@ const label = key => data.examples.find(e => e.key === key).label;
     <section class="pg-panel pg-files" aria-labelledby="pg-files-title" data-hides>
       <div class="pg-head"><h2 class="pg-files__title" id="pg-files-title">Files</h2></div>
       <p class="pg-about" data-about title={example.what.replace(/`/g, '')} set:html={about(example)} />
-      <div class="pg-files__convert" data-hidden-by-form><button type="button" class="pg-btn pg-btn--small" data-convert-deps title="Convert its Clarity dependencies to Lucid, at their ids" data-ready disabled hidden></button></div>
-      <label class="pg-filepick"><span class="pg-sr">File in the editor</span>
-        <select id="pg-file" set:html={fileOptions(files, active)} />
-      </label>
+      <div class="pg-filepick">
+        <label><span class="pg-sr">File in the editor</span><select id="pg-file" set:html={fileOptions(files, active)} /></label>
+        <button type="button" class="pg-btn pg-btn--small" data-convert-all disabled hidden></button>
+      </div>
       <div class="pg-filelists" data-files set:html={fileRows(files, active)} />
       <div class="pg-files__actions" data-hidden-by-form>
         <button type="button" class="pg-btn pg-btn--small" data-new-contract data-ready disabled>New contract</button>
