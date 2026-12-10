@@ -30,7 +30,7 @@
 // Usage: node import.mjs [cases|corpus|command]: the three parts, or one.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {cpSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {initSimnet} from '@stacks/clarinet-sdk';
@@ -269,6 +269,8 @@ async function theCases() {
 // ---- 2. The corpus ----
 
 function equivalence(env, label) {
+  // corpus/equivalence.mjs takes the Clarinet SDK of tests/node_modules through a link, as corpus/check.sh makes it.
+  if (!existsSync(join(corpus, 'node_modules'))) symlinkSync(join('..', 'tests', 'node_modules'), join(corpus, 'node_modules'));
   const r = spawnSync('node', [join(corpus, 'equivalence.mjs')], {cwd: corpus, encoding: 'utf8', env: {...process.env, LUCIDC: compiler, ...env}});
   if (r.status !== 0 && !env.PORTS) {
     console.log(r.stdout.split('\n').slice(-40).join('\n') + r.stderr);
