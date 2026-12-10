@@ -12,7 +12,9 @@
 // definition (Clarity 7 refuses the first, its VM the second). What Lucid cannot write goes,
 // whole, into a `clarity { }` block, migrated to Clarity 7, under a `// lucidc import: <reason>`
 // line: a fallback per definition (D6), the rest in Lucid, calling and called by the definitions
-// of the blocks by name.
+// of the blocks by name. Since step 17l, what the import did is said in the code, at its line,
+// and nowhere else: a migration under the same mark, above the statement or the block that holds
+// it, and a constant renamed beyond the rule of Naming by its name in the original.
 //
 // How it works: the source is read by the reader of `clarity` blocks (lexer.rs,
 // `clarity_source`), with its `;;` comments and its tuples split at `:` and `,`. Each definition
@@ -297,7 +299,7 @@ fn of_deployer(source: &str, deployer: &str, own: &str) -> String {
     out
 }
 
-// The line in the Lucid of each note (step 17e, `IMPORT.md`). The formatter keeps the
+// The line in the Lucid of each note (step 17e), which the report gives. The formatter keeps the
 // declarations of the text written in their order, so the declaration that holds a form is found
 // among those of the Lucid parsed; a `clarity` block keeps its lines, so a line in it is the line
 // of the original counted from its first form; in Lucid, a migration stands where the text it
@@ -346,7 +348,15 @@ fn lucid_lines(plan: &Plan, decls: &[Decl], lucid: &str, notes: &mut [Note]) {
         if let Some(marker) = marker {
             let n = placed.entry((k, marker.clone())).or_insert(0);
             let text = &lucid[decl.at..decl.end.max(decl.at).min(lucid.len())];
-            if let Some((offset, _)) = text.match_indices(marker.as_str()).nth(*n) {
+            // Not in the comment that says the migration (step 17l): in the code under it.
+            let code = |at: &usize| {
+                let start = text[..*at].rfind('\n').map_or(0, |i| i + 1);
+                !text[start..].trim_start().starts_with("//")
+            };
+            let mut found = text
+                .match_indices(marker.as_str())
+                .filter(|(at, _)| code(at));
+            if let Some((offset, _)) = found.nth(*n) {
                 note.lucid_line = lines.line(decl.at + offset);
             }
             *n += 1;
@@ -1332,7 +1342,7 @@ fn label_of(name: &str) -> String {
 // separator uppercased whole (`sBTC` gives `SBTC`, `stSTXbtc` gives `STSTXBTC`), its words being
 // no business of the import; any other converted word by word (`err-owner-only` gives
 // `ERR_OWNER_ONLY`), `C_` before one that does not start with a letter.
-fn constant_of(name: &str) -> String {
+pub(crate) fn constant_of(name: &str) -> String {
     if names::is_constant(name) {
         return name.to_owned();
     }
@@ -1346,6 +1356,14 @@ fn constant_of(name: &str) -> String {
     } else {
         format!("C_{s}")
     }
+}
+// Whether the constant `clarity`, published as `published`, is renamed beyond the rule of Naming
+// (step 17l): more than each `-` written `_` of a name in lowercase or in capitals, `sBTC` published
+// `SBTC` or `T_atALEX` published `T_AT_ALEX`, which a comment at its declaration then says;
+// `err-too-big` published `ERR_TOO_BIG` follows the rule, and has none.
+fn renamed(clarity: &str, published: &str) -> bool {
+    let kebab = published.replace('_', "-");
+    clarity != published && clarity != kebab && clarity != kebab.to_ascii_lowercase()
 }
 // The first spelling `base`, `base_2`, `base_3`… that `taken` refuses.
 fn fresh_spelling(base: &str, taken: &dyn Fn(&str) -> bool) -> String {
@@ -1824,6 +1842,9 @@ impl<'p> Pass<'p> {
             *used = true;
         }
         let mut edits: Vec<(At, At, String)> = vec![];
+        // Above the block, its reason, then what its migrations changed and the constants it
+        // renames beyond the rule of Naming (step 17l).
+        let mut above = vec![format!("// {MARK}: {}", reason.replace('\n', " "))];
         for form in &plan.forms[first..=last] {
             let mut m = Migrate {
                 pass: self,
@@ -1836,6 +1857,17 @@ impl<'p> Pass<'p> {
                 edits: e, notes, ..
             } = m;
             edits.extend(e);
+            for n in &notes {
+                let line = format!("// {MARK}: {}", n.reason);
+                if !above.contains(&line) {
+                    above.push(line);
+                }
+            }
+            if let Some(("define-constant", name)) = defined(form) {
+                if let Some(d) = plan.def(name).filter(|d| renamed(&d.clarity, &d.published)) {
+                    above.push(format!("// {} in the original", d.clarity));
+                }
+            }
             self.notes.extend(notes);
             let name = defined(form).map(|(_, n)| n.to_owned());
             self.notes.push(Note {
@@ -1873,10 +1905,9 @@ impl<'p> Pass<'p> {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        let reason = reason.replace('\n', " ");
         // The closing brace at the indentation of the contract's declarations: the formatter
         // keeps a block as written.
-        Ok(format!("// {MARK}: {reason}\nclarity {{\n{raw}\n    }}"))
+        Ok(format!("{}\nclarity {{\n{raw}\n    }}", above.join("\n")))
     }
 
     // ---- Declarations ----
@@ -1948,9 +1979,13 @@ impl<'p> Pass<'p> {
             DefKind::Trait => self.define_trait(form, def)?,
             DefKind::Function(visibility) => self.function(form, def, visibility, &attribute)?,
         };
-        // The comments inside a declaration that holds no statement stand before it.
+        // The comments inside a declaration that holds no statement stand before it; then a
+        // constant renamed beyond the rule of Naming says its name in the original (step 17l).
         let mut lines = self.claim(end(form));
         lines.append(&mut self.pending);
+        if def.kind == DefKind::Const && renamed(&def.clarity, &def.published) {
+            lines.push(format!("// {} in the original", def.clarity));
+        }
         lines.push(text);
         Ok(lines.join("\n"))
     }
@@ -3333,6 +3368,12 @@ impl<'p> Pass<'p> {
             definition: name,
             reason: reason.to_owned(),
         });
+        // What changed, above the statement that holds it (step 17l); `as-contract` has its own
+        // line, which asks for the allowances.
+        let line = format!("// {MARK}: {reason}");
+        if reason != AS_CONTRACT_NOTE && !self.pending.contains(&line) {
+            self.pending.push(line);
+        }
     }
 
     // Whether a form gives a response, when it is known.
@@ -4121,9 +4162,16 @@ mod tests {
             "@name(\"s-btc\") const S_BTC_2 = 6;",
             "const S_BTC = 7;",
             "STSTXBTC + ZUSDC + SBTC + S_BTC_2 + S_BTC",
+            // A rename beyond each `-` written `_` says the name in the original, at its
+            // declaration; `err-owner-only` follows the rule of Naming (step 17l).
+            "    // stSTXbtc in the original\n    const STSTXBTC = 2;",
+            "    // zUSDC in the original\n    const ZUSDC = 3;",
         ] {
             assert!(out.contains(written), "{written}\n{out}");
         }
+        assert_eq!(out.matches("in the original").count(), 2, "{out}");
+        assert!(renamed("T_atALEX", "T_AT_ALEX") && renamed("sBTC", "SBTC"));
+        assert!(!renamed("err-x", "ERR_X") && !renamed("ERR-X", "ERR_X") && !renamed("X", "X"));
         let constant =
             |clarity: &str, lucid: &str, published: &str, taken: Option<&str>| Constant {
                 clarity: clarity.into(),
@@ -4523,6 +4571,22 @@ mod tests {
             "{}",
             out.lucid
         );
+        // What each migration changed, in a comment above the statement or the block that holds
+        // it (step 17l), the line of the note on the code.
+        let migrated = "// lucidc import: `block-height` (Clarity 1–2) written";
+        let above = |n: usize| lines[out.notes[n].lucid_line - 2].trim();
+        assert!(above(3).starts_with(&format!("{migrated} `block.tenure_height`")));
+        assert!(above(4).starts_with("// lucidc import: was `as-contract`"));
+        let block = lines
+            .iter()
+            .position(|l| l.trim() == "clarity {")
+            .expect("a block");
+        assert!(lines[block - 1]
+            .trim()
+            .starts_with(&format!("{migrated} `tenure-height`")));
+        assert!(lines[block - 2]
+            .trim()
+            .starts_with("// lucidc import: code run at deployment"));
     }
 
     // What importing Zest Protocol found (step 17h): the names of other contracts as they publish

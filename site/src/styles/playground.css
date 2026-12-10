@@ -64,6 +64,8 @@
 button.pg-tab { cursor: pointer; }
 .pg-tab[aria-selected='true'] { color: var(--lx-ink); border-bottom-color: var(--lx-brand); }
 button.pg-tab:hover { color: var(--lx-ink); }
+/* A contract converted whose interface is still the original's, as the build computes it. */
+.pg-tab__mark { margin-left: 6px; font-size: 0.6875rem; font-weight: 600; color: var(--lx-ok); }
 .pg-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Positioned, so that a text for screen readers inside it stays clipped by it. */
 .pg-scroll { position: relative; overflow: auto; flex: 1; min-height: 0; background: var(--lx-surface); }
@@ -96,6 +98,9 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-file--missing .pg-file__kind { color: var(--lx-err); }
 .pg-missing .pg-btn { flex: none; }
 .pg-files__actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 16px 12px; }
+/* *Convert its N dependencies too*, under what the project is, a contract converted (step 17l). */
+.pg-files__convert { flex: none; padding: 0 16px; }
+.pg-files__convert .pg-btn { margin-bottom: 6px; text-align: left; line-height: 1.3; }
 .pg-form { display: grid; gap: 6px; padding: 6px 16px 12px; font-size: 0.75rem; }
 .pg-form__label { font-weight: 600; color: var(--lx-ink); font-size: 0.8125rem; }
 .pg-form__input { font: 0.8125rem/1.2 var(--lx-mono); color: var(--lx-ink); background: var(--lx-bg); border: 1px solid var(--lx-rule-strong); border-radius: 6px; padding: 6px 8px; min-width: 0; }
@@ -106,7 +111,10 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-form__progress { margin: 0; line-height: 1.4; color: var(--lx-ink-2); overflow-wrap: anywhere; text-wrap: pretty; }
 .pg-form.is-fetching .pg-form__progress::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--lx-warn); animation: pg-pulse 1s ease-in-out infinite alternate; }
 @keyframes pg-pulse { from { opacity: 0.35; } }
-.pg-form__actions { display: flex; gap: 6px; }
+.pg-form__actions { display: flex; flex-wrap: wrap; gap: 6px; }
+/* *Convert a contract…*: one field, an id or Clarity, which grows with what is pasted, up to a
+   few lines (step 17l). */
+.pg-form__area { resize: vertical; min-height: 4.2em; max-height: 14em; line-height: 1.4; overflow-wrap: anywhere; overflow: auto; }
 
 /* The editor: the head of its file, what it is and its actions, or a form: rename, convert. */
 .pg-source { grid-area: source; position: relative; }
@@ -167,6 +175,9 @@ button.pg-tab:hover { color: var(--lx-ink); }
 /* Problems, a tab beside the run (step 17k); a problem the same as the one above it shows only
    where it stands. */
 .pg-list { list-style: none; margin: 0; padding: 4px 0; font-size: 0.875rem; }
+/* Lints on the original of a contract as its conversion wrote it (step 17l), above them. */
+.pg-problems__head { margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--lx-rule); font-size: 0.8125rem; color: var(--lx-ink-2); }
+.pg-problems__head a { color: var(--lx-ink-2); }
 .pg-list li + li { border-top: 1px solid var(--lx-rule); }
 .pg-list button { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; width: 100%; text-align: left; padding: 8px 16px; background: none; border: 0; font: inherit; color: inherit; cursor: pointer; }
 .pg-list button:hover:not(:disabled) { background: var(--lx-bg); }

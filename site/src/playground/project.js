@@ -8,8 +8,7 @@
 // the build leaves out until it is added. A `.clar` that it lists in `dependencies` is a Clarity
 // dependency, and the `.json` beside it its interface. A deployed contract that it lists, named
 // `ADDRESS.name`, whose source or interface the project lacks, is listed as missing, with *Fetch*
-// (v0.16, step 16b-3). A `.md` is notes, which the build does not read: `IMPORT.md`, what `lucidc
-// import` did (v0.17, step 17g).
+// (v0.16, step 16b-3). A `.md` is notes, which the build does not read.
 //
 // The list shows a contract by its name, `v0-vault-sbtc`, the id `SP….v0-vault-sbtc` in its title
 // (v0.17, step 17k); the dependencies under their own heading, a deployed one read-only, the
@@ -90,7 +89,7 @@ export function kindOf(path, text, lists) {
   }
   if (path.endsWith('.json') && lists.get(path.replace(/\.json$/, '.clar'))?.list === 'dependencies') return { kind: 'interface', text: 'interface of a dependency' };
   if (path.endsWith('.clar')) return { kind: 'clarity', text: 'Clarity, not in lucid.json' };
-  if (path.endsWith('.md')) return { kind: 'file', text: path === 'IMPORT.md' ? 'what lucidc import did' : 'notes' };
+  if (path.endsWith('.md')) return { kind: 'file', text: 'notes' };
   return { kind: 'file', text: 'JSON' };
 }
 // The deployed contracts that the manifest lists and whose files the project lacks, its source or
@@ -110,8 +109,9 @@ export function missing(files, manifest = readManifest(files.get('lucid.json')))
 // The paths of a project in the order of the list: the manifest, then the others by path.
 export const ordered = paths => [...paths].sort((a, b) => (a === 'lucid.json' ? -1 : b === 'lucid.json' ? 1 : a < b ? -1 : a > b ? 1 : 0));
 export const counted = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
-// What a file holds of the problems, in words: `2 errors`, `1 warning`.
-export const problemsText = c => c ? (c.errors ? counted(c.errors, 'error') : counted(c.warnings, 'warning')) : '';
+// What a file holds of the problems, in words: `2 errors`, `1 warning`; `12 lints` in a file as a
+// conversion wrote it, whose warnings are lints on the original (`lints`, v0.17, step 17l).
+export const problemsText = c => c ? (c.errors ? counted(c.errors, 'error') : counted(c.warnings, c.lints ? 'lint' : 'warning')) : '';
 
 // The files that the list shows, in its order, each with what it is: the project's, then the
 // dependencies (`dependency`); not the interface beside a dependency.

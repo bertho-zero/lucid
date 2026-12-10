@@ -75,6 +75,7 @@ const label = key => data.examples.find(e => e.key === key).label;
     <section class="pg-panel pg-files" aria-labelledby="pg-files-title" data-hides>
       <div class="pg-head"><h2 class="pg-files__title" id="pg-files-title">Files</h2></div>
       <p class="pg-about" data-about title={example.what.replace(/`/g, '')} set:html={about(example)} />
+      <div class="pg-files__convert" data-hidden-by-form><button type="button" class="pg-btn pg-btn--small" data-convert-deps title="Convert its Clarity dependencies to Lucid, at their ids" data-ready disabled hidden></button></div>
       <label class="pg-filepick"><span class="pg-sr">File in the editor</span>
         <select id="pg-file" set:html={fileOptions(files, active)} />
       </label>
@@ -84,6 +85,25 @@ const label = key => data.examples.find(e => e.key === key).label;
         <button type="button" class="pg-btn pg-btn--small" data-new-file data-ready disabled>New file</button>
         <button type="button" class="pg-btn pg-btn--small" data-add-dependency data-ready disabled>Add dependency</button>
       </div>
+      <form class="pg-form pg-source-form" data-convert-contract hidden aria-labelledby="pg-contract-label">
+        <label class="pg-form__label" id="pg-contract-label" for="pg-contract-input" data-form-label>Convert a contract</label>
+        <textarea class="pg-form__input pg-form__area" id="pg-contract-input" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="SP….name, or its Clarity" aria-describedby="pg-contract-hint pg-contract-error"></textarea>
+        <p class="pg-form__hint" id="pg-contract-hint" data-form-hint></p>
+        <label class="pg-convert__version" data-source-version hidden><span>Version</span>
+          <select class="pg-form__input pg-form__select" id="pg-contract-version" aria-describedby="pg-contract-error">
+            <option value="">Clarity…</option>
+            {[1, 2, 3, 4, 5, 6, 7].map(n => <option value={n}>Clarity {n}</option>)}
+          </select>
+        </label>
+        <p class="pg-form__error" id="pg-contract-error" data-form-error role="alert" hidden></p>
+        <p class="pg-form__progress" data-form-progress role="status" hidden></p>
+        <div class="pg-form__actions">
+          <button type="submit" class="pg-btn pg-btn--primary pg-btn--small" data-form-submit>Convert</button>
+          <button type="button" class="pg-btn pg-btn--small" data-open-clar>Open .clar…</button>
+          <button type="button" class="pg-btn pg-btn--small" data-form-cancel>Cancel</button>
+        </div>
+        <input type="file" accept=".clar" hidden data-clar-file>
+      </form>
       <form class="pg-form" data-new hidden>
         <label class="pg-form__label" for="pg-new-input" data-form-label>New contract</label>
         <input class="pg-form__input" id="pg-new-input" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="pg-new-hint pg-new-error">
@@ -175,7 +195,7 @@ const label = key => data.examples.find(e => e.key === key).label;
       <div class="pg-scroll pg-runbox" id="pg-run-panel" role="tabpanel" aria-labelledby="pg-tab-run" data-run data-sdk-version={sdkVersion} data-sdk-gzip={sdkGzip} data-check-gzip={checkGzip} data-clarinet-gzip={clarinetGzip}>
         <p>Clarinet loads once the project is built: its check ({checkGzip}), then its SDK ({sdkGzip}).</p>
       </div>
-      <div class="pg-scroll pg-problems" id="pg-problems-panel" role="tabpanel" aria-labelledby="pg-tab-problems" hidden><ul class="pg-list" data-problems></ul><p class="pg-empty" data-problems-empty>No problems.</p></div>
+      <div class="pg-scroll pg-problems" id="pg-problems-panel" role="tabpanel" aria-labelledby="pg-tab-problems" hidden><p class="pg-problems__head" data-problems-head hidden></p><ul class="pg-list" data-problems></ul><p class="pg-empty" data-problems-empty>No problems.</p></div>
     </section>
 
     <p class="pg-foot">

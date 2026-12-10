@@ -6,8 +6,8 @@
 // The examples (v0.16, step 16b-2): the templates of `lucidc new`, written here by running it, and
 // Token, Asset Reader and Fallback, each a project of one contract laid out as the template
 // `token` is; and what a new project of the visitor starts from (v0.17, step 17j): an empty
-// project, the same to start from a deployed contract, a Clarity file to convert to Lucid, and the
-// project that a conversion to a new project writes (step 17g). A
+// project, the same to call a deployed contract, and the project that a conversion to a new
+// project writes (step 17g), which *Convert a contract…* starts from (step 17l). A
 // project is its files by their path from the folder of its manifest (`lucid.json`, `src/…`),
 // what the page edits and builds, and the files that `lucidc new` adds beside them (`.gitignore`,
 // `README.md`), which only the download holds. Their manifests leave out the
@@ -39,27 +39,6 @@ const split = files => {
   for (const [path, text] of Object.entries(files)) (isProject(path) ? project : extras)[path] = text;
   return { project, extras };
 };
-
-// The Clarity file of *Clarity file…*, to convert to Lucid (v0.17, step 17g): the counter of
-// docs/import.md, in Clarity 2, whose code run at deployment stays in a `clarity { }` block and
-// whose `block-height` is migrated.
-const CLARITY_FILE = `;; A counter (Clarity 2).
-(define-constant err-too-big (err u100))
-(define-data-var count uint u0)
-(define-data-var started uint u0)
-
-;; Run once, at deployment.
-(var-set started block-height)
-
-(define-public (add (n uint))
-  (begin
-    (asserts! (< n u10) err-too-big)
-    (var-set count (+ (var-get count) n))
-    (ok (var-get count))))
-
-(define-read-only (age)
-  (- block-height (var-get started)))
-`;
 
 // The name of each template in the select of the page, which says what it holds; its id is in
 // the link and in the description under the files.
@@ -152,14 +131,12 @@ export async function playgroundData() {
     });
   }
   // What a new project starts from (*New project*, step 17j): the project of the template token
-  // with one contract, Main, empty as *New contract* writes one; once as it is, once to start from
-  // a deployed contract, which the page fetches into it, a new project made only once fetched
-  // (`fetches`, step 17k), and once with a Clarity file beside it,
-  // contract.clar, to convert to Lucid, the form of *Convert to Lucid* open on it to ask its version
-  // (`converts`). Then what *Convert to a new project* starts from (`converted`), which it writes as
-  // `lucidc import` writes it: lucid.json, its contract and IMPORT.md, which the page holds, and the
-  // .gitignore, which only the download holds. None is in the select: each new project is the
-  // visitor's.
+  // with one contract, Main, empty as *New contract* writes one; once as it is, once to call a
+  // deployed contract, which the page fetches into it, a new project made only once fetched
+  // (`fetches`, step 17k). Then what a conversion to a new project starts from (`converted`), *Convert
+  // a contract…* (step 17l) or *In a new project*, which it writes as `lucidc import` writes it:
+  // lucid.json and its contract, which the page holds, and the .gitignore, which only the download
+  // holds. None is in the select: each new project is the visitor's.
   const mainEntry = '{ "name": "main", "source": "src/Main.luc" }';
   const blank = { 'lucid.json': token.files['lucid.json'].replace(coinEntry, mainEntry), 'src/Main.luc': 'contract Main {\n    \n}\n' };
   if (!blank['lucid.json'].includes(mainEntry)) throw new Error('site: the manifest of the template token changed: update lib/playground.mjs');
@@ -167,16 +144,14 @@ export async function playgroundData() {
   const docs = '[Docs](../docs/import/#in-the-playground)';
   const starts = [
     ['empty', 'Empty project', 'lucid.json and one empty contract, src/Main.luc.', 'started from an empty project'],
-    ['deployed', 'From a deployed contract…', `A deployed contract, to call or to convert to Lucid. ${docs}`, 'started from a deployed contract'],
-    ['clarity', 'Clarity file…', `Paste a contract in contract.clar, then convert it to Lucid. ${docs}`, 'started from a Clarity file'],
+    ['deployed', 'Call a deployed contract…', 'A deployed contract and those it names, to call. [Docs](../docs/project/#fetching-a-deployed-contract)', 'started from a deployed contract'],
     ['converted', 'Converted to Lucid', `A contract converted to Lucid, the original beside it. ${docs}`, 'converted to Lucid'],
   ];
   for (const [slug, label, what, how] of starts) {
     const readme = token.files['README.md'].replace(/^# token\n\nA Lucid project from the template `token` of `lucidc new`: [^\n]+\n/, `# ${slug}\n\nA Lucid project from the playground of Lucid, ${how}.\n`);
-    const files = slug === 'clarity' ? { ...blank, 'contract.clar': CLARITY_FILE } : { ...blank };
     const extras = slug === 'converted' ? { '.gitignore': split(token.files).extras['.gitignore'] } : { ...split(token.files).extras, 'README.md': readme };
-    const flags = { deployed: { fetches: true }, clarity: { converts: true }, converted: { converted: true } }[slug] ?? {};
-    examples.push({ kind: 'start', key: `example=${slug}`, slug, label, what, files, extras, open: slug === 'clarity' ? 'contract.clar' : 'src/Main.luc', ...flags });
+    const flags = { deployed: { fetches: true }, converted: { converted: true } }[slug] ?? {};
+    examples.push({ kind: 'start', key: `example=${slug}`, slug, label, what, files: { ...blank }, extras, open: 'src/Main.luc', ...flags });
   }
   for (const e of examples) {
     e.key ??= `${e.kind}=${e.slug}`;
@@ -223,8 +198,8 @@ export async function playgroundData() {
     groups: [['Example projects', examples.filter(e => e.kind === 'template').map(e => e.key)], ['Example contracts', examples.filter(e => e.kind === 'example').map(e => e.key)]],
     news: [
       { key: 'new=empty', label: 'Empty', base: 'example=empty', name: 'Empty project' },
-      { key: 'new=deployed', label: 'From a deployed contract…', base: 'example=deployed', name: 'Deployed contract' },
-      { key: 'new=clarity', label: 'Clarity file…', base: 'example=clarity', name: 'Clarity file' },
+      { key: 'new=convert', label: 'Convert a contract…', base: 'example=converted', name: 'Converted contract' },
+      { key: 'new=deployed', label: 'Call a deployed contract…', base: 'example=deployed', name: 'Deployed contract' },
     ],
     grammars: { lucid: lucidGrammar(), clarity: clarityGrammar(), json: json[0] },
     themes: { light: lucidLight, dark: lucidDark },

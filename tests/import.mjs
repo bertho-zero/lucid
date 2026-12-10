@@ -20,8 +20,9 @@
 //   3. the command against a node copied on disk (`file://`, as tests/deps.mjs): a contract
 //      imported with the contract of its deployer that it calls, its project built by `lucidc
 //      build` with Clarinet and deployed, the interface and a call the same; `.name` written by
-//      its id, the contract itself kept, a contract never deployed recorded; IMPORT.md and its
-//      lines; the folder refused when it exists, `--keep-names`, a refusal at its line and a
+//      its id, the contract itself kept, a contract never deployed recorded; where it comes from
+//      on the first line of the Lucid, each block and migration under a comment at its line, no
+//      file of notes (step 17l); the folder refused when it exists, `--keep-names`, a refusal at its line and a
 //      contract not deployed, nothing written; the JSON; a file whose `.feed` is given or missing;
 //      an interface that differs, refused, then written with `--allow-abi-change`; the arguments
 //      refused and the help.
@@ -73,7 +74,7 @@ const fail = (what, message) => {
   failures++;
   console.log(`FAIL ${what}: ${message}`);
 };
-// The line in the Lucid of each note, as IMPORT.md gives it: a definition kept in Clarity at its
+// The line in the Lucid of each note, as the report gives it: a definition kept in Clarity at its
 // `(define-…`, a form run at deployment at the same text as in the original, a migration at what
 // it wrote, in Lucid or in Clarity 7; and, an interface given, the one of the Lucid the same.
 let placed = 0, sameInterfaces = 0;
@@ -409,7 +410,7 @@ async function theCommand() {
   const vault = lucidc(['import', id('vault'), '--api', api]);
   assert.equal(vault.status, 0, vault.stderr);
   assert.equal(vault.stderr, '');
-  assert.deepEqual(readdirSync(join(here, 'vault')).sort(), ['.gitignore', 'IMPORT.md', 'deps', 'lucid.json', 'src']);
+  assert.deepEqual(readdirSync(join(here, 'vault')).sort(), ['.gitignore', 'deps', 'lucid.json', 'src']);
   assert.deepEqual(readdirSync(join(here, 'vault', 'deps')).sort(), [`${id('feed')}.clar`, `${id('feed')}.json`]);
   assert.equal(readFileSync(join(here, 'vault', 'deps', `${id('feed')}.clar`), 'utf8'), FEED);
   assert.deepEqual(JSON.parse(readFileSync(join(here, 'vault', 'deps', `${id('feed')}.json`), 'utf8')), faces.get('feed'));
@@ -437,25 +438,17 @@ async function theCommand() {
   src/Vault.luc: 9 definitions in Lucid, 0 in \`clarity\` blocks, 1 form run at deployment in blocks, 2 migrations
   deps/${id('feed')}.clar: ${id('feed')}, published at height 40, called by ${id('vault')}
   ${id('pool')}: not deployed, named by ${id('vault')}: recorded in \`dependencies\`, not fetched
-  IMPORT.md: where the contract comes from, and the 3 notes of the Lucid, each with its line and its reason
 The type checker gives src/Vault.luc the interface of ${id('vault')}.
 In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
 `);
-  // IMPORT.md: where it comes from, how to check it, the block and the migrations at their lines.
-  const md = readFileSync(join(here, 'vault', 'IMPORT.md'), 'utf8');
-  assert.ok(md.startsWith(`# The import of \`vault\`\n\n[src/Vault.luc](src/Vault.luc) is the Lucid of the contract \`${id('vault')}\`, deployed in Clarity 2 at height 41, as ${api} serves it, written by \`lucidc import\` (lucidc ${version}).`), md);
-  assert.ok(md.includes('The type checker gives it the interface of the original'), md);
-  assert.ok(md.includes('`lucidc build` compiles the project'), md);
-  assert.ok(md.includes('`lucidc deps check`'), md);
-  assert.ok(!md.includes('lucidc verify'), md);
-  const rows = lines(md).filter(l => /^\| \[\d+\]/.test(l)).map(l => l.split(' | '));
-  assert.equal(rows.length, 3, md);
+  // Where it comes from, on the first line of the Lucid; the block and the migrations under a
+  // comment at their line, which says why (step 17l). No file of notes.
+  assert.ok(lucid.startsWith(`// Imported from ${id('vault')}.\n\n`), lucid);
+  const above = text => lines(lucid)[lines(lucid).findIndex(l => l.trim() === text) - 1].trim();
+  assert.ok(above('return block.tenure_height - opened;').startsWith('// lucidc import: `block-height` (Clarity 1–2) written `block.tenure_height`'), lucid);
+  assert.ok(above('clarity {').startsWith('// lucidc import: `block-height` (Clarity 1–2) written `tenure-height`'), lucid);
+  assert.equal(lines(lucid).filter(l => l.trim().startsWith('// lucidc import:')).length, 3, lucid);
   const at = n => lines(lucid)[n - 1].trim();
-  const line = row => Number(/\[(\d+)\]/.exec(row[0])[1]);
-  assert.deepEqual(rows.map(r => [r[1], at(line(r))]), [
-    ['7', '(var-set opened tenure-height)'], ['7', '(var-set opened tenure-height)'], ['17', 'return block.tenure_height - opened;'],
-  ]);
-  assert.ok(rows[0][3].startsWith('code run at deployment'), rows[0][3]);
   // Built by `lucidc build`, Clarinet included, and deployed: the interface of the original, and
   // the feed of the deployer read through its id.
   const built = run(['build', '--clarinet', clarinet], join(here, 'vault'));
@@ -495,10 +488,15 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   const report = JSON.parse(json.stdout);
   assert.deepEqual([report.schema, report.type, report.compiler, report.contract, report.label, report.out], [1, 'import', version, 'vault', 'Vault', 'json']);
   assert.deepEqual(report.original, {id: id('vault'), file: null, api, clarity_version: 2, publish_height: 41});
-  assert.deepEqual(report.files, ['lucid.json', 'src/Vault.luc', `deps/${id('feed')}.clar`, `deps/${id('feed')}.json`, '.gitignore', 'IMPORT.md']);
+  assert.deepEqual(report.files, ['lucid.json', 'src/Vault.luc', `deps/${id('feed')}.clar`, `deps/${id('feed')}.json`, '.gitignore']);
   assert.deepEqual(report.dependencies, [{name: id('feed'), source: `deps/${id('feed')}.clar`, publish_height: 40}, {name: id('pool'), deployed: false}]);
   assert.deepEqual([report.definitions, report.migrations], [{lucid: 9, clarity: 0, deployment: 1}, 2]);
-  assert.deepEqual(report.notes.map(n => [n.kind, n.line, n.lucid_line, n.definition]), rows.map((r, i) => [i ? 'migration' : 'clarity', Number(r[1]), line(r), i === 2 ? 'age' : null]));
+  // Each note at its line in the Lucid: the form run at deployment and its migration in the block,
+  // the migration of `age` in Lucid, under the comment that says it.
+  assert.deepEqual(report.notes.map(n => [n.kind, n.line, at(n.lucid_line), n.definition]), [
+    ['clarity', 7, '(var-set opened tenure-height)', null], ['migration', 7, '(var-set opened tenure-height)', null], ['migration', 17, 'return block.tenure_height - opened;', 'age'],
+  ]);
+  assert.ok(report.notes[0].reason.startsWith('code run at deployment'), report.notes[0].reason);
   assert.deepEqual(report.comments, {kept: 2, total: 2});
   assert.deepEqual(report.interface, {compared: true, same: true, differences: []});
   const refusal = lucidc(['import', id('old'), '--api', api, '--message-format', 'json']);
@@ -524,7 +522,7 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   const localLucid = readFileSync(join(here, 'local', 'src', 'Vault.luc'), 'utf8');
   assert.ok(localLucid.includes('.feed.get_price()') && localLucid.includes('who == .pool'), localLucid);
   assert.ok(JSON.parse(readFileSync(join(here, 'local', 'lucid.json'), 'utf8')).dependencies.some(d => d.name === 'feed' && d.source === 'deps/feed.clar'));
-  assert.ok(readFileSync(join(here, 'local', 'IMPORT.md'), 'utf8').includes(`the Clarity of \`${join(local, 'vault.clar')}\`, read as Clarity 2, deployed as \`vault\``));
+  assert.ok(localLucid.startsWith('// Imported from vault.clar.\n\n'), localLucid);
   const localBuilt = run(['build', '--clarinet', clarinet], join(here, 'local'));
   assert.equal(localBuilt.status, 0, localBuilt.stdout + localBuilt.stderr);
   // Its version from the interface; without either, refused.
@@ -540,17 +538,17 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   const changed = lucidc(withOther);
   assert.equal(changed.status, 1);
   assert.equal(changed.stderr, `lucidc: error: the interface of src/Vault.luc is not that of ${join(local, 'vault.clar')}: the variable \`total\`: \`uint\` in the Lucid, \`int\` in the original; ` +
-    'nothing is written, and --allow-abi-change writes the project with these differences listed in IMPORT.md\n');
+    'nothing is written, and --allow-abi-change writes the project with these differences, which its report lists\n');
   assert.ok(!existsSync(join(here, 'changed')));
   const allowed = lucidc([...withOther, '--allow-abi-change', '--message-format', 'json']);
   assert.equal(allowed.status, 0, allowed.stderr);
   assert.deepEqual(JSON.parse(allowed.stdout).interface, {compared: true, same: false, differences: ['the variable `total`: `uint` in the Lucid, `int` in the original']});
-  assert.ok(readFileSync(join(here, 'changed', 'IMPORT.md'), 'utf8').includes("Its interface is not the original's, which `--allow-abi-change` let through:\n\n- the variable `total`: `uint` in the Lucid, `int` in the original\n"));
+  assert.ok(!existsSync(join(here, 'changed', 'IMPORT.md')));
 
   // --into (step 17j): a project that reads the vault, fetched by `lucidc deps add` with the feed
   // that it calls. The feed refused first, which the vault, deployed in epoch 2.1, calls; the vault
   // converted at its id, its files removed, its entry moved to the contracts, the interface of the
-  // feed written as served, its notes beside it, `.vault` written by its id; then the feed, the
+  // feed written as served, where it comes from on its first line, `.vault` written by its id; then the feed, the
   // dependencies left with the pool, never deployed. Built by `lucidc build`, Clarinet deploying
   // each Lucid at its id, and called: the results of the originals. Then a file of a project,
   // converted under the name that the manifest gives it, and the refusals.
@@ -569,7 +567,7 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   assert.equal(moved.status, 0, moved.stderr);
   const movedReport = JSON.parse(moved.stdout);
   assert.deepEqual([movedReport.contract, movedReport.into, movedReport.out], [id('vault'), 'lucid.json', undefined]);
-  assert.deepEqual(movedReport.files, ['lucid.json', 'src/Vault.luc', `deps/${id('feed')}.json`, 'src/Vault.import.md']);
+  assert.deepEqual(movedReport.files, ['lucid.json', 'src/Vault.luc', `deps/${id('feed')}.json`]);
   assert.deepEqual(movedReport.removed, [`deps/${id('vault')}.clar`, `deps/${id('vault')}.json`]);
   assert.deepEqual(movedReport.dependencies, []);
   assert.deepEqual(movedReport.interface, {compared: true, same: true, differences: []});
@@ -593,10 +591,9 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   for (const text of [`'${id('feed')}.get_price()`, `who == '${id('pool')}`, `who == '${id('vault')}`]) {
     assert.ok(movedLucid.includes(text), `the Lucid holds \`${text}\`:\n${movedLucid}`);
   }
-  const movedNotes = readFileSync(join(into, 'src', 'Vault.import.md'), 'utf8');
-  assert.ok(movedNotes.startsWith(`# The import of \`${id('vault')}\`\n\n[src/Vault.luc](Vault.luc) is the Lucid of the contract \`${id('vault')}\``), movedNotes);
-  assert.ok(movedNotes.includes(`It replaces \`${id('vault')}\` in this project, at its id: the build deploys it there in Clarinet's simnet, in place of the original, so that each contract that names \`${id('vault')}\` is unchanged. On chain, only the owner of the address \`${nodeDeployer}\` can deploy a contract at that id.`), movedNotes);
-  assert.ok(/\| \[\d+\]\(Vault\.luc#L\d+\) \| 7 \|/.test(movedNotes), movedNotes);
+  assert.ok(movedLucid.startsWith(`// Imported from ${id('vault')}.\n\n`), movedLucid);
+  const movedAt = n => lines(movedLucid)[n - 1].trim();
+  assert.deepEqual(movedReport.notes.map(n => [n.line, movedAt(n.lucid_line)]), [[7, '(var-set opened tenure-height)'], [7, '(var-set opened tenure-height)'], [17, 'return block.tenure_height - opened;']]);
   const feedIn = inProject(['import', id('feed'), '--api', api, '--into', 'lucid.json']);
   assert.equal(feedIn.status, 0, feedIn.stderr);
   assert.equal(feedIn.stdout, `lucid.json: ${id('feed')}, deployed in Clarity 2 at height 40, converted into the project at its id
@@ -608,8 +605,7 @@ The type checker gives src/Feed.luc the interface of ${id('feed')}.
 `);
   assert.deepEqual(JSON.parse(readFileSync(join(into, 'lucid.json'), 'utf8')).dependencies, [{name: id('pool'), deployed: false}]);
   assert.deepEqual(readdirSync(join(into, 'deps')), []);
-  // The feed has nothing to note, no block, no migration, no constant renamed: no notes (step 17k).
-  assert.deepEqual(readdirSync(join(into, 'src')).sort(), ['Feed.luc', 'Main.luc', 'Vault.import.md', 'Vault.luc']);
+  assert.deepEqual(readdirSync(join(into, 'src')).sort(), ['Feed.luc', 'Main.luc', 'Vault.luc']);
   const intoBuilt = run(['build', '--clarinet', clarinet], into);
   assert.equal(intoBuilt.status, 0, intoBuilt.stdout + intoBuilt.stderr);
   const both = await initSimnet(intoBuilt.stdout.trim(), true, {trackCosts: false, trackCoverage: false});
@@ -671,7 +667,7 @@ The type checker gives src/Feed.luc the interface of ${id('feed')}.
   assert.match(help.stdout, /^Usage: lucidc import ADDRESS\.name /);
   assert.match(run(['--help']).stdout, /\n {7}lucidc import ADDRESS\.name \| FILE\.clar /);
   console.log('import: the command against a node on disk: a contract and the feed of its deployer, its project built with Clarinet, the interface ' +
-    'and a call the same; IMPORT.md and its lines; the folder refused; --keep-names; refused at its line and not deployed, nothing written; ' +
+    'and a call the same; where it comes from on its first line, its block and migrations under comments at their lines; the folder refused; --keep-names; refused at its line and not deployed, nothing written; ' +
     'JSON; a file, its `.feed` given or missing; an interface that differs, refused, then written with --allow-abi-change; ' +
     '--into: the feed refused before the vault that calls it, the vault then the feed converted at their ids, built with Clarinet and called, ' +
     'a file of a project converted under its name, one that it does not list from another folder, 3 refusals; 6 arguments refused');
