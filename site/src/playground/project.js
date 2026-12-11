@@ -14,7 +14,11 @@
 // (v0.17, step 17k); the dependencies under their own heading, a deployed one read-only, the
 // interface beside each left out of the list, which the page still reads and the download holds;
 // so is the interface of the original of a contract converted, kept once the original has left
-// the project, `deps/ID.json` (step 17m).
+// the project, `deps/ID.json` (step 17m). A contract written in Lucid at the id of a deployed one,
+// which `lucidc import --into` writes in `deps/`, is listed with the dependencies, as the project
+// calls it without owning it, by its id shortened, `contract SP3K8….alex-vault`: the visitor's own
+// `alex-vault`, converted from it, is told apart. A file that two entries name, the visitor's
+// contract deployed at the id too, is listed once with both names.
 
 export const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // The code spans of a message, `x` or `` a`b ``, as Markdown reads them: a run of backquotes
@@ -59,6 +63,10 @@ export const language = path => path.endsWith('.luc') ? 'lucid' : path.endsWith(
 // A contract as the page shows it: its name, without the address of an id (`v0-vault-sbtc` for
 // `SP….v0-vault-sbtc`); in a text, each id so, and a path, `deps/v0-vault-sbtc.clar` (step 17k).
 export const short = text => String(text).replace(/\bS[0-9A-Z]{20,}\.([A-Za-z][\w-]*)/g, '$1');
+// An id whose address is shortened to its first characters, `SP3K8….alex-vault`, where its name
+// alone would not tell it from a contract of the project; an address, `SP3K8…KBR9`.
+export const shortId = id => String(id).replace(/^(S[0-9A-Z]{4})[0-9A-Z]{16,}\./, '$1….');
+export const shortAddress = address => String(address).replace(/^(S[0-9A-Z]{4})[0-9A-Z]{12,}([0-9A-Z]{4})$/, '$1…$2');
 // Whether `path` is the source of a deployed contract, which the editor does not change.
 export const readOnly = (path, lists) => {
   const entry = lists.get(path);
@@ -83,19 +91,28 @@ export function readManifest(text) {
     return null;
   }
 }
-// The files that a manifest lists, by their path: their list, their index in it, their name.
+// The files that a manifest lists, by their path: the list of their first entry, its index in it,
+// its name; `names`, the name of each entry that names the file, which two contracts may share.
 export function listed(manifest) {
   const found = new Map();
   for (const list of ['contracts', 'dependencies']) {
     const entries = Array.isArray(manifest?.[list]) ? manifest[list] : [];
     entries.forEach((entry, index) => {
-      if (typeof entry?.source === 'string' && !found.has(plain(entry.source))) {
-        found.set(plain(entry.source), { list, index, name: typeof entry.name === 'string' ? entry.name : '' });
-      }
+      if (typeof entry?.source !== 'string') return;
+      const name = typeof entry.name === 'string' ? entry.name : '';
+      const at = found.get(plain(entry.source));
+      if (at) at.names.push(name);
+      else found.set(plain(entry.source), { list, index, name, names: [name] });
     });
   }
   return found;
 }
+// Whether an entry of the manifest has the name `name`.
+export const named = (manifest, name) => ['contracts', 'dependencies'].some(list => Array.isArray(manifest?.[list]) && manifest[list].some(e => e?.name === name));
+// Every entry that names `path` as its source, by its list and its index: two contracts may share
+// one, the visitor's and the same at an id, so that the dependencies call the visitor's version.
+export const entriesOf = (manifest, path) => ['contracts', 'dependencies'].flatMap(list => (Array.isArray(manifest?.[list]) ? manifest[list] : [])
+  .flatMap((entry, index) => (typeof entry?.source === 'string' && plain(entry.source) === path ? [{ list, index }] : [])));
 // The ids of the originals whose interfaces the project keeps: those that the first line of a
 // contract names, `// Imported from SP….vault.` (step 17m).
 export const originals = (files, lists) => new Set([...lists].filter(([, e]) => e.list === 'contracts')
@@ -125,7 +142,11 @@ export function dependenciesToConvert(files, lists) {
 export function kindOf(path, text, lists, kept = new Set()) {
   if (path === 'lucid.json') return { kind: 'manifest', text: 'manifest' };
   const entry = lists.get(path);
-  if (entry?.list === 'contracts') return { kind: 'contract', text: `contract ${short(entry.name)}`, name: entry.name };
+  // Each name of a contract, `contracts alex-vault and SP3K8….alex-vault` when two share it.
+  if (entry?.list === 'contracts') {
+    const all = entry.names.map(shortId);
+    return { kind: 'contract', text: all.length > 1 ? `contracts ${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : `contract ${all[0]}`, name: entry.name, names: entry.names };
+  }
   if (entry?.list === 'dependencies') {
     if (entry.name.includes('.')) return { kind: 'dependency', text: kept.has(entry.name) ? 'original, read-only' : 'deployed, read-only', name: entry.name };
     const file = path.slice(path.lastIndexOf('/') + 1).replace(/\.clar$/, '');
@@ -162,13 +183,15 @@ export const counted = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 // conversion wrote it, whose warnings are lints on the original (`lints`, v0.17, step 17l).
 export const problemsText = c => c ? (c.errors ? counted(c.errors, 'error') : counted(c.warnings, c.lints ? 'lint' : 'warning')) : '';
 
-// The files that the list shows, in its order, each with what it is: the project's, then the
-// dependencies (`dependency`); not the interface beside a dependency, nor an original's.
+// The files that the list shows, in its order, each with what it is: the project's, then what it
+// calls without owning (`apart`), its dependencies and its contracts at the id of a deployed one;
+// not the interface beside a dependency, nor an original's.
 function shown(files, lists) {
   const kept = originals(files, lists);
   return ordered(files.keys()).map(path => ({ path, ...kindOf(path, files.get(path), lists, kept) }))
     .filter(f => f.kind !== 'interface')
-    .sort((a, b) => (a.kind === 'dependency') - (b.kind === 'dependency'));
+    .map(f => ({ ...f, apart: f.kind === 'dependency' || (f.kind === 'contract' && f.names.every(n => n.includes('.'))) }))
+    .sort((a, b) => a.apart - b.apart);
 }
 // *Convert all to Lucid* (step 17n), for `n` dependencies: its text at the right of the heading
 // *Dependencies*, which says the rest (`short`); beside the select of a narrow screen, which does
@@ -178,8 +201,9 @@ export function convertAll(n) {
   return { short: n === 1 ? 'Convert' : `Convert all ${n}`, long: n === 1 ? name : `Convert all ${n} to Lucid`, name, title: 'Write each deployed dependency in Lucid at its id, as lucidc import --into does' };
 }
 // The list of the files: a button each, the one in the editor `aria-current`; under the heading
-// *Dependencies*, the Clarity dependencies, then those of a deployed contract that the project
-// lacks, each with *Fetch*; on the heading, *Convert all to Lucid* while a deployed one is Clarity.
+// *Dependencies*, the Clarity dependencies and the contracts at an id, then those of a deployed
+// contract that the project lacks, each with *Fetch*; on the heading, *Convert all to Lucid* while
+// a deployed one is Clarity.
 export function fileRows(files, active, problems = new Map()) {
   const manifest = readManifest(files.get('lucid.json'));
   const lists = listed(manifest);
@@ -188,16 +212,17 @@ export function fileRows(files, active, problems = new Map()) {
     const cut = shortened.lastIndexOf('/') + 1;
     return `<span class="pg-file__name"><span class="pg-file__dir">${esc(shortened.slice(0, cut))}</span>${esc(shortened.slice(cut))}</span>`;
   };
-  const row = ({ path, kind, text }) => {
+  const row = ({ path, kind, text, names }) => {
     const c = problems.get(path);
     const count = c ? ` · <span class="pg-file__count pg-file__count--${c.errors ? 'error' : 'warning'}">${problemsText(c)}</span>` : '';
-    const title = short(path) === path ? '' : ` title="${esc(path)}"`;
+    const full = kind === 'contract' && names.some(n => n.includes('.')) ? names.join(', ') : short(path) === path ? '' : path;
+    const title = full ? ` title="${esc(full)}"` : '';
     return `<li><button type="button" class="pg-file pg-file--${kind}" data-path="${esc(path)}" aria-current="${path === active}"${title}>`
       + `${name(path)} <span class="pg-file__kind">${esc(text)}${count}</span></button></li>`;
   };
   const all = shown(files, lists);
-  const own = all.filter(f => f.kind !== 'dependency').map(row).join('');
-  const deps = all.filter(f => f.kind === 'dependency').map(row).join('')
+  const own = all.filter(f => !f.apart).map(row).join('');
+  const deps = all.filter(f => f.apart).map(row).join('')
     + missing(files, manifest).map(({ id, paths }) => `<li class="pg-missing"><span class="pg-file pg-file--missing" title="${esc(paths[0])}">${name(paths[0])} `
       + `<span class="pg-file__kind">missing${paths.length > 1 ? ', with its interface' : ''}</span></span>`
       + `<button type="button" class="pg-btn pg-btn--small" data-fetch="${esc(id)}" aria-label="Fetch ${esc(id)}">Fetch</button></li>`).join('');

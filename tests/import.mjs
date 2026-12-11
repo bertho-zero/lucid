@@ -565,7 +565,7 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
 
   // --into (step 17j): a project that reads the vault, fetched by `lucidc deps add` with the feed
   // that it calls. The feed refused first, which the vault, deployed in epoch 2.1, calls; the vault
-  // converted at its id, its source removed and its interface kept, listed by no entry (step 17m),
+  // converted at its id, its Lucid in deps/, its source removed and its interface kept, listed by no entry (step 17m),
   // its entry moved to the contracts, the interface of the feed written as served, where it comes from on its first line, `.vault` written by its id; then the feed, the
   // dependencies left with the pool, never deployed. Built by `lucidc build`, Clarinet deploying
   // each Lucid at its id, and called: the results of the originals. Then a file of a project,
@@ -585,7 +585,7 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   assert.equal(moved.status, 0, moved.stderr);
   const movedReport = JSON.parse(moved.stdout);
   assert.deepEqual([movedReport.contract, movedReport.into, movedReport.out], [id('vault'), 'lucid.json', undefined]);
-  assert.deepEqual(movedReport.files, ['lucid.json', 'src/Vault.luc', `deps/${id('feed')}.json`, `deps/${id('vault')}.json`]);
+  assert.deepEqual(movedReport.files, ['lucid.json', 'deps/Vault.luc', `deps/${id('feed')}.json`, `deps/${id('vault')}.json`]);
   assert.deepEqual(movedReport.removed, [`deps/${id('vault')}.clar`]);
   assert.deepEqual(movedReport.dependencies, []);
   assert.deepEqual(movedReport.interface, {compared: true, same: true, differences: []});
@@ -595,7 +595,7 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   "out_dir": "contracts",
   "contracts": [
     { "name": "main", "source": "src/Main.luc" },
-    { "name": "${id('vault')}", "source": "src/Vault.luc" }
+    { "name": "${id('vault')}", "source": "deps/Vault.luc" }
   ],
   "dependencies": [
     { "name": "${id('feed')}", "source": "deps/${id('feed')}.clar", "publish_height": 40 },
@@ -603,10 +603,10 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   ]
 }
 `);
-  assert.deepEqual(readdirSync(join(into, 'deps')).sort(), [`${id('feed')}.clar`, `${id('feed')}.json`, `${id('vault')}.json`]);
+  assert.deepEqual(readdirSync(join(into, 'deps')).sort(), [`${id('feed')}.clar`, `${id('feed')}.json`, `${id('vault')}.json`, 'Vault.luc']);
   assert.deepEqual(JSON.parse(readFileSync(join(into, 'deps', `${id('feed')}.json`), 'utf8')), faces.get('feed'));
   assert.deepEqual(JSON.parse(readFileSync(join(into, 'deps', `${id('vault')}.json`), 'utf8')), faces.get('vault'));
-  const movedLucid = readFileSync(join(into, 'src', 'Vault.luc'), 'utf8');
+  const movedLucid = readFileSync(join(into, 'deps', 'Vault.luc'), 'utf8');
   for (const text of [`'${id('feed')}.get_price()`, `who == '${id('pool')}`, `who == '${id('vault')}`]) {
     assert.ok(movedLucid.includes(text), `the Lucid holds \`${text}\`:\n${movedLucid}`);
   }
@@ -617,15 +617,15 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   assert.equal(feedIn.status, 0, feedIn.stderr);
   assert.equal(feedIn.stdout, `lucid.json: ${id('feed')}, deployed in Clarity 2 at height 40, converted into the project at its id
   lucid.json: \`${id('feed')}\` among the contracts, written in Lucid
-  src/Feed.luc: 2 definitions in Lucid, 0 in \`clarity\` blocks, 0 migrations
+  deps/Feed.luc: 2 definitions in Lucid, 0 in \`clarity\` blocks, 0 migrations
   removed: deps/${id('feed')}.clar; the original stays on chain
   deps/${id('feed')}.json: the interface of the original, kept to compare with; no dependency
-The type checker gives src/Feed.luc the interface of ${id('feed')}.
+The type checker gives deps/Feed.luc the interface of ${id('feed')}.
 \`lucidc build\` deploys it at ${id('feed')} in Clarinet's simnet, in place of the original: the contracts that name it are unchanged. On chain, only the owner of ${nodeDeployer} can deploy a contract there.
 `);
   assert.deepEqual(JSON.parse(readFileSync(join(into, 'lucid.json'), 'utf8')).dependencies, [{name: id('pool'), deployed: false}]);
-  assert.deepEqual(readdirSync(join(into, 'deps')).sort(), [`${id('feed')}.json`, `${id('vault')}.json`]);
-  assert.deepEqual(readdirSync(join(into, 'src')).sort(), ['Feed.luc', 'Main.luc', 'Vault.luc']);
+  assert.deepEqual(readdirSync(join(into, 'deps')).sort(), ['Feed.luc', `${id('feed')}.json`, `${id('vault')}.json`, 'Vault.luc']);
+  assert.deepEqual(readdirSync(join(into, 'src')), ['Main.luc']);
   const intoBuilt = run(['build', '--clarinet', clarinet], into);
   assert.equal(intoBuilt.status, 0, intoBuilt.stdout + intoBuilt.stderr);
   // The interfaces kept are no dependency: Clarinet requires each id once, the Lucid's, in epoch
@@ -704,7 +704,7 @@ The type checker gives src/Feed.luc the interface of ${id('feed')}.
   assert.equal(marketIn.status, 0, marketIn.stderr);
   const callBackManifest = JSON.parse(readFileSync(join(callBack, 'lucid.json'), 'utf8'));
   assert.deepEqual([callBackManifest.contracts.map(c => c.name), callBackManifest.dependencies.map(d => d.name)], [['main', id('market')], [id('launcher')]]);
-  assert.deepEqual(readdirSync(join(callBack, 'deps')).sort(), [`${id('launcher')}.clar`, `${id('launcher')}.json`, `${id('market')}.json`]);
+  assert.deepEqual(readdirSync(join(callBack, 'deps')).sort(), ['Market.luc', `${id('launcher')}.clar`, `${id('launcher')}.json`, `${id('market')}.json`]);
 
   // Arguments refused, and the help.
   for (const [args, message] of [
@@ -727,7 +727,7 @@ The type checker gives src/Feed.luc the interface of ${id('feed')}.
   console.log('import: the command against a node on disk: a contract and the feed of its deployer, its project built with Clarinet, the interface ' +
     'and a call the same; where it comes from on its first line, its code run at deployment in `init` and its migrations under comments at their lines; the folder refused; --keep-names; refused at its line and not deployed, nothing written; ' +
     'JSON; a file, its `.feed` given or missing; an interface that differs, refused, then written with --allow-abi-change; ' +
-    '--into: the feed refused before the vault that calls it, the vault then the feed converted at their ids, their interfaces kept, built with Clarinet, which requires each id once, and called, ' +
+    '--into: the feed refused before the vault that calls it, the vault then the feed converted at their ids, their Lucid in deps/, their interfaces kept, built with Clarinet, which requires each id once, and called, ' +
     'a file of a project converted under its name, one that it does not list from another folder, 3 refusals; ' +
     'a contract that its dependency calls back, kept among the dependencies and built offline, and converted into a project at its id, not kept; 6 arguments refused');
 }

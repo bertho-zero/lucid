@@ -33,7 +33,8 @@
 // (below). *Call it from Lucid* fetches a deployed contract into a new project, named after it, as
 // a dependency for the run panel to call (step 17k); Clarity pasted is not deployed, which it says
 // in its place. A link `#deployed=SP….name` opens the form on that way, the id in the field, and
-// nothing is fetched until the reader asks; a link `#convert=SP….name` converts it again.
+// nothing is fetched until the reader asks; a link `#convert=SP….name` converts it again. While the
+// form is open, the address is its link, `#deployed=` and the id that its field holds.
 //
 // *Format* lays out the Lucid file in the editor as `lucidc fmt` lays out a file (v0.16, step 16d),
 // by the compiler (`lucid_format`): one edit of the text area, which its undo takes back.
@@ -59,7 +60,7 @@ import checkUrl from '../generated/clarinet_bg.wasm?url';
 import dataUrl from '../generated/playground.json?url';
 import wasmUrl from '../generated/lucidc.wasm?url';
 import sdkUrl from '@stacks/clarinet-sdk-wasm-browser/clarinet_sdk_bg.wasm?url';
-import { about, allowed, bare, convertAll, counted, dependenciesToConvert, deployed, esc, fileOptions, fileRows, inline, kindOf, language, listed, nameProblem, namedIn, ordered, originals, plain, problemsText, readManifest, readOnly, short } from './project.js';
+import { about, allowed, bare, convertAll, counted, dependenciesToConvert, deployed, entriesOf, esc, fileOptions, fileRows, inline, kindOf, language, listed, nameProblem, named, namedIn, ordered, originals, plain, problemsText, readManifest, readOnly, short, shortAddress } from './project.js';
 import { zip } from './zip.js';
 
 const root = document.querySelector('[data-playground]');
@@ -247,8 +248,9 @@ async function fromHash() {
 // project that a conversion from an id made, as it made it (step 17l): `#convert=SP….name`, and
 // `&deps` once its dependencies are converted, with the version of lucidc that converted it.
 const changesHash = changes => hashOf(JSON.stringify(Object.entries(changes).sort()));
-// The file that a conversion from an id opens on: its Lucid, which says where it comes from.
-const convertedOpen = () => [...state.files].find(([path, f]) => path.endsWith('.luc') && f.text.startsWith(`// Imported from ${state.project.convert.id}.\n`))?.[0];
+// The file that a conversion from an id opens on: its Lucid, which says where it comes from; not
+// the Lucid of the original at its id, which *Convert all to Lucid* may write beside it.
+const convertedOpen = () => [...state.files].find(([path, f]) => path.endsWith('.luc') && !lists().get(path)?.name.includes('.') && f.text.startsWith(`// Imported from ${state.project.convert.id}.\n`))?.[0];
 async function linkFor() {
   const changes = edits();
   const p = state.project;
@@ -276,8 +278,8 @@ function writeHash(now = false) {
     const link = await linkFor();
     if (run !== hashRun) return;
     state.link = link;
-    // In the view of a new project, the address stays the one that asked for it (a link
-    // #convert=…, #deployed=…) or the project left, until a project opens (17m).
+    // In the view of a new project, the address is the form's (`formLink`) until a project
+    // opens, or *Cancel* gives back the one left.
     if (!away) {
       if (location.hash !== link.hash) history.replaceState(null, '', link.hash);
       try { sessionStorage.setItem(ADDRESS, link.hash); } catch { /* a reload opens the link as another's */ }
@@ -396,7 +398,7 @@ function paintSelect() {
 // The form of *From a Clarity contract…*, in a view of its own in place of the files, the editor,
 // the Clarity and the run, the select on it (step 17m): starting a project leaves the one shown,
 // which nothing changes until the new one is made, and *Cancel* gives it back as it was, its
-// scroll with it, the caret kept by the editor.
+// scroll with it, the caret kept by the editor, and its link.
 let away = null;
 function leaveWorkspace() {
   away ??= { scrolls: [...root.querySelectorAll('.pg-scroll, .pg-filelists, .pg-head')].map(el => [el, el.scrollTop, el.scrollLeft]), y: scrollY };
@@ -697,7 +699,7 @@ function paintFiles() {
   $('[data-file-path]').textContent = short(state.active);
   $('[data-file-path]').title = state.active;
   $('[data-file-kind]').textContent = `${kind.text}${counts.get(state.active) ? `, ${problemsText(counts.get(state.active))}` : ''}`;
-  $('[data-file-kind]').title = kind.name ?? '';
+  $('[data-file-kind]').title = kind.names?.join(', ') ?? kind.name ?? '';
   // Hidden too while a form of the head is open, rename or convert.
   $('[data-file-actions]').hidden = state.active === 'lucid.json' || !renameForm.hidden || !convertForm.hidden;
   const fixed = readOnly(state.active, all);
@@ -774,6 +776,9 @@ function editManifest(change) {
   if (state.active === 'lucid.json') { input.value = out.manifest; paintSource(); }
   return null;
 }
+// Why a contract cannot join lucid.json under `name`: an entry has that name, which the build
+// would refuse as given twice. *New contract* and *Add to lucid.json* ask it before any change.
+const nameTaken = name => (named(readManifest(textOf('lucid.json')), name) ? `lucid.json already deploys a contract named ${name}.` : null);
 function addContract(path, contract) {
   const refusal = editManifest({ add: ['contracts', { name: deployed(contract), source: path }] });
   return refusal && `lucid.json could not be edited (${refusal}): add ${path} to its contracts by hand.`;
@@ -850,7 +855,8 @@ function check(mode, value) {
     const path = `src/${value}.luc`;
     if (state.files.has(path)) return { problem: `${path} is already in the project.` };
     const name = deployed(value);
-    if ([...lists().values()].some(e => e.name === name)) return { problem: `lucid.json already deploys a contract named ${name}.` };
+    const taken = nameTaken(name);
+    if (taken) return { problem: taken };
     return { path, text: `Written to ${path}, added to lucid.json as ${name}.` };
   }
   const path = value.trim();
@@ -920,6 +926,8 @@ $('[data-rename-file]').addEventListener('click', () => openForm(renameForm, 're
 $('[data-delete-file]').addEventListener('click', () => remove(state.active));
 addButton.addEventListener('click', () => {
   const kind = kindOf(state.active, textOf(state.active), lists());
+  const taken = kind.kind === 'unlisted' && nameTaken(deployed(kind.contract));
+  if (taken) { say(taken, { tone: 'error' }); return; }
   const refusal = kind.kind === 'unlisted' && addContract(state.active, kind.contract);
   changed();
   say(refusal || `Added ${kind.contract} to lucid.json.`, { tone: refusal ? 'warn' : 'ok' });
@@ -927,11 +935,11 @@ addButton.addEventListener('click', () => {
   compile();
   input.focus();
 });
+// The entries that name the file change with it, each one when two share it.
 function rename(from, to) {
   if (from === to) return;
-  const entry = lists().get(from);
   const file = state.files.get(from);
-  const refusal = entry && editManifest({ set: [[entry.list, entry.index, 'source'], to] });
+  const refusal = entriesOf(readManifest(textOf('lucid.json')), from).map(e => editManifest({ set: [[e.list, e.index, 'source'], to] })).find(Boolean);
   state.files.delete(from);
   state.files.set(to, file);
   state.active = to;
@@ -947,7 +955,8 @@ function remove(path) {
   const kept = snapshot();
   const entry = lists().get(path);
   const interfaces = originals(texts(), lists());
-  const refusal = entry && editManifest({ remove: [entry.list, entry.index] });
+  // Each entry that names it, the last first, so that the indices of the others hold.
+  const refusal = entriesOf(readManifest(textOf('lucid.json')), path).reverse().map(e => editManifest({ remove: [e.list, e.index] })).find(Boolean);
   const order = ordered(state.files.keys()).filter(p => p === path || kindOf(p, textOf(p), lists(), interfaces).kind !== 'interface');
   const next = order[order.indexOf(path) + 1] ?? order[order.indexOf(path) - 1];
   state.files.delete(path);
@@ -1123,8 +1132,8 @@ function offerFetch(e) {
 // of the file, and the project stays as it was.
 //
 // Two ways (step 17j). *Convert in this project*, as `lucidc import … --into lucid.json`: the Lucid
-// in `src/`, in place of the Clarity, whose files go; a deployed contract
-// keeps its id, where the simnet deploys the Lucid in place of the original, and a file its name;
+// in place of the Clarity, whose files go; a deployed contract keeps its id, where the simnet
+// deploys the Lucid in place of the original, its Lucid in `deps/`, and a file its name, in `src/`;
 // the contracts that the project has, its Clarity dependencies and its contracts written in Lucid,
 // are given to a file; *Undo* gives the project back. *Convert to a new project*, as `lucidc
 // import` writes one: a new project, *X (Lucid)*, and the original
@@ -1401,7 +1410,8 @@ function openConverted(target, out, answers, { made = false, note = '' } = {}) {
 // it. *Call it from Lucid* fetches a deployed contract into a new project (above); for Clarity, it
 // says in its place that it takes an id. A refusal under the field, and *Cancel* or Esc, leave
 // nothing. A link `#convert=SP….name` converts it again, a contract deployed being the same for
-// good; a link `#deployed=SP….name` opens the form on *Call it from Lucid*.
+// good; a link `#deployed=SP….name` opens the form on *Call it from Lucid*, and is the address
+// while the form is open (`formLink`).
 const SOURCE_VERSION = 'lucid-playground:clarity-version';
 const sourceField = fromForm.querySelector('textarea');
 const sourceVersion = fromForm.querySelector('select');
@@ -1419,14 +1429,25 @@ const idOf = text => {
   const id = text.trim().replace(/^'/, '');
   return /^S[0-9A-Z]{20,}\.[A-Za-z][\w-]*$/.test(id) ? id : null;
 };
+// The link of the form, in the address while it is open: `#deployed=` and the id that its field
+// holds, which opens the form again with it on *Call it from Lucid*; Clarity pasted stays out of
+// it, `#deployed=`. Replaced as `writeHash` replaces the project's, which *Cancel* writes back.
+function formLink() {
+  if (!away) return;
+  const hash = `#deployed=${idOf(sourceField.value) ?? ''}`;
+  if (location.hash !== hash) history.replaceState(null, '', hash);
+  try { sessionStorage.setItem(ADDRESS, hash); } catch { /* a reload opens the link as another's */ }
+}
 // The form, `text` in its field, `name` the file it comes from; `call`, from a link `#deployed=…`:
-// the focus on *Call it from Lucid*, or the id refused at its field as that way refuses it.
-function openFromContract({ text = '', name = null, call = false } = {}) {
+// the focus on *Call it from Lucid*, or the id refused at its field as that way refuses it. Its
+// link in the address, but from a link `#convert=…` (`linked`), which stays while it converts.
+function openFromContract({ text = '', name = null, call = false, linked = false } = {}) {
   closeForms();
   opener = document.activeElement;
   leaveWorkspace();
   sourceField.value = text;
   sourceName = name;
+  if (!linked) formLink();
   sourceVersion.value = '';
   sourceProgress.hidden = true;
   sourceField.removeAttribute('aria-invalid');
@@ -1473,6 +1494,7 @@ sourceField.addEventListener('input', () => {
   fromForm.querySelector('[data-form-error]').hidden = true;
   if (!sourceField.value.trim()) sourceName = null;
   paintFromForm();
+  formLink();
 });
 sourceVersion.addEventListener('change', () => {
   sourceVersion.removeAttribute('aria-invalid');
@@ -2137,10 +2159,11 @@ async function deploy() {
 // The switch Lucid · Clarity writes all of it in Clarity instead, as Clarinet's console reads,
 // and is kept in this browser. The compiler gives the functions, their names in both languages
 // and their types (`functions` of `build`), converts and writes each value (`value`); the page
-// keeps what was typed, in the language it was typed in. Each call says what it cost, and what it
-// changed in the balances of the accounts; *Advance* mines empty blocks; after a change of the
-// project, *Replay* makes the calls made so far again, on the contracts deployed anew; *Reset
-// chain* deploys them anew with nothing to replay.
+// keeps what was typed, in the language it was typed in. A call is sent by an account of the
+// devnet, or by an address that deploys a contract of the project (`senders`). Each call says what
+// it cost, and what it changed in the balances of the accounts; *Advance* mines empty blocks;
+// after a change of the project, *Replay* makes the calls made so far again, on the contracts
+// deployed anew; *Reset chain* deploys them anew with nothing to replay.
 const LANGUAGE = 'lucid-playground:run-language';
 const switcher = $('[data-lang-switch]');
 state.lang = (() => {
@@ -2152,6 +2175,12 @@ Object.assign(state, { steps: [], log: [], offer: null });
 const said = pair => pair?.[state.lang] ?? '';
 const convert = input => lucidc.value({ deployer: DEPLOYER, ...input });
 const nameOf = address => ACCOUNTS.find(([, a]) => a === address)?.[0];
+// The senders of a call: the accounts, then each other address that deploys a contract of the
+// plan, by its address shortened, `SP3K8…KBR9`, which the simnet funds (`deploy`): a contract at
+// the id of a deployed one has that address as `tx-sender` at its deployment, and a function that
+// only its deployer may call is called from it.
+const senders = () => [...ACCOUNTS, ...[...new Set((state.plan?.deployments ?? []).map(d => d.issuer))].filter(a => !nameOf(a)).map(a => [shortAddress(a), a])];
+const senderName = address => nameOf(address) ?? senders().find(([, a]) => a === address)?.[0] ?? address;
 // A principal as the panel names it: an account by its name, a contract as each language writes it.
 const holder = principal => nameOf(principal) ?? said(convert({ value: { type: principal.includes('.') ? 'contract' : 'address', value: principal } }));
 function paintSwitch() {
@@ -2253,7 +2282,7 @@ function callHtml() {
       <div class="pg-call__pick">
         ${contracts.length > 1 ? `<label class="pg-field"><span>Contract</span><select data-contract title="${esc(target.id)}">${contracts.map(c => `<option value="${esc(c.value)}"${c === target ? ' selected' : ''}>${esc(contracts.filter(o => short(o.value) === short(c.value)).length > 1 ? c.value : short(c.value))}</option>`).join('')}</select></label>` : ''}
         <label class="pg-field"><span>Function of ${esc(short(target.value))}</span><select data-fn${fn ? '' : ' disabled'}>${target.functions.map(f => `<option value="${esc(f.clarity)}"${f === fn ? ' selected' : ''}>${esc(fnName(f))} · ${access(f)}</option>`).join('') || '<option>none</option>'}</select></label>
-        <label class="pg-field"><span>Sender</span><select data-sender>${ACCOUNTS.map(([n, a]) => `<option value="${a}"${(state.run?.sender ?? DEPLOYER) === a ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label class="pg-field"><span>Sender</span><select data-sender>${senders().map(([n, a]) => `<option value="${a}"${(state.run?.sender ?? DEPLOYER) === a ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
       </div>
       ${fn ? `<p class="pg-call__returns">Returns <code>${esc(said(fn.result))}</code></p>` : '<p class="pg-call__returns">No public or read-only function.</p>'}
       ${fn?.args.length ? `<div class="pg-args">${fn.args.map(field).join('')}</div>` : ''}
@@ -2493,7 +2522,7 @@ function called(step) {
   const simnet = state.simnet;
   const target = runnable().find(c => c.value === step.contract);
   const fn = target?.functions.find(f => f.clarity === step.fn);
-  const entry = { kind: 'call', contract: step.contract, by: nameOf(step.sender) ?? step.sender, ok: false };
+  const entry = { kind: 'call', contract: step.contract, by: senderName(step.sender), ok: false };
   if (!fn) {
     entry.call = { lucid: step.fn, clarity: step.fn };
     entry.error = `${step.contract} has no public or read-only function ${step.fn} now.`;
@@ -2628,7 +2657,7 @@ async function openAddress(own = false) {
     if (mine && openProject(mine.id, link.active)) return;
     // Its progress in the form of *From a Clarity contract…*, not over the first example (step 17m).
     openExample(first);
-    openFromContract({ text: id });
+    openFromContract({ text: id, linked: true });
     convertContract({ id }, { form: true, deps, version });
     return;
   }

@@ -226,17 +226,17 @@ Then, in the folder:
 $ lucidc import SP….vault --into lucid.json
 lucid.json: SP….vault, deployed in Clarity 2 at height 41, converted into the project at its id
   lucid.json: `SP….vault` among the contracts, written in Lucid
-  src/Vault.luc: 9 definitions in Lucid, 0 in `clarity` blocks, 1 form run at deployment in `init`, 2 migrations
+  deps/Vault.luc: 9 definitions in Lucid, 0 in `clarity` blocks, 1 form run at deployment in `init`, 2 migrations
   deps/SP….feed.json: the interface of SP….feed, which the Lucid calls
   removed: deps/SP….vault.clar; the original stays on chain
   deps/SP….vault.json: the interface of the original, kept to compare with; no dependency
-The type checker gives src/Vault.luc the interface of SP….vault.
+The type checker gives deps/Vault.luc the interface of SP….vault.
 `lucidc build` deploys it at SP….vault in Clarinet's simnet, in place of the original: the contracts that name it are unchanged. On chain, only the owner of SP… can deploy a contract there.
 ```
 
-- **A deployed contract keeps its id.** The Lucid joins the contracts under `SP….vault`, and `lucidc build` deploys it at that id in Clarinet's simnet. The original leaves the simnet, and its source leaves `deps/`, where its interface stays to compare with. The contracts that name `SP….vault`, in Lucid or in Clarity, are unchanged: they call the Lucid.
+- **A deployed contract keeps its id.** The Lucid joins the contracts under `SP….vault`, and `lucidc build` deploys it at that id in Clarinet's simnet. Its source is `deps/Vault.luc`: `deps/` holds the contracts that the project calls without owning them, in Clarity or in Lucid, and `src/` the project's own. The original leaves the simnet, and its Clarity leaves `deps/`, where its interface stays to compare with. The contracts that name `SP….vault`, in Lucid or in Clarity, are unchanged: they call the Lucid.
 - **On chain, only the owner of the address can deploy a contract at that id.** Deployed from another address, the Lucid is another contract, and the contracts that name `SP….vault` still call the original.
-- **A file keeps its name**: the one that `lucid.json` gives it, else the name of the file, or `--name`. The file and the `.json` beside it leave the project.
+- **A file keeps its name**: the one that `lucid.json` gives it, else the name of the file, or `--name`. Its Lucid is in `src/`, and the file and the `.json` beside it leave the project.
 - **The contracts that the Lucid names** and the project lacks are added, as `lucidc deps add` adds them.
 
 The project must compile before the conversion and after it; otherwise nothing is written.
@@ -261,7 +261,9 @@ The [playground](https://bertho-zero.github.io/lucid/playground/) runs the same 
 | *Convert to Lucid*, *In a new project* | `lucidc import` |
 | *Convert all to Lucid* | `--into` for each deployed dependency, the contracts that use others first |
 
-*Convert all to Lucid* removes from the project the original kept beside the Lucid, unless another contract of the project names it, as a dependency that calls it back does: that dependency calls the original at its id, where *Convert all to Lucid* converts it too, beside your Lucid.
+*Convert all to Lucid* removes from the project the original kept beside the Lucid, unless another contract of the project names it, as a dependency that calls it back does: that dependency calls the original at its id, where *Convert all to Lucid* converts it too, `deps/Vault.luc` beside your `src/Vault.luc`. To see the dependencies call your version instead, which cannot happen on chain, where a deployed contract never changes, point the entry of the id in `lucid.json` to your source, which both entries then share: `{ "name": "SP….vault", "source": "src/Vault.luc" }`.
+
+The run panel sends its calls from the accounts of Clarinet's devnet, and from each address that deploys a contract of the project: a function that only the deployer of a contract at its id may call is called from that address.
 
 The tab of the Clarity of a converted contract says *same interface* while the build gives it the interface of the original, compared as the import compares them. It is computed at each build: an edit that changes the interface removes the mark. The rest of the page is described in [The playground](getting-started.md#the-playground).
 

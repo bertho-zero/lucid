@@ -15,8 +15,10 @@
 // import, its Lucid added to the contracts of an existing project, in place of the Clarity it
 // converts. A deployed contract keeps its id, which names the Lucid contract in the manifest: the
 // build deploys it there, so that each contract that names it is unchanged; its interface stays
-// in the project, `deps/ID.json`, which no entry lists (step 17m). A file keeps its name. The
-// project's own files give what a file needs (`into`).
+// in the project, `deps/ID.json`, which no entry lists (step 17m). Its Lucid is in `deps/`, which
+// holds what the project calls without owning, Clarity or Lucid; `src/`, the project's own
+// contracts. A file keeps its name, its Lucid in `src/`. The project's own files give what a file
+// needs (`into`).
 //
 // What the import did is said in the Lucid, and in the report at the time of the import (step
 // 17l): its first line, where it comes from, `// Imported from SP….vault.` or `// Imported from
@@ -406,11 +408,11 @@ fn beside(source: &str) -> String {
 }
 
 // A conversion into the project `target` (`lucidc import … --into lucid.json`, *Convert in this
-// project*), decided before anything is written: the original, its Lucid in `src/`, its entry in
-// `contracts` in place of its entry in
-// `dependencies`, the files of that entry removed, and the contracts that it names and the project
-// lacks added as `lucidc deps add` adds them. A deployed contract is named by its id, where the
-// build deploys it, and its interface stays, `deps/ID.json`, in no entry; a file keeps its name.
+// project*), decided before anything is written: the original, its Lucid, its entry in
+// `contracts` in place of its entry in `dependencies`, the files of that entry removed, and the
+// contracts that it names and the project lacks added as `lucidc deps add` adds them. A deployed
+// contract is named by its id, where the build deploys it, its Lucid in `deps/` and its interface
+// kept, `deps/ID.json`, in no entry; a file keeps its name, its Lucid in `src/`.
 // The project must compile before, and does after, its interface the original's unless
 // `allow_abi_change`. Refused: a contract that Clarinet deploys itself, one that the project has
 // in Lucid already, a file of a deployed dependency (converted by its id), and a contract that a
@@ -593,12 +595,16 @@ pub fn into(
     })
     .map_err(|refusal| refused(&original, refusal))?;
     let imported = provenance(&original, imported);
-    // Its Lucid in `src/`, under a path that the project does not hold.
+    // Its Lucid under a path that the project does not hold, named after its label as `src/`
+    // names a contract: in `deps/` for a deployed contract, which the project calls without owning
+    // it (`deps/AlexVault.luc` beside `src/AlexVault.luc`, the visitor's `alex-vault`); in `src/`
+    // for a file, a contract of the project's deployer.
     let label = &imported.label;
+    let folder = if original.id.is_some() { "deps" } else { "src" };
     let lucid = (1..)
         .map(|n| match n {
-            1 => format!("src/{label}.luc"),
-            _ => format!("src/{label}{n}.luc"),
+            1 => format!("{folder}/{label}.luc"),
+            _ => format!("{folder}/{label}{n}.luc"),
         })
         .find(|path| target.read(path).is_none())
         .expect("a free path");
@@ -1144,12 +1150,12 @@ mod tests {
         }
     }
 
-    // Into a project (step 17j): a deployed dependency converted at its id, its source removed and
-    // its interface kept (step 17m), its entry moved to the contracts, the interface of what it
-    // calls written as served, where it comes from on the first line of its Lucid (step 17l);
-    // `.price-oracle`, itself, written by its id. The feed, which the oracle deployed in
-    // epoch 3.0 calls, is refused until the oracle is converted; then converted, the dependencies
-    // left empty go.
+    // Into a project (step 17j): a deployed dependency converted at its id, its Lucid in `deps/`,
+    // its source removed and its interface kept (step 17m), its entry moved to the contracts, the
+    // interface of what it calls written as served, where it comes from on the first line of its
+    // Lucid (step 17l); `.price-oracle`, itself, written by its id. The feed, which the oracle
+    // deployed in epoch 3.0 calls, is refused until the oracle is converted; then converted, under
+    // a path of `deps/` that the project does not hold, the dependencies left empty go.
     #[test]
     fn a_deployed_dependency_is_converted_into_the_project_at_its_id() {
         let oracle = format!("{DEPLOYER}.price-oracle");
@@ -1202,7 +1208,7 @@ mod tests {
             paths,
             [
                 "lucid.json",
-                "src/PriceOracle.luc",
+                "deps/PriceOracle.luc",
                 &feed_json,
                 &oracle_kept
             ]
@@ -1216,7 +1222,7 @@ mod tests {
         let text = String::from_utf8_lossy(&decided.files[0].1);
         assert_eq!(
             text,
-            format!("{{\n  \"contracts\": [\n    {{ \"name\": \"main\", \"source\": \"src/Main.luc\" }},\n    {{ \"name\": \"{oracle}\", \"source\": \"src/PriceOracle.luc\" }}\n  ],\n  \"dependencies\": [\n    {{ \"name\": \"{feed}\", \"source\": \"deps/{feed}.clar\", \"publish_height\": 41 }}\n  ]\n}}\n")
+            format!("{{\n  \"contracts\": [\n    {{ \"name\": \"main\", \"source\": \"src/Main.luc\" }},\n    {{ \"name\": \"{oracle}\", \"source\": \"deps/PriceOracle.luc\" }}\n  ],\n  \"dependencies\": [\n    {{ \"name\": \"{feed}\", \"source\": \"deps/{feed}.clar\", \"publish_height\": 41 }}\n  ]\n}}\n")
         );
         let lucid = String::from_utf8_lossy(&decided.files[1].1);
         assert!(
@@ -1235,7 +1241,7 @@ mod tests {
             served(&["get-price"]).to_string().into_bytes()
         );
         assert_eq!(decided.differences.as_deref(), Some(&[][..]));
-        // Then the feed, which only Lucid calls now.
+        // Then the feed, which only Lucid calls now, beside a file of `deps/` that has its name.
         let mut after: Vec<(String, String)> = files
             .iter()
             .map(|(p, t)| (p.to_string(), t.to_string()))
@@ -1245,6 +1251,7 @@ mod tests {
             after.retain(|(p, _)| p != path);
             after.push((path.clone(), String::from_utf8_lossy(bytes).into_owned()));
         }
+        after.push(("deps/PriceFeed.luc".into(), "contract Taken {}\n".into()));
         let after: Vec<(&str, &str)> = after
             .iter()
             .map(|(p, t)| (p.as_str(), t.as_str()))
@@ -1257,7 +1264,7 @@ mod tests {
         )
         .unwrap();
         assert!(!String::from_utf8_lossy(&last.files[0].1).contains("dependencies"));
-        assert_eq!(last.files[1].0, "src/PriceFeed.luc");
+        assert_eq!(last.files[1].0, "deps/PriceFeed2.luc");
         // The feed's interface written as served over its epoch and version, and kept.
         assert_eq!(
             last.removed.as_deref().unwrap(),

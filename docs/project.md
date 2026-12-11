@@ -149,12 +149,12 @@ The boot contracts, `pox-5` among them, the sBTC token, registry and deposit, an
 
 ### A contract deployed at an id
 
-A contract written in Lucid may be named by the id of a deployed contract, `SP….vault`, to replace that contract in the project. `lucidc import SP….vault --into lucid.json` converts a dependency so ([Converting into a project](import.md#converting-into-a-project)).
+A contract written in Lucid may be named by the id of a deployed contract, `SP….vault`, to replace that contract in the project. `lucidc import SP….vault --into lucid.json` converts a dependency so, and writes its source in `deps/`, with the other contracts that the project calls without owning them ([Converting into a project](import.md#converting-into-a-project)).
 
 ```json
 "contracts": [
   { "name": "main", "source": "src/Main.luc" },
-  { "name": "SP….vault", "source": "src/Vault.luc" }
+  { "name": "SP….vault", "source": "deps/Vault.luc" }
 ]
 ```
 

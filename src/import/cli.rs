@@ -43,16 +43,17 @@ names the same contract, and fetched as a dependency. In a file, `.name` stays a
 the project's deployer: each contract that the file calls, but those that the compiler
 knows, must be given with --dep.
 
---into converts the contract into the project of that manifest instead: its Lucid in src/,
-in the contracts of the manifest, in place of the Clarity that it converts, whose files are
-removed. A deployed contract keeps its id,
-which names it in the manifest: the build deploys the Lucid at that id in Clarinet's simnet,
-so that every contract that names it is unchanged; on chain, only the owner of the address
-can deploy it there. Its interface stays in deps/ADDRESS.name.json, which no entry lists, to
-compare the Lucid's with. A file keeps the name that the manifest gives it, or its file name.
-The project gives what a file calls, its version and its interface beside it, FILE.json,
-unless given. The contracts that the Lucid names and the project lacks are added as `lucidc
-deps add` adds them. The project must compile, and the import is refused as above.
+--into converts the contract into the project of that manifest instead: its Lucid in the
+contracts of the manifest, in place of the Clarity that it converts, whose files are
+removed. A deployed contract keeps its id, which names it in the manifest, and its Lucid
+goes in deps/, beside the other contracts that the project calls: the build deploys it at
+that id in Clarinet's simnet, so that every contract that names it is unchanged; on chain,
+only the owner of the address can deploy it there. Its interface stays in
+deps/ADDRESS.name.json, which no entry lists, to compare the Lucid's with. A file keeps the
+name that the manifest gives it, or its file name, its Lucid in src/. The project gives what
+a file calls, its version and its interface beside it, FILE.json, unless given. The
+contracts that the Lucid names and the project lacks are added as `lucidc deps add` adds
+them. The project must compile, and the import is refused as above.
 
 Options:
   --out DIR              the folder to write, which must not exist (default: the name of the

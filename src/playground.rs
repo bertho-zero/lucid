@@ -2047,11 +2047,11 @@ mod tests {
                 "{out}"
             );
         }
-        let feed_lucid = files["src/Feed.luc"].as_str().unwrap().replace(
+        let feed_lucid = files["deps/Feed.luc"].as_str().unwrap().replace(
             "readonly fn get_price()",
             "readonly fn other(): uint {\n        return 1;\n    }\n\n    readonly fn get_price()",
         );
-        files.insert("src/Feed.luc".into(), feed_lucid.into());
+        files.insert("deps/Feed.luc".into(), feed_lucid.into());
         let out = built(&files);
         assert_eq!(out["contracts"][1]["original"]["same_interface"], false);
         assert_eq!(out["contracts"][0]["original"]["same_interface"], true);
