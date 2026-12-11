@@ -13,7 +13,7 @@ export const nav = [
 
 export const home = {
   title: ['Write Lucid.', 'Publish Clarity you can read.'],
-  lede: 'Lucid is a language for Stacks smart contracts that compiles to Clarity 7. It adds blocks, infix operators, explicit types and early exits, and nothing else: every read, write and exit is there to find in the contract you publish.',
+  lede: 'Lucid is a language for smart contracts on Stacks, the Bitcoin layer. It has the blocks, infix operators, types and early exits of the languages you know, and compiles to Clarity 7: every read, write and exit is there to find in the contract you publish.',
   actions: [
     { text: 'Get started', link: '/docs/getting-started/', primary: true },
     { text: 'Open the playground', link: '/playground/' },
