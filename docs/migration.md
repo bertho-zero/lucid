@@ -279,3 +279,5 @@ Since v0.8, Lucid generates only Clarity 7, at epoch 4.1; the Clarity 6 target (
 - The produced Clarity does not change: the six contracts of `examples/clarity/` are those the 4.1 target already produced, and the suites that compared both targets got the same text there.
 
 A dependency deployed in an earlier version of Clarity keeps it: see [Building a project](project.md) for the `.json` file next to its `.clar`.
+
+`require(c, e)` returns `e` as it is, where v0.7 wrapped a code in `err`: give it the error value, `err(…)` or an error constant.
