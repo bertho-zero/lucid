@@ -1,6 +1,6 @@
 # The mainnet, imported
 
-What [`lucidc import`](import.md) gives on the contracts deployed on Stacks mainnet, measured with lucidc 0.18.0 on a sample of 2,000 families of contracts. An estimated 93.7 % of the families import with no `clarity` block, and 96.9 % of the deployments; none fails for a fault of the import, and in the simnet 1,816 of 1,827 behave as their original on every call generated.
+What [`lucidc import`](import.md) gives on the contracts deployed on Stacks mainnet, measured with lucidc 0.19.0 on a sample of 2,000 families of contracts. An estimated 94.9 % of the families import with no `clarity` block, and 97.9 % of the deployments; none fails for a fault of the import, and in the simnet 1,816 of 1,827 behave as their original on every call generated.
 
 A family is a template: the deployments whose sources differ only by their literals, a name or an amount. Mainnet holds 140,621 successful deployments in 20,950 families, and a few templates weigh most: the 200 largest families hold 70.5 % of the deployments, the largest alone 44,458. Each figure is given both ways, by families and by deployments. The figures are aggregates: no contract of mainnet is quoted or named here, and the repository holds none of their sources.
 
@@ -8,8 +8,8 @@ A family is a template: the deployments whose sources differ only by their liter
 
 | Outcome | Families, estimated (95 % CI) | Deployments, estimated | Measured |
 |---|---:|---:|---:|
-| Imported, no `clarity` block | **93.7 %** (92.4–94.7) | 96.9 % | 1,787 |
-| Imported, some definitions in `clarity` blocks | 2.3 % (1.7–3.1) | 1.4 % | 41 |
+| Imported, no `clarity` block | **94.9 %** (93.8–95.9) | 97.9 % | 1,810 |
+| Imported, some definitions in `clarity` blocks | 1.0 % (0.7–1.6) | 0.4 % | 18 |
 | Refused: no exact form in Clarity 7 | 4.0 % (3.2–5.1) | 1.7 % | 74 |
 | Not imported: a fault of `lucidc import` | 0.0 % (0.0–0.2) | 0.0 % | 0 |
 
@@ -19,27 +19,27 @@ By the version of Clarity of the original:
 
 | Clarity of the original | Families measured | Imported, no block |
 |---|---:|---:|
-| 1 | 533 | 503 (94 %) |
-| 2 | 617 | 579 (94 %) |
-| 3 | 362 | 333 (92 %) |
-| 4 | 339 | 326 (96 %) |
-| 5 and 6 | 51 | 46 (90 %) |
+| 1 | 533 | 507 (95 %) |
+| 2 | 617 | 584 (95 %) |
+| 3 | 362 | 342 (94 %) |
+| 4 | 339 | 327 (96 %) |
+| 5 and 6 | 51 | 50 (98 %) |
 
 ## What stays in Clarity
 
-Of the 46,338 definitions of the imported contracts, 67 stay in a `clarity { }` block (0.1 %) ([Clarity blocks](import.md#clarity-blocks)). The 26,235 forms run at deployment, in 297 families (14.9 % of the families, 53.6 % of the deployments), are all in `init`: none stays in a block for one of the three reasons that would keep that code there, a definition written after it that would see it moved, a form with no Lucid form, or lucidc refusing the `init` written. The families that have at least one block, by reason:
+Of the 46,338 definitions of the imported contracts, 26 stay in a `clarity { }` block (0.1 %) ([Clarity blocks](import.md#clarity-blocks)). The 26,235 forms run at deployment, in 297 families (14.9 % of the families, 53.6 % of the deployments), are all in `init`: none stays in a block for one of the three reasons that would keep that code there, a definition written after it that would see it moved, a form with no Lucid form, or lucidc refusing the `init` written. The families that have at least one block, by reason:
 
 | Reason | Families, estimated (95 % CI) | Deployments, estimated |
 |---|---:|---:|
-| `var-set`, `asserts!`, `let` or `begin` used as a value, where Lucid has statements | 1.2 % (0.8–1.9) | 0.9 % |
 | A return type that neither the interface nor the type checker gives | 0.6 % (0.3–1.1) | 0.1 % |
-| Four rarer reasons, 8 families in all | 0.5 % (0.2–0.9) | 0.4 % |
+| Five rarer reasons, 8 families in all | 0.5 % (0.2–0.9) | 0.3 % |
 
-Each of the 41 families with a block has one reason. The four rarer ones:
+Each of the 18 families with a block has one reason. The five rarer ones:
 
-- an `unwrap!` whose exit value is computed, which Lucid has no form for (3 families);
-- an overflow that lucidc finds in a constant expression (3);
+- an overflow that lucidc finds in a constant expression (3 families);
+- a `let` inside an operation: Lucid binds only in a statement, which would evaluate it before the operands written ahead of it (2);
 - a type that the type checker leaves undetermined (1);
+- an exit or a branch that never runs, `var-set` giving `true`, but that alone gives the function its return type (1);
 - a trait or a trait method whose name has no Lucid spelling (1).
 
 What imports without a block but changes on the way:
@@ -47,8 +47,9 @@ What imports without a block but changes on the way:
 | Change | Families | Forms |
 |---|---:|---:|
 | `as-contract` written `as contract with all_assets_unsafe { … }`, with the warning [`all-assets-unsafe`](warnings.md#all-assets-unsafe) until the allowances are written | 586 | 6,431 |
-| `(as-contract tx-sender)` written `contract.self` | 626 | 3,434 |
+| `(as-contract tx-sender)` written `contract.self` | 628 | 3,436 |
 | `block-height` of Clarity 1 and 2 written `block.tenure_height`, which is what it reads since epoch 3.0 | 123 | 515 |
+| `(asserts! (var-set …) e)` written as the assignment alone, since `var-set` gives `true` and the assertion never fails ([What the Lucid keeps](import.md#what-the-lucid-keeps)) | 4 | 14 |
 
 - **Constants.** 1,146 of the 1,827 contracts deployed in the simnet publish some of their constants under another name than the original's, `ERR_TOO_BIG` for `err-too-big` ([What the Lucid keeps](import.md#what-the-lucid-keeps)).
 - **Contracts never deployed.** A contract that a source names and that mainnet never deployed is recorded `"deployed": false` in `lucid.json`, and the import goes on ([Fetching a deployed contract](project.md#fetching-a-deployed-contract)): 429 such records, in 235 projects.
@@ -78,19 +79,18 @@ Before it writes anything, the import compares the interface that the type check
 |---|---|
 | Deployed in epoch 4.1 | 1,827 of 1,828 (the sBTC token, which the simnet already holds, aside) |
 | The deployment: its events, and the data variables right after it | the same events in 1,826 of 1,827, and 6,009 of 6,024 data variables the same |
-| Interface: functions, maps, variables, tokens, private functions | 1,825 of 1,827 the same, the constants up to case, `-` read as `_` |
+| Interface: functions, maps, variables, tokens, private functions | 1,827 of 1,827 the same, the constants up to case, `-` read as `_` |
 | Calls: results and events | 38,459 of 38,501 the same (15,393 `ok`, 12,759 `err`, 8,909 plain values, 1,440 aborts) |
 | Contracts the same on every call and every STX balance | 1,816 of 1,827 |
 
 - **The deployment.** The 297 contracts with an `init` run it as their originals ran their code at the top level: the same events, but in one, which prints its code hash. The 15 data variables that differ, in 11 contracts, hold a height read at deployment, which differs by a block between the two simnets.
-- **The 2 interfaces that differ** publish a constant under the name that the import gives it, of the shape `T_xyBAR`, which the spelling of Lucid splits at the change of case, `T_XY_BAR`. The Lucid says the original's name above the declaration, and the import's own check compares the constant under its new name; the comparison in the simnet, up to case and `-` only, does not.
 - **The 42 calls that differ** are in 11 contracts: 6 read their own code hash, which differs with the code; 5 read the height of their deployment or of a block, which the two simnets do not share. Their STX balances are the same.
 
 The arguments are generated, not chosen, so the deep paths of a contract are not reached. The fourteen contracts of the [corpus](verification.md#corpus), compared on written scenarios, are the deeper check.
 
 ## Building offline
 
-In the folder that the import writes, `lucidc build` has Clarinet validate the project with its dependencies, offline: Clarinet first deploys them in a chain of its own, where their deployers hold STX and they are published in the order of mainnet ([Building](project.md#building)). It validates 1,744 of the 1,828 projects with no network. 28 more validate when Clarinet may fetch one contract from Hiro's API: the original of the contract imported, which a dependency of the project calls back.
+In the folder that the import writes, `lucidc build` has Clarinet validate the project with its dependencies, offline: Clarinet first deploys them in a chain of its own, where their deployers hold STX and they are published in the order of mainnet ([Building](project.md#building)). It validates 1,772 of the 1,828 projects with no network: none needs Clarinet to fetch a contract from Hiro's API.
 
 For the 56 others, 3.2 % of the imported families (2.4–4.1) and 2.1 % of the deployments, the build stops:
 
@@ -105,21 +105,21 @@ The Lucid is not at fault: lucidc refuses none of the 56, and the simnet validat
 
 | | Time |
 |---|---:|
-| `lucidc import` from a node copied on disk, one contract at a time: median | 41 ms |
-| 9 in 10 under | 359 ms |
+| `lucidc import` from a node copied on disk, one contract at a time: median | 42 ms |
+| 9 in 10 under | 377 ms |
 | A contract with no dependency, median | 16 ms |
-| A contract with dependencies, median | 84 ms |
-| The slowest: a contract of 144 lines whose project holds 610 dependencies | 3.4 s |
-| The largest source, 3,581 lines | 180 ms |
-| A contract with 1,961 forms run at deployment, all in `init` | 69 ms |
-| `lucidc build` with Clarinet, median | 258 ms |
+| A contract with dependencies, median | 86 ms |
+| The slowest: a contract of 152 lines whose project holds 610 dependencies | 3.5 s |
+| The largest source, 3,581 lines | 190 ms |
+| A contract with 1,961 forms run at deployment, all in `init` | 70 ms |
+| `lucidc build` with Clarinet, median | 264 ms |
 
 ## How it was measured
 
 - **The archive.** Every deployment of mainnet up to block 9,676,252 (December 8, 2026), as Hiro's API returns it: 140,621 successful, in 20,950 families. It is kept outside the repository, with the scripts that read it.
 - **The sample.** The 200 largest families (99,171 deployments), all measured, and 1,800 drawn at random among the 20,750 others with Python's `random.Random("v017-sample").sample`. One contract per family, its first deployment. 98 families are left out: 95 whose original does not deploy in a fresh simnet, and 3 boot contracts; the estimates assume that they would import as the others.
 - **The node.** Each contract of the sample and every contract that it names, transitively, 6,853 in all, deployed in mainnet order in one simnet of the Clarinet SDK 4.2.0, each in its epoch and version of Clarity, which gives its interface; then served from disk as a Stacks node serves them.
-- **The import.** `lucidc import ADDRESS.name --api file://…`, by lucidc 0.18.0, then `lucidc build` in the folder written, with Clarinet 4.2.0, with no network; a build that Clarinet stops to fetch a contract from Hiro's API is built again with it. A project that Clarinet cannot validate is built again without Clarinet, and the dependency that its errors name is read.
+- **The import.** `lucidc import ADDRESS.name --api file://…`, by lucidc 0.19.0, then `lucidc build` in the folder written, with Clarinet 4.2.0, with no network; a build that Clarinet stops to fetch a contract from Hiro's API is built again with it. A project that Clarinet cannot validate is built again without Clarinet, and the dependency that its errors name is read.
 - **The round trip.** Two simnets with the same dependencies, deployed in mainnet order: the original in its epoch and version, the Clarity of lucidc in epoch 4.1, at the same address. The events of the two deployments and the data variables right after them are compared; then each public and read-only function is called twice, by the deployer and by another account, with four values for each scalar type, an empty and a one-element list, `none` and `some`, then the read-only functions once more. The results, the events and the STX balances are compared, the timestamps masked.
 - **The estimates.** Over the families: the 200 largest as measured, and the share of the random families applied to the 20,750 others, with its 95 % Wilson interval. Over the deployments: each family weighted by its size, the random families by a ratio estimate.
 
