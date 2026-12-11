@@ -1,5 +1,7 @@
 use crate::{
-    clarinet::{self, document, Lints, Reported, Validated},
+    clarinet::{
+        self, document, needed_heights, Lints, Order, Reported, Validated, SIMNET_DEPLOYER,
+    },
     diagnostics::Stage,
     names::{contract_id, valid_name},
     Failure,
@@ -59,9 +61,6 @@ fn run(command: &mut Command, stop: Stop) -> std::io::Result<Option<Output>> {
 }
 
 type Result<T> = std::result::Result<T, String>;
-// The address that deploys the contracts of a build in the simnet of Clarinet: the account
-// `deployer` of the settings that `clarinet new` writes.
-const SIMNET_DEPLOYER: &str = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM";
 fn local_contract(manifest: &mut String, name: &str, epoch: &str, clarity: Option<u8>) {
     manifest.push_str(&format!(
         "\n[contracts.{name}]\npath = \"contracts/{name}.clar\"\n"
@@ -173,46 +172,14 @@ fn at_id(dir: &Path, manifest: &mut String, id: &str, epoch: &str) -> Result<()>
 // The simnet plan of the check (v0.18, step 18e), where Clarinet reads it: its chain is that of
 // mainnet, as far as the project gives it. Clarinet generates the plan; lucidc then gives each
 // address that publishes a contract a genesis wallet funded as Clarinet's `deployer`, and orders
-// the publishes of each epoch: the requirements by their height on mainnet (`publish_height`), one
-// without a height first, a SIP trait that lucidc ships, unless it needs another (`needed_heights`);
-// the contracts of the project after them, in Clarinet's order. Clarinet orders the requirements
+// the publishes of each epoch as the page's check deploys them (clarinet.rs, `Order`): the
+// requirements by their height on mainnet (`publish_height`), one without a height first, a SIP
+// trait that lucidc ships, unless it needs another (`needed_heights`); the contracts of the project
+// after them, in Clarinet's order. Clarinet orders the requirements
 // by the dependencies that its detector finds, which misses a contract given to a trait parameter
 // through a constant, and funds no address but its own accounts, where a dependency may pay at
 // deployment.
 const PLAN: &str = "deployments/default.simnet-plan.yaml";
-// The heights of the requirements, with one for each requirement without a height that needs
-// another deployed before it (v0.18, step 18f): a contract that Clarinet fetches from Hiro's API
-// because a dependency calls it, which the manifest does not record (the original of a contract
-// that the project converts at its id, called back by a dependency). It takes the height of the
-// last requirement that its source needs (`fetch::needed`, as Clarinet orders a deployment), so
-// that it comes after them, and Clarinet's order, which put it after what its detector found,
-// decides between equal heights; one that needs none with a height, a SIP trait that lucidc ships,
-// stays first. `sources`: the id and the Clarity of each requirement without a height.
-fn needed_heights(sources: &[(String, String)], order: &Order) -> BTreeMap<String, u64> {
-    let mut heights = order.heights.clone();
-    let needs: Vec<(&str, BTreeSet<String>)> = sources
-        .iter()
-        .filter(|(id, _)| !heights.contains_key(id) && !order.own.contains(id))
-        .map(|(id, source)| {
-            let deployer = id.split_once('.').map(|(address, _)| address);
-            (id.as_str(), crate::fetch::needed(source, deployer))
-        })
-        .collect();
-    // One may need another: to a fixed point, the heights only growing.
-    loop {
-        let mut grown = false;
-        for (id, needed) in &needs {
-            let last = needed.iter().filter_map(|n| heights.get(n)).max().copied();
-            if let Some(h) = last.filter(|h| heights.get(*id).is_none_or(|old| old < h)) {
-                heights.insert((*id).to_owned(), h);
-                grown = true;
-            }
-        }
-        if !grown {
-            return heights;
-        }
-    }
-}
 // The Clarity of each requirement of the workspace `dir` that has no height, as Clarinet keeps it
 // in its cache, the contracts that it fetched included.
 fn unranked_sources(dir: &Path, order: &Order) -> Vec<(String, String)> {
@@ -236,24 +203,6 @@ fn unranked_sources(dir: &Path, order: &Order) -> Vec<(String, String)> {
         .collect();
     sources.sort();
     sources
-}
-// How the publishes of an epoch are ordered: the contracts of the project, `own`, by their ids,
-// and the height of each dependency that the manifest gives.
-struct Order<'a> {
-    own: BTreeSet<String>,
-    heights: &'a BTreeMap<String, u64>,
-}
-impl Order<'_> {
-    // A requirement without a height, those with one by their height, then a contract of the
-    // project. A requirement is any other publish: a dependency, a SIP trait, or a contract that
-    // Clarinet adds because a dependency calls it.
-    fn rank(&self, id: &str) -> (u8, u64) {
-        match self.heights.get(id) {
-            _ if self.own.contains(id) => (2, 0),
-            Some(height) => (1, *height),
-            None => (0, 0),
-        }
-    }
 }
 // The plan that Clarinet 4.2.0 generated, `text`, edited as above. It is read line by line, as
 // Clarinet writes it: any other line is refused, never guessed at.

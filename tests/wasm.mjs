@@ -254,6 +254,19 @@ const PAYS = paying('vault', '(define-read-only (reserve) (stx-get-balance (as-c
   `import vault from '${PAYER}.vault;\n\ncontract Reader {\n    readonly fn reserve(): uint {\n        return vault.reserve();\n    }\n}\n`);
 const CLOSED = paying('gate', "(define-read-only (open) true)\n(asserts! (is-eq tx-sender 'SPW4P7SBWTYR7Q1C0KSWX3DGQ5WVRGZYJ4D0KGXZ) (err u7))\n",
   `import gate from '${PAYER}.gate;\n\ncontract Reader {\n    readonly fn open(): bool {\n        return gate.open();\n    }\n}\n`);
+// The project of a contract converted, its original kept because a dependency calls it back (v0.19):
+// the original names as values two contracts published after it; `pool` calls it back and names
+// `router` as a value; `router`, published in the same block, calls `pool`. Listed before `pool`,
+// as a fetch may list it. The chain of the check publishes them by their height, each after what
+// it calls.
+const CALLED_BACK = {
+  'lucid.json': `{"contracts": [{"name": "keeper", "source": "K.luc"}], "dependencies": [${[['keeper', 50], ['router', 51], ['pool', 51]].map(([name, height]) => `{"name": "${PAYER}.${name}", "source": "deps/${PAYER}.${name}.clar", "publish_height": ${height}}`).join(', ')}]}`,
+  'K.luc': 'contract Keeper {\n    readonly fn kept(): bool {\n        return true;\n    }\n}\n',
+  [`deps/${PAYER}.keeper.clar`]: '(define-map approved principal bool)\n(map-set approved .pool true)\n(map-set approved .router true)\n(define-read-only (is-approved (who principal)) (ok (default-to false (map-get? approved who))))\n',
+  [`deps/${PAYER}.pool.clar`]: '(define-constant NEXT .router)\n(define-read-only (approved) (contract-call? .keeper is-approved NEXT))\n',
+  [`deps/${PAYER}.router.clar`]: '(define-read-only (route) (contract-call? .pool approved))\n',
+  ...Object.fromEntries(['keeper', 'pool', 'router'].map(name => [`deps/${PAYER}.${name}.json`, '{"epoch":"Epoch21","clarity_version":"Clarity2"}'])),
+};
 const made = {
   'a legacy key': {'lucid.json': `{"denyWarnings": true, "contracts": [${alpha}]}`, 'A.luc': A},
   'an unknown key': {'lucid.json': `{"contracts": [${alpha}], "colour": 1}`, 'A.luc': A},
@@ -297,6 +310,7 @@ const made = {
   'a contract deployed at an id that names .name': {'lucid.json': `{"contracts": [{"name": "${AT_ID}", "source": "Feed.luc"}]}`, 'Feed.luc': FEED_AT_ID.replace(`'${AT_ID}`, '.omicron')},
   'a contract at an id that Clarinet deploys': {'lucid.json': '{"contracts": [{"name": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token", "source": "Feed.luc"}]}', 'Feed.luc': FEED_AT_ID},
   'a dependency that pays at deployment': PAYS,
+  'a dependency that calls the contract converted back': CALLED_BACK,
 };
 // Projects that only Clarinet judges (v0.16, step 16f), compared with Clarinet only: the lints of
 // tests/warnings/clarinet relayed at their Lucid source, one silenced by `@allow` and one
@@ -711,7 +725,7 @@ for (const [i, [, abi, literal]] of valueCases.entries()) {
 const echoes = `contract Echo {\n${valueCases.map(([type], i) => `    readonly fn echo_${i}(x: ${type}): ${type} {\n        return x;\n    }\n`).join('')}}\n`;
 const echoProject = lucidc.build({files: {'lucid.json': '{"contracts": [{"name": "echo", "source": "Echo.luc"}]}', 'Echo.luc': echoes}});
 if (echoProject.diagnostics.length) valueFailures(`the contract Echo: ${echoProject.diagnostics.map(d => d.rendered).join('\n')}`);
-const echoSimnet = await simnetOf(deployments({manifest: '{}', files: {}, contracts: echoProject.contracts}));
+const echoSimnet = await simnetOf(deployments({manifest: '{}', files: {}, built: echoProject}));
 const echoFunctions = echoProject.contracts[0].functions;
 for (const [i, [, abi, literal]] of valueCases.entries()) {
   const out = converted[i];
@@ -784,7 +798,7 @@ for (const [i, p] of projects.entries()) {
   if (builds[i].status !== 0 || p.judged) continue;
   const out = lucidc.build(inputs[i]);
   const problem = message => failures.push(`${p.where} (functions): ${message}`);
-  const plan = deployments({manifest: inputs[i].files['lucid.json'], files: Object.fromEntries(Object.entries(inputs[i].files).map(([path, t]) => [path.split(sep).join('/'), t])), contracts: out.contracts, traits: sdkTraits});
+  const plan = deployments({manifest: inputs[i].files['lucid.json'], files: Object.fromEntries(Object.entries(inputs[i].files).map(([path, t]) => [path.split(sep).join('/'), t])), built: out, traits: sdkTraits});
   let simnet;
   try {
     simnet = await simnetOf(plan);

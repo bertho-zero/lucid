@@ -57,7 +57,11 @@
 // Clarinet writes it in an interface and as each language writes it. The types are those that
 // the type checker infers, in the interface that tests/oracle.mjs compares with Clarinet's; a
 // dependency's are those of its interface, `deps/ID.json`, or of its source, its results then
-// unknown, as the compiler types its calls.
+// unknown, as the compiler types its calls. For Clarinet's check of the page (v0.19), `order`, once
+// the contracts are built, gives the Clarity dependencies and the contracts by their ids, those
+// of the deployer `ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.name`, in the order of the chain of
+// `lucidc build`'s check within an epoch (clarinet.rs, `check_order`); the page deploys them epoch
+// by epoch in that order (wasm/clarinet/clarinet.mjs, `deployments`).
 //
 // `linter`, the settings of Clarinet's linter that a build gives Clarinet, the `[linter.lints]` of
 // its Clarinet.toml (validate.rs), for Clarinet's check (v0.16, step 16f). Output, JSON:
@@ -161,7 +165,7 @@ use crate::{
     EPOCH,
 };
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
@@ -208,9 +212,10 @@ pub fn compile(input: &str) -> String {
 }
 // The output of `build` for an input, both JSON.
 pub fn build(input: &str) -> String {
-    let mut dependencies = vec![];
-    let built = serde_json::from_str::<Project>(input).map(|p| build_project(p, &mut dependencies));
-    output(built, Some(dependencies))
+    let (mut dependencies, mut order) = (vec![], vec![]);
+    let built = serde_json::from_str::<Project>(input)
+        .map(|p| build_project(p, &mut dependencies, &mut order));
+    output(built, Some((dependencies, order)))
 }
 // The output of `linter`, whatever the input.
 pub fn linter(_input: &str) -> String {
@@ -756,7 +761,7 @@ fn edit_manifest(input: &str) -> Result<String, String> {
 type Built = ((Vec<serde_json::Value>, Vec<Diagnostic>), bool);
 fn output(
     result: serde_json::Result<Built>,
-    dependencies: Option<Vec<serde_json::Value>>,
+    deployed: Option<(Vec<serde_json::Value>, Vec<String>)>,
 ) -> String {
     let ((contracts, diagnostics), validated) = result.unwrap_or_else(|e| {
         let refusal = Diagnostic::error(Stage::Cli, format!("the input of the playground: {e}"));
@@ -764,11 +769,14 @@ fn output(
     });
     // Each diagnostic as `--message-format json` writes it, its fields in their order.
     let diagnostics: Vec<String> = diagnostics.iter().map(Diagnostic::json).collect();
-    let dependencies = dependencies
-        .map(|d| format!(r#","dependencies":{}"#, serde_json::Value::Array(d)))
+    let deployed = deployed
+        .map(|(d, order)| {
+            let (d, order) = (serde_json::Value::Array(d), serde_json::Value::from(order));
+            format!(r#","dependencies":{d},"order":{order}"#)
+        })
         .unwrap_or_default();
     format!(
-        r#"{{"validated":{validated},"contracts":{},"diagnostics":[{}]{dependencies}}}"#,
+        r#"{{"validated":{validated},"contracts":{},"diagnostics":[{}]{deployed}}}"#,
         serde_json::Value::Array(contracts),
         diagnostics.join(",")
     )
@@ -865,6 +873,46 @@ fn dependencies_of(setup: &manifest::Setup, modules: &modules::Modules) -> Vec<s
             serde_json::json!({ "name": id, "functions": functions })
         })
         .collect()
+}
+// The order in which the page's check deploys the project, as `lucidc build` has Clarinet publish
+// it (clarinet.rs, `check_order`): its Clarity dependencies and its contracts, each by its id, a
+// contract of the project or a local dependency at the deployer's address. A dependency at the id
+// of a contract of the project gives way to it, as in validate.rs.
+fn order_of(
+    setup: &manifest::Setup,
+    contracts: &[Contract],
+    modules: &modules::Modules,
+) -> Vec<String> {
+    let id = |name: &str| match names::contract_id(name) {
+        true => name.to_owned(),
+        false => format!("{}.{name}", clarinet::SIMNET_DEPLOYER),
+    };
+    let built: Vec<(String, String)> = contracts
+        .iter()
+        .map(|c| (id(&c.name), c.built.program.text.clone()))
+        .collect();
+    let mut own: BTreeSet<String> = built.iter().map(|(id, _)| id.clone()).collect();
+    let mut sources = vec![];
+    for (name, path) in &setup.deps {
+        let Ok(source) = modules.sources.read(path) else {
+            continue;
+        };
+        if own.contains(&id(name)) {
+            continue;
+        }
+        if !name.contains('.') {
+            own.insert(id(name));
+        }
+        sources.push((id(name), source));
+    }
+    sources.extend(built);
+    clarinet::check_order(
+        &sources,
+        &clarinet::Order {
+            own,
+            heights: &setup.heights,
+        },
+    )
 }
 // The functions of an interface as Clarinet writes it.
 fn interfaced(interface: &serde_json::Value) -> Vec<serde_json::Value> {
@@ -967,7 +1015,11 @@ fn run(input: Input) -> (Vec<serde_json::Value>, Vec<Diagnostic>) {
 // warnings, refused under `deny_warnings`; with what Clarinet's check found, its errors or its
 // lints, read as the command line reads `clarinet check` (clarinet.rs, validate.rs). Whether
 // Clarinet validated the contracts.
-fn build_project(project: Project, dependencies: &mut Vec<serde_json::Value>) -> Built {
+fn build_project(
+    project: Project,
+    dependencies: &mut Vec<serde_json::Value>,
+    order: &mut Vec<String>,
+) -> Built {
     let mut modules = modules::Modules::default();
     for (file, text) in &project.files {
         modules.sources.open(Path::new(file), text.as_str());
@@ -979,6 +1031,7 @@ fn build_project(project: Project, dependencies: &mut Vec<serde_json::Value>) ->
         Err(failure) => return ((vec![], failure.0), false),
     };
     *dependencies = dependencies_of(&setup, &modules);
+    *order = order_of(&setup, &contracts, &modules);
     let mut validated = false;
     if let Some(found) = &project.clarinet {
         // As validate.rs: the contracts, then their annotated copies once Clarinet accepts the

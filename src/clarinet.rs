@@ -6,7 +6,7 @@
 // a report that accepts every contract, relayed by lint.rs; the errors of one that refuses a
 // contract, at the Lucid source of the flagged Clarity, an exit of `init` that stops the
 // deployment at `init` (v0.18), or in a Clarity dependency at Clarinet's range, one deployed at
-// its id named (v0.18).
+// its id named (v0.18). Both order the chain of the check here too (v0.19, `Order`).
 use crate::{
     clarity::Document,
     diagnostics::{Location, Stage},
@@ -15,7 +15,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -313,9 +313,102 @@ fn debug_value(text: &str) -> Option<(crate::value::Value, &str)> {
     }
 }
 
+// The address that deploys the contracts of a build in the simnet of Clarinet: the account
+// `deployer` of the settings that `clarinet new` writes.
+pub const SIMNET_DEPLOYER: &str = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM";
+// The order of the chain of the check (v0.18), within each epoch: the requirements, a dependency
+// at an id, a SIP trait that lucidc ships or a contract that Clarinet fetches, by their height on
+// mainnet, one without a height first; then the contracts of the project. `lucidc build` edits the
+// plan that Clarinet generates into it (validate.rs); the page's check deploys the project in it
+// (`check_order`). `own`: the contracts of the project, by their ids, those of the build and the
+// local dependencies, which the deployer publishes; `heights`: the height of each dependency that
+// the manifest gives.
+pub struct Order<'a> {
+    pub own: BTreeSet<String>,
+    pub heights: &'a BTreeMap<String, u64>,
+}
+impl Order<'_> {
+    pub fn rank(&self, id: &str) -> (u8, u64) {
+        match self.heights.get(id) {
+            _ if self.own.contains(id) => (2, 0),
+            Some(height) => (1, *height),
+            None => (0, 0),
+        }
+    }
+}
+// The heights of the requirements, with one for each requirement without a height that needs
+// another deployed before it (v0.18, step 18f): a contract that Clarinet fetches from Hiro's API
+// because a dependency calls it, which the manifest does not record, or a dependency whose entry
+// has no height. It takes the height of the last requirement that its source needs
+// (`fetch::needed`, as Clarinet orders a deployment), so that it comes after them, the order of the
+// plan deciding between equal heights; one that needs none with a height, a SIP trait that lucidc
+// ships, stays first. `sources`: the id and the Clarity of each requirement without a height.
+pub fn needed_heights(sources: &[(String, String)], order: &Order) -> BTreeMap<String, u64> {
+    let mut heights = order.heights.clone();
+    let needs: Vec<(&str, BTreeSet<String>)> = sources
+        .iter()
+        .filter(|(id, _)| !heights.contains_key(id) && !order.own.contains(id))
+        .map(|(id, source)| {
+            let deployer = id.split_once('.').map(|(address, _)| address);
+            (id.as_str(), crate::fetch::needed(source, deployer))
+        })
+        .collect();
+    // One may need another: to a fixed point, the heights only growing.
+    loop {
+        let mut grown = false;
+        for (id, needed) in &needs {
+            let last = needed.iter().filter_map(|n| heights.get(n)).max().copied();
+            if let Some(h) = last.filter(|h| heights.get(*id).is_none_or(|old| old < h)) {
+                heights.insert((*id).to_owned(), h);
+                grown = true;
+            }
+        }
+        if !grown {
+            return heights;
+        }
+    }
+}
+// The order in which the page's check deploys a project (playground.rs, `order` of `build`), which
+// has no plan of Clarinet to edit: each contract after those that its source needs
+// (`fetch::needed`), as Clarinet's detector orders the plan, then in the order of the chain of the
+// check (`Order::rank`, the heights of `needed_heights`); the page deploys it epoch by epoch, this
+// order kept within each. `sources`: the id and the Clarity of each contract to deploy, the
+// dependencies then the contracts of the project, in the order of the manifest.
+pub fn check_order(sources: &[(String, String)], order: &Order) -> Vec<String> {
+    fn visit<'s>(
+        at: usize,
+        sources: &'s [(String, String)],
+        seen: &mut BTreeSet<usize>,
+        out: &mut Vec<&'s str>,
+    ) {
+        if !seen.insert(at) {
+            return;
+        }
+        let (id, source) = &sources[at];
+        let deployer = id.split_once('.').map(|(address, _)| address);
+        for needed in crate::fetch::needed(source, deployer) {
+            if let Some(next) = sources.iter().position(|(other, _)| *other == needed) {
+                visit(next, sources, seen, out);
+            }
+        }
+        out.push(id);
+    }
+    let (mut seen, mut out) = (BTreeSet::new(), vec![]);
+    for at in 0..sources.len() {
+        visit(at, sources, &mut seen, &mut out);
+    }
+    let heights = needed_heights(sources, order);
+    let ranked = Order {
+        own: order.own.clone(),
+        heights: &heights,
+    };
+    out.sort_by_key(|id| ranked.rank(id));
+    out.into_iter().map(str::to_owned).collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{stopped, undeployed};
+    use super::{check_order, stopped, undeployed, Order, SIMNET_DEPLOYER};
 
     // An exit of `init` in Clarinet's words (v0.18): its value in Lucid, the deployer named; a
     // value that is not a plain one in Clarinet's words; any other error, or another contract's,
@@ -415,5 +508,77 @@ mod tests {
                 "{message}"
             );
         }
+    }
+    // The order of the page's check (v0.19), as a converted contract's project holds it: each
+    // contract after those that its source needs, not those that it names as values; then the
+    // requirements by their height, one without a height first unless it needs one with a height,
+    // and the contracts of the project last.
+    #[test]
+    fn the_check_of_the_page_deploys_in_the_order_of_the_chain_of_the_check() {
+        const A: &str = "SP2C2YFP12AJZB4MABJBAJ55XECVS7E4PMMZ89YZR";
+        const T: &str = "SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE";
+        const D: &str = SIMNET_DEPLOYER;
+        let id = |address: &str, name: &str| format!("{address}.{name}");
+        // The original of the converted contract, `vault`, names two contracts published after it
+        // as values; `pool` calls it back and names `router` as a value; `router` calls `pool`,
+        // published in the same block. `reader`, with no height, calls `router`; the SIP trait
+        // needs nothing. The project: the Lucid `vault`, which calls `pool`, and a local
+        // dependency that calls it.
+        let sources: Vec<(String, String)> = [
+            (
+                id(A, "vault"),
+                "(define-map approved principal bool)\n(map-set approved .pool true)\n(map-set \
+                 approved .router true)",
+            ),
+            (
+                id(A, "router"),
+                "(define-read-only (route) (contract-call? .pool approved))",
+            ),
+            (
+                id(A, "pool"),
+                "(define-constant NEXT .router)\n(define-read-only (approved) (contract-call? \
+                 .vault is-approved tx-sender))",
+            ),
+            (
+                id(A, "reader"),
+                "(define-read-only (read) (contract-call? .router route))",
+            ),
+            (
+                id(T, "sip-010-trait-ft-standard"),
+                "(define-trait sip-010-trait ((get-decimals () (response uint uint))))",
+            ),
+            (
+                id(D, "helper"),
+                "(define-read-only (h) (contract-call? .vault pools))",
+            ),
+            (
+                id(D, "vault"),
+                "(define-read-only (pools) (contract-call? \
+                 'SP2C2YFP12AJZB4MABJBAJ55XECVS7E4PMMZ89YZR.pool approved))",
+            ),
+        ]
+        .into_iter()
+        .map(|(i, s)| (i, s.to_owned()))
+        .collect();
+        let heights = [
+            (id(A, "vault"), 10),
+            (id(A, "pool"), 11),
+            (id(A, "router"), 11),
+        ];
+        let heights = heights.into_iter().collect();
+        let order = Order {
+            own: [id(D, "vault"), id(D, "helper")].into_iter().collect(),
+            heights: &heights,
+        };
+        let expected = [
+            id(T, "sip-010-trait-ft-standard"),
+            id(A, "vault"),
+            id(A, "pool"),
+            id(A, "router"),
+            id(A, "reader"),
+            id(D, "vault"),
+            id(D, "helper"),
+        ];
+        assert_eq!(check_order(&sources, &order), expected);
     }
 }

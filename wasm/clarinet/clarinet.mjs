@@ -5,9 +5,11 @@
 // Clarity of the `.json` beside it (4.1 and 7 without one), at its address (`SP….name`) or the
 // deployer's, and the contracts written in Lucid, in 4.1, at the deployer's address or at the id
 // that names one (`SP….name`, v0.17, step 17j), unlinted, as `lucidc build` gives Clarinet such a
-// contract, a requirement: the epochs in their order, each contract after those that it calls. The same order deploys the project in the SDK of the run panel
-// (site/src/playground/main.js). Then what Clarinet found, by contract, as the fields `clarinet`
-// and `clarinet_annotated` of lucidc's `build` take it (src/playground.rs).
+// contract, a requirement: the epochs in their order, and within each the order of the chain of
+// `lucidc build`'s check, which lucidc's `build` gives (`order`, v0.19). The same order deploys the
+// project in the SDK of the run panel (site/src/playground/main.js). Then what Clarinet found, by
+// contract, as the fields `clarinet` and `clarinet_annotated` of lucidc's `build` take it
+// (src/playground.rs).
 //
 //   import {checkProject, prepare} from './clarinet.mjs';
 //   const glue = await import('…/clarinet.js');   // then glue.initSync or glue.default
@@ -48,10 +50,11 @@ export const epochOf = meta => {
   return EPOCHS.includes(`${major}.${minor}`) ? `${major}.${minor}` : '4.1';
 };
 
-// The deployments of a project: `traits`, then `deployments`, its Clarity dependencies and its
-// contracts written in Lucid (`lucid`), each {issuer, name, id, source, version, epoch} and, for a
-// contract, its `annotated` copy; in their order of deployment.
-export function deployments({ manifest, files, contracts, traits = [], deployer = DEPLOYER }) {
+// The deployments of a project that lucidc's `build` has built, `built`: `traits`, then
+// `deployments`, its Clarity dependencies and its contracts written in Lucid (`lucid`), each
+// {issuer, name, id, source, version, epoch} and, for a contract, its `annotated` copy; in their
+// order of deployment.
+export function deployments({ manifest, files, built, traits = [], deployer = DEPLOYER }) {
   const named = json(manifest)?.dependencies;
   const dependencies = (Array.isArray(named) ? named : []).flatMap(d => {
     const path = plain(d?.source ?? '');
@@ -63,29 +66,18 @@ export function deployments({ manifest, files, contracts, traits = [], deployer 
     const [issuer, name] = dot > 0 ? [d.name.slice(0, dot), d.name.slice(dot + 1)] : [deployer, d.name];
     return [{ lucid: false, issuer, name, id: `${issuer}.${name}`, source, version, epoch: epochOf(meta) }];
   });
-  const written = contracts.map(c => {
+  const written = built.contracts.map(c => {
     const dot = c.name.indexOf('.');
     const [issuer, name] = dot > 0 ? [c.name.slice(0, dot), c.name.slice(dot + 1)] : [deployer, c.name];
     return { lucid: true, issuer, name, id: `${issuer}.${name}`, source: c.clarity, annotated: c.annotated, version: 7, epoch: '4.1' };
   });
   const all = new Map([...dependencies, ...written].map(e => [e.id, e]));
-  // Each after those that it names: a dependency, any contract that it names (`'ADDRESS.name`, or
-  // `.name` of its own deployer); a contract written in Lucid, those that it calls or whose trait it
-  // uses (`contract-call? .name`, `impl-trait .name.trait`), as a principal written `.name` does not
-  // need its contract deployed, and two contracts may name each other so.
-  const order = [], seen = new Set();
-  const visit = e => {
-    if (seen.has(e.id)) return;
-    seen.add(e.id);
-    const names = e.lucid ? /(?:contract-call\?|impl-trait|use-trait\s+[\w-]+)\s+(?:'(S[0-9A-Z]+))?\.([a-zA-Z][\w-]*)/g : /(?:'(S[0-9A-Z]+))?\.([a-zA-Z][\w-]*)/g;
-    for (const [, issuer, name] of e.source.matchAll(names)) {
-      const called = all.get(`${issuer ?? e.issuer}.${name}`);
-      if (called) visit(called);
-    }
-    order.push(e);
-  };
-  all.forEach(visit);
-  // The epochs in their order: a contract in the epoch that published it, as on the chain.
+  // In the order that lucidc gives (src/clarinet.rs, `check_order`): each after those that its
+  // source calls or whose trait it uses, then the dependencies by their height on mainnet, one
+  // without a height first, the contracts of the project after them; then the epochs in their
+  // order, a contract in the epoch that published it, as on the chain, that order kept in each.
+  const at = new Map(built.order.map((id, i) => [id, i]));
+  const order = [...all.values()].sort((a, b) => at.get(a.id) - at.get(b.id));
   const rank = e => EPOCHS.indexOf(e);
   order.sort((a, b) => rank(a.epoch) - rank(b.epoch));
   // A SIP trait that the manifest lists is deployed as a dependency, once.
@@ -145,7 +137,7 @@ export function checkProject({ lucidc, check, files, traits = [], lints = lucidc
     if (allowing) compiled = lucidc.build({ files: { ...files, 'lucid.json': allowing } });
     if (!compiled.contracts.length) return null;
   }
-  const plan = deployments({ manifest: files['lucid.json'], files, contracts: compiled.contracts, traits });
+  const plan = deployments({ manifest: files['lucid.json'], files, built: compiled, traits });
   const { found, refused } = validate(check, plan, lints);
   return { plan, found, refused, built: lucidc.build({ files, ...found }) };
 }

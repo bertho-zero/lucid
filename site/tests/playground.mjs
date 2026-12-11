@@ -39,7 +39,9 @@
 // Lucid (step 17l): by its id, cancelled leaving nothing, then by Enter the same project, its
 // interface the original's on its tab until a function is added, its dependency converted as
 // `lucidc import --into` converts it, undone, its links `#convert=…` converting the same in another
-// browser, once, another lucidc said; from Clarity pasted, Call it from Lucid unavailable and said
+// browser, once, another lucidc said; a link `#convert=…` of a contract that a dependency calls
+// back, its original kept, validated by Clarinet's check as `lucidc build` validates it, the
+// dependencies deployed by their height, each after what it calls; from Clarity pasted, Call it from Lucid unavailable and said
 // so, its version asked, by the keyboard, its warnings lints on the original until it is edited,
 // its download built by `lucidc build`, the version remembered, a .clar opened and dropped, a
 // refusal under the field; a refusal at its line from the head of a file, the project untouched,
@@ -1635,6 +1637,17 @@ try {
   // to the project converted from. Then Convert it to Lucid in the form of From a Clarity
   // contract… (step 17l), by its id and from Clarity pasted, below; and the head of a Clarity file
   // that a project holds: a refusal at its line, under Problems, the project untouched, and a trap.
+  // Three more contracts, for a conversion whose original a dependency calls back (below): the
+  // keeper names as values two contracts published after it; the pool calls it back and names the
+  // router as a value; the router, published in the same block, calls the pool.
+  const [KEEPER, POOL, ROUTER] = ['keeper', 'pool', 'router'].map(name => `${ADDRESS}.${name}`);
+  const constant = name => ({ name, type: 'principal', access: 'constant' });
+  deployedHere[KEEPER] = { height: 44, source: ';; Approves two contracts published after it, written for the tests of the playground.\n(define-constant POOL .pool)\n(define-constant ROUTER .router)\n(define-read-only (is-approved (who principal)) (ok (or (is-eq who POOL) (is-eq who ROUTER))))\n',
+    functions: [{ name: 'is-approved', access: 'read_only', args: [{ name: 'who', type: 'principal' }], outputs: response('bool', 'none') }], variables: [constant('POOL'), constant('ROUTER')] };
+  deployedHere[POOL] = { height: 45, source: ';; Calls the keeper back, and names the router.\n(define-constant NEXT .router)\n(define-read-only (approved) (contract-call? .keeper is-approved NEXT))\n',
+    functions: [{ name: 'approved', access: 'read_only', args: [], outputs: response('bool', 'none') }], variables: [constant('NEXT')] };
+  deployedHere[ROUTER] = { height: 45, source: ';; Calls the pool, published in the same block.\n(define-read-only (route) (contract-call? .pool approved))\n',
+    functions: [{ name: 'route', access: 'read_only', args: [], outputs: response('bool', 'none') }], variables: [] };
   const node = join(scratch, 'node');
   for (const [id, contract] of Object.entries(deployedHere)) {
     const [address, name] = id.split('.');
@@ -1914,6 +1927,32 @@ try {
     await elsewhere.context().close();
   }
   await byId.context().close();
+
+  // A conversion whose original a dependency calls back, published after it: the link `#convert=`
+  // of the keeper writes the project of `lucidc import`, the original kept among the dependencies;
+  // Clarinet's check deploys them as `lucidc build` has Clarinet publish them, by their height,
+  // each after what it calls and not after what it names as a value, and validates the project,
+  // as `lucidc build` validates the command's; the router called through the original.
+  const nativeKeeper = imported([KEEPER, '--api', `file://${node}`, '--out', 'called-back'], scratch);
+  const keeperBuild = spawnSync(LUCIDC, ['build'], { cwd: join(scratch, 'called-back'), encoding: 'utf8' });
+  assert.equal(keeperBuild.status, 0, keeperBuild.stderr);
+  const calledBack = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
+  await calledBack.route(HIRO, hiro);
+  await calledBack.goto(`${playground}#convert=${KEEPER}`);
+  await calledBack.waitForFunction(() => {
+    const p = window.__playground;
+    return p.project && p.verdict?.generation === p.generation && document.querySelector('[data-clarinet]').dataset.state !== 'pending';
+  }, null, { timeout: 120000 });
+  const keeperProject = await projectOf(calledBack);
+  for (const [path, text] of Object.entries(nativeKeeper)) {
+    if (path !== '.gitignore') assert.equal(keeperProject[path], text.replaceAll(`file://${node}`, 'https://api.hiro.so'), `${path} is not what lucidc import writes`);
+  }
+  assert.ok(nativeKeeper['lucid.json'].includes(entryOf(KEEPER, 44)), 'the original is not among the dependencies');
+  assert.equal(await calledBack.locator('[data-clarinet]').getAttribute('data-state'), 'ok', `Clarinet's check refuses what lucidc build validates: ${JSON.stringify(await problemsListed(calledBack))}`);
+  assert.deepEqual(await calledBack.evaluate(() => window.__playground.plan.deployments.map(d => d.id)), [KEEPER, POOL, ROUTER, `${DEPLOYER}.keeper`]);
+  await calledBack.locator('[data-call]').waitFor({ timeout: 120000 });
+  assert.equal(await callOn(calledBack, ROUTER, 'route'), 'ok(true)');
+  await calledBack.context().close();
 
   // Convert it to Lucid from Clarity pasted: Call it from Lucid, which takes an id, unavailable and
   // its reason in its place, a click on it doing nothing, back for an id; the version, which the
@@ -2754,7 +2793,7 @@ try {
     `a dependency added with the contract that it calls (${fetchTimings.contracts} contracts in ${t(fetchTimings.took)}, routed) as lucidc deps add adds it, called from Lucid, validated and called, undone and added again, carried by a link, another fetched from its error into the source that lucid.json gives, a known contract refused, a 404 on testnet, the network gone, a 429 and a cancel leaving the project as it was; ` +
     `the run panel in Lucid, a call with an argument of each kind (uint, int, a checkbox, a principal from the list and one typed, a string, a buffer, an optional, a list, a struct), its result in Lucid then in Clarity, the switch kept after a reload, arguments refused at their field in Clarity and in Lucid, an STX transfer by wallet_1 with its cost and the balances it changed, 10 blocks advanced, a call refused, 4 calls and an advance replayed after a change, the chain reset (the project deployed again in ${t(resetTook)}) and the call made since replayed alone; ` +
     `a new empty project built with no warning and validated with no lint, its link and its download built by lucidc build; From a Clarity contract…, one form in a view of its own, one field and two ways, Convert it to Lucid first, an empty field refused by each, Cancel and Esc giving the project back as it was; a new project from a deployed contract in one step by Call it from Lucid, reached by Tab, and called at once, apart from the empty one, and from a link #deployed=…, the focus on Call it from Lucid, which asks nothing of Hiro's API before the reader fetches; ` +
-    `Convert to Lucid to a new project on the deployed contract fetched, with no request more, the project of lucidc import and the original beside it at its id, validated, both called, its link and Back (${t(oracleTimings.took)}, by the module loaded with the page), the same after a reload, its contracts fetched again; Convert it to Lucid by its id, cancelled, then by Enter the same project, its interface the original's on its tab until a function is added, its dependency converted by Convert all to Lucid as lucidc import --into converts it (${t(dependenciesTook.took)}), undone, its links #convert= converting the same in another browser, once, another lucidc said; from Clarity pasted, Call it from Lucid unavailable and said so, Shift+Enter a new line, its version asked by Enter and given by the keyboard, its code run at deployment in init and its migrations under their comments, both called, its warnings lints on the original until it is edited, its download built by lucidc build (${t(fileTimings.took)}), a .clar opened and dropped, at-block and a contract not given refused under the field, and at its line from the head of a file, the project untouched; a trap of lucidc in the import and in a build said where each says its failures, lucidc started again from its module, not downloaded, then a build, a format and the conversion; ` +
+    `Convert to Lucid to a new project on the deployed contract fetched, with no request more, the project of lucidc import and the original beside it at its id, validated, both called, its link and Back (${t(oracleTimings.took)}, by the module loaded with the page), the same after a reload, its contracts fetched again; Convert it to Lucid by its id, cancelled, then by Enter the same project, its interface the original's on its tab until a function is added, its dependency converted by Convert all to Lucid as lucidc import --into converts it (${t(dependenciesTook.took)}), undone, its links #convert= converting the same in another browser, once, another lucidc said; a contract that a dependency calls back converted by its link, its original kept, validated as lucidc build validates it, the dependencies deployed by their height, and called; from Clarity pasted, Call it from Lucid unavailable and said so, Shift+Enter a new line, its version asked by Enter and given by the keyboard, its code run at deployment in init and its migrations under their comments, both called, its warnings lints on the original until it is edited, its download built by lucidc build (${t(fileTimings.took)}), a .clar opened and dropped, at-block and a contract not given refused under the field, and at its line from the head of a file, the project untouched; a trap of lucidc in the import and in a build said where each says its failures, lucidc started again from its module, not downloaded, then a build, a format and the conversion; ` +
     `an example saved as a project, renamed, a name taken refused, deleted and undone, a storage full said and the change kept until there is room, its link a new project once in another browser; Convert in this project as lucidc import --into converts it, a Clarity file under its name, undone, and a deployed dependency at its id, refused while an older one calls it, the oracle then the feed converted at their ids, validated and called in the run panel, its download built by lucidc build; Convert all to Lucid on the project of Call it from Lucid, counted, cancelled while it fetches and by a change, then the oracle and the feed as lucidc import --into converts them in that order (${t(convertAllTook.took)}), validated, marked, called, undone, refused, its count following a conversion by hand; ` +
     `the life of a project, ${kinds.length + 1} kinds opened again ${cellCount} times as they were, by the select, after another, reloaded, by their link, through the history, by an unknown id, in another browser, with a storage full and in two tabs, edited in each, a caret kept (${t(matrixTook)}); ` +
     `a contract formatted as lucidc fmt formats it by the button (${formatModule.toFixed(1)} ms in the module, ${t(formatTook)} for the click), the caret at its token, carried by the draft and a link, undone by Ctrl+Z and by Undo, formatted by Shift+Alt+F, a formatted file left as it is, a syntax error refused as lucidc fmt refuses it, no Format for lucid.json and a Clarity file · ` +
