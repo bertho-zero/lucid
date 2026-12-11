@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 326 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 327 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,371 names that the compiler resolves designates the same declaration in the index of the language server.
@@ -77,7 +77,7 @@ The 326 Rust tests check the modules of the compiler one by one; [Running the te
 - **Warnings do not depend on errors.** Each function of the 71 sources that compile alone is given in turn a type error or a name that names nothing, 1,276 cases: the compiler gives that error alone, then the warnings of the source without it.
 - **A syntax error hides nothing.** On every source of the repository and on four seeded mutations of each, the first error is the one of the parser without recovery, and no two errors stand at one position.
 - **Publication is safe.** The current and the previous generations are kept and the others removed, never a link or a file of another name, with two and six threads publishing at once.
-- **The lowering gives the Clarity it must.** Each rule (the flattening of rule C, `??`, the merged `let`s, `if c { x?; }`, tuples written `{ … }`, the depth) is checked against the Clarity it gives, with the cases that keep the general form.
+- **The lowering gives the Clarity it must.** Each rule (the flattening of rule C, `??`, the merged `let`s, `if c { x?; }`, the `and` and the `or` of an `if`, tuples written `{ … }`, the depth) is checked against the Clarity it gives, with the cases that keep the general form.
 
 ### Reference contracts
 

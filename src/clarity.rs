@@ -330,10 +330,26 @@ impl Document {
 // pairs whose key is a name.
 // Whether the printer starts a line before the item `i` of the list `v`, its head at 0.
 fn breaks_before(v: &[Form], i: usize) -> bool {
-    let h = match v.first().map(|n| &n.body) {
+    let h = head_of(v);
+    breaks_by_head(v, i)
+        // A `match` whose branches span several lines puts each item after its subject on
+        // its own line, as `if` does: a `let` in a branch then starts its line, and its
+        // bindings line up under the first one near the margin (F8).
+        || (i >= 2 && h == "match" && v[2..].iter().any(spans_lines))
+        // An operand of `and` or `or` after the first that spans several lines starts its own
+        // line, as a branch of `if` does: `(and c (begin …))` for a statement `if c { … }` (A1
+        // of v0.19).
+        || (i >= 2 && matches!(h, "and" | "or") && spans_lines(&v[i]))
+}
+fn head_of(v: &[Form]) -> &str {
+    match v.first().map(|n| &n.body) {
         Some(Body::Atom(s)) => s.as_str(),
         _ => "",
-    };
+    }
+}
+// The breaks that the head of the list decides, whatever its items.
+fn breaks_by_head(v: &[Form], i: usize) -> bool {
+    let h = head_of(v);
     i > 0
         && (h == "begin"
             || (i >= 2
@@ -343,13 +359,10 @@ fn breaks_before(v: &[Form], i: usize) -> bool {
                 ))
             // A body of several expressions gets one line each.
             || (i >= 2 && h == "as-contract?" && v.len() > 3)
-            || (i >= 3 && h == "restrict-assets?" && v.len() > 4)
-            // A `match` whose branches span several lines puts each item after its subject on
-            // its own line, as `if` does: a `let` in a branch then starts its line, and its
-            // bindings line up under the first one near the margin (F8).
-            || (i >= 2 && h == "match" && v[2..].iter().any(spans_lines)))
+            || (i >= 3 && h == "restrict-assets?" && v.len() > 4))
 }
-// Whether the printer writes `f` over several lines.
+// Whether the printer writes `f` over several lines. The breaks that an item decides span lines
+// only when that item does: each item is read once.
 fn spans_lines(f: &Form) -> bool {
     match &f.body {
         Body::Atom(_) => false,
@@ -359,7 +372,7 @@ fn spans_lines(f: &Form) -> bool {
             Body::List(kv) => spans_lines(&kv[1]),
             _ => false,
         }),
-        Body::List(v) => (1..v.len()).any(|i| breaks_before(v, i)) || v.iter().any(spans_lines),
+        Body::List(v) => (1..v.len()).any(|i| breaks_by_head(v, i)) || v.iter().any(spans_lines),
     }
 }
 fn tuple_pairs(v: &[Form]) -> bool {

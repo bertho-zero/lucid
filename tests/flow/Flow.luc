@@ -374,8 +374,9 @@ contract Flow {
     }
 
     // A statement `if` around `x?;` alone (E8, v0.14): `(if c (try! x) k)`, `k` the constant of
-    // the type of `x?`, on either side. The twin of reference.clar keeps the general form,
-    // `(begin (try! x) true)`, which 0.13 wrote.
+    // the type of `x?`, on either side, and `(and c (try! x))` or `(or c (try! x))` for a bool
+    // (A1, v0.19). The twin of reference.clar keeps the general form, `(begin (try! x) true)`,
+    // which 0.13 wrote.
     private fn tally(a: uint): Result<bool, uint> {
         require(a < 50, err(a));
         count += a;

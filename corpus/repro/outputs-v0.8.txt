@@ -104,12 +104,11 @@ compiles:
     (define-data-var total uint u0)
     (define-public (f (a uint))
       (begin
-        (if (> a u1)
+        (and (> a u1)
           (begin
             (asserts! (not (> a u5)) (err u1))
             (var-set total a)
-            true)
-          true)
+            true))
         (ok a)))
 ## 18-exact-name-converted-reference.luc
 18-exact-name-converted-reference.luc:2:17: error: `` `Megapont-Ape-Club` ``: a declared name is written without backticks. To publish `Megapont-Ape-Club`, write @name("Megapont-Ape-Club") before the declaration, which takes a Lucid name: for example `@name("Megapont-Ape-Club") megapont_ape_club`
@@ -304,9 +303,7 @@ compiles:
         (ok true)))
     (define-public (pay-both (sats uint) (ustx uint))
       (begin
-        (if (> sats u0)
-          (try! (pay sats))
-          true)
+        (and (> sats u0) (try! (pay sats)))
         (if (> ustx u0)
           (try! (pay ustx))
           true)

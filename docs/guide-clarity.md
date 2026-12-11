@@ -104,6 +104,7 @@ contract Registry {
 | `var-get`, `var-set` | the name of the variable, `=`, `+=` |
 | `map-get?`, `map-set`, `map-insert`, `map-delete` | `m[k]`, `m[k] = v`, `m.insert(k, v)`, `m.delete(k)` |
 | `asserts!`, `try!`, `unwrap!` | `require(c, e)`, `x?`, `x ?? return e` |
+| `and` run for its effect, `(and c (var-set x v))` | a statement `if c { x = v; }` |
 | `default-to` | `x ?? d` |
 | `match` | `if let some(v) = x`, `if let ok(v) = r`, `match x { … }` |
 | `get`, `merge` | `t.field`, `{ ...t, field: v }` |

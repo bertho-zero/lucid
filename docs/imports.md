@@ -86,9 +86,7 @@ contract Pool {
 
 (define-public (deposit (sats uint))
   (begin
-    (if (> sats u0)
-      (try! (contract-call? 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token transfer sats tx-sender current-contract none))
-      true)
+    (and (> sats u0) (try! (contract-call? 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token transfer sats tx-sender current-contract none)))
     (ok true)))
 ```
 

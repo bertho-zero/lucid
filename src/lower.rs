@@ -741,6 +741,44 @@ fn sequence(mut forms: VecDeque<Form>) -> Form {
         app(forms[0].at, "begin", forms.into())
     }
 }
+fn is_atom(f: &Form, text: &str) -> bool {
+    matches!(&f.body, Body::Atom(t) if t == text)
+}
+// A1 (v0.19): a statement `if c { … }` whose other branch is `true`, missing or empty, is `(and
+// c …)`, as hand-written Clarity writes an `and` for its effect. `(if c x true)` and `(and c x)`
+// evaluate `c`, then `x` only when `c` is `true`, and abort in the same way; `x` is a `bool`,
+// its block ending with `true`, an `asserts!`, a `var-set` or a `map-set` (F3), or `(try! x)`
+// of a `bool` (E8). They differ only in their value when `c` is `false`, `true` against
+// `false`, and the value of a statement is never read: a block goes on after it, at least with
+// its value, and the `if` of an `else if` gives the value of its statement. Its mirror `(if c
+// true x)`, for `if c { } else { … }`, is `(or c x)`, which has its value too. A condition `(and
+// a b)` takes `x` as its last operand, `(or a b)` likewise (rule C). `and` and `or` cost 31
+// `runtime` units, `if` 168, in the costs of epoch 4.1.
+fn effect(form: Form) -> Form {
+    let Body::List(v) = &form.body else {
+        return form;
+    };
+    if v.len() != 4 || !is_atom(&v[0], "if") {
+        form
+    } else if is_atom(&v[3], "true") {
+        joined(form, "and", 2)
+    } else if is_atom(&v[2], "true") {
+        joined(form, "or", 3)
+    } else {
+        form
+    }
+}
+// `(if c a b)` as `(op c x)`, `x` its item `kept`, `a` or `b`, the operands of a condition `(op
+// …)` joined (rule C).
+fn joined(form: Form, op: &str, kept: usize) -> Form {
+    let at = form.at;
+    let Body::List(mut v) = form.body else {
+        unreachable!("an `if`")
+    };
+    let branch = v.swap_remove(kept);
+    let test = v.swap_remove(1);
+    Lower::join(at, op, test, branch)
+}
 // A name that is not known while compiling: one written with hyphens is already a
 // Clarity name, any other gets its conversion.
 pub fn unresolved(n: &Name) -> String {
@@ -2513,23 +2551,19 @@ impl<'a> Lower<'a> {
         // F3 (v0.13): a block whose only form is an `asserts!`, a `var-set` or a `map-set` (a
         // `require`, a guard, an assignment) before a `true` is that form: each of them is a
         // `bool` that is `true` whenever it returns, so the block has the same value and the
-        // same type. The `true` is the one the parser adds to an instruction block, or a
-        // written `return true;` (a function body, a terminal branch): `(match o v (asserts! c
-        // e) true)`, as hand-written Clarity does, for `(match o v (begin (asserts! c e) true)
-        // true)`, and `(var-set x v)` for the body `{ x = v; return true; }`.
-        let returns_true = matches!(&b.tail.kind, ExprKind::Literal(t) if t == "true");
-        let ends_true = match pos {
-            Pos::Instruction => b.end == End::Open,
-            Pos::Terminal => b.returns.is_some() && returns_true,
-            Pos::Value => false,
-        };
-        if let (true, [only, end]) = (ends_true, forms.make_contiguous()) {
+        // same type. The `true` is the one the parser adds to an instruction block, a written
+        // `return true;` (a function body, a terminal branch), or, since v0.19, the value
+        // `true` of a branch read: `(match o v (asserts! c e) true)`, as hand-written Clarity
+        // does, for `(match o v (begin (asserts! c e) true) true)`, `(var-set x v)` for the body
+        // `{ x = v; return true; }`, and `(and c (var-set x v))` for `if c { x = v; true } else
+        // { false }` (A1).
+        if let [only, end] = forms.make_contiguous() {
             let head = match &only.body {
                 Body::List(v) => v.first().map(|h| &h.body),
                 _ => None,
             };
             if matches!(head, Some(Body::Atom(h)) if matches!(h.as_str(), "asserts!" | "var-set" | "map-set"))
-                && matches!(&end.body, Body::Atom(t) if t == "true")
+                && is_atom(end, "true")
             {
                 forms.pop_back();
             }
@@ -2640,7 +2674,7 @@ impl<'a> Lower<'a> {
         // The general form (S2): each branch an instruction block that ends with `true`, or
         // with `(asserts! false e)` when it returns.
         let form = self.instruction(cond, locals)?;
-        steps.push(Step::Value(self.lone_try(cond, form)));
+        steps.push(Step::Value(effect(self.lone_try(cond, form))));
         Ok(())
     }
     // E8 (v0.14): a statement `if` whose one branch is `x?;` alone and whose other branch is
@@ -2825,7 +2859,8 @@ impl<'a> Lower<'a> {
         let other = match &cond.otherwise {
             None => atom(cond.at, "true"),
             Some(Else::Block(b)) => self.block(b, &second, Pos::Instruction)?,
-            Some(Else::If(next)) => self.instruction(next, &second)?,
+            // The value of an `else if` is that of the statement, never read.
+            Some(Else::If(next)) => effect(self.instruction(next, &second)?),
         };
         Ok(Self::branching(cond.at, test, names, then, other))
     }
@@ -3973,6 +4008,26 @@ impl<'a> Lower<'a> {
     fn expr(&mut self, e: &Expr, locals: &Locals) -> Result<Form> {
         self.expr_in(e, locals, Pos::Value)
     }
+    // A1 (v0.19): `if c { a } else { false }` used as a value, `a` a `bool`, is `(and c a)`,
+    // which evaluates `c`, then `a` only when `c` is `true`, and gives `false` or the value of
+    // `a`, as `(if c a false)` does, at a fifth of its cost; `if c { true } else { b }` is `(or
+    // c b)`. A condition `(and x y)` takes `a` as its last operand, `(or x y)` takes `b` (rule
+    // C).
+    fn valued(&self, e: &Expr, t: &Block, f: &Block, form: Form) -> Form {
+        let boolean = |x: &Expr| *self.typed.of(x) == Ty::Bool;
+        let Body::List(v) = &form.body else {
+            return form;
+        };
+        if !boolean(e) {
+            form
+        } else if is_atom(&v[3], "false") && boolean(&t.tail) {
+            joined(form, "and", 2)
+        } else if is_atom(&v[2], "true") && boolean(&f.tail) {
+            joined(form, "or", 3)
+        } else {
+            form
+        }
+    }
     // `pos` is passed on to the branches of `if` and `match` only: any other expression
     // reads the value of its operands, where a block cannot end with `return`.
     fn expr_in(&mut self, e: &Expr, locals: &Locals, pos: Pos) -> Result<Form> {
@@ -4210,7 +4265,7 @@ impl<'a> Lower<'a> {
             }
             Branch(c, t, f) => {
                 let test = self.reading("the condition of if", |l| l.expr(c, locals))?;
-                app(
+                let form = app(
                     at,
                     "if",
                     vec![
@@ -4218,7 +4273,8 @@ impl<'a> Lower<'a> {
                         self.block(t, locals, pos)?,
                         self.block(f, locals, pos)?,
                     ],
-                )
+                );
+                self.valued(e, t, f, form)
             }
             Assets(scope) => {
                 let (form, carried) = self.asset_scope(at, scope, locals)?;

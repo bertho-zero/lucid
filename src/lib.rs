@@ -1659,7 +1659,7 @@ mod tests {
             "public fn f(to: principal, n: uint): Result<bool, uint> { if n > 0 { sbtc.transfer(n, tx.sender, to, none)?; } return ok(true); }"
         )
         .contains(
-            "(if (> n u0) (try! (contract-call? 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token transfer n tx-sender to none)) true)"
+            "(and (> n u0) (try! (contract-call? 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token transfer n tx-sender to none)))"
         ));
     }
     #[test]
@@ -1711,7 +1711,7 @@ mod tests {
             ),
             (
                 "public fn f(o: uint?, c: bool): Result<uint, uint> { if let some(v) = o { print(v); } else if c { print(1); } return ok(1); }",
-                "(match o v (begin (print v) true) (if c (begin (print 1) true) true))",
+                "(match o v (begin (print v) true) (and c (begin (print 1) true)))",
             ),
             // The other side of a response gets a fresh binding.
             (
@@ -1743,7 +1743,7 @@ mod tests {
             // S2 elsewhere: the branch that returns ends with (asserts! false e).
             (
                 "public fn f(o: uint?, c: bool): Result<uint, uint> { if c { if let some(v) = o { return ok(v); } } return ok(0); }",
-                "(if c (begin (match o v (asserts! false (ok v)) true) true) true)",
+                "(and c (begin (match o v (asserts! false (ok v)) true) true))",
             ),
         ] {
             let code = compact(body);
@@ -1966,24 +1966,26 @@ mod tests {
         );
         for expected in [
             // `require`, an assignment, `m.set` and a guard are a `bool` that is `true` whenever
-            // they return: the branch is the form, as hand-written Clarity writes it (F3).
+            // they return: the branch is the form, as hand-written Clarity writes it (F3), and a
+            // statement `if` without `else` an `and` (A1).
             "(match o c (asserts! (not (get revoked c)) ERR_REVOKED) true) (ok true)",
             "(define-public (matched (o (optional { revoked: bool }))) (begin (match o c \
              (asserts! (not (get revoked c)) ERR_REVOKED) true)",
-            "(if c (var-set x u1) true)",
+            "(and c (var-set x u1))",
             "(if c (map-set m k u2) (var-set y (+ (var-get y) u2)))",
             "(match (map-get? m k) v (map-set m k (+ v u1)) true)",
-            "(if c (asserts! (not (> k u9)) (err u9)) true)",
-            "(if c (asserts! (not (> k u1)) (begin (var-set x u3) (err u4))) true)",
+            "(and c (asserts! (not (> k u9)) (err u9)))",
+            "(and c (asserts! (not (> k u1)) (begin (var-set x u3) (err u4))))",
             // Not always `true` (`map-insert`, `map-delete`), not a `bool` (`print`), several
-            // forms, an exit, or a value block whose value is written: the `begin` stays.
-            "(if c (let ((lucid-unused-0 (map-insert m k u1))) true) true)",
-            "(if c (begin (map-delete m k) true) true)",
-            "(if c (begin (print k) true) true)",
-            "(if c (begin (var-set x u1) (var-set y u2) true) true)",
-            "(if c (begin (match (map-get? m k) w (begin (var-set x w) (asserts! false (err u5))) true) \
-             true) true)",
-            "(let ((v (if c (begin (var-set x u5) true) false))) (ok v))",
+            // forms or an exit: the `begin` stays.
+            "(and c (let ((lucid-unused-0 (map-insert m k u1))) true))",
+            "(and c (begin (map-delete m k) true))",
+            "(and c (begin (print k) true))",
+            "(and c (begin (var-set x u1) (var-set y u2) true))",
+            "(and c (begin (match (map-get? m k) w (begin (var-set x w) (asserts! false (err u5))) true) \
+             true))",
+            // A value block that gives the literal `true` after one of these forms is that form.
+            "(let ((v (and c (var-set x u5)))) (ok v))",
             // A body or a terminal branch that returns the literal `true` after one of these
             // forms is that form; any other value, or another form, keeps the `begin`.
             "(define-private (note (a uint)) (var-set x a))",
@@ -2044,28 +2046,29 @@ mod tests {
         );
         for expected in [
             // `x?;` alone in a branch is `(try! x)`, the other branch the constant of its type
-            // (E8): `true` for a bool, `u0`, `0`, `none`; a missing or empty block alike, on
-            // either side, and the `if` left after a guard of an `else if` chain.
-            "(begin (if c (try! (b n)) true) (if d (try! (u n)) u0) (if c (try! (i n)) 0) \
+            // (E8): `u0`, `0`, `none`; a missing or empty block alike, on either side, and the
+            // `if` left after a guard of an `else if` chain. For a bool, `(and c (try! x))` (A1).
+            "(begin (and c (try! (b n))) (if d (try! (u n)) u0) (if c (try! (i n)) 0) \
              (if d (try! (o n)) none) (if c u0 (try! (u (+ n u1)))) (if d (try! (u (+ n u2))) u0) \
-             (if c (try! r) true) (asserts! (not c) E) (if d (try! (u (+ n u3))) u0) (ok true))",
+             (and c (try! r)) (asserts! (not c) E) (if d (try! (u (+ n u3))) u0) (ok true))",
             // `?` on an optional: the type of its content.
             "(define-private (optional (c bool) (n uint)) (begin (if c (try! (maybe n)) u0) (some n)))",
             // No constant of its own (a principal, a tuple, a string), a type the checker does not
             // know (a contract it does not compile), more than `x?;`, two branches with
-            // statements, an `else if`, `if let`, `match`, `?? return` and `!`: the general form.
-            "(if c (begin (try! (p n)) true) true)",
-            "(if c (begin (try! (t n)) true) true)",
-            "(if c (begin (try! (s n)) true) true)",
-            "(if c (begin (try! (contract-call? .vault pay n)) true) true)",
-            "(if c (begin (try! (b n)) (try! (u n)) true) true)",
-            "(if c (begin (var-set x n) (try! (b n)) true) true)",
+            // statements, an `else if`, `if let`, `match`, `?? return` and `!`: the general form,
+            // an `and` where the other branch is missing (A1).
+            "(and c (begin (try! (p n)) true))",
+            "(and c (begin (try! (t n)) true))",
+            "(and c (begin (try! (s n)) true))",
+            "(and c (begin (try! (contract-call? .vault pay n)) true))",
+            "(and c (begin (try! (b n)) (try! (u n)) true))",
+            "(and c (begin (var-set x n) (try! (b n)) true))",
             "(if c (begin (try! (b n)) true) (var-set x u2))",
-            "(if c (begin (try! (b n)) true) (if d (begin (try! (u n)) true) true))",
+            "(if c (begin (try! (b n)) true) (and d (begin (try! (u n)) true)))",
             "(match v w (begin (try! (u w)) true) true)",
             "(match v w (begin (try! (b w)) true) true)",
-            "(if c (begin (unwrap! (u n) E) true) true)",
-            "(if c (begin (unwrap-panic (o n)) true) true)",
+            "(and c (begin (unwrap! (u n) E) true))",
+            "(and c (begin (unwrap-panic (o n)) true))",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
         }
@@ -2196,7 +2199,7 @@ mod tests {
         for (body, expected) in [
             (
                 "state s: uint = 0u; public fn f(c: bool): Result<uint,uint> { if c { if c { return ok(0u); } s = 1u; } return ok(2u); }",
-                "(if c (begin (asserts! (not c) (ok u0)) (var-set s u1) true) true) (ok u2)",
+                "(and c (begin (asserts! (not c) (ok u0)) (var-set s u1) true)) (ok u2)",
             ),
             (
                 "public fn f(a: uint?): Result<uint,uint> { if let some(n) = a { if n > 1u { return ok(0u); } } return ok(2u); }",
@@ -2204,11 +2207,11 @@ mod tests {
             ),
             (
                 "state s: uint = 0u; public fn f(c: bool, d: bool): Result<uint,uint> { if d { if c { s = 1u; return ok(1u); } } return ok(2u); }",
-                "(if d (asserts! (not c) (begin (var-set s u1) (ok u1))) true) (ok u2)",
+                "(and d (asserts! (not c) (begin (var-set s u1) (ok u1)))) (ok u2)",
             ),
             (
                 "public fn f(c: bool, d: bool, a: uint?): Result<uint,uint> { if d { if let some(n) = a { print(n); return ok(n); } } return ok(2u); }",
-                "(if d (begin (match a n (begin (print n) (asserts! false (ok n))) true) true) true) (ok u2)",
+                "(and d (begin (match a n (begin (print n) (asserts! false (ok n))) true) true)) (ok u2)",
             ),
         ] {
             let code = compact(body);
@@ -2247,6 +2250,63 @@ mod tests {
         }
     }
     #[test]
+    fn an_if_whose_other_branch_is_true_or_false_is_and_or_or() {
+        // A1 (v0.19): a statement `if` without `else` is `(and c …)`, its mirror `(or c …)`; a
+        // value `if c { a } else { false }` of `bool` is `(and c a)`, `if c { true } else { b }`
+        // `(or c b)`, a condition `&&` or `||` taking the branch as its last operand.
+        let code = compact(
+            "state s: uint = 0;
+             public fn f(a: bool, b: bool, n: uint): Result<bool, uint> {
+                 if a && b { s = n; }
+                 if a { } else { s = 1; }
+                 if a || b { } else { print(n); }
+                 let x = if a && b { s = 2; n > 1 } else { false };
+                 let y = if a { true } else { n > 3 };
+                 let z = if a || b { true } else { b && n > 4 };
+                 let w = if a { n > 5 } else { true };
+                 let v = if a { false } else { n > 6 };
+                 let u = if a { 1u } else { 0u };
+                 return ok(x && y && z && w && v && u > 0);
+             }",
+        );
+        for expected in [
+            "(and a b (var-set s n))",
+            "(or a (var-set s u1))",
+            "(or a b (begin (print n) true))",
+            "(let ((x (and a b (begin (var-set s u2) (> n u1)))) \
+             (y (or a (> n u3))) \
+             (z (or a b (and b (> n u4)))) \
+             (w (if a (> n u5) true)) \
+             (v (if a false (> n u6))) \
+             (u (if a u1 u0)))",
+        ] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+        // An operand after the first that spans lines starts its own line; one on a line stays.
+        let code = compile(
+            "state s: uint = 0;
+             public fn f(c: bool, n: uint): Result<bool, uint> {
+                 if c && n > 1 { s = n; print(n); }
+                 if c { s = 2; }
+                 return ok(true);
+             }",
+        )
+        .unwrap();
+        assert!(
+            code.contains(
+                "    (and c (> n u1)\n      (begin\n        (var-set s n)\n        (print n)\n        true))\n    (and c (var-set s u2))\n"
+            ),
+            "{code}"
+        );
+        // A deep chain is printed in a time that grows with its length.
+        let chain = (0..60).map(|i| format!("(n > {i} && ")).collect::<String>();
+        let deep = format!(
+            "readonly fn f(n: uint): bool {{ return {chain}true{}; }}",
+            ")".repeat(60)
+        );
+        assert!(compile(&deep).is_ok());
+    }
+    #[test]
     fn if_without_else_is_a_statement_and_never_a_value() {
         let code = compact(
             "state s: uint = 0u;
@@ -2259,10 +2319,10 @@ mod tests {
              }",
         );
         for expected in [
-            "(if (> n u5) (begin (var-set s n) (print n) true) true)",
-            "(if (> n u5) true true)",
+            "(and (> n u5) (begin (var-set s n) (print n) true))",
+            "(and (> n u5) true)",
             "(if (> n u5) (var-set s u1) (if (> n u2) (var-set s u2) (var-set s u3)))",
-            "(if (> n u7) (var-set s u7) (if (> n u6) (var-set s u6) true))",
+            "(if (> n u7) (var-set s u7) (and (> n u6) (var-set s u6)))",
         ] {
             assert!(code.contains(expected), "{expected}");
         }

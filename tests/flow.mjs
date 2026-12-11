@@ -51,9 +51,10 @@ async function start() {
 function checkShape(code) {
   const compact = code.split(/\s+/).join(' ');
   for (const expected of [
-    // Guard in a statement block: asserts! in place, with or without statements.
-    '(if (> a u1) (begin (asserts! (not (> a u5)) (err a)) (asserts! (not (is-eq a u4)) (ok u40)) (var-set count (+ (var-get count) a)) true) true)',
-    '(if c (begin (asserts! (not (> a u10)) (begin (var-set log a) (print a) (ok a))) (var-set count (+ (var-get count) u1)) true) true)',
+    // Guard in a statement block: asserts! in place, with or without statements; the statement
+    // `if` without `else` is an `and` (A1).
+    '(and (> a u1) (begin (asserts! (not (> a u5)) (err a)) (asserts! (not (is-eq a u4)) (ok u40)) (var-set count (+ (var-get count) a)) true))',
+    '(and c (begin (asserts! (not (> a u10)) (begin (var-set log a) (print a) (ok a))) (var-set count (+ (var-get count) u1)) true))',
     // Terminal if let (S1): the rest becomes the none branch.
     '(match (map-get? ledger k) v (begin (var-set count (+ (var-get count) v)) (ok v)) (begin (var-set log u0) (ok u0)))',
     // if let outside a terminal block (S2).
@@ -74,7 +75,7 @@ function checkShape(code) {
     // S1 with the `_` binder: the rest goes into the err branch.
     '(match r v (begin (var-set log v) (ok v)) lucid-unused-3 (begin (var-set count (+ (var-get count) u1)) (ok (var-get count))))',
     // Guard then statement else if, then S1 with else.
-    '(asserts! (not c) (err u1)) (if d (var-set count (+ (var-get count) u10)) true) (if (not d) (begin (var-set log u6) (ok u6)) (begin (var-set log u7) (ok (var-get log))))',
+    '(asserts! (not c) (err u1)) (and d (var-set count (+ (var-get count) u10))) (if (not d) (begin (var-set log u6) (ok u6)) (begin (var-set log u7) (ok (var-get log))))',
     // General form: a branch ends with (asserts! false e).
     '(if (> a u3) (var-set count (+ (var-get count) a)) (begin (var-set log a) (asserts! false (err a))))',
     // A chain whose branches all return, last statement of a terminal guard.
@@ -85,19 +86,20 @@ function checkShape(code) {
     // @allow before a statement does not change the Clarity.
     '(define-public (forced (o (optional uint))) (let ((v (unwrap-panic o))) (ok v)))',
     // A statement `if` around `x?;` alone: `(try! x)`, the other branch the constant of the
-    // type of `x?` (bool, uint, int, optional; an empty block on either side), E8.
-    '(begin (if c (try! (tally a)) true) (if (> a u2) (try! (doubled a)) u0) (if (not c) (try! (signed a)) 0) ' +
-      '(if (> a u4) (try! (found a)) none) (if c true (try! (tally (+ a u1)))) (ok (var-get count)))',
+    // type of `x?` (uint, int, optional; an empty block on either side), E8; for a bool, `and`
+    // or, its mirror, `or` (A1).
+    '(begin (and c (try! (tally a))) (if (> a u2) (try! (doubled a)) u0) (if (not c) (try! (signed a)) 0) ' +
+      '(if (> a u4) (try! (found a)) none) (or c (try! (tally (+ a u1)))) (ok (var-get count)))',
     '(define-read-only (present (o (optional uint)) (c bool)) (begin (if c (try! o) u0) (some u1)))',
   ]) assert.ok(compact.includes(expected), 'expected Clarity: ' + expected);
   // Forty chained guards: flattened, none is nested in the previous one.
   const ladder = compact.slice(compact.indexOf('(define-public (ladder '), compact.indexOf('(define-public (nest '));
   assert.equal(ladder.match(/\(asserts! \(not \(is-eq a u\d+\)\) \(ok u\d+\)\)/g).length, 40);
   assert.doesNotMatch(ladder, /\(if /);
-  // Fifteen nested ifs, the guard at the deepest level.
+  // Fifteen nested ifs, each an `and` (A1), the guard at the deepest level.
   const nest = compact.slice(compact.indexOf('(define-public (nest '), compact.indexOf('(define-public (forced'));
-  assert.equal(nest.match(/\(if \(> a u\d+\) \(begin /g).length, 15);
-  assert.ok(nest.includes('(if (> a u14) (begin (asserts! (not (> a u15)) (err a)) (var-set count (+ (var-get count) u1)) true) true)'));
+  assert.equal(nest.match(/\(and \(> a u\d+\) \(begin /g).length, 15);
+  assert.ok(nest.includes('(and (> a u14) (begin (asserts! (not (> a u15)) (err a)) (var-set count (+ (var-get count) u1)) true))'));
 }
 
 // Same interface as the program written by hand: types of the parameters and results that

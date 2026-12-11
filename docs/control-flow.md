@@ -21,6 +21,8 @@ readonly fn fee(amount: uint): uint {
       u1)))
 ```
 
+An `if` of type `bool` whose `else` is `false`, or whose first branch is `true`, is the `and` or the `or` that hand-written Clarity writes, with the same evaluation: `if c { a } else { false }` is `(and c a)`, `if c { true } else { b }` is `(or c b)`.
+
 ## Guards
 
 `if c { return e; }` leaves the function with `e` when `c` holds: the same exit as `require(!c, e)`. The branch may run statements before its `return`.
@@ -85,13 +87,11 @@ public fn settle(sats: uint, ustx: uint, manager: principal?): Result<bool, uint
     (if (> sats u0)
       (try! (pay sats))
       u0)
-    (if (> ustx u100)
-      (var-set bonus (+ (var-get bonus) u1))
-      true)
+    (and (> ustx u100) (var-set bonus (+ (var-get bonus) u1)))
     (ok true)))
 ```
 
-The two branches of a Clarity `if` have one type, so the branch the source leaves out gets a constant of the type of the other: `true` after an assignment, `u0` after `pay(sats)?`, which is a `uint`. Its value is never read.
+Without `else`, a statement `if` is an `and`, as hand-written Clarity writes it: `(and c …)` runs the block only when `c` holds. A block of `x?;` alone is `(try! x)`, which `and` takes only for a `bool`; for another type, the statement is an `if` whose missing branch is a constant of that type, `u0` after `pay(sats)?`, which is a `uint`. The value of the statement is never read.
 
 Branches that end with a value and branches of statements cannot be mixed. A `match` whose branches are values, used as a statement, is followed by `;`, as the memo of a transfer is in [`match`](types.md#match).
 
