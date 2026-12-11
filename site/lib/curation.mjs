@@ -1,6 +1,6 @@
 // The curation of the site, in one place: which page of docs/ goes where, under which label, and
 // what stays off the site. The site holds what someone writing or auditing a contract needs; what
-// serves contributors or records history stays on GitHub (site/PRODUCT.md, principle 6).
+// serves contributors or records history stays on GitHub.
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { DOCS, GITHUB, REF, REPO } from './paths.mjs';
