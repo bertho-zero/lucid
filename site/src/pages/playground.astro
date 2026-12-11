@@ -180,28 +180,35 @@ const label = key => data.examples.find(e => e.key === key).label;
     </section>
 
     <section class="pg-start" data-start aria-label="New project" hidden>
-      <div class="pg-start__box" data-start-box>
-        <form class="pg-form pg-source-form" data-convert-contract hidden aria-labelledby="pg-contract-label">
-          <label class="pg-form__label" id="pg-contract-label" for="pg-contract-input" data-form-label>Convert a contract</label>
-          <textarea class="pg-form__input pg-form__area" id="pg-contract-input" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="SP….name, or its Clarity" aria-describedby="pg-contract-hint pg-contract-error"></textarea>
-          <p class="pg-form__hint" id="pg-contract-hint" data-form-hint></p>
-          <label class="pg-convert__version" data-source-version hidden><span>Version</span>
-            <select class="pg-form__input pg-form__select" id="pg-contract-version" aria-describedby="pg-contract-error">
-              <option value="">Clarity…</option>
-              {[1, 2, 3, 4, 5, 6, 7].map(n => <option value={n}>Clarity {n}</option>)}
-            </select>
-          </label>
-          <p class="pg-form__error" id="pg-contract-error" data-form-error role="alert" hidden></p>
-          <p class="pg-form__progress" data-form-progress role="status" hidden></p>
-          <div class="pg-form__actions">
-            <button type="submit" class="pg-btn pg-btn--primary pg-btn--small" data-form-submit>Convert</button>
-            <button type="button" class="pg-btn pg-btn--small" data-open-clar>Open .clar…</button>
-            <button type="button" class="pg-btn pg-btn--small" data-form-cancel>Cancel</button>
+      <form class="pg-form pg-start__box pg-from" data-from-contract aria-labelledby="pg-from-label">
+        <label class="pg-form__label" id="pg-from-label" for="pg-from-input">From a Clarity contract</label>
+        <textarea class="pg-form__input pg-form__area" id="pg-from-input" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="SP….name, or paste its Clarity" aria-describedby="pg-from-hint pg-from-error"></textarea>
+        <div class="pg-from__meta">
+          <div class="pg-from__said">
+            <p class="pg-form__hint" id="pg-from-hint" data-form-hint></p>
+            <p class="pg-form__error" id="pg-from-error" data-form-error role="alert" hidden></p>
+            <p class="pg-form__progress" data-form-progress role="status" hidden></p>
           </div>
-          <input type="file" accept=".clar" hidden data-clar-file>
-        </form>
-        <a class="pg-start__docs" data-start-docs href={`${base}docs/import/#in-the-playground`}>How converting works</a>
-      </div>
+          <button type="button" class="pg-btn pg-btn--small" data-open-clar>Open .clar…</button>
+        </div>
+        <label class="pg-convert__version" data-source-version hidden><span>Version</span>
+          <select class="pg-form__input pg-form__select" id="pg-from-version" aria-describedby="pg-from-error">
+            <option value="">Clarity…</option>
+            {[1, 2, 3, 4, 5, 6, 7].map(n => <option value={n}>Clarity {n}</option>)}
+          </select>
+        </label>
+        <div class="pg-convert__ways pg-from__ways">
+          <button type="submit" class="pg-btn pg-btn--primary pg-btn--small" data-convert-it aria-describedby="pg-from-convert">Convert it to Lucid</button>
+          <span class="pg-convert__what" id="pg-from-convert">as lucidc import writes it, the original beside it</span>
+          <button type="submit" class="pg-btn pg-btn--small" data-call-it aria-describedby="pg-from-call">Call it from Lucid</button>
+          <span class="pg-convert__what" id="pg-from-call" data-call-what>fetched into a new project, as a dependency</span>
+        </div>
+        <div class="pg-convert__foot">
+          <button type="button" class="pg-btn pg-btn--small" data-form-cancel>Cancel</button>
+          <span class="pg-from__docs"><a href={`${base}docs/import/#in-the-playground`}>How converting works</a><a href={`${base}docs/project/#fetching-a-deployed-contract`}>How fetching works</a></span>
+        </div>
+        <input type="file" accept=".clar" hidden data-clar-file>
+      </form>
     </section>
 
     <p class="pg-foot">

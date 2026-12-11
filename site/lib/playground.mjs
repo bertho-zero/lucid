@@ -7,7 +7,7 @@
 // Token, Asset Reader and Fallback, each a project of one contract laid out as the template
 // `token` is; and what a new project of the visitor starts from (v0.17, step 17j): an empty
 // project, the same to call a deployed contract, and the project that a conversion to a new
-// project writes (step 17g), which *Convert a contract…* starts from (step 17l). A
+// project writes (step 17g), which *From a Clarity contract…* starts from (step 17l). A
 // project is its files by their path from the folder of its manifest (`lucid.json`, `src/…`),
 // what the page edits and builds, and the files that `lucidc new` adds beside them (`.gitignore`,
 // `README.md`), which only the download holds. Their manifests leave out the
@@ -132,11 +132,12 @@ export async function playgroundData() {
   }
   // What a new project starts from (*New project*, step 17j): the project of the template token
   // with one contract, Main, empty as *New contract* writes one; once as it is, once to call a
-  // deployed contract, which the page fetches into it, a new project made only once fetched
-  // (`fetches`, step 17k). Then what a conversion to a new project starts from (`converted`), *Convert
-  // a contract…* (step 17l) or *In a new project*, which it writes as `lucidc import` writes it:
-  // lucid.json and its contract, which the page holds, and the .gitignore, which only the download
-  // holds. None is in the select: each new project is the visitor's.
+  // deployed contract, which *Call it from Lucid* fetches into it, a new project made only once
+  // fetched (`fetches`, step 17k). Then what a conversion to a new project starts from
+  // (`converted`), *Convert it to Lucid* (step 17l) or *In a new project*, which it writes as
+  // `lucidc import` writes it: lucid.json and its contract, which the page holds, and the
+  // .gitignore, which only the download holds. None is in the select: each new project is the
+  // visitor's, named as its label says until it has its own name.
   const mainEntry = '{ "name": "main", "source": "src/Main.luc" }';
   const blank = { 'lucid.json': token.files['lucid.json'].replace(coinEntry, mainEntry), 'src/Main.luc': 'contract Main {\n    \n}\n' };
   if (!blank['lucid.json'].includes(mainEntry)) throw new Error('site: the manifest of the template token changed: update lib/playground.mjs');
@@ -144,8 +145,8 @@ export async function playgroundData() {
   const docs = '[Docs](../docs/import/#in-the-playground)';
   const starts = [
     ['empty', 'Empty project', 'lucid.json and one empty contract, src/Main.luc.', 'started from an empty project'],
-    ['deployed', 'Call a deployed contract…', 'A deployed contract and those it names, to call. [Docs](../docs/project/#fetching-a-deployed-contract)', 'started from a deployed contract'],
-    ['converted', 'Converted to Lucid', `A contract converted to Lucid, the original beside it. ${docs}`, 'converted to Lucid'],
+    ['deployed', 'Deployed contract', 'A deployed contract and those it names, to call. [Docs](../docs/project/#fetching-a-deployed-contract)', 'started from a deployed contract'],
+    ['converted', 'Converted contract', `A contract converted to Lucid, the original beside it. ${docs}`, 'converted to Lucid'],
   ];
   for (const [slug, label, what, how] of starts) {
     const readme = token.files['README.md'].replace(/^# token\n\nA Lucid project from the template `token` of `lucidc new`: [^\n]+\n/, `# ${slug}\n\nA Lucid project from the playground of Lucid, ${how}.\n`);
@@ -193,13 +194,12 @@ export async function playgroundData() {
   return {
     version, examples, legacy, texts, traits,
     // The examples of the select, in its groups: the projects of `lucidc new`, then the examples
-    // of one contract; after the visitor's projects and the new ones (step 17j), each from what it
-    // starts from and under the name it takes first.
+    // of one contract; after the visitor's projects and the new ones (step 17j): *Empty*, from what
+    // it starts from and under the name it takes first, and *From a Clarity contract…*, a form.
     groups: [['Example projects', examples.filter(e => e.kind === 'template').map(e => e.key)], ['Example contracts', examples.filter(e => e.kind === 'example').map(e => e.key)]],
     news: [
       { key: 'new=empty', label: 'Empty', base: 'example=empty', name: 'Empty project' },
-      { key: 'new=convert', label: 'Convert a contract…', base: 'example=converted', name: 'Converted contract' },
-      { key: 'new=deployed', label: 'Call a deployed contract…', base: 'example=deployed', name: 'Deployed contract' },
+      { key: 'new=clarity', label: 'From a Clarity contract…' },
     ],
     grammars: { lucid: lucidGrammar(), clarity: clarityGrammar(), json: json[0] },
     themes: { light: lucidLight, dark: lucidDark },

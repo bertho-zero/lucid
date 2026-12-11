@@ -202,7 +202,7 @@ $ lucidc deps check
 
 `lucidc deps add`, `lucidc deps check`, `lucidc verify` and `lucidc import` are the only commands that use the network, through `curl`. A build reads the files, and names the command that fetches a missing one.
 
-The [playground](https://bertho-zero.github.io/lucid/playground/) fetches the same way, from your browser: *Add dependency* writes what `lucidc deps add` writes, and *New project*, *Call a deployed contract…*, fetches a contract into a new project for the run panel to call. Its simnet starts empty, not from the state of the contract on chain.
+The [playground](https://bertho-zero.github.io/lucid/playground/) fetches the same way, from your browser: *Add dependency* writes what `lucidc deps add` writes, and *Call it from Lucid*, in *New project*, fetches a contract into a new project for the run panel to call. Its simnet starts empty, not from the state of the contract on chain.
 
 ## Verifying a deployed contract
 

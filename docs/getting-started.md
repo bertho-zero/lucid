@@ -74,7 +74,7 @@ The compiler is also a language server, `lucidc lsp`, which gives errors as you 
 
 The [playground](https://bertho-zero.github.io/lucid/playground/) is a project in the browser. lucidc, compiled to WebAssembly, builds it as you type, as `lucidc build` does; Clarinet's check validates and lints its Clarity, and the Clarinet SDK runs its contracts in a simnet, their arguments and their results written in Lucid. Both are under the GPL-3.0, their sources on the [licences page](https://bertho-zero.github.io/lucid/licences/).
 
-- **Start** from an example, the templates of `lucidc new` among them, or with *New project*: an empty project, a deployed contract to call, or a Clarity contract converted as `lucidc import` converts it ([In the playground](import.md#in-the-playground)).
+- **Start** from an example, the templates of `lucidc new` among them, or with *New project*: an empty project, or a Clarity contract, by its id or its source, to convert as `lucidc import` does ([In the playground](import.md#in-the-playground)) or, by its id, to call from Lucid.
 - **Keep your work.** It stays in this browser: an example keeps a draft of your changes, and *Save as project* makes it a project of yours.
 - **Share it.** A link carries the changes, up to 8,000 characters. *Download* gives the project, laid out as `lucidc new` writes it, which `lucidc build` builds to the same Clarity.
 - **Call a deployed contract.** *Add dependency* fetches it as `lucidc deps add` does ([Fetching a deployed contract](project.md#fetching-a-deployed-contract)). The simnet starts empty, not from the state of the contract on chain.

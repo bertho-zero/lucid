@@ -46,10 +46,11 @@
 .pg-grow { flex: 1; }
 .pg-actions { display: flex; gap: 6px; flex: none; }
 .pg-btn { font: 600 0.8125rem/1 var(--lx-font); color: var(--lx-ink); background: var(--lx-bg); border: 1px solid var(--lx-rule-strong); border-radius: 6px; padding: 8px 12px; cursor: pointer; min-height: 34px; transition: background-color 150ms var(--lx-ease), color 150ms var(--lx-ease); }
-.pg-btn:hover:not(:disabled) { background: var(--lx-surface); }
+.pg-btn:hover:not(:disabled, [aria-disabled='true']) { background: var(--lx-surface); }
 .pg-btn--primary { background: var(--lx-brand-strong); border-color: transparent; color: var(--lx-on-brand); }
-.pg-btn--primary:hover:not(:disabled) { background: var(--lx-brand-hover); }
-.pg-btn:disabled { opacity: 0.55; cursor: default; }
+.pg-btn--primary:hover:not(:disabled, [aria-disabled='true']) { background: var(--lx-brand-hover); }
+/* A button that does not apply, `aria-disabled`, stays in the order of the keys with its reason. */
+.pg-btn:is(:disabled, [aria-disabled='true']) { opacity: 0.55; cursor: default; }
 .pg-btn--small { font-size: 0.75rem; padding: 6px 9px; min-height: 28px; }
 
 /* Panels */
@@ -109,28 +110,37 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-form__input { font: 0.8125rem/1.2 var(--lx-mono); color: var(--lx-ink); background: var(--lx-bg); border: 1px solid var(--lx-rule-strong); border-radius: 6px; padding: 6px 8px; min-width: 0; }
 .pg-form__input:focus-visible { outline-offset: 0; }
 .pg-form__input[aria-invalid='true'] { border-color: var(--lx-err); }
+.pg-form__input::placeholder { color: var(--lx-ink-3); opacity: 1; }
 .pg-form__hint, .pg-form__error { margin: 0; line-height: 1.4; color: var(--lx-ink-3); text-wrap: pretty; }
 .pg-form__error { color: var(--lx-err); font-weight: 600; overflow-wrap: anywhere; }
 .pg-form__progress { margin: 0; line-height: 1.4; color: var(--lx-ink-2); overflow-wrap: anywhere; text-wrap: pretty; }
 .pg-form.is-fetching .pg-form__progress::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--lx-warn); animation: pg-pulse 1s ease-in-out infinite alternate; }
 @keyframes pg-pulse { from { opacity: 0.35; } }
 .pg-form__actions { display: flex; flex-wrap: wrap; gap: 6px; }
-/* *Convert a contract…*: one field, an id or Clarity, which grows with what is pasted, up to a
-   few lines (step 17l). */
+/* A field of code that grows with what is pasted, up to a few lines. */
 .pg-form__area { resize: vertical; min-height: 4.2em; max-height: 14em; line-height: 1.4; overflow-wrap: anywhere; overflow: auto; }
 
-/* *New project*'s forms, *Call a deployed contract…* and *Convert a contract…*, in a view of their
-   own in place of the workspace, the bar left with the title and the select (step 17m). */
+/* *From a Clarity contract…*, the form of *New project*, in a view of its own in place of the
+   workspace, the bar left with the title and the select (step 17m): one field, an id or Clarity,
+   what it holds said under it beside *Open .clar…*, then the two ways, each with what it does;
+   *Call it from Lucid*, which takes an id only, says so in its place. */
 .pg.is-starting { grid-template-areas: 'bar bar bar' 'start start start' 'start start start' 'foot foot foot'; }
 .pg.is-starting > :is(.pg-files, .pg-source, .pg-output, .pg-run), .pg.is-starting :is(.pg-actions, .pg-states) { display: none; }
 .pg.is-starting .pg-status { visibility: hidden; }
 .pg-start { grid-area: start; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 24px 16px 48px; overflow: auto; }
-.pg-start__box { display: grid; gap: 10px; width: min(100%, 34rem); padding: 20px 24px 22px; border: 1px solid var(--lx-rule); border-radius: 8px; background: var(--lx-surface); }
-.pg-start .pg-form { padding: 0; gap: 8px; font-size: 0.8125rem; }
-.pg-start .pg-form__label { font-size: 1.0625rem; font-weight: 700; margin-bottom: 2px; }
-.pg-start .pg-form__input { font-size: 0.875rem; padding: 8px 10px; }
-.pg-start .pg-btn--small { font-size: 0.8125rem; padding: 8px 12px; min-height: 34px; }
-.pg-start__docs { justify-self: start; font-size: 0.8125rem; color: var(--lx-ink-2); }
+.pg-start__box { gap: 10px; width: min(100%, 34rem); padding: 20px 24px 22px; border: 1px solid var(--lx-rule); border-radius: 8px; background: var(--lx-surface); }
+.pg-from { font-size: 0.8125rem; }
+.pg-from .pg-form__label { font-size: 1.0625rem; font-weight: 700; margin-bottom: 2px; }
+.pg-from .pg-form__input { font-size: 0.875rem; padding: 8px 10px; }
+.pg-from .pg-btn--small { font-size: 0.8125rem; padding: 8px 12px; min-height: 34px; }
+.pg-from__meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
+.pg-from__said { flex: 1 1 16rem; min-width: 0; display: grid; gap: 4px; }
+.pg-from__meta .pg-btn { flex: none; }
+.pg-from__ways { margin-top: 6px; }
+.pg-from .pg-convert__what { font-size: 0.8125rem; }
+.pg-from .pg-convert__foot { margin-top: 2px; flex-wrap: wrap; }
+.pg-from__docs { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-left: auto; }
+.pg-from__docs a { color: var(--lx-ink-2); }
 
 /* The editor: the head of its file, what it is and its actions, or a form: rename, convert. */
 .pg-source { grid-area: source; position: relative; }
@@ -341,6 +351,7 @@ code.pg-prule__name { font: 600 0.75rem var(--lx-mono); }
   .pg.is-starting { grid-template-areas: 'bar' 'start' 'foot'; }
   .pg-start { place-items: start center; min-height: 60vh; padding-top: 32px; }
   .pg-start__box { padding: 16px; }
+  .pg-from__ways .pg-btn { justify-self: stretch; }
   .pg-output .pg-scroll, .pg-run .pg-scroll { max-height: 22rem; }
 }
 @media (max-width: 560px) {

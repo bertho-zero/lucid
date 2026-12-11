@@ -255,7 +255,7 @@ The [playground](https://bertho-zero.github.io/lucid/playground/) runs the same 
 
 | In the playground | The command |
 |---|---|
-| *New project*, *Convert a contract…* | `lucidc import`, the original kept beside the Lucid so that the run panel calls both |
+| *New project*, *From a Clarity contract…*, *Convert it to Lucid* | `lucidc import`, the original kept beside the Lucid so that the run panel calls both |
 | *Convert to Lucid* above a Clarity file, *In this project* | `lucidc import … --into lucid.json` |
 | *Convert to Lucid*, *In a new project* | `lucidc import` |
 | *Convert all to Lucid* | `--into` for each deployed dependency, the contracts that use others first |

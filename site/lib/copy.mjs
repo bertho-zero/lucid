@@ -127,7 +127,7 @@ export const why = {
   },
   closing: {
     title: 'Try it on a deployed contract.',
-    text: 'The playground runs the compiler, Clarinet’s check and a simnet in your browser, with nothing installed. Convert a deployed contract from its id, call it, and read its Clarity beside the Lucid; or start from an example.',
+    text: 'The playground runs the compiler, Clarinet’s check and a simnet in your browser, with nothing installed. Convert a Clarity contract to Lucid, from its id or its source, or call a deployed one from Lucid, and read the Clarity beside the Lucid; or start from an example.',
     actions: [{ text: 'Open the playground', link: '/playground/', primary: true }, { text: 'Get started', link: '/docs/getting-started/' }],
   },
 };
