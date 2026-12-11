@@ -118,7 +118,7 @@ for (const page of BUILT) {
 
 const reference = [['/reference/primitives/', clarityPrimitives], ['/reference/cli/', commandLine], ['/reference/contracts/', knownContracts]];
 for (const [route, generate] of reference) {
-  const page = generate(route);
+  const page = await generate(route);
   write(route, { title: page.title, description: page.description, editUrl: false, tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 2 } }, [REF_OPEN, '', page.body, '', REF_CLOSE].join('\n'));
 }
 

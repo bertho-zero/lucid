@@ -56,9 +56,26 @@ h1#_top { font-size: clamp(2.1rem, 1.6rem + 1.6vw, 2.9rem); line-height: 1.06; l
 .sl-markdown-content details { border: 1px solid var(--lx-rule); border-radius: 8px; padding: 0.5rem 0.9rem; }
 .sl-markdown-content details + details { margin-top: 0.5rem; }
 .sl-markdown-content summary { cursor: pointer; font-weight: 650; }
-.lx-sigs { list-style: none; padding: 0 !important; margin: 0.5rem 0 0 !important; font-size: 0.84rem; }
-.lx-sigs li { margin: 0.2rem 0 !important; }
-.lx-sigs code { background: none !important; padding: 0 !important; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The functions of a known contract (lib/reference.mjs): one per item, a hairline between them
+   across the box, each as the formatter lays it out, small enough that nearly every line fits the
+   column of a wide screen. A line wider than the column scrolls, as in the other code blocks.
+   Where the list is wide enough for the longest start of a signature, `public fn` and its name up
+   to the first space (60 columns), such a line wraps instead, its continuation hanging deeper than
+   a parameter: no word is cut and no keyword leaves its name. The list sets the code colours
+   (lib/palette.mjs). */
+.sl-markdown-content .lx-sigs { list-style: none; padding: 0; margin: 0.5rem -0.9rem -0.5rem; container-type: inline-size; }
+.sl-markdown-content .lx-sigs li { margin: 0; padding: 0.625rem 0.9rem; border-top: 1px solid var(--lx-rule); }
+.sl-markdown-content .lx-sigs code {
+  display: block; padding: 0; border-radius: 0; background: none; color: var(--bare);
+  font-size: 0.75rem; line-height: 1.65; white-space: pre; overflow-x: auto;
+}
+@container (min-width: 36rem) {
+  .sl-markdown-content .lx-sigs code { white-space: pre-wrap; text-wrap-style: auto; text-indent: 8ch hanging each-line; }
+}
+.lx-sigs .fg { color: var(--fg); } .lx-sigs .keyword { color: var(--keyword); } .lx-sigs .type { color: var(--type); }
+.lx-sigs .literal { color: var(--literal); } .lx-sigs .constant { color: var(--constant); }
+.lx-sigs .punct { color: var(--punct); } .lx-sigs .paren { color: var(--paren); }
+.lx-sigs .name { color: var(--fn); font-weight: 700; }
 
 /* The table of the warnings, at the head of Warnings (lib/sync.mjs): each name on one line. */
 .lx-warnings td:first-child code { white-space: nowrap; }

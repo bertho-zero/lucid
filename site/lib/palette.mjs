@@ -92,12 +92,20 @@ export const lucidDark = theme('lucid-dark', 'dark', concepts.dark);
 const EXIT = 'keyword.control.exit';
 
 // Lucid, from the repository (the grammar that the VS Code extension ships), with three scopes added:
-// postfix `?` and `!` and the constructor `err(…)` as exits; `tx.sender` and its kin as context.
+// postfix `?` and `!` and the constructor `err(…)` as exits; `tx.sender` and its kin as context. The
+// `?` of an optional type stays an operator: after a type (`uint?`, `Offer?`, `_?`, `Buff<34>?`,
+// `{ … }?`), never after a value.
 export function lucidGrammar() {
   const g = JSON.parse(readFileSync(join(REPO, 'editors/vscode/syntaxes/lucid.tmLanguage.json'), 'utf8'));
   g.repository.operators.patterns.unshift(
-    { name: `${EXIT}.lucid`, match: '(?<=[\\w)\\]])\\?(?!\\?)' },
+    { name: `${EXIT}.lucid`, match: '(?<=[\\w)\\]])(?<!\\b_)\\?(?!\\?)' },
     { name: `${EXIT}.lucid`, match: '(?<=[\\w)\\]])!(?!=)' },
+  );
+  // A type name with the `?` that makes it optional, read before the operators can take the `?`.
+  const optional = { 2: { name: 'keyword.operator.optional.lucid' } };
+  g.repository.types.patterns.unshift(
+    { match: '(?<![.\\w`])\\b(int|uint|bool|principal)(\\?+)', captures: { 1: { name: 'support.type.primitive.lucid' }, ...optional } },
+    { match: '(?<![.\\w`])\\b([A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*)(\\?+)', captures: { 1: { name: 'entity.name.type.lucid' }, ...optional } },
   );
   const kw = g.repository.keywords.patterns;
   kw.splice(kw.findIndex(p => p.name === 'support.function.constructor.lucid'), 0,
