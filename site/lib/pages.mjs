@@ -7,12 +7,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as rawCopy from './copy.mjs';
 import { exampleRoute, github } from './curation.mjs';
-import { fillDeep, primitives } from './figures.mjs';
+import { fillDeep, primitives, siteFigures, warnings } from './figures.mjs';
 import { SITE } from './paths.mjs';
 import { playgroundLink } from './playground.mjs';
 import { FAMILIES } from './reference.mjs';
 
-const { editors, examplesPage, home, why } = fillDeep({ ...rawCopy });
+const { editors, examplesPage, home, imports, why } = fillDeep({ ...rawCopy });
 
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -82,6 +82,40 @@ function card(e, L) {
   </article>`;
 }
 
+// What `lucidc import` gives on the families of mainnet (docs/mainnet.md, lib/figures.mjs), on the
+// home: one bar, its parts in proportion, then each part with its share. The list carries the figures; the
+// bar, which repeats them, is hidden from assistive technology.
+function importBar(L) {
+  const m = siteFigures().mainnet;
+  const parts = imports.parts.map(p => ({ ...p, ...m[p.key] }));
+  const bar = parts.filter(p => Number(p.families) > 0).map(p => `<span class="lx-share__part is-${p.key}" style="--share:${p.families}"></span>`).join('');
+  const keys = parts.map(p => `<li class="is-${p.key}"><span class="lx-share__swatch" aria-hidden="true"></span><strong>${p.families}&nbsp;%</strong> <span>${L.inline(p.text)}${p.more ? ` <small>(${esc(p.more)})</small>` : ''}</span></li>`).join('');
+  return `<figure class="lx-share">
+      <p class="lx-share__label">${esc(imports.label)}</p>
+      <div class="lx-share__bar" aria-hidden="true">${bar}</div>
+      <ul class="lx-share__keys">${keys}</ul>
+      <figcaption>${L.inline(imports.caption)} <a href="${L.url(imports.link.href)}">${esc(imports.link.text)}</a></figcaption>
+    </figure>`;
+}
+
+// A function of a contract of the corpus and the Lucid that `lucidc import` wrote for it
+// (lib/imported.mjs), one pane above the other: the import's notes are lines too long to face the
+// original. Each pane keeps the line numbers of its file.
+function conversion(d, L) {
+  const c = d.conversion, f = why.reason.figure;
+  const pane = (name, file, ls) => `<section class="lx-convert__pane" aria-label="${esc(name)}">
+        <div class="lx-convert__head"><strong>${esc(name)}</strong> <span>${esc(file)}</span></div>
+        <pre class="lx-convert__code"><code>${ls.map(l => `<span class="line${l.note ? ' is-note' : ''}" data-ln="${l.n}">${l.html || ' '}</span>`).join('')}</code></pre>
+      </section>`;
+  return `<figure class="lx-convert">
+      <div class="lx-convert__frame">
+      ${pane(f.panes.clarity.replace('$v', c.clarityVersion), c.original, c.clarity)}
+      ${pane(f.panes.lucid, `${c.name}/${c.file}`, c.lucid)}
+      </div>
+      <figcaption>${L.inline(f.caption)}</figcaption>
+    </figure>`;
+}
+
 // The primitives of Clarity 7, one square each, by family: inserted by lib/sync.mjs into the page
 // How Lucid is verified, under « Coverage matrix ». One line, so that Markdown keeps it as one HTML block;
 // `not-content` keeps Starlight's prose styles off it.
@@ -132,11 +166,12 @@ export function homeHtml(d, base) {
     </div>
   </section>
 
-  <section class="lx-band lx-band--short" aria-labelledby="h-proof">
+  <section class="lx-band lx-band--short lx-proof" aria-labelledby="h-proof">
     <div class="lx-wrap">
-      <h2 id="h-proof" class="lx-h2">${esc(pr.title)}</h2>
-      <ul class="lx-figures">${pr.figures.map(f => `<li><strong>${esc(f.n)}</strong><span>${esc(f.text)}</span></li>`).join('')}</ul>
-      <p class="lx-proof__line">${esc(pr.sentence)} <a class="lx-go" href="${L.url(pr.link.href)}">${esc(pr.link.text)}</a></p>
+      <div class="lx-head2"><h2 id="h-proof" class="lx-h2">${esc(pr.title)}</h2><p class="lx-lede">${L.inline(pr.lede)}</p></div>
+      ${importBar(L)}
+      <p class="lx-proof__same">${L.inline(pr.same)} <a class="lx-go" href="${L.url(pr.sameLink.href)}">${esc(pr.sameLink.text)}</a></p>
+      <p class="lx-proof__line"><span>${esc(pr.sentence)}</span> ${pr.links.map(k => `<a class="lx-go" href="${L.url(k.href)}">${esc(k.text)}</a>`).join(' ')}</p>
     </div>
   </section>
 
@@ -165,29 +200,36 @@ export function homeHtml(d, base) {
 </div>`;
 }
 
+// Why Lucid exists: Clarity as a target, what writing it by hand costs, what Lucid does about it,
+// then a contract of the corpus beside the Lucid that lucidc import writes for it, which shows both.
+// Each defect named is one that a warning of lucidc flags: a name that is no longer a warning fails
+// the build, and the link goes to its section of Warnings.
+function reason(d, L) {
+  const r = why.reason, known = new Set(warnings().map(w => w.name));
+  for (const d of r.defects) if (!known.has(d.warning)) throw new Error(`site: Why Lucid names the warning ${d.warning}, which lucidc does not have: update lib/copy.mjs`);
+  const defects = `<ul class="lx-reason__defects">${r.defects.map(d => `<li><span>${L.inline(d.text)}</span> <a href="${L.url(`/docs/warnings/#${d.warning}`)}"><code>warning[${esc(d.warning)}]</code></a></li>`).join('')}</ul>`;
+  return `<section class="lx-section lx-reason" aria-labelledby="reason">
+      <header><h2 id="reason">${esc(r.title)}</h2></header>
+      <div class="lx-reason__body">${r.points.map((p, i) => `<p><strong>${esc(p.lead)}</strong> ${L.inline(p.text)}</p>${i === 1 ? defects : ''}`).join('')}</div>
+      ${conversion(d, L)}
+    </section>`;
+}
+
 export function whyHtml(d, base) {
   const L = linker(base);
-  return `<div class="lx">
+  return `<div class="lx lx-why">
   <section class="lx-night lx-hero2 lx-hero2--page">
     <div class="lx-wrap lx-hero2__text"><h1>${esc(why.heading)}</h1><p class="lx-hero2__lede">${esc(why.lede)}</p></div>
   </section>
   <div class="lx-wrap">
-    <section class="lx-section" aria-labelledby="adds">
-      <header><h2 id="adds">${esc(why.adds.title)}</h2><p>${esc(why.adds.text)}</p></header>
-      <div class="lx-prose">
-        <table class="lx-table lx-table--pairs"><thead><tr><th scope="col">Lucid</th><th scope="col">Clarity</th></tr></thead>
-        <tbody>${d.pairs.map(r => `<tr><td><code>${esc(r.lucid)}</code></td><td><code>${esc(r.clarity)}</code></td></tr>`).join('')}</tbody></table>
-        <ul>${why.adds.tools.map(t => `<li>${L.inline(t)}</li>`).join('')}</ul>
-      </div>
-    </section>
+    ${reason(d, L)}
     <section class="lx-section" aria-labelledby="never">
       <header><h2 id="never">${esc(why.never.title)}</h2><p>${L.inline(why.never.text)}</p></header>
-      <table class="lx-table"><thead><tr><th scope="col">Proposed</th><th scope="col">Why not</th></tr></thead>
-      <tbody>${d.rejected.map(r => `<tr><td>${L.inline(r[0])}</td><td>${L.inline(r[1])}</td></tr>`).join('')}</tbody></table>
-    </section>
-    <section class="lx-section" aria-labelledby="clarinet">
-      <header><h2 id="clarinet">${esc(why.clarinet.title)}</h2></header>
-      <div class="lx-prose"><p>${L.inline(why.clarinet.text)}</p></div>
+      <div class="lx-prose">
+        <table class="lx-table lx-table--stack"><thead><tr><th scope="col">Proposed</th><th scope="col">Why not</th></tr></thead>
+        <tbody>${d.rejected.map(r => `<tr><td>${L.inline(r[0])}</td><td>${L.inline(r[1])}</td></tr>`).join('')}</tbody></table>
+        <p>${L.inline(why.never.after)}</p>
+      </div>
     </section>
     <section class="lx-section" aria-labelledby="the-evidence">
       <header><h2 id="the-evidence">${esc(why.evidence.title)}</h2><p>${L.inline(why.evidence.text)}</p></header>
@@ -198,6 +240,13 @@ export function whyHtml(d, base) {
       <ul class="lx-limits">${why.limits.rows.map(t => `<li>${L.inline(t)}</li>`).join('')}</ul>
     </section>
   </div>
+  <section class="lx-night lx-closing lx-closing--page" aria-labelledby="h-try">
+    <div class="lx-wrap">
+      <h2 id="h-try" class="lx-h2">${esc(why.closing.title)}</h2>
+      <p class="lx-lede">${esc(why.closing.text)}</p>
+      <div class="lx-actions">${why.closing.actions.map(L.btn).join('')}</div>
+    </div>
+  </section>
 </div>`;
 }
 

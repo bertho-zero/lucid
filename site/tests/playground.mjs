@@ -81,6 +81,7 @@ import { dirname, extname, join, normalize, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { chromium } from 'playwright-core';
+import { IMPORTED } from '../lib/imported.mjs';
 import { LUCIDC } from '../lib/paths.mjs';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -502,6 +503,86 @@ try {
   // The button of an example's page opens it.
   const examplePage = readFileSync(join(dist, 'examples', 'council', 'index.html'), 'utf8');
   assert.match(examplePage, /href="\/lucid\/playground\/#template=dao&amp;file=src\/Council\.luc"/, 'the page of Council does not open it in the playground');
+
+  // The home and Why Lucid say what `lucidc import` gives on mainnet with the figures of
+  // docs/mainnet.md, read here on their own, each with its link to where it is measured; the calls
+  // that differ are said for what they read, as docs/mainnet.md explains them, never led as a count
+  // of failures; the conversion of Why Lucid is what `lucidc import` writes for the original of the
+  // corpus; neither page is wider than a screen of 390 pixels.
+  const homePage = readFileSync(join(dist, 'index.html'), 'utf8');
+  const whyPage = readFileSync(join(dist, 'why', 'index.html'), 'utf8');
+  const mainnetDoc = read('docs/mainnet.md');
+  const fromDoc = (re, what) => { const m = mainnetDoc.match(re); assert.ok(m, `docs/mainnet.md: ${what} not found`); return m.slice(1); };
+  const shares = ['Imported, no `clarity` block', 'Imported, some definitions in `clarity` blocks', 'Refused: no exact form in Clarity 7', 'Not imported: a fault of `lucidc import`']
+    .map(label => fromDoc(new RegExp(`^\\| ${label.replace(/[`.*+?()[\]\\]/g, '\\$&')} \\| (?:\\*\\*)?([\\d.]+) %`, 'm'), label)[0]);
+  const [sampled] = fromDoc(/on a sample of ([\d,]+) families/, 'the sample');
+  const [, allFamilies] = fromDoc(/Mainnet holds ([\d,]+) successful deployments in ([\d,]+) families/, 'the families of mainnet');
+  const [sameContracts, deployedContracts] = fromDoc(/^\| Contracts the same on every call and every STX balance \| ([\d,]+) of ([\d,]+) \|$/m, 'the contracts the same');
+  const [, contractsDiffer, codeHash, height] = fromDoc(/\*\*The ([\d,]+) calls that differ\*\* are in ([\d,]+) contracts: ([\d,]+) read their own code hash, which differs with the code; ([\d,]+) read the height of their deployment or of a block, which the two simnets do not share\. Their STX balances are the same\./, 'the calls that differ');
+  const count = n => Number(n.replace(/,/g, ''));
+  assert.equal(count(codeHash) + count(height), count(contractsDiffer), 'docs/mainnet.md: the contracts whose calls differ are not all those that read their code hash or a height, as the pages say');
+  assert.equal(count(sameContracts) + count(contractsDiffer), count(deployedContracts), 'docs/mainnet.md: the contracts whose calls differ are not all the others, as the pages say');
+  const behaves = '/lucid/docs/mainnet/#does-the-lucid-behave-as-the-original';
+  const exceptWhere = 'except where it reads its own code hash or a block height, which no second deployment shares';
+  for (const [name, html] of [['the home', homePage], ['Why Lucid', whyPage]]) {
+    assert.ok(!html.includes(`${sameContracts} of ${deployedContracts}`) && !html.includes(`${sameContracts} of the ${deployedContracts}`), `${name}: the contracts that behave as their original are led by their count`);
+    assert.ok(html.includes(exceptWhere) && html.includes(`href="${behaves}"`), `${name}: does not say what the calls that differ read, with its link`);
+  }
+  // The bar of the home: the shares of docs/mainnet.md, its sample, what the refused contracts use.
+  const figure = homePage.match(/<figure class="lx-share">[\s\S]*?<\/figure>/)?.[0];
+  assert.ok(figure, 'the home has no bar of the import of mainnet');
+  assert.deepEqual([...figure.matchAll(/<strong>([\d.]+)&nbsp;%<\/strong>/g)].map(m => m[1]), shares, 'the shares of the bar are not those of docs/mainnet.md');
+  assert.deepEqual([...figure.matchAll(/--share:([\d.]+)/g)].map(m => m[1]), shares.filter(s => Number(s) > 0), 'the bar is not drawn from the shares of docs/mainnet.md');
+  assert.ok(figure.includes(`families of mainnet from a sample of ${sampled}`) && figure.includes(`the ${allFamilies} families`), 'the sample of the bar is not that of docs/mainnet.md');
+  assert.match(figure, /<a href="\/lucid\/docs\/mainnet\/">/, 'the bar does not link to The mainnet, imported');
+  const refusedReasons = mainnetDoc.split('\n## What is refused\n')[1].split('\n## ')[0];
+  for (const used of ['at-block', 'get-block-info?']) {
+    assert.ok(refusedReasons.includes(`| \`${used}\``), `docs/mainnet.md no longer refuses ${used}: the bar says it does`);
+    assert.ok(figure.includes(`<code>${used}</code>`), `the bar does not say that the refused contracts use ${used}`);
+  }
+  assert.match(homePage, /<p class="lx-proof__line">[\s\S]*?<a class="lx-go" href="\/lucid\/docs\/verification\/">[\s\S]*?<a class="lx-go" href="\/lucid\/why\/">/, 'the home does not lead to How Lucid is verified and Why Lucid');
+  // Why Lucid gives the share imported whole, with its link, and the claims of its evidence with theirs.
+  assert.ok(whyPage.includes(`an estimated ${shares[0]} % of the contract families of mainnet import with no Clarity left (<a href="/lucid/docs/mainnet/">`), 'Why Lucid does not give the share of mainnet imported whole as docs/mainnet.md does, with its link');
+  const [types] = read('docs/verification.md').match(/([\d,]+) types compared, of which [\d,]+ are identical and [\d,]+ are left to Clarinet[^.]*, with no mismatch\./).slice(1);
+  assert.ok(whyPage.includes(`${types} types compared with the interface that Clarinet reports, with no mismatch`), 'Why Lucid does not give the types compared as docs/verification.md does');
+  assert.equal([...(whyPage.match(/<ul class="lx-ledger">[\s\S]*?<\/ul>/)?.[0] ?? '').matchAll(/<li><h3>[^<]+<\/h3><p>[\s\S]*?<\/p><a href="\/lucid\/docs\/(?:verification|mainnet)\/#[a-z-]+">/g)].length, 4, 'a claim of the evidence of Why Lucid without its link');
+  // Why Lucid exists: each defect it names is a warning of docs/warnings.md, linked to its section.
+  const warningSections = [...read('docs/warnings.md').matchAll(/^### `([a-z-]+)`$/gm)].map(m => m[1]);
+  const defectsNamed = [...(whyPage.match(/<ul class="lx-reason__defects">[\s\S]*?<\/ul>/)?.[0] ?? '').matchAll(/<a href="\/lucid\/docs\/warnings\/#([a-z-]+)"><code>warning\[([a-z-]+)\]<\/code><\/a>/g)];
+  assert.equal(defectsNamed.length, 4, 'Why Lucid does not name its four defects, each with its warning');
+  for (const [, anchor, warning] of defectsNamed) assert.ok(anchor === warning && warningSections.includes(warning), `Why Lucid names ${warning}, which docs/warnings.md does not document`);
+  // The conversion: the original's function, and the Lucid that lucidc import writes for it.
+  const importedDir = join(scratch, 'imported-why');
+  execFileSync(LUCIDC, ['import', join(repo, IMPORTED.original), '--clarity-version', String(IMPORTED.clarityVersion), '--name', IMPORTED.name,
+    ...Object.entries(IMPORTED.deps).flatMap(([n, f]) => ['--dep', `${n}=${join(repo, f)}`]), '--out', importedDir], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const importedLucid = readFileSync(join(importedDir, 'src', 'ExecutorDao.luc'), 'utf8').split('\n');
+  const fnAt = importedLucid.findIndex(l => /^\s*public fn execute\(/.test(l));
+  const fnEnd = importedLucid.findIndex((l, i) => i > fnAt && /^ {4}\}$/.test(l));
+  const expectedLucid = importedLucid.slice(fnAt, fnEnd + 1).map(l => l.slice(4));
+  const originalLines = read(IMPORTED.original).split('\n');
+  const clarAt = originalLines.findIndex(l => l.startsWith('(define-public (execute '));
+  const clarEnd = originalLines.findIndex((l, i) => i > clarAt && l === ')');
+  const decode = h => h.replace(/<[^>]+>/g, '').replace(/&#x([0-9a-f]+);/gi, (_, x) => String.fromCodePoint(parseInt(x, 16))).replace(/&#(\d+);/g, (_, x) => String.fromCodePoint(+x))
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&');
+  const paneLines = label => {
+    const pane = whyPage.match(new RegExp(`<section class="lx-convert__pane" aria-label="${label}">[\\s\\S]*?</section>`))?.[0];
+    assert.ok(pane, `Why Lucid: no pane « ${label} »`);
+    return [...pane.matchAll(/<span class="line( is-note)?" data-ln="(\d+)">([\s\S]*?)<\/span>(?=<span class="line|<\/code>)/g)].map(m => ({ note: !!m[1], n: +m[2], text: decode(m[3]) }));
+  };
+  const lucidPane = paneLines('Lucid, as lucidc import writes it');
+  assert.deepEqual(lucidPane.map(l => l.text.replace(/^ $/, '')), expectedLucid, 'the Lucid of Why Lucid is not what lucidc import writes');
+  assert.deepEqual(lucidPane.map(l => l.n), expectedLucid.map((_, i) => fnAt + 1 + i), 'the Lucid of Why Lucid does not keep the line numbers of its file');
+  assert.deepEqual(lucidPane.map(l => l.note), expectedLucid.map(l => l.trimStart().startsWith('// lucidc import: ')), 'the notes of lucidc import are not the lines marked');
+  assert.ok(lucidPane.some(l => l.note), 'no note of lucidc import marked');
+  const clarityPane = paneLines(`Clarity ${IMPORTED.clarityVersion}, as written`);
+  assert.deepEqual(clarityPane.map(l => [l.n, l.text]), originalLines.slice(clarAt, clarEnd + 1).map((l, i) => [clarAt + 1 + i, l || ' ']), 'the Clarity of Why Lucid is not the original');
+  const narrowPages = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  for (const path of ['', 'why/']) {
+    const narrowPage = watch(await narrowPages.newPage());
+    await narrowPage.goto(`${origin}${BASE}${path}`);
+    assert.ok(await narrowPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `/${path} is wider than 390 pixels`);
+  }
+  await narrowPages.close();
 
   // 9. Past 8,000 characters, the link holds the example alone and the page offers the download:
   // the project of the page, in a .zip laid out as `lucidc new` writes it, pinned to the page's

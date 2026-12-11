@@ -85,6 +85,12 @@ html[data-theme='dark'],
   --lx-fam-5: oklch(0.6 0.14 148);
   --lx-fam-6: oklch(0.56 0.16 328);
   --lx-fam-7: oklch(0.38 0.03 225);
+  /* What lucidc import gives on mainnet (the bar of the home): imported whole in
+     the brand's hue, imported in part another step of it, refused hatched in grey. Each at 3:1 or
+     more against the page, and two parts that touch at a distance of 15 (OKLab x100) or more. */
+  --lx-share-whole: oklch(0.48 0.1 190);
+  --lx-share-blocks: oklch(0.655 0.09 190);
+  --lx-share-refused: var(--lx-ink-2);
   /* Type scale: a ratio of about 1.33, fluid. */
   --lx-display: clamp(2.6rem, 1.3rem + 4.2vw, 4.75rem);
   --lx-h1: clamp(2.4rem, 1.5rem + 3vw, 4rem);
@@ -98,6 +104,9 @@ html[data-theme='dark'],
   --lx-night-2: oklch(0.2 0.035 212);
   --lx-night-3: oklch(0.3 0.04 210);
   --lx-paper: oklch(0.205 0.022 218);
+  --lx-share-whole: oklch(0.7 0.115 186);
+  --lx-share-blocks: oklch(0.5 0.095 190);
+  --lx-share-refused: var(--lx-ink-3);
   --lx-fam-0: oklch(0.72 0.06 235);
   --lx-fam-1: oklch(0.72 0.13 258);
   --lx-fam-2: oklch(0.8 0.12 75);

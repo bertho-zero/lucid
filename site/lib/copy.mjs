@@ -38,13 +38,11 @@ export const home = {
   },
   proof: {
     title: 'Measured, not claimed.',
-    figures: [
-      { n: '{#corpus}', text: 'contracts deployed on mainnet, ported to Lucid and compared with their originals in simnet' },
-      { n: '{#oracle.types}', text: 'types inferred by Lucid, compared with the interface Clarinet reports: none differs' },
-      { n: '{#mutations.mutated}', text: 'random mutations of valid contracts: the type checker refused none that Clarinet accepted' },
-    ],
-    sentence: 'Each claim on this site is a test of the repository, run on every change.',
-    link: { text: 'How Lucid is verified', href: '/docs/verification/' },
+    lede: '`lucidc import` turns a deployed Clarity contract into a Lucid project. This is what it gives on the contracts of mainnet.',
+    same: 'Called with the same generated arguments as its original, each imported contract gives the same results, events and STX balances, except where it reads its own code hash or a block height, which no second deployment shares.',
+    sameLink: { text: 'How each was compared', href: '/docs/mainnet/#does-the-lucid-behave-as-the-original' },
+    sentence: 'The type checker against Clarinet, the contracts ported from mainnet and the programs of the guide are tested on every change.',
+    links: [{ text: 'How Lucid is verified', href: '/docs/verification/' }, { text: 'Why Lucid', href: '/why/' }],
   },
   closing: {
     try: {
@@ -65,37 +63,56 @@ export const home = {
   },
 };
 
+// The outcomes of `lucidc import` on mainnet (docs/mainnet.md): the bar of the home.
+export const imports = {
+  label: 'Families of mainnet contracts, by what lucidc import gives',
+  parts: [
+    { key: 'whole', text: 'imported with no Clarity left', more: '{mainnet.whole.deployments} % of the deployments' },
+    { key: 'blocks', text: 'imported, a few definitions kept as Clarity, in `clarity` blocks' },
+    { key: 'refused', text: 'use what Clarity 7 removed or refuses: the import says so at the line, rather than approximate' },
+    { key: 'faults', text: 'not imported for a fault of `lucidc import`' },
+  ],
+  caption: 'Estimated for the {#mainnet.families} families of mainnet from a sample of {#mainnet.sample}, a family being the deployments of one template. The {mainnet.refused.families} % use `at-block` or the `get-block-info?` of Clarity 1–2, which no form of Clarity 7 replaces exactly, or a name or a form that Clarity 7 refuses.',
+  link: { text: 'The mainnet, imported', href: '/docs/mainnet/' },
+};
+
 export const why = {
   title: 'Why Lucid',
-  heading: 'Nothing hidden between your code and the chain.',
-  lede: 'Lucid changes how you write Clarity, not what runs: each form becomes the Clarity you would write by hand, and that file is the contract.',
-  adds: {
-    title: 'What Lucid adds',
-    text: 'A syntax with blocks, infix operators, explicit types and early exits. Each form below becomes the Clarity beside it, nothing more: the compiler writes that column each time this page is built.',
-    // The pairs themselves are in lib/pairs.mjs, compiled at each build.
-    tools: [
-      'A type checker that answers before Clarinet, on the faulty expression, and never refuses a program that Clarinet accepts.',
-      '{Warnings} warnings for code that compiles but often hides a defect: `x!` that aborts without an error code, `tx.sender` inside `as contract`, an ignored `insert`, `10 ^ 6` written for a power.',
-      'Doc comments (`///`) whose names and errors the compiler checks, and can copy into the Clarity.',
-      '`lucidc fmt`, one layout and no options; `lucidc lsp`, the language server.',
+  heading: 'Clarity’s guarantees, without writing Clarity by hand.',
+  lede: 'A language for Stacks smart contracts, with blocks, infix operators, types and early exits, that compiles to Clarity 7: the file it writes is the contract you deploy.',
+  reason: {
+    title: 'Why it exists',
+    points: [
+      { lead: 'Clarity is a good target.', text: 'It is decidable: no loops and no recursion, so the cost of a call can be known before it runs. And no compiler stands between the source and the chain: a node stores the Clarity and runs it as written, so the code that is audited is the code that runs.' },
+      { lead: 'Writing it well by hand is hard.', text: 'Its syntax is a Lisp’s, new to developers who come from Solidity or TypeScript. Each function is a tree of nested expressions, each exit an `asserts!` or an `unwrap!` with its error code, each response checked or passed on with `try!`. And some defects compile: Clarity accepts each of these.' },
+      { lead: 'Lucid writes it for you.', text: 'It reads like the languages those developers know ([Coming from Solidity](/guides/solidity/)). Its type checker answers as you type, before Clarinet, and its {warnings} warnings flag each defect above, at its line. The compiler writes the Clarity you would write by hand, definition for definition, in the order of your source, so review, audit and [`lucidc verify`](/docs/project/#verifying-a-deployed-contract) stay on Clarity. And `lucidc import` brings over the contracts you have: an estimated {mainnet.whole.families} % of the contract families of mainnet import with no Clarity left ([The mainnet, imported](/docs/mainnet/)).' },
     ],
+    // Each defect is one that a warning of lucidc flags (docs/warnings.md); lib/pages.mjs checks the name.
+    defects: [
+      { text: '`(unwrap-panic x)`, which aborts with no error code for the caller', warning: 'unwrap-panic' },
+      { text: '`tx-sender` read inside `as-contract`, where it is the contract itself', warning: 'sender-in-as-contract' },
+      { text: 'a `map-insert` whose result nothing reads, though `false` is the only sign that it wrote nothing', warning: 'unchecked-insert' },
+      { text: 'a public function that moves its tokens from a principal given as a parameter, with no check of the caller', warning: 'unchecked-sender' },
+    ],
+    // A contract of the corpus and the Lucid that lucidc import writes for it (lib/imported.mjs).
+    figure: {
+      panes: { clarity: 'Clarity $v, as written', lucid: 'Lucid, as lucidc import writes it' },
+      caption: '`execute` of ExecutorDAO, by Marvin Janssen (MIT), from the [corpus](repo:corpus/SOURCES.md); the Lucid is written at each build of this page. The marked lines are the import’s notes: what to read against the original.',
+    },
   },
   never: {
     title: 'What Lucid never adds',
     text: 'No runtime, no hidden call, no guessed default. These were proposed and refused, for these reasons (from the [roadmap](repo:PLAN.md)):',
-  },
-  clarinet: {
-    title: 'What stays Clarinet’s',
-    text: 'Lucid has Clarinet 4.2.0 validate every contract it writes, and relays its lints as `clarinet:<lint>` on the Lucid source. Tests in simnet, deployment plans and the console stay Clarinet’s: `lucidc build` writes the Clarity and the `Clarinet.toml` they use.',
+    after: 'Tests in simnet, deployment plans and the console stay Clarinet’s; Lucid relays Clarinet’s lints at the Lucid line.',
   },
   evidence: {
     title: 'The evidence',
-    text: 'Each claim of this site is a test of the repository. [How Lucid is verified](/docs/verification/) says what each one checks.',
+    text: 'The import of mainnet and the cost of a transfer are measurements, each with its method; the others are tests of the repository, run on every change. [How Lucid is verified](/docs/verification/) has them all.',
     rows: [
-      { claim: 'Every primitive of Clarity 7 has a Lucid form', measure: '{#primitiveForms} of the {#primitives} entries have a dedicated form; the other {primitiveAliases}, {aliasNames}, are aliases. Each form is compiled and executed in simnet.', where: 'Coverage', href: '/docs/verification/#coverage-matrix' },
-      { claim: 'Lucid behaves as the contracts it replaces', measure: '{Corpus} contracts deployed on mainnet, ported to Lucid and compared in simnet with their originals: results, events, balances and ABI.', where: 'The corpus', href: '/docs/verification/#corpus' },
-      { claim: 'The type checker agrees with Clarinet', measure: '{#oracle.contracts} contracts, {#oracle.functions} functions and {#oracle.types} types compared with the interface that Clarinet reports: {#oracle.identical} identical, {#oracle.leftToClarinet} left to Clarinet, no mismatch. Of {#mutations.mutated} random mutations of valid contracts, none was refused by the type checker alone.', where: 'The oracle', href: '/docs/verification/#concordance-oracle' },
-      { claim: 'The guide shows what the compiler does', measure: 'Every Lucid program of the guide is compiled, and the Clarity or the diagnostic beside it is the compiler’s own output.', where: 'The guide', href: '/docs/verification/#documentation' },
+      { claim: 'Every primitive of Clarity 7 has a Lucid form', measure: '{#primitiveForms} of the {#primitives} entries have a dedicated form; the other {primitiveAliases}, {aliasNames}, are Clarity’s own aliases of two of them. Each form is compiled and executed in simnet.', where: 'The coverage matrix', href: '/docs/verification/#coverage-matrix' },
+      { claim: 'The type checker agrees with Clarinet', measure: '{#oracle.types} types compared with the interface that Clarinet reports, with no mismatch; of {#mutations.mutated} random mutations of valid contracts, none refused that Clarinet accepts.', where: 'The oracle and the mutations', href: '/docs/verification/#concordance-oracle' },
+      { claim: 'Imported contracts behave like their originals', measure: 'Called with the same generated arguments as its original, each contract imported from a sample of mainnet gives the same results, events and STX balances, except where it reads its own code hash or a block height, which no second deployment shares.', where: 'The mainnet, imported', href: '/docs/mainnet/#does-the-lucid-behave-as-the-original' },
+      { claim: 'The Clarity Coin costs what the Cookbook’s token costs', measure: 'Its published Clarity has the same AST as the token of the Stacks Cookbook. Padded to the same size, it costs exactly what that token does, in each of the {cost.scenarios} scenarios measured.', where: 'The cost of a transfer', href: '/docs/verification/#cost-of-the-clarity-coin-transfer' },
     ],
   },
   limits: {
@@ -105,8 +122,13 @@ export const why = {
       'Clarinet 4.2.0 is required: it validates every contract the compiler writes.',
       'Before 1.0, the language changes in breaking ways: a removed form is refused, most often with a message that gives the new one. The [changelog](repo:CHANGELOG.md) records each change.',
       'Lucid is young: no contract written in it runs on mainnet yet.',
-      'The compiler is built from source, on Linux x86-64.',
+      'The compiler is built from source, on Linux x86-64; the playground runs it in the browser.',
     ],
+  },
+  closing: {
+    title: 'Try it on a deployed contract.',
+    text: 'The playground runs the compiler, Clarinet’s check and a simnet in your browser, with nothing installed. Convert a deployed contract from its id, call it, and read its Clarity beside the Lucid; or start from an example.',
+    actions: [{ text: 'Open the playground', link: '/playground/', primary: true }, { text: 'Get started', link: '/docs/getting-started/' }],
   },
 };
 

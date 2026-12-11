@@ -1,9 +1,9 @@
 ---
-// Why Lucid: what it adds, what it never adds (PLAN.md's refusals), what stays Clarinet's, the
-// evidence and the limits (lib/pages.mjs).
+// Why Lucid: why it exists, what it adds and what it never adds (PLAN.md's refusals), the
+// evidence, the limits, and the playground to try it (lib/pages.mjs).
 import Site from '../layouts/Site.astro';
 import { pageData } from '../../lib/pagedata.mjs';
 import { whyHtml } from '../../lib/pages.mjs';
 const html = whyHtml(await pageData(), import.meta.env.BASE_URL);
 ---
-<Site title="Why Lucid" description="Nothing hidden between your code and the chain: what Lucid adds to Clarity, what it never adds, and the evidence."><Fragment set:html={html} /></Site>
+<Site title="Why Lucid" description="Clarity’s guarantees, without writing Clarity by hand: why Lucid exists, what it adds and never adds, the evidence and the limits."><Fragment set:html={html} /></Site>

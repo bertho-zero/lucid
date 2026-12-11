@@ -191,19 +191,38 @@
 .lx-tags code { background: none; padding: 0; }
 .lx-cards + .lx-go { margin-top: 36px; }
 
-/* ------------------------------------------------------------------ Measured, not claimed */
-.lx-figures { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: clamp(32px, 4vw, 48px) 0 0; padding: 0; border-top: 2px solid var(--lx-ink); }
-.lx-figures li { padding: 26px 32px 6px 0; }
-.lx-figures li + li { padding-left: 32px; border-left: 1px solid var(--lx-rule); }
-.lx-figures strong { display: block; font-size: clamp(2.5rem, 1.7rem + 2.4vw, 3.5rem); font-weight: 780; line-height: 1; letter-spacing: -0.035em; color: var(--lx-ink); font-variant-numeric: tabular-nums; }
-.lx-figures span { display: block; margin-top: 14px; color: var(--lx-ink-2); max-width: 34ch; }
-.lx-proof__line { margin-top: 36px !important; color: var(--lx-ink-2); display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 20px; }
+/* ------------------------------------------------------------------ What lucidc import gives on mainnet */
+/* One bar, its parts in proportion (a part at zero draws nothing), then each part with its share.
+   The bar is decoration for the list, which carries every figure. */
+.lx-share { margin: 0; }
+.lx-share__label { font-size: 0.9375rem; font-weight: 650; color: var(--lx-ink); }
+.lx-share__bar { display: flex; gap: 3px; height: 18px; margin-top: 14px; }
+.lx-share__part { flex: var(--share) 0 0; min-width: 4px; border-radius: 3px; background: var(--part); }
+.lx-share__part:first-child { border-radius: 9px 3px 3px 9px; }
+.lx-share__part:last-child { border-radius: 3px 9px 9px 3px; }
+.lx-share .is-whole { --part: var(--lx-share-whole); }
+.lx-share .is-blocks { --part: var(--lx-share-blocks); }
+.lx-share .is-refused { --part: var(--lx-share-refused); }
+.lx-share__part.is-refused, .lx-share__keys .is-refused .lx-share__swatch { background: repeating-linear-gradient(135deg, var(--part) 0 2px, transparent 2px 5px); box-shadow: inset 0 0 0 1.5px var(--part); }
+.lx-share__keys { list-style: none; margin: 22px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1.35fr) repeat(3, minmax(0, 1fr)); gap: 18px clamp(20px, 3vw, 40px); }
+.lx-share__keys li { display: grid; grid-template-columns: 12px minmax(0, 1fr); column-gap: 10px; row-gap: 4px; align-items: baseline; color: var(--lx-ink-2); font-size: 0.9375rem; line-height: 1.45; }
+.lx-share__swatch { width: 12px; height: 12px; border-radius: 3px; background: var(--part, transparent); align-self: center; }
+.lx-share__keys .is-faults .lx-share__swatch { box-shadow: inset 0 0 0 1.5px var(--lx-ink-3); }
+.lx-share__keys strong { color: var(--lx-ink); font-size: 1.375rem; font-weight: 760; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.lx-share__keys .is-whole strong { font-size: clamp(1.75rem, 1.2rem + 1.4vw, 2.25rem); }
+.lx-share__keys li > span:last-child { grid-column: 2; }
+.lx-share__keys small { font-size: 1em; color: var(--lx-ink-2); }
+.lx-share figcaption { margin-top: 20px; font-size: 0.875rem; color: var(--lx-ink-2); max-width: 75ch; }
+@media (max-width: 960px) { .lx-share__keys { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .lx-share__keys { grid-template-columns: minmax(0, 1fr); } }
+
+/* ------------------------------------------------------------------ Measured, not claimed (home) */
+.lx-proof .lx-head2 { margin-bottom: clamp(32px, 4vw, 48px); }
+.lx-proof__same { margin-top: clamp(36px, 4.5vw, 52px) !important; font-size: 1.125rem; line-height: 1.55; color: var(--lx-ink); max-width: 68ch; }
+.lx-proof__same .lx-go { margin: 0 0 0 6px; font-size: 1rem; }
+.lx-proof__line { margin-top: 20px !important; color: var(--lx-ink-2); display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px 24px; }
+.lx-proof__line > span { max-width: 70ch; }
 .lx-proof__line .lx-go { margin-top: 0; }
-@media (max-width: 860px) {
-  .lx-figures { grid-template-columns: minmax(0, 1fr); }
-  .lx-figures li, .lx-figures li + li { padding: 22px 0; border-left: 0; }
-  .lx-figures li + li { border-top: 1px solid var(--lx-rule); }
-}
 
 /* ------------------------------------------------------------------ The closing band */
 .lx-closing { padding-block: clamp(72px, 10vw, 128px); }
@@ -231,6 +250,9 @@
 .lx-night .lx-copy:hover { color: var(--lx-night-ink); border-color: oklch(1 0 0 / 0.5); }
 .lx-closing__needs { margin-top: 22px !important; font-size: 0.9375rem; color: var(--lx-night-ink-3) !important; }
 @media (max-width: 960px) { .lx-closing__grid { grid-template-columns: minmax(0, 1fr); gap: 56px; } }
+.lx-closing--page { margin-top: clamp(72px, 10vw, 128px); }
+.lx-closing--page .lx-lede { max-width: 60ch; }
+.lx-closing--page .lx-actions { margin-top: 28px; }
 @media (max-width: 700px) { .lx-mini__panes, .lx-mini__bar { grid-template-columns: minmax(0, 1fr); } .lx-mini__bar span + span { display: none; } .lx-mini__panes > div + div { border-left: 0; border-top: 1px solid var(--lx-night-3); } }
 
 /* ------------------------------------------------------------------ Inner pages */
@@ -243,8 +265,39 @@
 .lx-section > header h2 { font-size: clamp(1.6rem, 1.2rem + 1.3vw, 2.25rem); line-height: 1.15; letter-spacing: -0.022em; font-weight: 760; }
 .lx-section > header p { margin-top: 12px; color: var(--lx-ink-2); max-width: 36ch; }
 @media (max-width: 860px) { .lx-section { grid-template-columns: minmax(0, 1fr); gap: 20px; } }
+/* Why Lucid exists: the argument, read in order, each paragraph led by its claim. */
+.lx-reason__body > p { font-size: 1.1875rem; line-height: 1.6; color: var(--lx-ink-2); max-width: 62ch; }
+.lx-reason__body > p + p, .lx-reason__defects + p { margin-top: 22px !important; }
+.lx-reason__body strong { color: var(--lx-ink); font-weight: 740; }
+.lx-reason__defects { list-style: none; margin: 16px 0 0; padding: 0; border-top: 1px solid var(--lx-rule); }
+.lx-reason__defects li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 24px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--lx-rule); color: var(--lx-ink-2); }
+.lx-reason__defects a { font-size: 0.875rem; font-weight: 600; white-space: nowrap; }
+.lx-reason__defects a code { background: none; padding: 0; color: inherit; }
+@media (max-width: 600px) { .lx-reason__defects li { grid-template-columns: minmax(0, 1fr); } }
+
+/* The conversion of Why Lucid, under the argument, across both columns: the original above, the
+   Lucid that lucidc import writes below. */
+.lx-convert { grid-column: 1 / -1; margin: clamp(8px, 2vw, 24px) 0 0; }
+.lx-convert__frame { border: 1px solid var(--lx-night-3); border-radius: 14px; overflow: hidden; background: var(--lx-night-2); box-shadow: 0 40px 100px -60px oklch(0.2 0.05 220 / 0.7); }
+.lx-convert__pane + .lx-convert__pane { border-top: 1px solid var(--lx-night-3); }
+.lx-convert__head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 12px 20px; background: oklch(0 0 0 / 0.16); border-bottom: 1px solid var(--lx-night-3); font-size: 0.875rem; color: var(--lx-night-ink-3); }
+.lx-convert__head strong { color: var(--lx-night-ink); font-weight: 680; font-size: 0.9375rem; }
+.lx-convert__head span { font-family: var(--lx-mono); font-size: 0.8125rem; overflow-wrap: anywhere; text-align: right; }
+.lx-convert__code { margin: 0; padding: 14px 0 18px; background: none; color: var(--lx-night-ink); font-family: var(--lx-mono); font-size: clamp(0.74rem, 0.45rem + 0.45vw, 0.84rem); line-height: 1.75; overflow-x: auto; tab-size: 4; }
+.lx-convert__code .line { display: block; white-space: pre; padding-right: 20px; }
+.lx-convert__code .line::before { content: attr(data-ln); display: inline-block; width: 3.4em; padding-right: 1.1em; text-align: right; color: oklch(0.62 0.03 210); user-select: none; font-variant-numeric: tabular-nums; }
+.lx-convert__code span { color: var(--shiki-dark); }
+.lx-convert__code .line.is-note { background: oklch(0.85 0.115 183 / 0.1); }
+.lx-convert__code .line.is-note::before { color: var(--lx-night-brand); }
+.lx-convert__code .line.is-note span { color: oklch(0.88 0.05 185); }
+.lx-convert figcaption { margin-top: 14px; font-size: 0.9375rem; color: var(--lx-ink-2); max-width: 80ch; }
+@media (max-width: 600px) {
+  .lx-convert__head { flex-direction: column; gap: 2px; padding: 10px 16px; }
+  .lx-convert__head span { text-align: left; }
+}
+
 .lx-prose > * + * { margin-top: 16px !important; }
-.lx-prose p, .lx-prose li { color: var(--lx-ink-2); max-width: 68ch; }
+.lx-prose p, .lx-prose li { color: var(--lx-ink-2); max-width: 62ch; }
 .lx-prose ul { padding-left: 1.2em; list-style: disc; }
 .lx-prose li::marker { color: var(--lx-ink-3); }
 .lx-prose li + li { margin-top: 8px; }
@@ -253,9 +306,16 @@
 .lx-table th { text-align: left; font-weight: 650; font-size: 0.8125rem; color: var(--lx-ink-3); padding: 0 16px 10px 0; border-bottom: 1px solid var(--lx-ink); }
 .lx-table td { padding: 12px 16px 12px 0; border-bottom: 1px solid var(--lx-rule); vertical-align: top; color: var(--lx-ink-2); }
 .lx-table td:first-child { color: var(--lx-ink); font-weight: 600; }
-.lx-table--pairs td { font-family: var(--lx-mono); font-size: 0.875rem; font-weight: 400; color: var(--lx-ink); }
-.lx-table--pairs td code { background: none; padding: 0; font-size: 1em; }
-.lx-table--pairs td:first-child { width: 42%; }
+.lx-table td code, .lx-prose li code { white-space: nowrap; }
+/* Below 600 px a row is a block: the first cell, then the second under it. */
+@media (max-width: 600px) {
+  .lx-table--stack, .lx-table--stack tbody { display: block; width: 100%; }
+  .lx-table--stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .lx-table--stack tr { display: block; padding: 12px 0; border-bottom: 1px solid var(--lx-rule); }
+  .lx-table--stack tr:first-child { border-top: 1px solid var(--lx-ink); }
+  .lx-table--stack td { display: block; padding: 0; border: 0; }
+  .lx-table--stack td + td { margin-top: 6px; }
+}
 
 .lx-ledger { list-style: none; border-top: 1px solid var(--lx-ink); }
 .lx-ledger li { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 5fr) minmax(0, 2fr); gap: 24px; padding: 20px 0; border-bottom: 1px solid var(--lx-rule); }

@@ -1,8 +1,8 @@
 // What the free pages show, read from the repository and highlighted at build time. Nothing here
 // is typed by hand: the code is the examples' and the guide's, the diagnostic is the one that
 // docs/warnings.md shows (and tests/docs.mjs checks against the compiler), the table of refusals is
-// PLAN.md's, the Clarity of the pairs of Why Lucid the compiler's (lib/pairs.mjs). A source that no
-// longer has what is read here fails the build.
+// PLAN.md's, the Lucid of the conversion of Why Lucid lucidc import's (lib/imported.mjs). A source
+// that no longer has what is read here fails the build.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { examples } from './examples.mjs';
@@ -111,12 +111,21 @@ async function build() {
   const rejected = [...section.matchAll(/^\| (?!Proposal |---)(.+?) \| (.+?) \|$/gm)].map(m => [m[1], m[2]]);
   need(rejected.length, 'the table of "Rejected after review" in PLAN.md');
 
-  // The pairs of Why Lucid, compiled by lib/sync.mjs (lib/pairs.mjs).
-  const pairsFile = join(SITE, 'src', 'generated', 'pairs.json');
-  const pairs = JSON.parse(need(existsSync(pairsFile) && readFileSync(pairsFile, 'utf8'), `${pairsFile}: run node lib/sync.mjs first, which writes it`));
+  // The conversion of Why Lucid: a function of a contract of the corpus as it was written, and as
+  // `lucidc import` wrote it at this build (lib/imported.mjs, run by lib/sync.mjs). The lines of the
+  // Lucid that the import added to say what to read against the original are marked.
+  const importedFile = join(SITE, 'src', 'generated', 'imported.json');
+  const imp = JSON.parse(need(existsSync(importedFile) && readFileSync(importedFile, 'utf8'), `${importedFile}: run node lib/sync.mjs first, which writes it`));
+  const importedLucid = lucidFunction(imp.lucid, imp.shown.replace(/-/g, '_'), imp.file);
+  const isNote = l => /^\s*\/\/ lucidc import: /.test(l);
+  const conversion = {
+    ...imp,
+    clarity: await numbered(clarityForm(read(imp.original), `(define-public (${imp.shown} `, imp.original), 'clarity'),
+    lucid: (await numbered(importedLucid, 'lucid')).map((l, i) => ({ ...l, note: isNote(importedLucid.text[i]) })),
+  };
 
   return {
-    hero, editor, completion, examples: exs, configs, rejected, pairs,
+    hero, editor, completion, examples: exs, configs, rejected, conversion,
     teaser: { lucid: await block(dedent(lucidFunction(token, 'mint', 'examples/Token.luc').text).join('\n'), 'lucid'), clarity: await block(clarityForm(tokenClar, '(define-public (mint', 'examples/clarity/token.clar').text.join('\n'), 'clarity') },
   };
 }

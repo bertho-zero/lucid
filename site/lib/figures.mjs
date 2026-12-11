@@ -53,6 +53,9 @@ export function siteFigures() {
   const [trials, mutated, refusedByBoth, clarinetOnly, stayedValid, shape] = find(verification,
     /Of the ([\d,]+) trials of the suite, ([\d,]+) find a site to mutate: ([\d,]+) are refused by both, ([\d,]+) by Clarinet only \([^)]*\), ([\d,]+) stay valid, ([\d,]+) are refused for their shape, and none is refused by the type checker alone\./,
     'the mutation trials of docs/verification.md');
+  const [costScenarios] = find(verification,
+    /Padded with a comment to the same size, the Lucid output costs exactly what the original does, in each of the ([\d,]+) scenarios and each dimension measured/,
+    'the cost of the Clarity Coin transfer in docs/verification.md');
   cache = {
     version: read('Cargo.toml').match(/^version = "([^"]+)"/m)[1],
     warnings: warnings().length,
@@ -62,8 +65,50 @@ export function siteFigures() {
     knownContracts: Object.keys(JSON.parse(read('src/contracts.json')).contracts).length,
     oracle: { contracts, functions, types, identical, leftToClarinet: left, mismatches: 0 },
     mutations: { trials, mutated, refusedByBoth, clarinetOnly, stayedValid, shape, falsePositives: 0 },
+    cost: { scenarios: costScenarios },
+    mainnet: mainnet(),
   };
   return cache;
+}
+
+// What `lucidc import` gives on the contracts of mainnet: docs/mainnet.md, a measurement made once
+// with its method, not a suite. Its shares are estimates kept as the page writes them (`4.0`, not
+// `4`), each with its 95 % interval; its counts are numbers.
+function mainnet() {
+  const text = read('docs/mainnet.md');
+  const what = sentence => `${sentence} of docs/mainnet.md`;
+  const [sample] = find(text, /on a sample of ([\d,]+) families of contracts\./, what('the sample'));
+  const [deployments, families] = find(text, /Mainnet holds ([\d,]+) successful deployments in ([\d,]+) families/, what('the size of mainnet'));
+  // A row of the table « In short »: the families (estimate, interval), the deployments, the families measured.
+  const share = (label, key) => {
+    const m = text.match(new RegExp(`^\\| ${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\| (?:\\*\\*)?(\\d+\\.\\d) %(?:\\*\\*)? \\((\\d+\\.\\d)–(\\d+\\.\\d)\\) \\| (\\d+\\.\\d) % \\| ([\\d,]+) \\|$`, 'm'));
+    if (!m) throw new Error(`site: the row « ${label} » of docs/mainnet.md not found, its table changed: update site/lib/figures.mjs (${key})`);
+    return { families: m[1], low: m[2], high: m[3], deployments: m[4], measured: num(m[5]) };
+  };
+  const whole = share('Imported, no `clarity` block', 'whole');
+  const blocks = share('Imported, some definitions in `clarity` blocks', 'blocks');
+  const refused = share('Refused: no exact form in Clarity 7', 'refused');
+  const faults = share('Not imported: a fault of `lucidc import`', 'faults');
+  const [measured, imported] = find(text, /Of ([\d,]+) families measured, ([\d,]+) import, with the interface of their original/, what('the families measured'));
+  if (whole.measured + blocks.measured + refused.measured + faults.measured !== measured) throw new Error('site: the rows of « In short » of docs/mainnet.md do not add up to the families measured: update site/lib/figures.mjs');
+  if (whole.measured + blocks.measured !== imported) throw new Error('site: the families imported of docs/mainnet.md are not those of « In short »: update site/lib/figures.mjs');
+  const [same, deployed] = find(text, /^\| Contracts the same on every call and every STX balance \| ([\d,]+) of ([\d,]+) \|$/m, what('the contracts the same on every call'));
+  const [callsSame, calls] = find(text, /^\| Calls: results and events \| ([\d,]+) of ([\d,]+) the same/m, what('the calls'));
+  // The site says that every call that differs reads the contract's own code hash or a height, which
+  // no second deployment shares, and that the balances are the same, without its counts: the sentence
+  // of docs/mainnet.md that says so must still be there, and add up.
+  const [callsDiffer, contractsDiffer, codeHash, height] = find(text,
+    /\*\*The ([\d,]+) calls that differ\*\* are in ([\d,]+) contracts: ([\d,]+) read their own code hash, which differs with the code; ([\d,]+) read the height of their deployment or of a block, which the two simnets do not share\. Their STX balances are the same\./,
+    what('the calls that differ'));
+  if (calls - callsSame !== callsDiffer || deployed - same !== contractsDiffer || codeHash + height !== contractsDiffer)
+    throw new Error('site: the calls that differ in docs/mainnet.md do not add up: update site/lib/figures.mjs and the copy that explains them');
+  // The site names what the refused contracts use: the reasons of « What is refused », in order.
+  const refusedSection = text.split('\n## What is refused\n')[1]?.split('\n## ')[0] ?? '';
+  const reasons = [...refusedSection.matchAll(/^\| (?!Reason |---)(.+?) \| [\d.]+ % \(/gm)].map(m => m[1]);
+  const expected = [/^`get-block-info\?` in Clarity 1 or 2: its height is a tenure height since epoch 3\.0$/, /^`at-block`: no Clarity since version 5 reads the past$/, /^A name that Clarity refuses: /, /^What Clarity 7 refuses and the original's version admitted: /];
+  if (reasons.length !== expected.length || !expected.every((re, i) => re.test(reasons[i])))
+    throw new Error(`site: the reasons of « What is refused » of docs/mainnet.md changed (${reasons.length} rows): update site/lib/figures.mjs and the copy of the refused contracts`);
+  return { sample, deployments, families, whole, blocks, refused, faults, measured, imported, same, deployed, callsSame, calls, callsDiffer, contractsDiffer, codeHash, height };
 }
 
 // The copy of the free pages names its figures by token: `{warnings}` writes the number in words,

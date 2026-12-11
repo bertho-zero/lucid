@@ -10,7 +10,7 @@ import { BUILT, checkCuration, mapLink } from './curation.mjs';
 import { siteFigures } from './figures.mjs';
 import { DOCS, EDIT_BRANCH, GITHUB, SITE } from './paths.mjs';
 import { coverageGrid } from './pages.mjs';
-import { compilePairs } from './pairs.mjs';
+import { importExample } from './imported.mjs';
 import { copyClarinet, copyWasm, playgroundData } from './playground.mjs';
 import { clarityPrimitives, commandLine, knownContracts, REF_CLOSE, REF_OPEN, warningsTable } from './reference.mjs';
 
@@ -20,12 +20,13 @@ const figures = siteFigures();
 
 const content = join(SITE, 'src', 'content', 'docs');
 rmSync(content, { recursive: true, force: true });
-// What the free pages need from the compiler, which Astro does not run: the pairs of Why Lucid.
+// What the free pages need from the compiler, which Astro does not run: the conversion of Why Lucid,
+// a contract of the corpus as `lucidc import` writes it.
 const generated = join(SITE, 'src', 'generated');
 rmSync(generated, { recursive: true, force: true });
 mkdirSync(generated, { recursive: true });
-const pairs = compilePairs();
-writeFileSync(join(generated, 'pairs.json'), JSON.stringify(pairs, null, 2) + '\n');
+const imported = importExample();
+writeFileSync(join(generated, 'imported.json'), JSON.stringify(imported, null, 2) + '\n');
 // The playground: the compiler for WebAssembly, Clarinet's check, and its data.
 copyWasm(join(generated, 'lucidc.wasm'));
 copyClarinet(generated);
@@ -121,5 +122,5 @@ for (const [route, generate] of reference) {
   write(route, { title: page.title, description: page.description, editUrl: false, tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 2 } }, [REF_OPEN, '', page.body, '', REF_CLOSE].join('\n'));
 }
 
-console.log(`site: ${BUILT.length} pages of docs/ (${links} lines with links rewritten) and ${reference.length} reference pages; ${pairs.length} pairs compiled; lucidc ${figures.version}, ` +
+console.log(`site: ${BUILT.length} pages of docs/ (${links} lines with links rewritten) and ${reference.length} reference pages; ${imported.name} imported; lucidc ${figures.version}, ` +
   `${figures.warnings} warnings, ${figures.primitives} primitives, ${figures.knownContracts} known contracts`);
