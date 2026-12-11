@@ -386,28 +386,50 @@ fn check(
     )
     .map_err(|e| Stage::Clarinet.fail(e.to_string()))?
     .ok_or_else(stopped)?;
-    let report: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
-        Stage::Clarinet.fail(format!(
-            "Clarinet ({kind}): {} {}",
-            String::from_utf8_lossy(&output.stderr),
-            String::from_utf8_lossy(&output.stdout)
-        ))
-    })?;
-    let reported = Reported::of_report(&report);
-    if output.status.success() && report["success"] == true {
+    // One report, or two when a contract holds code for the simnet only (v0.20, the forms of
+    // its test files): the contracts without that code, as deployed on chain, then with it.
+    let reports: Vec<Value> = serde_json::Deserializer::from_slice(&output.stdout)
+        .into_iter()
+        .collect::<std::result::Result<_, _>>()
+        .ok()
+        .filter(|reports: &Vec<Value>| !reports.is_empty())
+        .ok_or_else(|| {
+            Stage::Clarinet.fail(format!(
+                "Clarinet ({kind}): {} {}",
+                String::from_utf8_lossy(&output.stderr),
+                String::from_utf8_lossy(&output.stdout)
+            ))
+        })?;
+    if output.status.success() && reports.iter().all(|r| r["success"] == true) {
         if annotations {
             return Ok(Lints::new());
         }
-        return Ok(clarinet::lints(&reported, contracts));
+        // The lints of the contracts as deployed.
+        return Ok(clarinet::lints(
+            &Reported::of_report(&reports[0]),
+            contracts,
+        ));
     }
     let read = |r: &Reported| fs::read_to_string(dir.join(r.file)).unwrap_or_default();
-    let messages = clarinet::errors(&reported, contracts, deps, annotations, read);
+    let mut messages: Vec<crate::Diagnostic> = vec![];
+    for report in reports.iter().filter(|r| r["success"] != true) {
+        let reported = Reported::of_report(report);
+        for d in clarinet::errors(&reported, contracts, deps, annotations, read) {
+            if !messages.contains(&d) {
+                messages.push(d);
+            }
+        }
+    }
     if !messages.is_empty() {
         return Err(Failure(messages));
     }
+    let report = reports
+        .iter()
+        .find(|r| r["success"] != true)
+        .unwrap_or(&reports[0]);
     Err(Stage::Clarinet.fail(format!(
         "validation failed ({kind}): {}",
-        silent_failure(&output.stderr, &report)
+        silent_failure(&output.stderr, report)
     )))
 }
 // What a check that fails without an error says (step 17h): Clarinet's own words, if any, and its
@@ -534,7 +556,7 @@ pub fn validate(
     for (id, source, metadata) in crate::names::SHIPPED {
         let named = contracts
             .iter()
-            .any(|c| c.built().program.text.contains(id))
+            .any(|c| document(c, false).text.contains(id))
             || sources.iter().any(|s| s.contains(id));
         if !named || names.contains(id) {
             continue;
@@ -567,7 +589,7 @@ pub fn validate(
     let lints = check(&dir, &tool, contracts, deps, false, stop)?;
     if contracts
         .iter()
-        .any(|c| c.built().program.text != c.built().probe.text)
+        .any(|c| document(c, false).text != document(c, true).text)
     {
         write_contracts(&dir, contracts, true).map_err(clarinet)?;
         check(&dir, &tool, contracts, deps, true, stop)?;

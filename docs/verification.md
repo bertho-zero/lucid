@@ -69,12 +69,12 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 331 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 335 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
-- **The editor agrees with the compiler.** On every contract of the repository, each of the 5,371 names that the compiler resolves designates the same declaration in the index of the language server.
-- **The editor shows what a contract publishes.** On every contract of the repository, the type that an inlay hint shows after a return type is the one of the interface that the type checker infers, which [the oracle](#concordance-oracle) keeps equal to Clarinet's: 156 of the 1,135 public and read-only functions publish another type than the one they declare, 140 by a side that no value constructs, 20 by a bound narrower than declared (6 by both), 2 by a list always empty.
-- **Warnings do not depend on errors.** Each function of the 71 sources that compile alone is given in turn a type error or a name that names nothing, 1,276 cases: the compiler gives that error alone, then the warnings of the source without it.
+- **The editor agrees with the compiler.** On every contract of the repository, each of the 5,397 names that the compiler resolves designates the same declaration in the index of the language server.
+- **The editor shows what a contract publishes.** On every contract of the repository, the type that an inlay hint shows after a return type is the one of the interface that the type checker infers, which [the oracle](#concordance-oracle) keeps equal to Clarinet's: 156 of the 1,147 public and read-only functions publish another type than the one they declare, 140 by a side that no value constructs, 20 by a bound narrower than declared (6 by both), 2 by a list always empty.
+- **Warnings do not depend on errors.** Each function of the 76 sources that compile alone is given in turn a type error or a name that names nothing, 1,320 cases: the compiler gives that error alone, then the warnings of the source without it.
 - **A syntax error hides nothing.** On every source of the repository and on four seeded mutations of each, the first error is the one of the parser without recovery, and no two errors stand at one position.
 - **Publication is safe.** The current and the previous generations are kept and the others removed, never a link or a file of another name, with two and six threads publishing at once.
 - **The lowering gives the Clarity it must.** Each rule (the flattening of rule C, `??`, the merged `let`s, `if c { x?; }`, the `and` and the `or` of an `if`, tuples written `{ … }`, the depth) is checked against the Clarity it gives, with the cases that keep the general form.
@@ -102,11 +102,17 @@ The example DAO runs only the proposals it should. `tests/dao.mjs` builds the ex
 
 ### Templates
 
-The templates of `lucidc new` stay the examples. `tests/new.mjs` writes each template into a temporary folder, builds it with `--deny-warnings`, without a warning, and compares its Clarity with `examples/clarity/` byte for byte, and its sources with the layout of `lucidc fmt`. A folder that is not empty and an unknown template are refused.
+The templates of `lucidc new` stay the examples. `tests/new.mjs` writes each template into a temporary folder, builds it with `--deny-warnings`, without a warning, and compares its Clarity with `examples/clarity/` byte for byte, and its sources with the layout of `lucidc fmt`, Clarity Coin's test file and its entry in `tests` included. A folder that is not empty and an unknown template are refused.
 
 ### Testing a project
 
 The TypeScript of [Testing a project](guide-testing.md) runs as the page says. `tests/vitest.mjs` writes each block of the page marked `file=PATH` into a project of `lucidc new`, adds the contract of the page to its manifest, then runs its `npm test`: `lucidc build`, then Vitest on the manifest that the build prints, with the packages of `tests/`, which must be the versions that the page pins. The 7 tests of the page pass, and a build that fails runs none.
+
+### Properties and invariants
+
+A test file reaches the simnet and never the published Clarity. `tests/properties.mjs` builds a contract with and without its test file: `out_dir` holds the same bytes, and the copy in `build/` is that Clarity followed by the 9 forms of the test file, each under `;; #[env(simnet)]`, as written by hand, which Clarinet checks with and without them; the concordance oracle compares the interface of that copy with Clarinet's, the error type of each property included. 12 refusals of a test file stand at their place.
+
+`lucidc test` runs the Rendezvous that `tests/package.json` pins, 1.2.0. On the port of stx-defi, the property of its loans fails at its `assert` with the seed 1, `amount = u1`: a second loan replaces the first, the fault of the original; its invariant finds the contract holding less than half of the deposits with the seed 2. Both failures are read as JSON and by the problem matcher of the continuous integration, and `--regr` replays them. The failure that [Properties and invariants](properties.md) shows is the output of its files. Clarity Coin's two properties and its invariant hold on 300 cases and 300 runs. A property that every case discards fails, and so does `?` on `none`; a project whose dependency the SDK's own plan cannot deploy, a project without test file, and Rendezvous missing or of another version are refused.
 
 ### Projects
 
@@ -289,7 +295,7 @@ In this edition, 591 diagnostics, 583 of them with a range, and 9 errors with a 
 
 One syntax error does not hide the others ([Error messages](project.md#error-messages)). Each program of [tests/recovery/invalid](../tests/recovery/invalid) holds several errors, which `lucidc check` reports in their order and nothing else; a project of three contracts gives the error of a module that two of them import, once.
 
-The parser also ends on any input. Every `.luc` of the repository gets four seeded mutations, and one `lucidc fmt --check` reads them all, under a memory limit and a timeout: in this edition, 2,196 mutations of 549 sources, read in 0.1 s, of which 1,200 are refused, 57 with several errors, never two at one position.
+The parser also ends on any input. Every `.luc` of the repository gets four seeded mutations, and one `lucidc fmt --check` reads them all, under a memory limit and a timeout: in this edition, 2,224 mutations of 556 sources, read in 0.1 s, of which 1,190 are refused, 64 with several errors, never two at one position.
 
 ### Formatter
 
@@ -308,8 +314,8 @@ The rules of the layout are checked by the Rust tests of `src/fmt/`, and on ever
 The tree-sitter grammar parses what `lucidc` parses. `npm test --prefix editors/tree-sitter-lucid`, outside `npm test --prefix tests`:
 
 - generates its parser again, which the continuous integration then finds unchanged;
-- checks the tree of each construct of the specification (23 cases) and the highlighting of each kind of token (110 assertions);
-- parses every `.luc` of the repository: the 446 files that `lucidc fmt -` accepts parse without an error node, and of the 102 that it refuses, 47 give one and the 55 others are listed with the rule that the grammar leaves to `lucidc`;
+- checks the tree of each construct of the specification (26 cases) and the highlighting of each kind of token (138 assertions);
+- parses every `.luc` of the repository: the 454 files that `lucidc fmt -` accepts parse without an error node, and of the 102 that it refuses, 47 give one and the 55 others are listed with the rule that the grammar leaves to `lucidc`;
 - checks that the operators group as in `lucidc`, on the mixed expressions of `test/precedence.txt`;
 - checks its version, and its words and roots against those of the compiler.
 
@@ -318,7 +324,7 @@ The tree-sitter grammar parses what `lucidc` parses. `npm test --prefix editors/
 The extension speaks to the real language server as VS Code does. `npm test --prefix editors/vscode`, outside `npm test --prefix tests`, runs without VS Code:
 
 - 7 tests that find the compiler that `lucid.path` names and its version, then speak to the real `lucidc lsp` as the client of the extension does: its capabilities, inlay hints among them, an error then the warning that replaces it in an unsaved document, formatting, its exit;
-- 156 assertions on the TextMate grammar, each word and root of the language coloured as such, and a field in capitals as a field;
+- 190 assertions on the TextMate grammar, each word and root of the language coloured as such, and a field in capitals as a field;
 - `tsc` on the JavaScript, against the API of VS Code 1.91, and the icon of the package.
 
 `npm run test:e2e --prefix editors/vscode` starts VS Code itself ([The editors](testing.md#the-editors)). In it, [e2e/suite.js](../editors/vscode/e2e/suite.js) waits for the error of the real server, edits the file and waits for the warning, asks the hover, the definition, a completion, a semantic token, an inlay hint and a signature, formats, restarts the server twice at once, and changes a module on disk to see its error go. Once VS Code has exited, no server of that workspace may be left running.
@@ -368,9 +374,9 @@ The suite also refuses the 8 lines that cannot be published, at their position, 
 
 ## Documentation
 
-The output shown in the guide is the output of the compiler. `tests/docs.mjs` compiles every Lucid program of README.md, SPEC.md and docs/, and compares it with the Clarity and the diagnostics shown next to it; a program shown without diagnostics must compile without a warning ([Documentation snippets](testing.md#documentation-snippets)). In this edition, the 31 pages hold 114 programs compiled, 8 refused as shown, 57 programs not shown whose diagnostics are, and 2 files that others import; 168 forms of Clarity and 68 blocks of diagnostics are compared exactly, two of them as JSON; 10 examples of [Formatting](formatting.md) are formatted as shown; 1 fragment is not compiled.
+The output shown in the guide is the output of the compiler. `tests/docs.mjs` compiles every Lucid program of README.md, SPEC.md and docs/, and compares it with the Clarity and the diagnostics shown next to it; a program shown without diagnostics must compile without a warning ([Documentation snippets](testing.md#documentation-snippets)). In this edition, the 32 pages hold 117 programs compiled, two of them a test file built with its contract, 8 refused as shown, 57 programs not shown whose diagnostics are, and 2 files that others import; 172 forms of Clarity and 68 blocks of diagnostics are compared exactly, two of them as JSON; 10 examples of [Formatting](formatting.md) are formatted as shown; 1 fragment is not compiled.
 
-Not checked, and counted with their reason: 1 block of errors of the command line, the 2 Clarity contracts that [Importing a Clarity contract](import.md) imports, and 62 blocks of commands, transcripts, grammar, JSON, YAML, TOML, Lua and TypeScript. Among them are the outputs of `lucidc build` and `lucidc build --check`, whose paths are absolute; those of `lucidc deps add`, `lucidc deps check` and `lucidc verify`, which read the network; the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks; and the TypeScript and the JSON of [Testing a project](guide-testing.md), which `tests/vitest.mjs` runs ([Testing a project](#testing-a-project)).
+Not checked, and counted with their reason: 1 block of errors of the command line, the 2 Clarity contracts that [Importing a Clarity contract](import.md) imports, the failure that [Properties and invariants](properties.md) shows, which `tests/properties.mjs` checks, and 64 blocks of commands, transcripts, grammar, JSON, YAML, TOML, Lua and TypeScript. Among them are the outputs of `lucidc build` and `lucidc build --check`, whose paths are absolute; those of `lucidc deps add`, `lucidc deps check` and `lucidc verify`, which read the network; the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks; and the TypeScript and the JSON of [Testing a project](guide-testing.md), which `tests/vitest.mjs` runs ([Testing a project](#testing-a-project)).
 
 ## Coverage matrix
 

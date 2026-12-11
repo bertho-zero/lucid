@@ -909,6 +909,7 @@ fn front_end(path: &Path, text: &str) -> (bool, Vec<String>) {
         source: text.to_owned(),
         module,
         entry: None,
+        tested: None,
     };
     match compile(vec![parsed], &[], 7, None, &modules, 1) {
         Ok(contracts) => {

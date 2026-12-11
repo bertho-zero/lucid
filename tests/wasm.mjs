@@ -533,7 +533,9 @@ const reportsFound = p => {
   const folder = reportsOf(p);
   if (!existsSync(folder)) return [];
   return readdirSync(folder).sort((a, b) => parseInt(a) - parseInt(b)).map(f => {
-    const report = JSON.parse(text(join(folder, f)));
+    // Of the two reports of a project whose contract holds code for the simnet only (v0.20, its
+    // test files), the first: the contracts as deployed, which the page checks.
+    const report = JSON.parse(text(join(folder, f)).split('\n')[0]);
     return Object.fromEntries(Object.entries(report.diagnostics ?? {}).map(([file, found]) => [basename(file, '.clar'), found]));
   });
 };

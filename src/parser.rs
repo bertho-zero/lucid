@@ -87,6 +87,13 @@ const UNREACHABLE: &str = "unreachable statement: all the preceding branches end
 // that does not abort it.
 const RETURN_IN_INIT: &str = "`init` has no result, and `return` cannot leave it: to stop the \
     deployment, `require(c, e);` or `x?` (the contract is then not created)";
+// What a property writes in place of an exit (v0.20): it has no result of its own.
+const EXIT_IN_PROPERTY: &str = "a property has no result: `assert(c);` fails the case when `c` \
+    is false, `assume(c);` discards it, and `x?` fails it on an error or `none`";
+// An import in a test file (v0.20).
+const IMPORT_IN_TESTS: &str = "a test file takes no imports: it reads the names of its contract, \
+    the contract's imports included, and calls another contract by its literal, \
+    `.token.get_balance(who)`";
 // Where a declared name stands: its class (names.rs), whether `@name` and a leading `_` are
 // allowed there, and how the diagnostics call it.
 #[derive(Clone, Copy, PartialEq)]
@@ -165,6 +172,10 @@ pub struct Parser<'a> {
     // reads its block, where `return` is refused.
     init: Option<At>,
     in_init: bool,
+    // Reading a test file (v0.20), and the block of a property in it, where `assume` and
+    // `assert` are statements and `return`, `require` and `?? return` are refused.
+    testing: bool,
+    in_property: bool,
 }
 // The words that start a declaration and nothing else: a line that starts with one of them is
 // where the parser resumes after an error (`recover`). `state`, `map` and `type` are also names:
@@ -262,6 +273,10 @@ impl<'a> Parser<'a> {
         if p.is("module") {
             return fail(p.t.at, Self::module_form(p));
         }
+        // A test file (v0.20): `test` before a name, at the top of the file.
+        if p.is("test") && matches!(p.lex.clone().next()?.kind, Kind::Word | Kind::Quoted) {
+            return Self::test_file(p, src, imports, attributes, (abi, attributes_at), from);
+        }
         let mut doc = None;
         let (name, library, allow) = if p.is("contract") {
             doc = p.take_doc(from);
@@ -357,7 +372,127 @@ impl<'a> Parser<'a> {
             types: std::mem::take(&mut p.types),
             results: std::mem::take(&mut p.results),
             issuer: None,
+            tests: None,
         })
+    }
+    // A test file (v0.20), `test C { … }`: the properties, invariants, private functions and
+    // constants that extend the contract `C` in the simnet. It takes no imports and no
+    // attribute; a doc comment before `test` documents the file, and nothing publishes it.
+    fn test_file(
+        p: &mut Self,
+        src: &'a str,
+        imports: Vec<Import>,
+        attributes: Attributes,
+        (abi, attributes_at): (Option<At>, At),
+        from: At,
+    ) -> Result<Module> {
+        if let Some(import) = imports.first() {
+            return fail(import.at, IMPORT_IN_TESTS);
+        }
+        if let Some(at) = abi {
+            return fail(at, "`@abi(kebab)` is written before `contract`");
+        }
+        if attributes.name.is_some() || !attributes.allow.is_empty() {
+            return fail(
+                attributes_at,
+                "an attribute is written before a declaration of the test file, not before \
+                 `test`",
+            );
+        }
+        let at = p.t.at;
+        p.take_doc(from);
+        p.bump()?;
+        let name = p.declared(Place::Label)?;
+        p.expect("{")?;
+        p.testing = true;
+        let mut decls = vec![];
+        loop {
+            if p.t.kind == Kind::End && !p.errors.is_empty() {
+                break;
+            }
+            if p.take("}")? {
+                break;
+            }
+            let at = p.t.at;
+            let depth = p.depth;
+            match p.test_member() {
+                Ok(decl) => decls.push(decl),
+                Err(e) => p.recover(e, at, depth)?,
+            }
+        }
+        p.testing = false;
+        if p.t.kind != Kind::End {
+            return fail(p.t.at, "text after the end of the test file");
+        }
+        let strays = p.strays();
+        Ok(Module {
+            name,
+            library: false,
+            source: src.into(),
+            decls,
+            imports: vec![],
+            resolved: true,
+            allow: vec![],
+            doc: None,
+            strays,
+            emission: crate::docs::Mode::None,
+            types: std::mem::take(&mut p.types),
+            results: std::mem::take(&mut p.results),
+            issuer: None,
+            tests: Some(Tests {
+                at,
+                first: 0,
+                files: vec![],
+            }),
+        })
+    }
+    // A declaration of a test file, with its attributes: a property, an invariant, a private
+    // function or a constant.
+    fn test_member(&mut self) -> Result<Decl> {
+        let at = self.t.at;
+        let from = self.t.gap;
+        let mut attributes = Attributes::default();
+        while self.is("@") {
+            self.attribute(&mut attributes)?;
+        }
+        let what = match self.t.text.as_str() {
+            _ if self.t.kind != Kind::Word => None,
+            "import" => return fail(self.t.at, IMPORT_IN_TESTS),
+            "public" | "readonly" => {
+                return fail(
+                    self.t.at,
+                    "a test file declares private functions only: Rendezvous calls the public \
+                     functions of the contract at random, and runs a read-only `invariant-…`; \
+                     write `private fn`",
+                )
+            }
+            "struct" | "type" => Some("a type"),
+            "state" | "map" => Some("a state variable or a map"),
+            "fungible" | "nonfungible" => Some("a token"),
+            "trait" => Some("a trait"),
+            "clarity" => Some("a `clarity` block"),
+            "init" => Some("`init`"),
+            "property" | "invariant" | "const" | "private" => None,
+            other => {
+                return fail(
+                    self.t.at,
+                    format!(
+                        "expected `property`, `invariant`, `private fn` or `const` in a test \
+                         file, found `{other}`"
+                    ),
+                )
+            }
+        };
+        if let Some(what) = what {
+            return fail(
+                self.t.at,
+                format!(
+                    "a test file declares properties, invariants, private functions and \
+                     constants; {what} belongs to the contract"
+                ),
+            );
+        }
+        self.declaration(at, from, attributes)
     }
     fn new(src: &'a str) -> Result<Self> {
         let mut lex = Lexer::new(src);
@@ -378,9 +513,46 @@ impl<'a> Parser<'a> {
             results: vec![],
             init: None,
             in_init: false,
+            testing: false,
+            in_property: false,
         };
         p.gap(p.t.gap, p.t.at);
         Ok(p)
+    }
+    // A parser of `src` from `at` (v0.20): a test file merged after its contract, whose
+    // positions are those of the merged text (modules.rs, `tested`).
+    fn new_at(src: &'a str, at: At) -> Result<Self> {
+        let mut lex = Lexer::new(src);
+        lex.pos = at;
+        let t = lex.next()?;
+        let mut p = Self::new("")?;
+        p.lex = lex;
+        p.t = t;
+        p.end = at;
+        p.gap(p.t.gap, p.t.at);
+        Ok(p)
+    }
+    // A test file merged after its contract (v0.20): the text of `src` from `at`, every error
+    // kept, at its position in `src`. `contracts`: the contracts that the contract imports by
+    // name, whose names the test file reads as the contract does.
+    pub fn parse_tests(
+        src: &'a str,
+        at: At,
+        contracts: &[(String, ContractRef)],
+    ) -> std::result::Result<Module, Vec<Error>> {
+        let mut p = Self::new_at(src, at).map_err(|e| vec![e])?;
+        p.contracts = (contracts.iter())
+            .map(|(name, c)| (name.clone(), c.clone(), false))
+            .collect();
+        p.recovering = true;
+        match Self::file(&mut p, src) {
+            Ok(module) if p.errors.is_empty() => Ok(module),
+            Ok(_) => Err(p.errors),
+            Err(e) => {
+                p.keep(e);
+                Err(p.errors)
+            }
+        }
     }
     // A declaration of a contract, with its attributes; `label`: the name of the contract.
     fn member(&mut self, label: &Name) -> Result<Decl> {
@@ -454,7 +626,12 @@ impl<'a> Parser<'a> {
             let init = matches!(t.kind, Kind::Word)
                 && t.text == "init"
                 && matches!(lex.clone().next(), Ok(n) if n.text == "{");
-            if after && first_on_line(t.at) && (word || named || attribute || init) {
+            // `property p` and `invariant i` of a test file (v0.20): names elsewhere.
+            let test = self.testing
+                && matches!(t.kind, Kind::Word)
+                && matches!(t.text.as_str(), "property" | "invariant")
+                && matches!(lex.clone().next(), Ok(n) if matches!(n.kind, Kind::Word));
+            if after && first_on_line(t.at) && (word || named || attribute || init || test) {
                 break Some(t.gap);
             }
             if t.kind != Kind::Symbol {
@@ -607,7 +784,13 @@ impl<'a> Parser<'a> {
         decl.doc = doc;
         decl.end = self.end;
         if !attributes.allow.is_empty()
-            && !matches!(decl.kind, DeclKind::Fn(..) | DeclKind::Init(_))
+            && !matches!(
+                decl.kind,
+                DeclKind::Fn(..)
+                    | DeclKind::Init(_)
+                    | DeclKind::Property(..)
+                    | DeclKind::Invariant(..)
+            )
         {
             return fail(
                 at,
@@ -1590,6 +1773,57 @@ impl<'a> Parser<'a> {
                 self.in_init = false;
                 Init(body?)
             }
+            // A property and an invariant (v0.20), in a test file only.
+            "property" | "invariant" if !self.testing => {
+                return fail_span(
+                    at,
+                    at + tag.len(),
+                    format!(
+                        "`{tag}` is declared in a test file, `test Contract {{ … }}`, which \
+                         `\"tests\"` attaches to its contract in lucid.json"
+                    ),
+                );
+            }
+            "property" => {
+                let n = self.declared(Place::Definition)?;
+                let p = self.params("private")?;
+                if self.is(":") {
+                    return fail(
+                        self.t.at,
+                        "a property has no result type: it passes when its block ends; \
+                         `assert(c);` fails it, and `assume(c);` discards the case",
+                    );
+                }
+                self.in_property = true;
+                let body = self.block_body(Mode::Any);
+                self.in_property = false;
+                let body = body?;
+                if body.end == End::Value {
+                    return fail_on(
+                        &*body.tail,
+                        "a property has no value: end this statement with `;`",
+                    );
+                }
+                Property(n, p, body)
+            }
+            "invariant" => {
+                let n = self.declared(Place::Definition)?;
+                if self.is("(") {
+                    return fail(
+                        self.t.at,
+                        "an invariant takes no parameters: `invariant name { condition }` reads \
+                         the state of the contract",
+                    );
+                }
+                if self.is(":") {
+                    return fail(
+                        self.t.at,
+                        "an invariant is a `bool`, written without its type: `invariant name { \
+                         condition }`",
+                    );
+                }
+                Invariant(n, self.block()?)
+            }
             "trait" => {
                 let n = self.declared(Place::Trait)?;
                 self.expect("{")?;
@@ -2040,6 +2274,14 @@ impl<'a> Parser<'a> {
             if self.in_init && self.is("return") {
                 return fail_span(at, at + "return".len(), RETURN_IN_INIT);
             }
+            if let Some(check) = self.check()? {
+                stmts.push(check);
+                self.expect(";")?;
+                continue;
+            }
+            if self.in_property && (self.is("return") || self.is("require")) {
+                return fail_span(at, at + self.t.text.len(), EXIT_IN_PROPERTY);
+            }
             if self.take("return")? {
                 if self.is(";") || self.is("}") {
                     return fail(
@@ -2209,6 +2451,35 @@ impl<'a> Parser<'a> {
         )
     }
     // `require(c, e)`, `require` consumed.
+    // `assume(c)` or `assert(c)` in a property (v0.20), when the current token starts one: a
+    // name everywhere else.
+    fn check(&mut self) -> Result<Option<Stmt>> {
+        let check = match self.t.text.as_str() {
+            "assume" => Check::Assume,
+            "assert" => Check::Assert,
+            _ => return Ok(None),
+        };
+        if !self.in_property || self.t.kind != Kind::Word || self.lex.clone().next()?.text != "(" {
+            return Ok(None);
+        }
+        let at = self.bump()?.at;
+        self.expect("(")?;
+        let c = self.expr(0)?;
+        // A trailing comma, which the formatter writes when the condition breaks.
+        self.trailing_comma(")")?;
+        if self.is(",") {
+            return fail(
+                self.t.at,
+                format!(
+                    "`{}(c)` takes a condition only: a failure is reported at its line, with its \
+                     text",
+                    check.word()
+                ),
+            );
+        }
+        self.expect(")")?;
+        Ok(Some(Stmt::Check(at, check, c)))
+    }
     fn require(&mut self, at: At) -> Result<Stmt> {
         self.expect("(")?;
         let c = self.expr(0)?;
@@ -2513,6 +2784,10 @@ impl<'a> Parser<'a> {
                 return self.ambiguous_power(&e, at, prec);
             }
             // `x ?? return e` leaves the function; without `return`, `??` is a lazy default.
+            if op == "??" && self.in_property && self.is("return") {
+                let at = self.t.at;
+                return fail_span(at, at + "return".len(), EXIT_IN_PROPERTY);
+            }
             let exits = op == "??" && self.t.kind == Kind::Word && self.take("return")?;
             if exits && (self.is(";") || self.is(")") || self.is(",") || self.is("}")) {
                 return fail(self.t.at, "expected an exit value after `?? return`");
@@ -3114,6 +3389,12 @@ impl<'a> Parser<'a> {
         if self.in_init && self.is("return") {
             return fail_span(at, at + "return".len(), RETURN_IN_INIT);
         }
+        if self.in_property && (self.is("return") || self.is("require")) {
+            return fail_span(at, at + self.t.text.len(), EXIT_IN_PROPERTY);
+        }
+        if let Some(check) = self.check()? {
+            return Ok(Body::Block(bare(vec![check], self.end)));
+        }
         if self.take("return")? {
             let e = self.expr(0)?;
             return Ok(Body::Block(Block {
@@ -3328,6 +3609,134 @@ mod tests {
             ExprKind::Name(n) => n.text.clone(),
             _ => panic!("not an operator, a name or a literal"),
         }
+    }
+    // A test file (v0.20): its declarations, and what a property and a test file refuse, each at
+    // its position (line, column).
+    #[test]
+    fn a_test_file_holds_properties_and_invariants() {
+        let src = "/// The tests.\ntest Vault {\n    /// Adds.\n    @allow(unused-binding)\n    property adds(a: uint) {\n        assume(a > 0);\n        if a > 1 {\n            assert(a > 1);\n        }\n        let x = some(a)?;\n    }\n\n    invariant bounded {\n        called(f) == 0\n    }\n\n    private fn h(): bool {\n        return true;\n    }\n\n    const K = 1;\n}\n";
+        let module = Parser::parse(src).expect("a test file");
+        assert_eq!(module.name.text, "Vault");
+        assert_eq!(module.tests.as_ref().map(|t| t.at), Some(15));
+        let kinds: Vec<&str> = (module.decls.iter())
+            .map(|d| match &d.kind {
+                DeclKind::Property(..) => "property",
+                DeclKind::Invariant(..) => "invariant",
+                DeclKind::Fn(..) => "fn",
+                DeclKind::Const(..) => "const",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["property", "invariant", "fn", "const"]);
+        assert_eq!(module.decls[0].allow[0].name, "unused-binding");
+        let DeclKind::Property(_, _, body) = &module.decls[0].kind else {
+            unreachable!()
+        };
+        assert!(matches!(body.stmts[0], Stmt::Check(_, Check::Assume, _)));
+        let refused = |src: &str| {
+            let e = Parser::parse(src).err().expect("refused");
+            let line = src[..e.at].matches('\n').count() + 1;
+            let column = e.at - src[..e.at].rfind('\n').map_or(0, |i| i + 1) + 1;
+            (line, column, e.message)
+        };
+        let property = |body: &str| {
+            format!("test V {{\n    property p(a: uint) {{\n        {body}\n    }}\n}}\n")
+        };
+        for (src, line, column, message) in [
+            (
+                property("require(a > 0, err(1));"),
+                3,
+                9,
+                "a property has no result",
+            ),
+            (property("return;"), 3, 9, "a property has no result"),
+            (
+                property("let x = some(a) ?? return err(1);"),
+                3,
+                28,
+                "a property has no result",
+            ),
+            (
+                property("match some(a) { some(v) => return v, none => assert(false) }"),
+                3,
+                36,
+                "a property has no result",
+            ),
+            (
+                property("assert(a > 0, err(1));"),
+                3,
+                21,
+                "`assert(c)` takes a condition only",
+            ),
+            (property("a"), 3, 9, "a property has no value"),
+            (
+                "test V {\n    property p(): bool { }\n}\n".into(),
+                2,
+                17,
+                "a property has no result type",
+            ),
+            (
+                "test V {\n    invariant i() { true }\n}\n".into(),
+                2,
+                16,
+                "an invariant takes no parameters",
+            ),
+            (
+                "test V {\n    invariant i: bool { true }\n}\n".into(),
+                2,
+                16,
+                "an invariant is a `bool`",
+            ),
+            (
+                "import { X } from \"./x.luc\";\ntest V {\n}\n".into(),
+                1,
+                1,
+                "a test file takes no imports",
+            ),
+            (
+                "@allow(unused-binding)\ntest V {\n}\n".into(),
+                1,
+                1,
+                "an attribute is written before",
+            ),
+            (
+                "test V {\n    public fn f(): Result<bool, uint> { return ok(true); }\n}\n".into(),
+                2,
+                5,
+                "a test file declares private functions only",
+            ),
+            (
+                "test V {\n    state s: uint = 0;\n}\n".into(),
+                2,
+                5,
+                "a test file declares properties, invariants",
+            ),
+            (
+                "test V {\n    widget w;\n}\n".into(),
+                2,
+                5,
+                "expected `property`, `invariant`, `private fn` or `const`",
+            ),
+            (
+                "contract C {\n    property p() { }\n}\n".into(),
+                2,
+                5,
+                "`property` is declared in a test file",
+            ),
+            (
+                "test V {\n}\ncontract C {\n}\n".into(),
+                3,
+                1,
+                "text after the end of the test file",
+            ),
+        ] {
+            let (l, c, found) = refused(&src);
+            assert_eq!((l, c), (line, column), "{src}: {found}");
+            assert!(found.starts_with(message), "{src}: {found}");
+        }
+        // Elsewhere, `assume` and `assert` are names; `test` before no name, a declaration.
+        assert!(Parser::parse("contract C {\n    private fn f(): bool {\n        assert(true);\n        return true;\n    }\n}\n").is_ok());
+        assert!(Parser::parse("test {\n}\n").is_err());
     }
     // The same table as the tree-sitter grammar (editors/tree-sitter-lucid/test/precedence.mjs).
     #[test]

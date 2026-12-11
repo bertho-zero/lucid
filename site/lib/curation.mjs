@@ -34,6 +34,7 @@ const NAV = [
     ['Imports and traits', 'imports.md'],
     ['Naming', 'naming.md'],
     ['Documenting a contract', 'documentation.md'],
+    ['Properties and invariants', 'properties.md'],
   ]],
   ['Using the compiler', [
     ['Building a project', 'project.md'],

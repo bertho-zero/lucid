@@ -272,6 +272,9 @@ pub struct Reader<'a> {
     // The tokens and the comments read, in order: the check of the output compares them.
     pub tokens: Vec<(At, At, String)>,
     pub comments: Vec<String>,
+    // Reading the block of a property (v0.20), where `assume(c)` and `assert(c)` are
+    // instructions, as a match arm too.
+    property: bool,
 }
 impl<'a> Reader<'a> {
     pub fn new(src: &'a str) -> Result<Self> {
@@ -293,6 +296,7 @@ impl<'a> Reader<'a> {
             lex,
             t,
             groups: 0,
+            property: false,
             end: 0,
             tokens: vec![],
             comments,
@@ -405,9 +409,10 @@ impl<'a> Reader<'a> {
     // Attributes, then an import, a contract or a declaration.
     fn item(&mut self) -> Result<Doc> {
         let mut parts = self.attributes()?;
+        // A test file (v0.20), `test Name { … }`, is laid out as a contract.
         parts.push(if self.is("import") {
             self.import()?
-        } else if self.is("contract") {
+        } else if self.is("contract") || self.is("test") {
             self.contract()?
         } else {
             self.decl()?
@@ -580,6 +585,21 @@ impl<'a> Reader<'a> {
             // `init { … }` (v0.18): its statements one per line, as a function body's.
             "init" => {
                 parts.push(text(" "));
+                let block = self.block()?;
+                parts.push(lines(block));
+            }
+            // A property and an invariant of a test file (v0.20), their blocks as a function's.
+            "property" => {
+                parts.extend([text(" "), self.word()?]);
+                let (params, _) = self.params()?;
+                parts.extend([params, text(" ")]);
+                self.property = true;
+                let block = self.block();
+                self.property = false;
+                parts.push(lines(block?));
+            }
+            "invariant" => {
+                parts.extend([text(" "), self.word()?, text(" ")]);
                 let block = self.block()?;
                 parts.push(lines(block));
             }
@@ -1059,7 +1079,10 @@ impl<'a> Reader<'a> {
             let e = self.expr(0)?.doc();
             return Ok((concat(vec![r, text(" "), e]), Some(End::Return)));
         }
-        if self.is("require") {
+        let check = self.property
+            && (self.is("assume") || self.is("assert"))
+            && self.lex.clone().next()?.text == "(";
+        if self.is("require") || check {
             let r = self.word()?;
             let args = self.call_args()?;
             return Ok((concat(vec![r, args]), Some(End::Open)));

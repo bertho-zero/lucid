@@ -11,7 +11,7 @@ $ lucidc new mytoken
 mytoken: the template token, a SIP-010 fungible token; `lucidc build` in that folder compiles it
 ```
 
-The folder holds `lucid.json`, the source `src/ClarityCoin.luc`, a README and a `.gitignore` that leaves out `build/`. `--template` chooses another example of the repository, whose Clarity is in [examples/clarity](../examples/clarity):
+The folder holds `lucid.json`, the source `src/ClarityCoin.luc` and its test file `src/ClarityCoin.test.luc` ([Properties and invariants](properties.md)), a README and a `.gitignore` that leaves out `build/`. `--template` chooses another example of the repository, whose Clarity is in [examples/clarity](../examples/clarity):
 
 | Template | Contracts |
 |---|---|
@@ -54,14 +54,14 @@ The manifest that `lucidc new` writes:
   "out_dir": "contracts",
   "deny_warnings": true,
   "contracts": [
-    { "name": "clarity-coin", "source": "src/ClarityCoin.luc" }
+    { "name": "clarity-coin", "source": "src/ClarityCoin.luc", "tests": ["src/ClarityCoin.test.luc"] }
   ]
 }
 ```
 
 | Field | Content |
 |---|---|
-| `contracts` | The contracts written in Lucid: the `name` they are deployed under, by which other contracts call them, and their `source`; the name may be the id of a deployed contract that the Lucid replaces ([A contract deployed at an id](#a-contract-deployed-at-an-id)) |
+| `contracts` | The contracts written in Lucid: the `name` they are deployed under, by which other contracts call them, their `source`, and their test files, `tests` ([Properties and invariants](properties.md)); the name may be the id of a deployed contract that the Lucid replaces ([A contract deployed at an id](#a-contract-deployed-at-an-id)) |
 | `dependencies` | The contracts written in Clarity that they call, as `name` and `source` pairs ([Dependencies](#dependencies)), and those that `lucidc deps add` records as not deployed ([Fetching a deployed contract](#fetching-a-deployed-contract)) |
 | `out_dir` | The folder where `lucidc build` writes the Clarity to publish, one `<name>.clar` per contract ([Build outputs](#build-outputs)) |
 | `lucidc` | The exact version of the compiler that builds the project ([Pinning the compiler](#pinning-the-compiler)) |
@@ -76,7 +76,7 @@ Paths are relative to the manifest, and the contracts may come in any order. A k
 
 Each build writes a new folder, `build/4.1/gen-…/`, with the Clarity, the `Clarinet.toml` and the settings of the simnet. `build/4.1/CURRENT` names the last one, which replaces the previous only once it is complete: a build that fails leaves the previous one in place. A build keeps that previous one too, named by `build/4.1/PREVIOUS`, and removes the older ones, so the path that `lucidc build` prints stays valid until two more builds. Two builds at once are safe: each publishes its own folder, one after the other.
 
-`build/` changes at each build and is not committed. The files to commit and deploy are those of `out_dir`, written once the build is published: here `contracts/clarity-coin.clar`, in the folder that a Clarinet project reads.
+`build/` changes at each build and is not committed. The files to commit and deploy are those of `out_dir`, written once the build is published: here `contracts/clarity-coin.clar`, in the folder that a Clarinet project reads. The copy of a contract under `build/` holds after it the forms of its test files, marked for the simnet only; `out_dir` never holds them.
 
 ## Checking the published Clarity
 
@@ -114,7 +114,7 @@ lucidc check                       # the project of lucid.json
 lucidc check src/ClarityCoin.luc   # one contract, as lucidc FILE.luc compiles it
 ```
 
-`lucidc check` is what an editor runs on a save ([Editors](editors.md)); `lucidc build --check` is what a continuous integration runs, as it compares the published files too.
+`lucidc check` is what an editor runs on a save ([Editors](editors.md)); `lucidc build --check` is what a continuous integration runs, as it compares the published files too. `lucidc test` checks the project likewise, then runs the properties and the invariants of its test files ([Running them](properties.md#running-them)).
 
 ## Compiling a single contract
 

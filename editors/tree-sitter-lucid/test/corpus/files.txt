@@ -118,3 +118,97 @@ contract Vault {
       (lint_name))
     name: (type_identifier)
     body: (declaration_list)))
+
+========================================================================
+A test file: properties, an invariant, a function and a constant (v0.20)
+========================================================================
+
+/// The properties of a vault.
+test Vault {
+    /// A deposit credits its sender.
+    property deposit_credits(amount: uint) {
+        assume(amount > 0);
+        deposit(amount)?;
+        assert(deposit_of(tx.sender) >= amount);
+    }
+    @allow(unused-binding)
+    invariant held {
+        called(deposit) == 0 || total > 0
+    }
+    property without_parameters() {}
+    private fn positive(x: uint): bool {
+        x > 0
+    }
+    const LIMIT = 10;
+}
+
+---
+
+(source_file
+  (doc_comment)
+  (test_declaration
+    name: (type_identifier)
+    body: (test_declaration_list
+      (doc_comment)
+      (property_declaration
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (primitive_type)))
+        body: (block
+          (check_statement
+            (check_expression
+              condition: (binary_expression
+                left: (identifier)
+                right: (integer))))
+          (expression_statement
+            (try_expression
+              value: (call_expression
+                function: (identifier)
+                arguments: (arguments
+                  (identifier)))))
+          (check_statement
+            (check_expression
+              condition: (binary_expression
+                left: (call_expression
+                  function: (identifier)
+                  arguments: (arguments
+                    (member_expression
+                      object: (identifier)
+                      member: (identifier))))
+                right: (identifier))))))
+      (invariant_declaration
+        (attribute
+          (lint_name))
+        name: (identifier)
+        body: (block
+          value: (binary_expression
+            left: (binary_expression
+              left: (call_expression
+                function: (identifier)
+                arguments: (arguments
+                  (identifier)))
+              right: (integer))
+            right: (binary_expression
+              left: (identifier)
+              right: (integer)))))
+      (property_declaration
+        name: (identifier)
+        parameters: (parameters)
+        body: (block))
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (primitive_type)))
+        return_type: (primitive_type)
+        body: (block
+          value: (binary_expression
+            left: (identifier)
+            right: (integer))))
+      (constant_declaration
+        name: (identifier)
+        value: (integer)))))

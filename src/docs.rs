@@ -525,7 +525,10 @@ impl Scope {
                     let methods = methods.iter().map(|(m, ..)| m.text.clone()).collect();
                     members.insert(n.text.clone(), ("method", methods));
                 }
-                DeclKind::Implements(_) | DeclKind::Init(_) => {}
+                DeclKind::Implements(_)
+                | DeclKind::Init(_)
+                | DeclKind::Property(..)
+                | DeclKind::Invariant(..) => {}
                 // A definition of a `clarity` block, by its Clarity name.
                 DeclKind::Native(forms) => {
                     for f in forms {

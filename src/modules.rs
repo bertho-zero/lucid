@@ -104,6 +104,19 @@ impl Modules {
     // A contract file, with the structs and the constants of the files it imports.
     pub fn contract(&mut self, path: &Path, source: &str) -> FileResult<Module> {
         let mut module = Parser::parse_all(source).map_err(|e| syntax(path, source, &e))?;
+        if let Some(tests) = &module.tests {
+            return Err(diagnostic(
+                Stage::Imports,
+                path,
+                source,
+                tests.at,
+                &format!(
+                    "this file is a test file of the contract `{}`: `\"tests\"` attaches it to \
+                     its contract in lucid.json, and the build compiles it with the contract",
+                    module.name
+                ),
+            ));
+        }
         if module.library {
             let at = source.len() - source.trim_start().len();
             return Err(diagnostic(
@@ -128,6 +141,92 @@ impl Modules {
         let at = module.preamble();
         module.decls.splice(at..at, declarations);
         module.resolved = true;
+        Ok(module)
+    }
+
+    // A contract and its test files (v0.20), `(path, shown, text)` each: one module, whose
+    // source is the contract's text followed by each test file's after a newline, and whose
+    // declarations are the contract's then those of its test files, at their positions there.
+    // The errors of a test file stand in it.
+    pub fn tested(
+        &mut self,
+        path: &Path,
+        source: &str,
+        files: &[(PathBuf, String, String)],
+    ) -> FileResult<Module> {
+        let mut module = self.contract(path, source)?;
+        let mut merged = source.to_owned();
+        let mut tests = vec![];
+        for (test, shown, text) in files {
+            merged.push('\n');
+            let base = merged.len();
+            merged.push_str(text);
+            tests.push(TestFile {
+                base,
+                end: merged.len(),
+                shown: shown.clone(),
+                path: test.clone(),
+                source: text.as_str().into(),
+            });
+        }
+        let first = module.decls.len();
+        // The contracts that the contract imports by name, which the test files read too.
+        let contracts: Vec<(String, ContractRef)> = (module.decls.iter())
+            .filter_map(|d| match &d.kind {
+                DeclKind::Contract(n, c) => Some((n.text.clone(), c.clone())),
+                _ => None,
+            })
+            .collect();
+        for file in &tests {
+            let shift = |mut e: Error| {
+                e.at = e.at.saturating_sub(file.base);
+                e.end = e.end.map(|end| end.saturating_sub(file.base));
+                e
+            };
+            let parsed = Parser::parse_tests(&merged[..file.end], file.base, &contracts);
+            let parsed = parsed.map_err(|errors| {
+                let errors: Vec<Error> = errors.into_iter().map(shift).collect();
+                syntax(&file.path, &file.source, &errors)
+            })?;
+            let at = text_start(&file.source);
+            if parsed.tests.is_none() {
+                return Err(diagnostic(
+                    Stage::Imports,
+                    &file.path,
+                    &file.source,
+                    at,
+                    &format!(
+                        "this file is listed in the `tests` of `{}` in lucid.json, but it is no \
+                         test file: a test file holds `test {} {{ … }}`",
+                        module.name, module.name
+                    ),
+                ));
+            }
+            if parsed.name.text != module.name.text {
+                let at = parsed.name.at - file.base;
+                return Err(diagnostic(
+                    Stage::Imports,
+                    &file.path,
+                    &file.source,
+                    at,
+                    &format!(
+                        "this test file tests `{}`, but lucid.json lists it in the `tests` of \
+                         the contract `{}`: write `test {} {{`",
+                        parsed.name, module.name, module.name
+                    ),
+                ));
+            }
+            module.decls.extend(parsed.decls);
+            module.strays.extend(parsed.strays);
+            module.types.extend(parsed.types);
+            module.results.extend(parsed.results);
+        }
+        module.source = merged.into();
+        module.tests = Some(Tests {
+            at: 0,
+            first,
+            files: tests,
+        });
         Ok(module)
     }
 
@@ -1084,4 +1183,8 @@ impl Scope {
             ),
         })
     }
+}
+// Where the text of a file starts, after its spaces.
+fn text_start(source: &str) -> At {
+    source.len() - source.trim_start().len()
 }

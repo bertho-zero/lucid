@@ -3,6 +3,7 @@
 [
   (source_file)
   (function_declaration)
+  (property_declaration)
   (block)
   (match_arm)
   (if_expression)
@@ -15,6 +16,10 @@
 (pattern
   binding: (identifier) @local.definition.var)
 (function_declaration
+  name: (identifier) @local.definition.function)
+(property_declaration
+  name: (identifier) @local.definition.function)
+(invariant_declaration
   name: (identifier) @local.definition.function)
 (constant_declaration
   name: (identifier) @local.definition.constant)

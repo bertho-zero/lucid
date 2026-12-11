@@ -1,0 +1,29 @@
+/// A vault that counts its deposits, for the test files of tests/properties.mjs.
+contract Vault {
+    const ERR_ZERO = err(1);
+    const ERR_FULL = err(2);
+    const ERR_NEGATIVE = err(-3);
+    const CAPACITY = 1000;
+
+    state total: uint = 0;
+    map deposits: Map<principal, uint>;
+
+    public fn deposit(amount: uint): Result<bool, uint> {
+        require(amount > 0, ERR_ZERO);
+        require(total + amount <= CAPACITY, ERR_FULL);
+        deposits[tx.sender] = (deposits[tx.sender] ?? 0) + amount;
+        total += amount;
+        return ok(true);
+    }
+
+    readonly fn deposit_of(who: principal): uint {
+        return deposits[who] ?? 0;
+    }
+
+    readonly fn signed(x: int): Result<int, int> {
+        if x < 0 {
+            return ERR_NEGATIVE;
+        }
+        return ok(x);
+    }
+}

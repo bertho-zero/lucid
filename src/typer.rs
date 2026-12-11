@@ -492,6 +492,10 @@ struct Frame {
     // The block of `init` (v0.18), which has no result: its exits stop the deployment, whatever
     // their value.
     init: bool,
+    // A property of a test file (v0.20), which has no result either: its `?` fails the case,
+    // whatever its error. An invariant, a read-only `bool` where `called(f)` counts the calls.
+    property: bool,
+    invariant: bool,
 }
 // Effects, as the read-only checker of Clarity counts them (stacks-core 4.1.0,
 // `clarity/src/vm/analysis/read_only_checker/mod.rs`). An expression writes if it applies one
@@ -590,8 +594,10 @@ struct Checker<'a> {
     relaxed: Option<usize>,
     out: Typed,
     missing: BTreeSet<String>,
-    // The text of the contract: a diagnostic quotes an expression as the source writes it.
+    // The text of the contract: a diagnostic quotes an expression as the source writes it. Its
+    // test files (v0.20), where a line that a message names is counted.
     source: &'a str,
+    tests: Option<&'a Tests>,
 }
 // The function `map`, `filter` or `fold` applies: one of the contract, or a native one.
 enum Callee {
@@ -857,10 +863,12 @@ impl<'a> Checker<'a> {
             },
             missing: BTreeSet::new(),
             source: "",
+            tests: None,
         }
     }
     fn run(&mut self, module: &'a Module) {
         self.source = &module.source;
+        self.tests = module.tests.as_ref();
         for d in &module.decls {
             self.collect(d);
         }
@@ -938,7 +946,8 @@ impl<'a> Checker<'a> {
             }
             Trait(n, methods) => self.declare(n, Global::Trait(methods)),
             Use(n, path) => self.define(n.text.clone(), Global::Use(path)),
-            Implements(_) | Contract(..) | Init(_) => {}
+            // A property or an invariant (v0.20) is no name of the scope.
+            Implements(_) | Contract(..) | Init(_) | Property(..) | Invariant(..) => {}
             Native(forms) => {
                 for f in forms {
                     let Some(arg) = f.items.get(1) else { continue };
@@ -1079,8 +1088,90 @@ impl<'a> Checker<'a> {
                 self.function(&n.clarity());
             }
             Init(body) => self.init(body),
+            Property(n, params, body) => self.property(n, params, body),
+            Invariant(n, body) => self.invariant(n, body),
             _ => {}
         }
+    }
+    // A property of a test file (v0.20): its statements, with its parameters, as a function that
+    // writes and has no result. Its `?` fails the case whatever its error (lower.rs).
+    fn property(&mut self, n: &Name, params: &'a Params, body: &'a Block) {
+        let mut scope = Scope::new();
+        for (p, t) in params {
+            let ty = self.ty(t);
+            self.bind(&mut scope, p, ty);
+        }
+        let outer = self.frame.replace(Frame {
+            name: n.to_string(),
+            declared: Ty::Unknown,
+            shown: String::new(),
+            exits: None,
+            readonly: false,
+            effects: vec![],
+            init: false,
+            property: true,
+            invariant: false,
+        });
+        let inits = std::mem::take(&mut self.inits);
+        self.block(body, &scope);
+        self.inits = inits;
+        self.frame = outer;
+    }
+    // An invariant (v0.20): a read-only block of type `bool`.
+    fn invariant(&mut self, n: &Name, body: &'a Block) {
+        let outer = self.frame.replace(Frame {
+            name: n.to_string(),
+            declared: Ty::Bool,
+            shown: "bool".to_owned(),
+            exits: None,
+            readonly: true,
+            effects: vec![],
+            init: false,
+            property: false,
+            invariant: true,
+        });
+        let inits = std::mem::take(&mut self.inits);
+        let found = self.block(body, &Scope::new());
+        if body.end == End::Value && !self.admitted(&body.tail, &Ty::Bool, &found) {
+            self.error(
+                &body.tail,
+                format!("invariant `{n}` is a bool, but its value is of type {found}"),
+            );
+        }
+        self.inits = inits;
+        self.frame = outer;
+    }
+    // `assume(c)` or `assert(c)` (v0.20): a `bool`. Out of `statement`, whose frame a deep
+    // recursion repeats.
+    #[inline(never)]
+    fn check(&mut self, check: Check, test: &'a Expr, scope: &Scope) {
+        let found = self.expr(test, scope);
+        let what = format!("the condition of `{}`", check.word());
+        self.boolean(test, &found, &what);
+    }
+    // `called(f)` in an invariant (v0.20): the number of successful calls of the public function
+    // `f` of the contract in the run, a `uint`.
+    #[inline(never)]
+    fn called(&mut self, e: &'a Expr, args: &'a [Expr], scope: &Scope) -> Ty {
+        let public = match args {
+            [arg] => match &arg.kind {
+                ExprKind::Name(f) => matches!(
+                    self.global(f, scope),
+                    Some((_, Global::Fn(visibility, ..))) if *visibility == "public"
+                ),
+                _ => false,
+            },
+            _ => false,
+        };
+        if !public {
+            self.error(
+                e,
+                "`called(f)` counts the successful calls of a public function of the contract: \
+                 `f` names one, `called(transfer)`"
+                    .to_owned(),
+            );
+        }
+        Ty::Uint
     }
     // `init { … }` (v0.18): its statements as those of a function that writes. It has no result:
     // its exits stop the deployment, with any value. A final value is refused by the lowering.
@@ -1093,6 +1184,8 @@ impl<'a> Checker<'a> {
             readonly: false,
             effects: vec![],
             init: true,
+            property: false,
+            invariant: false,
         });
         let inits = std::mem::take(&mut self.inits);
         self.block(body, &Scope::new());
@@ -1165,6 +1258,8 @@ impl<'a> Checker<'a> {
             readonly: visibility == "readonly",
             effects: vec![],
             init: false,
+            property: false,
+            invariant: false,
         });
         let reported = self.out.errors.len();
         let inits = std::mem::take(&mut self.inits);
@@ -1642,11 +1737,7 @@ impl<'a> Checker<'a> {
     // ---- Effects ----
 
     fn line(&self, at: At) -> usize {
-        self.source[..at.min(self.source.len())]
-            .bytes()
-            .filter(|&b| b == b'\n')
-            .count()
-            + 1
+        line_at(self.source, self.tests, at)
     }
     fn effect(&mut self, e: &Expr, effect: Effect) {
         let written = self.written(e);
@@ -1663,6 +1754,7 @@ impl<'a> Checker<'a> {
         let Some(frame) = &self.frame else { return };
         if frame.readonly && !reported {
             let function = frame.name.clone();
+            let invariant = frame.invariant;
             let found = match &effect {
                 Effect::Writes(what, reason) => {
                     Some((format!("{} {what}", names::code(&written)), reason.clone()))
@@ -1701,14 +1793,15 @@ impl<'a> Checker<'a> {
                          `{function}` `public` or `private`"
                     ),
                 };
-                self.error_at(
-                    at,
-                    end,
+                let message = if invariant {
+                    format!("{said}, but an invariant reads the state and writes nothing")
+                } else {
                     format!(
                         "{said}, but `{function}` is declared readonly: a readonly function \
                          writes nothing{advice}"
-                    ),
-                );
+                    )
+                };
+                self.error_at(at, end, message);
             }
         }
         if let Some(frame) = &mut self.frame {
@@ -1932,6 +2025,7 @@ impl<'a> Checker<'a> {
                 self.leave(exit, thrown, Leave::Value, scope);
             }
             Stmt::If(cond) => self.conditional(cond, scope),
+            Stmt::Check(_, check, test) => self.check(*check, test, scope),
             Stmt::Eval(e) => {
                 let found = self.expr(e, scope);
                 if found.is_response() && !matches!(e.kind, ExprKind::Assets(_)) {
@@ -1964,16 +2058,16 @@ impl<'a> Checker<'a> {
                 ExprKind::Index(..) => "writes to a map",
                 _ => "writes a state variable",
             };
-            self.error_at(
-                at,
-                e.end,
+            let shown = format!("`{} {}= …`", self.written(place), op.unwrap_or(""));
+            let message = if self.frame.as_ref().is_some_and(|f| f.invariant) {
+                format!("{shown} {written}, but an invariant reads the state and writes nothing")
+            } else {
                 format!(
-                    "`{} {}= …` {written}, but `{function}` is declared readonly: a \
-                     readonly function writes nothing. Declare it `public` or `private`",
-                    self.written(place),
-                    op.unwrap_or("")
-                ),
-            );
+                    "{shown} {written}, but `{function}` is declared readonly: a readonly \
+                     function writes nothing. Declare it `public` or `private`"
+                )
+            };
+            self.error_at(at, e.end, message);
         }
         let what = match &place.kind {
             ExprKind::Index(x, _) => match &x.kind {
@@ -2153,8 +2247,9 @@ impl<'a> Checker<'a> {
     // declared result has to admit it, and Clarity joins it with the type of the body.
     fn leave(&mut self, e: &Expr, thrown: Ty, how: Leave, scope: &Scope) {
         let Some(frame) = &self.frame else { return };
-        // An exit of `init` stops the deployment (v0.18): no result to admit it.
-        if frame.init {
+        // An exit of `init` stops the deployment (v0.18), and one of a property fails its case
+        // (v0.20): no result to admit it.
+        if frame.init || frame.property {
             return;
         }
         let declared = frame.declared.clone();
@@ -3169,6 +3264,10 @@ impl<'a> Checker<'a> {
 
     fn call(&mut self, e: &'a Expr, target: &'a Expr, args: &'a [Expr], scope: &Scope) -> Ty {
         use ExprKind::*;
+        let invariant = self.frame.as_ref().is_some_and(|f| f.invariant);
+        if matches!(&target.kind, Name(n) if !n.exact && n.text == "called") && invariant {
+            return self.called(e, args, scope);
+        }
         let found = self.exprs(args, scope);
         match &target.kind {
             Name(n) if !n.exact && matches!(n.text.as_str(), "ok" | "err" | "some" | "print") => {
@@ -4933,6 +5032,27 @@ impl<'a> Checker<'a> {
                 Global::Use(_) => {}
             }
         }
+        // The properties and the invariants of a test file (v0.20), as their Clarity names: the
+        // error type of a property, which its failures give, is known after the lowering
+        // (analysis.rs, `tested`).
+        for d in &module.decls {
+            match &d.kind {
+                DeclKind::Property(n, params, _) => {
+                    let args: Vec<Value> = (params.iter())
+                        .map(|(p, t)| json!({ "name": p.clarity(), "type": types::interface(&self.ty(t)) }))
+                        .collect();
+                    functions.push(json!({
+                        "name": format!("test-{}", n.clarity()), "access": "private",
+                        "args": args, "outputs": { "type": Value::Null }
+                    }));
+                }
+                DeclKind::Invariant(n, _) => functions.push(json!({
+                    "name": format!("invariant-{}", n.clarity()), "access": "read_only",
+                    "args": [], "outputs": { "type": "bool" }
+                })),
+                _ => {}
+            }
+        }
         let mut out = self.out;
         out.errors.sort_by_key(|d| (d.at, d.end));
         out.signatures = signatures;
@@ -5152,7 +5272,7 @@ mod tests {
         fn block<'m>(b: &'m Block, out: &mut Vec<&'m Expr>) {
             for s in &b.stmts {
                 match s {
-                    Stmt::Let(_, _, _, e) | Stmt::Eval(e) => walk(e, out),
+                    Stmt::Let(_, _, _, e) | Stmt::Eval(e) | Stmt::Check(_, _, e) => walk(e, out),
                     Stmt::Store(_, place, _, e) => {
                         walk(place, out);
                         walk(e, out);

@@ -168,6 +168,10 @@
         "named": true
       },
       {
+        "type": "check_statement",
+        "named": true
+      },
+      {
         "type": "expression_statement",
         "named": true
       },
@@ -663,6 +667,41 @@
           }
         ]
       }
+    }
+  },
+  {
+    "type": "check_expression",
+    "named": true,
+    "fields": {
+      "condition": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "check_statement",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "attribute",
+          "named": true
+        },
+        {
+          "type": "check_expression",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -1457,6 +1496,46 @@
     }
   },
   {
+    "type": "invariant_declaration",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "block",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "quoted_identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "attribute",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "let_condition",
     "named": true,
     "fields": {
@@ -1655,6 +1734,10 @@
           },
           {
             "type": "block",
+            "named": true
+          },
+          {
+            "type": "check_expression",
             "named": true
           },
           {
@@ -1922,6 +2005,56 @@
     "fields": {}
   },
   {
+    "type": "property_declaration",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "block",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "quoted_identifier",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "parameters",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "attribute",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "require_expression",
     "named": true,
     "fields": {
@@ -2060,6 +2193,10 @@
           "named": true
         },
         {
+          "type": "test_declaration",
+          "named": true
+        },
+        {
           "type": "type_alias_declaration",
           "named": true
         }
@@ -2181,6 +2318,59 @@
       "types": [
         {
           "type": "attribute",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "test_declaration",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "test_declaration_list",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "type_identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "test_declaration_list",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "constant_declaration",
+          "named": true
+        },
+        {
+          "type": "function_declaration",
+          "named": true
+        },
+        {
+          "type": "invariant_declaration",
+          "named": true
+        },
+        {
+          "type": "property_declaration",
           "named": true
         }
       ]
@@ -2594,7 +2784,15 @@
     "named": false
   },
   {
+    "type": "assert",
+    "named": false
+  },
+  {
     "type": "assets",
+    "named": false
+  },
+  {
+    "type": "assume",
     "named": false
   },
   {
@@ -2700,6 +2898,10 @@
     "named": true
   },
   {
+    "type": "invariant",
+    "named": false
+  },
+  {
     "type": "kebab",
     "named": false
   },
@@ -2761,6 +2963,10 @@
     "named": false
   },
   {
+    "type": "property",
+    "named": false
+  },
+  {
     "type": "public",
     "named": false
   },
@@ -2798,6 +3004,10 @@
   },
   {
     "type": "struct",
+    "named": false
+  },
+  {
+    "type": "test",
     "named": false
   },
   {

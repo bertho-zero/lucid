@@ -1,6 +1,6 @@
 # Testing a project
 
-The contracts of a Lucid project are tested in TypeScript, with Vitest and the Clarinet SDK, on the Clarinet project that `lucidc build` writes. This page sets up the tests of a project of `lucidc new`, and shows what a test writes for the names, the values and the context of a call.
+The contracts of a Lucid project are tested in TypeScript, with Vitest and the Clarinet SDK, on the Clarinet project that `lucidc build` writes. This page sets up the tests of a project of `lucidc new`, and shows what a test writes for the names, the values and the context of a call. What must hold for any argument and any sequence of calls is written in Lucid instead, as properties and invariants ([Properties and invariants](properties.md)).
 
 ## Setting up
 

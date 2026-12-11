@@ -91,6 +91,13 @@ pub struct Analysed {
     pub errors: Vec<Diagnostic>,
     // Its warnings, computed whatever its errors (v0.14), but `deep-nesting` without `built`.
     pub warnings: Vec<typer::Diagnostic>,
+    // The warnings of its test files (v0.20), each in its file, and the interface of its simnet
+    // copy, which holds their functions; with no test file, nothing and `None`.
+    pub test_warnings: Vec<Diagnostic>,
+    pub simnet_interface: Option<serde_json::Value>,
+    // The contract merged with its test files and its types, for the index of the language
+    // server.
+    pub tested: Option<(ast::Module, typer::Typed)>,
 }
 
 // The contracts of a build, each through the names, the lowering, the type checker and the
@@ -219,8 +226,8 @@ pub fn analyse(
     let typed = check_types(&parsed, &mut known);
     let mut analysed = vec![];
     for (p, typed) in parsed.into_iter().zip(typed) {
-        let built = lower::lower(&p.source, version, &p.module, Some(&known), &typed);
-        let errors = match &built {
+        let mut built = lower::lower(&p.source, version, &p.module, Some(&known), &typed);
+        let mut errors = match &built {
             Err(e) => failure(Stage::Lowering, &p.path, &p.source, e).0,
             // The type errors, then the cycles that Clarity would refuse (v0.16, step 16e),
             // found in the Clarity of the contract.
@@ -239,6 +246,44 @@ pub fn analyse(
         } else {
             vec![]
         };
+        // The test files (v0.20), once the contract has no error.
+        let mut test_warnings = vec![];
+        let mut simnet_interface = None;
+        let mut merged = None;
+        if let (Some(tested), Ok(built), true) = (&p.tested, &mut built, errors.is_empty()) {
+            let outcome = self::tested(tested, &p.path, version, &known);
+            merged = Some(outcome.typed);
+            errors.extend(outcome.errors);
+            test_warnings = outcome.warnings;
+            if let Some((forms, interface)) = outcome.built {
+                let names = (tested.decls.iter())
+                    .filter_map(|d| match &d.kind {
+                        ast::DeclKind::Property(n, params, _) => Some(lower::TestName {
+                            clarity: format!("test-{}", n.clarity()),
+                            lucid: n.text.clone(),
+                            property: true,
+                            range: (n.at, n.end()),
+                            params: params.iter().map(|(p, _)| p.text.clone()).collect(),
+                        }),
+                        ast::DeclKind::Invariant(n, _) => Some(lower::TestName {
+                            clarity: format!("invariant-{}", n.clarity()),
+                            lucid: n.text.clone(),
+                            property: false,
+                            range: (n.at, n.end()),
+                            params: vec![],
+                        }),
+                        _ => None,
+                    })
+                    .collect();
+                built.simnet = Some(lower::Simnet {
+                    program: built.program.joined(&forms.program),
+                    probe: built.probe.joined(&forms.probe),
+                    files: tested.tests.as_ref().map_or(vec![], |t| t.files.clone()),
+                    names,
+                });
+                simnet_interface = Some(interface);
+            }
+        }
         analysed.push(Analysed {
             name: p.name,
             path: p.path,
@@ -248,9 +293,122 @@ pub fn analyse(
             built: built.ok(),
             errors,
             warnings,
+            test_warnings,
+            simnet_interface,
+            tested: p.tested.zip(merged),
         });
     }
     Ok(analysed)
+}
+
+// What the test files of a contract give (v0.20): their forms and the interface of the simnet
+// copy, when Lucid accepts them; their errors, else; their warnings in any case. Each diagnostic
+// stands in its test file.
+struct Tested {
+    built: Option<(lower::TestForms, serde_json::Value)>,
+    errors: Vec<Diagnostic>,
+    warnings: Vec<Diagnostic>,
+    typed: typer::Typed,
+}
+// The test files of the contract of `path`, merged with it in `module` (modules.rs, `tested`):
+// checked, lowered and linted in the scope of the contract, against the contracts `known`.
+fn tested(module: &ast::Module, path: &Path, version: u8, known: &names::Externals) -> Tested {
+    let src = module.source.clone();
+    let Some(tests) = module.tests.as_ref() else {
+        unreachable!("a contract merged with its test files")
+    };
+    let typed = typer::check(module, Some(known));
+    let lowered = lower::tests(&src, version, module, Some(known), &typed);
+    let place = |d: Diagnostic| relocated(d, path, tests);
+    let errors: Vec<Diagnostic> = match &lowered {
+        Err(e) => failure(Stage::Lowering, path, &src, e).0,
+        Ok(_) if typer_reports() => (typed.errors.iter())
+            .map(|d| located(path, &src, d))
+            .collect(),
+        Ok(_) => vec![],
+    };
+    // Only those of the test files: the contract's are its own.
+    let from = tests.files.first().map_or(src.len(), |f| f.base);
+    let warnings = if typed.errors.is_empty() || typer_reports() {
+        (lint::lint(module, &typed, Some(&[])).iter())
+            .filter(|d| d.at >= from)
+            .map(|d| place(located(path, &src, d)))
+            .collect()
+    } else {
+        vec![]
+    };
+    let errors: Vec<Diagnostic> = errors.into_iter().map(place).collect();
+    let built = match lowered {
+        Ok(forms) if errors.is_empty() => {
+            let interface = simnet_interface(typed.interface.clone(), &forms);
+            Some((forms, interface))
+        }
+        _ => None,
+    };
+    Tested {
+        built,
+        errors,
+        warnings,
+        typed,
+    }
+}
+// The interface of the simnet copy (v0.20): that of the type checker on the contract and its test
+// files, each property's error type given by its failures, and the context of Rendezvous with an
+// invariant (lower.rs, `context_forms`).
+fn simnet_interface(
+    mut interface: serde_json::Value,
+    forms: &lower::TestForms,
+) -> serde_json::Value {
+    use serde_json::json;
+    let functions = interface["functions"].as_array_mut().expect("functions");
+    for f in functions.iter_mut() {
+        let name = f["name"].as_str().unwrap_or_default();
+        if let Some((_, longest)) = forms.properties.iter().find(|(n, _)| n == name) {
+            let error = match longest {
+                Some(n) => json!({ "string-ascii": { "length": n } }),
+                None => json!("none"),
+            };
+            f["outputs"]["type"] = json!({ "response": { "ok": "bool", "error": error } });
+        }
+    }
+    if !forms.invariants.is_empty() {
+        let key = json!({ "string-ascii": { "length": 128 } });
+        functions.push(json!({
+            "name": "update-context", "access": "private",
+            "args": [
+                { "name": "function-name", "type": key },
+                { "name": "called", "type": "uint128" }
+            ],
+            "outputs": { "type": { "response": { "ok": "bool", "error": "none" } } }
+        }));
+        interface["maps"].as_array_mut().expect("maps").push(json!({
+            "name": "context", "key": key,
+            "value": { "tuple": [{ "name": "called", "type": "uint128" }] }
+        }));
+    }
+    interface
+}
+// A diagnostic of a contract merged with its test files, `tests`, moved into the test file that
+// holds it, with the places it names; one of the contract's text stays there.
+pub fn relocated(mut d: Diagnostic, path: &Path, tests: &ast::Tests) -> Diagnostic {
+    let moved = |l: &mut crate::diagnostics::Location| {
+        if l.file != path {
+            return;
+        }
+        let Some(file) = tests.file(l.start.offset) else {
+            return;
+        };
+        let start = l.start.offset - file.base;
+        let end = l.end.offset.clamp(file.base, file.end) - file.base;
+        *l = crate::diagnostics::Location::new(&file.path, &file.source, start, end);
+    };
+    if let Some(l) = &mut d.location {
+        moved(l);
+    }
+    for (l, _) in &mut d.related {
+        moved(l);
+    }
+    d
 }
 
 // The contracts to validate with Clarinet, when no contract has an error; otherwise every error,
@@ -267,6 +425,8 @@ pub fn outcome(
             .into_iter()
             .map(|a| Contract {
                 warnings: a.warnings,
+                test_warnings: a.test_warnings,
+                simnet_interface: a.simnet_interface,
                 name: a.name,
                 path: a.path,
                 source: a.source,
@@ -279,7 +439,10 @@ pub fn outcome(
     let warnings: Vec<Diagnostic> = analysed
         .iter()
         .take(reported)
-        .flat_map(|a| a.warnings.iter().map(|d| located(&a.path, &a.source, d)))
+        .flat_map(|a| {
+            let own = a.warnings.iter().map(|d| located(&a.path, &a.source, d));
+            own.chain(a.test_warnings.iter().cloned())
+        })
         .collect();
     Err(Failure(
         analysed
@@ -530,6 +693,124 @@ mod tests {
         assert_eq!(
             refused[0].message,
             format!("`{sbtc}` is deployed by Clarinet at its id, where no contract of the project can stand")
+        );
+    }
+
+    // A test file (v0.20): the contract with and without it publishes the same Clarity; the
+    // simnet copy adds its forms after it, each under `;; #[env(simnet)]`; its errors and its
+    // warnings stand in it; a name that Rendezvous reads is refused in the contract.
+    #[test]
+    fn a_test_file_extends_its_contract_in_the_simnet_only() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("Vault.luc");
+        let tests = dir.path().join("Vault.test.luc");
+        let contract = "contract Vault {\n    const ERR_LOW = err(1);\n    state total: uint = 0;\n    map seen: Map<uint, bool>;\n\n    public fn deposit(amount: uint): Result<bool, uint> {\n        require(amount > 0, ERR_LOW);\n        total += amount;\n        return ok(true);\n    }\n}\n";
+        fs::write(&path, contract).unwrap();
+        let analyse_with = |test: &str| {
+            let mut modules = Modules::default();
+            let mut p = Parsed::load(path.clone(), Some("vault".into()), &mut modules, Stage::Cli)?;
+            let files = [(
+                tests.clone(),
+                "src/Vault.test.luc".to_owned(),
+                test.to_owned(),
+            )];
+            p.tested = Some(modules.tested(&p.path, &p.source, &files)?);
+            analyse(vec![p], &[], &[], 7, None, &modules.sources)
+        };
+        let test = "test Vault {\n    property adds(amount: uint) {\n        assume(amount < 100);\n        let before = total;\n        deposit(amount)?;\n        assert(total == before + amount);\n    }\n\n    invariant counted {\n        called(deposit) == 0 || (seen[0] ?? true)\n    }\n\n    property found(k: uint) {\n        let _ = seen[k]?;\n    }\n}\n";
+        let found = analyse_with(test).expect("read");
+        assert!(found[0].errors.is_empty(), "{:?}", found[0].errors);
+        let built = found[0].built.as_ref().expect("built");
+        let mut modules = Modules::default();
+        let alone = analysed(&mut modules, &[("vault", &path)], &[]).expect("read");
+        assert_eq!(
+            built.program.text,
+            alone[0].built.as_ref().unwrap().program.text
+        );
+        let simnet = built.simnet.as_ref().expect("a simnet copy");
+        let forms = simnet
+            .program
+            .text
+            .strip_prefix(&built.program.text)
+            .expect("after it");
+        let deposit = "(concat \"src/Vault.test.luc:5:9: deposit(amount)? gave (err u\" (concat \
+                       (int-to-ascii (unwrap-err-panic lucid-x-t0)) \")\"))";
+        assert_eq!(
+            forms,
+            format!(
+                ";; #[env(simnet)]\n(define-private (test-adds (amount uint))\n  (begin\n    \
+                 (asserts! (< amount u100) (ok false))\n    (let ((before (var-get total)))\n      \
+                 (let ((lucid-x-t0 (deposit amount)))\n        (asserts! (is-ok lucid-x-t0) (err \
+                 {deposit}))\n        (unwrap-panic lucid-x-t0))\n      (asserts! (is-eq (var-get \
+                 total) (+ before amount)) (err \"src/Vault.test.luc:6:9: assert(total == before + \
+                 amount)\"))\n      (ok true))))\n\n;; #[env(simnet)]\n(define-read-only \
+                 (invariant-counted)\n  (or (is-eq (default-to u0 (get called (map-get? context \
+                 \"deposit\"))) u0) (default-to true (map-get? seen u0))))\n\n;; #[env(simnet)]\n\
+                 (define-private (test-found (k uint))\n  (let ((lucid-unused-t1 (unwrap! (map-get? \
+                 seen k) (err \"src/Vault.test.luc:14:17: seen[k]? gave none\"))))\n    (ok \
+                 true)))\n\n;; #[env(simnet)]\n(define-map context (string-ascii 128) {{ called: \
+                 uint }})\n\n;; #[env(simnet)]\n(define-private (update-context (function-name \
+                 (string-ascii 128)) (called uint))\n  (ok (map-set context function-name {{ \
+                 called: called }})))\n\n"
+            )
+        );
+        // The error type of each property: its longest failure, in the interface.
+        let functions = found[0].simnet_interface.as_ref().unwrap()["functions"].clone();
+        let output = |name: &str| {
+            let f = functions
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["name"] == name)
+                .unwrap();
+            f["outputs"]["type"]["response"]["error"].to_string()
+        };
+        let longest = "src/Vault.test.luc:5:9: deposit(amount)? gave (err u".len() + 41;
+        assert_eq!(
+            output("test-adds"),
+            format!(r#"{{"string-ascii":{{"length":{longest}}}}}"#)
+        );
+        // An error and a warning of the test file, in it.
+        let wrong = "test Vault {\n    property p(a: uint) {\n        let unused = a;\n        assert(a);\n    }\n}\n";
+        let found = analyse_with(wrong).expect("read");
+        let shown: Vec<String> = (found[0].errors.iter().chain(&found[0].test_warnings))
+            .map(|d| {
+                let l = d.location.as_ref().unwrap();
+                let file = l.file.file_name().unwrap().to_string_lossy().into_owned();
+                format!("{file}:{}:{}", l.start.line, l.start.column)
+            })
+            .collect();
+        assert_eq!(shown, ["Vault.test.luc:4:16", "Vault.test.luc:3:13"]);
+        // A name that Rendezvous reads, in the contract; a test file that is a contract.
+        fs::write(&path, contract.replace("seen", "context")).unwrap();
+        let found = analyse_with(test.replace("seen", "context").as_str()).expect("read");
+        let l = found[0].errors[0].location.as_ref().unwrap();
+        assert_eq!(
+            (l.file.clone(), l.start.line, l.start.column),
+            (path.clone(), 4, 9)
+        );
+        assert!(found[0].errors[0]
+            .message
+            .starts_with("the Clarity name `context` is one that Rendezvous reads"));
+        // A character outside printable ASCII in the text of a failure, written `\u{…}`.
+        fs::write(&path, contract).unwrap();
+        let found = analyse_with("test Vault {\n    property named(n: Utf8<4>) {\n        assert(n != u\"é\");\n    }\n}\n").expect("read");
+        let simnet = found[0].built.as_ref().unwrap().simnet.as_ref().unwrap();
+        assert!(
+            simnet
+                .program
+                .text
+                .contains(r#"(err "src/Vault.test.luc:3:9: assert(n != u\"\\u{e9}\")")"#),
+            "{}",
+            simnet.program.text
+        );
+        let refused = analyse_with("contract Other {\n}\n")
+            .err()
+            .expect("refused");
+        assert!(
+            refused.0[0].message.contains("but it is no test file"),
+            "{:?}",
+            refused.0
         );
     }
 }

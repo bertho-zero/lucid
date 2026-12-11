@@ -3,6 +3,10 @@
   name: (type_identifier) @name) @definition.module
 (function_declaration
   name: (identifier) @name) @definition.function
+(property_declaration
+  name: (identifier) @name) @definition.function
+(invariant_declaration
+  name: (identifier) @name) @definition.function
 (trait_declaration
   name: (identifier) @name) @definition.interface
 (method_signature

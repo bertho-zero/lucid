@@ -31,6 +31,8 @@ const STDLIB: &str = "https://github.com/bertho-zero/lucid/blob/main/docs/stdlib
 // the heading).
 const DEPLOYMENT: &str =
     "https://github.com/bertho-zero/lucid/blob/main/docs/contracts.md#code-run-at-deployment";
+// The page of the test files (v0.20).
+const PROPERTIES: &str = "https://github.com/bertho-zero/lucid/blob/main/docs/properties.md";
 
 // The page of the warnings, whose sections a warning links to (a Rust test checks them).
 const WARNINGS: &str = "https://github.com/bertho-zero/lucid/blob/main/docs/warnings.md";
@@ -945,6 +947,27 @@ impl Server {
         let found = index.at(here)?.clone();
         let value = match &found.target {
             Target::Declared(key) => described(index.declaration(*key)?),
+            // The words of a test file (v0.20).
+            Target::Std(key) if matches!(key.as_str(), "assume" | "assert" | "called") => {
+                let (shown, said) = match key.as_str() {
+                    "assume" => (
+                        "assume(c);",
+                        "Discards the case of the property when `c` is false.",
+                    ),
+                    "assert" => (
+                        "assert(c);",
+                        "Fails the property when `c` is false, at this line.",
+                    ),
+                    _ => (
+                        "called(f): uint",
+                        "In an invariant: the number of successful calls of the public function \
+                         `f` in the run.",
+                    ),
+                };
+                format!(
+                    "```lucid\n{shown}\n```\n\n{said}\n\n[Properties and invariants]({PROPERTIES})"
+                )
+            }
             Target::Std(key) => {
                 let entries = index::stdlib(key);
                 if entries.is_empty() {
@@ -1450,6 +1473,8 @@ impl Server {
                 "struct" => lsp::SymbolKind::STRUCT,
                 "field" => lsp::SymbolKind::FIELD,
                 "init" => lsp::SymbolKind::CONSTRUCTOR,
+                "property" | "invariant" => lsp::SymbolKind::FUNCTION,
+                "test" => lsp::SymbolKind::MODULE,
                 _ => lsp::SymbolKind::TYPE_PARAMETER,
             };
             let range = |(at, end): (usize, usize)| {
@@ -1825,6 +1850,7 @@ fn analysed(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis
                 .inputs()
                 .map(|p| key(p))
                 .chain(setup.contracts.iter().map(|(_, p)| key(p)))
+                .chain(setup.tests.iter().flatten().map(|(p, _)| key(p)))
                 .collect();
             for document in documents.iter().filter(|d| !read.contains(*d)) {
                 let text = sources.read(document).unwrap_or_default();
@@ -1865,13 +1891,24 @@ fn analysed(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis
             };
         }
     };
-    let indexes = analysed
+    let mut indexes: Vec<(PathBuf, String, Index)> = analysed
         .iter()
         .map(|a| {
             let index = index::index(&a.module, Some(&a.typed));
             (key(&a.path), a.source.clone(), index)
         })
         .collect();
+    // Each test file (v0.20), from the index of its contract merged with it.
+    for a in &analysed {
+        let Some((module, typed)) = &a.tested else {
+            continue;
+        };
+        let merged = index::index(module, Some(typed));
+        for file in module.tests.iter().flat_map(|t| &t.files) {
+            let index = merged.excerpt(file, &a.name);
+            indexes.push((key(&file.path), file.source.to_string(), index));
+        }
+    }
     for a in &analysed {
         found.extend(a.errors.iter().cloned());
         found.extend(
@@ -2015,11 +2052,24 @@ fn lists(manifest: &Path, path: &Path) -> bool {
         return false;
     };
     let root = manifest.parent().unwrap_or(Path::new(""));
+    // Its sources, and their test files (v0.20).
+    let tests = |c: &serde_json::Value| -> Vec<String> {
+        let listed = c["tests"].as_array().into_iter().flatten();
+        listed
+            .filter_map(|t| t.as_str().map(str::to_owned))
+            .collect()
+    };
     value["contracts"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|c| c["source"].as_str())
+        .flat_map(|c| {
+            c["source"]
+                .as_str()
+                .map(str::to_owned)
+                .into_iter()
+                .chain(tests(c))
+        })
         .any(|source| key(&root.join(source)) == path)
 }
 
@@ -3824,6 +3874,89 @@ mod tests {
             (found[0].range.start, found[0].range.end.character),
             (keyword, 8)
         );
+        client.stop();
+    }
+
+    // A test file (v0.20): in the scope of its project, its errors in it; the hover of its words,
+    // of a property and of a name of its contract; the go to definition into the contract; its
+    // outline; its tokens.
+    #[test]
+    fn a_test_file_in_the_editor() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("lucid.json"),
+            r#"{"contracts": [{"name": "vault", "source": "Vault.luc", "tests": ["Vault.test.luc"]}]}"#,
+        )
+        .unwrap();
+        let contract = "contract Vault {\n    state total: uint = 0;\n\n    public fn deposit(amount: uint): Result<bool, uint> {\n        total += amount;\n        require(total < 1000, err(1));\n        return ok(true);\n    }\n}\n";
+        fs::write(dir.path().join("Vault.luc"), contract).unwrap();
+        let file = dir.path().join("Vault.test.luc");
+        let wrong =
+            "test Vault {\n    property adds(amount: uint) {\n        assert(total);\n    }\n}\n";
+        fs::write(&file, wrong).unwrap();
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
+        client.notify("textDocument/didOpen", opened(&file, wrong));
+        let found = client.diagnostics(&file, |d| !d.is_empty());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            found[0].message,
+            "the condition of `assert` expects a bool, found uint; compare explicitly, for \
+             example `x > 0u`"
+        );
+        assert_eq!(found[0].range.start, lsp::Position::new(2, 15));
+        let text = "test Vault {\n    /// A deposit adds its amount.\n    property adds(amount: uint) {\n        let before = total;\n        deposit(amount)?;\n        assert(total == before + amount);\n    }\n\n    invariant bounded {\n        called(deposit) == 0 || total < 1000\n    }\n}\n";
+        client.notify("textDocument/didChange", changed(&file, 2, text));
+        let found = client.diagnostics(&file, |_| true);
+        assert!(found.is_empty(), "{found:?}");
+        let hover = |client: &mut Client, needle: &str, shift: usize| -> String {
+            let found = client.request("textDocument/hover", at(&file, text, needle, 0, shift));
+            found["contents"]["value"].as_str().unwrap_or("").to_owned()
+        };
+        assert!(hover(&mut client, "assert(", 1).starts_with("```lucid\nassert(c);\n```\n\nFails"));
+        assert!(hover(&mut client, "called(", 1).starts_with("```lucid\ncalled(f): uint\n```"));
+        assert_eq!(
+            hover(&mut client, "adds(", 1),
+            "```lucid\nproperty adds\n```\n\nA deposit adds its amount."
+        );
+        assert_eq!(
+            hover(&mut client, "deposit(amount)", 1),
+            "```lucid\npublic fn deposit(amount: uint): Result<bool, uint>\n```"
+        );
+        assert_eq!(
+            hover(&mut client, "amount)?", 1),
+            "```lucid\n(parameter) amount: uint\n```"
+        );
+        // The function of the contract, in its file.
+        let leads = client.request(
+            "textDocument/definition",
+            at(&file, text, "deposit(amount)", 0, 1),
+        );
+        assert_eq!(place(&leads), ("Vault.luc".to_owned(), 4, 15));
+        let symbols = client.request("textDocument/documentSymbol", document(&file));
+        assert_eq!(symbols[0]["name"], "Vault");
+        assert_eq!(symbols[0]["kind"], 2);
+        let children: Vec<String> = (symbols[0]["children"].as_array().unwrap().iter())
+            .map(|s| format!("{} {}", s["kind"], s["name"]))
+            .collect();
+        assert_eq!(children, ["12 \"adds\"", "12 \"bounded\""]);
+        let found = client.request("textDocument/semanticTokens/full", document(&file));
+        let data: Vec<u32> = serde_json::from_value(found["data"].clone()).unwrap();
+        let rows: Vec<[u32; 5]> = data
+            .chunks(5)
+            .map(|c| [c[0], c[1], c[2], c[3], c[4]])
+            .collect();
+        let tokens = crate::semantic::tests::decoded(&rows);
+        let token = |needle: &str| {
+            let at = position(text, text.find(needle).unwrap());
+            tokens
+                .iter()
+                .find(|t| t.0 == at.line && t.1 == at.character)
+                .map(|&(_, _, length, t, m)| (length, semantic::TYPES[t as usize], m))
+        };
+        assert_eq!(token("adds("), Some((4, "function", 1)));
+        assert_eq!(token("called("), Some((6, "function", 4)));
+        assert_eq!(token("deposit(amount)"), Some((7, "function", 0)));
+        assert_eq!(token("total =="), Some((5, "variable", 0)));
         client.stop();
     }
 }

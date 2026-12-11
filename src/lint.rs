@@ -740,6 +740,8 @@ impl<'a> Lint<'a> {
                     .or_insert(Global { used: false });
             }
             Struct(..) | Alias(..) | Implements(_) | Contract(..) | Init(_) => {}
+            // A property or an invariant (v0.20): nothing calls it.
+            Property(..) | Invariant(..) => {}
             Native(forms) => {
                 for f in forms {
                     let Some(arg) = f.items.get(1) else { continue };
@@ -801,9 +803,20 @@ impl<'a> Lint<'a> {
                 self.unused(first);
             }
             // The code run at deployment (v0.18): a function called there is used.
-            Init(body) => {
+            Init(body) | Invariant(_, body) => {
                 let first = self.bindings.len();
                 self.block(body, &Locals::new());
+                self.unused(first);
+            }
+            // A property (v0.20): its parameters are generated, read or not.
+            Property(_, params, body) => {
+                let first = self.bindings.len();
+                let mut locals = Locals::new();
+                for (n, t) in params {
+                    self.ty(t);
+                    self.bind(&mut locals, n, Bound::Parameter);
+                }
+                self.block(body, &locals);
                 self.unused(first);
             }
             Trait(_, methods) => {
@@ -956,6 +969,7 @@ impl<'a> Lint<'a> {
                     self.unchecked(e);
                     self.unchecked_insert(e, &locals);
                 }
+                Stmt::Check(_, _, test) => self.expr(test, &locals),
             }
             if self.strays.iter().any(|(_, reported)| !reported) {
                 let (at, end) = statement_span(s);
@@ -1526,10 +1540,7 @@ struct Walk<'a> {
 }
 impl<'a> Senders<'a, '_> {
     fn line(&self, at: At) -> usize {
-        self.module.source[..at.min(self.module.source.len())]
-            .matches('\n')
-            .count()
-            + 1
+        line_at(&self.module.source, self.module.tests.as_ref(), at)
     }
     fn written(&self, x: &Expr) -> String {
         let text = self.module.source.get(x.at..x.end).unwrap_or("…");
@@ -1847,7 +1858,7 @@ impl<'a> Senders<'a, '_> {
                     let guards = self.conditional(cond, &scope, &checked, walk);
                     checked.extend(guards);
                 }
-                Stmt::Eval(e) => {
+                Stmt::Eval(e) | Stmt::Check(_, _, e) => {
                     self.expr(e, &scope, &checked, walk);
                     checked.extend(self.exits(e, &scope, walk));
                 }
@@ -2184,7 +2195,7 @@ pub(crate) fn visit_block<'e>(b: &'e Block, f: &mut dyn FnMut(&'e Expr)) {
     }
     for statement in &b.stmts {
         match statement {
-            Stmt::Let(_, _, _, e) | Stmt::Eval(e) => visit(e, f),
+            Stmt::Let(_, _, _, e) | Stmt::Eval(e) | Stmt::Check(_, _, e) => visit(e, f),
             Stmt::Store(_, place, _, e) | Stmt::Require(_, place, e) => {
                 visit(place, f);
                 visit(e, f);
@@ -2746,7 +2757,10 @@ fn every_statement_allow<'a>(
 // Where a statement stands: from its first token to the end of its last expression or block.
 fn statement_span(s: &Stmt) -> (At, At) {
     match s {
-        Stmt::Let(at, _, _, e) | Stmt::Store(at, _, _, e) | Stmt::Require(at, _, e) => (*at, e.end),
+        Stmt::Let(at, _, _, e)
+        | Stmt::Store(at, _, _, e)
+        | Stmt::Require(at, _, e)
+        | Stmt::Check(at, _, e) => (*at, e.end),
         Stmt::Eval(e) => (e.at, e.end),
         Stmt::If(cond) => (cond.at, condition_end(cond)),
     }
@@ -2772,7 +2786,9 @@ fn block_span(b: &Block) -> Option<(At, At)> {
 fn statement_blocks(s: &Stmt) -> Vec<&Block> {
     let mut out = vec![];
     match s {
-        Stmt::Let(_, _, _, e) | Stmt::Eval(e) => expression_blocks(e, &mut out),
+        Stmt::Let(_, _, _, e) | Stmt::Eval(e) | Stmt::Check(_, _, e) => {
+            expression_blocks(e, &mut out)
+        }
         Stmt::Store(_, place, _, e) | Stmt::Require(_, place, e) => {
             expression_blocks(place, &mut out);
             expression_blocks(e, &mut out);

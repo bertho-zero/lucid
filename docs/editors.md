@@ -40,7 +40,7 @@ A warning links to its section of [Warnings](warnings.md), and an unused name is
 - goes to the definition of a name, across the files, the contracts of the project and the Clarity dependencies;
 - gives the outline of a document, the completion after `.` and of the names in scope, the signature of the call being written, and the kind of each name for its colour.
 
-A document belongs to the project of the nearest `lucid.json` that lists it, and the whole project is checked, the errors of the manifest included; a contract that no manifest lists is checked alone, as `lucidc check FILE.luc` does. In its `initializationOptions`, a client can pass `{"clarinetOnSave": false}` so that Clarinet does not run on save, and `{"inlayHints": {"published": false, "bindings": false}}` to leave out either kind of inlay hint. References and renaming are not there yet.
+A document belongs to the project of the nearest `lucid.json` that lists it, as a contract or as a test file, and the whole project is checked, the errors of the manifest included; a contract that no manifest lists is checked alone, as `lucidc check FILE.luc` does. In its `initializationOptions`, a client can pass `{"clarinetOnSave": false}` so that Clarinet does not run on save, and `{"inlayHints": {"published": false, "bindings": false}}` to leave out either kind of inlay hint. References and renaming are not there yet.
 
 ### The type a function publishes
 

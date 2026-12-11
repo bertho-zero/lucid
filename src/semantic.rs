@@ -50,7 +50,9 @@ fn classify(index: &Index, text: &str, u: &Use) -> Option<(u32, u32)> {
                 "parameter" => (kind("parameter"), 0),
                 "const" => (kind("variable"), READONLY),
                 "binding" | "state" | "map" | "fungible" | "nonfungible" => (kind("variable"), 0),
-                "public fn" | "readonly fn" | "private fn" => (kind("function"), 0),
+                "public fn" | "readonly fn" | "private fn" | "property" | "invariant" => {
+                    (kind("function"), 0)
+                }
                 "struct" => (kind("struct"), 0),
                 "type" => (kind("type"), 0),
                 "trait" => (kind("interface"), 0),
@@ -92,6 +94,10 @@ fn classify(index: &Index, text: &str, u: &Use) -> Option<(u32, u32)> {
                     .any(|r| r.0 == root && r.1 == member)
                     || (root == "block" && lower::BLOCK_FAMILIES.iter().any(|r| r.0 == member));
                 return if called { library("function") } else { None };
+            }
+            // `called(f)` in an invariant (v0.20); `assume` and `assert` are words of the language.
+            if key == "called" {
+                return library("function");
             }
             // A free function; `ok`, `err`, `some` are words of the language.
             if names::RESERVED.contains(&key.as_str()) || crate::index::stdlib(key).is_empty() {

@@ -31,6 +31,10 @@
 ; Declarations and their members.
 (function_declaration
   name: (identifier) @function)
+(property_declaration
+  name: (identifier) @function)
+(invariant_declaration
+  name: (identifier) @function)
 (method_signature
   name: (identifier) @function.method)
 (parameter
@@ -115,6 +119,7 @@
   "trait"
   "clarity"
   "init"
+  "test"
   "const"
   "state"
   "map"
@@ -127,13 +132,19 @@
   "with"
 ] @keyword
 
-"fn" @keyword.function
+[
+  "fn"
+  "property"
+  "invariant"
+] @keyword.function
 
 (visibility) @keyword.modifier
 
 [
   "return"
   "require"
+  "assume"
+  "assert"
 ] @keyword.return
 
 [

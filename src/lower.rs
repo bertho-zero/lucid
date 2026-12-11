@@ -816,6 +816,9 @@ impl Published {
 pub struct Output {
     pub program: Document,
     pub probe: Document,
+    // The simnet copy of a contract with tests (v0.20, analysis.rs), which Clarinet checks and
+    // the build writes in its place in `build/`; `program` stays the Clarity to publish.
+    pub simnet: Option<Simnet>,
     // The function bodies nested beyond what the simnet of Clarinet deploys.
     pub deep: Vec<Deep>,
     // The keyword of `init { … }`, when its forms are the only code that the contract runs at
@@ -880,6 +883,16 @@ struct Lower<'a> {
     // The address that deploys the contract, when the manifest names it by an id (v0.17, step
     // 17j): `.name` would name a contract of that address, not one of the project.
     issuer: Option<&'a str>,
+    // What fresh names add before their number: `t` in the forms of the test files (v0.20),
+    // whose helpers stand beside those of the contract in the probe.
+    space: &'static str,
+    // The test files of the module (v0.20); the property being lowered, with the length of its
+    // longest failure so far; whether an invariant is, where `called(f)` reads the context.
+    tests: Option<&'a Tests>,
+    property: Option<Option<usize>>,
+    invariant: bool,
+    // Each property lowered, by its Clarity name, with the length of its longest failure.
+    failures: Vec<(String, Option<usize>)>,
     // The names resolved, and their declarations (`Output::resolved`).
     #[cfg(test)]
     resolved: std::cell::RefCell<BTreeSet<(At, At)>>,
@@ -915,53 +928,7 @@ pub fn lower(
     env: Option<&Externals>,
     typed: &Typed,
 ) -> Result<Output> {
-    let file = module
-        .imports
-        .iter()
-        .find(|i| matches!(i.from, Source::File(..)));
-    if let (Some(import), false) = (file, module.resolved) {
-        return fail(import.at, "unresolved import of a file");
-    }
-    let registry: Value =
-        serde_json::from_str(include_str!("primitives.json")).expect("bundled registry");
-    let natives = registry["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| (v["clarity_name"].as_str().unwrap().to_string(), v.clone()))
-        .collect();
-    let spellings = src
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .filter(|word| !word.is_empty())
-        .flat_map(|word| [names::kebab(word), names::publish(word)])
-        .collect();
-    let mut l = Lower {
-        src,
-        version,
-        env,
-        natives,
-        globals: BTreeMap::new(),
-        renamed: BTreeMap::new(),
-        traits: BTreeMap::new(),
-        spellings,
-        aliases: BTreeMap::new(),
-        types: BTreeMap::new(),
-        type_aliases: BTreeSet::new(),
-        imported_types: BTreeSet::new(),
-        serial: 0,
-        check: false,
-        helpers: vec![],
-        typed,
-        inside: false,
-        reading: None,
-        flat: false,
-        flattened: BTreeSet::new(),
-        copying: false,
-        foreign: std::cell::Cell::new(false),
-        issuer: module.issuer.as_deref(),
-        #[cfg(test)]
-        resolved: Default::default(),
-    };
+    let mut l = Lower::new(src, version, module, env, typed)?;
     for d in &module.decls {
         l.collect(d)?
     }
@@ -1013,16 +980,232 @@ pub fn lower(
     Ok(Output {
         program,
         probe,
+        simnet: None,
         deep,
         init,
         #[cfg(test)]
         resolved: l.resolved.take().into_iter().collect(),
     })
 }
+// What the test files of a contract add to its simnet copy (v0.20): their forms, each under
+// `;; #[env(simnet)]`, in the program and in the probe, to write after the contract's. `module`
+// is the contract merged with its test files (modules.rs, `tested`): their declarations are
+// lowered in the scope of both, the contract's own by `lower`.
+pub struct TestForms {
+    pub program: Document,
+    pub probe: Document,
+    // Each property by its Clarity name, with the length of its longest failure: the error type
+    // of `test-p` is `(string-ascii N)`, or none when it has no failure.
+    pub properties: Vec<(String, Option<usize>)>,
+    pub invariants: Vec<String>,
+}
+// The simnet copy of a contract with tests (v0.20): its Clarity followed by the forms of its test
+// files, in the program and in the probe, and those files, where the positions of their forms
+// stand after the contract's text (modules.rs, `tested`).
+#[derive(Clone)]
+pub struct Simnet {
+    pub program: Document,
+    pub probe: Document,
+    pub files: Vec<TestFile>,
+    // The properties and the invariants, which `lucidc test` places its failures at.
+    pub names: Vec<TestName>,
+}
+// A property or an invariant: its Clarity name, its Lucid name, the range of that name in the
+// merged source, and the Lucid names of a property's parameters.
+#[derive(Clone)]
+pub struct TestName {
+    pub clarity: String,
+    pub lucid: String,
+    pub property: bool,
+    pub range: (At, At),
+    pub params: Vec<String>,
+}
+impl Simnet {
+    // The test file that holds the range `at..end` of the merged source, and the range in it.
+    pub fn place(&self, (at, end): (At, At)) -> Option<(&TestFile, (At, At))> {
+        let file = self.files.iter().find(|f| f.base <= at && at <= f.end)?;
+        let shifted = |x: At| x.clamp(file.base, file.end) - file.base;
+        Some((file, (shifted(at), shifted(end.max(at)))))
+    }
+}
+// The map and the function that Rendezvous needs in a contract with an invariant: it counts the
+// successful calls of each public function there, which `called(f)` reads. 128: the longest name
+// that Clarity allows.
+const RENDEZVOUS_CONTEXT: &str = "context";
+// The longest name that Clarity allows.
+const MAX_NAME: usize = 128;
+const UPDATE_CONTEXT: &str = "update-context";
+pub fn tests(
+    src: &str,
+    version: u8,
+    module: &Module,
+    env: Option<&Externals>,
+    typed: &Typed,
+) -> Result<TestForms> {
+    let first = module
+        .tests
+        .as_ref()
+        .map_or(module.decls.len(), |t| t.first);
+    let mut l = Lower::new(src, version, module, env, typed)?;
+    l.space = "t";
+    for d in &module.decls {
+        l.collect(d)?
+    }
+    l.reserved(module)?;
+    let decls = &module.decls[first..];
+    let invariants: Vec<String> = (decls.iter())
+        .filter_map(|d| match &d.kind {
+            DeclKind::Invariant(n, _) => Some(format!("invariant-{}", n.clarity())),
+            _ => None,
+        })
+        .collect();
+    let context = decls
+        .iter()
+        .find(|d| matches!(d.kind, DeclKind::Invariant(..)))
+        .map(|d| d.at);
+    let lowered = |l: &mut Lower, check: bool| -> Result<Document> {
+        l.check = check;
+        l.serial = 0;
+        let mut forms = vec![];
+        for d in decls {
+            forms.extend(l.decl(d)?);
+        }
+        forms.append(&mut l.helpers);
+        if let Some(at) = context {
+            forms.extend(context_forms(at));
+        }
+        let marked = Comments {
+            lines: vec!["#[env(simnet)]".to_owned()],
+            methods: vec![],
+        };
+        Ok(Document::documented(
+            &forms,
+            &vec![marked; forms.len()],
+            &[],
+        ))
+    };
+    let program = lowered(&mut l, false)?;
+    for form in crate::clarity::nesting(&program.text) {
+        if let Some((offset, depth, limit)) = form.refused {
+            return fail(
+                program.source_at(offset),
+                format!(
+                    "the Clarity produced nests {depth} lists deep here, and Clarity refuses an \
+                     expression nested deeper than {limit}: move part of it into a private \
+                     function"
+                ),
+            );
+        }
+    }
+    let properties = std::mem::take(&mut l.failures);
+    let probe = lowered(&mut l, true)?;
+    Ok(TestForms {
+        program,
+        probe,
+        properties,
+        invariants,
+    })
+}
+// `(define-map context (string-ascii 128) { called: uint })` and `update-context`, which sets an
+// entry, at the first invariant.
+fn context_forms(at: At) -> [Form; 2] {
+    let key = || app(at, "string-ascii", vec![atom(at, "128")]);
+    let called = |value: &str| {
+        app(
+            at,
+            "tuple",
+            vec![list(at, vec![atom(at, "called"), atom(at, value)])],
+        )
+    };
+    let map = app(
+        at,
+        "define-map",
+        vec![atom(at, RENDEZVOUS_CONTEXT), key(), called("uint")],
+    );
+    let params = vec![
+        list(at, vec![atom(at, "function-name"), key()]),
+        list(at, vec![atom(at, "called"), atom(at, "uint")]),
+    ];
+    let set = app(
+        at,
+        "map-set",
+        vec![
+            atom(at, RENDEZVOUS_CONTEXT),
+            atom(at, "function-name"),
+            called("called"),
+        ],
+    );
+    let update = app(
+        at,
+        "define-private",
+        vec![app(at, UPDATE_CONTEXT, params), app(at, "ok", vec![set])],
+    );
+    [map, update]
+}
 impl<'a> Lower<'a> {
+    fn new(
+        src: &'a str,
+        version: u8,
+        module: &'a Module,
+        env: Option<&'a Externals>,
+        typed: &'a Typed,
+    ) -> Result<Self> {
+        let file = module
+            .imports
+            .iter()
+            .find(|i| matches!(i.from, Source::File(..)));
+        if let (Some(import), false) = (file, module.resolved) {
+            return fail(import.at, "unresolved import of a file");
+        }
+        let registry: Value =
+            serde_json::from_str(include_str!("primitives.json")).expect("bundled registry");
+        let natives = registry["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| (v["clarity_name"].as_str().unwrap().to_string(), v.clone()))
+            .collect();
+        let spellings = src
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter(|word| !word.is_empty())
+            .flat_map(|word| [names::kebab(word), names::publish(word)])
+            .collect();
+        Ok(Lower {
+            src,
+            version,
+            env,
+            natives,
+            globals: BTreeMap::new(),
+            renamed: BTreeMap::new(),
+            traits: BTreeMap::new(),
+            spellings,
+            aliases: BTreeMap::new(),
+            types: BTreeMap::new(),
+            type_aliases: BTreeSet::new(),
+            imported_types: BTreeSet::new(),
+            serial: 0,
+            check: false,
+            helpers: vec![],
+            typed,
+            inside: false,
+            reading: None,
+            flat: false,
+            flattened: BTreeSet::new(),
+            copying: false,
+            foreign: std::cell::Cell::new(false),
+            issuer: module.issuer.as_deref(),
+            space: "",
+            tests: module.tests.as_ref(),
+            property: None,
+            invariant: false,
+            failures: vec![],
+            #[cfg(test)]
+            resolved: Default::default(),
+        })
+    }
     fn fresh(&mut self, prefix: &str) -> String {
         loop {
-            let name = format!("lucid-{prefix}-{}", self.serial);
+            let name = format!("lucid-{prefix}-{}{}", self.space, self.serial);
             self.serial += 1;
             if !self.src.contains(&name)
                 && !self.globals.contains_key(&name)
@@ -1033,11 +1216,7 @@ impl<'a> Lower<'a> {
         }
     }
     fn line(&self, at: At) -> usize {
-        self.src[..at.min(self.src.len())]
-            .bytes()
-            .filter(|&b| b == b'\n')
-            .count()
-            + 1
+        line_at(self.src, self.tests, at)
     }
     // Clarity name of a field: converted, never reserved (a field lives in its tuple). The
     // parser has checked its form, or that its backticks hold a name without Lucid spelling.
@@ -1381,7 +1560,8 @@ impl<'a> Lower<'a> {
                 self.traits.insert(n.text.clone(), methods);
                 self.declare(n, Role::Trait, true, origin)
             }
-            Implements(_) | Init(_) => Ok(()),
+            // Their Clarity names are checked by `tests`.
+            Implements(_) | Init(_) | Property(..) | Invariant(..) => Ok(()),
             Native(forms) => {
                 let mut interface = names::Interface::default();
                 for f in forms {
@@ -1705,6 +1885,17 @@ impl<'a> Lower<'a> {
     // `time`).
     fn unknown_call(&self, n: &Name) -> Error {
         const FREE: &[&str] = &["print", "to_consensus_buff", "from_consensus_buff"];
+        // The words of a test file (v0.20), where they mean something.
+        let place = match n.text.as_str() {
+            _ if n.exact => None,
+            "assume" | "assert" => Some("a statement of a property, `assert(c);`"),
+            "called" => Some("read in an invariant, `called(f)`"),
+            _ => None,
+        };
+        if let Some(place) = place {
+            let message = format!("unknown function `{n}`: `{n}` is {place}, in a test file");
+            return Self::names_error(n, message);
+        }
         let message = format!("unknown function `{n}`");
         let functions: Vec<String> = self
             .globals
@@ -2031,7 +2222,10 @@ impl<'a> Lower<'a> {
                         out.names.insert(name.clone(), name);
                     }
                 }
-                DeclKind::Implements(_) | DeclKind::Init(_) => {}
+                DeclKind::Implements(_)
+                | DeclKind::Init(_)
+                | DeclKind::Property(..)
+                | DeclKind::Invariant(..) => {}
             }
         }
         out
@@ -2322,8 +2516,18 @@ impl<'a> Lower<'a> {
                 }
                 return Ok(vec![]);
             }
-            // Lowered after every declaration (`module`).
+            // Lowered after every declaration (`module`); the forms of a test file, by `tests`.
             Contract(..) | Init(_) => return Ok(vec![]),
+            Property(n, p, b) => self.property(at, n, p, b)?,
+            Invariant(n, b) => {
+                self.inside = true;
+                self.invariant = true;
+                let body = self.block(b, &empty, Pos::Terminal);
+                self.invariant = false;
+                self.inside = false;
+                let sig = list(at, vec![atom(at, format!("invariant-{}", n.clarity()))]);
+                app(at, "define-read-only", vec![sig, body?])
+            }
             Const(n, t, e) => {
                 self.copying = matches!(d.origin, Origin::Imported { .. } | Origin::Hidden { .. });
                 // Its annotation was written in another file: no range from it (`braces`).
@@ -2473,6 +2677,295 @@ impl<'a> Lower<'a> {
     // response unchecked at the top level, and refuses one in the body of a `let`, where it
     // stays bound. Its exits stop the deployment: `?`, `require` and `?? return` lower as in a
     // function, to forms that Clarity accepts at the top level.
+    // The names that Rendezvous reads in a contract with tests (v0.20), refused at their
+    // declaration in the contract and in its test files: `context` and `update-context`, a
+    // private `test-…`, which it would run as a property, a read-only `invariant-…` or
+    // `can-test-…`, which it would run as an invariant or a filter of cases. And the Clarity name
+    // of each property and invariant, which no other definition may hold.
+    fn reserved(&self, module: &Module) -> Result<()> {
+        let refused = |name: &str, access: &str| {
+            let why = match name {
+                RENDEZVOUS_CONTEXT | UPDATE_CONTEXT => {
+                    "it keeps there the calls that it counts for the invariants"
+                }
+                _ if name.starts_with("test-") => "it would run it as a property",
+                _ if name.starts_with("invariant-") => "it would run it as an invariant",
+                _ => "it would call it to discard the cases of a property",
+            };
+            let reserved = match name {
+                RENDEZVOUS_CONTEXT | UPDATE_CONTEXT => true,
+                _ if name.starts_with("test-") => access == "private",
+                _ => {
+                    (name.starts_with("invariant-") || name.starts_with("can-test-"))
+                        && access == "readonly"
+                }
+            };
+            reserved.then(|| {
+                format!(
+                    "the Clarity name `{name}` is one that Rendezvous reads in a contract with \
+                     tests: {why}; rename it"
+                )
+            })
+        };
+        let mut generated: BTreeMap<String, At> = BTreeMap::new();
+        for d in &module.decls {
+            use DeclKind::*;
+            let (n, access) = match &d.kind {
+                Fn(visibility, n, ..) => (n, visibility.as_str()),
+                Const(n, ..) | State(n, ..) | Map(n, ..) | Ft(n, _) | Nft(n, _) | Trait(n, _) => {
+                    (n, "")
+                }
+                Property(n, ..) | Invariant(n, _) => {
+                    let (prefix, what) = match d.kind {
+                        Property(..) => ("test", "property"),
+                        _ => ("invariant", "invariant"),
+                    };
+                    let name = format!("{prefix}-{}", n.clarity());
+                    if name.len() > MAX_NAME {
+                        return fail_on(
+                            n,
+                            format!(
+                                "the {what} `{n}` is published as `{name}`, longer than the {} \
+                                 characters of a Clarity name: shorten it",
+                                MAX_NAME
+                            ),
+                        );
+                    }
+                    if let Some(first) = generated.insert(name.clone(), n.at) {
+                        let line = self.line(first);
+                        return fail_on(
+                            n,
+                            format!(
+                                "the {what} of line {line} is already published as `{name}`: \
+                                 rename this one"
+                            ),
+                        );
+                    }
+                    if let Some(held) = self.holder(&name) {
+                        let held = held.described(self.line(held.at));
+                        return fail_on(
+                            n,
+                            format!(
+                                "the {what} `{n}` takes the Clarity name `{name}`, already held \
+                                 by {held}; rename one of the two"
+                            ),
+                        );
+                    }
+                    continue;
+                }
+                Native(forms) => {
+                    for f in forms {
+                        let Some(arg) = f.items.get(1) else { continue };
+                        let (name, access) = match f.head() {
+                            "define-private" => (arg.items.first(), "private"),
+                            "define-read-only" => (arg.items.first(), "readonly"),
+                            "define-public" => (arg.items.first(), "public"),
+                            head if head.starts_with("define-") => (Some(arg), ""),
+                            _ => continue,
+                        };
+                        let Some(name) = name else { continue };
+                        if let Some(message) = refused(&name.text, access) {
+                            return fail_on(name, message);
+                        }
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            if d.origin != Origin::Source {
+                continue;
+            }
+            if let Some(message) = refused(&n.clarity(), access) {
+                return fail_on(n, message);
+            }
+        }
+        Ok(())
+    }
+    // `property p(params) { … }` (v0.20): `(define-private (test-p params…) (begin s… (ok
+    // true)))`. Its statements are those of a block of instructions: `assume(c)` exits with
+    // `(ok false)`, `assert(c)` and `?` with the error string of their failure (`failure`).
+    fn property(&mut self, at: At, n: &Name, p: &Params, b: &Block) -> Result<Form> {
+        let mut locals = Locals::new();
+        for (n, t) in p {
+            let interface = match self.underlying(t) {
+                Type::Trait(alias) => self.trait_named(&alias)?,
+                _ => None,
+            };
+            self.bind(&mut locals, n, interface, true)?;
+        }
+        let params = self.params(at, p)?;
+        let name = format!("test-{}", n.clarity());
+        let sig = app(at, &name, params);
+        self.inside = true;
+        self.property = Some(None);
+        let body = (|| {
+            let mut steps = vec![];
+            for s in &b.stmts {
+                self.step(s, &mut locals, false, &mut steps)?;
+            }
+            let end = b.tail.at;
+            let passed = app(end, "ok", vec![atom(end, "true")]);
+            Ok(sequence(fold(steps, VecDeque::from([passed]))))
+        })();
+        let longest = self.property.take().flatten();
+        self.inside = false;
+        if !self.check {
+            self.failures.push((name, longest));
+        }
+        Ok(app(at, "define-private", vec![sig, body?]))
+    }
+    // Where a failure stands and what it says (v0.20): `F:L:C: text`, `F` the test file relative
+    // to the manifest, `L:C` the line and the column of `at` in it, a character of `text` outside
+    // printable ASCII written `\u{…}`, which a string of Clarity cannot hold.
+    fn located(&self, at: At, text: &str) -> String {
+        let (shown, line, column) = match self.tests.and_then(|t| t.file(at)) {
+            Some(f) => {
+                let p = crate::diagnostics::Position::of(&f.source, at - f.base);
+                (f.shown.as_str(), p.line, p.column)
+            }
+            None => {
+                let p = crate::diagnostics::Position::of(self.src, at);
+                ("", p.line, p.column)
+            }
+        };
+        let mut out = format!("{shown}:{line}:{column}: ");
+        for c in text.chars() {
+            if (' '..='~').contains(&c) {
+                out.push(c);
+            } else {
+                out.push_str(&format!("\\u{{{:x}}}", c as u32));
+            }
+        }
+        out
+    }
+    // A string of Clarity that holds `message`, a property's failure, whose longest length it
+    // keeps for the error type of the property: `extra` characters added to it at run time.
+    fn message(&mut self, at: At, message: &str, extra: usize) -> Form {
+        let length = message.len() + extra;
+        if let Some(longest) = &mut self.property {
+            *longest = Some(longest.map_or(length, |l: usize| l.max(length)));
+        }
+        let escaped = message.replace('\\', "\\\\").replace('"', "\\\"");
+        atom(at, format!("\"{escaped}\""))
+    }
+    // The failure of `assert(c)` at `at`: the string `F:L:C: assert(c)`.
+    fn failure(&mut self, at: At, text: &str) -> Form {
+        let message = self.located(at, text);
+        self.message(at, &message, 0)
+    }
+    // `assume(c)` and `assert(c)` (v0.20): `(asserts! c (ok false))` and `(asserts! c (err
+    // "F:L:C: assert(c)"))`. Out of `step`, whose frame a deep recursion repeats.
+    #[inline(never)]
+    fn check(&mut self, at: At, check: Check, c: &Expr, locals: &Locals) -> Result<Form> {
+        let what = format!("the condition of `{}`", check.word());
+        let test = self.reading(what, |l| l.expr(c, locals))?;
+        let exit = match check {
+            Check::Assume => app(at, "ok", vec![atom(at, "false")]),
+            Check::Assert => {
+                let text = format!("assert({})", self.written(c));
+                let message = self.failure(at, &text);
+                app(at, "err", vec![message])
+            }
+        };
+        Ok(app(at, "asserts!", vec![test, exit]))
+    }
+    // `x?`, its subject lowered to `value`: `(try! x)`, or in a property, where it fails the case,
+    // `failing`. Out of `expression`, whose frame a deep recursion repeats.
+    #[inline(never)]
+    fn propagated(&mut self, e: &Expr, x: &Expr, value: Form) -> Form {
+        if self.property.is_some() {
+            return self.failing(e, x, value);
+        }
+        app(e.at, "try!", vec![value])
+    }
+    // `x?` in a property (v0.20), whose subject is lowered to `value`: its content, or the case
+    // fails at `x?` with what it gave. An integer error is written in the failure, which builds it
+    // only then: `(let ((r x)) (asserts! (is-ok r) (err (concat "F:L:C: x? gave (err u" (concat
+    // (int-to-ascii (unwrap-err-panic r)) ")")))) (unwrap-panic r))`, the digits at most 40
+    // characters (`int-to-ascii`). Another error, or `none`, is said by a word: `(unwrap! x (err
+    // "F:L:C: x? gave an error"))`, `gave none`.
+    fn failing(&mut self, e: &Expr, x: &Expr, value: Form) -> Form {
+        let at = e.at;
+        let text = self.written(e);
+        let shape = self.typed.of(x).shape().0.clone();
+        let integer = match &shape {
+            Ty::Response(_, error) => match error.shape().0 {
+                Ty::Uint => Some("u"),
+                Ty::Int => Some(""),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(u) = integer else {
+            let gave = match shape {
+                Ty::Optional(_) => "none",
+                _ => "an error",
+            };
+            let failure = self.failure(at, &format!("{text} gave {gave}"));
+            return app(at, "unwrap!", vec![value, app(at, "err", vec![failure])]);
+        };
+        let prefix = self.located(at, &format!("{text} gave (err {u}"));
+        let prefix = self.message(at, &prefix, 41);
+        let r = self.fresh("x");
+        let digits = app(
+            at,
+            "int-to-ascii",
+            vec![app(at, "unwrap-err-panic", vec![atom(at, &r)])],
+        );
+        let said = app(
+            at,
+            "concat",
+            vec![prefix, app(at, "concat", vec![digits, atom(at, "\")\"")])],
+        );
+        app(
+            at,
+            "let",
+            vec![
+                list(at, vec![list(at, vec![atom(at, &r), value])]),
+                app(
+                    at,
+                    "asserts!",
+                    vec![
+                        app(at, "is-ok", vec![atom(at, &r)]),
+                        app(at, "err", vec![said]),
+                    ],
+                ),
+                app(at, "unwrap-panic", vec![atom(at, r)]),
+            ],
+        )
+    }
+    // `called(f)` in an invariant (v0.20): `(default-to u0 (get called (map-get? context "f")))`,
+    // `"f"` the Clarity name of the public function `f`, which the type checker checks.
+    #[inline(never)]
+    fn called(&mut self, at: At, args: &[Expr]) -> Result<Form> {
+        let function = match args {
+            [Expr {
+                kind: ExprKind::Name(f),
+                ..
+            }] => match self.resolve(f, &Locals::new())? {
+                Some(Target::Global(name, Role::Function)) => Some(name),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(name) = function else {
+            return fail(
+                at,
+                "`called(f)` counts the successful calls of a public function of the contract: \
+                 `f` names one, `called(transfer)`",
+            );
+        };
+        let entry = app(
+            at,
+            "map-get?",
+            vec![
+                atom(at, RENDEZVOUS_CONTEXT),
+                atom(at, format!("\"{name}\"")),
+            ],
+        );
+        let count = app(at, "get", vec![atom(at, "called"), entry]);
+        Ok(app(at, "default-to", vec![atom(at, "u0"), count]))
+    }
     fn init(&mut self, b: &Block) -> Result<Vec<Form>> {
         self.inside = true;
         let forms = self.init_forms(b);
@@ -2630,6 +3123,8 @@ impl<'a> Lower<'a> {
                 Step::Value(app(*at, "asserts!", vec![test, exit]))
             }
             Stmt::If(cond) => return self.conditional(cond, locals, terminal, steps),
+            // `assume(c);` discards the case, `assert(c);` fails it (v0.20).
+            Stmt::Check(at, check, c) => Step::Value(self.check(*at, *check, c, locals)?),
             Stmt::Eval(e) if matches!(e.kind, ExprKind::Assets(_)) => {
                 // A body that ends with a response (v0.18): what propagates its error.
                 let carried = self.typed.carrier(e).map_or(String::new(), |scope| {
@@ -4198,7 +4693,7 @@ impl<'a> Lower<'a> {
             Try(x) => {
                 let (value, carried) =
                     self.reading("the value of `?`", |l| l.operand(x, locals))?;
-                carry(at, carried, app(at, "try!", vec![value]))
+                carry(at, carried, self.propagated(e, x, value))
             }
             // `r.err()!` (v0.14): the error of a Result, the transaction aborted on `ok(…)`.
             Force(x) => match side_call(x) {
@@ -4632,6 +5127,9 @@ impl<'a> Lower<'a> {
     }
     fn call(&mut self, at: At, target: &Expr, args: &[Expr], locals: &Locals) -> Result<Form> {
         use ExprKind::*;
+        if matches!(&target.kind, Name(n) if !n.exact && n.text == "called") && self.invariant {
+            return self.called(at, args);
+        }
         let mut prefix = vec![];
         let op = match &target.kind {
             Name(n) if !n.exact && matches!(n.text.as_str(), "ok" | "err" | "some" | "print") => {

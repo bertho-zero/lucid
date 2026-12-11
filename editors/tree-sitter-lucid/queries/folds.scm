@@ -1,6 +1,7 @@
 ; What a host may fold.
 [
   (declaration_list)
+  (test_declaration_list)
   (block)
   (field_declaration_list)
   (tuple_type)

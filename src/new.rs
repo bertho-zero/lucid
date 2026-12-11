@@ -23,38 +23,58 @@ Options:
   --template NAME  the template (default: token)
   -h, --help       print this help";
 
-// A file of a template: its deployment name, for a contract, its path in src/, and its text.
-type File = (Option<&'static str>, &'static str, &'static str);
+// A file of a template: its deployment name, for a contract, its path in src/, its text, and the
+// path and the text of its test file (v0.20), if it has one.
+type File = (
+    Option<&'static str>,
+    &'static str,
+    &'static str,
+    Option<(&'static str, &'static str)>,
+);
 const COIN: File = (
     Some("clarity-coin"),
     "ClarityCoin.luc",
     include_str!("../examples/ClarityCoin.luc"),
+    Some((
+        "ClarityCoin.test.luc",
+        include_str!("../examples/ClarityCoin.test.luc"),
+    )),
 );
 const COLLECTIBLE: File = (
     Some("collectible"),
     "Collectible.luc",
     include_str!("../examples/Collectible.luc"),
+    None,
 );
 const SALE: File = (
     None,
     "types/Sale.luc",
     include_str!("../examples/types/Sale.luc"),
+    None,
 );
 const MARKETPLACE: File = (
     Some("marketplace"),
     "Marketplace.luc",
     include_str!("../examples/Marketplace.luc"),
+    None,
 );
-const DAO: File = (Some("dao"), "Dao.luc", include_str!("../examples/Dao.luc"));
+const DAO: File = (
+    Some("dao"),
+    "Dao.luc",
+    include_str!("../examples/Dao.luc"),
+    None,
+);
 const COUNCIL: File = (
     Some("council"),
     "Council.luc",
     include_str!("../examples/Council.luc"),
+    None,
 );
 const BOOTSTRAP: File = (
     Some("bootstrap"),
     "Bootstrap.luc",
     include_str!("../examples/Bootstrap.luc"),
+    None,
 );
 // The templates: their name, what they hold, their files.
 pub const TEMPLATES: &[(&str, &str, &[File])] = &[
@@ -136,8 +156,12 @@ fn write(folder: &Path, template: &str, what: &str, files: &[File]) -> Result<()
     };
     let contracts: Vec<String> = files
         .iter()
-        .filter_map(|(deployed, path, _)| {
-            deployed.map(|d| format!("    {{ \"name\": \"{d}\", \"source\": \"src/{path}\" }}"))
+        .filter_map(|(deployed, path, _, tests)| {
+            let tests = tests.map_or(String::new(), |(test, _)| {
+                format!(", \"tests\": [\"src/{test}\"]")
+            });
+            deployed
+                .map(|d| format!("    {{ \"name\": \"{d}\", \"source\": \"src/{path}\"{tests} }}"))
         })
         .collect();
     put(
@@ -149,10 +173,27 @@ fn write(folder: &Path, template: &str, what: &str, files: &[File]) -> Result<()
             contracts.join(",\n")
         ),
     )?;
-    for (_, path, text) in files {
+    for (_, path, text, tests) in files {
         put(&format!("src/{path}"), text)?;
+        if let Some((test, text)) = tests {
+            put(&format!("src/{test}"), text)?;
+        }
     }
     put(".gitignore", crate::manifest::IGNORED)?;
+    // The properties of a template that has some (v0.20), and Rendezvous that runs them.
+    let tested = files.iter().any(|f| f.3.is_some());
+    let (test, rendezvous) = if tested {
+        let v = crate::runner::RENDEZVOUS;
+        (
+            "lucidc test      # runs the properties and the invariants of src/*.test.luc\n",
+            format!(
+                "; `lucidc test` runs Rendezvous {v}, which `npm install --save-dev --save-exact \
+                 @stacks/rendezvous@{v} @stacks/clarinet-sdk@4.2.0` installs in this folder"
+            ),
+        )
+    } else {
+        ("", String::new())
+    };
     put(
         "README.md",
         &format!(
@@ -162,8 +203,8 @@ fn write(folder: &Path, template: &str, what: &str, files: &[File]) -> Result<()
              lucidc build     # compiles src/ to contracts/, validated by Clarinet\n\
              lucidc check     # the same, writing nothing\n\
              lucidc fmt src   # lays out the sources\n\
-             ```\n\n\
-             `lucidc build` runs Clarinet 4.2.0, which must be in the `PATH`. Deploying is \
+             {test}```\n\n\
+             `lucidc build` runs Clarinet 4.2.0, which must be in the `PATH`{rendezvous}. Deploying is \
              Clarinet's: `clarinet new .` makes this folder a Clarinet project as well, whose \
              `Clarinet.toml` then lists each file of `contracts/`. The guide of Lucid: \
              https://github.com/bertho-zero/lucid/tree/main/docs.\n"

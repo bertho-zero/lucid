@@ -103,4 +103,17 @@ contract Expressions {
 //                         ^^^^ - meta.attribute.lucid
         let x = 1;
     }
+    // The words of a test file are names in a contract (v0.20).
+    private fn assume(test: bool): Result<bool, uint> {
+//             ^^^^^^ entity.name.function.lucid
+//                    ^^^^ variable.other.lucid
+        let property = { invariant: test };
+//          ^^^^^^^^ variable.other.lucid
+//                       ^^^^^^^^^ variable.other.lucid
+        let assert = assume(!property.invariant);
+//          ^^^^^^ variable.other.lucid
+//                   ^^^^^^ entity.name.function.call.lucid
+        assert
+//      ^^^^^^ variable.other.lucid
+    }
 }

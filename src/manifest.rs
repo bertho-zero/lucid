@@ -45,6 +45,10 @@ pub struct Manifest {
 pub struct Entry {
     name: String,
     pub source: PathBuf,
+    // The test files of the contract (v0.20): properties and invariants written in Lucid, which
+    // its simnet copy holds, never its published Clarity.
+    #[serde(default)]
+    pub tests: Vec<PathBuf>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -661,6 +665,9 @@ pub fn pinned(version: &str, format: bool) -> Result<(), String> {
 // what the contracts are compiled with.
 pub struct Setup {
     pub contracts: Vec<(String, PathBuf)>,
+    // The test files of each contract, in the order of `contracts` (v0.20): each path, and how a
+    // failure names it, relative to the manifest with `/` between its folders.
+    pub tests: Vec<Vec<(PathBuf, String)>>,
     pub deps: Vec<(String, PathBuf)>,
     // The height that published each dependency, when the manifest records it.
     pub heights: BTreeMap<String, u64>,
@@ -725,6 +732,39 @@ pub fn setup(
     }
     for (i, name) in manifest.allow.iter().enumerate() {
         known_warning(name).map_err(|e| refused(&[key("allow"), Step::Index(i)], e))?;
+    }
+    // A test file belongs to one contract, and is no contract.
+    let sources: Vec<PathBuf> = (manifest.contracts.iter())
+        .map(|c| lexical(&root.join(&c.source)))
+        .collect();
+    let mut seen: Vec<PathBuf> = vec![];
+    for (i, c) in manifest.contracts.iter().enumerate() {
+        for (j, test) in c.tests.iter().enumerate() {
+            let at = [
+                key("contracts"),
+                Step::Index(i),
+                key("tests"),
+                Step::Index(j),
+            ];
+            let path = lexical(&root.join(test));
+            if sources.contains(&path) {
+                return Err(refused(
+                    &at,
+                    format!(
+                        "{} is a contract of the project: a test file holds `test Contract {{ \
+                         … }}`",
+                        test.display()
+                    ),
+                ));
+            }
+            if seen.contains(&path) {
+                return Err(refused(
+                    &at,
+                    format!("{} is already a test file of the project", test.display()),
+                ));
+            }
+            seen.push(path);
+        }
     }
     let emission = match manifest.doc_comments.as_deref() {
         None => crate::docs::Mode::None,
@@ -798,6 +838,20 @@ pub fn setup(
         }
     }
     Ok(Setup {
+        tests: (manifest.contracts.iter())
+            .map(|c| {
+                let shown = |test: &Path| {
+                    let parts: Vec<String> = (test.components())
+                        .filter(|p| !matches!(p, std::path::Component::CurDir))
+                        .map(|p| p.as_os_str().to_string_lossy().into_owned())
+                        .collect();
+                    parts.join("/")
+                };
+                (c.tests.iter())
+                    .map(|test| (root.join(test), shown(test)))
+                    .collect()
+            })
+            .collect(),
         contracts: manifest
             .contracts
             .into_iter()
@@ -848,17 +902,56 @@ pub fn read(setup: &Setup, modules: &mut crate::modules::Modules) -> Vec<Result<
             p.entry = Some(i);
             p.module.emission = setup.emission;
             // Never reported by `unused-allow`: a setting of the whole project.
-            p.module.allow.extend(
+            let allowed = || {
                 setup
                     .allow
                     .iter()
-                    .map(|name| crate::ast::Allow::implied(name)),
-            );
+                    .map(|name| crate::ast::Allow::implied(name))
+            };
+            p.module.allow.extend(allowed());
+            // Its test files (v0.20), each read, then merged with it.
+            let tests = setup.tests.get(i).map_or(&[][..], Vec::as_slice);
+            if !tests.is_empty() {
+                let mut files = vec![];
+                for (j, (path, shown)) in tests.iter().enumerate() {
+                    let text = modules.sources.read(path).map_err(|e| {
+                        let at = [
+                            key("contracts"),
+                            Step::Index(i),
+                            key("tests"),
+                            Step::Index(j),
+                        ];
+                        let range = find(&setup.text, &at, Part::Value);
+                        let message = format!("{}: {e}", path.display());
+                        Refusal { message, range }.diagnostic(&setup.file, &setup.text)
+                    })?;
+                    files.push((path.clone(), shown.clone(), text));
+                }
+                let mut tested = modules.tested(&p.path, &p.source, &files)?;
+                tested.emission = setup.emission;
+                tested.allow.extend(allowed());
+                p.tested = Some(tested);
+            }
             Ok(p)
         })
         .collect()
 }
 
+// A path without its `.` and with each `..` applied, to compare two paths of the manifest
+// whether or not they exist.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
 // A name of `allow` in the manifest: the stable name of a warning or of a relayed lint of
 // Clarinet, as in `@allow(…)`.
 fn known_warning(name: &str) -> Result<(), String> {
@@ -1077,7 +1170,7 @@ mod tests {
             (r#"{"contracts": ["#.into(), "EOF while parsing a list", 1, 16, ""),
             (format!(r#"{{"contracts": [{alpha}]}} x"#), "trailing characters", 1, 55, "x"),
             (format!(r#"{{"contracts": [{alpha}], "colour": 1}}"#), "unknown field `colour`, expected one of", 1, 55, "\"colour\""),
-            (r#"{"contracts": [{"name": "a", "source": "A.luc", "x": 1}]}"#.into(), "unknown field `x`, expected `name` or `source`", 1, 49, "\"x\""),
+            (r#"{"contracts": [{"name": "a", "source": "A.luc", "x": 1}]}"#.into(), "unknown field `x`, expected one of `name`, `source`, `tests`", 1, 49, "\"x\""),
             (r#"{"contracts": [{"name": 1, "source": "A.luc"}]}"#.into(), "invalid type: integer `1`, expected a string", 1, 25, "1"),
             (r#"{"contracts": {"name": "a"}}"#.into(), "invalid type: map, expected a sequence", 1, 15, r#"{"name": "a"}"#),
             (format!(r#"{{"contracts": [{alpha}], "deny_warnings": "yes"}}"#), "invalid type: string \"yes\", expected a boolean", 1, 72, "\"yes\""),
@@ -1099,6 +1192,11 @@ mod tests {
             (format!(r#"{{"contracts": [{alpha}], "dependencies": [{{"name": "beta", "deployed": false}}]}}"#), "`beta` is recorded as not deployed: only a contract of an address", 1, 81, "\"beta\""),
             (format!(r#"{{"contracts": [{alpha}], "dependencies": [{{"name": "{X}", "source": "dep.clar", "deployed": false}}]}}"#), "`SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.dex` is recorded as not deployed: it has no `source`", 1, 140, "\"dep.clar\""),
             (format!(r#"{{"contracts": [{alpha}], "dependencies": [{{"name": "{X}", "publish_height": 7, "deployed": false}}]}}"#), "`SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.dex` is recorded as not deployed: no height published it", 1, 148, "7"),
+            // Test files (v0.20): one that is a contract, one listed twice, one that cannot be
+            // read, at its place in `tests`.
+            (format!(r#"{{"contracts": [{alpha}, {{"name": "beta", "source": "B.luc", "tests": ["./A.luc"]}}]}}"#), "./A.luc is a contract of the project", 1, 100, "\"./A.luc\""),
+            (r#"{"contracts": [{"name": "a", "source": "A.luc", "tests": ["T.luc", "T.luc"]}]}"#.into(), "T.luc is already a test file of the project", 1, 68, "\"T.luc\""),
+            (r#"{"contracts": [{"name": "alpha", "source": "A.luc", "tests": ["Missing.test.luc"]}]}"#.into(), "/lucid-manifest-test/Missing.test.luc: No such file or directory", 1, 63, "\"Missing.test.luc\""),
             // A source that cannot be read, at its `source`.
             (format!(r#"{{"contracts": [{alpha}, {{"name": "gamma", "source": "Missing.luc"}}]}}"#), "/lucid-manifest-test/Missing.luc: No such file or directory", 1, 82, "\"Missing.luc\""),
             // The names refused by the analysis, at the name.

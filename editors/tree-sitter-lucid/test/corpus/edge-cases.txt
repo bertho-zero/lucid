@@ -163,3 +163,116 @@ contract Words {
                 (field_initializer
                   name: (identifier)
                   value: (boolean))))))))))
+
+=====================================================================
+The words of a test file as names, assume and assert as calls (v0.20)
+=====================================================================
+
+contract Names {
+    state assert: uint = 0;
+    private fn assume(test: bool): Result<bool, uint> {
+        ok(test)
+    }
+    public fn f(property: uint, invariant: bool): Result<uint, uint> {
+        assert = property;
+        assume(invariant)?;
+        let p = match some(property) {
+            some(v) => { assert: v },
+            none => { assert: 0 },
+        };
+        let test = { assume: assert };
+        ok(test.assume + p.assert)
+    }
+    readonly fn g(): uint { assert }
+}
+
+---
+
+(source_file
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (state_declaration
+        name: (identifier)
+        type: (primitive_type)
+        value: (integer))
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (primitive_type)))
+        return_type: (result_type
+          ok: (primitive_type)
+          err: (primitive_type))
+        body: (block
+          value: (call_expression
+            function: (identifier)
+            arguments: (arguments
+              (identifier)))))
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (primitive_type))
+          (parameter
+            name: (identifier)
+            type: (primitive_type)))
+        return_type: (result_type
+          ok: (primitive_type)
+          err: (primitive_type))
+        body: (block
+          (assignment_statement
+            place: (identifier)
+            value: (identifier))
+          (expression_statement
+            (try_expression
+              value: (call_expression
+                function: (identifier)
+                arguments: (arguments
+                  (identifier)))))
+          (let_declaration
+            name: (identifier)
+            value: (match_expression
+              value: (call_expression
+                function: (identifier)
+                arguments: (arguments
+                  (identifier)))
+              (match_arm
+                pattern: (pattern
+                  binding: (identifier))
+                value: (tuple_expression
+                  (field_initializer
+                    name: (identifier)
+                    value: (identifier))))
+              (match_arm
+                value: (tuple_expression
+                  (field_initializer
+                    name: (identifier)
+                    value: (integer))))))
+          (let_declaration
+            name: (identifier)
+            value: (tuple_expression
+              (field_initializer
+                name: (identifier)
+                value: (identifier))))
+          value: (call_expression
+            function: (identifier)
+            arguments: (arguments
+              (binary_expression
+                left: (member_expression
+                  object: (identifier)
+                  member: (identifier))
+                right: (member_expression
+                  object: (identifier)
+                  member: (identifier)))))))
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters)
+        return_type: (primitive_type)
+        body: (block
+          value: (identifier))))))

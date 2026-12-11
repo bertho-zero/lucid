@@ -1,0 +1,54 @@
+// SYNTAX TEST "source.lucid" "test file"
+/// The properties of a vault.
+test Vault {
+// <---- keyword.declaration.test.lucid
+//   ^^^^^ entity.name.type.contract.lucid
+    /// A deposit credits its sender.
+    property deposit_credits(amount: uint) {
+//  ^^^^^^^^ keyword.declaration.function.property.lucid
+//           ^^^^^^^^^^^^^^^ entity.name.function.lucid
+//                           ^^^^^^ variable.other.lucid
+        assume(amount > 0);
+//      ^^^^^^ keyword.control.return.check.lucid
+//             ^^^^^^ variable.other.lucid
+        let before = deposit_of(tx.sender);
+        deposit(amount)?;
+        assert(deposit_of(tx.sender) == before + amount);
+//      ^^^^^^ keyword.control.return.check.lucid
+//             ^^^^^^^^^^ entity.name.function.call.lucid
+        if amount > 1 { assert(before >= 0); assume(true); }
+//                      ^^^^^^ keyword.control.return.check.lucid
+//                                           ^^^^^^ keyword.control.return.check.lucid
+        @allow(unused-binding) assert(before >= 0);
+//                             ^^^^^^ keyword.control.return.check.lucid
+        match some(amount) {
+            some(v) => assert(v > 0),
+//                     ^^^^^^ keyword.control.return.check.lucid
+            none => assume(false),
+//                  ^^^^^^ keyword.control.return.check.lucid
+        }
+    }
+    @allow(unused-binding)
+    invariant held {
+//  ^^^^^^^^^ keyword.declaration.function.invariant.lucid
+//            ^^^^ entity.name.function.lucid
+        called(deposit) == 0 || stx.balance_of(contract.self) > 0
+//      ^^^^^^ entity.name.function.call.lucid
+    }
+    @allow(unused-binding) property one_line() {}
+//                         ^^^^^^^^ keyword.declaration.function.property.lucid
+//                         ^^^^^^^^ - meta.attribute.lucid
+//                                  ^^^^^^^^ entity.name.function.lucid
+    private fn above(test: uint, property: uint): bool {
+//                   ^^^^ variable.other.lucid
+//                               ^^^^^^^^ variable.other.lucid
+        let assume = { assert: test };
+//          ^^^^^^ variable.other.lucid
+//                     ^^^^^^ variable.other.lucid
+        assume.assert > property
+//      ^^^^^^ variable.other.lucid
+//             ^^^^^^ variable.other.property.lucid
+    }
+    const LIMIT = 10;
+//  ^^^^^ keyword.declaration.lucid
+}

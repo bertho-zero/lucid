@@ -19,7 +19,11 @@
 //   ```lucid file=PATH       a file of the page, written at PATH for every snippet of the page: a
 //                            file without `contract` is imported, not compiled alone; a contract
 //                            is compiled, and the snippets that name it (`.service`) are compiled
-//                            with it (`--dep service=Service.luc`), and with what it names.
+//                            with it (`--dep service=Service.luc`), and with what it names; a test
+//                            file, `test Name { … }` (v0.20), is built with the contract `Name` of
+//                            the page by `lucidc build --deny-warnings`, its manifest listing it in
+//                            `tests`, and the Clarity block after it is compared with the copy of
+//                            the contract in build/, where its forms are.
 //   <!-- lucid program F.luc   a program that the page does not show, whose diagnostic follows:
 //   …                        an HTML comment before a ```text block of diagnostics; GitHub does
 //   -->                      not display it. Compiled as F.luc, compared like a ```lucid block;
@@ -234,6 +238,29 @@ try {
       if (shown) used.add(index + 1);
       const file = b.attributes.file;
       const library = file && !/^(@\S+\s+)*contract\s/m.test(b.text);
+      // A test file (v0.20): built with its contract, in a project of the page's files.
+      const label = b.text.match(/^(?:\/\/\/.*\n)*test\s+(\w+)\s*\{/m)?.[1];
+      if (label) {
+        assert.ok(file, `${where}: a test file is a file of the page, \`lucid file=PATH\``);
+        if (programs) continue;
+        const contract = contracts.find(c => c.text.match(/^(?:@\S+\s+)*contract\s+(\w+)/m)?.[1] === label);
+        assert.ok(contract, `${where}: the page shows no contract \`${label}\` with \`file=\``);
+        const manifest = join(workspace, 'lucid.json');
+        writeFileSync(manifest, JSON.stringify({contracts: [{name: contract.name, source: contract.path, tests: [file]}]}));
+        const built = spawnSync(compiler, ['build', '--deny-warnings', '--clarinet', clarinet], {cwd: workspace, encoding: 'utf8'});
+        rmSync(manifest);
+        counts.programs++;
+        if (list) console.log(`${where} test file ${file}${shown ? ' + ' + shown.info : ''}`);
+        if (built.status !== 0) { failures.push(`${where}: the project does not build:\n${built.stderr}`); continue; }
+        const simnet = readFileSync(join(dirname(built.stdout.trim()), 'contracts', contract.name + '.clar'), 'utf8');
+        rmSync(join(workspace, 'build'), {recursive: true, force: true});
+        assert.ok(!shown || shown.info === 'clarity', `${where}: a test file is followed by its Clarity only`);
+        for (const form of shown ? forms(shown.text) : []) {
+          counts.forms++;
+          if (!simnet.includes(form)) failures.push(`${where}: this form of the Clarity block (line ${shown.line}) is not in the copy of build/:\n${form}\n--- produced:\n${simnet}`);
+        }
+        continue;
+      }
       if (file) {
         if (library) {
           counts.files++;

@@ -280,6 +280,43 @@ pub struct Module {
     // contract that the project replaces, `SP….name` (v0.17, step 17j): there, `.token` names
     // `SP….token`, not a contract of the project.
     pub issuer: Option<String>,
+    // A test file, `test C { … }` (v0.20): read alone, its declarations; merged after the
+    // contract `C` that it extends in the simnet (modules.rs, `tested`), where they start.
+    pub tests: Option<Tests>,
+}
+// The declarations of the test files of a contract, after its own in `decls` from `first`, and
+// the files they come from: the text of each follows the contract's in `source`, after a newline.
+pub struct Tests {
+    // The keyword `test` of a test file read alone.
+    pub at: At,
+    pub first: usize,
+    pub files: Vec<TestFile>,
+}
+#[derive(Clone, Debug)]
+pub struct TestFile {
+    // Where its text starts and ends in the source of the module.
+    pub base: At,
+    pub end: At,
+    // Its path relative to the manifest, `/` between folders, as a failure names it.
+    pub shown: String,
+    pub path: std::path::PathBuf,
+    // Shared with the thread of the language server that runs Clarinet.
+    pub source: std::sync::Arc<str>,
+}
+impl Tests {
+    // The test file that holds `at`, a position of the merged source.
+    pub fn file(&self, at: At) -> Option<&TestFile> {
+        self.files.iter().find(|f| f.base <= at && at <= f.end)
+    }
+}
+// The line of `at` in `source`, from 1, or in the test file that holds it (v0.20): what a message
+// names as `(line N)`.
+pub fn line_at(source: &str, tests: Option<&Tests>, at: At) -> usize {
+    let (text, at) = match tests.and_then(|t| t.file(at)) {
+        Some(f) => (&f.source[..], at - f.base),
+        None => (source, at),
+    };
+    text[..at.min(text.len())].matches('\n').count() + 1
 }
 impl Module {
     // Where the declarations imported from files are inserted: after those of the header and
@@ -403,6 +440,13 @@ pub enum DeclKind {
     // statements are lowered last, after every declaration, wherever the block is written; it
     // has no value, and its exits stop the deployment. One per contract.
     Init(Block),
+    // `property p(params) { … }` of a test file (v0.20): the private function `test-p` of the
+    // simnet copy, which Rendezvous calls with arguments generated from the types. Its block is
+    // statements only; it passes when it ends.
+    Property(Name, Params, Block),
+    // `invariant i { e }` of a test file: the read-only function `invariant-i`, a `bool` that
+    // Rendezvous checks between random calls of the public functions.
+    Invariant(Name, Block),
 }
 #[derive(Clone)]
 pub enum Type {
@@ -516,6 +560,23 @@ pub enum Stmt {
     // `if`, `if let` or `match` used as a statement.
     If(Box<Cond>),
     Eval(Expr),
+    // `assume(c);` or `assert(c);`, in a property (v0.20).
+    Check(At, Check, Expr),
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Check {
+    // Discards the case when false.
+    Assume,
+    // Fails the case when false.
+    Assert,
+}
+impl Check {
+    pub fn word(self) -> &'static str {
+        match self {
+            Check::Assume => "assume",
+            Check::Assert => "assert",
+        }
+    }
 }
 pub struct Expr {
     pub at: At,

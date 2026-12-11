@@ -211,6 +211,7 @@ impl<'a> Sets<'a> {
                     self.value(e, found, Some(*at));
                 }
                 Stmt::If(cond) => self.conditional(cond, found),
+                Stmt::Check(_, _, test) => self.expr(test, found),
             }
         }
         if let Some(at) = b.returns {

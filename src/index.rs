@@ -172,6 +172,68 @@ impl Index {
             .values()
             .find(|d| d.published.as_deref() == Some(published))
     }
+    // The index of a test file (v0.20), from that of its contract merged with it (`self`): its
+    // names at their positions in it. A definition of the contract that it names is kept under a
+    // key past the end of its text, leading to the contract `contract` of the project; one that
+    // leads nowhere from there is left out.
+    pub fn excerpt(&self, file: &TestFile, contract: &str) -> Index {
+        let inside = |at: At| file.base <= at && at <= file.end;
+        let past = file.end - file.base + 1;
+        let moved = |key: At| -> Option<At> {
+            if inside(key) {
+                return Some(key - file.base);
+            }
+            let d = self.declared.get(&key)?;
+            (d.goes.is_some() || d.published.is_some()).then_some(past + key)
+        };
+        let mut out = Index::default();
+        for (key, d) in &self.declared {
+            let Some(at) = moved(*key) else { continue };
+            let mut d = d.clone();
+            if inside(*key) {
+                d.at -= file.base;
+                d.end -= file.base;
+            } else {
+                d.at = at;
+                d.end = at;
+                let deployed = Deployed {
+                    address: None,
+                    name: contract.to_owned(),
+                };
+                d.goes = d
+                    .goes
+                    .or_else(|| Some(Target::Member(deployed, d.published.clone()?)));
+            }
+            out.declared.insert(at, d);
+        }
+        for u in self.uses.iter().filter(|u| inside(u.at)) {
+            let target = match &u.target {
+                Target::Declared(key) => match moved(*key) {
+                    Some(at) => Target::Declared(at),
+                    None => continue,
+                },
+                other => other.clone(),
+            };
+            out.uses.push(Use {
+                at: u.at - file.base,
+                end: u.end - file.base,
+                target,
+            });
+        }
+        for (from, to, key) in &self.scopes {
+            if inside(*key) {
+                out.scopes
+                    .push((from - file.base, to - file.base, key - file.base));
+            }
+        }
+        for h in self.hints.iter().filter(|h| inside(h.at)) {
+            out.hints.push(Hint {
+                at: h.at - file.base,
+                ..h.clone()
+            });
+        }
+        out
+    }
 }
 
 // A definition of the contract, under its published name, as `Lower::define` records it.
@@ -410,6 +472,9 @@ impl Walker<'_> {
                     self.record(f.at, named.at, end, "clarity", &named.text, d);
                 }
             }
+            // A property or an invariant of a test file (v0.20): no name of the scope.
+            Property(n, ..) => self.record(n.at, n.at, n.end(), "property", &n.text, d),
+            Invariant(n, _) => self.record(n.at, n.at, n.end(), "invariant", &n.text, d),
             Implements(_) | Init(_) => {}
         }
         // An imported declaration leads to where it is declared.
@@ -617,6 +682,7 @@ impl Walker<'_> {
         match s {
             Stmt::Let(_, _, _, e) | Stmt::Eval(e) | Stmt::Store(_, _, _, e) => e.end,
             Stmt::Require(_, _, thrown) => thrown.end,
+            Stmt::Check(_, _, test) => test.end,
             Stmt::If(cond) => self.cond_end(cond),
         }
     }
@@ -648,7 +714,14 @@ impl Walker<'_> {
                 self.block(body, &locals);
             }
             // The code run at deployment (v0.18), which binds no parameter.
-            Init(body) => self.block(body, &none),
+            Init(body) | Invariant(_, body) => self.block(body, &none),
+            Property(_, params, body) => {
+                let mut locals = Locals::new();
+                for (n, _) in params {
+                    self.bind(&mut locals, n, "parameter", (n.end(), d.end));
+                }
+                self.block(body, &locals);
+            }
             _ => {}
         }
     }
@@ -674,6 +747,12 @@ impl Walker<'_> {
                 }
                 Stmt::If(cond) => self.cond(cond, &locals),
                 Stmt::Eval(e) => self.expr(e, &locals),
+                // `assume` and `assert` of a property (v0.20), words of a test file.
+                Stmt::Check(at, check, e) => {
+                    let word = check.word();
+                    self.push(*at, at + word.len(), Target::Std(word.to_owned()));
+                    self.expr(e, &locals);
+                }
             }
         }
         self.expr(&b.tail, &locals);
@@ -1044,6 +1123,9 @@ pub fn symbols(module: &Module) -> Vec<Symbol> {
                 detail: Some("at deployment".to_owned()),
                 ..symbol(&Name::new(d.at, "init", false), "init", d, vec![])
             },
+            // A property and an invariant of a test file (v0.20).
+            Property(n, ..) => symbol(n, "property", d, vec![]),
+            Invariant(n, _) => symbol(n, "invariant", d, vec![]),
             _ => continue,
         };
         out.push(made);
@@ -1055,7 +1137,11 @@ pub fn symbols(module: &Module) -> Vec<Symbol> {
     let end = src.trim_end().len().max(n.end());
     vec![Symbol {
         name: n.text.clone(),
-        kind: "contract",
+        kind: if module.tests.is_some() {
+            "test"
+        } else {
+            "contract"
+        },
         detail: None,
         range: (n.at, end),
         selection: (n.at, n.end()),

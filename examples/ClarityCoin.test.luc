@@ -1,0 +1,32 @@
+/// Properties and an invariant of Clarity Coin, which `lucidc test` runs with Rendezvous.
+test ClarityCoin {
+    /// Only the deployer mints: any other sender gets `ERR_OWNER_ONLY`, and the supply stays.
+    property only_the_owner_mints(amount: uint, recipient: principal) {
+        assume(tx.sender != CONTRACT_OWNER);
+        let supply = clarity_coin.total_supply();
+        assert(mint(amount, recipient) == ERR_OWNER_ONLY);
+        assert(clarity_coin.total_supply() == supply);
+    }
+
+    /// A transfer moves its amount from its sender to its recipient, or nothing when it fails.
+    property a_transfer_moves_its_amount(amount: uint, recipient: principal) {
+        assume(recipient != tx.sender);
+        if tx.sender == CONTRACT_OWNER && amount > 0 && amount <= 1_000_000_000_000 {
+            mint(amount, tx.sender)?;
+        }
+        let sent = clarity_coin.balance_of(tx.sender);
+        let received = clarity_coin.balance_of(recipient);
+        if transfer(amount, tx.sender, recipient, none).is_ok() {
+            assert(clarity_coin.balance_of(tx.sender) == sent - amount);
+            assert(clarity_coin.balance_of(recipient) == received + amount);
+        } else {
+            assert(clarity_coin.balance_of(tx.sender) == sent);
+            assert(clarity_coin.balance_of(recipient) == received);
+        }
+    }
+
+    /// A mint that succeeded leaves tokens in circulation, which nothing burns.
+    invariant minted_tokens_stay {
+        called(mint) == 0 || clarity_coin.total_supply() > 0
+    }
+}

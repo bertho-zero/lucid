@@ -42,12 +42,15 @@ impl Validated for Contract {
     }
 }
 // The Clarity of a contract that Clarinet checks: the generated contract, or, with `annotations`,
-// its copy that checks the Lucid annotations (lower.rs, `probe`).
+// its copy that checks the Lucid annotations (lower.rs, `probe`); with test files, its simnet
+// copy (v0.20), which holds their forms after it.
 pub fn document(contract: &impl Validated, annotations: bool) -> &Document {
-    if annotations {
-        &contract.built().probe
-    } else {
-        &contract.built().program
+    let built = contract.built();
+    match (&built.simnet, annotations) {
+        (Some(simnet), false) => &simnet.program,
+        (Some(simnet), true) => &simnet.probe,
+        (None, false) => &built.program,
+        (None, true) => &built.probe,
     }
 }
 // What an error of Clarinet is about, before its message.
@@ -105,9 +108,12 @@ pub fn refuses(reported: &[Reported]) -> bool {
 pub fn lints(reported: &[Reported], contracts: &[impl Validated]) -> Lints {
     let mut lints = Lints::new();
     for r in reported {
-        if !contracts.iter().any(|c| c.name() == r.name) {
+        let Some(contract) = contracts.iter().find(|c| c.name() == r.name) else {
             continue;
-        }
+        };
+        // The lines of the published contract: a lint after them is about the forms of its test
+        // files (v0.20), which Lucid checks itself.
+        let published = contract.built().program.text.matches('\n').count();
         for d in r.diagnostics {
             let (Some(lint), Some(message)) = (d["lint_name"].as_str(), d["message"].as_str())
             else {
@@ -115,6 +121,9 @@ pub fn lints(reported: &[Reported], contracts: &[impl Validated]) -> Lints {
             };
             let span = &d["spans"][0];
             let at = |key: &str| span[key].as_u64().unwrap_or(1) as usize;
+            if at("start_line") > published {
+                continue;
+            }
             lints.entry(r.name.to_owned()).or_default().push(Relayed {
                 lint: lint.to_owned(),
                 message: message.to_owned(),
@@ -174,11 +183,29 @@ pub fn errors(
                 let at = document.origin(line, col);
                 let from = document.offset(line, col);
                 let to = document.offset(number("end_line"), number("end_column") + 1);
-                let end = match document.lucid_range(from, to.max(from)) {
+                let range = document.lucid_range(from, to.max(from));
+                let message = format!("{kind}: {message}");
+                // In a test file (v0.20), at its place there.
+                let simnet = c.built().simnet.as_ref();
+                if let Some((file, (at, end))) = simnet.and_then(|s| s.place((at, at))) {
+                    let end = match range.and_then(|r| simnet?.place(r)) {
+                        Some((_, (start, stop))) if start == at && stop > at => stop,
+                        _ => crate::lexer::Lexer::token_end(&file.source, at).max(end),
+                    };
+                    messages.push(Diagnostic::at(
+                        &file.path,
+                        &file.source,
+                        (at, end),
+                        Severity::Error,
+                        Stage::Clarinet,
+                        message,
+                    ));
+                    continue;
+                }
+                let end = match range {
                     Some((start, end)) if start == at && end > at => end,
                     _ => crate::lexer::Lexer::token_end(c.source(), at),
                 };
-                let message = format!("{kind}: {message}");
                 let range = (at, end);
                 Diagnostic::at(
                     c.path(),

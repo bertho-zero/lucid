@@ -1,0 +1,28 @@
+test StxDefi {
+    /// A deposit credits its sender with the amount.
+    property deposit_credits_the_sender(amount: uint) {
+        assume(amount > 0 && amount <= stx.balance_of(tx.sender));
+        let before = deposit_of(tx.sender);
+        deposit(amount)?;
+        assert(deposit_of(tx.sender) == before + amount);
+    }
+
+    /// A loan grows by what is borrowed.
+    property borrow_adds_to_the_loan(amount: uint) {
+        let before = loan_of(tx.sender).amount;
+        assume(amount > 0 && amount <= deposit_of(tx.sender) / 2);
+        assume(before <= deposit_of(tx.sender) / 2 - amount);
+        borrow(amount)?;
+        assert(loan_of(tx.sender).amount == before + amount);
+    }
+
+    /// Nobody borrows more than half of their deposit, so the contract keeps half of the deposits.
+    invariant half_of_the_deposits_stays {
+        stx.balance_of(contract.self) * 2 >= total_deposits
+    }
+
+    /// A successful borrow needs a deposit first.
+    invariant no_loan_without_deposit {
+        called(borrow) == 0 || total_deposits > 0
+    }
+}

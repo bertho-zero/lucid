@@ -130,26 +130,30 @@ pub fn sources(path: &Path) -> Result<Vec<PathBuf>, Failure> {
 // Builds the project; with `check`, writes nothing and compares the files of `out_dir` with the
 // Clarity compiled (`None` when they are the same); `Command::Check` writes nothing and compares
 // nothing (`None`).
-fn compile_project(
+// A project compiled and validated by Clarinet in `work`, its warnings reported: what `lucidc
+// build`, `lucidc check` and `lucidc test` (v0.20) start from.
+pub struct Validated {
+    pub path: PathBuf,
+    pub setup: crate::manifest::Setup,
+    pub contracts: Vec<crate::Contract>,
+    // The Clarinet workspace that Clarinet validated, in `work`.
+    pub checked: PathBuf,
+    pub inputs: Vec<PathBuf>,
+}
+pub fn validated(
     path: &Path,
     override_epoch: Option<String>,
     tool: &Path,
     deny: bool,
     check: bool,
-    command: Command,
-) -> Result<Option<PathBuf>, Failure> {
+    work: &Path,
+) -> Result<Validated, Failure> {
     let path = path
         .canonicalize()
         .map_err(|e| Stage::Project.fail(format!("{}: {e}", path.display())))?;
-    let root = path
-        .parent()
-        .ok_or_else(|| Stage::Project.fail("directory of the manifest not found"))?;
     let text = fs::read_to_string(&path)
         .map_err(|e| Stage::Project.fail(format!("{}: {e}", path.display())))?;
     let setup = setup(&path, &text, override_epoch, check)?;
-    let pinned_here = setup.pinned;
-    let out_dir = setup.out_dir.clone();
-    let epoch = setup.epoch.clone();
     let deps = setup.deps.clone();
     let mut modules = crate::modules::Modules::default();
     let parsed = crate::gathered(read(&setup, &mut modules))?;
@@ -161,14 +165,13 @@ fn compile_project(
         &modules,
         usize::MAX,
     )?;
-    let work = tempfile::tempdir().map_err(|e| Stage::Project.fail(e.to_string()))?;
     let (checked, lints) = validate::validate(
         tool,
-        &epoch,
+        &setup.epoch,
         &contracts,
         &deps,
         &setup.heights,
-        work.path(),
+        work,
         Stage::Project,
         None,
     )
@@ -176,6 +179,39 @@ fn compile_project(
     crate::relay(&mut contracts, &lints);
     crate::record_for_oracle(&checked, &contracts).map_err(|e| Stage::Project.fail(e))?;
     crate::report_warnings(&contracts, &modules.warnings, deny || setup.deny_warnings)?;
+    let inputs = modules.inputs().cloned().collect();
+    Ok(Validated {
+        path,
+        setup,
+        contracts,
+        checked,
+        inputs,
+    })
+}
+
+fn compile_project(
+    path: &Path,
+    override_epoch: Option<String>,
+    tool: &Path,
+    deny: bool,
+    check: bool,
+    command: Command,
+) -> Result<Option<PathBuf>, Failure> {
+    let work = tempfile::tempdir().map_err(|e| Stage::Project.fail(e.to_string()))?;
+    let Validated {
+        path,
+        setup,
+        contracts,
+        checked,
+        inputs,
+    } = validated(path, override_epoch, tool, deny, check, work.path())?;
+    let root = path
+        .parent()
+        .ok_or_else(|| Stage::Project.fail("directory of the manifest not found"))?;
+    let pinned_here = setup.pinned;
+    let out_dir = setup.out_dir.clone();
+    let epoch = setup.epoch.clone();
+    let deps = setup.deps.clone();
     if command == Command::Check {
         return Ok(None);
     }
@@ -227,7 +263,8 @@ fn compile_project(
         .map(|c| c.path.clone())
         .chain(deps.iter().map(|(_, p)| p.clone()))
         .chain(deps.iter().map(|(_, p)| p.with_extension("json")))
-        .chain(modules.inputs().cloned())
+        .chain(inputs)
+        .chain(setup.tests.iter().flatten().map(|(p, _)| p.clone()))
         .chain(std::iter::once(path.clone()))
         .filter_map(|p| p.canonicalize().ok())
         .collect();

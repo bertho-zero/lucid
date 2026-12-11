@@ -36,6 +36,8 @@ pub mod playground;
 mod project;
 mod recursion;
 #[cfg(feature = "cli")]
+mod runner;
+#[cfg(feature = "cli")]
 mod semantic;
 mod typer;
 mod types;
@@ -65,6 +67,8 @@ Usage: lucidc INPUT.luc [OPTIONS]
                      [--message-format human|json]
        lucidc import ADDRESS.name | FILE.clar [--out DIR | --into lucid.json] [--keep-names]
                      [--allow-abi-change] [--message-format human|json]
+       lucidc test [--manifest lucid.json] [--runs N] [--seed N] [--bail] [--regr] [--rv PATH]
+                   [--clarinet PATH] [--message-format human|json]
        lucidc --help | --version
 
 Compiles one contract, has Clarinet validate the Clarity produced, then writes it.
@@ -80,6 +84,8 @@ Compiles one contract, has Clarinet validate the Clarity produced, then writes i
 see `lucidc verify --help`.
 `lucidc import` writes a Lucid project from a Clarity contract, deployed or in a file, or
 converts it into a project: see `lucidc import --help`.
+`lucidc test` runs the properties and the invariants of a project's test files with
+Rendezvous: see `lucidc test --help`.
 
 Options:
   -o, --output OUTPUT.clar  write the checked contract to this file; without -o, it is
@@ -296,6 +302,9 @@ struct Parsed {
     // Its entry in the `contracts` of the manifest that lists it (manifest.rs, `read`), where an
     // error of its deployment name stands; `None` on the command line.
     entry: Option<usize>,
+    // The contract merged with its test files (v0.20, modules.rs `tested`), when the manifest
+    // gives it some.
+    tested: Option<ast::Module>,
 }
 impl Parsed {
     // Without an explicit deployment name, `contract ClarityCoin` deploys as `clarity-coin`.
@@ -318,6 +327,7 @@ impl Parsed {
             source,
             module,
             entry: None,
+            tested: None,
         })
     }
 }
@@ -332,6 +342,10 @@ struct Contract {
     // lints of Clarinet that Lucid relays.
     warnings: Vec<typer::Diagnostic>,
     module: ast::Module,
+    // The warnings of its test files, each in its file, and the interface of its simnet copy
+    // (v0.20).
+    test_warnings: Vec<Diagnostic>,
+    simnet_interface: Option<serde_json::Value>,
 }
 // Adds to each contract the lints that Clarinet reports on its Clarity (lint.rs, `relay`).
 fn relay(
@@ -351,11 +365,10 @@ fn warnings_of(contracts: &[Contract], libraries: &[Diagnostic]) -> Vec<Diagnost
     libraries
         .iter()
         .cloned()
-        .chain(
-            contracts
-                .iter()
-                .flat_map(|c| c.warnings.iter().map(|d| located(&c.path, &c.source, d))),
-        )
+        .chain(contracts.iter().flat_map(|c| {
+            let own = c.warnings.iter().map(|d| located(&c.path, &c.source, d));
+            own.chain(c.test_warnings.iter().cloned())
+        }))
         .collect()
 }
 // Writes the warnings on the error output, once Clarinet has validated the contracts:
@@ -395,9 +408,10 @@ fn deny_refusal(count: usize) -> Diagnostic {
 // `report_warnings` writes them, never refused by `--deny-warnings`; the lints of Clarinet are
 // known only once it has validated the contracts.
 fn with_warnings(failure: Failure, contracts: &[Contract], libraries: &[Diagnostic]) -> Failure {
-    let warnings = contracts
-        .iter()
-        .flat_map(|c| c.warnings.iter().map(|d| located(&c.path, &c.source, d)));
+    let warnings = contracts.iter().flat_map(|c| {
+        let own = c.warnings.iter().map(|d| located(&c.path, &c.source, d));
+        own.chain(c.test_warnings.iter().cloned())
+    });
     Failure(
         failure
             .0
@@ -496,7 +510,7 @@ fn record_for_oracle(checked: &Path, contracts: &[Contract]) -> Result<(), Strin
                 "name": c.name,
                 "source": fs::canonicalize(&c.path).unwrap_or(c.path.clone()),
                 "text": c.source,
-                "interface": c.interface,
+                "interface": c.simnet_interface.as_ref().unwrap_or(&c.interface),
                 // The functions too deep for the simnet (`deep-nesting`), which cannot deploy
                 // the workspace: tests/oracle.mjs accepts that refusal for them only.
                 "deep": c.built.deep.iter().map(|d| d.function.clone()).collect::<Vec<_>>(),
@@ -538,6 +552,9 @@ const VALUED: &[&str] = &[
     "--manifest",
     "--message-format",
     "--doc-comments",
+    "--rv",
+    "--runs",
+    "--seed",
 ];
 // `--message-format`, read before any other argument, so that every diagnostic of the run, an
 // error of the command line included, is written in that format.
@@ -591,6 +608,9 @@ fn run() -> std::result::Result<ExitCode, Failure> {
     }
     if args.next_if(|a| a == "import").is_some() {
         return done(import::cli::run(args));
+    }
+    if args.next_if(|a| a == "test").is_some() {
+        return done(runner::run(args));
     }
     done(compile_file(args, Output::Write))
 }
@@ -4906,6 +4926,8 @@ mod tests {
             interface: typed.interface,
             warnings: found,
             module,
+            test_warnings: vec![],
+            simnet_interface: None,
         };
         assert_eq!(
             report_warnings(std::slice::from_ref(&contract), &[], false),
@@ -4987,6 +5009,7 @@ contract Sample {
                     source,
                     module,
                     entry: None,
+                    tested: None,
                 }
             })
             .collect();
@@ -5526,6 +5549,7 @@ contract Sample {
             source: source.to_owned(),
             module,
             entry: None,
+            tested: None,
         };
         match crate::compile(vec![parsed], &[], 7, None, &modules, 1) {
             Ok(contracts) => Ok(modules

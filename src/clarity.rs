@@ -304,6 +304,23 @@ impl Document {
             .map(|s| (&self.text[s.clarity.0..s.clarity.1], s.lucid))
             .collect()
     }
+    // This document followed by `other` (v0.20): the simnet copy of a contract with tests, its
+    // Clarity then the forms of its test files, each part keeping its own source map.
+    pub fn joined(&self, other: &Document) -> Document {
+        let shift = self.text.len();
+        let mut out = self.clone();
+        out.text.push_str(&other.text);
+        out.marks
+            .extend(other.marks.iter().map(|(i, at)| (i + shift, *at)));
+        out.raw_ranges.extend(
+            (other.raw_ranges.iter()).map(|(from, to, at)| (from + shift, to + shift, *at)),
+        );
+        out.spans.extend(other.spans.iter().map(|s| Span {
+            clarity: (s.clarity.0 + shift, s.clarity.1 + shift),
+            lucid: s.lucid,
+        }));
+        out
+    }
     // The byte of the text at a line and a column, both from 1, as Clarinet gives them.
     pub fn offset(&self, line: usize, col: usize) -> usize {
         let offset = self

@@ -1,0 +1,45 @@
+/// The properties of a vault.
+// <- comment.documentation
+test Vault {
+// <- keyword
+//   ^ type
+    /// A deposit credits its sender.
+    property deposit_credits(amount: uint) {
+    // <- keyword.function
+    //       ^ function
+    //                       ^ variable.parameter
+        assume(amount > 0);
+        // <- keyword.return
+        //     ^ variable
+        let before = deposit_of(tx.sender);
+        deposit(amount)?;
+        assert(deposit_of(tx.sender) == before + amount);
+        // <- keyword.return
+        //     ^ function.call
+        if amount > 1 {
+            assert(before >= 0);
+            // <- keyword.return
+        }
+        match some(amount) {
+            some(v) => assert(v > 0),
+            //         ^ keyword.return
+            none => assume(false),
+            //      ^ keyword.return
+        }
+    }
+    @allow(unused-binding)
+    invariant held {
+    // <- keyword.function
+    //        ^ function
+        called(deposit) == 0 || stx.balance_of(contract.self) > 0
+        // <- function.call
+    }
+    private fn above(test: uint, property: uint): bool {
+    //               ^ variable.parameter
+    //                           ^ variable.parameter
+        test > property
+        // <- variable
+    }
+    const LIMIT = 10;
+    // <- keyword
+}

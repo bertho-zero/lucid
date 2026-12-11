@@ -82,6 +82,9 @@ pub enum Stage {
     // `lucidc import` (v0.17, step 17e): a form of the Clarity imported that has no exact form in
     // Clarity 7, at its line, and an interface of the Lucid that is not the original's.
     Import,
+    // `lucidc test` (v0.20): a property or an invariant that Rendezvous finds false or never
+    // checks, at its line; Rendezvous that cannot run.
+    Test,
 }
 impl Stage {
     // Its name in the JSON format.
@@ -99,6 +102,7 @@ impl Stage {
             Stage::Check => "check",
             Stage::Format => "format",
             Stage::Import => "import",
+            Stage::Test => "test",
         }
     }
     // The stage of a warning: Clarinet for a lint that it reports, Lucid's warnings otherwise.
@@ -410,6 +414,10 @@ pub fn render(diagnostics: &[Diagnostic]) -> String {
         .map(Diagnostic::human)
         .collect::<Vec<_>>()
         .join("\n")
+}
+// Whether the diagnostics are written as JSON (`--message-format json`).
+pub fn json() -> bool {
+    FORMAT.get() == Some(&Format::Json)
 }
 // Writes diagnostics on the error output, in the format of the command line.
 pub fn print(diagnostics: &[Diagnostic]) {

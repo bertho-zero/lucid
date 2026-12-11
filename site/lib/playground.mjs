@@ -104,8 +104,11 @@ export async function playgroundData() {
     return { kind: 'template', slug: t.name, label, what, files: project, extras, open: opened(project, t.name) };
   });
   // Token, Asset Reader and Fallback: the project of the template token, its contract replaced.
+  // Its entry as `lucidc new` writes it, its test file included (v0.20), which a single contract
+  // does not take.
   const [coin] = JSON.parse(token.files['lucid.json']).contracts;
-  const coinEntry = `{ "name": "${coin.name}", "source": "${coin.source}" }`;
+  const coinTests = coin.tests ? `, "tests": [${coin.tests.map(t => `"${t}"`).join(', ')}]` : '';
+  const coinEntry = `{ "name": "${coin.name}", "source": "${coin.source}"${coinTests} }`;
   const singles = ['Token', 'AssetReader', 'Fallback'];
   for (const name of singles) {
     const contract = manifest.contracts.find(c => c.source === `examples/${name}.luc`);

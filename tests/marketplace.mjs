@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initSimnet, tx as blockTx } from '@stacks/clarinet-sdk';
@@ -149,7 +149,11 @@ function check(vm) {
 
 try {
   assert.equal(execFileSync(clarinet, ['--version'], {encoding: 'utf8'}).trim(), 'clarinet 4.2.0');
-  copyFileSync(join(root, 'lucid.json'), join(temporary, 'lucid.json'));
+  // The examples as the chain deploys them: without the test file of Clarity Coin, whose forms
+  // the copy in build/ holds for the simnet only (v0.20), and which tests/properties.mjs runs.
+  const manifest = JSON.parse(readFileSync(join(root, 'lucid.json'), 'utf8'));
+  for (const c of manifest.contracts) delete c.tests;
+  writeFileSync(join(temporary, 'lucid.json'), JSON.stringify(manifest, null, 2) + '\n');
   cpSync(join(root, 'examples'), join(temporary, 'examples'), {recursive: true});
   const epoch = '4.1';
   const proof = check(await deploy(epoch));

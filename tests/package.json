@@ -6,7 +6,7 @@
   "engines": { "node": ">=24" },
   "scripts": {
     "test": "node oracle.mjs --run -- npm run --silent test:suites",
-    "test:suites": "node links.mjs && node docs.mjs && node conformance.mjs && node marketplace.mjs && node dao.mjs && node new.mjs && node vitest.mjs && node project.mjs && node testnet.mjs && node deps.mjs && node verify.mjs && node import.mjs && node modules.mjs && node aliases.mjs && node control.mjs && node flow.mjs && node deployment.mjs && node depth.mjs && node naming.mjs && node stdlib.mjs && node lists.mjs && node natives.mjs && node storage.mjs && node blocks.mjs && node assets.mjs && node coverage.mjs && node typing.mjs && node warnings.mjs && node messages.mjs && node recovery.mjs && node format.mjs && node emission.mjs && python3 -I typing/mutations.py && bash ../corpus/check.sh",
+    "test:suites": "node links.mjs && node docs.mjs && node conformance.mjs && node marketplace.mjs && node dao.mjs && node new.mjs && node vitest.mjs && node properties.mjs && node project.mjs && node testnet.mjs && node deps.mjs && node verify.mjs && node import.mjs && node modules.mjs && node aliases.mjs && node control.mjs && node flow.mjs && node deployment.mjs && node depth.mjs && node naming.mjs && node stdlib.mjs && node lists.mjs && node natives.mjs && node storage.mjs && node blocks.mjs && node assets.mjs && node coverage.mjs && node typing.mjs && node warnings.mjs && node messages.mjs && node recovery.mjs && node format.mjs && node emission.mjs && python3 -I typing/mutations.py && bash ../corpus/check.sh",
     "test:typing": "node typing.mjs",
     "test:warnings": "node warnings.mjs",
     "test:messages": "node messages.mjs",
@@ -38,6 +38,7 @@
     "test:dao": "node dao.mjs",
     "test:new": "node new.mjs",
     "test:vitest": "node vitest.mjs",
+    "test:properties": "node properties.mjs",
     "test:links": "node links.mjs",
     "test:docs": "node docs.mjs",
     "test:contracts": "node contracts.mjs",
@@ -46,6 +47,7 @@
   "dependencies": {
     "@noble/secp256k1": "1.7.1",
     "@stacks/clarinet-sdk": "4.2.0",
+    "@stacks/rendezvous": "1.2.0",
     "@stacks/transactions": "7.8.0",
     "vitest": "5.0.5",
     "vitest-environment-clarinet": "4.0.0"

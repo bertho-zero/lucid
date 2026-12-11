@@ -405,6 +405,47 @@
           }
         },
         {
+          "match": "^\\s*(test)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\{)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.test.lucid"
+            },
+            "2": {
+              "name": "entity.name.type.contract.lucid"
+            }
+          }
+        },
+        {
+          "match": "(?:^|(?<=\\)))\\s*(property)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.function.property.lucid"
+            },
+            "2": {
+              "name": "entity.name.function.lucid"
+            }
+          }
+        },
+        {
+          "match": "(?:^|(?<=\\)))\\s*(invariant)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\{)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.function.invariant.lucid"
+            },
+            "2": {
+              "name": "entity.name.function.lucid"
+            }
+          }
+        },
+        {
+          "match": "(?:^|(?<=[{;)]|=>))\\s*(assume|assert)\\s*(?=\\()",
+          "captures": {
+            "1": {
+              "name": "keyword.control.return.check.lucid"
+            }
+          }
+        },
+        {
           "match": "(?<![.\\w])(let)\\s+(?!(?:some|ok|err)\\s*\\()([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": {

@@ -34,6 +34,7 @@
 | [Imports and traits](imports.md) | Imports, calling another contract, the contracts that Clarinet provides, traits, a trait as a parameter, sharing structs and constants between files |
 | [Naming](naming.md) | Names in snake_case published in kebab-case, constants and type names, `@name("…")`, ignored bindings, the names of other contracts, collisions, deployment names |
 | [Documenting a contract](documentation.md) | `///` doc comments, the tags `@param` and `@error`, links, the errors a function returns, doc comments in the published Clarity |
+| [Properties and invariants](properties.md) | Test files, `property`, `assume` and `assert`, `?` in a property, `invariant` and `called`, `lucidc test` with Rendezvous, a project with dependencies, the names that Rendezvous reads |
 
 ## Using the compiler
 

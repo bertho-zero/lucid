@@ -1,8 +1,8 @@
 // `lucidc new` (v0.15, step 15d-1): each template written into a temporary folder, built with
 // `--deny-warnings`, its Clarity that of examples/clarity/ byte for byte, so that the templates,
 // which are the examples embedded in the compiler, cannot drift from them; its sources laid out
-// as `lucidc fmt` lays them out. The default template, a folder that is not empty and an unknown
-// template.
+// as `lucidc fmt` lays them out. Clarity Coin comes with its test file (v0.20), which its entry
+// of lucid.json lists. The default template, a folder that is not empty and an unknown template.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
@@ -33,11 +33,13 @@ try {
     const folder = join(temporary, template);
     const sources = Object.values(contracts).map(source => 'src/' + source);
     if (['nft', 'marketplace'].includes(template)) sources.push('src/types/Sale.luc');
+    if (contracts['clarity-coin']) sources.push('src/ClarityCoin.test.luc');
     assert.deepEqual(files(folder), ['.gitignore', 'README.md', 'lucid.json', ...sources].sort());
     const manifest = JSON.parse(readFileSync(join(folder, 'lucid.json'), 'utf8'));
     assert.deepEqual(manifest, {
       lucidc: version, out_dir: 'contracts', deny_warnings: true,
-      contracts: Object.entries(contracts).map(([name, source]) => ({name, source: 'src/' + source})),
+      contracts: Object.entries(contracts).map(([name, source]) => ({name, source: 'src/' + source,
+        ...(name === 'clarity-coin' ? {tests: ['src/ClarityCoin.test.luc']} : {})})),
     });
     assert.equal(readFileSync(join(folder, '.gitignore'), 'utf8'), 'build/\n');
     for (const source of sources) {
@@ -55,7 +57,7 @@ try {
   }
   // The default template; a folder that is not empty, an unknown template.
   assert.equal(run(['new', 'plain'], temporary).status, 0);
-  assert.deepEqual(files(join(temporary, 'plain', 'src')), ['ClarityCoin.luc']);
+  assert.deepEqual(files(join(temporary, 'plain', 'src')), ['ClarityCoin.luc', 'ClarityCoin.test.luc']);
   mkdirSync(join(temporary, 'empty'));
   assert.equal(run(['new', 'empty', '--template', 'dao'], temporary).status, 0);
   mkdirSync(join(temporary, 'full'));
@@ -65,7 +67,7 @@ try {
   assert.deepEqual(files(join(temporary, 'full')), ['notes.txt']);
   assert.equal(run(['new', 'other', '--template', 'wallet'], temporary).stderr,
     'lucidc: error: unknown template `wallet`: token, nft, marketplace, dao\n');
-  console.log(`new: ${Object.keys(templates).length} templates built with --deny-warnings, their Clarity that of examples/clarity, their sources formatted · the default, token · a folder not empty and an unknown template refused`);
+  console.log(`new: ${Object.keys(templates).length} templates built with --deny-warnings, their Clarity that of examples/clarity, their sources formatted, Clarity Coin with its test file · the default, token · a folder not empty and an unknown template refused`);
 } finally {
   rmSync(temporary, {recursive: true, force: true});
 }

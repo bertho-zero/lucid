@@ -57,14 +57,21 @@ module.exports = grammar({
     // expression (`if c { 1 } else { 2 } + 1`): the parser of lucidc decides with the shape of the
     // branches, this grammar with what follows.
     [$._statement_expression, $._expression],
+    // `assert(c)` at the start of a statement or of a branch is a check, or a call that continues
+    // (`assert(c)?;`): the check when both read to the end (`prec.dynamic`).
+    [$.check_expression, $._check_word],
   ],
 
   rules: {
-    // A file: its imports, then a contract, or the structs, type aliases and constants of a module.
+    // A file: its imports, then a contract, or the structs, type aliases and constants of a module;
+    // or a test file, without imports (v0.20).
     source_file: ($) =>
-      seq(
-        repeat($.import_declaration),
-        optional(choice($.contract_declaration, repeat1($._shared_declaration))),
+      choice(
+        seq(
+          repeat($.import_declaration),
+          optional(choice($.contract_declaration, repeat1($._shared_declaration))),
+        ),
+        $.test_declaration,
       ),
 
     // ------------------------------------------------------------------------------------ imports
@@ -262,6 +269,46 @@ module.exports = grammar({
     // declaration only, a name everywhere else (`word`).
     init_declaration: ($) => seq(repeat($.attribute), 'init', field('body', $.block)),
 
+    // ---------------------------------------------------------------------------------- test file
+
+    // `test StxDefi { … }` (v0.20): the properties, invariants, private functions and constants
+    // that extend the contract it names in the simnet. `test` is a keyword at the top of a file
+    // only, `property` and `invariant` at the start of a member of a test file: names everywhere
+    // else (`word`). Without an attribute before `test`.
+    test_declaration: ($) =>
+      seq(
+        'test',
+        field('name', alias($.identifier, $.type_identifier)),
+        field('body', $.test_declaration_list),
+      ),
+    // Its functions are private: lucidc refuses a `public fn` there, which the grammar reads.
+    test_declaration_list: ($) =>
+      seq(
+        '{',
+        repeat(
+          choice(
+            $.property_declaration,
+            $.invariant_declaration,
+            $.function_declaration,
+            $.constant_declaration,
+          ),
+        ),
+        '}',
+      ),
+    // `property deposit_credits(amount: uint) { … }`: no result type; `assume(c);` and
+    // `assert(c);` in its block.
+    property_declaration: ($) =>
+      seq(
+        repeat($.attribute),
+        'property',
+        field('name', $._name),
+        field('parameters', $.parameters),
+        field('body', $.block),
+      ),
+    // `invariant name { condition }`: no parameters, a `bool` written without its type.
+    invariant_declaration: ($) =>
+      seq(repeat($.attribute), 'invariant', field('name', $._name), field('body', $.block)),
+
     // ------------------------------------------------------------------------------ Clarity text
 
     // The text of a `clarity` block, which the Clarity parser of lucidc reads: lists, tuples,
@@ -317,6 +364,7 @@ module.exports = grammar({
       choice(
         $.let_declaration,
         $.require_statement,
+        $.check_statement,
         $.return_statement,
         $.assignment_statement,
         $.expression_statement,
@@ -342,6 +390,24 @@ module.exports = grammar({
         optional(','),
         ')',
       ),
+    // `assume(c);` and `assert(c);` (v0.20), the checks of a property: `assume` and `assert` open
+    // one before `(` at the start of a statement or of a branch of a match, and stay names
+    // everywhere else (`_check_word`). The grammar reads a check so in any block, where lucidc
+    // reads it in a property only, and a call elsewhere; `assert(c)?;` is a call here too.
+    check_statement: ($) => seq(repeat($.attribute), $.check_expression, ';'),
+    check_expression: ($) =>
+      prec.dynamic(
+        1,
+        seq(
+          choice('assume', 'assert'),
+          '(',
+          field('condition', $._expression),
+          optional(','),
+          ')',
+        ),
+      ),
+    // `assume` and `assert` read as a name, where the grammar could read a check.
+    _check_word: ($) => alias(choice('assume', 'assert'), $.identifier),
     return_statement: ($) =>
       seq(repeat($.attribute), 'return', field('value', $._expression), ';'),
     assignment_statement: ($) =>
@@ -365,6 +431,7 @@ module.exports = grammar({
     _expression: ($) =>
       choice(
         $.identifier,
+        $._check_word,
         $.quoted_identifier,
         $.integer,
         $.buffer,
@@ -407,8 +474,9 @@ module.exports = grammar({
         '}',
       ),
     spread: ($) => seq('...', $._expression),
+    // `=> { assert: x }`: the brace opens a block or a tuple, where `assert` may start a check.
     field_initializer: ($) =>
-      seq(field('name', $._name), ':', field('value', $._expression)),
+      seq(field('name', choice($._name, $._check_word)), ':', field('value', $._expression)),
 
     // `if c { … } else if let some(v) = x { … } else { … }`.
     if_expression: ($) =>
@@ -435,6 +503,7 @@ module.exports = grammar({
             prec(1, $.block),
             seq('return', $._expression),
             $.require_expression,
+            $.check_expression,
             $.arm_assignment,
             $._expression,
           ),

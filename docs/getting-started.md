@@ -27,6 +27,7 @@ cd my-token
 
 - `lucid.json`, the manifest: the contracts of the project, the version of `lucidc` that builds it, and the folder of the published Clarity;
 - `src/ClarityCoin.luc`, the token;
+- `src/ClarityCoin.test.luc`, its properties and its invariant ([Properties and invariants](properties.md));
 - a README and a `.gitignore`.
 
 `--template nft`, `marketplace` or `dao` starts from another example ([Starting a project](project.md#starting-a-project)).

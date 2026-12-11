@@ -5,7 +5,7 @@
   "contracts": [
     { "name": "marketplace", "source": "examples/Marketplace.luc" },
     { "name": "asset-reader", "source": "examples/AssetReader.luc" },
-    { "name": "clarity-coin", "source": "examples/ClarityCoin.luc" },
+    { "name": "clarity-coin", "source": "examples/ClarityCoin.luc", "tests": ["examples/ClarityCoin.test.luc"] },
     { "name": "collectible", "source": "examples/Collectible.luc" },
     { "name": "token", "source": "examples/Token.luc" },
     { "name": "fallback", "source": "examples/Fallback.luc" },

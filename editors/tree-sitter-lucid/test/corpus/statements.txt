@@ -181,3 +181,89 @@ contract Branches {
             function: (identifier)
             arguments: (arguments
               (identifier))))))))
+
+===========================================================================
+assume and assert in a property, in its branches and its match arms (v0.20)
+===========================================================================
+
+test Checks {
+    property checks(x: uint, o: uint?) {
+        @allow(unused-binding)
+        assume(x < 100);
+        if x > 0 {
+            assert(x >= 1);
+        } else {
+            assume(o == none);
+        }
+        match o {
+            some(v) => assert(v > 0),
+            none => assume(x > 0),
+        }
+        assert(
+            x < 100,
+        );
+    }
+}
+
+---
+
+(source_file
+  (test_declaration
+    name: (type_identifier)
+    body: (test_declaration_list
+      (property_declaration
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (primitive_type))
+          (parameter
+            name: (identifier)
+            type: (optional_type
+              type: (primitive_type))))
+        body: (block
+          (check_statement
+            (attribute
+              (lint_name))
+            (check_expression
+              condition: (binary_expression
+                left: (identifier)
+                right: (integer))))
+          (expression_statement
+            (if_expression
+              condition: (binary_expression
+                left: (identifier)
+                right: (integer))
+              consequence: (block
+                (check_statement
+                  (check_expression
+                    condition: (binary_expression
+                      left: (identifier)
+                      right: (integer)))))
+              alternative: (else_clause
+                (block
+                  (check_statement
+                    (check_expression
+                      condition: (binary_expression
+                        left: (identifier)
+                        right: (none))))))))
+          (expression_statement
+            (match_expression
+              value: (identifier)
+              (match_arm
+                pattern: (pattern
+                  binding: (identifier))
+                value: (check_expression
+                  condition: (binary_expression
+                    left: (identifier)
+                    right: (integer))))
+              (match_arm
+                value: (check_expression
+                  condition: (binary_expression
+                    left: (identifier)
+                    right: (integer))))))
+          (check_statement
+            (check_expression
+              condition: (binary_expression
+                left: (identifier)
+                right: (integer)))))))))

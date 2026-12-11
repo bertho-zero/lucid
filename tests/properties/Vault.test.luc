@@ -1,0 +1,44 @@
+test Vault {
+    const SMALL = 10;
+
+    /// The smallest of two amounts.
+    private fn least(a: uint, b: uint): uint {
+        return if a < b { a } else { b };
+    }
+
+    /// A deposit adds its amount to the total and to its sender's deposit.
+    property a_deposit_adds_its_amount(amount: uint) {
+        let small = least(amount, SMALL);
+        assume(small > 0 && total + small <= CAPACITY);
+        let before = deposit_of(tx.sender);
+        let total_before = total;
+        deposit(small)?;
+        assert(deposit_of(tx.sender) == before + small);
+        assert(total == total_before + small);
+    }
+
+    /// A deposit that the vault cannot hold leaves it as it was.
+    property a_refused_deposit_changes_nothing(amount: uint) {
+        assume(total + amount > CAPACITY);
+        let before = total;
+        assert(deposit(amount) == ERR_FULL);
+        assert(total == before);
+    }
+
+    /// A positive number is no error, and a deposit is read back.
+    property signs_and_reads(x: int) {
+        assume(x >= 0 && deposit_of(tx.sender) > 0);
+        let _ = signed(x)?;
+        let _ = deposits[tx.sender]?;
+    }
+
+    /// The vault never holds more than its capacity.
+    invariant within_capacity {
+        total <= CAPACITY
+    }
+
+    /// No total without a deposit that succeeded.
+    invariant counted {
+        called(deposit) > 0 || total == 0
+    }
+}

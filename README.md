@@ -101,7 +101,7 @@ lucidc new my-token                # a project: lucid.json and a token in src/
 cd my-token && lucidc build        # its Clarity in contracts/, validated by Clarinet
 ```
 
-To build from a clone instead: `git clone https://github.com/bertho-zero/lucid && cd lucid && cargo install --locked --path .`, with the Rust that [rust-toolchain.toml](rust-toolchain.toml) pins. [Building a project](https://bertho-zero.github.io/lucid/docs/project/) describes the other commands: `lucidc check`, `lucidc fmt`, `lucidc deps`, `lucidc verify` and a contract compiled alone. [Importing a Clarity contract](https://bertho-zero.github.io/lucid/docs/import/) turns a Clarity contract into a Lucid project with `lucidc import`, and [The mainnet, imported](https://bertho-zero.github.io/lucid/docs/mainnet/) says what that gives on the contracts of mainnet. [Editors](https://bertho-zero.github.io/lucid/editors/) sets up the language server, `lucidc lsp`, in VS Code, Neovim and Helix.
+To build from a clone instead: `git clone https://github.com/bertho-zero/lucid && cd lucid && cargo install --locked --path .`, with the Rust that [rust-toolchain.toml](rust-toolchain.toml) pins. [Building a project](https://bertho-zero.github.io/lucid/docs/project/) describes the other commands: `lucidc check`, `lucidc fmt`, `lucidc deps`, `lucidc verify` and a contract compiled alone. [Properties and invariants](https://bertho-zero.github.io/lucid/docs/properties/) runs the properties of a contract with `lucidc test`. [Importing a Clarity contract](https://bertho-zero.github.io/lucid/docs/import/) turns a Clarity contract into a Lucid project with `lucidc import`, and [The mainnet, imported](https://bertho-zero.github.io/lucid/docs/mainnet/) says what that gives on the contracts of mainnet. [Editors](https://bertho-zero.github.io/lucid/editors/) sets up the language server, `lucidc lsp`, in VS Code, Neovim and Helix.
 
 ## What Lucid adds, and what it never adds
 
@@ -111,9 +111,10 @@ Lucid adds a syntax, and the tools that check it:
 - a type checker that answers before Clarinet, and never refuses a program that Clarinet accepts;
 - [warnings](https://bertho-zero.github.io/lucid/docs/warnings/) for code that compiles but often hides a defect, with the lints of Clarinet on the Lucid line;
 - doc comments whose names and errors the compiler checks;
+- properties and invariants written in Lucid, which `lucidc test` runs with Rendezvous, never published;
 - a formatter, `lucidc fmt`, and a language server, `lucidc lsp`.
 
-It never adds a runtime, a hidden call or a guessed default. Tests in simnet, deployment plans and the console stay Clarinet's: `lucidc build` writes the Clarity and the `Clarinet.toml` they use, with the simnet plan of its check ([Testing a project](https://bertho-zero.github.io/lucid/guides/testing/)). [Why Lucid](https://bertho-zero.github.io/lucid/why/) sets each form beside its Clarity, and lists what was proposed and refused.
+It never adds a runtime, a hidden call or a guessed default. Scenario tests in simnet, deployment plans and the console stay Clarinet's: `lucidc build` writes the Clarity and the `Clarinet.toml` they use, with the simnet plan of its check ([Testing a project](https://bertho-zero.github.io/lucid/guides/testing/)). [Why Lucid](https://bertho-zero.github.io/lucid/why/) sets each form beside its Clarity, and lists what was proposed and refused.
 
 ## Limits
 

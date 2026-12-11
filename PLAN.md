@@ -308,6 +308,24 @@ Not ranked: the 56 projects that the check cannot validate need the chain of mai
 
 A trait that the contract defines, usable in its own signatures, ranked by the first drafts of 17f (2.4 % of the families), is written in Lucid since 17h: no family keeps a block for it. Not a priority: `mul_div_down` and `mul_div_up`, which 0.6 % of the distinct sources of mainnet define for themselves, mostly fixed-point helpers; a multiplication then a division, in 27.5 % of the families, imports as it is written. Then tests written in Lucid, `ensures` and `invariant` as properties for Rendezvous, `lucidc abi diff`, the cost of each function.
 
+Chosen first, after its design study (20-0): tests written in Lucid, as properties and invariants that Rendezvous runs; scenario tests stay in TypeScript. The decisions:
+
+- *D1. What tests in Lucid are*: properties and invariants for Rendezvous; no unit-test framework of Lucid's own (clarunit fails on the SDK 4), the scenarios taught in TypeScript by 20a.
+- *D2. Where they live*: a test file, `test C { … }`, attached to its contract by `"tests"` in `lucid.json`, in the scope of the contract.
+- *D3. The forms*: `property p(params) { … }`, `invariant i { bool }`, `assume(c);`, `assert(c);`, `called(f)` in an invariant; `?` fails a property at its line; `require`, `return` and `?? return` refused in it.
+- *D4. What is written*: the copy of the contract in `build/` holds their forms, each under `;; #[env(simnet)]`, which Clarinet checks with and without them; `out_dir` never.
+- *D5. Where a failure stands*: its string is `path:line:column: source`, the path relative to the manifest.
+- *D6. The runner*: `lucidc test`, Rendezvous 1.2.0 exactly, found as Clarinet is; no other command needs Node.
+- *D7. The names that Rendezvous reads*, `context`, `update-context`, a private `test-…`, a read-only `invariant-…` or `can-test-…`, refused at their declaration in a contract with tests.
+- *D8. Left for later*: `ensures` and `requires`, until the verification annotations of vNEXT; runtime errors and coverage through the source maps; the playground's runner; generated TypeScript bindings; test doubles.
+
+The steps:
+
+- *20a — done.* [Testing a project](docs/guide-testing.md): Vitest and the Clarinet SDK on the build of `lucidc build`, the names and values of Lucid in a test, a project with dependencies, run by `tests/vitest.mjs` ([changelog](CHANGELOG.md)).
+- *20b — done.* Test files (D2 to D5, D7). The parser reads `test C { … }`, its properties, invariants, private functions and constants, `assume` and `assert` in a property, contextual words all; `"tests"` in the manifest, each test file merged after its contract, checked, lowered and linted in its scope, its errors and its warnings in it, the published Clarity built without it; the simnet copy, its forms after the contract's, the context with an invariant, the two reports of `clarinet check` read (without and with the code of the simnet), the lints of the published part only; the interface of the copy for the oracle, the error type of each property from its failures. The language server, the formatter, the grammars of tree-sitter and of VS Code, SPEC, [Properties and invariants](docs/properties.md). The playground's module checks a test file with Lucid; its Clarinet checks the published Clarity, as before (D8) ([changelog](CHANGELOG.md)).
+- *20c — done.* `lucidc test` (D6): the project checked as `lucidc check` does, Rendezvous 1.2.0 found by `--rv`, `RV`, `node_modules/.bin/rv` beside the manifest or the `PATH`, its version read from `rv --help`; each contract with tests on a copy of the build, its properties then its invariants, from the folder of the manifest, `--fail-on-unchecked` always; each counterexample, property or invariant never checked reported at its line, as JSON too. A project that the SDK's own plan cannot deploy, the projects of 18e, is refused with the dependency that stops (fail closed) ([changelog](CHANGELOG.md)).
+- *20d — done.* Clarity Coin's test file, two properties and an invariant, in `examples/` and in the templates `token` and `marketplace`; `tests/properties.mjs` on real runs, the faults of the port of stx-defi among them; [Testing a project](docs/guide-testing.md) links the page ([changelog](CHANGELOG.md)).
+
 ## Horizon — a chain that runs WebAssembly
 
 The draft vision of Clarity vNEXT describes a Stacks chain that runs WebAssembly under a fuel budget, with an ABI shared by every source language ("Clarity is its first consumer, not its owner"), and a new, decidable Clarity compiled to it. A draft: no SIP, no date. Lucid keeps this horizon open, without a step yet:

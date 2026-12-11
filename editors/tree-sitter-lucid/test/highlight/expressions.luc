@@ -83,4 +83,22 @@ contract Expressions {
             none => state,
         }
     }
+    // The words of a test file are names in a contract (v0.20).
+    private fn assume(test: bool): Result<bool, uint> {
+        //     ^ function
+        //            ^ variable.parameter
+        let property = { invariant: test };
+        //  ^ variable
+        //               ^ property
+        ok(property.invariant)
+    }
+    private fn checks(invariant: bool): Result<bool, uint> {
+        assume(invariant)?;
+        // <- function.call
+        let assert = assume(!invariant);
+        //  ^ variable
+        //           ^ function.call
+        assert
+        // <- variable
+    }
 }
