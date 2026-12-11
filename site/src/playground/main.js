@@ -1271,7 +1271,7 @@ function refusalText(diagnostics) {
   const [first, ...others] = diagnostics;
   const more = others.length ? ` (and ${counted(others.length, 'other error')})` : '';
   const message = first.message.replace(/^the import is refused: /, '').replace(/, or give another name with --name$/, '')
-    .replace(/; give the source of each one with --dep .*$/, ': convert it in a project that holds them');
+    .replace(/; give the source of each one with --dep .*$/, ': convert the contract by its id if it is deployed, which fetches what it calls, or in a project that holds them');
   return { line: first.range?.start.line, message: `${message}${more}` };
 }
 // A refusal: on the message line, and in Problems at its line of the file when it has one, the
