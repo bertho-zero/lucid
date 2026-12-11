@@ -118,6 +118,8 @@ The Lucid keeps what other contracts call, and what you need to read it against 
 - **The return types** come from the interface. Without one, the type checker infers them, typing each call to another contract by that contract's interface; a function whose result nothing types stays in a `clarity` block.
 - **The comments**, as `//` before the declaration or the statement that held them.
 - **The order of evaluation.** `unwrap!` computes its exit value even when the value is there, where `?? return e` computes `e` only on failure. When that exit value is more than a literal or a name, both are bound first, in their order: `let value = f(); let exit_value = err(code()); value ?? return exit_value;`.
+- **An `and` that runs statements.** When its last operand alone holds statements, the `and` becomes an `if` whose test is the other operands, in order: `(and (var-get gated) (asserts! (approved) ERR_UNAUTHORIZED))` is `if gated { require(approved(), ERR_UNAUTHORIZED); }`. Where its value is read, the `if` gives `false` otherwise: `(ok (and (is-none (var-get owner)) (var-set owner (some tx-sender))))` is `return ok(if owner.is_none() { owner = some(tx.sender); true } else { false });`. An `and` of assignments is those assignments, in order.
+- **What never runs.** `var-set` gives `true`, so `(asserts! (var-set x v) e)` never fails, and `(if (var-set x v) a b)` never runs `b`. The Lucid writes `x = v;`, then `a` for the `if`, under a `// lucidc import:` line. When what never runs is all that gives the function its return type, the function stays in a `clarity` block.
 
 ## Code run at deployment
 
@@ -163,9 +165,9 @@ contract Snapshot {
 
 What Lucid cannot write is kept whole in a `clarity { }` block, under a `// lucidc import:` line that says why:
 
-- a definition with a form that Lucid has no form for, such as a `let` used as a value;
+- a definition with a form that Lucid has no form for, such as a `let` inside an operation;
 - a definition that lucidc refuses, with its message;
-- a function whose return type nothing gives;
+- a function whose return type nothing gives, or only what never runs ([What the Lucid keeps](#what-the-lucid-keeps));
 - code run at deployment that `init` cannot hold ([Code run at deployment](#code-run-at-deployment)).
 
 The rest of the contract calls the definitions of a block by their names ([Names, and Clarity written as is](guide-clarity.md#names-and-clarity-written-as-is)).

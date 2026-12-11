@@ -163,6 +163,10 @@ const IN_INIT: &str = "code run at deployment: lucidc refuses it in `init`: ";
 // The line above such a block (D9).
 const AS_CONTRACT_LINE: &str = "was `as-contract` (Clarity 1–3): write the allowances the body \
                                 needs";
+// The reason of a function kept in a block where what never runs, left out, would change the
+// type that it publishes (D3 of v0.19).
+const NEVER_RUNS: &str = "`var-set` gives `true`, so an exit or a branch never runs; left out, \
+                          the function would publish another type";
 
 type R<T> = Result<T, String>;
 
@@ -225,7 +229,10 @@ pub fn import(input: &Input) -> Result<Imported, Refusal> {
         let written = settle(&plan, &mut fallen, &results, false)?;
         let compiled = compile(&plan, &written.text)?;
         if compiled.errors.is_empty() {
-            break (written, compiled);
+            if !never_runs(&plan, &written, &compiled, &results, &mut fallen)? {
+                break (written, compiled);
+            }
+            continue;
         }
         if !fall(&plan, &written, &compiled, &mut fallen)? || rounds > plan.forms.len() + 2 {
             return Err(refused(&compiled));
@@ -353,10 +360,13 @@ fn lucid_lines(plan: &Plan, decls: &[Decl], lucid: &str, notes: &mut [Note]) {
         if let Some(marker) = marker {
             let n = placed.entry((k, marker.clone())).or_insert(0);
             let text = &lucid[decl.at..decl.end.max(decl.at).min(lucid.len())];
-            // Not in the comment that says the migration (step 17l): in the code under it.
+            // Not in the comment that says the migration (step 17l): in the code under it; and
+            // whole, `x =` neither in `max =` nor in `x ==` (v0.19).
             let code = |at: &usize| {
                 let start = text[..*at].rfind('\n').map_or(0, |i| i + 1);
-                !text[start..].trim_start().starts_with("//")
+                let whole = !text[..*at].ends_with(|c: char| c.is_alphanumeric() || c == '_')
+                    && !text[*at + marker.len()..].starts_with('=');
+                whole && !text[start..].trim_start().starts_with("//")
             };
             let mut found = text
                 .match_indices(marker.as_str())
@@ -469,6 +479,45 @@ fn fall(
                 e.insert(reason.clone());
                 more = true;
             }
+        }
+    }
+    Ok(more)
+}
+// D3 of v0.19: a function that leaves out what never runs, the exit of `(asserts! (var-set …) e)`
+// or the branch `b` of `(if (var-set …) a b)`, must publish the type that it publishes with it:
+// the type that the same contract gives, written with them under a test always `true`
+// (`require(true, e)`, `if true { a } else { b }`). Otherwise it stays in Clarity. Whether one
+// does.
+fn never_runs(
+    plan: &Plan,
+    written: &Written,
+    compiled: &Compiled,
+    results: &HashMap<String, String>,
+    fallen: &mut BTreeMap<usize, String>,
+) -> Result<bool, Refusal> {
+    if written.left_out.is_empty() {
+        return Ok(false);
+    }
+    let mut pass = Pass::new(plan, fallen, results);
+    pass.unreached = true;
+    let whole = pass.write()?;
+    let typed = compile(plan, &whole.text)?;
+    let published = |c: &Compiled, name: &str| {
+        (c.published["functions"].as_array().into_iter().flatten())
+            .find(|f| f["name"] == name)
+            .map(|f| f["outputs"]["type"].clone())
+    };
+    let mut more = false;
+    for &i in &written.left_out {
+        let name = plan.defs[i].as_ref().map_or("", |d| d.clarity.as_str());
+        let decl = whole.decls.iter().find(|d| d.forms.contains(&i));
+        let refused = decl.is_none_or(|d| {
+            d.clarity || (typed.errors.iter()).any(|(at, _)| d.at <= *at && *at < d.end)
+        });
+        let kept = published(compiled, name);
+        if refused || kept.is_none() || kept != published(&typed, name) {
+            fallen.insert(i, NEVER_RUNS.to_owned());
+            more = true;
         }
     }
     Ok(more)
@@ -1568,6 +1617,8 @@ struct Written {
     comments_kept: usize,
     // The forms run at deployment written in `init`.
     init: usize,
+    // The functions that leave out what never runs (D3 of v0.19), by their form.
+    left_out: BTreeSet<usize>,
 }
 // Where a block of Lucid stands: the body of a function (its value is the result), a value
 // read, or statements whose value is dropped.
@@ -1634,6 +1685,12 @@ struct Pass<'p> {
     migrations: Vec<Note>,
     // The top-level expression being written in `init`.
     top: Option<usize>,
+    // Whether the definition being written leaves out what never runs, and the functions that
+    // do (D3 of v0.19); whether to write it instead, under a test always `true`, in a text
+    // compiled only for the types it gives (`never_runs`).
+    leaves_out: bool,
+    left_out: BTreeSet<usize>,
+    unreached: bool,
 }
 
 impl<'p> Pass<'p> {
@@ -1656,6 +1713,9 @@ impl<'p> Pass<'p> {
             current: None,
             migrations: vec![],
             top: None,
+            leaves_out: false,
+            left_out: BTreeSet::new(),
+            unreached: false,
         }
     }
     fn src(&self) -> &'p str {
@@ -1734,6 +1794,9 @@ impl<'p> Pass<'p> {
                         }
                         lines.push(text);
                         self.notes.append(&mut self.migrations);
+                        if self.leaves_out {
+                            self.left_out.insert(i);
+                        }
                         body.push((lines.join("\n"), vec![i], false, self.blank_before(i)));
                         i += 1;
                         continue;
@@ -1852,6 +1915,7 @@ impl<'p> Pass<'p> {
             fallen: fallen_now,
             comments_kept,
             init: init_forms,
+            left_out: self.left_out,
         })
     }
 
@@ -2080,6 +2144,7 @@ impl<'p> Pass<'p> {
         self.function = None;
         self.pending.clear();
         self.migrations.clear();
+        self.leaves_out = false;
         let Some(def) = plan.defs[i].as_ref() else {
             return Err(format!(
                 "`{}` is not a definition that Lucid writes",
@@ -2438,7 +2503,7 @@ impl<'p> Pass<'p> {
                 }
                 // `(let ((check (asserts! …))) …)`: a statement, its value, `true`, bound only
                 // when it is read.
-                if matches!(head(value), "asserts!" | "var-set" | "map-set") {
+                if gives_true(value) {
                     lines.extend(p.stmt(value)?);
                     if p.read_later(&n.text) {
                         let l = p.bind(&n.text, Some(false));
@@ -2549,6 +2614,7 @@ impl<'p> Pass<'p> {
         let g = &g;
         let it = &g.items;
         let lines = match head(g) {
+            "asserts!" if it.len() == 3 && head(&it[1]) == "var-set" => self.never_fails(g)?,
             "asserts!" => {
                 let [_, c, e] = it.as_slice() else {
                     return Err("`asserts!` takes a test and a value".into());
@@ -2583,6 +2649,19 @@ impl<'p> Pass<'p> {
                     self.statement(&mut out, x, |p| p.stmt(x))?;
                 }
                 out
+            }
+            // D2 of v0.19: an `and` whose operands all give `true`, assignments, assertions and
+            // `map-set`s, never stops before its last: each one, in order.
+            "and" if always_true(g) && holds_statements(g) => {
+                let mut out = vec![];
+                for x in args(g) {
+                    self.statement(&mut out, x, |p| p.stmt(x))?;
+                }
+                out
+            }
+            "and" if statements_last(g) => vec![self.and_if(g, Mode::Statement)?],
+            "if" if it.len() == 4 && head(&it[1]) == "var-set" => {
+                self.set_then(g, Mode::Statement)?
             }
             "if" if it.len() == 4 => self.if_chain(g, Mode::Statement)?,
             "match" => self.matching(g, Mode::Statement)?,
@@ -2630,14 +2709,13 @@ impl<'p> Pass<'p> {
         let h = head(g);
         let it = &g.items;
         let lines = match h {
-            "asserts!" | "var-set" | "map-set" => {
+            "if" if it.len() == 4 && head(&it[1]) == "var-set" => self.set_then(g, mode)?,
+            _ if gives_true(g) => {
                 let mut lines = self.stmt(g)?;
                 lines.push(finish("true".into()));
                 lines
             }
-            "ok" | "some" | "err"
-                if it.len() == 2 && matches!(head(&it[1]), "var-set" | "asserts!" | "map-set") =>
-            {
+            "ok" | "some" | "err" if it.len() == 2 && gives_true(&it[1]) => {
                 let mut lines = self.stmt(&it[1])?;
                 lines.push(finish(format!("{h}(true)")));
                 lines
@@ -2702,14 +2780,24 @@ impl<'p> Pass<'p> {
             };
             return Ok((pre, Cow::Owned(bound)));
         }
-        if !WRAPPERS.contains(&h) || g.items.len() != 2 {
-            return Ok((vec![], Cow::Borrowed(g)));
-        }
-        let inner = &g.items[1];
-        let rewrap = |x: &Sexp| Sexp {
-            text: format!("({h} {})", x.text),
-            items: vec![g.items[0].clone(), x.clone()],
-            at: g.at,
+        // The operand evaluated first: that of a wrapper; the value of `var-set`, its variable
+        // being a name, when it is a `begin` or a `let` of statements (v0.19).
+        let statements = |s: &Sexp| matches!(head(s), "begin" | "let") && s.items.len() > 2;
+        let k = match g.items.len() {
+            2 if WRAPPERS.contains(&h) => 1,
+            3 if h == "var-set" && statements(&g.items[2]) => 2,
+            _ => return Ok((vec![], Cow::Borrowed(g))),
+        };
+        let inner = &g.items[k];
+        let rewrap = |x: &Sexp| {
+            let mut items = g.items.clone();
+            items[k] = x.clone();
+            let texts: Vec<&str> = items.iter().map(|s| s.text.as_str()).collect();
+            Sexp {
+                text: format!("({})", texts.join(" ")),
+                items,
+                at: g.at,
+            }
         };
         let mut pre = vec![];
         let last = match head(inner) {
@@ -2744,6 +2832,7 @@ impl<'p> Pass<'p> {
 
     // `(if c a b)`, a chain when `b` is an `if` again, in `mode`.
     fn if_chain(&mut self, g: &Sexp, mode: Mode) -> R<Vec<String>> {
+        let mut lines = vec![];
         let mut text = String::new();
         let mut g = g;
         // What a migration in a test says stands above the `if`, not in its first branch.
@@ -2752,7 +2841,22 @@ impl<'p> Pass<'p> {
             let [_, c, a, b] = g.items.as_slice() else {
                 return Err("`if` takes a test and two branches".into());
             };
-            let c = self.expr(c)?.0;
+            // A test that is an `and` holding statements (D2 of v0.19), a value `if`: bound
+            // first to a name when the `if` is a statement, which evaluates its test first; in
+            // parentheses otherwise.
+            let c = if !statements_last(c) {
+                self.expr(c)?.0
+            } else if text.is_empty() && mode != Mode::Value {
+                let test = self.and_if(c, Mode::Value)?;
+                let name = self.fresh_binding("condition");
+                // A key that no Clarity name can be: the binding is the import's own.
+                let key = format!(" {name}");
+                self.scope.push((key, name.clone(), Some(false)));
+                lines.push(format!("let {name} = {test};"));
+                name
+            } else {
+                format!("({})", self.and_if(c, Mode::Value)?)
+            };
             above.append(&mut self.pending);
             let then = self.branch(a, mode)?;
             text.push_str(&format!("if {c} {then}"));
@@ -2773,7 +2877,92 @@ impl<'p> Pass<'p> {
         }
         above.append(&mut self.pending);
         self.pending = above;
-        Ok(vec![text])
+        lines.push(text);
+        Ok(lines)
+    }
+    // D2 of v0.19: `(and a… s)` whose last operand only holds statements: `if a… { s }`, its
+    // value dropped; `if a… { s; v } else { false }`, read, `v` the value of `s` (`true` after an
+    // assignment or an assertion). The test evaluates the other operands in order and stops at
+    // the first `false`, then the block runs, as `and` does.
+    fn and_if(&mut self, g: &Sexp, mode: Mode) -> R<String> {
+        let (last, before) = args(g).split_last().ok_or("`and` takes an operand")?;
+        let mut test = paren(self.expr(&before[0])?, AND);
+        for x in &before[1..] {
+            test.push_str(&format!(" && {}", paren(self.expr(x)?, AND + 1)));
+        }
+        // What a migration in the test says stands above the `if`, not in its block.
+        let mut above = std::mem::take(&mut self.pending);
+        let then = self.branch(last, mode)?;
+        above.append(&mut self.pending);
+        self.pending = above;
+        Ok(match mode {
+            Mode::Statement => format!("if {test} {then}"),
+            _ => format!("if {test} {then} else {{\nfalse\n}}"),
+        })
+    }
+    // D3 of v0.19: `(asserts! (var-set x v) e)` never fails, `var-set` giving `true`: `x = v;`,
+    // without `e`, which the original never evaluates.
+    fn never_fails(&mut self, g: &Sexp) -> R<Vec<String>> {
+        let [_, set, e] = g.items.as_slice() else {
+            return Err("`asserts!` takes a test and a value".into());
+        };
+        let mut lines = self.stmt(set)?;
+        if self.unreached {
+            lines.push(format!("require(true, {});", self.expr(e)?.0));
+        } else {
+            let written = assignment(&lines);
+            self.leave_out(
+                g,
+                &format!(
+                    "`(asserts! (var-set …) e)` written `{written}`, without the assertion: \
+                     `var-set` gives `true`, so it never fails"
+                ),
+            );
+        }
+        Ok(lines)
+    }
+    // D3 of v0.19: `(if (var-set x v) a b)` is `x = v;` then `a`, in `mode`; `b` never runs,
+    // `var-set` giving `true`.
+    fn set_then(&mut self, g: &Sexp, mode: Mode) -> R<Vec<String>> {
+        let [h, set, a, b] = g.items.as_slice() else {
+            return Err("`if` takes a test and two branches".into());
+        };
+        let mut lines = self.stmt(set)?;
+        if self.unreached {
+            let test = Sexp {
+                text: "true".into(),
+                items: vec![],
+                at: set.at,
+            };
+            let whole = Sexp {
+                text: g.text.clone(),
+                items: vec![h.clone(), test, a.clone(), b.clone()],
+                at: g.at,
+            };
+            lines.extend(match mode {
+                Mode::Statement => self.stmt(&whole)?,
+                _ => self.tail(&whole, mode)?,
+            });
+            return Ok(lines);
+        }
+        let written = assignment(&lines);
+        self.leave_out(
+            g,
+            &format!(
+                "`(if (var-set …) a b)` written `{written}` then `a`: `var-set` gives `true`, so \
+                 `b` never runs"
+            ),
+        );
+        // The line above the assignment, which the statements of `a` would take.
+        let mut out = std::mem::take(&mut self.pending);
+        out.append(&mut lines);
+        self.sequence(&mut out, &[a], mode)?;
+        Ok(out)
+    }
+    // What never runs, left out under a line that says it (D3 of v0.19).
+    fn leave_out(&mut self, g: &Sexp, reason: &str) {
+        self.migration(g, reason);
+        self.leaves_out = true;
     }
     // A branch of an `if` or a `match`: a block in `mode`.
     fn branch(&mut self, g: &Sexp, mode: Mode) -> R<String> {
@@ -2857,6 +3046,9 @@ impl<'p> Pass<'p> {
                     return Ok((format!("{f}({args})"), POSTFIX));
                 }
             }
+        }
+        if statements_last(g) {
+            return Ok((self.and_if(g, Mode::Value)?, LOOSE));
         }
         if let Some(e) = self.operator(g)? {
             return Ok(e);
@@ -3609,7 +3801,7 @@ impl<'p> Pass<'p> {
         out.extend(self.claim(g.at));
         let (pre, last) = self.hoist(g)?;
         out.extend(pre);
-        let value = if matches!(head(&last), "asserts!" | "var-set" | "map-set") {
+        let value = if gives_true(&last) {
             out.extend(self.stmt(&last)?);
             ("true".to_owned(), PRIMARY)
         } else {
@@ -3766,6 +3958,43 @@ fn flat(g: &Sexp) -> bool {
         ) || (head(s) == "begin" && s.items.len() > 2);
     });
     !found
+}
+// Whether Lucid writes a form only as statements (D2 of v0.19): an assignment, an assertion, a
+// `begin` of several forms, a `let`, or an `and` that holds one.
+fn holds_statements(g: &Sexp) -> bool {
+    match head(g) {
+        "var-set" | "asserts!" => true,
+        "begin" | "let" => g.items.len() > 2,
+        "and" => args(g).iter().any(holds_statements),
+        _ => false,
+    }
+}
+// Whether a form gives `true` whenever it returns: `var-set`, `map-set`, `asserts!`, and an
+// `and` of them.
+fn always_true(g: &Sexp) -> bool {
+    match head(g) {
+        "var-set" | "map-set" | "asserts!" => true,
+        "and" => g.items.len() > 1 && args(g).iter().all(always_true),
+        _ => false,
+    }
+}
+// A form written as statements, its value `true`: an assignment, an assertion, `map-set`, or an
+// `and` of them that holds an assignment or an assertion.
+fn gives_true(g: &Sexp) -> bool {
+    matches!(head(g), "asserts!" | "var-set" | "map-set")
+        || (head(g) == "and" && always_true(g) && holds_statements(g))
+}
+// `(and a… s)` whose last operand only, `s`, holds statements (D2 of v0.19).
+fn statements_last(g: &Sexp) -> bool {
+    let Some((last, before)) = args(g).split_last().filter(|_| head(g) == "and") else {
+        return false;
+    };
+    !before.is_empty() && holds_statements(last) && !before.iter().any(holds_statements)
+}
+// The start of an assignment written, `x =` or `x +=`, at which the line of its note stands.
+fn assignment(lines: &[String]) -> String {
+    let last = lines.last().map_or("", |l| l.as_str());
+    last.splitn(3, ' ').take(2).collect::<Vec<_>>().join(" ")
 }
 // `v?`, in parentheses when `v` binds less tightly or ends with `?` (`x??` reads as the operator
 // `??`).
@@ -4110,6 +4339,8 @@ struct Compiled {
     errors: Vec<(At, String)>,
     type_errors: Vec<(At, String)>,
     values: BTreeMap<String, Ty>,
+    // The interface that the type checker infers: what the contract publishes.
+    published: Value,
     clarity: Option<String>,
     // The integer literals with the suffix `u`, by their range, and those the type checker
     // infers `uint` when written without it.
@@ -4154,6 +4385,7 @@ fn compile(plan: &Plan, text: &str) -> Result<Compiled, Refusal> {
                 errors: failure.0.iter().map(located).collect(),
                 type_errors: vec![],
                 values: BTreeMap::new(),
+                published: Value::Null,
                 clarity: None,
                 literals: vec![],
                 uints: BTreeSet::new(),
@@ -4191,6 +4423,7 @@ fn compile(plan: &Plan, text: &str) -> Result<Compiled, Refusal> {
             .map(|d| (d.at, d.message.clone()))
             .collect(),
         values: a.typed.values.clone(),
+        published: a.typed.interface.clone(),
         clarity: a.built.map(|b| b.program.text),
         literals,
         uints,
@@ -5171,6 +5404,112 @@ mod tests {
                 refused.reason
             );
             assert_eq!(refused.line, Some(line), "{src}");
+        }
+    }
+
+    // The statements that Clarity reads as values (v0.19): an `and` that holds them, written with
+    // a statement `if` or a value `if`, its operands tested in order; one of assignments only, in
+    // order; `(asserts! (var-set …) e)` and the branch that `(if (var-set …) a b)` never takes
+    // left out under a line, unless what never runs gives the function its type, with or
+    // without the interface; a `let` as the value of an assignment, its bindings first.
+    #[test]
+    fn the_statements_that_clarity_reads_as_values_are_written_as_statements() {
+        let src = "(define-data-var n uint u0)\n\
+                   (define-data-var m (optional principal) none)\n\
+                   (define-map seen principal bool)\n\
+                   (define-private (g (k uint)) (if (< k u9) (ok (> k u1)) (err u2)))\n\
+                   (define-private (f (c bool) (k uint))\n\
+                   \x20 (begin\n\
+                   \x20   (and c (asserts! (< k u5) (err u1)))\n\
+                   \x20   (and c (> k u0) (begin (try! (g k)) (var-set n k) true))\n\
+                   \x20   (and c (try! (g k)))\n\
+                   \x20   (ok (and c (var-set n u2)))))\n\
+                   (define-public (claim (who principal))\n\
+                   \x20 (ok (and (is-none (var-get m)) (var-set m (some who)))))\n\
+                   (define-public (walk (k uint))\n\
+                   \x20 (if (and (> k u0) (let ((p (try! (g k)))) p)) (ok u1) (ok u2)))\n\
+                   (define-public (all) (ok (and (and (var-set n u1) (map-set seen tx-sender true)) (var-set n u3))))\n\
+                   (define-public (set-n (k uint))\n\
+                   \x20 (begin\n\
+                   \x20   (asserts! (> k u0) (err u4))\n\
+                   \x20   (asserts! (var-set n k) (err u5))\n\
+                   \x20   (if (var-set n (+ (var-get n) k)) (ok (var-get n)) (err u6))))\n\
+                   (define-public (take (k uint))\n\
+                   \x20 (begin\n\
+                   \x20   (var-set n (let ((old (var-get n))) (if (>= old k) (- old k) u0)))\n\
+                   \x20   (ok (var-get n))))";
+        let out = imported(src, 2, false).expect("imported");
+        let flat = out.lucid.split_whitespace().collect::<Vec<_>>().join(" ");
+        for text in [
+            "if c { require(k < 5, err(1)); }",
+            "if c && k > 0 { g(k)?; n = k; }",
+            "c && g(k)?;",
+            "return ok(if c { n = 2; true } else { false });",
+            "return ok(if m.is_none() { m = some(who); true } else { false });",
+            "let condition = if k > 0 { let p = g(k)?; p } else { false }; if condition { return \
+             ok(1); } else { return ok(2); }",
+            "n = 1; seen[tx.sender] = true; n = 3; return ok(true);",
+            "require(k > 0, err(4)); // lucidc import: `(asserts! (var-set …) e)` written `n =`, \
+             without the assertion: `var-set` gives `true`, so it never fails n = k; // lucidc \
+             import: `(if (var-set …) a b)` written `n +=` then `a`: `var-set` gives `true`, so \
+             `b` never runs n += k; return ok(n);",
+            "let old = n; n = if old >= k { old - k } else { 0 }; return ok(n);",
+        ] {
+            assert!(flat.contains(text), "{text}\n{}", out.lucid);
+        }
+        assert!(out.notes.iter().all(|n| n.kind == Kind::Migration));
+        let lines: Vec<&str> = out.lucid.lines().collect();
+        let placed: Vec<&str> = (out.notes.iter())
+            .map(|n| lines[n.lucid_line - 1].trim())
+            .collect();
+        assert_eq!(placed, ["n = k;", "n += k;"]);
+
+        // What never runs is all that gives these functions their type, an error, or a longer
+        // one: each stays in Clarity, with or without the interface; another exit gives the type
+        // of the last.
+        let src = "(define-data-var n uint u0)\n\
+                   (define-public (only) (if (var-set n u1) (ok (var-get n)) (err u9)))\n\
+                   (define-public (longer)\n\
+                   \x20 (begin\n\
+                   \x20   (asserts! (> (var-get n) u0) (err \"no\"))\n\
+                   \x20   (asserts! (var-set n u2) (err \"too long to say\"))\n\
+                   \x20   (ok true)))\n\
+                   (define-public (other)\n\
+                   \x20 (begin (asserts! (> (var-get n) u0) (err u1)) (asserts! (var-set n u2) (err u3)) (ok true)))";
+        let interface = json!({ "functions": [
+            { "name": "only", "access": "public", "args": [],
+              "outputs": { "type": { "response": { "ok": "uint128", "error": "uint128" } } } },
+            { "name": "longer", "access": "public", "args": [],
+              "outputs": { "type": { "response": { "ok": "bool",
+                  "error": { "string-ascii": { "length": 15 } } } } } },
+            { "name": "other", "access": "public", "args": [],
+              "outputs": { "type": { "response": { "ok": "bool", "error": "uint128" } } } } ] });
+        for interface in [None, Some(&interface)] {
+            let out = import(&Input {
+                source: src,
+                version: 2,
+                name: "sample",
+                interface,
+                dependencies: &[],
+                keep_names: false,
+                deployer: None,
+            })
+            .expect("imported");
+            let kept: Vec<(Option<&str>, &str)> = (out.notes.iter())
+                .filter(|n| n.kind == Kind::Clarity)
+                .map(|n| (n.definition.as_deref(), n.reason.as_str()))
+                .collect();
+            assert_eq!(
+                kept,
+                [(Some("only"), NEVER_RUNS), (Some("longer"), NEVER_RUNS)],
+                "{}",
+                out.lucid
+            );
+            assert!(
+                out.lucid.contains("require(n > 0, err(1));"),
+                "{}",
+                out.lucid
+            );
         }
     }
 }
