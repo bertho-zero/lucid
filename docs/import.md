@@ -66,7 +66,7 @@ contract Counter {
 }
 ```
 
-The first line says where the contract comes from. Each `// lucidc import:` line marks what to read against the original, here `block-height` migrated twice ([Migrations](#migrations)). The code that the original ran at deployment is now `init` ([Code run at deployment](#code-run-at-deployment)). These are `//` comments, which the published Clarity does not carry.
+The first line says where the contract comes from. Each `// lucidc import:` line marks what to read against the original, here `block-height` migrated twice ([Migrations](#migrations)). The code that the original ran at deployment is in `init` ([Code run at deployment](#code-run-at-deployment)). These are `//` comments, which the published Clarity does not carry.
 
 A file takes these options:
 

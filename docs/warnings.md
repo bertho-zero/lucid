@@ -603,7 +603,7 @@ public fn execute(target: Trait<proposal>): Result<bool, uint> {
 
 The closest `@allow` silences the warning, and one that silences nothing is flagged by [`unused-allow`](#unused-allow). A warning on a declaration outside a function, a variable or a map, is silenced before `contract`. `@allow` takes several names, and a name that is no warning is an error. A lint of Clarinet is silenced the same way, `@allow(clarinet:noop)`.
 
-For a whole project, the `allow` field of `lucid.json` silences a warning in every contract, and `deny_warnings` no longer blocks on it:
+For a whole project, the `allow` field of `lucid.json` silences a warning in every contract, and `deny_warnings` does not block on it:
 
 ```json
 "allow": ["unused-private"]

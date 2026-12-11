@@ -1,16 +1,8 @@
 # The mainnet, imported
 
-What [`lucidc import`](import.md) gives on the contracts deployed on Stacks mainnet, measured with the compiler of v0.18 on a sample of 2,000 families of contracts. An estimated 93.7 % of the families import with no `clarity` block, and 96.9 % of the deployments; none fails for a fault of the import, and in the simnet 1,816 of 1,827 behave as their original on every call generated.
+What [`lucidc import`](import.md) gives on the contracts deployed on Stacks mainnet, measured with lucidc 0.18.0 on a sample of 2,000 families of contracts. An estimated 93.7 % of the families import with no `clarity` block, and 96.9 % of the deployments; none fails for a fault of the import, and in the simnet 1,816 of 1,827 behave as their original on every call generated.
 
 A family is a template: the deployments whose sources differ only by their literals, a name or an amount. Mainnet holds 140,621 successful deployments in 20,950 families, and a few templates weigh most: the 200 largest families hold 70.5 % of the deployments, the largest alone 44,458. Each figure is given both ways, by families and by deployments. The figures are aggregates: no contract of mainnet is quoted or named here, and the repository holds none of their sources.
-
-Against v0.17, on the same families: the import now writes the code that a contract runs at deployment in [`init`](contracts.md#code-run-at-deployment), and an `as-contract` whose response is read as `as contract … !`, which v0.17 kept in blocks; `lucidc build` now funds the deployers of the dependencies in the chain of its check.
-
-| | v0.17 | v0.18 |
-|---|---:|---:|
-| Families imported with no `clarity` block | 78.1 % | **93.7 %** |
-| Deployments imported with no `clarity` block | 43.1 % | **96.9 %** |
-| Projects imported that Clarinet cannot validate | 160 | 56 |
 
 ## In short
 
@@ -21,7 +13,7 @@ Against v0.17, on the same families: the import now writes the code that a contr
 | Refused: no exact form in Clarity 7 | 4.0 % (3.2–5.1) | 1.7 % | 74 |
 | Not imported: a fault of `lucidc import` | 0.0 % (0.0–0.2) | 0.0 % | 0 |
 
-Of 1,902 families measured, 1,828 import, with the interface of their original ([Does the Lucid behave as the original?](#does-the-lucid-behave-as-the-original)). The largest templates run code at deployment, which is now in `init`: the deployments import whole even more often than the families.
+Of 1,902 families measured, 1,828 import, with the interface of their original ([Does the Lucid behave as the original?](#does-the-lucid-behave-as-the-original)). The largest templates run code at deployment, which the import writes in [`init`](contracts.md#code-run-at-deployment): the deployments import whole even more often than the families.
 
 By the version of Clarity of the original:
 
@@ -78,8 +70,6 @@ What has no exact form in Clarity 7 refuses the import, at its line, and nothing
 
 None. The import's own check accepts each of the 1,828 contracts that it writes, and the Clarity that lucidc writes for each deploys in Clarity 7, but for the sBTC token, which the simnet already holds. No definition stays in a block for a fault of the import: each block has one of the reasons [above](#what-stays-in-clarity).
 
-This run found one fault, of `lucidc build` and not of the import, which step 18f fixed: the original of a contract imported, which Clarinet fetches when a dependency calls it back, was published in the chain of the check before the dependencies that it needs, so that 20 of the projects [below](#building-offline) did not validate ([CHANGELOG.md](../CHANGELOG.md)).
-
 ## Does the Lucid behave as the original?
 
 Before it writes anything, the import compares the interface that the type checker gives the Lucid with the original's: the 1,828 contracts imported have the interface of their original. In the simnet, each original was deployed in its epoch and its version of Clarity, and the Clarity that lucidc wrote in epoch 4.1, at the same address and with the same dependencies; every public and read-only function was then called on both with generated arguments.
@@ -127,9 +117,9 @@ The Lucid is not at fault: lucidc refuses none of the 56, and the simnet validat
 ## How it was measured
 
 - **The archive.** Every deployment of mainnet up to block 9,676,252 (December 8, 2026), as Hiro's API returns it: 140,621 successful, in 20,950 families. It is kept outside the repository, with the scripts that read it.
-- **The sample.** The 200 largest families (99,171 deployments), all measured, and 1,800 drawn at random among the 20,750 others with Python's `random.Random("v017-sample").sample`, the sample of v0.17. One contract per family, its first deployment. 98 families are left out: 95 whose original does not deploy in a fresh simnet, and 3 boot contracts; the estimates assume that they would import as the others.
+- **The sample.** The 200 largest families (99,171 deployments), all measured, and 1,800 drawn at random among the 20,750 others with Python's `random.Random("v017-sample").sample`. One contract per family, its first deployment. 98 families are left out: 95 whose original does not deploy in a fresh simnet, and 3 boot contracts; the estimates assume that they would import as the others.
 - **The node.** Each contract of the sample and every contract that it names, transitively, 6,853 in all, deployed in mainnet order in one simnet of the Clarinet SDK 4.2.0, each in its epoch and version of Clarity, which gives its interface; then served from disk as a Stacks node serves them.
-- **The import.** `lucidc import ADDRESS.name --api file://…`, by lucidc built from the v0.18 branch at step 18f, then `lucidc build` in the folder written, with Clarinet 4.2.0, with no network; a build that Clarinet stops to fetch a contract from Hiro's API is built again with it. A project that Clarinet cannot validate is built again without Clarinet, and the dependency that its errors name is read.
+- **The import.** `lucidc import ADDRESS.name --api file://…`, by lucidc 0.18.0, then `lucidc build` in the folder written, with Clarinet 4.2.0, with no network; a build that Clarinet stops to fetch a contract from Hiro's API is built again with it. A project that Clarinet cannot validate is built again without Clarinet, and the dependency that its errors name is read.
 - **The round trip.** Two simnets with the same dependencies, deployed in mainnet order: the original in its epoch and version, the Clarity of lucidc in epoch 4.1, at the same address. The events of the two deployments and the data variables right after them are compared; then each public and read-only function is called twice, by the deployer and by another account, with four values for each scalar type, an empty and a one-element list, `none` and `some`, then the read-only functions once more. The results, the events and the STX balances are compared, the timestamps masked.
 - **The estimates.** Over the families: the 200 largest as measured, and the share of the random families applied to the 20,750 others, with its 95 % Wilson interval. Over the deployments: each family weighted by its size, the random families by a ratio estimate.
 

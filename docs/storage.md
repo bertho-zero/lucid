@@ -148,7 +148,7 @@ Vault.luc:9:9: warning[unchecked-insert]: `owners.insert(id, tx.sender)` writes 
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
-`m.set(k, v)`, which older code writes, is the write of `m[k] = v;` as an expression that always returns `true`.
+`m.set(k, v)` is the write of `m[k] = v;` as an expression that always returns `true`.
 
 ## Completing a tuple: the spread
 
