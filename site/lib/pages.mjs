@@ -99,8 +99,8 @@ function importBar(L) {
 }
 
 // A function of a contract of the corpus and the Lucid that `lucidc import` wrote for it
-// (lib/imported.mjs), one pane above the other: the import's notes are lines too long to face the
-// original. Each pane keeps the line numbers of its file.
+// (lib/imported.mjs), one pane above the other: their lines, and the import's notes more so, are
+// too long to face each other. Each pane keeps the line numbers of its file.
 function conversion(d, L) {
   const c = d.conversion, f = why.reason.figure;
   const pane = (name, file, ls) => `<section class="lx-convert__pane" aria-label="${esc(name)}">

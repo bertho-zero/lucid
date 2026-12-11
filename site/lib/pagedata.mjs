@@ -24,10 +24,11 @@ function lucidFunction(source, name, file) {
   }
   return { first: at + 1, text: all.slice(at, last + 1) };
 }
-// A top-level form of a Clarity file that starts with `head`, to its closing parenthesis.
+// A top-level form of a Clarity file whose line starts with `head` then a space, a `)` or its end,
+// to its closing parenthesis.
 function clarityForm(source, head, file) {
   const all = source.split('\n');
-  const at = need(all.findIndex(l => l.startsWith(head)) + 1, `${head} in ${file}`) - 1;
+  const at = need(all.findIndex(l => l.startsWith(head) && /^(?:\s|\)|$)/.test(l.slice(head.length))) + 1, `${head} in ${file}`) - 1;
   let depth = 0, last = at;
   for (; last < all.length; last++) {
     for (const ch of all[last].replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/;;.*$/, '')) depth += ch === '(' ? 1 : ch === ')' ? -1 : 0;
@@ -120,7 +121,7 @@ async function build() {
   const isNote = l => /^\s*\/\/ lucidc import: /.test(l);
   const conversion = {
     ...imp,
-    clarity: await numbered(clarityForm(read(imp.original), `(define-public (${imp.shown} `, imp.original), 'clarity'),
+    clarity: await numbered(clarityForm(read(imp.original), `(define-public (${imp.shown}`, imp.original), 'clarity'),
     lucid: (await numbered(importedLucid, 'lucid')).map((l, i) => ({ ...l, note: isNote(importedLucid.text[i]) })),
   };
 

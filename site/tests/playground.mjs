@@ -559,13 +559,15 @@ try {
   // The conversion: the original's function, and the Lucid that lucidc import writes for it.
   const importedDir = join(scratch, 'imported-why');
   execFileSync(LUCIDC, ['import', join(repo, IMPORTED.original), '--clarity-version', String(IMPORTED.clarityVersion), '--name', IMPORTED.name,
-    ...Object.entries(IMPORTED.deps).flatMap(([n, f]) => ['--dep', `${n}=${join(repo, f)}`]), '--out', importedDir], { stdio: ['ignore', 'pipe', 'pipe'] });
-  const importedLucid = readFileSync(join(importedDir, 'src', 'ExecutorDao.luc'), 'utf8').split('\n');
-  const fnAt = importedLucid.findIndex(l => /^\s*public fn execute\(/.test(l));
+    '--interface', join(repo, IMPORTED.interface), ...Object.entries(IMPORTED.deps).flatMap(([n, f]) => ['--dep', `${n}=${join(repo, f)}`]), '--out', importedDir], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const [importedFile] = readdirSync(join(importedDir, 'src')).filter(f => f.endsWith('.luc'));
+  const importedLucid = readFileSync(join(importedDir, 'src', importedFile), 'utf8').split('\n');
+  const fnAt = importedLucid.findIndex(l => new RegExp(`^\\s*public fn ${IMPORTED.shown.replace(/-/g, '_')}\\(`).test(l));
   const fnEnd = importedLucid.findIndex((l, i) => i > fnAt && /^ {4}\}$/.test(l));
   const expectedLucid = importedLucid.slice(fnAt, fnEnd + 1).map(l => l.slice(4));
   const originalLines = read(IMPORTED.original).split('\n');
-  const clarAt = originalLines.findIndex(l => l.startsWith('(define-public (execute '));
+  const clarHead = `(define-public (${IMPORTED.shown}`;
+  const clarAt = originalLines.findIndex(l => l.startsWith(clarHead) && /^(?:\s|\)|$)/.test(l.slice(clarHead.length)));
   const clarEnd = originalLines.findIndex((l, i) => i > clarAt && l === ')');
   const decode = h => h.replace(/<[^>]+>/g, '').replace(/&#x([0-9a-f]+);/gi, (_, x) => String.fromCodePoint(parseInt(x, 16))).replace(/&#(\d+);/g, (_, x) => String.fromCodePoint(+x))
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&');
@@ -578,7 +580,8 @@ try {
   assert.deepEqual(lucidPane.map(l => l.text.replace(/^ $/, '')), expectedLucid, 'the Lucid of Why Lucid is not what lucidc import writes');
   assert.deepEqual(lucidPane.map(l => l.n), expectedLucid.map((_, i) => fnAt + 1 + i), 'the Lucid of Why Lucid does not keep the line numbers of its file');
   assert.deepEqual(lucidPane.map(l => l.note), expectedLucid.map(l => l.trimStart().startsWith('// lucidc import: ')), 'the notes of lucidc import are not the lines marked');
-  assert.ok(lucidPane.some(l => l.note), 'no note of lucidc import marked');
+  const convertCaption = whyPage.match(/<figure class="lx-convert">[\s\S]*?<figcaption>([\s\S]*?)<\/figcaption>/)?.[1] ?? '';
+  assert.equal(convertCaption.includes('marked lines'), lucidPane.some(l => l.note), 'the caption of the conversion does not speak of marked lines exactly when some are');
   const clarityPane = paneLines(`Clarity ${IMPORTED.clarityVersion}, as written`);
   assert.deepEqual(clarityPane.map(l => [l.n, l.text]), originalLines.slice(clarAt, clarEnd + 1).map((l, i) => [clarAt + 1 + i, l || ' ']), 'the Clarity of Why Lucid is not the original');
   const narrowPages = await browser.newContext({ viewport: { width: 390, height: 844 } });

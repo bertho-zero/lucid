@@ -8,14 +8,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LUCIDC, REPO } from './paths.mjs';
 
-// ExecutorDAO, written in Clarity 1 (corpus/SOURCES.md), with the two traits that it uses.
+// The staker of the Esbee DAO system, written in Clarity 6 (corpus/SOURCES.md). Its interface gives
+// the return types of its functions; the contracts that it calls, and the one that its treasury
+// calls, are given with it.
 export const IMPORTED = {
-  name: 'executor-dao',
-  original: 'corpus/executor-dao/original.clar',
-  clarityVersion: 1,
-  deps: { 'proposal-trait': 'corpus/deps/proposal-trait.clar', 'extension-trait': 'corpus/deps/extension-trait.clar' },
+  name: 'esbee-dao-bond-staker-1',
+  original: 'corpus/esbee-bond-staker/original/esbee-dao-bond-staker-1.clar',
+  clarityVersion: 6,
+  interface: 'corpus/esbee-bond-staker/original/esbee-dao-bond-staker-1.interface.json',
+  deps: {
+    'bond-treasury-1': 'corpus/esbee-bond-staker/original/bond-treasury-1.clar',
+    'iou-bond-btc-1': 'corpus/esbee-bond-staker/original/iou-bond-btc-1.clar',
+    'iou-bond-stx-1': 'corpus/esbee-bond-staker/original/iou-bond-stx-1.clar',
+    'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal': 'corpus/deps/sbtc-withdrawal.clar',
+  },
   // The function that the page shows, by its Clarity name.
-  shown: 'execute',
+  shown: 'withdraw',
 };
 
 // Runs the import in a temporary folder, removed after: the report of the command and the Lucid.
@@ -24,7 +32,7 @@ export function importExample() {
   try {
     const out = join(dir, IMPORTED.name);
     const args = ['import', join(REPO, IMPORTED.original), '--clarity-version', String(IMPORTED.clarityVersion), '--name', IMPORTED.name,
-      ...Object.entries(IMPORTED.deps).flatMap(([n, f]) => ['--dep', `${n}=${join(REPO, f)}`]), '--out', out, '--message-format', 'json'];
+      '--interface', join(REPO, IMPORTED.interface), ...Object.entries(IMPORTED.deps).flatMap(([n, f]) => ['--dep', `${n}=${join(REPO, f)}`]), '--out', out, '--message-format', 'json'];
     let report;
     try {
       report = JSON.parse(execFileSync(LUCIDC, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));

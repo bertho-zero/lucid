@@ -97,7 +97,7 @@ export const why = {
     // A contract of the corpus and the Lucid that lucidc import writes for it (lib/imported.mjs).
     figure: {
       panes: { clarity: 'Clarity $v, as written', lucid: 'Lucid, as lucidc import writes it' },
-      caption: '`execute` of ExecutorDAO, by Marvin Janssen (MIT), from the [corpus](repo:corpus/SOURCES.md). The marked lines are the import’s notes: what to read against the original.',
+      caption: '`withdraw` of the bond staker of the Esbee DAO, deployed on mainnet, by fastpool (CC0-1.0), from the [corpus](repo:corpus/SOURCES.md#the-esbee-dao-system).',
     },
   },
   never: {
