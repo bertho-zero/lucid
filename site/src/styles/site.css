@@ -20,8 +20,9 @@ body.lx-site { margin: 0; background: var(--lx-bg); color: var(--lx-ink); font-f
 .lx-top__tools { display: flex; align-items: center; gap: 0.25rem; padding-left: 1rem; border-left: 1px solid var(--lx-rule); }
 .lx-top__icon { display: inline-grid; place-items: center; width: 2.5rem; height: 2.5rem; border: 0; background: none; color: var(--lx-ink-2); border-radius: 6px; cursor: pointer; }
 .lx-top__icon:hover { color: var(--lx-ink); background: var(--lx-surface); }
-.lx-i-moon, [data-theme='dark'] .lx-i-sun { display: none; }
-[data-theme='dark'] .lx-i-moon { display: block; }
+/* The theme button shows the choice stored: auto (the system's), light or dark. */
+.lx-i-auto, .lx-i-sun, .lx-i-moon { display: none; }
+[data-theme-choice='auto'] .lx-i-auto, [data-theme-choice='light'] .lx-i-sun, [data-theme-choice='dark'] .lx-i-moon { display: block; }
 .lx-top__menu { display: none; position: relative; }
 .lx-top__menu summary { list-style: none; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; cursor: pointer; color: var(--lx-ink); }
 .lx-top__menu summary::-webkit-details-marker { display: none; }
