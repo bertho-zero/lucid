@@ -100,13 +100,26 @@ export function listed(manifest) {
 // contract names, `// Imported from SP….vault.` (step 17m).
 export const originals = (files, lists) => new Set([...lists].filter(([, e]) => e.list === 'contracts')
   .map(([path]) => /^\/\/ Imported from (S[0-9A-Z]+\.[A-Za-z][\w-]*)\.\n/.exec(files.get(path) ?? '')?.[1]).filter(Boolean));
+// The ids that a source names, `'SP….name`, or `.name` of `issuer`, the deployer of a deployed
+// contract (in a contract of the project, `.name` is a contract of the project): more than it uses,
+// a comment included (step 17n).
+export const namedIn = (text, issuer = null) => new Set([...text.matchAll(/(?:'(S[0-9A-Z]+))?\.([A-Za-z][\w-]*)/g)]
+  .flatMap(([, address, name]) => (address ?? issuer ? [`${address ?? issuer}.${name}`] : [])));
 // What *Convert all to Lucid* converts (step 17n): the deployed Clarity dependencies whose source
 // the project holds, each by its path and its id (`deps`); and the original of a contract converted
-// beside it (`left`), which leaves the project rather than converts, its Lucid being there already.
+// beside it (`left`), which leaves the project rather than converts, its Lucid being there already,
+// when no other source of the project names it. One that a source names is converted at its id
+// with the others: a contract that calls it back calls it there (step 19a), and the import of a
+// contract that names it fetches it again into the project, which lacks it.
 export function dependenciesToConvert(files, lists) {
   const kept = originals(files, lists);
   const deployed = [...lists].filter(([path, e]) => e.list === 'dependencies' && e.name.includes('.') && files.has(path)).map(([path, e]) => ({ path, id: e.name }));
-  return { deps: deployed.filter(d => !kept.has(d.id)), left: deployed.filter(d => kept.has(d.id)) };
+  const named = new Set([...lists].filter(([path]) => files.has(path)).flatMap(([path, e]) => {
+    const issuer = e.list === 'dependencies' && e.name.includes('.') ? e.name.slice(0, e.name.indexOf('.')) : null;
+    return [...namedIn(files.get(path), issuer)].filter(id => id !== e.name);
+  }));
+  const left = deployed.filter(d => kept.has(d.id) && !named.has(d.id));
+  return { deps: deployed.filter(d => !left.includes(d)), left };
 }
 // What a file of the project is, `kind`, and how the list says it, `text`.
 export function kindOf(path, text, lists, kept = new Set()) {

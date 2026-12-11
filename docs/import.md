@@ -260,6 +260,8 @@ The [playground](https://bertho-zero.github.io/lucid/playground/) runs the same 
 | *Convert to Lucid*, *In a new project* | `lucidc import` |
 | *Convert all to Lucid* | `--into` for each deployed dependency, the contracts that use others first |
 
+*Convert all to Lucid* removes from the project the original kept beside the Lucid, unless another contract of the project names it, as a dependency that calls it back does: that dependency calls the original at its id, where *Convert all to Lucid* converts it too, beside your Lucid.
+
 The tab of the Clarity of a converted contract says *same interface* while the build gives it the interface of the original, compared as the import compares them. It is computed at each build: an edit that changes the interface removes the mark. The rest of the page is described in [The playground](getting-started.md#the-playground).
 
 ## The report as JSON

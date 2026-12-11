@@ -59,7 +59,7 @@ import checkUrl from '../generated/clarinet_bg.wasm?url';
 import dataUrl from '../generated/playground.json?url';
 import wasmUrl from '../generated/lucidc.wasm?url';
 import sdkUrl from '@stacks/clarinet-sdk-wasm-browser/clarinet_sdk_bg.wasm?url';
-import { about, allowed, bare, convertAll, counted, dependenciesToConvert, deployed, esc, fileOptions, fileRows, inline, kindOf, language, listed, nameProblem, ordered, originals, plain, problemsText, readManifest, readOnly, short } from './project.js';
+import { about, allowed, bare, convertAll, counted, dependenciesToConvert, deployed, esc, fileOptions, fileRows, inline, kindOf, language, listed, nameProblem, namedIn, ordered, originals, plain, problemsText, readManifest, readOnly, short } from './project.js';
 import { zip } from './zip.js';
 
 const root = document.querySelector('[data-playground]');
@@ -1590,7 +1590,9 @@ async function convertContract(target, { form = false, deps = false, version = n
 // The contracts that use others first, the order in which Clarinet deploys them, which the import
 // refuses otherwise (its refusal puts the one refused after its user, and is never said); before
 // them, the original of a contract converted beside it out of the project, its interface kept,
-// which Clarinet cannot deploy after them (an older epoch, while the Lucid deploys in 4.1). On a
+// which Clarinet cannot deploy after them (an older epoch, while the Lucid deploys in 4.1); one that
+// another source of the project names stays, and is converted at its id with them, as `lucidc
+// import --into` converts it: a contract that calls it back calls it there (step 19a). On a
 // copy of the files, which the project takes at the end: until then the page, its build, Clarinet
 // and the storage have the project as it was, and the editor is read-only; a refusal, *Cancel* or a
 // change of the project meanwhile leaves it so. Its progress on the message line, with *Cancel*;
@@ -1602,11 +1604,7 @@ function dependenciesOf() {
 // The contracts that use others before those, each source read for the ids it names, `'SP….name`,
 // or `.name` of its deployer: more than it uses, which orders them the same.
 function usersFirst(deps, text) {
-  const named = d => {
-    const issuer = d.id.slice(0, d.id.indexOf('.'));
-    return new Set([...text(d.path).matchAll(/(?:'(S[0-9A-Z]+))?\.([A-Za-z][\w-]*)/g)].map(([, a, n]) => `${a ?? issuer}.${n}`));
-  };
-  const uses = new Map(deps.map(d => [d.id, named(d)]));
+  const uses = new Map(deps.map(d => [d.id, namedIn(text(d.path), d.id.slice(0, d.id.indexOf('.')))]));
   const order = [], left = [...deps];
   while (left.length) {
     const next = left.find(d => !left.some(o => o !== d && uses.get(o.id).has(d.id))) ?? left[0];
@@ -1693,12 +1691,13 @@ async function convertDependencies(note = '', { undo = true } = {}) {
     say(`Not converted: ${failure}`, { tone: 'error' });
     return;
   }
-  // The link of a conversion from an id, `&deps`, while it was the link of the project (step 17l).
+  // The link of a conversion from an id, `&deps`, while it was the link of the project (step 17l):
+  // its original among the dependencies taken, left or converted.
   const p = state.project, live = p?.convert?.hash === changesHash(edits());
   state.files = work;
   state.converted = converted;
   state.timings.dependencies = { took: performance.now() - started, contracts: total };
-  if (p?.convert && found.left.length) state.project = { ...p, convert: { ...p.convert, deps: true, hash: live ? changesHash(edits()) : p.convert.hash } };
+  if (p?.convert && [...found.left, ...found.deps].some(d => d.id === p.convert.id)) state.project = { ...p, convert: { ...p.convert, deps: true, hash: live ? changesHash(edits()) : p.convert.hash } };
   paintAbout();
   // The file in the editor, or the Lucid in its place; the focus, which the button had, on *Undo*.
   const active = work.has(state.active) ? state.active : lucidOf.get(state.active) ?? ordered(work.keys())[0];
