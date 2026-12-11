@@ -220,6 +220,14 @@ pub fn run(connection: &Connection, tool: PathBuf) -> Result<(), String> {
         .and_then(|w| w.inlay_hint.as_ref())
         .and_then(|i| i.refresh_support)
         .unwrap_or(false);
+    // Likewise for the semantic tokens (v0.20).
+    let refresh_tokens = params
+        .capabilities
+        .workspace
+        .as_ref()
+        .and_then(|w| w.semantic_tokens.as_ref())
+        .and_then(|t| t.refresh_support)
+        .unwrap_or(false);
     // The options of the client (v0.14, step 14b-6): `clarinetOnSave`, `true` unless `false`; the
     // inlay hints of each kind (v0.17, step 17c), `inlayHints.published` and
     // `inlayHints.bindings`, likewise.
@@ -247,6 +255,7 @@ pub fn run(connection: &Connection, tool: PathBuf) -> Result<(), String> {
         clarinet_on_save,
         hints,
         refresh,
+        refresh_tokens,
         refreshes: 0,
         touched: BTreeSet::new(),
         shutdown: false,
@@ -290,10 +299,12 @@ struct Server {
     // Whether a save runs Clarinet (the option `clarinetOnSave` of the client).
     clarinet_on_save: bool,
     // The inlay hints that the client wants; whether it asks for them again on
-    // `workspace/inlayHint/refresh`, and how many times it was asked to; the documents changed
-    // since the last analysis, whose hints the client asks for anyway.
+    // `workspace/inlayHint/refresh`, and for its semantic tokens on
+    // `workspace/semanticTokens/refresh` (v0.20), and how many times it was asked to; the
+    // documents changed since the last analysis, whose hints and tokens the client asks for anyway.
     hints: Hints,
     refresh: bool,
+    refresh_tokens: bool,
     refreshes: u64,
     touched: BTreeSet<PathBuf>,
     shutdown: bool,
@@ -579,7 +590,7 @@ impl Server {
     // each scope saved validated by Clarinet when Lucid accepts it.
     fn flush(&mut self) -> Result<(), String> {
         // Whether an open document that did not change was analysed again: the types of its
-        // inlay hints may have changed.
+        // inlay hints, and what its names are, may have changed.
         let touched = std::mem::take(&mut self.touched);
         let mut stale = false;
         for scope in std::mem::take(&mut self.dirty) {
@@ -672,11 +683,21 @@ impl Server {
                 self.publish(&file)?;
             }
         }
-        if stale && self.refresh {
+        if stale && (self.refresh || self.refresh_tokens) {
             self.refreshes += 1;
-            let id = format!("lucid-inlay-hints-{}", self.refreshes);
-            let request = Request::new(id.into(), "workspace/inlayHint/refresh".into(), ());
-            self.send(request.into())?;
+            for (asked, what, method) in [
+                (self.refresh, "inlay-hints", "workspace/inlayHint/refresh"),
+                (
+                    self.refresh_tokens,
+                    "semantic-tokens",
+                    "workspace/semanticTokens/refresh",
+                ),
+            ] {
+                if asked {
+                    let id = format!("lucid-{what}-{}", self.refreshes);
+                    self.send(Request::new(id.into(), method.into(), ()).into())?;
+                }
+            }
         }
         Ok(())
     }
@@ -3472,6 +3493,60 @@ mod tests {
         client.diagnostics(&vault, |_| true);
         assert_eq!(labels(&mut client), [": Result<uint, uint>"]);
         assert_eq!(refreshed(&client), before + 1);
+        client.stop();
+    }
+
+    // A client that asks for the semantic tokens again when told (v0.20): a change of a module
+    // analyses the contract that imports it, open, whose names may now be of another kind, a type
+    // alias become a struct; the server says so, of the tokens only, as the client asks.
+    #[test]
+    fn a_change_of_a_module_refreshes_the_tokens() {
+        let dir = tempfile::tempdir().unwrap();
+        let types = dir.path().join("Types.luc");
+        let alias = "type Amount = uint;\n";
+        fs::write(&types, alias).unwrap();
+        let main = dir.path().join("Main.luc");
+        let text = "import { Amount } from \"./Types.luc\";\n\ncontract Main {\n    \
+                    readonly fn same(a: Amount): Amount {\n        return a;\n    }\n}\n";
+        fs::write(&main, text).unwrap();
+        let capabilities = json!({"workspace": {"semanticTokens": {"refreshSupport": true}}});
+        let init = json!({"processId": null, "rootUri": uri_of(dir.path()).unwrap(), "capabilities": capabilities});
+        let mut client = Client::initialized(Path::new(NO_CLARINET), &[], init);
+        client.notify("textDocument/didOpen", opened(&main, text));
+        assert!(client.diagnostics(&main, |_| true).is_empty());
+        // The type of the token of the parameter's `Amount`.
+        let amount = |client: &mut Client| -> Option<&str> {
+            let found = client.request("textDocument/semanticTokens/full", document(&main));
+            let data: Vec<u32> = serde_json::from_value(found["data"].clone()).unwrap();
+            let rows: Vec<[u32; 5]> = data
+                .chunks(5)
+                .map(|c| [c[0], c[1], c[2], c[3], c[4]])
+                .collect();
+            let at = position(text, text.find("a: Amount").unwrap() + 3);
+            (crate::semantic::tests::decoded(&rows).iter())
+                .find(|t| t.0 == at.line && t.1 == at.character)
+                .map(|t| semantic::TYPES[t.3 as usize])
+        };
+        let refreshed = |client: &Client, method: &str| {
+            (client.requests.iter())
+                .filter(|r| r.method == method)
+                .count()
+        };
+        assert_eq!(amount(&mut client), Some("type"));
+        let tokens = "workspace/semanticTokens/refresh";
+        assert_eq!(refreshed(&client, tokens), 0);
+        // The module opened, then changed: the contract, which did not change, analysed again.
+        client.notify("textDocument/didOpen", opened(&types, alias));
+        client.diagnostics(&types, |_| true);
+        assert_eq!(amount(&mut client), Some("type"));
+        let before = refreshed(&client, tokens);
+        assert_eq!(before, 1);
+        let changed_to = "struct Amount { value: uint }\n";
+        client.notify("textDocument/didChange", changed(&types, 2, changed_to));
+        client.diagnostics(&types, |_| true);
+        assert_eq!(amount(&mut client), Some("struct"));
+        assert_eq!(refreshed(&client, tokens), before + 1);
+        assert_eq!(refreshed(&client, "workspace/inlayHint/refresh"), 0);
         client.stop();
     }
 

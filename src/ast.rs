@@ -11,9 +11,32 @@ pub struct Error {
     // (lexer.rs, `token_end`).
     pub end: Option<At>,
     pub message: String,
+    // What the error says beside its message (`Detail`). Boxed: an `Error` stays small, as deep
+    // recursions return it; 16 bytes more cost the test of a chain of 60 `&&` 190 KB of stack in
+    // a debug build, past the 2 MiB of a thread (v0.20).
+    pub detail: Option<Box<Detail>>,
+}
+#[derive(Debug, Default)]
+pub struct Detail {
     // An error of names (v0.14, step 14b-3), reported by the stage `names`, and what fixes it.
-    // Boxed: an `Error` stays small, as deep recursions return it.
-    pub names: Option<Box<Names>>,
+    pub names: Option<Names>,
+    // The code of an error that has one (diagnostics.rs, `ARITY`…; v0.20).
+    pub code: Option<&'static str>,
+}
+impl Error {
+    // What an error of names says; `None` for another error.
+    pub fn names(&self) -> Option<&Names> {
+        self.detail.as_ref()?.names.as_ref()
+    }
+    // What the error says as an error of names, which it becomes.
+    pub fn names_mut(&mut self) -> &mut Names {
+        let detail = self.detail.get_or_insert_with(Box::default);
+        detail.names.get_or_insert_with(Names::default)
+    }
+    // Its code, if it has one.
+    pub fn code(&self) -> Option<&'static str> {
+        self.detail.as_ref()?.code
+    }
 }
 // What an error of names says beside its message: a name that names nothing in scope, or that is
 // not written as its declaration.
@@ -90,6 +113,20 @@ pub fn fail_on<T>(x: &impl Spanned, msg: impl Into<String>) -> Result<T> {
         end: Some(end),
         message: msg.into(),
         ..Error::default()
+    })
+}
+// `fail` and `fail_on` for an error that has a code (diagnostics.rs, `ARITY`…). A call holds
+// no more than the `fail` it replaces in the frame of its caller, which deep recursions repeat.
+pub fn fail_coded<T>(code: &'static str, at: At, msg: impl Into<String>) -> Result<T> {
+    coded(code, fail(at, msg))
+}
+pub fn fail_on_coded<T>(code: &'static str, x: &impl Spanned, msg: impl Into<String>) -> Result<T> {
+    coded(code, fail_on(x, msg))
+}
+fn coded<T>(code: &'static str, result: Result<T>) -> Result<T> {
+    result.map_err(|mut e| {
+        e.detail.get_or_insert_with(Box::default).code = Some(code);
+        e
     })
 }
 // What a diagnostic can point at: its start and its end in the source.

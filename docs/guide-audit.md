@@ -85,7 +85,7 @@ contract Points {
 ```
 
 ```json
-{"schema":1,"type":"diagnostic","severity":"warning","name":"clarinet:unused_data_var","origin":"clarinet","message":"state variable `rate` is never assigned: a `const` would do","file":"Points.luc","range":{"start":{"line":2,"column":11,"offset":28},"end":{"line":2,"column":15,"offset":32}},"suggestions":[],"related":[],"rendered":"Points.luc:2:11: warning[clarinet:unused_data_var]: state variable `rate` is never assigned: a `const` would do\n 2 |     state rate: uint = 10;\n   |           ^^^^"}
+{"schema":1,"type":"diagnostic","severity":"warning","name":"clarinet:unused_data_var","code":"clarinet:unused_data_var","origin":"clarinet","message":"state variable `rate` is never assigned: a `const` would do","file":"Points.luc","range":{"start":{"line":2,"column":11,"offset":28},"end":{"line":2,"column":15,"offset":32}},"suggestions":[],"related":[],"rendered":"Points.luc:2:11: warning[clarinet:unused_data_var]: state variable `rate` is never assigned: a `const` would do\n 2 |     state rate: uint = 10;\n   |           ^^^^"}
 ```
 
 ## Before deploying

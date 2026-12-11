@@ -19,6 +19,7 @@ const NAV = [
   ['Guides', [
     ['Coming from Solidity', 'guide-solidity.md', '/guides/solidity/'],
     ['Coming from Clarity', 'guide-clarity.md', '/guides/clarity/'],
+    ['Testing a project', 'guide-testing.md', '/guides/testing/'],
     ['Auditing the Clarity', 'guide-audit.md', '/guides/audit/'],
     ['How Lucid is verified', 'verification.md'],
   ]],

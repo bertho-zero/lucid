@@ -40,7 +40,7 @@ $ clarinet console -m "$(lucidc build)" -e '(contract-call? .clarity-coin get-sy
 (ok "CC")
 ```
 
-Clarinet checks the project in a chain of its own: the dependencies first, in the order of their `publish_height` on mainnet, then the contracts of the project; every address that deploys there holds 100,000,000 STX, as Clarinet's `deployer` does. The build keeps the plan of that chain beside its `Clarinet.toml`: `clarinet console -d` deploys it, where without `-d` Clarinet computes a plan of its own.
+Clarinet checks the project in a chain of its own: the dependencies first, in the order of their `publish_height` on mainnet, then the contracts of the project; every address that deploys there holds 100,000,000 STX, as Clarinet's `deployer` does. The build keeps the plan of that chain beside its `Clarinet.toml`: `clarinet console -d` deploys it, where without `-d` Clarinet computes a plan of its own, as the Clarinet SDK does for tests ([A project with dependencies](guide-testing.md#a-project-with-dependencies)).
 
 A build checks each contract in stages: its syntax and its imports, its names and its translation into Clarity, its types ([What the type checker checks](types.md#what-the-type-checker-checks)), then the warnings. Clarinet then analyses the Clarity with its dependencies, and its errors and lints are placed in the Lucid source ([Error messages](#error-messages)). Nothing is written until every stage has passed. `--manifest PATH` builds the project of another folder, and `lucidc build --help` lists the other options.
 
@@ -364,7 +364,7 @@ contract Counter {
 }
 -->
 ```json
-{"schema":1,"type":"diagnostic","severity":"error","name":null,"origin":"names","message":"unknown value `totl`; close name: state variable `total` (line 2)","file":"Counter.luc","range":{"start":{"line":5,"column":17,"offset":117},"end":{"line":5,"column":21,"offset":121}},"suggestions":[{"message":"write `total`","range":{"start":{"line":5,"column":17,"offset":117},"end":{"line":5,"column":21,"offset":121}},"replacement":"total"}],"related":[{"message":"the state variable `total` is declared here","file":"Counter.luc","range":{"start":{"line":2,"column":11,"offset":29},"end":{"line":2,"column":16,"offset":34}}}],"rendered":"Counter.luc:5:17: error: unknown value `totl`; close name: state variable `total` (line 2)\n 5 |         total = totl + amount;\n   |                 ^^^^"}
+{"schema":1,"type":"diagnostic","severity":"error","name":null,"code":null,"origin":"names","message":"unknown value `totl`; close name: state variable `total` (line 2)","file":"Counter.luc","range":{"start":{"line":5,"column":17,"offset":117},"end":{"line":5,"column":21,"offset":121}},"suggestions":[{"message":"write `total`","range":{"start":{"line":5,"column":17,"offset":117},"end":{"line":5,"column":21,"offset":121}},"replacement":"total"}],"related":[{"message":"the state variable `total` is declared here","file":"Counter.luc","range":{"start":{"line":2,"column":11,"offset":29},"end":{"line":2,"column":16,"offset":34}}}],"rendered":"Counter.luc:5:17: error: unknown value `totl`; close name: state variable `total` (line 2)\n 5 |         total = totl + amount;\n   |                 ^^^^"}
 ```
 
 | Field | Content |
@@ -372,6 +372,7 @@ contract Counter {
 | `schema` | `1`. It changes only if a field changes its meaning or goes; a new field may be added, so a reader ignores the fields it does not know |
 | `severity` | `"error"` or `"warning"` |
 | `name` | The name of a warning, the one that `@allow` takes; `null` for an error |
+| `code` | What the diagnostic is, under a name that does not change when its message is reworded: the name of a warning, the code of an error that has one (below), `null` for any other error |
 | `origin` | The stage that produced the diagnostic (below) |
 | `message` | The message, as the human format writes it |
 | `file`, `range` | The file, and the `start` and `end` of what the diagnostic is about: `line` and `column` from 1, the column in characters, and `offset` in bytes from 0, `end` excluded; `null` without a position |
@@ -395,6 +396,12 @@ contract Counter {
 | `"import"` | `lucidc import`: a form of the Clarity imported that Clarity 7 cannot write, at its line, and an interface that is not the original's |
 
 A compilation stops at the first stage that refuses it, in the order of the table, so a program refused for its form has no error of `types`.
+
+| `code` | The error |
+|---|---|
+| `"arity"` | A call or a form given another number of arguments than it takes: `g(1)` for `fn g(a: uint, b: uint)`, `ok(1, 2)`, `xs.len(1)` |
+| `"default-fields"` | `x ?? d` where what `x` holds and `d` are tuples of other fields, or optionals of such tuples |
+| `"propagation-always-ok"` | `?` on a response that is always `ok(…)`, whose error type is undetermined |
 
 ## Annotations in GitHub Actions
 

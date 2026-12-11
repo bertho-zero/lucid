@@ -14,7 +14,7 @@ cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.19.0 
 
 ## Clarinet
 
-`lucidc` has [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) validate every contract it writes, so Clarinet must be in the `PATH`: a build fails without it. `--clarinet PATH`, or the `CLARINET` variable, names another binary. Clarinet also does what comes after the build: tests in simnet, the console, deployment plans.
+`lucidc` has [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) validate every contract it writes, so Clarinet must be in the `PATH`: a build fails without it. `--clarinet PATH`, or the `CLARINET` variable, names another binary. Clarinet also does what comes after the build: tests in simnet ([Testing a project](guide-testing.md)), the console, deployment plans.
 
 ## Start a project
 
@@ -86,6 +86,7 @@ The [playground](https://bertho-zero.github.io/lucid/playground/) is a project i
 - **New to Lucid and to Clarity**: [A tour of Lucid](tour.md), then the language pages, from [Contracts](contracts.md).
 - **From Solidity or TypeScript**: [Lucid for Solidity and TypeScript developers](guide-solidity.md).
 - **From Clarity**: [From Clarity to Lucid](guide-clarity.md), which also brings an existing project over.
+- **Testing a contract**: [Testing a project](guide-testing.md), with Vitest and the Clarinet SDK.
 - **Auditing a contract**: [Auditing the produced Clarity](guide-audit.md).
 - **Deploying**: [Deploying on testnet](testnet.md).
 - **Reading real contracts**: the examples of the repository, from a [capped token](../examples/Token.luc) to a [DAO](../examples/Dao.luc).

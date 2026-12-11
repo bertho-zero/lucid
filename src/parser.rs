@@ -1,4 +1,5 @@
 use crate::ast::*;
+use crate::diagnostics::ARITY;
 use crate::docs::{self, Comment, DocLine, StrayKind};
 use crate::lexer::{Kind, Lexer, Token};
 use std::collections::BTreeMap;
@@ -2784,12 +2785,12 @@ impl<'a> Parser<'a> {
             self.close_type()?;
             self.expect("(")?;
             if self.is(")") {
-                return fail(self.t.at, DECODE_ARGUMENT);
+                return fail_coded(ARITY, self.t.at, DECODE_ARGUMENT);
             }
             let buffer = self.expr(0)?;
             self.trailing_comma(")")?;
             if !self.is(")") {
-                return fail(self.t.at, DECODE_ARGUMENT);
+                return fail_coded(ARITY, self.t.at, DECODE_ARGUMENT);
             }
             self.expect(")")?;
             Decode(t, Box::new(buffer))

@@ -35,7 +35,7 @@
 // stand before its declaration, a comment on the line of a form after it, and a comment inside
 // a definition before the statement that holds it.
 use crate::ast::{At, Sexp};
-use crate::diagnostics::{Diagnostic, Stage};
+use crate::diagnostics::{Diagnostic, Stage, ARITY, DEFAULT_FIELDS, PROPAGATION_ALWAYS_OK};
 use crate::lexer::Lexer;
 use crate::types::{self, Ty};
 use crate::{analysis, modules, names, Parsed};
@@ -160,6 +160,9 @@ const NEVER_ERRS_NOTE: &str = "`try!` on a response that is never an error writt
                                error is undetermined";
 // The reason of the code run at deployment kept in blocks when lucidc refuses it in `init`.
 const IN_INIT: &str = "code run at deployment: lucidc refuses it in `init`: ";
+// The reason of a definition that lucidc refuses as Clarity 7 refuses its Clarity
+// (`clarity7_refuses`), which refuses the import.
+const AS_CLARITY_7: &str = "lucidc refuses it as Clarity 7 does: ";
 // The line above such a block (D9).
 const AS_CONTRACT_LINE: &str = "was `as-contract` (Clarity 1–3): write the allowances the body \
                                 needs";
@@ -241,10 +244,7 @@ pub fn import(input: &Input) -> Result<Imported, Refusal> {
     // A definition that lucidc refuses as Clarity 7 refuses its Clarity (step 17h): kept in a
     // block, it would not deploy.
     for (&i, reason) in &fallen {
-        let message = reason.strip_prefix("lucidc: ");
-        if let Some(m) =
-            (message.or_else(|| reason.strip_prefix(IN_INIT))).filter(|m| clarity7_refuses(m))
-        {
+        if let Some(m) = reason.strip_prefix(AS_CLARITY_7) {
             return Err(refusal(
                 Some(plan.lines.line(plan.forms[i].at)),
                 format!(
@@ -380,19 +380,12 @@ fn lucid_lines(plan: &Plan, decls: &[Decl], lucid: &str, notes: &mut [Note]) {
 }
 
 // Whether a refusal of lucidc on a definition written in Lucid is one that the analysis of
-// Clarity 7 makes of the same Clarity, which an older version admitted (step 17h): a call with
-// another number of arguments than the function takes, `default-to` whose default is a tuple
-// that the optional's does not join (Clarity 7 asks the same fields, as from epoch 4.1), `try!`
-// on a response whose error type is undetermined.
-fn clarity7_refuses(message: &str) -> bool {
-    let arity = message.starts_with('`')
-        && message.contains("` expects ")
-        && message.contains(" argument")
-        && message.contains(", found ");
-    let tuples =
-        message.starts_with("default value of `??`: expected {") && message.contains(", found {");
-    let always_ok = message.starts_with("`?` on a response that is always `ok(…)`");
-    arity || tuples || always_ok
+// Clarity 7 makes of the same Clarity, which an older version admitted (step 17h), by the code of
+// the error (v0.20): a call with another number of arguments than the function takes, `default-to`
+// whose default is a tuple that the optional's does not join (Clarity 7 asks the same fields, as
+// from epoch 4.1), `try!` on a response whose error type is undetermined.
+fn clarity7_refuses(code: Option<&str>) -> bool {
+    matches!(code, Some(ARITY | DEFAULT_FIELDS | PROPAGATION_ALWAYS_OK))
 }
 // Why a word of the source is a name that Clarity reads as a uint literal, `u` and a digit (step
 // 17i): `u1x`, which no version of Clarity reads as a name, so that only a file holds one; or a
@@ -454,7 +447,7 @@ fn fall(
     fallen: &mut BTreeMap<usize, String>,
 ) -> Result<bool, Refusal> {
     let mut more = false;
-    for (at, message) in &compiled.errors {
+    for (at, message, code) in &compiled.errors {
         let Some(decl) = written.decls.iter().find(|d| d.at <= *at && *at < d.end) else {
             return Err(refusal(
                 None,
@@ -469,7 +462,9 @@ fn fall(
             ));
         }
         // `init`: the code at deployment stays in blocks, all of it (step 18d).
-        let reason = if plan.deployment.first() == decl.forms.first() {
+        let reason = if clarity7_refuses(*code) {
+            format!("{AS_CLARITY_7}{message}")
+        } else if plan.deployment.first() == decl.forms.first() {
             format!("{IN_INIT}{message}")
         } else {
             format!("lucidc: {message}")
@@ -512,7 +507,7 @@ fn never_runs(
         let name = plan.defs[i].as_ref().map_or("", |d| d.clarity.as_str());
         let decl = whole.decls.iter().find(|d| d.forms.contains(&i));
         let refused = decl.is_none_or(|d| {
-            d.clarity || (typed.errors.iter()).any(|(at, _)| d.at <= *at && *at < d.end)
+            d.clarity || (typed.errors.iter()).any(|(at, ..)| d.at <= *at && *at < d.end)
         });
         let kept = published(compiled, name);
         if refused || kept.is_none() || kept != published(&typed, name) {
@@ -523,7 +518,7 @@ fn never_runs(
     Ok(more)
 }
 fn refused(compiled: &Compiled) -> Refusal {
-    let message = compiled.errors.first().map_or("", |(_, m)| m.as_str());
+    let message = compiled.errors.first().map_or("", |(_, m, _)| m.as_str());
     refusal(None, format!("lucidc refuses the Lucid written: {message}"))
 }
 // The line of the byte `at`, from 1.
@@ -1354,10 +1349,11 @@ impl<'a> Plan<'a> {
                 compiled
                     .type_errors
                     .iter()
-                    .find(|(at, _)| x.at <= *at && *at < x.end)
+                    .find(|(at, ..)| x.at <= *at && *at < x.end)
             });
             let reason = match error {
-                Some((_, m)) => format!("lucidc: {m}"),
+                Some((_, m, code)) if clarity7_refuses(*code) => format!("{AS_CLARITY_7}{m}"),
+                Some((_, m, _)) => format!("lucidc: {m}"),
                 None if self.interface.contains_key(&d.clarity) => {
                     "return type: its result holds a trait reference that the type checker does \
                      not name"
@@ -4363,10 +4359,10 @@ impl Migrate<'_, '_> {
 struct Compiled {
     // Whether the parser accepts the text.
     parsed: bool,
-    // The errors, by their offset in the text, and those of the type checker, which the
-    // lowering holds back while it fails.
-    errors: Vec<(At, String)>,
-    type_errors: Vec<(At, String)>,
+    // The errors, by their offset in the text, with their code, and those of the type checker,
+    // which the lowering holds back while it fails.
+    errors: Vec<(At, String, Option<&'static str>)>,
+    type_errors: Vec<(At, String, Option<&'static str>)>,
     values: BTreeMap<String, Ty>,
     // The interface that the type checker infers: what the contract publishes.
     published: Value,
@@ -4397,9 +4393,9 @@ fn compile(plan: &Plan, text: &str) -> Result<Compiled, Refusal> {
         modules.sources.open(&beside, json.to_string());
         deps.push((d.name.clone(), file));
     }
-    let located = |d: &Diagnostic| -> (At, String) {
+    let located = |d: &Diagnostic| -> (At, String, Option<&'static str>) {
         let at = d.location.as_ref().map_or(usize::MAX, |l| l.start.offset);
-        (at, d.message.clone())
+        (at, d.message.clone(), d.code)
     };
     let parsed = match Parsed::load(
         path.clone(),
@@ -4449,7 +4445,7 @@ fn compile(plan: &Plan, text: &str) -> Result<Compiled, Refusal> {
             .typed
             .errors
             .iter()
-            .map(|d| (d.at, d.message.clone()))
+            .map(|d| (d.at, d.message.clone(), d.code))
             .collect(),
         values: a.typed.values.clone(),
         published: a.typed.interface.clone(),
@@ -4557,7 +4553,7 @@ fn literals(plan: &Plan, written: &Written, compiled: &Compiled) -> String {
             o
         };
         let before = kept.len();
-        for (at, _) in &read.errors {
+        for (at, ..) in &read.errors {
             if let Some(d) = decl_of(original(*at)) {
                 kept.insert(d);
             }

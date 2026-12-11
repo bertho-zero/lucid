@@ -612,6 +612,7 @@ impl Modules {
                 end,
                 message,
                 severity: crate::typer::Severity::Warning(name),
+                code: None,
             };
             self.warnings
                 .push(crate::located(path, source, &diagnostic));

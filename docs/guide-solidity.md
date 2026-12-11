@@ -33,7 +33,7 @@ contract Counter {
     (ok (var-get count))))
 ```
 
-A `public fn` is an external function that may write; a `readonly fn` is a `view`; a `private fn` is internal. `print` is the event. A `trait` is an `interface`, which a contract `implements` and a parameter of type `Trait<I>` receives ([Traits](imports.md#traits)). Tests keep their language: the Clarinet SDK runs the published Clarity from TypeScript.
+A `public fn` is an external function that may write; a `readonly fn` is a `view`; a `private fn` is internal. `print` is the event. A `trait` is an `interface`, which a contract `implements` and a parameter of type `Trait<I>` receives ([Traits](imports.md#traits)). Tests keep their language: the Clarinet SDK runs the published Clarity from TypeScript ([Testing a project](guide-testing.md)).
 
 ## The constructor is `init`
 

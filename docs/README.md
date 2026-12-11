@@ -16,6 +16,7 @@
 |---|---|
 | [Coming from Solidity](guide-solidity.md) | What carries over, and what differs on Stacks: calls back into a contract, loops, post-conditions, `contract.caller` and `tx.sender`, maps, responses, integers, principals |
 | [Coming from Clarity](guide-clarity.md) | The Lucid of each Clarity form, and how to bring an existing project over |
+| [Testing a project](guide-testing.md) | Vitest and the Clarinet SDK on the build of `lucidc build`: the setup, a first test, the names and values of Lucid in a test, other senders, blocks, events, balances, a project with dependencies |
 | [Auditing the Clarity](guide-audit.md) | Where the Clarity is, how to read it against its source, what to check before deploying, how to compare two builds, and a project with the contract deployed |
 | [How Lucid is verified](verification.md) | What each check establishes and what was measured: the concordance oracle, mutations, the corpus, the cost of the Clarity Coin transfer, each suite, the documentation, the coverage matrix |
 

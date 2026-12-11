@@ -614,6 +614,7 @@ impl<'a> Lint<'a> {
             end: end.max(at),
             message,
             severity: Severity::Warning(name),
+            code: None,
         });
     }
     // Puts the `@allow` written before a contract, a function or a statement in force; `close`
@@ -2477,6 +2478,7 @@ pub fn relay(
             end: end.max(at + 1),
             message,
             severity: Severity::Warning(name),
+            code: None,
         };
         // A form flagged twice (a struct of one field, at each type that names it) is one warning.
         let repeated = out.iter().any(|o| {
@@ -2519,6 +2521,7 @@ pub fn relay(
                         a.name
                     ),
                     severity: Severity::Warning(UNUSED_ALLOW),
+                    code: None,
                 });
             }
         }

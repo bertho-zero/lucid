@@ -1,0 +1,57 @@
+// A definition can take the name of a keyword of a Clarity type, `optional`, or with @name `uint`:
+// Clarity's definition sorter reads the keyword in a type, `(optional uint)`, as a mention of
+// that definition. The copy that checks the annotations writes no witness of a type that names
+// one, which would close a cycle that the contract does not hold: each function reads a value
+// annotated with its own name. No warning (compiled with --deny-warnings).
+// clarity: (define-constant LIMIT (some u5))
+// clarity: (define-read-only (optional) (default-to u0 LIMIT))
+// clarity: (define-read-only (string-ascii) NAME)
+// clarity: (define-read-only (int) (let ((n 2)) (- n)))
+// clarity: (define-read-only (uint) (let ((n (optional))) (+ n u1)))
+contract Keywords {
+    const LIMIT: uint? = some(5);
+    const PAID: Result<uint, uint> = ok(1);
+    const BYTES: Buff<2> = 0x0102;
+    const NAME: Ascii<3> = "abc";
+    const TEXT: Utf8<3> = u"abc";
+    const FLAG: bool = true;
+    const OWNER: principal = tx.sender;
+
+    readonly fn optional(): uint {
+        return LIMIT ?? 0;
+    }
+
+    readonly fn response(): bool {
+        return PAID.is_ok();
+    }
+
+    readonly fn buff(): Buff<2> {
+        return BYTES;
+    }
+
+    readonly fn string_ascii(): Ascii<3> {
+        return NAME;
+    }
+
+    readonly fn string_utf8(): Utf8<3> {
+        return TEXT;
+    }
+
+    @name("bool") readonly fn flag(): bool {
+        return FLAG;
+    }
+
+    @name("principal") readonly fn owner(): principal {
+        return OWNER;
+    }
+
+    @name("int") readonly fn signed(): int {
+        let n = 2;
+        return -n;
+    }
+
+    @name("uint") readonly fn unsigned(): uint {
+        let n: uint = optional();
+        return n + 1;
+    }
+}

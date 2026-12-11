@@ -1,3 +1,4 @@
+use crate::diagnostics::ARITY;
 use crate::docs::{self, Mode};
 use crate::names::{self, Externals, Interface};
 use crate::typer::Typed;
@@ -1641,19 +1642,21 @@ impl<'a> Lower<'a> {
     // is not written as its declaration; the stage `names` reports it.
     fn names_error(x: &impl Spanned, message: impl Into<String>) -> Error {
         let (at, end) = x.span();
-        Error {
+        let mut e = Error {
             at,
             end: Some(end),
             message: message.into(),
-            names: Some(Box::default()),
-        }
+            ..Error::default()
+        };
+        e.names_mut();
+        e
     }
     // `e`, with the declaration that its message names, the `label` `spelled` declared at `decl`,
     // as a related place; and, when `write`, `spelled` as the text to write in place of the name.
     fn naming(&self, mut e: Error, label: &str, spelled: &str, decl: At, write: bool) -> Error {
         let end = crate::lexer::Lexer::token_end(self.src, decl);
         let what = format!("the {label} {} is declared here", names::code(spelled));
-        let names = e.names.get_or_insert_with(Box::default);
+        let names = e.names_mut();
         names.related = Some((decl, end, what));
         if write {
             names.replacement = Some(spelled.to_owned());
@@ -1662,7 +1665,7 @@ impl<'a> Lower<'a> {
     }
     // Whether the error suggests a name to write.
     fn suggests(e: &Error) -> bool {
-        e.names.as_ref().is_some_and(|n| n.replacement.is_some())
+        e.names().is_some_and(|n| n.replacement.is_some())
     }
     // The one declaration close to `n`, a name that names nothing (v0.14, step 14b-3): among the
     // bindings in scope, if `locals`, and the definitions of the contract whose role is in
@@ -1718,7 +1721,7 @@ impl<'a> Lower<'a> {
             Some(free) if FREE.contains(&free) => {
                 let message = format!("{message}; close name: `{free}` of the standard library");
                 let mut error = Self::names_error(n, message);
-                error.names.get_or_insert_with(Box::default).replacement = Some(free.to_owned());
+                error.names_mut().replacement = Some(free.to_owned());
                 error
             }
             Some(_) => self.unknown(n, message, None, &[Role::Function]),
@@ -2108,12 +2111,13 @@ impl<'a> Lower<'a> {
             }
             Type::Named(n) | Type::Alias(n) => {
                 let Some(named) = self.aliases.get(n).cloned() else {
-                    return Err(Error {
+                    let mut e = Error {
                         at,
-                        end: None,
                         message: format!("unknown type `{n}`"),
-                        names: Some(Box::default()),
-                    });
+                        ..Error::default()
+                    };
+                    e.names_mut();
+                    return Err(e);
                 };
                 if !open.insert(n.clone()) {
                     return fail(
@@ -2246,6 +2250,27 @@ impl<'a> Lower<'a> {
             .map(|(n, t)| Ok(list(at, vec![atom(at, n.clarity()), self.ty(t, at)?])))
             .collect()
     }
+    // Whether Clarity's definition sorter reads a definition of the contract in the Clarity type
+    // `ty` (v0.20): it takes a keyword of a type, `optional` in `(optional uint)` or `uint`, for a
+    // mention of the definition of that name, and the field of a tuple for none (recursion.rs). A
+    // witness of that type, called in a definition that the one named reaches, would close a cycle
+    // that the contract does not hold (`detected interdependent functions`, found in 16e).
+    fn names_definition(&self, ty: &Form) -> bool {
+        match &ty.body {
+            Body::Atom(a) => self
+                .globals
+                .get(a)
+                .is_some_and(|s| s.role != Role::Contract),
+            Body::List(v) if v.first().is_some_and(|head| is_atom(head, "tuple")) => {
+                v[1..].iter().any(|field| match &field.body {
+                    Body::List(pair) => pair.get(1).is_some_and(|t| self.names_definition(t)),
+                    _ => false,
+                })
+            }
+            Body::List(v) => v.iter().any(|f| self.names_definition(f)),
+            Body::Raw(_) => false,
+        }
+    }
     // Witnesses run only through static analysis in a separate temporary contract.
     // The exported contract never calls a witness or pays for one.
     fn witness(&mut self, at: At, t: &Type) -> Result<String> {
@@ -2257,10 +2282,12 @@ impl<'a> Lower<'a> {
             .push(app(at, "define-private", vec![sig, atom(at, "true")]));
         Ok(name)
     }
+    // A value checked against its annotation, in the probe: given to a witness. A witness whose
+    // type names a definition of the contract is left out: the value is written alone.
     fn annotated(&mut self, at: At, t: Option<&Type>, e: Form) -> Result<Form> {
         let Some(t) = t else { return Ok(e) };
-        if !self.check {
-            self.ty(t, at)?;
+        let ty = self.ty(t, at)?;
+        if !self.check || self.names_definition(&ty) {
             return Ok(e);
         }
         let witness = self.witness(at, t)?;
@@ -3416,7 +3443,8 @@ impl<'a> Lower<'a> {
             return fail_on(&property, Self::unknown_property(row, property));
         };
         let [height] = args else {
-            return fail_on(
+            return fail_on_coded(
+                ARITY,
                 &written_family,
                 format!(
                     "`{form}` expects 1 argument ({parameter}), found {}",
@@ -3509,7 +3537,8 @@ impl<'a> Lower<'a> {
             } else {
                 format!("{least} or {}", plural(most))
             };
-            return fail_on(
+            return fail_on_coded(
+                ARITY,
                 &method,
                 format!(
                     "`{written}` expects {expected} ({}), found {}",
@@ -3565,7 +3594,8 @@ impl<'a> Lower<'a> {
             let (lucid, clarity, parameters) = AS_MAX_LEN;
             self.available(at, clarity, Some(&format!("x.{lucid}({parameters})")))?;
             let [bound] = args else {
-                return fail_on(
+                return fail_on_coded(
+                    ARITY,
                     &method,
                     format!(
                         "`{lucid}({parameters})` expects 1 argument, the wanted maximum \
@@ -3595,7 +3625,8 @@ impl<'a> Lower<'a> {
         // (`!`, `?? return`, `?? d`) are lowered where they are written.
         if let Some(err) = side_method(base, method) {
             if !args.is_empty() {
-                return fail_on(
+                return fail_on_coded(
+                    ARITY,
                     &method,
                     format!("`{method}()` expects 0 arguments, found {}", args.len()),
                 );
@@ -3645,7 +3676,8 @@ impl<'a> Lower<'a> {
         };
         self.available(at, clarity, Some(&format!("x.{}({})", row.0, row.2)))?;
         if args.len() != arity(row.2) {
-            return fail_on(
+            return fail_on_coded(
+                ARITY,
                 &method,
                 format!(
                     "`{}({})` expects {}, found {}",
@@ -3916,7 +3948,8 @@ impl<'a> Lower<'a> {
                 "filter" => "1 argument, the function that decides".to_owned(),
                 _ => "2 arguments, the function then the initial value".to_owned(),
             };
-            return fail_on(
+            return fail_on_coded(
+                ARITY,
                 &method,
                 format!("`{shown}` expects {expected}, found {}", args.len()),
             );
@@ -4466,7 +4499,8 @@ impl<'a> Lower<'a> {
             let what = if role == Role::Ft { "amount" } else { "ids" };
             if let Some(token) = own(role)? {
                 if given.len() != 2 {
-                    return fail(
+                    return fail_coded(
+                        ARITY,
                         at,
                         format!(
                             "`{lucid}` on the token `{token}` of this contract expects 2 \
@@ -4501,7 +4535,8 @@ impl<'a> Lower<'a> {
                 );
             }
             if given.len() != 3 {
-                return fail(
+                return fail_coded(
+                    ARITY,
                     at,
                     format!(
                         "`{lucid}` expects 3 arguments ({parameters}) or, for a token \
@@ -4555,18 +4590,20 @@ impl<'a> Lower<'a> {
                     );
                 }
             }
-        } else if given.len() != arity(parameters) || (parameters.is_empty() && a.args.is_some()) {
+        } else if parameters.is_empty() && a.args.is_some() {
             return fail(
                 at,
-                if parameters.is_empty() {
-                    format!("`{lucid}` is written without parentheses or arguments")
-                } else {
-                    format!(
-                        "`{shown}` expects {}, found {}",
-                        plural(arity(parameters)),
-                        given.len()
-                    )
-                },
+                format!("`{lucid}` is written without parentheses or arguments"),
+            );
+        } else if given.len() != arity(parameters) {
+            return fail_coded(
+                ARITY,
+                at,
+                format!(
+                    "`{shown}` expects {}, found {}",
+                    plural(arity(parameters)),
+                    given.len()
+                ),
             );
         }
         let mut forms = vec![];

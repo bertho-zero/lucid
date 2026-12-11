@@ -113,7 +113,7 @@ Lucid adds a syntax, and the tools that check it:
 - doc comments whose names and errors the compiler checks;
 - a formatter, `lucidc fmt`, and a language server, `lucidc lsp`.
 
-It never adds a runtime, a hidden call or a guessed default. Tests in simnet, deployment plans and the console stay Clarinet's: `lucidc build` writes the Clarity and the `Clarinet.toml` they use, with the simnet plan of its check. [Why Lucid](https://bertho-zero.github.io/lucid/why/) sets each form beside its Clarity, and lists what was proposed and refused.
+It never adds a runtime, a hidden call or a guessed default. Tests in simnet, deployment plans and the console stay Clarinet's: `lucidc build` writes the Clarity and the `Clarinet.toml` they use, with the simnet plan of its check ([Testing a project](https://bertho-zero.github.io/lucid/guides/testing/)). [Why Lucid](https://bertho-zero.github.io/lucid/why/) sets each form beside its Clarity, and lists what was proposed and refused.
 
 ## Limits
 
@@ -125,7 +125,7 @@ It never adds a runtime, a hidden call or a guessed default. Tests in simnet, de
 
 ## Learn more
 
-- [The documentation](https://bertho-zero.github.io/lucid/docs/), in the repository as [docs/](docs/README.md): the language, the compiler, the guides from Solidity and from Clarity, and [how Lucid is verified](docs/verification.md).
+- [The documentation](https://bertho-zero.github.io/lucid/docs/), in the repository as [docs/](docs/README.md): the language, the compiler, the guides from Solidity and from Clarity, [testing a project](docs/guide-testing.md), and [how Lucid is verified](docs/verification.md).
 - [The playground](https://bertho-zero.github.io/lucid/playground/): the compiler in the browser, with Clarinet's check and the Clarinet SDK.
 - [The specification](SPEC.md), the [roadmap](PLAN.md) and the [changelog](CHANGELOG.md).
 - [Contributing](CONTRIBUTING.md): the build, the checks that every change passes, and the invariants it keeps. [Security](SECURITY.md): a miscompilation that can lose funds is reported privately.

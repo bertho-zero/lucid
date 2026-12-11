@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 329 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 331 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,371 names that the compiler resolves designates the same declaration in the index of the language server.
@@ -103,6 +103,10 @@ The example DAO runs only the proposals it should. `tests/dao.mjs` builds the ex
 ### Templates
 
 The templates of `lucidc new` stay the examples. `tests/new.mjs` writes each template into a temporary folder, builds it with `--deny-warnings`, without a warning, and compares its Clarity with `examples/clarity/` byte for byte, and its sources with the layout of `lucidc fmt`. A folder that is not empty and an unknown template are refused.
+
+### Testing a project
+
+The TypeScript of [Testing a project](guide-testing.md) runs as the page says. `tests/vitest.mjs` writes each block of the page marked `file=PATH` into a project of `lucidc new`, adds the contract of the page to its manifest, then runs its `npm test`: `lucidc build`, then Vitest on the manifest that the build prints, with the packages of `tests/`, which must be the versions that the page pins. The 7 tests of the page pass, and a build that fails runs none.
 
 ### Projects
 
@@ -256,7 +260,7 @@ Twenty-five refusals are checked, each at its position.
 
 ### Naming
 
-Names are published as [Naming](naming.md) says, and called by those names. The suite builds [Vault.luc](../tests/naming/Vault.luc), [Client.luc](../tests/naming/Client.luc) and a Clarity dependency, then calls their functions in simnet under their kebab-case names and under the names that `@name` publishes, and makes three calls between contracts: to a Lucid contract, to the Clarity dependency, and through a trait. [naming/invalid](../tests/naming/invalid) holds 51 refused programs, and [naming/valid](../tests/naming/valid) five accepted ones, compiled with `--deny-warnings`, of which 39 fragments of Clarity are checked; among them, fields in capitals declared and read as written, from a struct and from a Clarity dependency, and the names of other contracts in mixed case as they publish them, a contract, a function and a trait.
+Names are published as [Naming](naming.md) says, and called by those names. The suite builds [Vault.luc](../tests/naming/Vault.luc), [Client.luc](../tests/naming/Client.luc) and a Clarity dependency, then calls their functions in simnet under their kebab-case names and under the names that `@name` publishes, and makes three calls between contracts: to a Lucid contract, to the Clarity dependency, and through a trait. [naming/invalid](../tests/naming/invalid) holds 51 refused programs, and [naming/valid](../tests/naming/valid) six accepted ones, compiled with `--deny-warnings`, of which 44 fragments of Clarity are checked; among them, fields in capitals declared and read as written, from a struct and from a Clarity dependency, the names of other contracts in mixed case as they publish them, a contract, a function and a trait, and functions named like the keywords of Clarity's types, `optional`, `buff`, `uint` through `@name`, each reading a value annotated with its type, which Clarinet's check of the annotations accepts.
 
 ### Type errors
 
@@ -275,10 +279,11 @@ The JSON format says exactly what the human format says. `tests/messages.mjs` co
 - the same exit status and standard output, each JSON line a complete object of schema 1, its `rendered` texts the human output;
 - each range within its file, its lines and columns in agreement with its offsets;
 - the `origin` of each diagnostic: a warning from `lint` or `clarinet`, a type error from `types`, the other refusals from the syntax, the imports, the names or the lowering;
+- the `code` of each diagnostic: the name of a warning; for an error, one of the codes of [Diagnostics as JSON](project.md#diagnostics-as-json), or none;
 - `suggestions` and `related`, errors without a position, the errors of a manifest at their place in it, a project, and one diagnostic of each stage but `format`, which no source is known to cause;
 - the problem matcher of the continuous integration, which reads each human first line as its JSON says.
 
-In this edition, 591 diagnostics, 583 of them with a range.
+In this edition, 591 diagnostics, 583 of them with a range, and 9 errors with a code.
 
 ### Recovery after a syntax error
 
@@ -363,9 +368,9 @@ The suite also refuses the 8 lines that cannot be published, at their position, 
 
 ## Documentation
 
-The output shown in the guide is the output of the compiler. `tests/docs.mjs` compiles every Lucid program of README.md, SPEC.md and docs/, and compares it with the Clarity and the diagnostics shown next to it; a program shown without diagnostics must compile without a warning ([Documentation snippets](testing.md#documentation-snippets)). In this edition, the 30 pages hold 112 programs compiled, 8 refused as shown, 57 programs not shown whose diagnostics are, and 2 files that others import; 168 forms of Clarity and 68 blocks of diagnostics are compared exactly, two of them as JSON; 10 examples of [Formatting](formatting.md) are formatted as shown; 1 fragment is not compiled.
+The output shown in the guide is the output of the compiler. `tests/docs.mjs` compiles every Lucid program of README.md, SPEC.md and docs/, and compares it with the Clarity and the diagnostics shown next to it; a program shown without diagnostics must compile without a warning ([Documentation snippets](testing.md#documentation-snippets)). In this edition, the 31 pages hold 114 programs compiled, 8 refused as shown, 57 programs not shown whose diagnostics are, and 2 files that others import; 168 forms of Clarity and 68 blocks of diagnostics are compared exactly, two of them as JSON; 10 examples of [Formatting](formatting.md) are formatted as shown; 1 fragment is not compiled.
 
-Not checked, and counted with their reason: 1 block of errors of the command line, the 2 Clarity contracts that [Importing a Clarity contract](import.md) imports, and 53 blocks of commands, transcripts, grammar, JSON, YAML, TOML and Lua. Among them are the outputs of `lucidc build` and `lucidc build --check`, whose paths are absolute; those of `lucidc deps add`, `lucidc deps check` and `lucidc verify`, which read the network; and the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks.
+Not checked, and counted with their reason: 1 block of errors of the command line, the 2 Clarity contracts that [Importing a Clarity contract](import.md) imports, and 62 blocks of commands, transcripts, grammar, JSON, YAML, TOML, Lua and TypeScript. Among them are the outputs of `lucidc build` and `lucidc build --check`, whose paths are absolute; those of `lucidc deps add`, `lucidc deps check` and `lucidc verify`, which read the network; the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks; and the TypeScript and the JSON of [Testing a project](guide-testing.md), which `tests/vitest.mjs` runs ([Testing a project](#testing-a-project)).
 
 ## Coverage matrix
 

@@ -731,6 +731,7 @@ impl Report<'_> {
             end,
             message,
             severity: Severity::Error,
+            code: None,
         }
     }
     // A cycle of calls, or of definitions that read each other, at the link that closes it.

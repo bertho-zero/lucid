@@ -94,6 +94,15 @@ function labelFormatted(body) {
   }
 }
 
+// A block that is a file of the page, ```ts file=PATH (the docs suite and tests/vitest.mjs write
+// it at PATH): on the site, titled with its path.
+function titleFiles(body) {
+  for (let i = 0; i < body.length; i++) {
+    const file = body[i].match(/^```\w+\s.*\bfile=(\S+)/);
+    if (file) body[i] += ` title="${file[1]}"`;
+  }
+}
+
 let links = 0;
 for (const page of BUILT) {
   const lines = readFileSync(join(DOCS, page.file), 'utf8').split('\n');
@@ -111,6 +120,7 @@ for (const page of BUILT) {
     return out;
   });
   labelFormatted(body);
+  titleFiles(body);
   if (page.file === 'verification.md') insertGrid(body);
   if (page.file === 'warnings.md') insertWarnings(body);
   write(page.route, { title, description: description(lines.slice(h1 + 1)), editUrl: `${GITHUB}/edit/${EDIT_BRANCH}/docs/${page.file}` }, body.join('\n'));

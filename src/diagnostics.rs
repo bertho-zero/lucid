@@ -11,8 +11,9 @@
 // `--message-format json` writes each diagnostic as one JSON object per line (JSON Lines), on the
 // error output too: the standard output keeps the Clarity, or the path of the Clarinet.toml of a
 // build. The schema is versioned by its field `schema`; a field may be added without changing
-// it. Each diagnostic says there which stage of `lucidc` produced it (`origin`), which the human
-// format does not show.
+// it. Each diagnostic says there which stage of `lucidc` produced it (`origin`), and its code
+// (`code`): the name of a warning, the code of an error that has one (v0.20). Of these, the human
+// format shows only the name of a warning.
 use crate::ast::At;
 use serde::Serialize;
 use std::fmt;
@@ -26,6 +27,17 @@ pub enum Severity {
     Error,
     Warning(&'static str),
 }
+// The codes of the errors that have one (v0.20): a stable name, in kebab-case as the name of a
+// warning, which the JSON format gives as `code`, so that a script tells an error from another
+// without reading its words. An error has a code when something reads it: `lucidc import`
+// (import.rs, `clarity7_refuses`), for what Clarity 7 refuses of the Clarity that an older version
+// admitted.
+// A call, or a form, given another number of arguments than it takes.
+pub const ARITY: &str = "arity";
+// The default of `??` and what the optional holds, tuples of other fields, or optionals of such.
+pub const DEFAULT_FIELDS: &str = "default-fields";
+// `?` on a response that is always `ok(…)`: the type of its error is undetermined.
+pub const PROPAGATION_ALWAYS_OK: &str = "propagation-always-ok";
 // The stage of `lucidc` that produced a diagnostic, `origin` in the JSON format: an editor tells
 // the errors of a source from those of the command line or of the manifest, a script the
 // refusals of the type checker from those of the syntax or of the lowering. A compilation stops at
@@ -191,6 +203,8 @@ pub struct Diagnostic {
     pub severity: Severity,
     pub origin: Stage,
     pub message: String,
+    // The code of an error that has one (`ARITY`…); a warning has its name.
+    pub code: Option<&'static str>,
     // `None`: an error without a position in a source.
     pub location: Option<Location>,
     // The text that fixes the diagnostic, written in place of its range (v0.14, step 14b-3):
@@ -206,6 +220,7 @@ impl Diagnostic {
             severity: Severity::Error,
             origin,
             message: message.into(),
+            code: None,
             location: None,
             replacement: None,
             related: vec![],
@@ -224,6 +239,7 @@ impl Diagnostic {
             severity,
             origin,
             message: message.into(),
+            code: None,
             location: Some(Location::new(file, src, at, end)),
             replacement: None,
             related: vec![],
@@ -270,6 +286,8 @@ struct Json<'a> {
     kind: &'static str,
     severity: &'static str,
     name: Option<&'static str>,
+    // The name of a warning, or the code of an error that has one (v0.20).
+    code: Option<&'static str>,
     origin: &'static str,
     message: &'a str,
     file: Option<String>,
@@ -311,6 +329,7 @@ impl Diagnostic {
             kind: "diagnostic",
             severity,
             name,
+            code: name.or(self.code),
             origin: self.origin.name(),
             message: &self.message,
             file: self.location.as_ref().map(|l| l.file.display().to_string()),
@@ -503,7 +522,7 @@ mod tests {
         assert!(
             line.starts_with(
                 "{\"schema\":1,\"type\":\"diagnostic\",\"severity\":\"warning\",\"name\":\"w-x\",\
-                 \"origin\":\"lint\",\"message\":"
+                 \"code\":\"w-x\",\"origin\":\"lint\",\"message\":"
             ),
             "{line}"
         );
@@ -553,10 +572,23 @@ mod tests {
             serde_json::from_str(&Diagnostic::error(Stage::Cli, "no input file").json()).unwrap();
         assert_eq!(error["severity"], "error");
         assert_eq!(error["name"], serde_json::Value::Null);
+        assert_eq!(error["code"], serde_json::Value::Null);
         assert_eq!(error["origin"], "cli");
         assert_eq!(error["file"], serde_json::Value::Null);
         assert_eq!(error["range"], serde_json::Value::Null);
         assert_eq!(error["rendered"], "lucidc: error: no input file");
+        // An error that has a code (v0.20): `code`, and no name.
+        let coded = Diagnostic {
+            code: Some(ARITY),
+            ..Diagnostic::error(Stage::Types, "`g` expects 1 argument, found 2")
+        };
+        let value: serde_json::Value = serde_json::from_str(&coded.json()).unwrap();
+        assert_eq!(value["name"], serde_json::Value::Null);
+        assert_eq!(value["code"], "arity");
+        assert_eq!(
+            value["rendered"],
+            "lucidc: error: `g` expects 1 argument, found 2"
+        );
         assert_eq!(Format::parse("json"), Ok(Format::Json));
         assert!(Format::parse("github")
             .unwrap_err()

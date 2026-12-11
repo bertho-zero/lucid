@@ -205,6 +205,7 @@ pub fn errors(
                     severity: Severity::Error,
                     origin: Stage::Clarinet,
                     message,
+                    code: None,
                     location: Some(location),
                     replacement: None,
                     related: vec![],

@@ -96,21 +96,32 @@ h1#_top { font-size: clamp(2.1rem, 1.6rem + 1.6vw, 2.9rem); line-height: 1.06; l
 /* In the mobile menu, the links of the site take a line of their own, above GitHub and the theme. */
 .mobile-preferences .lx-sl-nav { flex-basis: 100%; flex-wrap: wrap; gap: 0.75rem 1.25rem; padding-block: 0.75rem 0.25rem; margin: 0; }
 
-/* The language of a Lucid or Clarity block, small in its top right corner. It gives way to the copy
-   button, which takes that corner on hover, and moves left of it where the button always shows. */
-.expressive-code .frame:has(> pre[data-language="lucid"])::after,
-.expressive-code .frame:has(> pre[data-language="clarity"])::after {
+/* The language of a block of code, small in its top right corner; a block of output (`text`) has
+   none. It gives way to the copy button, which takes that corner on hover, and moves left of it
+   where the button always shows. */
+.expressive-code .frame:has(> pre[data-language="lucid"]) { --lx-lang: 'Lucid'; }
+.expressive-code .frame:has(> pre[data-language="clarity"]) { --lx-lang: 'Clarity'; }
+.expressive-code .frame:has(> pre[data-language="ts"]) { --lx-lang: 'TypeScript'; }
+.expressive-code .frame:has(> pre[data-language="js"]) { --lx-lang: 'JavaScript'; }
+.expressive-code .frame:has(> pre[data-language="json"]) { --lx-lang: 'JSON'; }
+.expressive-code .frame:has(> pre[data-language="yaml"]) { --lx-lang: 'YAML'; }
+.expressive-code .frame:has(> pre[data-language="toml"]) { --lx-lang: 'TOML'; }
+.expressive-code .frame:has(> pre[data-language="lua"]) { --lx-lang: 'Lua'; }
+.expressive-code .frame:has(> pre:is([data-language="bash"], [data-language="sh"])) { --lx-lang: 'Shell'; }
+.expressive-code .frame::after {
+  content: var(--lx-lang, none);
   position: absolute; top: 0.45rem; right: 0.6rem; z-index: 1; pointer-events: none;
   padding: 0 0.3rem; border-radius: 4px; background: var(--ec-codeBg);
   font: 600 0.6875rem/1.6 var(--lx-font); letter-spacing: 0.02em; color: var(--lx-ink-3);
   transition: opacity 0.15s;
 }
-.expressive-code .frame:has(> pre[data-language="lucid"])::after { content: 'Lucid'; }
-.expressive-code .frame:has(> pre[data-language="clarity"])::after { content: 'Clarity'; }
 .expressive-code .frame:is(:hover, :focus-within)::after { opacity: 0; }
-@media (hover: none) { .expressive-code .frame::after { right: 3rem; } }
-/* A titled block (Before and After on Formatting): a title bar above the code, as a file's header
-   on GitHub, that holds the title only; the language and the copy button stay in the code's corner. */
+@media (hover: none) { .expressive-code .frame::after { right: 3.4rem; } }
+/* A command, in a terminal frame: the language in its title bar, where it covers no code. */
+.expressive-code .frame.is-terminal::after { top: 0.5rem; background: none; }
+/* A titled block (Before and After on Formatting, the path of a file): a title bar above the code,
+   as a file's header on GitHub, that holds the title only; the language and the copy button stay
+   in the code's corner. */
 .expressive-code .frame.has-title:not(.is-terminal) .header {
   display: flex; align-items: center; min-height: 2.6rem; padding: 0 1rem; box-sizing: border-box;
   background: var(--ec-codeBg); border: var(--ec-brdWd) solid var(--ec-brdCol);

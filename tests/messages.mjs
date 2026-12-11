@@ -12,7 +12,8 @@
 //      there. Each diagnostic has an `origin`, one of the stages of `lucidc`: the errors of
 //      tests/typing/invalid come from the type checker, the others from the syntax, the
 //      imports or the lowering; their warnings, computed whatever the errors since v0.14, come
-//      after the errors.
+//      after the errors. Each diagnostic has a `code` (v0.20): the name of a warning, one of the
+//      codes of the errors or none for an error.
 //   2. The warning files (tests/warnings), with Clarinet: the same; a warning comes from `lint`,
 //      or from `clarinet` for a relayed lint.
 //   3. Errors without a position (`file` and `range` null), the refusal of --deny-warnings after
@@ -55,7 +56,9 @@ const dependencies = file => readFileSync(file, 'utf8').split('\n').filter(l => 
 
 // Every human diagnostic of the suite, with its JSON, for the problem matcher.
 const seen = [];
-const counts = {diagnostics: 0, located: 0, wide: 0, suggested: 0, related: 0};
+const counts = {diagnostics: 0, located: 0, wide: 0, suggested: 0, related: 0, coded: 0};
+// The codes of the errors that have one (src/diagnostics.rs).
+const codes = ['arity', 'default-fields', 'propagation-always-ok'];
 // The stages of `lucidc` that a diagnostic comes from (`origin`), and how many of each the suite
 // sees: `format`, a fault of the formatter, is never expected.
 const stages = ['cli', 'project', 'syntax', 'imports', 'names', 'lowering', 'types', 'lint', 'clarinet', 'check', 'format'];
@@ -79,10 +82,12 @@ function compare(label, human, json, base = here) {
   assert.equal(all.map(d => d.rendered).join('\n') + (all.length ? '\n' : ''), human.stderr, label + ': rendered texts');
   for (const d of all) {
     counts.diagnostics++;
-    assert.deepEqual(Object.keys(d), ['schema', 'type', 'severity', 'name', 'origin', 'message', 'file', 'range', 'suggestions', 'related', 'rendered'], label);
+    assert.deepEqual(Object.keys(d), ['schema', 'type', 'severity', 'name', 'code', 'origin', 'message', 'file', 'range', 'suggestions', 'related', 'rendered'], label);
     assert.equal(d.schema, 1, label);
     assert.equal(d.type, 'diagnostic', label);
     assert.ok(d.severity === 'error' ? d.name === null : d.severity === 'warning' && typeof d.name === 'string', label);
+    assert.ok(d.severity === 'warning' ? d.code === d.name : d.code === null || codes.includes(d.code), `${label}: code ${d.code}`);
+    if (d.severity === 'error' && d.code !== null) counts.coded++;
     // A warning is Lucid's, or a lint of Clarinet; an error of `lint` is the refusal of
     // --deny-warnings.
     assert.ok(stages.includes(d.origin), `${label}: origin ${d.origin}`);
@@ -296,7 +301,7 @@ try {
   }
   console.log(`messages: ${invalid.length} refused programs and ${warned.length} with warnings in both formats, ${others + 2} other runs in both formats and 4 errors of the option · ` +
     `${counts.diagnostics} diagnostics as JSON, ${counts.located} with a range (${counts.wide} over more than one token), ` +
-    `${counts.suggested} with a name to write and ${counts.related} with the declaration it names, each ` +
+    `${counts.suggested} with a name to write and ${counts.related} with the declaration it names, ${counts.coded} errors with a code, each ` +
     `rendered as the human output · by origin: ${stages.filter(s => origins[s]).map(s => `${s} ${origins[s]}`).join(', ')} · ` +
     `problem matcher: ${seen.length} first lines read as their JSON says`);
 } finally {

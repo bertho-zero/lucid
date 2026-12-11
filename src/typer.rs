@@ -18,11 +18,14 @@ use std::rc::Rc;
 
 // An error or a warning (diagnostics.rs).
 pub use crate::diagnostics::Severity;
+use crate::diagnostics::{ARITY, DEFAULT_FIELDS, PROPAGATION_ALWAYS_OK};
 pub struct Diagnostic {
     pub at: At,
     pub end: At,
     pub message: String,
     pub severity: Severity,
+    // The code of an error that has one (diagnostics.rs, `ARITY`…).
+    pub code: Option<&'static str>,
 }
 // Parameters under their Clarity names, and the result as callers see it.
 #[derive(Clone, Debug)]
@@ -878,7 +881,14 @@ impl<'a> Checker<'a> {
     fn error(&mut self, e: &Expr, message: String) {
         self.error_at(e.at, e.end, message)
     }
+    // An error that has a code (diagnostics.rs, `ARITY`…).
+    fn coded(&mut self, e: &Expr, code: &'static str, message: String) {
+        self.report(e.at, e.end, Some(code), message)
+    }
     fn error_at(&mut self, at: At, end: At, message: String) {
+        self.report(at, end, None, message)
+    }
+    fn report(&mut self, at: At, end: At, code: Option<&'static str>, message: String) {
         if let Some(count) = &mut self.muted {
             *count += 1;
             return;
@@ -892,6 +902,7 @@ impl<'a> Checker<'a> {
             end: end.max(at),
             message,
             severity: Severity::Error,
+            code,
         });
     }
     fn define(&mut self, key: String, global: Global<'a>) {
@@ -2692,8 +2703,9 @@ impl<'a> Checker<'a> {
                         },
                         _ => String::new(),
                     };
-                    self.error(
+                    self.coded(
                         e,
+                        PROPAGATION_ALWAYS_OK,
                         format!(
                             "`?` on a response that is always `ok(…)`, of type {found}{origin}: \
                              the type of its error is undetermined, there is nothing to \
@@ -2926,13 +2938,22 @@ impl<'a> Checker<'a> {
                     None if self.reconcile(x, &inner, y, &optional(right.clone())) => Ty::Unknown,
                     None => {
                         let hint = self.hint(&inner, &right, Some(y));
-                        self.error(
-                            y,
-                            format!(
-                                "default value of `??`: expected {inner}, the type of the \
-                                 optional value, found {right}{hint}"
-                            ),
+                        let message = format!(
+                            "default value of `??`: expected {inner}, the type of the optional \
+                             value, found {right}{hint}"
                         );
+                        // Tuples, or optionals of tuples, of other fields.
+                        let tuple = |mut t: &Ty| {
+                            while let Ty::Optional(inner) | Ty::Sub(inner) = t {
+                                t = inner;
+                            }
+                            matches!(t, Ty::Tuple(_))
+                        };
+                        if tuple(&inner) && tuple(&right) {
+                            self.coded(y, DEFAULT_FIELDS, message);
+                        } else {
+                            self.error(y, message);
+                        }
                         Ty::Unknown
                     }
                 }
@@ -3109,8 +3130,9 @@ impl<'a> Checker<'a> {
     ) {
         if params.len() != args.len() {
             let wanted: Vec<String> = params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
-            self.error(
+            self.coded(
                 call,
+                ARITY,
                 format!(
                     "{label} expects {}{}, found {}",
                     plural(params.len()),
@@ -4113,7 +4135,7 @@ impl<'a> Checker<'a> {
             } else {
                 format!("{min} or {}", plural(max))
             };
-            c.error(e, format!("{label} expects {wanted}, found {count}"));
+            c.coded(e, ARITY, format!("{label} expects {wanted}, found {count}"));
             false
         };
         let not_sequence = |c: &mut Self, at: &Expr, ty: &Ty| {

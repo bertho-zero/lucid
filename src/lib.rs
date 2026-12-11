@@ -186,7 +186,7 @@ fn diagnostic_on(
 // An error of the parser or of the lowering, at its range, or at the token where it starts; an
 // error of names (v0.14) of the stage `names`, with its suggestion and the declaration it names.
 fn failure(stage: Stage, path: &Path, src: &str, e: &ast::Error) -> Failure {
-    let stage = if e.names.is_some() {
+    let stage = if e.names().is_some() {
         Stage::Names
     } else {
         stage
@@ -195,7 +195,8 @@ fn failure(stage: Stage, path: &Path, src: &str, e: &ast::Error) -> Failure {
         Some(end) => Diagnostic::at(path, src, (e.at, end), Severity::Error, stage, &e.message),
         None => diagnostic(stage, path, src, e.at, &e.message).0.remove(0),
     };
-    if let Some(names) = &e.names {
+    d.code = e.code();
+    if let Some(names) = e.names() {
         d.replacement = names.replacement.clone();
         if let Some((at, end, what)) = &names.related {
             d.related.push((
@@ -414,14 +415,17 @@ fn located(path: &Path, src: &str, d: &typer::Diagnostic) -> Diagnostic {
         Severity::Error => Stage::Types,
         Severity::Warning(name) => Stage::of_warning(name),
     };
-    Diagnostic::at(
-        path,
-        src,
-        (d.at, d.end),
-        d.severity,
-        stage,
-        d.message.clone(),
-    )
+    Diagnostic {
+        code: d.code,
+        ..Diagnostic::at(
+            path,
+            src,
+            (d.at, d.end),
+            d.severity,
+            stage,
+            d.message.clone(),
+        )
+    }
 }
 // Checks the types of every contract. A contract that calls another one of the project
 // needs its signatures: that one is checked first.
@@ -2249,8 +2253,18 @@ mod tests {
             assert!(error.contains(message), "{body} : {error}");
         }
     }
+    // Its contract nests deeply: a debug build needs about 2 MB of stack to compile it, the whole
+    // stack of a test thread, so it runs on a thread of 8 MB, the stack of `lucidc`'s main thread.
     #[test]
     fn an_if_whose_other_branch_is_true_or_false_is_and_or_or() {
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(if_branches_true_or_false)
+            .expect("a thread")
+            .join()
+            .expect("the test");
+    }
+    fn if_branches_true_or_false() {
         // A1 (v0.19): a statement `if` without `else` is `(and c …)`, its mirror `(or c …)`; a
         // value `if c { a } else { false }` of `bool` is `(and c a)`, `if c { true } else { b }`
         // `(or c b)`, a condition `&&` or `||` taking the branch as its last operand.
@@ -4917,6 +4931,7 @@ mod tests {
             end: w.end,
             message: w.message.clone(),
             severity: Severity::Warning("clarinet:noop"),
+            code: None,
         };
         assert_eq!(
             located(Path::new("A.luc"), src, &relayed).origin,
@@ -5442,6 +5457,60 @@ contract Sample {
             code.contains("  (match r\n    v\n    (begin\n      (print v)\n      (ok v))\n    e\n    (err e)))"),
             "{code}"
         );
+    }
+
+    // ---- The codes of the errors (v0.20) ----
+
+    // An error has a code when something reads it, `lucidc import`: the number of arguments,
+    // whichever stage counts them; the default of `??`, a tuple of other fields than the optional
+    // value's, or an optional of one; `?` on a response that is always `ok(…)`. Any other error
+    // has none. The JSON format gives it as `code`.
+    #[test]
+    fn an_error_has_a_code_when_something_reads_it() {
+        let map = "map m: Map<uint, { a: bool, b: uint }>;";
+        for (body, code) in [
+            (
+                "private fn g(a: uint): uint { return a; } readonly fn f(): uint { return g(); }",
+                Some(diagnostics::ARITY),
+            ),
+            (
+                "readonly fn f(): uint? { return some(); }",
+                Some(diagnostics::ARITY),
+            ),
+            (
+                "readonly fn f(xs: List<uint, 4>): uint { return xs.len(1u); }",
+                Some(diagnostics::ARITY),
+            ),
+            (
+                "readonly fn f(b: Buff<8>): uint? { return from_consensus_buff<uint>(b, b); }",
+                Some(diagnostics::ARITY),
+            ),
+            (
+                &format!(
+                    "{map} readonly fn f(k: uint): bool {{ return (m[k] ?? {{ a: false }}).a; }}"
+                ),
+                Some(diagnostics::DEFAULT_FIELDS),
+            ),
+            (
+                "private fn g(): Result<uint, uint> { return ok(1u); } \
+                 public fn f(): Result<uint, uint> { let v = g()?; return ok(v); }",
+                Some(diagnostics::PROPAGATION_ALWAYS_OK),
+            ),
+            ("readonly fn f(o: uint?): uint { return o ?? -1; }", None),
+            (
+                "readonly fn f(o: uint?): { a: bool } { return o ?? { a: true }; }",
+                None,
+            ),
+            ("readonly fn f(): uint { return totl; }", None),
+        ] {
+            let found = stages(Path::new("A.luc"), &ast::example(body)).expect_err(body);
+            let error = (found.iter())
+                .find(|d| d.severity == Severity::Error)
+                .expect(body);
+            assert_eq!(error.code, code, "{body}: {}", error.message);
+            let json: serde_json::Value = serde_json::from_str(&error.json()).unwrap();
+            assert_eq!(json["code"], serde_json::json!(code), "{body}");
+        }
     }
 
     // ---- The warnings whatever the errors (v0.14, step 14b-2) ----
