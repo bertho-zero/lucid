@@ -2,6 +2,24 @@
 
 How to move a project to a newer version of Lucid. Since v0.11, the compiler refuses an abandoned form at each place to change, and its message gives the new one, but for `interface` in v0.16; these notes collect the rules. What each version changed, and why, is in [CHANGELOG.md](../CHANGELOG.md).
 
+## From v0.18 to v0.19
+
+The language does not change, and no program that 0.18 accepted is refused. **The published Clarity changes, never what it does**: the `if`s of the first four rows are published as the `and` or the `or` that hand-written Clarity writes, which evaluates the test, runs a block or a branch only where the `if` runs it, aborts as it does and gives the same value, but for the value of a statement, which is never read; each costs less to run. **A contract deployed from 0.18 that holds one of them no longer recompiles byte for byte with 0.19**: to compare it with its source, compile it with 0.18.0, the version that its project pins; `lucidc verify` with 0.19 calls it `different`. The other rows change what `lucidc import` writes. What 0.19 adds is in the [CHANGELOG](../CHANGELOG.md#0190--the-idioms-of-and-imported-and-published).
+
+| v0.18 | v0.19 | See |
+|---|---|---|
+| A statement `if c { … }` without `else`: `(if c (begin … true) true)`, `(if c (var-set x v) true)` for a block of one assignment, `require` or `m.set`; `if a && b { … }`: `(if (and a b) … true)` | `(and c (begin … true))`, `(and c (var-set x v))`; `(and a b …)` | [Statements in branches](control-flow.md#statements-in-branches) |
+| `if c { } else { … }`: `(if c true …)`; an `else if d { … }` without `else`: `(if d … true)` in the `else` of the `if` before it | `(or c …)`; `(and d …)` | [Statements in branches](control-flow.md#statements-in-branches) |
+| A statement `if c { x?; }` where `x?` is a `bool`: `(if c (try! x) true)` | `(and c (try! x))`. For another type, `(if c (try! x) k)` as before | [Statements in branches](control-flow.md#statements-in-branches) |
+| An `if` of type `bool` whose `else` is `false`, or whose first branch is `true`: `(if c a false)`, `(if c true b)`; `if c { true } else { false }`: `(if c true false)`; `if c { x = v; true } else { false }`: `(if c (begin (var-set x v) true) false)` | `(and c a)`, `(or c b)`; `c`; `(and c (var-set x v))` | [`if` and `else`](control-flow.md#if-and-else) |
+| `lucidc import`: an `and` whose last operand holds an assignment, an assertion, a `begin` or a `let`; `(asserts! (var-set x v) e)` and `(if (var-set x v) a b)`; an `unwrap!` whose exit value is more than a literal or a name: kept in `clarity` blocks | An `if` statement or an `if` read, which compiles back to the `and`; `x = v;` under a `// lucidc import:` line, unless what never runs is all that gives the function its type; `let value = x; let exit_value = e; value ?? return exit_value;` | [What the Lucid keeps](import.md#what-the-lucid-keeps) |
+| `lucidc import`: a constant with a separator and a word in mixed case, `T_xyBAR`: split at each change of case, `T_XY_BAR` | Uppercased whole, each `-` written `_`: `T_XYBAR` | [What the Lucid keeps](import.md#what-the-lucid-keeps) |
+| `lucidc import` of a contract that a contract it names calls back: the build fetches the original from Hiro's API | The original among the dependencies, at the height that published it: the build needs no network | [Importing a deployed contract](import.md#importing-a-deployed-contract) |
+| `lucidc import` of a trait of Clarity 1 that declares a method twice: a `clarity` block that Clarity 7 refuses | The method once, with its last declaration, under a `// lucidc import:` line | [Migrations](import.md#migrations) |
+| `lucidc import --into` of a deployed dependency: its Lucid in `src/`, `src/Vault2.luc` when `src/Vault.luc` is taken | In `deps/`, with the other contracts that the project calls without owning them: `deps/Vault.luc` | [Converting into a project](import.md#converting-into-a-project) |
+
+A project pinned to 0.18.0 keeps its published Clarity. To move it: pin `"lucidc": "0.19.0"`, review the differences with `lucidc build --check`, which stands at the first `if` that changes in each published file, then rewrite with `lucidc build`. A project imported with 0.18 keeps its Lucid; `lucidc import` run again writes what the last five rows give. The VS Code extension 0.19 goes with `lucidc` 0.19 ([Editors](editors.md)).
+
 ## From v0.17 to v0.18
 
 The published Clarity does not change, and no program that 0.17 accepted is refused: the rows accept what 0.17 refused, or change what `lucidc import` writes and what the check of `lucidc build` does. `init` is a word only at the start of a declaration and before `{`: a function, a parameter or a binding named `init` stays a name. What 0.18 adds, `init { … }` among it, is in the [CHANGELOG](../CHANGELOG.md#0180--code-at-deployment-as-contract-read-offline-validation).

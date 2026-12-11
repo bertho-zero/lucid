@@ -8,7 +8,7 @@
 
 The extension runs the compiler; it does not ship it.
 
-- **lucidc 0.18**, the version of the extension, in the `PATH`, or named by the setting `lucid.path`.
+- **lucidc 0.19**, the version of the extension, in the `PATH`, or named by the setting `lucid.path`.
 - **[Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0)** in the `PATH`, which `lucidc` runs to validate a contract when it is saved.
 
 ## Installing lucidc
@@ -16,7 +16,7 @@ The extension runs the compiler; it does not ship it.
 With Rust 1.100 or later, from [rustup](https://rustup.rs):
 
 ```bash
-cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.18.0 lucidc
+cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.19.0 lucidc
 ```
 
 `cargo install` puts `lucidc` in `~/.cargo/bin`, which rustup adds to the `PATH`. [Install and build](../../README.md#install-and-build) gives the details, and [Building a project](https://bertho-zero.github.io/lucid/docs/project/) what `lucidc` does.

@@ -2,7 +2,7 @@
   "name": "lucid",
   "displayName": "Lucid for Stacks",
   "description": "Lucid, a language for Stacks smart contracts that compiles to readable Clarity: highlighting, and the language server of lucidc: its errors and warnings while you type, those of Clarinet on save, hover, inlay hints, completion, formatting",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "publisher": "Bertho",
   "license": "MIT OR Apache-2.0",
   "icon": "images/icon.png",
