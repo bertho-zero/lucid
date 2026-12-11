@@ -179,12 +179,13 @@ A form of Clarity 1 to 3 that Clarity 7 writes otherwise is migrated, under a `/
 | Clarity 1–3 | Lucid | Why |
 |---|---|---|
 | `block-height` | `block.tenure_height` | Since epoch 3.0, Clarity 1 and 2 read `block-height` as the tenure height |
+| A method that a trait of Clarity 1 declares twice | The method once, with its last signature | Clarity 1 keeps the last declaration of a method, and Clarity 7 refuses a second |
 | `(as-contract tx-sender)` | `contract.self` | Clarity 7 has no `as-contract`, and names the contract `current-contract` |
 | `as-contract` | `as contract with all_assets_unsafe { … }` | Clarity 7 asks which assets the body may move: write them in place of `all_assets_unsafe`, which the warning `all-assets-unsafe` reports until you do ([Asset outflows](assets.md)) |
 
 When the contract reads the response of the body, in a `match`, a `let` or an argument, the import writes `as contract with all_assets_unsafe { stx.transfer(…) }!`: the block gives that response, and `!` cannot fail, since nothing exceeds `all_assets_unsafe` ([The end of the body](assets.md#the-end-of-the-body)). Once you write the allowances, `!` aborts the call when the body exceeds them; `?? return err(…)` returns an error instead.
 
-In a `clarity` block, the same forms are written in Clarity 7: `tenure-height`, `current-contract`, `as-contract?`.
+In a `clarity` block, the same forms are written in Clarity 7: `tenure-height`, `current-contract`, `as-contract?`, and the method of a trait once.
 
 ## Refusals
 

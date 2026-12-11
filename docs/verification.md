@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 328 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 329 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,371 names that the compiler resolves designates the same declaration in the index of the language server.

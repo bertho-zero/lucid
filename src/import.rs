@@ -1466,6 +1466,23 @@ fn trait_methods(form: &Sexp) -> Option<(String, HashMap<String, bool>)> {
     }
     Some((name.text.clone(), methods))
 }
+// Why the method `k` of a trait is left out: the trait declares its name again further on, which
+// Clarity 1 admits, keeping the last declaration (`TypeSignature::parse_trait_type_repr` of
+// stacks-core), where Clarity 2 and later refuse it. The trait written with that last declaration
+// alone is the same. `None` in another version, whose analysis refuses the source.
+fn declared_again(version: u8, methods: &[Sexp], k: usize) -> Option<String> {
+    let name = methods[k].items.first().filter(|n| is_atom(n))?;
+    let again = methods[k + 1..]
+        .iter()
+        .any(|m| m.items.first().is_some_and(|n| atom_is(n, &name.text)));
+    (version == 1 && again).then(|| {
+        format!(
+            "`{}`, declared again, written once: Clarity 1 keeps its last declaration, and \
+             Clarity 7 refuses a second",
+            name.text
+        )
+    })
+}
 // The label of the contract, in PascalCase with one capital per word.
 fn label_of(name: &str) -> String {
     let spelled = names::type_spelling(name);
@@ -2227,7 +2244,11 @@ impl<'p> Pass<'p> {
             return Err("a trait takes its methods".into());
         };
         let mut lines = vec![];
-        for m in &methods.items {
+        for (k, m) in methods.items.iter().enumerate() {
+            if let Some(reason) = declared_again(self.plan.version, &methods.items, k) {
+                self.migration(m, &reason);
+                continue;
+            }
             let [n, params, result] = m.items.as_slice() else {
                 return Err("a method of a trait takes a name, its parameters and a result".into());
             };
@@ -4127,8 +4148,9 @@ impl Migrate<'_, '_> {
         self.pass.function = defined(form)
             .filter(|_| tail)
             .map(|(_, name)| (name.to_owned(), false));
-        // Code run at deployment: the form itself (step 17h), `(as-contract …)` included.
-        if defined(form).is_none() {
+        // Code run at deployment: the form itself (step 17h), `(as-contract …)` included; and a
+        // trait, whose methods `walk` reads.
+        if defined(form).is_none() || head(form) == "define-trait" {
             return self.walk(form, false);
         }
         let n = form.items.len();
@@ -4295,9 +4317,16 @@ impl Migrate<'_, '_> {
             _ => {}
         }
         // Every item, the name applied included: neither a constant nor a trait alias.
-        // `(define-trait n ((method (args) result)))`: the names of the methods stay.
+        // `(define-trait n ((method (args) result)))`: the names of the methods stay, and a
+        // method declared again further on keeps its last declaration alone.
         if h == "define-trait" {
-            for m in it.get(2).map_or(&[][..], |m| &m.items) {
+            let methods = it.get(2).map_or(&[][..], |m| &m.items);
+            for (k, m) in methods.iter().enumerate() {
+                if let Some(reason) = declared_again(version, methods, k) {
+                    self.edits.push((m.at, end(m), String::new()));
+                    self.note(m, &reason);
+                    continue;
+                }
                 for x in m.items.iter().skip(1) {
                     self.walk(x, false)?;
                 }
@@ -5511,5 +5540,71 @@ mod tests {
                 out.lucid
             );
         }
+    }
+
+    // A method that a trait of Clarity 1 declares again: Clarity 1 keeps the last declaration,
+    // where Clarity 2 and later refuse a second. The trait is written with that one, at its place,
+    // under a line for each declaration left out, the same signature or another; in a `clarity`
+    // block too, whose methods keep their names. In Clarity 2, the source is kept as it is.
+    #[test]
+    fn a_method_declared_again_keeps_its_last_declaration() {
+        let reason = |m: &str| {
+            format!(
+                "`{m}`, declared again, written once: Clarity 1 keeps its last declaration, and \
+                 Clarity 7 refuses a second"
+            )
+        };
+        let sft = "(define-trait sft\n  (\n\
+                   \x20   (get-supply (uint) (response uint uint))\n\
+                   \x20   (get-supply (uint) (response uint uint))\n\
+                   \x20   (foo (uint) (response uint uint))\n\
+                   \x20   (bar () (response bool uint))\n\
+                   \x20   (foo (bool) (response bool bool))\n  )\n)";
+        let out = imported(sft, 1, false).expect("imported");
+        assert!(
+            out.lucid.contains(
+                "    trait sft {\n        fn get_supply(arg1: uint): Result<uint, uint>;\n        \
+                 fn bar(): Result<bool, uint>;\n        fn foo(arg1: bool): Result<bool, bool>;\n    }"
+            ),
+            "{}",
+            out.lucid
+        );
+        // A note for each declaration left out, at the trait, under the lines that say them.
+        let lines: Vec<&str> = out.lucid.lines().collect();
+        let at: Vec<(usize, Kind, usize)> = (out.notes.iter())
+            .map(|n| (n.line, n.kind, n.lucid_line))
+            .collect();
+        let line = 1 + lines
+            .iter()
+            .position(|l| l.trim() == "trait sft {")
+            .expect("the trait");
+        assert_eq!(at, [(3, Kind::Migration, line), (5, Kind::Migration, line)]);
+        for (k, m) in ["get-supply", "foo"].into_iter().enumerate() {
+            let above = format!("// lucidc import: {}", reason(m));
+            assert_eq!(lines[line - 3 + k].trim(), above, "{}", out.lucid);
+            assert_eq!(out.notes[k].reason, reason(m));
+        }
+
+        // In a block: the declaration left out, the other methods as written, `get-it` not
+        // renamed after the constant `get-it`.
+        let src = "(define-constant get-it u1)\n(define-trait t\n  (\n\
+                   \x20   (get-it () (response uint uint))\n\
+                   \x20   (GET-IT (uint) (response uint uint))\n\
+                   \x20   (GET-IT (bool) (response bool uint))\n  )\n)\n\
+                   (define-read-only (f) get-it)";
+        let out = imported(src, 1, false).expect("imported");
+        let kept = "(define-trait t\n          (\n\
+                    \x20           (get-it () (response uint uint))\n\n\
+                    \x20           (GET-IT (bool) (response bool uint))\n          )\n        )";
+        assert!(out.lucid.contains(kept), "{}", out.lucid);
+        let left_out = (out.notes.iter())
+            .find(|n| n.kind == Kind::Migration)
+            .map(|n| (n.line, n.reason.clone()));
+        assert_eq!(left_out, Some((5, reason("GET-IT"))));
+
+        // In Clarity 2, whose analysis refuses the trait: kept whole in a block, as it is.
+        let out = imported(sft, 2, false).expect("imported");
+        assert!(out.lucid.contains("(foo (uint)"), "{}", out.lucid);
+        assert!(out.notes.iter().all(|n| n.kind == Kind::Clarity));
     }
 }
