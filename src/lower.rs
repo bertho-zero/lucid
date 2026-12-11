@@ -758,15 +758,20 @@ fn effect(form: Form) -> Form {
     let Body::List(v) = &form.body else {
         return form;
     };
+    // A branch kept that is a literal, `(and c true)` or `(or c true)`, would be an operand
+    // that Clarinet flags (`noop`): the `if` stays.
     if v.len() != 4 || !is_atom(&v[0], "if") {
         form
-    } else if is_atom(&v[3], "true") {
+    } else if is_atom(&v[3], "true") && !literal(&v[2]) {
         joined(form, "and", 2)
-    } else if is_atom(&v[2], "true") {
+    } else if is_atom(&v[2], "true") && !literal(&v[3]) {
         joined(form, "or", 3)
     } else {
         form
     }
+}
+fn literal(f: &Form) -> bool {
+    is_atom(f, "true") || is_atom(f, "false")
 }
 // `(if c a b)` as `(op c x)`, `x` its item `kept`, `a` or `b`, the operands of a condition `(op
 // …)` joined (rule C).
@@ -4020,9 +4025,16 @@ impl<'a> Lower<'a> {
         };
         if !boolean(e) {
             form
-        } else if is_atom(&v[3], "false") && boolean(&t.tail) {
+        } else if is_atom(&v[2], "true") && is_atom(&v[3], "false") {
+            // `if c { true } else { false }` is `c`, which `(and c true)` would be with a no-op
+            // that Clarinet flags (`noop`).
+            let Body::List(mut v) = form.body else {
+                unreachable!("an `if`")
+            };
+            v.swap_remove(1)
+        } else if is_atom(&v[3], "false") && boolean(&t.tail) && !literal(&v[2]) {
             joined(form, "and", 2)
-        } else if is_atom(&v[2], "true") && boolean(&f.tail) {
+        } else if is_atom(&v[2], "true") && boolean(&f.tail) && !literal(&v[3]) {
             joined(form, "or", 3)
         } else {
             form

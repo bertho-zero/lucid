@@ -2282,6 +2282,21 @@ mod tests {
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
         }
+        // `if c { true } else { false }` is `c`; a branch kept that is a literal would be an
+        // operand that Clarinet flags (`noop`), so that `if` stays.
+        let code = compact(
+            "readonly fn f(a: bool, b: bool): bool {
+                 let p = if a { true } else { false };
+                 let q = if a && b { true } else { false };
+                 let r = if a { false } else { false };
+                 let t = if a { true } else { true };
+                 return p && q && r && t;
+             }",
+        );
+        assert!(
+            code.contains("(let ((p a) (q (and a b)) (r (if a false false)) (t (if a true true)))"),
+            "{code}"
+        );
         // An operand after the first that spans lines starts its own line; one on a line stays.
         let code = compile(
             "state s: uint = 0;
@@ -2320,7 +2335,7 @@ mod tests {
         );
         for expected in [
             "(and (> n u5) (begin (var-set s n) (print n) true))",
-            "(and (> n u5) true)",
+            "(if (> n u5) true true)",
             "(if (> n u5) (var-set s u1) (if (> n u2) (var-set s u2) (var-set s u3)))",
             "(if (> n u7) (var-set s u7) (and (> n u6) (var-set s u6)))",
         ] {
