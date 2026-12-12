@@ -2383,7 +2383,7 @@ function paintOutput() {
   const clarity = state.tab === false && state.active?.endsWith('.clar');
   const tab = clarity ? null : [state.tab, entry?.list === 'contracts' && entry.name, shown[0]?.name].find(n => n && shown.some(c => c.name === n)) ?? null;
   const mark = c => (c.original?.same_interface ? `<span class="pg-tab__mark" title="${esc(`The interface of ${c.original.id}`)}">same interface</span>` : '');
-  const tabs = shown.map(c => `<button type="button" role="tab" class="pg-tab" aria-selected="${c.name === tab}" data-tab="${esc(c.name)}" title="${esc(c.name)}">${esc(short(c.name))}.clar${mark(c)}</button>`).join('')
+  const tabs = shown.map(c => `<button type="button" role="tab" class="pg-tab" aria-selected="${c.name === tab}" data-tab="${esc(c.name)}" title="${esc(c.name)}">${esc(short(distinct(c.name)))}.clar${mark(c)}</button>`).join('')
     || '<span class="pg-tab" aria-selected="true">Clarity</span>';
   if (outTabs.innerHTML !== tabs) {
     outTabs.innerHTML = tabs;

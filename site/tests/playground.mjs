@@ -2795,6 +2795,9 @@ try {
   assert.equal(await all.locator('[data-status] .pg-status__text').textContent(), 'Made price-feed yours; the original stays at its id, named by price-oracle.');
   assert.deepEqual(await projectOf(all), ownedBy('own-feed', [FEED]), 'Make it mine does not write what lucidc own writes, the feed');
   assert.equal(await all.evaluate(() => window.__playground.active), 'src/PriceFeed.luc', 'the editor is not on the copy');
+  // The copy and the original kept, each a tab of its own: the original's by its address.
+  const feedTabs = (await all.locator('[data-out-tabs] .pg-tab').evaluateAll(tabs => tabs.map(t => t.firstChild.textContent))).filter(t => t.includes('price-feed.clar'));
+  assert.ok(feedTabs.length === 2 && feedTabs.includes('price-feed.clar') && feedTabs.some(t => /^SP\w+….price-feed\.clar/.test(t)), `the tabs of the copy and of the original are not told apart: ${feedTabs}`);
   assert.ok(await all.evaluate(() => document.activeElement.matches('[data-status] [data-undo]')), 'the focus is not on Undo');
   await rebuilt(all, () => all.click('[data-status] [data-undo]'));
   assert.deepEqual(await projectOf(all), atIds, 'Undo does not give the project back');
