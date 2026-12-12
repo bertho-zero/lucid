@@ -35,7 +35,7 @@ A warning links to its section of [Warnings](warnings.md), and an unused name is
 - runs Clarinet when a document is saved, in the background, as `lucidc check` does;
 - checks again what a file changed on disk concerns, a module, a Clarity dependency or a `lucid.json`, when the editor watches the files;
 - formats, as `lucidc fmt -`;
-- gives the hover of a name: its declaration, its type and its doc comment; for a function of another contract, its signature; for the standard library, its Lucid form and its Clarity;
+- gives the hover of a name: its declaration, its type and its doc comment; for a function, the errors it returns with their values, and for an error constant, its value and the functions that return it, as the reference of the contract gives them ([The reference of a contract](documentation.md#the-reference-of-a-contract)); for a function of another contract, its signature; for the standard library, its Lucid form and its Clarity;
 - shows types inside the text, as inlay hints: the type that a function publishes when it is not the one it declares ([below](#the-type-a-function-publishes)), and the type of a `let` or a `const` written without one;
 - goes to the definition of a name, across the files, the contracts of the project and the Clarity dependencies;
 - gives the outline of a document, the completion after `.` and of the names in scope, the signature of the call being written, and the kind of each name for its colour.

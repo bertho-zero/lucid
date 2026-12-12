@@ -339,9 +339,9 @@ struct Lint<'a> {
     // reported: by the innermost statement, function or contract that holds it.
     strays: Vec<(&'a Stray, bool)>,
     // The names that the doc comments of the file can name, and the error constants that each
-    // function returns, computed when a doc comment lists one (exits.rs).
+    // function returns (exits.rs).
     scope: Scope,
-    errors: BTreeMap<String, ErrorSet>,
+    errors: &'a BTreeMap<String, ErrorSet>,
     // What the walk is in, a function or `init`, for the message of `unused-doc`.
     body: Option<&'static str>,
     // Whether the contract was lowered, and `deep-nesting` computed.
@@ -352,7 +352,13 @@ struct Lint<'a> {
 // `deep`: the function bodies that the simnet of Clarinet cannot deploy (lower.rs); `None` when
 // the contract was not lowered (v0.14: a lowering refused, its warnings computed all the same):
 // `deep-nesting` is then not computed, and an `@allow(deep-nesting)` not reported as unused.
-pub fn lint<'a>(module: &'a Module, typed: &'a Typed, deep: Option<&[Deep]>) -> Vec<Diagnostic> {
+// `errors`: the error sets of its functions (exits.rs, computed by the analysis).
+pub fn lint<'a>(
+    module: &'a Module,
+    typed: &'a Typed,
+    deep: Option<&[Deep]>,
+    errors: &'a BTreeMap<String, ErrorSet>,
+) -> Vec<Diagnostic> {
     let lowered = deep.is_some();
     let deep = deep.unwrap_or_default();
     let mut l = Lint {
@@ -368,23 +374,13 @@ pub fn lint<'a>(module: &'a Module, typed: &'a Typed, deep: Option<&[Deep]>) -> 
         source: &module.source,
         strays: module.strays.iter().map(|s| (s, false)).collect(),
         scope: Scope::of(module),
-        errors: BTreeMap::new(),
+        errors,
         body: None,
         lowered,
         out: vec![],
     };
     for d in &module.decls {
         l.collect(d);
-    }
-    let listed = module.decls.iter().any(|d| {
-        matches!(d.kind, DeclKind::Fn(..))
-            && d.doc
-                .as_ref()
-                .is_some_and(|doc| doc.read().tags.iter().any(|t| t.word == "error"))
-    });
-    if listed {
-        let scope = &l.scope;
-        l.errors = crate::exits::sets(module, typed, &|name| scope.error(name));
     }
     l.open(&module.allow);
     if let Some(doc) = &module.doc {
@@ -491,11 +487,10 @@ impl<'a> Lint<'a> {
     // `doc-tag`: the doc comment of a declaration, and those of its fields or methods.
     fn docs(&mut self, d: &Decl) {
         if let (DeclKind::Fn(_, n, params, ..), Some(doc)) = (&d.kind, &d.doc) {
-            let errors = std::mem::take(&mut self.errors);
+            let errors = self.errors;
             let mut subject = Subject::function(Documented::Function, n, params);
             subject.errors = errors.get(&n.text);
             self.doc(doc, &subject);
-            self.errors = errors;
             return;
         }
         let kind = match &d.kind {
@@ -2868,6 +2863,13 @@ fn expression_blocks<'e>(e: &'e Expr, out: &mut Vec<&'e Block>) {
     }
 }
 
+// The warnings of a contract, with the error sets that the analysis gives it: for the tests.
+#[cfg(test)]
+pub fn linted(module: &Module, typed: &Typed, deep: Option<&[Deep]>) -> Vec<Diagnostic> {
+    let errors = crate::exits::sets(module, typed, &Scope::of(module));
+    lint(module, typed, deep, &errors)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2884,7 +2886,7 @@ mod tests {
             typed.errors[0].message
         );
         crate::lower::lower(src, 7, &module, None, &typed).unwrap_or_else(|e| panic!("{src}: {e}"));
-        lint(&module, &typed, Some(&[]))
+        linted(&module, &typed, Some(&[]))
             .into_iter()
             .map(|d| match d.severity {
                 Severity::Warning(name) => (name, src[d.at..d.end].to_owned()),
@@ -2924,7 +2926,7 @@ mod tests {
             "contract Example { readonly fn f(r: Result<uint, uint>): uint { return r.err()!; } }";
         let module = Parser::parse(src).unwrap();
         let typed = typer::check(&module, None);
-        let message = &lint(&module, &typed, Some(&[]))[0].message;
+        let message = &linted(&module, &typed, Some(&[]))[0].message;
         assert!(
             message.starts_with(
                 "`.err()!` aborts the transaction without an error code if the value is ok(…)"
@@ -2955,7 +2957,7 @@ mod tests {
             let module = Parser::parse(src).unwrap();
             let typed = typer::check(&module, Some(&known));
             assert!(typed.errors.is_empty(), "{src}: {:?}", typed.errors.first().map(|e| &e.message));
-            let found: Vec<String> = lint(&module, &typed, Some(&[]))
+            let found: Vec<String> = linted(&module, &typed, Some(&[]))
                 .into_iter()
                 .map(|d| src[d.at..d.end].to_owned())
                 .collect();
@@ -3121,7 +3123,7 @@ mod tests {
         let src = "contract C {\n/// a\ninit {\n/// b\nprint(1u); }\n}";
         let module = Parser::parse(src).unwrap();
         let typed = typer::check(&module, None);
-        let messages: Vec<String> = lint(&module, &typed, Some(&[]))
+        let messages: Vec<String> = linted(&module, &typed, Some(&[]))
             .into_iter()
             .map(|d| d.message)
             .collect();
@@ -3220,7 +3222,7 @@ mod tests {
         .unwrap();
         let typed = typer::check(&module, None);
         assert_eq!(
-            lint(&module, &typed, Some(&[]))[0].message,
+            linted(&module, &typed, Some(&[]))[0].message,
             "`m.insert(k + 1, 2)` writes nothing if the key already exists, and its result (false \
              in that case) is ignored. To write in every case: `m[k + 1] = 2;`; to require a \
              new key: `require(m.insert(k + 1, 2), ERR)`; to ignore it on purpose: \
@@ -3372,7 +3374,7 @@ mod tests {
         let mut module = Parser::parse(src).unwrap();
         module.allow.push(Allow::implied(UNWRAP_PANIC));
         let typed = typer::check(&module, None);
-        assert!(lint(&module, &typed, Some(&[])).is_empty());
+        assert!(linted(&module, &typed, Some(&[])).is_empty());
     }
     #[test]
     fn heights_never_readable_are_reported() {
@@ -3509,7 +3511,7 @@ mod tests {
         .unwrap();
         let typed = typer::check(&module, None);
         assert_eq!(
-            lint(&module, &typed, Some(&[]))[0].message,
+            linted(&module, &typed, Some(&[]))[0].message,
             "`sender` is a parameter of `give`; `coin.transfer(a, sender, r)` moves tokens out of \
              it without checking that it is the caller. Unlike `stx.transfer`, a token transfer \
              or burn does not require its sender to be `tx.sender`: anyone can call `give` with \
@@ -3709,7 +3711,7 @@ mod tests {
         let messages = |src: &str| -> Vec<(&'static str, String, String)> {
             let module = Parser::parse(src).unwrap_or_else(|e| panic!("{src}: {e}"));
             let typed = typer::check(&module, None);
-            lint(&module, &typed, Some(&[]))
+            linted(&module, &typed, Some(&[]))
                 .into_iter()
                 .map(|d| match d.severity {
                     Severity::Warning(name) => (name, src[d.at..d.end].to_owned(), d.message),
@@ -3783,7 +3785,7 @@ mod tests {
         let found = |src: &str| -> Vec<(&'static str, String, String)> {
             let module = Parser::parse(src).unwrap_or_else(|e| panic!("{src}: {e}"));
             let typed = typer::check(&module, None);
-            lint(&module, &typed, Some(&[]))
+            linted(&module, &typed, Some(&[]))
                 .into_iter()
                 .filter(|d| d.severity != Severity::Warning(UNUSED_PRIVATE))
                 .map(|d| match d.severity {
@@ -3892,7 +3894,7 @@ mod tests {
                 "{src}: {}",
                 typed.errors[0].message
             );
-            lint(&module, &typed, Some(&[]))
+            linted(&module, &typed, Some(&[]))
                 .into_iter()
                 .map(|d| match d.severity {
                     Severity::Warning(name) => (name, src[d.at..d.end].to_owned(), d.message),
@@ -3942,6 +3944,13 @@ mod tests {
               (`require(m > 0, ERR_B);`): add `@error ERR_B`"
             ]
         );
+        // An error code, `err(CODE)` (v0.21): an error that no constant names, the list open.
+        let coded = found(
+            "contract C {\nconst ERR_A = err(1);\nconst ERR_B = err(2);\nconst CODE = 3;\n\
+             /// @error ERR_A\n/// @error ERR_B\npublic fn f(n: uint): Result<bool, uint> {\n\
+             require(n > 0, err(CODE));\nreturn ERR_A; } }",
+        );
+        assert_eq!(coded, []);
     }
     #[test]
     fn every_warning_is_documented_once() {

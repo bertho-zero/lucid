@@ -120,6 +120,16 @@ pub fn is_err(value: &crate::ast::Expr) -> bool {
         _ => false,
     }
 }
+// Whether a value is an integer literal: `100`, `100u`, `-1`.
+fn is_integer(value: &crate::ast::Expr) -> bool {
+    match &value.kind {
+        crate::ast::ExprKind::Literal(text) => {
+            let digits = text.strip_prefix(['u', '-']).unwrap_or(text);
+            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+        }
+        _ => false,
+    }
+}
 // The end of the line that starts at `at`, without the spaces before the line break.
 pub fn line_end(src: &str, at: At) -> At {
     let rest = &src[at..];
@@ -479,11 +489,13 @@ impl<'a> Subject<'a> {
 }
 // The names that the doc comments of a file can name: its declarations, the names it imports,
 // the contract, by their Lucid spelling, with the Clarity name each publishes; the members of
-// its structs and traits; and its constants, with whether each is an error.
+// its structs and traits; and its constants, with whether each is an error, and those that hold
+// an integer, an error code once a function returns `err(C)` (exits.rs).
 pub struct Scope {
     names: Vec<(String, String)>,
     members: BTreeMap<String, (&'static str, Vec<String>)>,
     constants: BTreeMap<String, bool>,
+    codes: BTreeSet<String>,
     // The names imported under another name (`ERR_X as ERR_SALE`): the name in its file, and
     // the name here.
     renamed: BTreeMap<String, String>,
@@ -494,6 +506,7 @@ impl Scope {
         let mut members = BTreeMap::new();
         let mut values = BTreeMap::new();
         let mut constants = BTreeMap::new();
+        let mut codes = BTreeSet::new();
         let mut add = |n: &Name| names.push((n.text.clone(), n.clarity()));
         if !module.library {
             add(&module.name);
@@ -570,7 +583,8 @@ impl Scope {
                 }
             }
         }
-        // A constant whose value is `err(…)`, or the name of such a constant.
+        // A constant whose value is `err(…)`, or the name of such a constant; one whose value is
+        // an integer, or the name of such a constant.
         for name in values.keys() {
             let mut current = name;
             let mut error = false;
@@ -587,18 +601,26 @@ impl Scope {
                     _ => break,
                 }
             }
+            if !error && is_integer(values[current]) {
+                codes.insert(name.clone());
+            }
             constants.insert(name.clone(), error);
         }
         Self {
             names,
             members,
             constants,
+            codes,
             renamed,
         }
     }
     // Whether `name` is a constant, and an error constant (`None`: no constant).
     pub fn error(&self, name: &str) -> Option<bool> {
         self.constants.get(name).copied()
+    }
+    // Whether `name` is a constant that holds an integer.
+    pub fn code(&self, name: &str) -> bool {
+        self.codes.contains(name)
     }
     // A name written in its file's spelling or in its Clarity spelling: the name to write
     // instead, and why.
@@ -922,7 +944,7 @@ fn error_list(
             ),
         });
     }
-    if set.complete {
+    if set.named() {
         let mut seen = BTreeSet::new();
         for tag in &listed {
             let Some((at, name)) = &tag.name else {

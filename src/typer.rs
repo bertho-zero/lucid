@@ -364,7 +364,7 @@ fn shown(n: &Name) -> String {
 }
 // A type as the source writes it. `alias` tells the names of type aliases; `named` is set when
 // one is met. A struct keeps its name, which the exact type then expands.
-fn spelled(t: &Type, alias: &dyn Fn(&str) -> bool, named: &mut bool) -> String {
+pub fn spelled(t: &Type, alias: &dyn Fn(&str) -> bool, named: &mut bool) -> String {
     let mut each = |t: &Type| spelled(t, alias, named);
     match t {
         Type::Bound(n) => n.clone(),

@@ -24,7 +24,7 @@ cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.20.0 
 ## What it gives
 
 - **The diagnostics of the compiler while you type**: the errors and warnings of Lucid on the text of the editor, saved or not, at their range, a warning with its name and a link to its documentation, an unused name faded; those of Clarinet when a file is saved.
-- **Navigation**: the hover of a name (its declaration, its type, its doc comment; a primitive of Clarity with a link to the guide of Lucid), *Go to Definition* across the files, the contracts of the project and its Clarity dependencies, and the outline of a source.
+- **Navigation**: the hover of a name (its declaration, its type, its doc comment; the errors of a function with their values, the value of an error constant and the functions that return it; a primitive of Clarity with a link to the guide of Lucid), *Go to Definition* across the files, the contracts of the project and its Clarity dependencies, and the outline of a source.
 - **Inlay hints**: after the return type of a `public` or `readonly` function, the type that Clarity publishes for it when it is another one, `⇒ Result<bool, _>` for a function that never returns an error, with why in its tooltip and in the hover of the function; after the name of a `let` or a `const` written without a type, the type that inference gave it, `: uint`.
 - **Completion**: after `.`, the members of a root, the fields and the methods of a value by its type, the functions of a contract with their signatures, those of the boot and sBTC contracts included; elsewhere, the names in scope and the keywords of the place.
 - **Signature help**: the parameters of the call being written, the current one highlighted.

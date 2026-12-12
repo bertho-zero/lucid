@@ -35,6 +35,7 @@ pub mod playground;
 #[cfg(feature = "cli")]
 mod project;
 mod recursion;
+mod reference;
 #[cfg(feature = "cli")]
 mod runner;
 #[cfg(feature = "cli")]
@@ -60,6 +61,7 @@ Usage: lucidc INPUT.luc [OPTIONS]
        lucidc build [--manifest lucid.json] [--epoch 4.1] [--clarinet PATH] [--deny-warnings]
                     [--message-format human|json]
        lucidc check [INPUT.luc] [OPTIONS]
+       lucidc doc [INPUT.luc] [OPTIONS]
        lucidc fmt [FILE.luc… | FOLDER… | -] [--check] [--exclude PATH]… [--manifest lucid.json]
        lucidc lsp
        lucidc deps add ADDRESS.name [--api URL] | lucidc deps check [--api URL]
@@ -76,6 +78,8 @@ Compiles one contract, has Clarinet validate the Clarity produced, then writes i
 `lucidc build` compiles the contracts of a project: see `lucidc build --help`.
 `lucidc check` compiles and validates a contract or a project, and writes nothing: see
 `lucidc check --help`.
+`lucidc doc` writes the reference of a contract or of a project, its functions and its
+errors: see `lucidc doc --help`.
 `lucidc fmt` formats Lucid sources: see `lucidc fmt --help`.
 `lucidc lsp` runs the language server, for an editor: see `lucidc lsp --help`.
 `lucidc deps add` fetches a deployed contract into the dependencies of a project, and
@@ -141,6 +145,31 @@ For an editor, on each save; `lucidc build --check` compares the published Clari
 
 Options: those of `lucidc build`, but --check; with INPUT.luc, those of `lucidc INPUT.luc`,
 but -o and --check (see `lucidc --help` and `lucidc build --help`).";
+const DOC_HELP: &str = "Usage: lucidc doc [--manifest lucid.json] [--contract NAME] [-o FILE]
+                  [--message-format human|json]
+       lucidc doc INPUT.luc [--contract-name NAME] [--dep NAME=PATH]… [-o FILE]
+                  [--message-format human|json]
+
+Writes the reference of the contracts of the project of lucid.json, or of the contract
+given: for each one, its doc comment, its public and read-only functions with their
+signatures in Lucid and in Clarity, their parameters and the errors that each returns, the
+catalogue of its errors by value, its constants, variables, maps and tokens, the traits it
+defines and the types its signatures name. The contracts are compiled as `lucidc check`
+compiles them, Clarinet apart, and their errors are reported as it reports them; their
+warnings are written to standard error.
+
+Options:
+  --manifest PATH       the manifest of the project (default: lucid.json)
+  --contract NAME       only the contract of the manifest deployed as NAME
+  -o, --output FILE     write the reference to FILE; without -o, it is written to
+                        standard output
+  --contract-name NAME  with INPUT.luc, as for `lucidc INPUT.luc`
+  --dep NAME=PATH       with INPUT.luc, as for `lucidc INPUT.luc`; can be repeated
+  --message-format FORMAT
+                        human (the default): the reference in Markdown; or json: the
+                        reference as one JSON object on standard output, and each
+                        diagnostic as one JSON object per line on standard error
+  -h, --help            print this help";
 #[cfg(feature = "cli")]
 pub fn main() -> ExitCode {
     match run() {
@@ -591,6 +620,9 @@ fn run() -> std::result::Result<ExitCode, Failure> {
     if args.next_if(|a| a == "check").is_some() {
         return done(check(args.collect()));
     }
+    if args.next_if(|a| a == "doc").is_some() {
+        return done(doc(args));
+    }
     if args.next_if(|a| a == "fmt").is_some() {
         return done(fmt::cli::run(args));
     }
@@ -642,6 +674,125 @@ fn check(args: Vec<String>) -> std::result::Result<(), Failure> {
         project::build(args.into_iter(), project::Command::Check)
     }
 }
+// `lucidc doc` (v0.21): the reference of the contracts of the project of lucid.json, or of the
+// contract given, compiled as `lucidc check` compiles it, Clarinet apart (reference.rs).
+#[cfg(feature = "cli")]
+fn doc(mut args: impl Iterator<Item = String>) -> std::result::Result<(), Failure> {
+    let cli = |message: String| Stage::Cli.fail(message);
+    let mut input = None;
+    let mut manifest = None;
+    let mut contract = None;
+    let mut output = None;
+    let mut name = None;
+    let mut deps = vec![];
+    let mut json = false;
+    while let Some(arg) = args.next() {
+        let mut value = || {
+            args.next()
+                .ok_or_else(|| cli(format!("expected a value for {arg}")))
+        };
+        match arg.as_str() {
+            "-h" | "--help" => {
+                println!("{DOC_HELP}");
+                return Ok(());
+            }
+            "--manifest" => manifest = Some(PathBuf::from(value()?)),
+            "--contract" => contract = Some(value()?),
+            "-o" | "--output" => output = Some(PathBuf::from(value()?)),
+            "--contract-name" => name = Some(value()?),
+            "--dep" => {
+                let v = value()?;
+                let (n, p) = v
+                    .split_once('=')
+                    .ok_or_else(|| cli("--dep expects NAME=PATH".into()))?;
+                deps.push((n.to_owned(), PathBuf::from(p)))
+            }
+            // Read before the other arguments too (`message_format`).
+            "--message-format" => {
+                json =
+                    diagnostics::Format::parse(&value()?).map_err(cli)? == diagnostics::Format::Json
+            }
+            _ if arg.starts_with('-') => return Err(cli(format!("unknown option `{arg}`"))),
+            _ => {
+                if input.replace(PathBuf::from(arg)).is_some() {
+                    return Err(cli("one source file at a time".into()));
+                }
+            }
+        }
+    }
+    let mut modules = modules::Modules::default();
+    let references = match input {
+        Some(input) => {
+            if manifest.is_some() || contract.is_some() {
+                return Err(cli(format!(
+                    "--manifest and --contract choose the contracts of a project; with {}, that \
+                     contract is documented",
+                    input.display()
+                )));
+            }
+            let version = clarity_version(EPOCH).expect("the target");
+            let (parsed, deps, _) = read_input(&input, name, deps, docs::Mode::None, &mut modules)?;
+            let analysed = analysis::analyse(parsed, &[], &deps, version, None, &modules.sources)?;
+            let reference = reference::Reference::of(&analysed[0], Path::new(""));
+            let contracts = analysis::outcome(analysed, &modules.warnings, 1)?;
+            report_warnings(&contracts[..1], &modules.warnings, false)?;
+            vec![reference]
+        }
+        None => {
+            if name.is_some() || !deps.is_empty() {
+                return Err(cli(
+                    "--contract-name and --dep are given with INPUT.luc; a project names its \
+                     contracts and its dependencies in lucid.json"
+                        .into(),
+                ));
+            }
+            let path = manifest.unwrap_or_else(|| PathBuf::from("lucid.json"));
+            let text = fs::read_to_string(&path)
+                .map_err(|e| Stage::Project.fail(format!("{}: {e}", path.display())))?;
+            let setup = manifest::setup(&path, &text, None, false)?;
+            if let Some(wanted) = &contract {
+                if !setup.contracts.iter().any(|(n, _)| n == wanted) {
+                    let all: Vec<String> = (setup.contracts.iter())
+                        .map(|(n, _)| format!("`{n}`"))
+                        .collect();
+                    return Err(cli(format!(
+                        "{} has no contract named `{wanted}`: its contracts are {}",
+                        path.display(),
+                        all.join(", ")
+                    )));
+                }
+            }
+            let parsed = gathered(manifest::read(&setup, &mut modules))?;
+            let analysed = analysis::analyse(
+                parsed,
+                &[],
+                &setup.deps,
+                setup.version,
+                Some(&setup),
+                &modules.sources,
+            )?;
+            let root = path.parent().unwrap_or(Path::new(""));
+            let references = (analysed.iter())
+                .filter(|a| contract.as_ref().is_none_or(|wanted| a.name == *wanted))
+                .map(|a| reference::Reference::of(a, root))
+                .collect();
+            let contracts = analysis::outcome(analysed, &modules.warnings, usize::MAX)?;
+            report_warnings(&contracts, &modules.warnings, false)?;
+            references
+        }
+    };
+    let text = match json {
+        true => reference::json(&references) + "\n",
+        false => reference::markdown(&references),
+    };
+    match output {
+        Some(path) => fs::write(&path, text).map_err(|e| cli(format!("{}: {e}", path.display()))),
+        None => {
+            print!("{text}");
+            Ok(())
+        }
+    }
+}
 // `lucidc INPUT.luc`, or `lucidc check INPUT.luc` with `Output::Nothing`.
 // The stages of Lucid on the input of `lucidc FILE.luc` and the contracts of its `--dep`,
 // Clarinet apart, for the command line and the playground (playground.rs): the contracts, the
@@ -655,6 +806,19 @@ fn compile_input(
     emission: docs::Mode,
     modules: &mut modules::Modules,
 ) -> Result<(Vec<Contract>, Dependencies, Dependencies), Failure> {
+    let (parsed, deps, lucid) = read_input(input, name, deps, emission, modules)?;
+    let contracts = compile(parsed, &deps, version, None, modules, 1)?;
+    Ok((contracts, deps, lucid))
+}
+// The input of `lucidc FILE.luc` and the contracts of its `--dep` read, the input first; its
+// Clarity dependencies and its Lucid ones.
+fn read_input(
+    input: &Path,
+    name: Option<String>,
+    deps: Dependencies,
+    emission: docs::Mode,
+    modules: &mut modules::Modules,
+) -> Result<(Vec<Parsed>, Dependencies, Dependencies), Failure> {
     modules.emission = emission;
     let mut loaded = vec![Parsed::load(input.to_owned(), name, modules, Stage::Cli)];
     // `--dep NAME=File.luc`: a Lucid contract the input calls, compiled and validated with
@@ -690,8 +854,7 @@ fn compile_input(
     for p in &mut parsed {
         p.module.emission = emission;
     }
-    let contracts = compile(parsed, &deps, version, None, modules, 1)?;
-    Ok((contracts, deps, lucid))
+    Ok((parsed, deps, lucid))
 }
 #[cfg(feature = "cli")]
 fn compile_file(
@@ -3927,7 +4090,7 @@ mod tests {
             let module = parser::Parser::parse(text).unwrap();
             let typed = typer::check(&module, None);
             let built = lower::lower(text, 7, &module, None, &typed).unwrap();
-            lint::lint(&module, &typed, Some(&built.deep))
+            lint::linted(&module, &typed, Some(&built.deep))
                 .iter()
                 .map(|d| (text[d.at..d.end].to_owned(), d.message.clone()))
                 .collect::<Vec<_>>()
@@ -4907,7 +5070,7 @@ mod tests {
         let src = "contract Sample {\n  readonly fn f(x: uint?): uint {\n    return x!;\n  }\n}\n";
         let module = parser::Parser::parse(src).unwrap();
         let typed = typer::check(&module, None);
-        let found = lint::lint(&module, &typed, Some(&[]));
+        let found = lint::linted(&module, &typed, Some(&[]));
         let warnings: Vec<String> = found
             .iter()
             .map(|d| located(Path::new("A.luc"), src, d).human())
@@ -5210,7 +5373,7 @@ contract Sample {
             .map(|w| w.human().replace(&folder, ""))
             .collect();
         warnings.extend(
-            lint::lint(&module, &typed, Some(&out.deep))
+            lint::linted(&module, &typed, Some(&out.deep))
                 .into_iter()
                 .map(|d| d.message),
         );

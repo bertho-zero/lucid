@@ -9,6 +9,7 @@
 // fails: what it cannot resolve, it leaves out.
 use crate::ast::*;
 use crate::names;
+use crate::reference::{published_type, written};
 use crate::typer::Typed;
 use crate::types::Ty;
 use serde_json::Value;
@@ -74,7 +75,8 @@ pub struct Declared {
     pub published: Option<String>,
     // Its type as Lucid writes it, when the checker gave it: `uint`, `(a: uint): bool`.
     pub ty: Option<String>,
-    // Its doc comment.
+    // What the hover shows below it: its doc comment read (reference.rs), and, from the
+    // reference of the contract, the errors of a function and the value of an error constant.
     pub doc: Option<String>,
     // Where the go to definition leads rather than to the name: the declaration of a name
     // imported from a file, a contract imported by name, a trait of a contract.
@@ -165,6 +167,16 @@ impl Index {
                     | "clarity"
             )
         })
+    }
+    // What the hover shows below the functions and the constants of a contract, from its
+    // reference (v0.21): their docs, the errors of a function, the value of an error constant.
+    pub fn refer(&mut self, reference: &crate::reference::Reference) {
+        let named = ["const", "public fn", "readonly fn", "private fn"];
+        for d in self.declared.values_mut() {
+            if let Some(text) = reference.hover(&d.name).filter(|_| named.contains(&d.kind)) {
+                d.doc = (!text.is_empty()).then(|| text.to_owned());
+            }
+        }
     }
     // The definition of the contract that another contract calls `published`.
     pub fn published(&self, published: &str) -> Option<&Declared> {
@@ -375,13 +387,9 @@ impl Walker<'_> {
                 self.hint(end, format!("⇒ {}", p.ty), Some(p.why.clone()));
             }
         }
-        let doc = d.doc.as_ref().map(|doc| {
-            doc.lines
-                .iter()
-                .map(|l| l.text.as_str())
-                .collect::<Vec<_>>()
-                .join("\n")
-        });
+        let doc = (d.doc.as_ref())
+            .map(crate::reference::hover_doc)
+            .filter(|doc| !doc.is_empty());
         self.out.declared.insert(
             key,
             Declared {
@@ -927,139 +935,6 @@ pub fn stdlib(key: &str) -> Vec<&'static Value> {
             None => entry["lucid_name"].as_str().is_some_and(named),
         })
         .collect()
-}
-
-// How the type that a function publishes, `found`, differs from the one it declares (v0.17, step
-// 17c): the type published, as Lucid writes it, and why, from the parts that differ; `None` when
-// both publish the same type, or when what the checker leaves to Clarinet may make them so. The
-// type published is the one of the interface that the checker infers (`Typed::interface`), which
-// `tests/oracle.mjs` compares with Clarinet's.
-fn published_type(declared: &Ty, found: &Ty) -> Option<(String, String)> {
-    let mut why = vec![];
-    if !differs(declared, found, &mut vec![], false, &mut why) {
-        return None;
-    }
-    let why = format!("Clarity infers it from the body: {}.", why.join("; "));
-    Some((written(found), why))
-}
-// Whether a part of the type published, `found`, is sure to differ from the one declared, each
-// reason added to `why`. `part` is where it stands, from the outside in, each step the text around
-// it: `ok(` and `)`; `bounded` is set inside a type that the checker only bounds, whose lengths are
-// upper bounds and whose sides may be undetermined.
-fn differs(
-    declared: &Ty,
-    found: &Ty,
-    part: &mut Vec<(String, &'static str)>,
-    bounded: bool,
-    why: &mut Vec<String>,
-) -> bool {
-    use Ty::*;
-    // The part as a value that holds it: `ok(some(…))`, `[err(…)]`, `{ a: … }`.
-    let held = |part: &[(String, &str)]| {
-        let mut out: String = part.iter().map(|(open, _)| open.as_str()).collect();
-        out.push('…');
-        out.extend(part.iter().rev().map(|(_, close)| *close));
-        format!("`{out}`")
-    };
-    let within = |part: &[(String, &str)]| match part {
-        [] => String::new(),
-        _ => format!(" in {}", held(part)),
-    };
-    let at_most = if bounded { "at most " } else { "" };
-    let mut nested = |open: String, close, d: &Ty, f: &Ty, why: &mut Vec<String>| {
-        part.push((open, close));
-        let differ = differs(d, f, part, bounded, why);
-        part.pop();
-        differ
-    };
-    match (declared, found) {
-        (Unknown | No | Sub(_), _) | (_, Unknown) => false,
-        (_, Sub(bound)) => differs(declared, bound, part, true, why),
-        (_, No) if bounded => false,
-        (_, No) => {
-            why.push(match part.as_slice() {
-                [] => "the result never constructed".to_owned(),
-                _ => format!("{} never constructed", held(part)),
-            });
-            true
-        }
-        (Int, Int) | (Uint, Uint) | (Bool, Bool) => false,
-        (Buff(m), Buff(n)) | (Ascii(m), Ascii(n)) | (Utf8(m), Utf8(n)) => {
-            if n < m {
-                why.push(format!(
-                    "a bound narrower than declared{}, {at_most}{found} for {declared}",
-                    within(part)
-                ));
-            }
-            n < m || (n != m && !bounded)
-        }
-        (List(item, m), List(found_item, n)) => {
-            if matches!(**found_item, No) && !bounded {
-                why.push(format!("the list always empty{}", within(part)));
-                return true;
-            }
-            let items = nested("[".to_owned(), "]", item, found_item, why);
-            if n < m {
-                why.push(format!(
-                    "a bound narrower than declared{}, {at_most}{} for {declared}",
-                    within(part),
-                    written(found)
-                ));
-            }
-            items || n < m || (n != m && !bounded)
-        }
-        (Optional(d), Optional(f)) => nested("some(".to_owned(), ")", d, f, why),
-        (Response(dok, derr), Response(fok, ferr)) => {
-            let ok = nested("ok(".to_owned(), ")", dok, fok, why);
-            let err = nested("err(".to_owned(), ")", derr, ferr, why);
-            ok || err
-        }
-        (Tuple(dfields), Tuple(ffields))
-            if dfields.len() == ffields.len()
-                && dfields
-                    .iter()
-                    .zip(ffields.iter())
-                    .all(|(a, b)| a.name == b.name) =>
-        {
-            let mut differ = false;
-            for (d, f) in dfields.iter().zip(ffields.iter()) {
-                let open = format!("{{ {}: ", d.shown);
-                differ |= nested(open, " }", &d.ty, &f.ty, why);
-            }
-            differ
-        }
-        // Another type: what the interface writes tells, a contract literal being a principal.
-        _ if bounded => false,
-        _ => {
-            let differ = crate::types::interface(declared) != crate::types::interface(found);
-            if differ {
-                why.push(format!(
-                    "{}{} where {declared} is declared",
-                    written(found),
-                    within(part)
-                ));
-            }
-            differ
-        }
-    }
-}
-// A type as an editor shows it inside the text: as Lucid writes it (`_` undetermined, `…` left to
-// Clarinet), a part that the checker only bounds written `≤` its bound.
-fn written(ty: &Ty) -> String {
-    match ty {
-        Ty::Sub(bound) => format!("≤{bound}"),
-        Ty::List(item, n) => format!("List<{}, {n}>", written(item)),
-        Ty::Optional(inner) => format!("{}?", written(inner)),
-        Ty::Response(ok, err) => format!("Result<{}, {}>", written(ok), written(err)),
-        Ty::Tuple(fields) => {
-            let fields: Vec<String> = fields
-                .iter()
-                .map(|f| format!("{}: {}", f.shown, written(&f.ty)))
-                .collect();
-            format!("{{ {} }}", fields.join(", "))
-        }
-        other => other.to_string(),
-    }
 }
 
 // A declaration of the outline of a file (document symbols): its name, its kind, its range and

@@ -33,14 +33,14 @@
 | [Asset outflows](assets.md) | `as contract` and `restrict assets`: the allowances, `all_assets_unsafe`, the value of the block, the end of its body |
 | [Imports and traits](imports.md) | Imports, calling another contract, the contracts that Clarinet provides, traits, a trait as a parameter, sharing structs and constants between files |
 | [Naming](naming.md) | Names in snake_case published in kebab-case, constants and type names, `@name("…")`, ignored bindings, the names of other contracts, collisions, deployment names |
-| [Documenting a contract](documentation.md) | `///` doc comments, the tags `@param` and `@error`, links, the errors a function returns, doc comments in the published Clarity |
+| [Documenting a contract](documentation.md) | `///` doc comments, the tags `@param` and `@error`, links, the errors a function returns, doc comments in the published Clarity, the reference that `lucidc doc` writes and its error catalogue |
 | [Properties and invariants](properties.md) | Test files, `property`, `assume` and `assert`, `?` in a property, `invariant` and `called`, `lucidc test` with Rendezvous, a project with dependencies, the names that Rendezvous reads |
 
 ## Using the compiler
 
 | Page | Content |
 |---|---|
-| [Building a project](project.md) | `lucidc new`, `lucidc build`, the `lucid.json` manifest, build outputs, `--check` and the pin of the compiler, `lucidc check`, a single contract, dependencies and `lucidc deps`, a deployed contract verified with `lucidc verify`, error messages and their JSON |
+| [Building a project](project.md) | `lucidc new`, `lucidc build`, the `lucid.json` manifest, build outputs, `--check` and the pin of the compiler, `lucidc check`, the reference of a project with `lucidc doc`, a single contract, dependencies and `lucidc deps`, a deployed contract verified with `lucidc verify`, error messages and their JSON |
 | [Importing a Clarity contract](import.md) | `lucidc import`: a Lucid project from a deployed contract or a file, what it keeps in Clarity, migrates or refuses, said in the Lucid at its line, and how to check the import |
 | [The mainnet, imported](mainnet.md) | What `lucidc import` gives on a sample of 2,000 families of mainnet contracts: how many import with no `clarity` block, what stays in blocks and why, what is refused, the behaviour against the originals, `lucidc build` offline, the time of an import |
 | [Formatting](formatting.md) | `lucidc fmt`: the one layout of Lucid, `--check` for continuous integration, and the rules: blank lines, blocks, lists, operators, parentheses, comments |

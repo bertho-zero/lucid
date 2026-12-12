@@ -13,6 +13,7 @@ use crate::complete::{self, Context, Receiver as Before};
 use crate::diagnostics::{Diagnostic as Found, Severity, Stage};
 use crate::index::{self, Deployed, Index, Target};
 use crate::names::Interface;
+use crate::reference::Reference;
 use crate::{clarinet, lint, lower, modules::Modules, parser::Parser, project, semantic, validate};
 use crate::{Contract, Parsed};
 use crossbeam_channel::{select, unbounded, Receiver, Sender, TryRecvError};
@@ -1609,8 +1610,9 @@ fn stdlib_signatures(key: &str) -> Vec<lsp::SignatureInformation> {
         .collect()
 }
 // The hover of a declaration of a Lucid file: what it is, its name and its type, then its doc
-// comment. A public or read-only function that publishes another type than the one it declares
-// (v0.17, step 17c): its signature as declared, then the type published and why.
+// comment read, and for a function or a constant, what its contract's reference says of it
+// (index.rs, `refer`). A public or read-only function that publishes another type than the one it
+// declares (v0.17, step 17c): its signature as declared, then the type published and why.
 fn described(d: &index::Declared) -> String {
     let shown = match (&d.ty, d.kind, &d.publishes) {
         (_, kind, Some(p)) => format!("{kind} {}{}", d.name, p.declared),
@@ -1891,19 +1893,26 @@ fn analysed(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis
             };
         }
     };
+    // The hover of a function or a constant renders its entry of the reference (v0.21).
+    let references: Vec<Reference> = (analysed.iter())
+        .map(|a| Reference::of(a, Path::new("")))
+        .collect();
     let mut indexes: Vec<(PathBuf, String, Index)> = analysed
         .iter()
-        .map(|a| {
-            let index = index::index(&a.module, Some(&a.typed));
+        .zip(&references)
+        .map(|(a, reference)| {
+            let mut index = index::index(&a.module, Some(&a.typed));
+            index.refer(reference);
             (key(&a.path), a.source.clone(), index)
         })
         .collect();
     // Each test file (v0.20), from the index of its contract merged with it.
-    for a in &analysed {
+    for (a, reference) in analysed.iter().zip(&references) {
         let Some((module, typed)) = &a.tested else {
             continue;
         };
-        let merged = index::index(module, Some(typed));
+        let mut merged = index::index(module, Some(typed));
+        merged.refer(reference);
         for file in module.tests.iter().flat_map(|t| &t.files) {
             let index = merged.excerpt(file, &a.name);
             indexes.push((key(&file.path), file.source.to_string(), index));
@@ -2832,6 +2841,55 @@ mod tests {
     // Hover, go to definition and document symbols (v0.14, step 14b-7), in a project: a file
     // imported, a contract of the project, a Clarity dependency, the standard library; then
     // while the file has a syntax error.
+    // The hover of a function and of an error constant renders the reference of their contract
+    // (v0.21): the doc read, its tags as lists and its links as code; the errors of the function,
+    // each with its value and its text; the value of the constant and the functions that return
+    // it. The same from another contract of the project.
+    #[test]
+    fn the_hover_renders_the_reference() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("lucid.json"),
+            r#"{"contracts": [{"name": "vault", "source": "Vault.luc"}, {"name": "user", "source": "User.luc"}]}"#,
+        )
+        .unwrap();
+        let vault_text = "contract Vault {\n    /// The amount is zero.\n    const ERR_ZERO = err(100);\n    \
+                          const LIMIT = 7;\n\n    /// Takes [amount].\n    ///\n    /// @param amount The \
+                          micro-STX.\n    /// @error ERR_ZERO Nothing to take.\n    public fn take(amount: \
+                          uint): Result<bool, uint> {\n        require(amount > 0, ERR_ZERO);\n        \
+                          require(amount < LIMIT, err(LIMIT));\n        return ok(true);\n    }\n}\n";
+        let user_text =
+            "import vault from .vault;\n\ncontract User {\n    public fn run(): Result<bool, \
+                         uint> {\n        return vault.take(1);\n    }\n}\n";
+        let vault = dir.path().join("Vault.luc");
+        let user = dir.path().join("User.luc");
+        fs::write(&vault, vault_text).unwrap();
+        fs::write(&user, user_text).unwrap();
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
+        client.notify("textDocument/didOpen", opened(&vault, vault_text));
+        client.notify("textDocument/didOpen", opened(&user, user_text));
+        assert!(client.diagnostics(&vault, |_| true).is_empty());
+        let hover = |client: &mut Client, path: &Path, text: &str, needle: &str, nth: usize| {
+            let found = client.request("textDocument/hover", at(path, text, needle, nth, 0));
+            found["contents"]["value"].as_str().unwrap_or("").to_owned()
+        };
+        let take = "```lucid\npublic fn take(amount: uint): Result<bool, uint>\n```\n\nTakes \
+                    `amount`.\n\nParameters:\n\n- `amount`: The micro-STX.\n\nErrors:\n\n\
+                    - `LIMIT`, `(err u7)`\n- `ERR_ZERO`, `(err u100)`: Nothing to take.";
+        assert_eq!(hover(&mut client, &vault, vault_text, "take(", 0), take);
+        assert_eq!(hover(&mut client, &user, user_text, "take(", 0), take);
+        assert_eq!(
+            hover(&mut client, &vault, vault_text, "ERR_ZERO", 2),
+            "```lucid\nconst ERR_ZERO: Result<_, uint>\n```\n\nThe amount is zero.\n\n\
+             `(err u100)`, returned by `take`."
+        );
+        assert_eq!(
+            hover(&mut client, &vault, vault_text, "LIMIT", 2),
+            "```lucid\nconst LIMIT: uint\n```\n\n`err(LIMIT)` is `(err u7)`, returned by `take`."
+        );
+        client.stop();
+    }
+
     #[test]
     fn hover_definition_and_symbols_across_the_files_of_a_project() {
         let dir = tempfile::tempdir().unwrap();
@@ -3391,7 +3449,7 @@ mod tests {
         );
         assert_eq!(
             hover(&mut client, "checked"),
-            "```lucid\nreadonly fn checked(): Result<uint, uint>\n```"
+            "```lucid\nreadonly fn checked(): Result<uint, uint>\n```\n\nErrors:\n\n- errors that no constant names"
         );
         assert_eq!(
             hover(&mut client, "helper"),
@@ -3783,7 +3841,8 @@ mod tests {
         assert!(include_str!("../docs/contracts.md")
             .lines()
             .any(|l| l == "## Code run at deployment"));
-        let function = "```lucid\npublic fn init(): Result<bool, uint>\n```";
+        let function = "```lucid\npublic fn init(): Result<bool, uint>\n```\n\nErrors:\n\n\
+                        - errors that no constant names";
         assert_eq!(hover(&mut client, "init()", 0, 1), function);
         assert_eq!(hover(&mut client, "init()", 1, 1), function);
 
@@ -3920,7 +3979,7 @@ mod tests {
         );
         assert_eq!(
             hover(&mut client, "deposit(amount)", 1),
-            "```lucid\npublic fn deposit(amount: uint): Result<bool, uint>\n```"
+            "```lucid\npublic fn deposit(amount: uint): Result<bool, uint>\n```\n\nErrors:\n\n- errors that no constant names"
         );
         assert_eq!(
             hover(&mut client, "amount)?", 1),

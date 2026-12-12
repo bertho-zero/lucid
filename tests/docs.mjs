@@ -42,6 +42,8 @@
 //                            program is compiled as File.luc.
 //   ```json                  when its first line is a diagnostic as JSON (`{"schema":1,…`), the
 //                            same with `--message-format json`, the file named by `"file"`.
+//   ```markdown              the reference of the program, exactly: what `lucidc doc File.luc`
+//                            writes (v0.21), the program compiled as the File.luc it names.
 // Any other block (Clarity, diagnostics or text with no program before it or after a fragment,
 // shell commands, JSON) is not checked, and counted with its reason. The contracts a snippet calls or whose
 // traits it imports are given by docs/deps/*.clar (`--dep`), chosen by the names the snippet
@@ -133,8 +135,8 @@ function blocks(text) {
   return out;
 }
 // The block that shows the output of `b`: the next one, at most two lines of text between them.
-const output = (b, next) => next && next.gap <= 2 && (next.info === 'clarity' || (next.info === 'text' && diagnostic(next.text))
-  || (next.info === 'json' && json(next.text))) ? next : null;
+const output = (b, next) => next && next.gap <= 2 && (next.info === 'clarity' || next.info === 'markdown'
+  || (next.info === 'text' && diagnostic(next.text)) || (next.info === 'json' && json(next.text))) ? next : null;
 const diagnostic = text => /^(\S+\.luc:\d+:\d+: |lucidc: error: )/.test(text);
 const json = text => text.startsWith('{"schema":1,');
 // The top-level forms of a Clarity text, as written.
@@ -152,7 +154,7 @@ function forms(text) {
   return out;
 }
 
-const counts = {programs: 0, refused: 0, hidden: 0, files: 0, forms: 0, diagnostics: 0, fragments: 0, formatted: 0, skipped: {}};
+const counts = {programs: 0, refused: 0, hidden: 0, files: 0, forms: 0, diagnostics: 0, references: 0, fragments: 0, formatted: 0, skipped: {}};
 // A program that holds its contract or its imports, as opposed to declarations to wrap.
 const whole = text => /^(@\S+\s+)*contract\s/m.test(text) || /^import\s/m.test(text);
 // The text of `contract Snippet { … }` formatted, without its first and last lines and one level
@@ -210,7 +212,7 @@ try {
         const next = output(b, all[index + 1]);
         if (next) {
           used.add(index + 1);
-          skip(`${next.info === 'clarity' ? 'Clarity' : 'diagnostic'} of a fragment`, page, next);
+          skip(`${{clarity: 'Clarity', markdown: 'reference'}[next.info] ?? 'diagnostic'} of a fragment`, page, next);
         }
         continue;
       }
@@ -270,7 +272,8 @@ try {
         }
       }
       const named = !shown ? null : shown.info === 'text' ? shown.text.match(/^(\S+\.luc):\d+:\d+: /)?.[1]
-        : shown.info === 'json' ? shown.text.match(/"file":"([^"\/]+\.luc)"/)?.[1] : null;
+        : shown.info === 'json' ? shown.text.match(/"file":"([^"\/]+\.luc)"/)?.[1]
+        : shown.info === 'markdown' ? shown.text.match(/^`contract \w+` in `([^`\/]+\.luc)`/m)?.[1] : null;
       const name = file ?? b.hidden ?? named ?? 'Snippet.luc';
       const complete = Boolean(b.hidden) || whole(b.text);
       if (!complete) assert.ok(!named, `${where}: a diagnostic is compared for a whole program only`);
@@ -311,6 +314,10 @@ try {
           counts.forms++;
           if (!run.stdout.includes(form)) problem(`this form of the Clarity block (line ${shown.line}) is not in the Clarity produced:\n${form}\n--- produced:\n${run.stdout}`);
         }
+      } else if (shown && shown.info === 'markdown') {
+        counts.references++;
+        const doc = spawnSync(compiler, ['doc', name, ...dependencies(b.text, others)], {cwd: workspace, encoding: 'utf8'});
+        if (doc.status !== 0 || doc.stdout !== shown.text) problem(`the reference (line ${shown.line}) is not what \`lucidc doc\` writes:\n--- shown:\n${shown.text}--- produced:\n${doc.stdout}${doc.stderr}`);
       } else if (shown) {
         counts.diagnostics++;
         const produced = pending + run.stderr;
@@ -331,7 +338,7 @@ try {
   const skipped = Object.entries(counts.skipped).map(([why, n]) => `${n} ${why}`).join(', ');
   console.log(`docs: ${pages.length} pages · ${counts.programs} programs compiled, ${counts.refused} refused as shown, ` +
     `${counts.hidden} not shown (their diagnostics are), ${counts.files} files imported · ` +
-    `${counts.forms} Clarity forms and ${counts.diagnostics} diagnostics compared exactly · ` +
+    `${counts.forms} Clarity forms, ${counts.diagnostics} diagnostics and ${counts.references} references compared exactly · ` +
     `${counts.fragments} fragments · ${counts.formatted} formatted as shown · not checked: ${skipped}`);
 } finally {
   rmSync(temporary, {recursive: true, force: true});

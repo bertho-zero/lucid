@@ -155,14 +155,13 @@
 // len)`, `lucid_linter(ptr, len)`, `lucid_value(ptr, len)`, `lucid_format(ptr, len)` and
 // `lucid_import(ptr, len)` take it and return a buffer, a length of 4 bytes, little endian, then
 // the output, which `lucid_free(ptr, 4 + length)` releases (wasm/lucidc.mjs).
-use crate::ast::{DeclKind, Origin, Type};
 use crate::clarinet::{self, Reported};
 use crate::diagnostics::{Diagnostic, Failure, Severity, Stage};
 use crate::types::{self, Ty};
 use crate::value;
 use crate::{
-    clarity_version, compile_input, docs, fetch, manifest, modules, names, warnings_of, Contract,
-    EPOCH,
+    clarity_version, compile_input, docs, fetch, manifest, modules, names, reference, warnings_of,
+    Contract, EPOCH,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -800,36 +799,18 @@ fn contracts_of(contracts: &[Contract]) -> Vec<serde_json::Value> {
         })
         .collect()
 }
-// The public and read-only functions of a contract, in the order of its source: their Lucid names
-// and those they publish, and their types as the type checker infers them, in the interface that
-// Clarinet writes (`interface`). A trait reference is written as the source writes it.
+// The public and read-only functions of a contract written in Lucid, those of a `clarity` block
+// left out: their reference (reference.rs), with their Lucid names and those they publish, and
+// their types as the type checker infers them, in the interface that Clarinet writes.
 fn functions_of(c: &Contract) -> Vec<serde_json::Value> {
-    let inferred = c.interface["functions"]
-        .as_array()
-        .map_or(&[][..], Vec::as_slice);
-    let declared = c.module.decls.iter().filter(|d| d.origin == Origin::Source);
-    let declared = declared.filter_map(|d| match &d.kind {
-        DeclKind::Fn(vis, name, params, ..) if vis == "public" || vis == "readonly" => {
-            Some((name, params))
-        }
-        _ => None,
-    });
-    declared
-        .filter_map(|(name, params)| {
-            let clarity = name.clarity();
-            let f = inferred.iter().find(|f| f["name"] == clarity.as_str())?;
-            let types = f["args"].as_array()?;
-            let args = params.iter().zip(types).map(|((n, t), a)| {
-                let written = match t {
-                    Type::Trait(alias) => Some(format!("Trait<{alias}>")),
-                    _ => None,
-                };
-                argument(n.to_string(), &n.clarity(), typed(&a["type"], written))
-            });
-            let result = typed(&f["outputs"]["type"], None);
-            let access = f["access"].as_str().unwrap_or_default();
-            let args = args.collect();
-            Some(function(name.to_string(), &clarity, access, args, result))
+    (reference::functions(&c.module, &c.interface).into_iter())
+        .filter(|f| !f.clarity_block)
+        .map(|f| {
+            let args = (f.args.into_iter())
+                .map(|a| argument(a.name, &a.clarity, serde_json::json!(a.ty)))
+                .collect();
+            let result = serde_json::json!(f.result);
+            function(f.name, &f.clarity, &f.access, args, result)
         })
         .collect()
 }
@@ -846,11 +827,9 @@ fn function(
 fn argument(name: String, clarity: &str, ty: serde_json::Value) -> serde_json::Value {
     serde_json::json!({ "name": name, "clarity": clarity, "type": ty })
 }
-// A type of an interface, and how each language writes it.
+// A type of an interface, and how each language writes it (reference.rs).
 fn typed(abi: &serde_json::Value, lucid: Option<String>) -> serde_json::Value {
-    let ty = types::from_written(abi);
-    let lucid = lucid.unwrap_or_else(|| ty.to_string());
-    serde_json::json!({ "abi": abi, "lucid": lucid, "clarity": value::clarity_type(&ty) })
+    serde_json::json!(reference::typed(abi, lucid))
 }
 // The Clarity dependencies of a manifest, each with its public and read-only functions: those of
 // its interface, beside it, when it holds them, or those of its source, their results unknown;
@@ -1094,11 +1073,7 @@ fn originals(
 ) -> Vec<serde_json::Value> {
     for (out, c) in built.iter_mut().zip(contracts) {
         let first = modules.sources.read(&c.path).ok();
-        let id = first.as_deref().and_then(|text| {
-            let line = text.lines().next()?;
-            let id = line.strip_prefix("// Imported from ")?.strip_suffix('.')?;
-            names::contract_id(id).then(|| id.to_owned())
-        });
+        let id = first.as_deref().and_then(reference::converted_from);
         let Some(id) = id else { continue };
         let path = match setup.deps.iter().find(|(name, _)| *name == id) {
             Some((_, source)) => source.with_extension("json"),

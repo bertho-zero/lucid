@@ -5,7 +5,8 @@
 use crate::diagnostics::{Diagnostic, Failure, Stage};
 use crate::manifest::Setup;
 use crate::{
-    ast, check_types, failure, lint, located, lower, names, recursion, typer, typer_reports,
+    ast, check_types, docs, exits, failure, lint, located, lower, names, recursion, typer,
+    typer_reports,
 };
 use crate::{Contract, Parsed};
 use std::cell::RefCell;
@@ -91,6 +92,9 @@ pub struct Analysed {
     pub errors: Vec<Diagnostic>,
     // Its warnings, computed whatever its errors (v0.14), but `deep-nesting` without `built`.
     pub warnings: Vec<typer::Diagnostic>,
+    // The error set of each of its functions, by Lucid name (exits.rs): for `doc-errors`, the
+    // reference and the hover (v0.21).
+    pub exits: BTreeMap<String, exits::ErrorSet>,
     // The warnings of its test files (v0.20), each in its file, and the interface of its simnet
     // copy, which holds their functions; with no test file, nothing and `None`.
     pub test_warnings: Vec<Diagnostic>,
@@ -239,10 +243,11 @@ pub fn analyse(
                 .collect(),
             Ok(_) => vec![],
         };
+        let exits = exits::sets(&p.module, &typed, &docs::Scope::of(&p.module));
         // With a type error left to Clarinet (`LUCID_TYPER=off`), there is nothing sound to say.
         let warnings = if typed.errors.is_empty() || typer_reports() {
             let deep = built.as_ref().ok().map(|b| b.deep.as_slice());
-            lint::lint(&p.module, &typed, deep)
+            lint::lint(&p.module, &typed, deep, &exits)
         } else {
             vec![]
         };
@@ -293,6 +298,7 @@ pub fn analyse(
             built: built.ok(),
             errors,
             warnings,
+            exits,
             test_warnings,
             simnet_interface,
             tested: p.tested.zip(merged),
@@ -330,7 +336,8 @@ fn tested(module: &ast::Module, path: &Path, version: u8, known: &names::Externa
     // Only those of the test files: the contract's are its own.
     let from = tests.files.first().map_or(src.len(), |f| f.base);
     let warnings = if typed.errors.is_empty() || typer_reports() {
-        (lint::lint(module, &typed, Some(&[])).iter())
+        let exits = exits::sets(module, &typed, &docs::Scope::of(module));
+        (lint::lint(module, &typed, Some(&[]), &exits).iter())
             .filter(|d| d.at >= from)
             .map(|d| place(located(path, &src, d)))
             .collect()

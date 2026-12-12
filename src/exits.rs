@@ -1,5 +1,6 @@
 // The error constants that each function of a contract can return (v0.13, step 13d-3), for the
-// `@error` lists of doc comments (docs.rs, `doc-errors`), and later for hover and `lucidc doc`.
+// `@error` lists of doc comments (docs.rs, `doc-errors`), the reference of the contract and the
+// hover (reference.rs, v0.21).
 //
 // A function returns an error constant `C`, a constant whose value is `err(…)` (docs.rs,
 // `Scope`), when `C` is an exit value of its body: the error of `require(c, C)`, of
@@ -7,10 +8,14 @@
 // returns or propagates the response of another function of the contract that does
 // (`g(…)?`, `return g(…)`, `xs.fold(g, …)?`). The errors of native operations
 // (`ft-transfer?`…) and of other contracts are not constants of the contract: they are left
-// out. The set is complete when every exit value is understood; an exit whose error the compiler
-// cannot name (`err(e)` rebuilt by a `match`, a binding that holds a response, a `clarity`
-// block) leaves it open: it may hold more constants than those found.
+// out. An exit `err(C)`, where `C` is a constant that holds an integer (`const C = 100;`, the
+// style of the Clarity that `lucidc import` converts), returns the error code `C`, which the
+// reference lists; `doc-errors` reads it as an error that no constant names. The set is complete
+// when every exit value is understood; an exit whose error the compiler cannot name (`err(e)`
+// rebuilt by a `match`, a binding that holds a response, a `clarity` block) leaves it open: it
+// may hold more constants than those found.
 use crate::ast::*;
+use crate::docs::Scope;
 use crate::typer::Typed;
 use crate::types::Ty;
 use std::collections::BTreeMap;
@@ -22,21 +27,25 @@ pub struct Exit {
     pub at: At,
     pub through: Option<String>,
 }
-// The error constants of a function, each with its first exit in the source, and whether the
-// set is complete.
+// The error constants of a function and its error codes, each with its first exit in the source,
+// and whether the set is complete: every exit an error constant, an error code, or no error.
 #[derive(Clone, Debug, Default)]
 pub struct ErrorSet {
     pub constants: BTreeMap<String, Exit>,
+    pub codes: BTreeMap<String, Exit>,
     pub complete: bool,
 }
+impl ErrorSet {
+    // Whether every error is an error constant, as `doc-errors` compares an `@error` list: an
+    // error code is an error that no constant names.
+    pub fn named(&self) -> bool {
+        self.complete && self.codes.is_empty()
+    }
+}
 
-// The error sets of the functions of `module`, by Lucid name. `errors`: whether a constant, by
-// its name in the source, is an error constant (`None` for a name that is no constant).
-pub fn sets(
-    module: &Module,
-    typed: &Typed,
-    errors: &dyn Fn(&str) -> Option<bool>,
-) -> BTreeMap<String, ErrorSet> {
+// The error sets of the functions of `module`, by Lucid name. `scope`: whether a constant, by its
+// name in the source, is an error constant, or holds an error code.
+pub fn sets(module: &Module, typed: &Typed, scope: &Scope) -> BTreeMap<String, ErrorSet> {
     let mut functions = BTreeMap::new();
     for d in &module.decls {
         if let (DeclKind::Fn(_, n, _, _, body), Origin::Source) = (&d.kind, &d.origin) {
@@ -45,7 +54,7 @@ pub fn sets(
     }
     let mut sets = Sets {
         typed,
-        errors,
+        scope,
         functions,
         done: BTreeMap::new(),
         visiting: vec![],
@@ -59,16 +68,17 @@ pub fn sets(
 
 struct Sets<'a> {
     typed: &'a Typed,
-    errors: &'a dyn Fn(&str) -> Option<bool>,
+    scope: &'a Scope,
     functions: BTreeMap<String, &'a Block>,
     done: BTreeMap<String, ErrorSet>,
     visiting: Vec<String>,
 }
-// The exits of one function: the constants it returns itself, the functions whose errors it
-// returns, and whether an exit is not understood.
+// The exits of one function: the constants and the codes it returns itself, the functions whose
+// errors it returns, and whether an exit is not understood.
 #[derive(Default)]
 struct Found {
     constants: Vec<(String, Exit)>,
+    codes: Vec<(String, Exit)>,
     calls: Vec<(String, At)>,
     open: bool,
 }
@@ -92,19 +102,27 @@ impl<'a> Sets<'a> {
         }
         let mut set = ErrorSet {
             constants: BTreeMap::new(),
+            codes: BTreeMap::new(),
             complete: !found.open,
         };
         for (constant, exit) in found.constants {
             set.constants.entry(constant).or_insert(exit);
         }
+        for (code, exit) in found.codes {
+            set.codes.entry(code).or_insert(exit);
+        }
         for (callee, at) in found.calls {
             let inner = self.of(&callee);
             set.complete &= inner.complete;
+            let through = || Exit {
+                at,
+                through: Some(callee.clone()),
+            };
             for constant in inner.constants.into_keys() {
-                set.constants.entry(constant).or_insert(Exit {
-                    at,
-                    through: Some(callee.clone()),
-                });
+                set.constants.entry(constant).or_insert_with(through);
+            }
+            for code in inner.codes.into_keys() {
+                set.codes.entry(code).or_insert_with(through);
             }
         }
         self.visiting.pop();
@@ -132,8 +150,8 @@ impl<'a> Sets<'a> {
         use ExprKind::*;
         let at = exit.unwrap_or(e.at);
         match &e.kind {
-            Name(n) if !n.exact && (self.errors)(&n.text).is_some() => {
-                if (self.errors)(&n.text) == Some(true) {
+            Name(n) if !n.exact && self.scope.error(&n.text).is_some() => {
+                if self.scope.error(&n.text) == Some(true) {
                     let exit = Exit { at, through: None };
                     found.constants.push((n.text.clone(), exit));
                 }
@@ -159,8 +177,15 @@ impl<'a> Sets<'a> {
                 }
                 match &target.kind {
                     Name(n) if !n.exact && matches!(n.text.as_str(), "ok" | "some") => {}
-                    // An error that no constant names.
-                    Name(n) if !n.exact && n.text == "err" => found.open = true,
+                    // `err(C)`, `C` a constant that holds an integer: an error code (v0.21).
+                    Name(n) if !n.exact && n.text == "err" => match args.as_slice() {
+                        [Expr { kind: Name(c), .. }] if !c.exact && self.scope.code(&c.text) => {
+                            let exit = Exit { at, through: None };
+                            found.codes.push((c.text.clone(), exit));
+                        }
+                        // An error that no constant names.
+                        _ => found.open = true,
+                    },
                     // `xs.fold(g, initial)`: the last response of `g`, or the initial value.
                     Member(_, method) if method.text == "fold" && args.len() == 2 => {
                         match self.function(&args[0]) {
@@ -307,8 +332,7 @@ mod tests {
             "{src}: {}",
             typed.errors[0].message
         );
-        let scope = crate::docs::Scope::of(&module);
-        sets(&module, &typed, &|name| scope.error(name))
+        sets(&module, &typed, &crate::docs::Scope::of(&module))
             .into_iter()
             .map(|(f, set)| {
                 let constants = set
@@ -454,5 +478,43 @@ mod tests {
         assert_eq!(sets["held"], (vec!["ERR_A".into()], false));
         assert_eq!(sets["literal"], (vec![], false));
         assert_eq!(sets["raw"], (vec![], false));
+    }
+    #[test]
+    fn err_of_a_constant_that_holds_an_integer_is_an_error_code() {
+        // `err(C)`, `C` a constant that holds an integer or names one: an error code, also
+        // through a function of the contract, and the set stays complete; `doc-errors` reads it
+        // as an error that no constant names. `err(x)` of anything else leaves the set open.
+        let src = crate::ast::example(&with(
+            "const CODE = 100; const SAME = CODE; const NAME = \"x\";
+            private fn check(n: uint): Result<bool, uint> { require(n > LIMIT, err(SAME)); return ok(true); }
+            public fn coded(n: uint): Result<bool, uint> {
+                require(n > 0, err(CODE));
+                check(n)?;
+                return ERR_A;
+            }
+            public fn named(n: uint): Result<bool, Ascii<1>> { require(n > 0, err(NAME)); return ok(true); }
+            public fn local(n: uint): Result<bool, uint> { require(n > 0, err(n)); return ok(true); }",
+        ));
+        let module = Parser::parse(&src).unwrap_or_else(|e| panic!("{src}: {e}"));
+        let typed = crate::typer::check(&module, None);
+        assert!(
+            typed.errors.is_empty(),
+            "{src}: {}",
+            typed.errors[0].message
+        );
+        let sets = sets(&module, &typed, &crate::docs::Scope::of(&module));
+        let codes = |f: &str| sets[f].codes.keys().cloned().collect::<Vec<_>>();
+        assert_eq!(codes("coded"), ["CODE", "SAME"]);
+        assert_eq!(
+            sets["coded"].codes["SAME"].through.as_deref(),
+            Some("check")
+        );
+        assert_eq!(
+            sets["coded"].constants.keys().collect::<Vec<_>>(),
+            ["ERR_A"]
+        );
+        assert!(sets["coded"].complete && !sets["coded"].named());
+        assert!(codes("named").is_empty() && !sets["named"].complete);
+        assert!(codes("local").is_empty() && !sets["local"].complete);
     }
 }

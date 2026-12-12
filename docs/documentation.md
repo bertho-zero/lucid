@@ -1,6 +1,6 @@
 # Documenting a contract
 
-A comment of three slashes, `///`, documents the declaration that follows it: the compiler checks the names it gives and the errors it lists, and a project can publish it in the Clarity.
+A comment of three slashes, `///`, documents the declaration that follows it: the compiler checks the names it gives and the errors it lists, `lucidc doc` writes the reference of the contract from it, and a project can publish it in the Clarity.
 
 ## Doc comments
 
@@ -217,6 +217,8 @@ Vault.luc:26:16: warning[doc-errors]: `@error ERR_OWNER_ONLY`: `withdraw` never 
 
 A function returns the error of each `require`, `?? return` and `return`, and of each branch of its value, wherever they stand; it also returns the errors of a function of the contract whose response it passes on with `?` or returns. The errors of native operations, such as the codes of `stx.transfer`, and of other contracts are not constants of the contract, and are left out. An exit whose error no constant names, such as `err(7)` written in place or a response rebuilt by a `match`, leaves the list open: then only the constants it leaves out are reported.
 
+The reference of the contract and the hover of an editor show these errors for each function, with their values ([The reference of a contract](#the-reference-of-a-contract)).
+
 ## Doc comments in the published Clarity
 
 By default, doc comments stay out of the Clarity, which is the same, byte for byte, with or without them. A project can publish them as `;;` comments with `"doc_comments"` in [`lucid.json`](project.md#the-manifest), and a contract compiled alone with `--doc-comments`:
@@ -295,3 +297,115 @@ Vault.luc:1:17: error: `µ` cannot be published in the Clarity: a deploy transac
  1 | /// A vault for µSTX.
    |                 ^
 ```
+
+## The reference of a contract
+
+`lucidc doc` writes the reference of the contracts of a project in Markdown: the doc of each contract, its public and read-only functions with their signatures in Lucid and in Clarity, their parameters and the errors they return, the catalogue of its errors, its storage, the traits it defines and the types its signatures name.
+
+```bash
+lucidc doc                     # the contracts of lucid.json, on standard output
+lucidc doc -o REFERENCE.md     # into a file
+lucidc doc src/Vault.luc       # one contract, as lucidc FILE.luc compiles it
+```
+
+```lucid
+/// A vault that holds STX for its depositors.
+contract Vault {
+    /// The amount is zero.
+    const ERR_ZERO = err(100);
+    /// The caller has deposited less than the amount.
+    const ERR_BALANCE = err(101);
+
+    /// The micro-STX held, by depositor.
+    map deposits: Map<principal, uint>;
+
+    /// Sends `amount` micro-STX of its deposit back to the caller.
+    ///
+    /// @param amount The micro-STX to withdraw.
+    /// @error ERR_ZERO
+    /// @error ERR_BALANCE The deposit is smaller than [amount].
+    public fn withdraw(amount: uint): Result<bool, uint> {
+        let caller = tx.sender;
+        require(amount > 0, ERR_ZERO);
+        let held = deposits[caller] ?? 0;
+        require(held >= amount, ERR_BALANCE);
+        deposits[caller] = held - amount;
+        return as contract with stx(amount) { stx.transfer(amount, contract.self, caller)? };
+    }
+
+    /// What `who` holds in the vault; see [deposits].
+    readonly fn balance(who: principal): uint {
+        return deposits[who] ?? 0;
+    }
+}
+```
+
+```markdown
+# vault
+
+A vault that holds STX for its depositors.
+
+`contract Vault` in `Vault.luc`.
+
+## Public functions
+
+### `withdraw`
+
+`public fn withdraw(amount: uint): Result<bool, uint>`
+
+Clarity: `(withdraw (amount uint))` → `(response bool uint)`
+
+Sends `amount` micro-STX of its deposit back to the caller.
+
+Parameters:
+
+- `amount`: The micro-STX to withdraw.
+
+Errors:
+
+- `ERR_ZERO`, `(err u100)`: The amount is zero.
+- `ERR_BALANCE`, `(err u101)`: The deposit is smaller than `amount`.
+
+## Read-only functions
+
+### `balance`
+
+`readonly fn balance(who: principal): uint`
+
+Clarity: `(balance (who principal))` → `uint`
+
+What `who` holds in the vault; see [`deposits`](#maps).
+
+## Errors
+
+| Error | Value | Meaning | Returned by |
+|---|---|---|---|
+| `ERR_ZERO` | `(err u100)`, `err(100)` | The amount is zero. | [`withdraw`](#withdraw) |
+| `ERR_BALANCE` | `(err u101)`, `err(101)` | The caller has deposited less than the amount. | [`withdraw`](#withdraw) |
+
+The errors of native operations, such as the codes of `stx.transfer`, and of other contracts are not constants of this contract.
+
+## Maps
+
+| Map | Key | Value | Description |
+|---|---|---|---|
+| `deposits` | `principal` | `uint` | The micro-STX held, by depositor. |
+```
+
+Each error of a function comes with its value and the text of its `@error`, or else the summary of the constant. The catalogue lists every error constant of the contract by value, so that an error seen in an explorer, `(err u101)`, leads to its constant and to the functions that return it. A link of a doc leads to the item it names. Private functions, test files and Clarity dependencies are left out.
+
+A Clarity contract that writes its errors as bare codes is converted by `lucidc import` into constants that hold an integer, `const ERR_NOT_FOUND = 404;`, returned as `err(ERR_NOT_FOUND)`. The reference lists such a constant among the errors of the function, with its value, `(err u404)`; for `doc-errors`, the exit `err(ERR_NOT_FOUND)` is an error that no constant names, as `err(7)` is.
+
+The contracts are compiled as `lucidc check` compiles them, Clarinet apart: a contract that does not compile gives its errors and no reference. `--contract NAME` keeps one contract of the project. `--message-format json` writes the reference as one JSON object on standard output, `{"schema":1,"type":"doc",…}`, with one entry per contract in `contracts`:
+
+| Key | Content |
+|---|---|
+| `name`, `contract`, `file` | The deployment name, the name of the `contract` block and its source |
+| `converted_from` | The deployed contract that a conversion names on its first line, or `null` |
+| `doc` | The doc comment read: `summary`, `details`, and the text of each `@param` and `@error` by name (`params`, `errors`) |
+| `implements`, `init` | The traits implemented, and whether the contract runs code at deployment |
+| `functions` | `name`, `clarity`, `access`, `signature`, `args`, `result`, `published` (the type published when it is another one), `doc`, `errors` (`constants`, and `complete`, false when an error is named by no constant), `clarity_block` |
+| `errors` | The catalogue: `name`, `clarity`, `value` (`lucid` and `clarity`), `code`, `doc`, `from`, `copied_with`, `returned_by` |
+| `constants`, `variables`, `maps`, `tokens`, `traits`, `types` | The other items, with their names, their types and their docs |
+
+A type is given as the interface writes it (`abi`), in Lucid (`lucid`) and in Clarity (`clarity`).

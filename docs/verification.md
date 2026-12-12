@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 335 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 342 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,397 names that the compiler resolves designates the same declaration in the index of the language server.
@@ -145,6 +145,10 @@ The project commands do what [Building a project](project.md) says. The suite ch
 - A body changed is `different`, 2, at the line of its definition in each text, the interface the same; a parameter added, in a project built for it, gives an interface that differs too; the same text in Clarity 3 is `different`.
 - A contract that the node does not have, a manifest that pins another compiler, a project that does not compile and four arguments refused exit with 1.
 - Under `--message-format json`, a verdict is one object on standard output, and an error the JSON diagnostic of every command.
+
+### The reference of a contract
+
+`tests/doc.mjs` compares what `lucidc doc` writes with the published Clarity, on the manifest of the repository and on the Esbee project: the 171 public and read-only functions of their 15 contracts are those that the Clarity defines, each under its heading in the Markdown, and the 89 entries of their catalogues the constants that the Clarity defines with an `(err …)` value, each with that value and its row in the Markdown; nothing is written on the error output, and `-o` writes the same Markdown. `--contract` keeps one contract and refuses an unknown one; a contract compiled alone with its `--dep` gives its reference alone; a contract converted from Clarity, its errors written `err(C)`, has them as error codes, with their values, its functions' sets complete; a project that does not compile gives its errors and no reference.
 
 ### Imported contracts
 
@@ -374,9 +378,9 @@ The suite also refuses the 8 lines that cannot be published, at their position, 
 
 ## Documentation
 
-The output shown in the guide is the output of the compiler. `tests/docs.mjs` compiles every Lucid program of README.md, SPEC.md and docs/, and compares it with the Clarity and the diagnostics shown next to it; a program shown without diagnostics must compile without a warning ([Documentation snippets](testing.md#documentation-snippets)). In this edition, the 32 pages hold 117 programs compiled, two of them a test file built with its contract, 8 refused as shown, 57 programs not shown whose diagnostics are, and 2 files that others import; 172 forms of Clarity and 68 blocks of diagnostics are compared exactly, two of them as JSON; 10 examples of [Formatting](formatting.md) are formatted as shown; 1 fragment is not compiled.
+The output shown in the guide is the output of the compiler. `tests/docs.mjs` compiles every Lucid program of README.md, SPEC.md and docs/, and compares it with the Clarity, the diagnostics or the reference shown next to it; a program shown without diagnostics must compile without a warning ([Documentation snippets](testing.md#documentation-snippets)). In this edition, the 32 pages hold 118 programs compiled, two of them a test file built with its contract, 8 refused as shown, 57 programs not shown whose diagnostics are, and 2 files that others import; 172 forms of Clarity, 68 blocks of diagnostics, two of them as JSON, and 1 reference written by `lucidc doc` are compared exactly; 10 examples of [Formatting](formatting.md) are formatted as shown; 1 fragment is not compiled.
 
-Not checked, and counted with their reason: 1 block of errors of the command line, the 2 Clarity contracts that [Importing a Clarity contract](import.md) imports, the failure that [Properties and invariants](properties.md) shows, which `tests/properties.mjs` checks, and 64 blocks of commands, transcripts, grammar, JSON, YAML, TOML, Lua and TypeScript. Among them are the outputs of `lucidc build` and `lucidc build --check`, whose paths are absolute; those of `lucidc deps add`, `lucidc deps check` and `lucidc verify`, which read the network; the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks; and the TypeScript and the JSON of [Testing a project](guide-testing.md), which `tests/vitest.mjs` runs ([Testing a project](#testing-a-project)).
+Not checked, and counted with their reason: 1 block of errors of the command line, the 2 Clarity contracts that [Importing a Clarity contract](import.md) imports, the failure that [Properties and invariants](properties.md) shows, which `tests/properties.mjs` checks, and 65 blocks of commands, transcripts, grammar, JSON, YAML, TOML, Lua and TypeScript. Among them are the outputs of `lucidc build` and `lucidc build --check`, whose paths are absolute; those of `lucidc deps add`, `lucidc deps check` and `lucidc verify`, which read the network; the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks; and the TypeScript and the JSON of [Testing a project](guide-testing.md), which `tests/vitest.mjs` runs ([Testing a project](#testing-a-project)).
 
 ## Coverage matrix
 

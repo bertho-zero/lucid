@@ -116,6 +116,10 @@ lucidc check src/ClarityCoin.luc   # one contract, as lucidc FILE.luc compiles i
 
 `lucidc check` is what an editor runs on a save ([Editors](editors.md)); `lucidc build --check` is what a continuous integration runs, as it compares the published files too. `lucidc test` checks the project likewise, then runs the properties and the invariants of its test files ([Running them](properties.md#running-them)).
 
+## The reference of a project
+
+`lucidc doc` writes the reference of the contracts of `lucid.json` in Markdown, from their doc comments: their functions with their signatures and the errors they return, the catalogue of their errors by value, their storage. `lucidc doc FILE.luc` writes that of one contract, `-o FILE` writes it to a file, and `--message-format json` gives it as JSON ([The reference of a contract](documentation.md#the-reference-of-a-contract)).
+
 ## Compiling a single contract
 
 `lucidc FILE.luc` compiles one contract without a manifest, has Clarinet validate it, and writes its Clarity to standard output, or with `-o` to a file:
@@ -351,7 +355,7 @@ lucidc: error: Missing.luc: No such file or directory (os error 2)
 
 ## Diagnostics as JSON
 
-`--message-format json` writes each diagnostic as one JSON object per line, for an editor or a script. It works on `lucidc FILE.luc`, `lucidc build`, `lucidc check` and `lucidc test`; the diagnostics still go to standard error, and the exit status does not change.
+`--message-format json` writes each diagnostic as one JSON object per line, for an editor or a script. It works on `lucidc FILE.luc`, `lucidc build`, `lucidc check`, `lucidc test` and `lucidc doc`, which also writes the reference as JSON; the diagnostics still go to standard error, and the exit status does not change.
 
 <!-- lucid program Counter.luc
 contract Counter {
