@@ -3649,6 +3649,9 @@ mod tests {
     }
     #[test]
     fn a_doc_comment_that_documents_nothing_is_reported() {
+        crate::tests::on_the_stack_of_lucidc(a_doc_comment_that_documents_nothing_is_reported_deep);
+    }
+    fn a_doc_comment_that_documents_nothing_is_reported_deep() {
         warned(
             UNUSED_DOC,
             &[

@@ -2442,16 +2442,20 @@ mod tests {
             assert!(error.contains(message), "{body} : {error}");
         }
     }
-    // Its contract nests deeply: a debug build needs about 2 MB of stack to compile it, the whole
-    // stack of a test thread, so it runs on a thread of 8 MB, the stack of `lucidc`'s main thread.
-    #[test]
-    fn an_if_whose_other_branch_is_true_or_false_is_and_or_or() {
+    /// Runs `test` on a thread of 8 MB, the stack of `lucidc`'s main thread. A contract that
+    /// nests deeply needs about 2 MB of stack to compile in a debug build, the whole stack of a
+    /// test thread, and more on arm64.
+    pub(crate) fn on_the_stack_of_lucidc(test: fn()) {
         std::thread::Builder::new()
             .stack_size(8 << 20)
-            .spawn(if_branches_true_or_false)
+            .spawn(test)
             .expect("a thread")
             .join()
             .expect("the test");
+    }
+    #[test]
+    fn an_if_whose_other_branch_is_true_or_false_is_and_or_or() {
+        on_the_stack_of_lucidc(if_branches_true_or_false);
     }
     fn if_branches_true_or_false() {
         // A1 (v0.19): a statement `if` without `else` is `(and c …)`, its mirror `(or c …)`; a
@@ -2561,6 +2565,9 @@ mod tests {
     }
     #[test]
     fn else_if_chains_nest_and_stay_values() {
+        on_the_stack_of_lucidc(else_if_chains_nest_and_stay_values_deep);
+    }
+    fn else_if_chains_nest_and_stay_values_deep() {
         let code = compact(
             "readonly fn f(n: uint): uint {
                  let grade = if n < 10u { 1u } else if n < 20u { 2u } else if n < 30u { 3u } else { 4u };
@@ -4052,6 +4059,9 @@ mod tests {
     }
     #[test]
     fn nesting_too_deep_is_refused_or_reported_where_it_is_written() {
+        on_the_stack_of_lucidc(nesting_too_deep_is_refused_or_reported_where_it_is_written_deep);
+    }
+    fn nesting_too_deep_is_refused_or_reported_where_it_is_written_deep() {
         let nested = |count: usize| {
             let mut body = String::from(
                 "state total: uint = 0;\npublic fn f(n: uint): Result<uint, uint> {\n",
@@ -4131,6 +4141,9 @@ mod tests {
     }
     #[test]
     fn tuples_are_written_with_braces_as_clarinet_format_spaces_them() {
+        on_the_stack_of_lucidc(tuples_are_written_with_braces_as_clarinet_format_spaces_them_deep);
+    }
+    fn tuples_are_written_with_braces_as_clarinet_format_spaces_them_deep() {
         // Values and types, one field or several, nested, in a list, a spread, a map key; a
         // `clarity` block keeps what it writes.
         let code = compact(
