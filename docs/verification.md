@@ -90,7 +90,7 @@ Token and Fallback replay the 20 results of their Clarity written by hand, [toke
 
 ### Sale
 
-The sale of the examples completes, or rolls back. The suite builds the six contracts of the sale with `lucidc build` and runs them: the payment in the VM trace, the refused delivery, the final balances and the events of the receipt, then two purchases in the same block ([examples/SALE.md](../examples/SALE.md)).
+The sale of the examples completes, or rolls back. The suite builds the contracts of the examples with `lucidc build`, compares the six of the sale with their Clarity, and runs them: the payment in the VM trace, the refused delivery, the final balances and the events of the receipt, then two purchases in the same block ([examples/SALE.md](../examples/SALE.md)).
 
 ### DAO
 
