@@ -26,7 +26,7 @@ Options:
   --manifest PATH  the manifest of the project (default: lucid.json)
   --epoch 4.1      the target, instead of the `epoch` field of the manifest: epoch 4.1
                    (Clarity 7), the only accepted value
-  --clarinet PATH  the Clarinet 4.2.0 binary; without it, the CLARINET variable, then
+  --clarinet PATH  the Clarinet 4.3.0 binary; without it, the CLARINET variable, then
                    clarinet in the PATH
   --deny-warnings  turn warnings into errors, like `\"deny_warnings\": true` in the
                    manifest
@@ -496,6 +496,8 @@ mod tests {
             assert!(!is_generation(other), "{other}");
         }
     }
+    // With a symbolic link among the generations: Unix only.
+    #[cfg(unix)]
     #[test]
     fn a_build_keeps_the_active_generation_and_the_previous_one() {
         let checked = workspace();

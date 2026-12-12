@@ -93,7 +93,7 @@ Vault.luc:5:16: error: return type: `balance` is declared to return uint, but th
 
 ## Install and build
 
-It needs Linux x86-64, Rust 1.100 or later (from [rustup](https://rustup.rs)) and [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) in the `PATH`, which validates every contract the compiler writes.
+`lucidc` is built from source on macOS and Linux (on Windows, in WSL), with Rust 1.100 or later from [rustup](https://rustup.rs). It needs Clarinet 4.3.0 in the `PATH`, which validates every contract the compiler writes: [Getting started](https://bertho-zero.github.io/lucid/docs/getting-started/#clarinet) gives its install lines for each platform.
 
 ```bash
 cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.21.0 lucidc
@@ -119,10 +119,10 @@ It never adds a runtime, a hidden call or a guessed default. Scenario tests in s
 ## Limits
 
 - One target: Clarity 7, at epoch 4.1. It is active on testnet, and on mainnet from Bitcoin block 979,500 (SIP-046). A Lucid contract can still call contracts deployed in earlier versions.
-- Clarinet 4.2.0 is required: it validates every contract the compiler writes.
+- Clarinet 4.3.0 is required: it validates every contract the compiler writes.
 - Before 1.0, the language changes in breaking ways. A removed form is refused, most often with a message that gives the new one, and the [changelog](CHANGELOG.md) records each change.
 - Lucid is young: no contract written in it runs on mainnet yet.
-- The compiler is built from source, on Linux x86-64.
+- The compiler is built from source, on macOS and Linux, or in WSL on Windows.
 
 ## Learn more
 

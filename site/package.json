@@ -19,8 +19,8 @@
     "@astrojs/starlight": "0.43.2",
     "@fontsource-variable/atkinson-hyperlegible-mono": "5.3.1",
     "@fontsource-variable/atkinson-hyperlegible-next": "5.3.1",
-    "@stacks/clarinet-sdk-browser": "4.2.0",
-    "@stacks/clarinet-sdk-wasm-browser": "4.2.0",
+    "@stacks/clarinet-sdk-browser": "4.3.0",
+    "@stacks/clarinet-sdk-wasm-browser": "4.3.0",
     "@stacks/transactions": "7.8.0",
     "astro": "7.4.14",
     "shiki": "4.6.1"

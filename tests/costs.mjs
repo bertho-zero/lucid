@@ -82,7 +82,7 @@ function scenarios(vm) {
 
 const rows = [];
 try {
-  assert.equal(execFileSync(clarinet, ['--version'], {encoding: 'utf8'}).trim(), 'clarinet 4.2.0');
+  assert.equal(execFileSync(clarinet, ['--version'], {encoding: 'utf8'}).trim(), 'clarinet 4.3.0');
   for (const [epoch, clarity] of [['4.1', 7]]) {
     const original = await createVM(epoch, 'original');
     const lucid = await createVM(epoch, 'lucid');

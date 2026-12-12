@@ -236,7 +236,7 @@ function checkAccepted() {
 }
 
 try {
-  assert.equal(execFileSync(clarinet, ['--version'], { encoding: 'utf8' }).trim(), 'clarinet 4.2.0');
+  assert.equal(execFileSync(clarinet, ['--version'], { encoding: 'utf8' }).trim(), 'clarinet 4.3.0');
   cpSync(join(root, 'tests', 'naming'), project, { recursive: true });
   // Outside comments, one name between backticks, the only one that no Lucid spelling gives:
   // the field `Raw_Field` of the dependency; its function `getRawValue` is written as published.

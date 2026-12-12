@@ -1,6 +1,6 @@
 // Clarinet's check in the playground (v0.16, step 16f): what `clarinet check --output json` finds
 // in the contracts of a project, errors and lints, for the page, which gives it to lucidc to place
-// at the Lucid source (src/playground.rs, the field `clarinet` of `build`). Clarinet 4.2.0 does
+// at the Lucid source (src/playground.rs, the field `clarinet` of `build`). Clarinet 4.3.0 does
 // the work, through its crate clarity-repl: a session of its simnet, in which each contract is
 // deployed as `clarinet check` deploys it, under the settings of its linter.
 //

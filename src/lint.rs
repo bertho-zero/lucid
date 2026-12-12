@@ -40,7 +40,7 @@ pub const RETIRED: &[(&str, &str)] = &[(
     "non-camel-case",
     "removed in 0.11: names are written in snake_case",
 )];
-// The lints of Clarinet 4.2.0 that Lucid relays (step 12e), as warnings named
+// The lints of Clarinet 4.3.0 that Lucid relays (step 12e), as warnings named
 // `clarinet:<lint>`: those that the Clarinet.toml of a build enables (validate.rs). Clarinet
 // finds them in the Clarity produced; Lucid reports them on the Lucid declaration, with the
 // place in the generated contract.
@@ -476,7 +476,7 @@ impl<'a> Lint<'a> {
             end,
             format!(
                 "the Clarity of `{shown}` nests {} lists deep here{around}, beyond the {limit} \
-                 that the simnet of Clarinet 4.2.0 deploys in a function body (`Failed to \
+                 that the simnet of Clarinet 4.3.0 deploys in a function body (`Failed to \
                  deserialize vm.Value`); `clarinet check` and a Stacks node accept {}. To test \
                  the contract in the simnet, move part of the body into a private function",
                 nested.depth,
@@ -2618,7 +2618,7 @@ fn declaration_message(lint: &Relayed, lucid: &str, module: &Module) -> Option<S
         _ => return None,
     })
 }
-// The messages of the lint `noop` of Clarinet 4.2.0 (`lints/noop.rs`), the only ones Lucid says
+// The messages of the lint `noop` of Clarinet 4.3.0 (`lints/noop.rs`), the only ones Lucid says
 // again in its own terms.
 const NOOP: &[fn(&str) -> bool] = &[
     |m| m == "`is-eq` with a single operand always returns `true`",

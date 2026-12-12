@@ -33,7 +33,7 @@ $ lucidc build
 /home/me/mytoken/build/4.1/gen-VJ7WrCArWSkK/Clarinet.toml
 ```
 
-Clarinet 4.2.0 must be on the `PATH` ([download](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0)), or named by `--clarinet PATH` or the `CLARINET` variable. That `Clarinet.toml` serves Clarinet's own commands, its console for one:
+Clarinet 4.3.0 must be on the `PATH` ([installing it](getting-started.md#clarinet)), or named by `--clarinet PATH` or the `CLARINET` variable. That `Clarinet.toml` serves Clarinet's own commands, its console for one:
 
 ```text
 $ clarinet console -m "$(lucidc build)" -e '(contract-call? .clarity-coin get-symbol)'

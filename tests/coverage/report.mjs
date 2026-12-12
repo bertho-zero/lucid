@@ -47,7 +47,7 @@ export function renderMatrix(rows,registry) {
 ${rows.map(rowMarkup).join('\n')}
 <p class="empty" id="empty" hidden>No primitive matches this search.</p>
 <footer><p>Functions and keywords were executed on examples in simnet. Declarations were compiled, then deployed. For dynamic results, the matrix shows the format that was checked. Edge cases and execution cost are beyond the scope of this matrix.</p>
-<p>Reference: stacks-core ${esc(registry.upstream.tag)}, Clarinet 4.2.0. To replay the verification from the repository: <code>npm ci --prefix tests</code>, then <code>npm run test:coverage --prefix tests</code>.</p></footer></main>
+<p>Reference: stacks-core ${esc(registry.upstream.tag)}, Clarinet 4.3.0. To replay the verification from the repository: <code>npm ci --prefix tests</code>, then <code>npm run test:coverage --prefix tests</code>.</p></footer></main>
 <script>
 const entries=[...document.querySelectorAll('.entry')],filters=[...document.querySelectorAll('.filter')],query=document.querySelector('#query');
 let route='all';

@@ -4,7 +4,7 @@ The contracts of a Lucid project are tested in TypeScript, with Vitest and the C
 
 ## Setting up
 
-The tests live beside `lucid.json`: a `package.json`, a `vitest.config.ts` and a folder `tests/`. The `package.json` pins the Clarinet SDK of Clarinet 4.2.0, the version that `lucidc` runs:
+The tests live beside `lucid.json`: a `package.json`, a `vitest.config.ts` and a folder `tests/`. The `package.json` pins the Clarinet SDK of Clarinet 4.3.0, the version that `lucidc` runs:
 
 ```json file=package.json
 {
@@ -14,7 +14,7 @@ The tests live beside `lucid.json`: a `package.json`, a `vitest.config.ts` and a
     "test": "manifest=$(lucidc build) && vitest run -- --manifest \"$manifest\""
   },
   "devDependencies": {
-    "@stacks/clarinet-sdk": "4.2.0",
+    "@stacks/clarinet-sdk": "4.3.0",
     "@stacks/transactions": "7.8.0",
     "vitest": "5.0.5",
     "vitest-environment-clarinet": "4.0.0"

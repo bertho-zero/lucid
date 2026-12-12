@@ -204,14 +204,14 @@ fn unranked_sources(dir: &Path, order: &Order) -> Vec<(String, String)> {
     sources.sort();
     sources
 }
-// The plan that Clarinet 4.2.0 generated, `text`, edited as above. It is read line by line, as
+// The plan that Clarinet 4.3.0 generated, `text`, edited as above. It is read line by line, as
 // Clarinet writes it: any other line is refused, never guessed at.
 fn edit_plan(text: &str, order: &Order) -> Result<String> {
     let lines: Vec<&str> = text.lines().collect();
     let refused = |at: usize| {
         let line = lines.get(at).copied().unwrap_or("the end of the file");
         format!(
-            "{PLAN}, line {}: not what Clarinet 4.2.0 writes there, `{line}`; the plan is \
+            "{PLAN}, line {}: not what Clarinet 4.3.0 writes there, `{line}`; the plan is \
              not edited",
             at + 1
         )
@@ -492,10 +492,10 @@ pub fn validate(
         .map_err(|e| clarinet(format!("Clarinet required ({e}); use --clarinet PATH")))?
         .ok_or_else(stopped)?;
     if !version.status.success()
-        || String::from_utf8_lossy(&version.stdout).trim() != "clarinet 4.2.0"
+        || String::from_utf8_lossy(&version.stdout).trim() != "clarinet 4.3.0"
     {
         return Err(clarinet(
-            "this edition of the compiler targets Clarinet 4.2.0".into(),
+            "this edition of the compiler targets Clarinet 4.3.0".into(),
         ));
     }
     let scaffold = run(
@@ -665,7 +665,7 @@ mod tests {
             format!("Clarinet refuses the deployment without an error; its report: {report}")
         );
     }
-    // A plan as Clarinet 4.2.0 writes it: its genesis, then batches of publishes by epoch.
+    // A plan as Clarinet 4.3.0 writes it: its genesis, then batches of publishes by epoch.
     const D: &str = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM";
     const A: &str = "SP2C2YFP12AJZB4MABJBAJ55XECVS7E4PMMZ89YZR";
     const T: &str = "SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE";
@@ -742,7 +742,7 @@ mod tests {
         // Nothing to fund or to move: the plan as Clarinet wrote it.
         let alone = plan(&[("4.1", &[(D, "main"), (D, "helper")])]);
         assert_eq!(edit_plan(&alone, &order), Ok(alone.clone()));
-        // A line that Clarinet 4.2.0 does not write there.
+        // A line that Clarinet 4.3.0 does not write there.
         for (from, to, line) in [
             ("emulated-contract-publish", "emulated-contract-call", 22),
             ("  wallets:", "  accounts:", 6),

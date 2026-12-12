@@ -4,7 +4,7 @@ This page installs the compiler, `lucidc`, starts a project, builds it into Clar
 
 ## Install
 
-`lucidc` is built from source with Cargo, on Linux x86-64, with Rust 1.100 or later from [rustup](https://rustup.rs):
+`lucidc` is built from source with Cargo, on macOS (Apple silicon or Intel) and Linux (x86-64 or arm64), with Rust 1.100 or later from [rustup](https://rustup.rs). On Windows, install it in WSL, as on Linux:
 
 ```bash
 cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.21.0 lucidc
@@ -14,7 +14,41 @@ cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.21.0 
 
 ## Clarinet
 
-`lucidc` has [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) validate every contract it writes, so Clarinet must be in the `PATH`: a build fails without it. `--clarinet PATH`, or the `CLARINET` variable, names another binary. Clarinet also does what comes after the build: tests in simnet ([Testing a project](guide-testing.md)), the console, deployment plans.
+`lucidc` has Clarinet validate every contract it writes, so Clarinet must be in the `PATH`: a build fails without it. It runs Clarinet 4.3.0 and refuses any other version, so install that release, not the latest that a package manager such as Homebrew gives. Each of these puts `clarinet` in `~/.local/bin`, which must be in the `PATH`:
+
+macOS, Apple silicon:
+
+```bash
+curl -fsSLO https://github.com/stx-labs/clarinet/releases/download/v4.3.0/clarinet-darwin-arm64.tar.gz
+echo "d45ea3a8032e195486f2b4c07369be161073e92d720332344c499de619733077  clarinet-darwin-arm64.tar.gz" | shasum -a 256 -c
+mkdir -p ~/.local/bin && tar -xzf clarinet-darwin-arm64.tar.gz -C ~/.local/bin clarinet
+```
+
+macOS, Intel:
+
+```bash
+curl -fsSLO https://github.com/stx-labs/clarinet/releases/download/v4.3.0/clarinet-darwin-x64.tar.gz
+echo "7784e732e7fedaa56c028c0d914b8c95f9a72e1572f8219968af092502e26ac5  clarinet-darwin-x64.tar.gz" | shasum -a 256 -c
+mkdir -p ~/.local/bin && tar -xzf clarinet-darwin-x64.tar.gz -C ~/.local/bin clarinet
+```
+
+Linux, x86-64:
+
+```bash
+curl -fsSLO https://github.com/stx-labs/clarinet/releases/download/v4.3.0/clarinet-linux-x64-glibc.tar.gz
+echo "ff4fd27dc7d3cd36583a290b0225cb97d1e7a1c5963591c23bb530bd7b3b0b91  clarinet-linux-x64-glibc.tar.gz" | sha256sum -c
+mkdir -p ~/.local/bin && tar -xzf clarinet-linux-x64-glibc.tar.gz -C ~/.local/bin clarinet
+```
+
+Linux, arm64:
+
+```bash
+curl -fsSLO https://github.com/stx-labs/clarinet/releases/download/v4.3.0/clarinet-linux-arm64-glibc.tar.gz
+echo "ef1f8bde5b2178951848032437d05caabe6f49bdc71a1d6fdeef6f65869e002f  clarinet-linux-arm64-glibc.tar.gz" | sha256sum -c
+mkdir -p ~/.local/bin && tar -xzf clarinet-linux-arm64-glibc.tar.gz -C ~/.local/bin clarinet
+```
+
+`clarinet --version` then prints `clarinet 4.3.0`. `--clarinet PATH`, or the `CLARINET` variable, names another binary. Clarinet also does what comes after the build: tests in simnet ([Testing a project](guide-testing.md)), the console, deployment plans.
 
 ## Start a project
 

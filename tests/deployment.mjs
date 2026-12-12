@@ -198,7 +198,7 @@ function checkStopped() {
 }
 
 try {
-  assert.equal(execFileSync(clarinet, ['--version'], { encoding: 'utf8' }).trim(), 'clarinet 4.2.0');
+  assert.equal(execFileSync(clarinet, ['--version'], { encoding: 'utf8' }).trim(), 'clarinet 4.3.0');
   const deployment = compile('Deployment');
   const guarded = compile('Guarded');
   checkShape(deployment, guarded);

@@ -2,7 +2,7 @@
 
 Lucid must write Clarity that does what the Lucid says. This page says what each check establishes, and what was measured in this edition; [Running the tests](testing.md) says how to run them.
 
-- **Each build is validated.** `lucidc` writes a contract only once Clarinet 4.2.0 has analysed it with its dependencies ([Building](project.md#building)).
+- **Each build is validated.** `lucidc` writes a contract only once Clarinet 4.3.0 has analysed it with its dependencies ([Building](project.md#building)).
 - **The Clarity behaves as written.** Most suites run a Lucid program in simnet next to the same program written by hand in Clarity, and require the same results, events, state, balances and interface ([The suites](#the-suites)).
 - **The type checker agrees with Clarinet.** It infers the types that Clarinet reports on every contract that the suites compile ([Concordance oracle](#concordance-oracle)), and refuses no program that Clarinet accepts ([Mutations](#mutations)).
 - **Real contracts behave as their originals.** Fourteen contracts deployed on mainnet are ported and compared in simnet ([Corpus](#corpus)).
@@ -42,7 +42,7 @@ A change of the type checker or of the language is also checked with a larger ru
 
 Fourteen contracts deployed on mainnet, ported to Lucid, behave as their originals. The ports are compiled for Clarity 7, then compared in simnet with their originals, which run in their own epoch: results, events, balances and ABI, in ten scenarios.
 
-Six of the ports are the contracts of the Esbee DAO system, a pooled pox-5 staker deployed on mainnet in Clarity 6, built as one project ([corpus/esbee-bond-staker](../corpus/esbee-bond-staker)). Its four scenarios run against the pox-5 of the simnet of Clarinet 4.2.0 and the sBTC contracts it embeds, offline, a stub standing for `sbtc-withdrawal`, and compare the balances of every token too.
+Six of the ports are the contracts of the Esbee DAO system, a pooled pox-5 staker deployed on mainnet in Clarity 6, built as one project ([corpus/esbee-bond-staker](../corpus/esbee-bond-staker)). Its four scenarios run against the pox-5 of the simnet of Clarinet 4.3.0 and the sBTC contracts it embeds, offline, a stub standing for `sbtc-withdrawal`, and compare the balances of every token too.
 
 The run prints the cumulated runtime of each scenario, original against port, and the size of each original and of its port. [corpus/SOURCES.md](../corpus/SOURCES.md) gives the provenance of the contracts, and [corpus/BACKLOG.md](../corpus/BACKLOG.md) the friction log of the ports.
 
@@ -59,7 +59,7 @@ The eight ports of the first survey produced 15 warnings, each handled, and the 
 
 ## Cost of the Clarity Coin transfer
 
-The published Clarity Coin has the same AST as the contract of the Stacks Cookbook, and measures 1,344 bytes against the 2,328 of the Cookbook's, which carries comments. With Clarinet 4.2.0, in `runtime` cost units, a transfer costs 3,770 without a memo and 4,044 with a 34-byte memo, against 4,754 and 5,028 for the Cookbook contract. Padded with a comment to the same size, the Lucid output costs exactly what the original does, in each of the 17 scenarios and each dimension measured: the difference is the bytes read.
+The published Clarity Coin has the same AST as the contract of the Stacks Cookbook, and measures 1,344 bytes against the 2,328 of the Cookbook's, which carries comments. With Clarinet 4.3.0, in `runtime` cost units, a transfer costs 3,770 without a memo and 4,044 with a 34-byte memo, against 4,754 and 5,028 for the Cookbook contract. Padded with a comment to the same size, the Lucid output costs exactly what the original does, in each of the 17 scenarios and each dimension measured: the difference is the bytes read.
 
 To reproduce: `node tests/costs.mjs measurements.json`, its dependencies installed. The SIP-010 scenarios also compare events, responses, circulating supply and balances with the Cookbook contract. The sources of the comparison are in the [provenance of the examples](../examples/standards/SOURCES.md).
 
@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 352 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 353 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,397 names that the compiler resolves designates the same declaration in the index of the language server.
@@ -177,7 +177,7 @@ The project commands do what [Building a project](project.md) says. The suite ch
 
 ### Testnet
 
-The steps of [Deploying on testnet](testnet.md) give what the page shows, with Clarinet 4.2.0, offline. `tests/testnet.mjs` builds the program of the page into a Clarinet project whose `Clarinet.toml` takes the TOML of the page, and whose cache holds the requirements. `clarinet deployments generate --testnet --manual-cost` then writes a plan:
+The steps of [Deploying on testnet](testnet.md) give what the page shows, with Clarinet 4.3.0, offline. `tests/testnet.mjs` builds the program of the page into a Clarinet project whose `Clarinet.toml` takes the TOML of the page, and whose cache holds the requirements. `clarinet deployments generate --testnet --manual-cost` then writes a plan:
 
 - its `contract-remaps` are the YAML of the page, with none for the boot address;
 - it publishes the SIP-010 trait as a copy under the deployer, in Clarity 1, the excerpt of the page;
@@ -403,7 +403,7 @@ Every primitive of Clarity 7 has a Lucid form, compiled and run. The offline [co
 
 Clarity 7 has 148 active entries in the registry ([primitives.json](../src/primitives.json)). 146 have a Lucid syntax of their own, and the 2 others are aliases of an entry that has one (`element-at` and `index-of`). None needs `clarity::` or a `clarity` block. The 5 historical entries are in the matrix too.
 
-The suite checks names and signatures with Clarinet 4.2.0. It compiles and deploys three projects: the reference Clarity, the Lucid syntax and the qualified forms `clarity::`. Each function that the registry classifies as `"args": "evaluated"` is called through `clarity::` and run; every other entry must be refused by the compiler. Each project runs the same series in simnet, in the same order:
+The suite checks names and signatures with Clarinet 4.3.0. It compiles and deploys three projects: the reference Clarity, the Lucid syntax and the qualified forms `clarity::`. Each function that the registry classifies as `"args": "evaluated"` is called through `clarity::` and run; every other entry must be refused by the compiler. Each project runs the same series in simnet, in the same order:
 
 - the 11 declarations are checked at deployment;
 - the 137 functions and keywords have examples that run, each checked against a value or a format;

@@ -1592,11 +1592,9 @@ fn uri_of(path: &Path) -> Option<lsp::Uri> {
     }
     lsp::Uri::from_str(&text).ok()
 }
-// A path as the server knows it: canonical, or absolute when it is not on disk.
+// A path as the server knows it, as the stages know it (analysis.rs).
 fn key(path: &Path) -> PathBuf {
-    path.canonicalize()
-        .or_else(|_| std::path::absolute(path))
-        .unwrap_or_else(|_| path.to_owned())
+    analysis::key(path)
 }
 // Whether `manifest` lists `path` among its contracts.
 fn lists(manifest: &Path, path: &Path) -> bool {
@@ -2098,7 +2096,7 @@ mod tests {
         let log = dir.path().join("checks");
         let tool = dir.path().join("clarinet");
         let script = format!(
-            "#!/bin/sh\ncase \"$1\" in\n--version) echo 'clarinet 4.2.0' ;;\nnew) mkdir -p \"$2/contracts\" ;;\n\
+            "#!/bin/sh\ncase \"$1\" in\n--version) echo 'clarinet 4.3.0' ;;\nnew) mkdir -p \"$2/contracts\" ;;\n\
              {GENERATE}check)\n    echo $$ >> '{log}'\n    if [ \"$(wc -l < '{log}')\" -eq 1 ]; then exec sleep 60; fi\n    \
              echo 'the second check' ;;\nesac\n",
             log = log.display()
@@ -3590,7 +3588,7 @@ mod tests {
     // of its own and no token of a name, as a word of the language; in the block, the call leads
     // to the function, has its hover and its token, and a binding its type; `init` is proposed
     // among the declarations of a contract that has none. Then the deployment that `init` stops
-    // in Clarinet's check, at the keyword: the fake Clarinet answers as Clarinet 4.2.0 does.
+    // in Clarinet's check, at the keyword: the fake Clarinet answers as Clarinet 4.3.0 does.
     #[test]
     #[cfg(unix)]
     fn init_in_the_editor() {
@@ -3607,7 +3605,7 @@ mod tests {
         }]}});
         let tool = dir.path().join("clarinet");
         let script = format!(
-            "#!/bin/sh\ncase \"$1\" in\n--version) echo 'clarinet 4.2.0' ;;\n\
+            "#!/bin/sh\ncase \"$1\" in\n--version) echo 'clarinet 4.3.0' ;;\n\
              new) mkdir -p \"$2/contracts\" ;;\n{GENERATE}check) echo '{report}' ;;\nesac\n"
         );
         fs::write(&tool, script).unwrap();

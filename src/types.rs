@@ -600,7 +600,7 @@ mod tests {
             let mut loose = false;
             max_serialized_size(ty, &mut loose).map(|n| (n, loose))
         };
-        // Measured with Clarinet 4.2.0: the N of `(to-consensus-buff? x)`, `(optional (buff N))`.
+        // Measured with Clarinet 4.3.0: the N of `(to-consensus-buff? x)`, `(optional (buff N))`.
         let point = tup(&[("x", Int), ("y", Int)]);
         let order = tup(&[("user", Principal), ("amount", Uint), ("expiry", Uint)]);
         let nested = list(opt(tup(&[("a", Buff(3)), ("b", list(Bool, 2))])), 2);

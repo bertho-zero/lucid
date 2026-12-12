@@ -4,7 +4,7 @@
 // Lucid ports (Clarity 7, epoch 4.1). Every public function of the six contracts is called, with
 // its refusals; the read-only functions are read at the steps where their answer changes.
 //
-// What the simnet of Clarinet 4.2.0 provides: pox-5 (boot contract; the mainnet address
+// What the simnet of Clarinet 4.3.0 provides: pox-5 (boot contract; the mainnet address
 // SP000000000000000000002Q6VF78 of the originals is remapped by Clarinet), sbtc-registry,
 // sbtc-token and sbtc-deposit (embedded, deployed by the `requirements`). sbtc-withdrawal is the
 // corpus stub of deps/sbtc-withdrawal.clar, seeded in .cache/requirements. The signer managers are
@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { Cl, privateKeyToPublic, signMessageHashRsv } from '@stacks/transactions';
 
 const POX = 'ST000000000000000000002AMW42H.pox-5';
-// pox-5's bond admin in the simnet of Clarinet 4.2.0 (the data variable `bond-admin`).
+// pox-5's bond admin in the simnet of Clarinet 4.3.0 (the data variable `bond-admin`).
 const BOND_ADMIN = 'ST72DMR3MJKS7RVBY33JVV7EEJSQ1PYDVHE5T2XC';
 const SBTC = 'SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4';
 const TOKEN = `${SBTC}.sbtc-token`, REGISTRY = `${SBTC}.sbtc-registry`;
@@ -68,7 +68,7 @@ const BTC_KEY = '07'.repeat(32) + '01';
 
 const requirements = {
   [WITHDRAWAL]: 'sbtc-withdrawal',   // corpus stub, deps/sbtc-withdrawal.clar
-  [DEPOSIT]: null,                   // embedded in the simnet of Clarinet 4.2.0
+  [DEPOSIT]: null,                   // embedded in the simnet of Clarinet 4.3.0
 };
 const helpers = [MANAGER_A, MANAGER_B, MANAGER_CB];
 const ported = [BTC, STX, TREASURY, POOL, BRIDGE, DAO];

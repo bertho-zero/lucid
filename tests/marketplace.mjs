@@ -148,7 +148,7 @@ function check(vm) {
 }
 
 try {
-  assert.equal(execFileSync(clarinet, ['--version'], {encoding: 'utf8'}).trim(), 'clarinet 4.2.0');
+  assert.equal(execFileSync(clarinet, ['--version'], {encoding: 'utf8'}).trim(), 'clarinet 4.3.0');
   // The examples as the chain deploys them: without the test file of Clarity Coin, whose forms
   // the copy in build/ holds for the simnet only (v0.20), and which tests/properties.mjs runs.
   const manifest = JSON.parse(readFileSync(join(root, 'lucid.json'), 'utf8'));

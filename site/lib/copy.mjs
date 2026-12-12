@@ -57,7 +57,7 @@ export const home = {
         { name: 'Start', cmd: 'lucidc new my-token' },
         { name: 'Build', cmd: 'cd my-token && lucidc build' },
       ],
-      needs: 'Needs Rust 1.100 or later, and Clarinet 4.2.0, which validates every contract.',
+      needs: 'Needs macOS or Linux (on Windows, WSL), Rust 1.100 or later, and Clarinet 4.3.0, which validates every contract.',
       link: { text: 'Getting started', href: '/docs/getting-started/' },
     },
   },
@@ -119,10 +119,10 @@ export const why = {
     title: 'Limits',
     rows: [
       'One target: Clarity 7, at epoch 4.1. A Lucid contract can still call contracts deployed in earlier versions.',
-      'Clarinet 4.2.0 is required: it validates every contract the compiler writes.',
+      'Clarinet 4.3.0 is required: it validates every contract the compiler writes.',
       'Before 1.0, the language changes in breaking ways: a removed form is refused, most often with a message that gives the new one. The [changelog](repo:CHANGELOG.md) records each change.',
       'Lucid is young: no contract written in it runs on mainnet yet.',
-      'The compiler is built from source, on Linux x86-64; the playground runs it in the browser.',
+      'The compiler is built from source, on macOS and Linux, or in WSL on Windows; the playground runs it in the browser.',
     ],
   },
   closing: {

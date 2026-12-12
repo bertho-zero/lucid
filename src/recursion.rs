@@ -3,7 +3,7 @@
 // `clarinet check` says so without a position ("detected interdependent functions (a, b)"). The
 // rule is that of the definition sorter of Clarity, which orders the definitions of a contract
 // before its type checker reads them (stacks-core, `clarity/src/vm/ast/definition_sorter`, at
-// the revision that Clarinet 4.2.0 pins), and this module applies it to the Clarity that the
+// the revision that Clarinet 4.3.0 pins), and this module applies it to the Clarity that the
 // lowering writes, the text that Clarinet checks, `clarity` blocks included:
 //
 // - A definition depends on every definition whose name its form mentions, wherever the name
@@ -809,7 +809,7 @@ mod tests {
         let module = Parser::parse("contract C {}").expect("a contract");
         !check(&module, &Document::render(&[raw(0, text)])).is_empty()
     }
-    // The verdict of `clarinet check` 4.2.0 on each contract, in epoch 4.1: refused as
+    // The verdict of `clarinet check` 4.3.0 on each contract, in epoch 4.1: refused as
     // "detected interdependent functions", or not (accepted, or refused for something else).
     #[test]
     fn a_cycle_is_what_the_sorter_of_clarity_refuses() {

@@ -35,7 +35,7 @@ Options:
   --regr           replay the failures kept in .rendezvous-regressions/
   --rv PATH        Rendezvous's `rv`; without it, the RV variable, then node_modules/.bin/rv
                    beside the manifest, then rv in the PATH
-  --clarinet PATH  the Clarinet 4.2.0 binary; without it, the CLARINET variable, then clarinet
+  --clarinet PATH  the Clarinet 4.3.0 binary; without it, the CLARINET variable, then clarinet
                    in the PATH
   --message-format FORMAT
                    human (the default), or json: each diagnostic as one JSON object per line,

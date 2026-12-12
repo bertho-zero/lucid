@@ -111,7 +111,7 @@ Options:
                             validated with it under the local name NAME; only the input
                             is written
   --epoch 4.1               the target: epoch 4.1 (Clarity 7), the only accepted value
-  --clarinet PATH           the Clarinet 4.2.0 binary; without it, the CLARINET variable,
+  --clarinet PATH           the Clarinet 4.3.0 binary; without it, the CLARINET variable,
                             then clarinet in the PATH
   --deny-warnings           turn warnings into errors
   --check                   write nothing, and fail if the file of -o differs from the
@@ -4105,7 +4105,7 @@ mod tests {
         assert_eq!(word, "total");
         assert!(message.starts_with(
             "the Clarity of `f` nests 42 lists deep here, beyond the 41 that the simnet of \
-             Clarinet 4.2.0 deploys in a function body"
+             Clarinet 4.3.0 deploys in a function body"
         ));
         let allowed = src(19).replace("public fn f", "@allow(deep-nesting)\npublic fn f");
         assert!(warned(&allowed).is_empty());

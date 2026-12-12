@@ -34,7 +34,7 @@ The collection and the marketplace import `Quote` from [Sale.luc](types/Sale.luc
 
 ## Reproducing and examining the rollback
 
-From the repository root, install the test dependencies and put Clarinet 4.2.0 in the `PATH`. The command creates a fresh simnet for Clarity 7 at epoch 4.1 (the only target since v0.8), compiles the manifest `lucid.json` with `lucidc build` and, when a path is given, writes a JSON report there.
+From the repository root, install the test dependencies and put Clarinet 4.3.0 in the `PATH`. The command creates a fresh simnet for Clarity 7 at epoch 4.1 (the only target since v0.8), compiles the manifest `lucid.json` with `lucidc build` and, when a path is given, writes a JSON report there.
 
 ```bash
 npm ci --prefix tests

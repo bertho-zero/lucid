@@ -287,7 +287,7 @@ function checkRefusals() {
 }
 
 try {
-  assert.equal(execFileSync(clarinet, ['--version'], { encoding: 'utf8' }).trim(), 'clarinet 4.2.0');
+  assert.equal(execFileSync(clarinet, ['--version'], { encoding: 'utf8' }).trim(), 'clarinet 4.3.0');
   const properties = checkRegistry();
   const { sim, code } = await start();
   checkShape(code);

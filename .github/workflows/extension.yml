@@ -18,9 +18,9 @@ permissions:
   contents: read
 
 env:
-  CLARINET_VERSION: 4.2.0
+  CLARINET_VERSION: 4.3.0
   # SHA-256 of clarinet-linux-x64-glibc.tar.gz, as listed in the checksums.txt of the release.
-  CLARINET_SHA256: 464225ed27a3d60dc7d6d6cb0147d4e69e8ff84bac54ec4ae9261dd28a7fd4dd
+  CLARINET_SHA256: ff4fd27dc7d3cd36583a290b0225cb97d1e7a1c5963591c23bb530bd7b3b0b91
 
 # One publication at a time, and none cancelled halfway.
 concurrency:

@@ -412,13 +412,13 @@ fn tuple_pairs(v: &[Form]) -> bool {
 // for both. A Stacks node and `clarinet check` apply both limits.
 pub const PUBLISHED_DEPTH: usize = 132;
 pub const PARSED_DEPTH: usize = 134;
-// The simnet of Clarinet 4.2.0 (clarinet-sdk), a WebAssembly build, reads a contract back as
+// The simnet of Clarinet 4.3.0 (clarinet-sdk), a WebAssembly build, reads a contract back as
 // JSON with the recursion limit of serde_json (128 levels; the native build lifts it, a node
 // never meets it: `clarity/src/vm/database/structures.rs`). A list of a function body takes three
 // levels, and a value one to five more: the body deploys while each list stays at most 41 deep
 // around a name, a number, a bool or `none`, 40 around a buffer or a standard principal, 39
 // around a string or a contract principal, a tuple `{ … }` counting two lists. Measured on
-// Clarinet 4.2.0; constants and initial values are not stored that way.
+// Clarinet 4.3.0; constants and initial values are not stored that way.
 pub const SIMNET_DEPTH: usize = 41;
 // One top-level form of a published contract.
 pub struct Nesting {

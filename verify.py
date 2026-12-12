@@ -1,4 +1,4 @@
-"""Replays the registry and the Clarity oracles with Python 3 and Clarinet 4.2.0."""
+"""Replays the registry and the Clarity oracles with Python 3 and Clarinet 4.3.0."""
 import argparse
 import json
 from pathlib import Path
@@ -55,7 +55,7 @@ def main():
         return subprocess.run([binary, *cmd], cwd=cwd, text=True, capture_output=True, check=check)
 
     version = run('--version').stdout.strip()
-    required(version == 'clarinet 4.2.0', 'Expected reference version: clarinet 4.2.0. Got: '+version)
+    required(version == 'clarinet 4.3.0', 'Expected reference version: clarinet 4.3.0. Got: '+version)
     entries = json.loads((ROOT / 'src' / 'primitives.json').read_text())['entries']
     required(len(entries) == len({row['clarity_name'] for row in entries}), 'Duplicate entry')
     for number in range(1, 8):

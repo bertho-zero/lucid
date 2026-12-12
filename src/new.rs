@@ -188,7 +188,7 @@ fn write(folder: &Path, template: &str, what: &str, files: &[File]) -> Result<()
             "lucidc test      # runs the properties and the invariants of src/*.test.luc\n",
             format!(
                 "; `lucidc test` runs Rendezvous {v}, which `npm install --save-dev --save-exact \
-                 @stacks/rendezvous@{v} @stacks/clarinet-sdk@4.2.0` installs in this folder"
+                 @stacks/rendezvous@{v} @stacks/clarinet-sdk@4.3.0` installs in this folder"
             ),
         )
     } else {
@@ -204,7 +204,7 @@ fn write(folder: &Path, template: &str, what: &str, files: &[File]) -> Result<()
              lucidc check     # the same, writing nothing\n\
              lucidc fmt src   # lays out the sources\n\
              {test}```\n\n\
-             `lucidc build` runs Clarinet 4.2.0, which must be in the `PATH`{rendezvous}. Deploying is \
+             `lucidc build` runs Clarinet 4.3.0, which must be in the `PATH`{rendezvous}. Deploying is \
              Clarinet's: `clarinet new .` makes this folder a Clarinet project as well, whose \
              `Clarinet.toml` then lists each file of `contracts/`. The guide of Lucid: \
              https://github.com/bertho-zero/lucid/tree/main/docs.\n"

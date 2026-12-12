@@ -454,7 +454,7 @@ fn property_list(family: &Family) -> (String, &'static str) {
     (list, suggested)
 }
 // `from_consensus_buff<T>` on a type that holds a trait reference (verified in simnet, Clarinet
-// 4.2.0: none for a contract that implements the trait, bare or in an optional, a tuple, a
+// 4.3.0: none for a contract that implements the trait, bare or in an optional, a tuple, a
 // list or a Result; only the values without a contract, none, [] or err(…), decode).
 fn undecodable(held: &str) -> String {
     format!(
@@ -831,7 +831,7 @@ pub struct Output {
     #[cfg(test)]
     pub resolved: Vec<(At, At)>,
 }
-// A function body that the simnet of Clarinet 4.2.0 cannot deploy (clarity.rs, SIMNET_DEPTH):
+// A function body that the simnet of Clarinet 4.3.0 cannot deploy (clarity.rs, SIMNET_DEPTH):
 // the source of its first list too deep, the Clarity name of the function, the depth of that
 // list and the weight of the value it holds (lint.rs, `deep-nesting`).
 #[derive(Clone)]

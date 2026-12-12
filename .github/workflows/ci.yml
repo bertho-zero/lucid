@@ -15,9 +15,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  CLARINET_VERSION: 4.2.0
+  CLARINET_VERSION: 4.3.0
   # SHA-256 of clarinet-linux-x64-glibc.tar.gz, as listed in the checksums.txt of the release.
-  CLARINET_SHA256: 464225ed27a3d60dc7d6d6cb0147d4e69e8ff84bac54ec4ae9261dd28a7fd4dd
+  CLARINET_SHA256: ff4fd27dc7d3cd36583a290b0225cb97d1e7a1c5963591c23bb530bd7b3b0b91
   # SHA-256 of the tree-sitter binary that tree-sitter-cli 0.27.2 (editors/tree-sitter-lucid)
   # downloads and extracts at its installation: the Linux x64 one, from tree-sitter-linux-x64.gz
   # (sha256:7ed56d152c52437397b9fcaa43cf341f49933cecc1ca291843f0d347c6e2cb3a in the release).
@@ -109,7 +109,7 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: npm ci --prefix tests
       # The contracts known to the compiler (src/contracts.json): generated again from the Clarinet
-      # SDK that tests/package-lock.json pins (4.2.0), whose simnet embeds them, without the
+      # SDK that tests/package-lock.json pins (4.3.0), whose simnet embeds them, without the
       # network, and compared; a new SDK that changes them fails here until they are regenerated
       # with `node tests/contracts.mjs --write` and reviewed.
       - run: node tests/contracts.mjs
@@ -169,6 +169,82 @@ jobs:
             echo "::error::the tests changed the tree: examples/clarity/, the corpus and the generated parser of editors/tree-sitter-lucid must stay byte-identical"
             exit 1
           fi
+
+  # The compiler on macOS, Apple silicon and Intel: built with the Rust of rust-toolchain.toml, its
+  # Rust tests, where the temporary folder is reached through a link (/var is /private/var), the
+  # published Clarity of the examples checked with the Clarinet of the platform, and the tests of
+  # the VS Code extension, which speak to `lucidc lsp`. The suites of tests/ stay on Linux (they
+  # use `ulimit -v` and `flock`); the formatting, the same on both, is checked on one.
+  macos:
+    name: macOS (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            clarinet: clarinet-darwin-arm64.tar.gz
+            # SHA-256 of that archive, as listed in the checksums.txt of the release.
+            clarinet-sha256: d45ea3a8032e195486f2b4c07369be161073e92d720332344c499de619733077
+          - runner: macos-15-intel
+            arch: x86-64
+            clarinet: clarinet-darwin-x64.tar.gz
+            clarinet-sha256: 7784e732e7fedaa56c028c0d914b8c95f9a72e1572f8219968af092502e26ac5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (rust-toolchain.toml)
+        run: |
+          rustup toolchain install
+          rustc --version
+
+      - name: Cache Cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+
+      - name: Install Clarinet
+        env:
+          ARCHIVE: ${{ matrix.clarinet }}
+          SHA256: ${{ matrix.clarinet-sha256 }}
+        run: |
+          archive="$RUNNER_TEMP/$ARCHIVE"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/stx-labs/clarinet/releases/download/v$CLARINET_VERSION/$ARCHIVE"
+          echo "$SHA256  $archive" | shasum -a 256 --check --strict
+          mkdir -p "$RUNNER_TEMP/clarinet"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/clarinet" clarinet
+          echo "$RUNNER_TEMP/clarinet" >> "$GITHUB_PATH"
+
+      - name: Versions
+        run: |
+          clarinet --version
+          node --version
+
+      - run: cargo build --release --locked
+      - run: target/release/lucidc build --check --deny-warnings
+      - if: matrix.arch == 'arm64'
+        run: cargo fmt --check
+      - run: cargo test --locked
+      - name: VS Code extension
+        run: |
+          npm ci --ignore-scripts --prefix editors/vscode
+          npm test --prefix editors/vscode
 
   # The site (site/, Astro with Starlight), built as the release workflow builds it: the pages of
   # docs/, the reference generated from the lucidc of this commit, every figure read from the

@@ -16,8 +16,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 // The sources of a build: the text given for a file, which an editor holds and has perhaps not
-// saved, or else the file on disk. A file is known by its canonical path, or by its absolute
-// path when it is not on disk.
+// saved, or else the file on disk. A file is known by its path as `key` gives it.
 #[derive(Clone, Default)]
 pub struct Sources {
     open: BTreeMap<PathBuf, String>,
@@ -28,11 +27,11 @@ pub struct Sources {
 impl Sources {
     // The text of a file, read in place of the disk.
     pub fn open(&mut self, path: &Path, text: impl Into<String>) {
-        self.open.insert(Self::key(path), text.into());
+        self.open.insert(key(path), text.into());
     }
     // The text of a file: the one given, or the one on disk.
     pub fn read(&self, path: &Path) -> io::Result<String> {
-        let key = Self::key(path);
+        let key = key(path);
         self.asked.borrow_mut().insert(key.clone());
         match self.open.get(&key) {
             Some(text) => Ok(text.clone()),
@@ -40,9 +39,9 @@ impl Sources {
         }
     }
     // The canonical path of a file, which imports compare: a file given and not on disk is its
-    // absolute path.
+    // key.
     pub fn canonical(&self, path: &Path) -> io::Result<PathBuf> {
-        let key = Self::key(path);
+        let key = key(path);
         self.asked.borrow_mut().insert(key.clone());
         path.canonicalize().or_else(|e| {
             if self.open.contains_key(&key) {
@@ -70,11 +69,21 @@ impl Sources {
     pub fn asked(&self) -> BTreeSet<PathBuf> {
         self.asked.borrow().clone()
     }
-    fn key(path: &Path) -> PathBuf {
-        path.canonicalize()
-            .or_else(|_| std::path::absolute(path))
-            .unwrap_or_else(|_| path.to_owned())
+}
+// A file as the stages and the language server know it: its canonical path; for a file not on
+// disk, such as a document that an editor has not saved yet, the canonical path of its nearest
+// folder on disk followed by the rest, so that a folder reached through a link (macOS's
+// temporary folder, under /var, is /private/var) gives one path; its absolute path otherwise.
+pub fn key(path: &Path) -> PathBuf {
+    if let Ok(path) = path.canonicalize() {
+        return path;
     }
+    for folder in path.ancestors().skip(1) {
+        if let (Ok(canonical), Ok(rest)) = (folder.canonicalize(), path.strip_prefix(folder)) {
+            return canonical.join(rest);
+        }
+    }
+    std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
 }
 
 // What the stages of Lucid give of one contract.
@@ -485,6 +494,26 @@ mod tests {
         analyse(parsed, unread, &[], 7, None, &modules.sources)
     }
 
+    // A folder reached through a link, as macOS's temporary folder is: a file on disk and a file
+    // not on disk have the same folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_through_a_link_has_one_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, dir.path().join("link")).unwrap();
+        fs::write(real.join("lucid.json"), "{}").unwrap();
+        let canonical = real.canonicalize().unwrap();
+        let link = dir.path().join("link");
+        assert_eq!(key(&link.join("lucid.json")), canonical.join("lucid.json"));
+        assert_eq!(key(&link.join("Draft.luc")), canonical.join("Draft.luc"));
+        assert_eq!(
+            key(&link.join("new/Draft.luc")),
+            canonical.join("new/Draft.luc")
+        );
+    }
+
     // The texts given are read in place of the disk: a contract and the module it imports, saved
     // or not, and a module that is not on disk.
     #[test]
@@ -538,9 +567,10 @@ mod tests {
         assert!(missing.is_err());
         modules.sources.open(&fresh, "const CAP = 3u;\n");
         assert_eq!(modules.sources.read(&fresh).unwrap(), "const CAP = 3u;\n");
+        // Not on disk: its folder canonical, then its name.
         assert_eq!(
             modules.sources.canonical(&fresh).unwrap(),
-            std::path::absolute(&fresh).unwrap()
+            dir.path().canonicalize().unwrap().join("Fresh.luc")
         );
     }
 

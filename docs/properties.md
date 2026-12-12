@@ -109,17 +109,17 @@ A contract with an invariant gets the map `context`, where Rendezvous counts the
 
 ## Running them
 
-`lucidc test` compiles and checks the project as `lucidc check` does, then runs Rendezvous on a copy of the build: the properties of each contract that has some, then its invariants. Rendezvous 1.2.0 runs on Node.js; install it beside `lucid.json`, with the Clarinet SDK of Clarinet 4.2.0:
+`lucidc test` compiles and checks the project as `lucidc check` does, then runs Rendezvous on a copy of the build: the properties of each contract that has some, then its invariants. Rendezvous 1.2.0 runs on Node.js; install it beside `lucid.json`, with the Clarinet SDK of Clarinet 4.3.0:
 
 ```bash
-npm install --save-dev --save-exact @stacks/rendezvous@1.2.0 @stacks/clarinet-sdk@4.2.0
+npm install --save-dev --save-exact @stacks/rendezvous@1.2.0 @stacks/clarinet-sdk@4.3.0
 lucidc test
 ```
 
 `lucidc test` finds `node_modules/.bin/rv` there, or the `rv` that `--rv PATH` or the variable `RV` names. A failure stands at its line, with the case that fails, reduced to a small one:
 
 ```text
-/home/me/vault/src/Vault.test.luc:7:9: error: the property `a_deposit_adds_to_the_balance` fails with amount = u1, called by wallet_6: assert(balance_of(tx.sender) == before + amount); `lucidc test --seed 1` replays it
+/home/me/vault/src/Vault.test.luc:7:9: error: the property `a_deposit_adds_to_the_balance` fails with amount = u1, called by wallet_4: assert(balance_of(tx.sender) == before + amount); `lucidc test --seed 1` replays it
  7 |         assert(balance_of(tx.sender) == before + amount);
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
