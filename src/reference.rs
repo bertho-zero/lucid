@@ -2,7 +2,8 @@
 // read, each function with the errors it returns, and the catalogue of its errors by value; built
 // from the analysis of the contract (analysis.rs) and its published Clarity. `lucidc doc` writes it
 // in Markdown, or as JSON; the hover of the language server shows its entry for a name (lsp.rs);
-// the run panel of the playground reads its functions (playground.rs).
+// the run panel of the playground reads its functions, and its catalogue to name the error that a
+// call returns (playground.rs).
 //
 // What it holds, from the interface that the type checker infers, so that a function of a
 // `clarity` block is listed too: the public and read-only functions, the constants, the
@@ -131,6 +132,14 @@ pub struct ErrorEntry {
 pub struct ErrorValue {
     pub lucid: Option<String>,
     pub clarity: String,
+}
+impl ErrorEntry {
+    // The summary of its doc, each link as code, as the hover writes it; `None` without one. The
+    // run panel of the playground shows it beside an error that a call returns (step 21e).
+    pub fn summary(&self) -> Option<String> {
+        let summary = &self.doc.as_ref()?.summary;
+        (!summary.trim().is_empty()).then(|| linked(summary, &as_code))
+    }
 }
 
 #[derive(Debug, Serialize)]

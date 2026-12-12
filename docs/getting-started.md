@@ -73,14 +73,14 @@ The compiler is also a language server, `lucidc lsp`, which gives errors as you 
 
 ## The playground
 
-The [playground](https://bertho-zero.github.io/lucid/playground/) is a project in the browser. lucidc, compiled to WebAssembly, builds it as you type, as `lucidc build` does; Clarinet's check validates and lints its Clarity, and the Clarinet SDK runs its contracts in a simnet, their arguments and their results written in Lucid. Both are under the GPL-3.0, their sources on the [licences page](https://bertho-zero.github.io/lucid/licences/).
+The [playground](https://bertho-zero.github.io/lucid/playground/) is a project in the browser. lucidc, compiled to WebAssembly, builds it as you type, as `lucidc build` does; Clarinet's check validates and lints its Clarity, and the Clarinet SDK runs its contracts in a simnet, their arguments and their results written in Lucid, an error with the name and the doc of its constant. Both are under the GPL-3.0, their sources on the [licences page](https://bertho-zero.github.io/lucid/licences/).
 
 - **Start** from an example, the templates of `lucidc new` among them, or with *New project*: an empty project, or a Clarity contract, by its id or its source, to convert as `lucidc import` does ([In the playground](import.md#in-the-playground)) or, by its id, to call from Lucid.
 - **Keep your work.** It stays in this browser: an example keeps a draft of your changes, and *Save as project* makes it a project of yours.
 - **Share it.** A link carries the changes, up to 8,000 characters. *Download* gives the project, laid out as `lucidc new` writes it, which `lucidc build` builds to the same Clarity.
 - **Call a deployed contract.** *Add dependency* fetches it as `lucidc deps add` does ([Fetching a deployed contract](project.md#fetching-a-deployed-contract)). The simnet starts empty, not from the state of the contract on chain.
 - **Read the diagnostics.** *Problems* lists the errors and warnings of lucidc and Clarinet, each at its line, and links each warning to its section of [Warnings](warnings.md).
-- **Hover and complete.** The pointer on a name, or Ctrl+K then Ctrl+I at the caret, shows what an [editor](editors.md) shows: its declaration, its doc, and the errors that a function returns, with their values. Ctrl+Space, or a `.`, proposes what can be written there.
+- **Hover and complete.** The pointer on a name or a squiggle, or Ctrl+K then Ctrl+I at the caret, shows what an [editor](editors.md) shows: the problems there, then the name's declaration, its doc, and the errors that a function returns, with their values. Ctrl+Space, or a `.`, proposes what can be written there.
 - **Format.** Shift+Alt+F lays out the Lucid file as `lucidc fmt` does. In the editor, Tab indents; Esc, then Tab, leaves it.
 
 ## Where to go next

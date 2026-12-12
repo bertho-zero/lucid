@@ -57,11 +57,18 @@
 // Clarinet writes it in an interface and as each language writes it. The types are those that
 // the type checker infers, in the interface that tests/oracle.mjs compares with Clarinet's; a
 // dependency's are those of its interface, `deps/ID.json`, or of its source, its results then
-// unknown, as the compiler types its calls. For Clarinet's check of the page (v0.19), `order`, once
-// the contracts are built, gives the Clarity dependencies and the contracts by their ids, those
-// of the deployer `ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.name`, in the order of the chain of
-// `lucidc build`'s check within an epoch (clarinet.rs, `check_order`); the page deploys them epoch
-// by epoch in that order (wasm/clarinet/clarinet.mjs, `deployments`).
+// unknown, as the compiler types its calls. Each contract of `build` has `errors` too, the error
+// catalogue of its reference (reference.rs), by value, for the run panel to name the error that a
+// call returns (v0.21, step 21e):
+//   {"name": "OWNER_ONLY", "clarity": "OWNER_ONLY",
+//    "value": {"lucid": "err(100)", "clarity": "(err u100)"}, "code": false, "summary": "…"}
+// `code` for an error code, a constant that holds an integer and that a function returns as
+// `err(C)`; `summary`, the first paragraph of its doc, each link as code, or null. For Clarinet's
+// check of the page (v0.19), `order`, once the contracts are built, gives the Clarity dependencies
+// and the contracts by their ids, those of the deployer
+// `ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.name`, in the order of the chain of `lucidc build`'s
+// check within an epoch (clarinet.rs, `check_order`); the page deploys them epoch by epoch in that
+// order (wasm/clarinet/clarinet.mjs, `deployments`).
 //
 // `linter`, the settings of Clarinet's linter that a build gives Clarinet, the `[linter.lints]` of
 // its Clarinet.toml (validate.rs), for Clarinet's check (v0.16, step 16f). Output, JSON:
@@ -798,8 +805,9 @@ fn output(
     )
 }
 // The contracts of the output: name, file and Clarity, and the annotated copy of the Clarity when
-// it differs; the functions that the run panel calls.
-fn contracts_of(contracts: &[Contract]) -> Vec<serde_json::Value> {
+// it differs; the functions that the run panel calls, and the catalogue of the errors that it
+// names, when the build gives it.
+fn contracts_of(contracts: &[Contract], catalogues: &Catalogues) -> Vec<serde_json::Value> {
     contracts
         .iter()
         .map(|c| {
@@ -812,7 +820,22 @@ fn contracts_of(contracts: &[Contract]) -> Vec<serde_json::Value> {
             if c.built.probe.text != c.built.program.text {
                 out["annotated"] = c.built.probe.text.clone().into();
             }
+            if let Some(errors) = catalogues.get(&c.name) {
+                out["errors"] = errors.clone();
+            }
             out
+        })
+        .collect()
+}
+// The error catalogue of each contract of a build, by its deployment name (step 21e): that of its
+// reference (reference.rs), by value, each error by its names, its value in both languages,
+// whether it is an error code, and the summary of its doc, each link as code.
+type Catalogues = BTreeMap<String, serde_json::Value>;
+fn catalogue(r: &reference::Reference) -> serde_json::Value {
+    (r.errors.iter())
+        .map(|e| {
+            serde_json::json!({ "name": e.name, "clarity": e.clarity, "value": e.value,
+                "code": e.code, "summary": e.summary() })
         })
         .collect()
 }
@@ -1001,7 +1024,7 @@ fn run(input: Input) -> (Vec<serde_json::Value>, Vec<Diagnostic>) {
     ) {
         Ok((contracts, _, _)) => {
             let warnings = warnings_of(&contracts[..1], &modules.warnings);
-            (contracts_of(&contracts), warnings)
+            (contracts_of(&contracts, &Catalogues::new()), warnings)
         }
         Err(failure) => (vec![], failure.0),
     }
@@ -1023,7 +1046,7 @@ fn build_project(
     given(&project.files);
     let manifest = Path::new(&project.manifest);
     let root = manifest.parent().unwrap_or(Path::new(""));
-    let (mut contracts, setup) = match project_contracts(manifest, &mut modules) {
+    let (mut contracts, setup, catalogues) = match project_contracts(manifest, &mut modules) {
         Ok(built) => built,
         Err(failure) => return ((vec![], failure.0), false),
     };
@@ -1061,7 +1084,8 @@ fn build_project(
             // by `deny_warnings` (lib.rs, `with_warnings`); the Clarity that it refused.
             let warnings = warnings_of(&contracts, &modules.warnings);
             let diagnostics = errors.into_iter().chain(warnings).collect();
-            let built = originals(contracts_of(&contracts), &contracts, &setup, &modules, root);
+            let built = contracts_of(&contracts, &catalogues);
+            let built = originals(built, &contracts, &setup, &modules, root);
             return ((built, diagnostics), false);
         }
         let lints = clarinet::lints(&program, &contracts);
@@ -1073,7 +1097,8 @@ fn build_project(
         warnings.push(crate::deny_refusal(warnings.len()));
         return ((vec![], warnings), false);
     }
-    let built = originals(contracts_of(&contracts), &contracts, &setup, &modules, root);
+    let built = contracts_of(&contracts, &catalogues);
+    let built = originals(built, &contracts, &setup, &modules, root);
     ((built, warnings), validated)
 }
 // A contract converted from a deployed one (v0.17, step 17l), which its first line says, `//
@@ -1141,7 +1166,7 @@ fn reported<'a>(files: &'a [(String, &'a str, &'a [serde_json::Value])]) -> Vec<
 fn project_contracts(
     path: &Path,
     modules: &mut modules::Modules,
-) -> Result<(Vec<Contract>, manifest::Setup), Failure> {
+) -> Result<(Vec<Contract>, manifest::Setup, Catalogues), Failure> {
     let text = modules
         .sources
         .read(path)
@@ -1171,12 +1196,12 @@ fn project_contracts(
         Some(&setup),
         &modules.sources,
     );
-    keep(analysed.as_deref().ok(), places);
+    let catalogues = keep(analysed.as_deref().ok(), places);
     if let Some(failure) = failure {
         return Err(failure);
     }
     let contracts = analysis::outcome(analysed?, &modules.warnings, usize::MAX)?;
-    Ok((contracts, setup))
+    Ok((contracts, setup, catalogues))
 }
 
 // What the last build kept (v0.21, step 21c), which `hover` and `complete` read as the language
@@ -1236,9 +1261,12 @@ fn given(files: &BTreeMap<String, String>) {
     });
 }
 // What the analysis of a build gives: the index of each file analysed, and the contracts read
-// and the dependencies by their names.
-fn keep(analysed: Option<&[analysis::Analysed]>, places: Vec<(String, PathBuf)>) {
-    let indexes = analysed.map(ide::indexes).unwrap_or_default();
+// and the dependencies by their names; and the error catalogue of each contract analysed, from
+// the reference that its index reads.
+fn keep(analysed: Option<&[analysis::Analysed]>, places: Vec<(String, PathBuf)>) -> Catalogues {
+    let analysed = analysed.unwrap_or_default();
+    let references = ide::references(analysed);
+    let indexes = ide::indexed(analysed, &references);
     KEPT.with_borrow_mut(|kept| {
         for (path, text, index) in indexes {
             kept.indexes.insert(plain(&path), (text, Rc::new(index)));
@@ -1247,6 +1275,9 @@ fn keep(analysed: Option<&[analysis::Analysed]>, places: Vec<(String, PathBuf)>)
             .map(|(name, path)| (name, plain(&path)))
             .collect();
     });
+    (references.iter())
+        .map(|r| (r.name.clone(), catalogue(r)))
+        .collect()
 }
 
 // The input of `hover` and `complete`: a place in a file of the last build, its line and column
@@ -1767,6 +1798,75 @@ mod tests {
         // Refused, the project gives no function, and no dependency.
         let refused = built(serde_json::json!({"files": {"lucid.json": "{", "Shop.luc": source}}));
         assert_eq!(refused["dependencies"], serde_json::json!([]));
+    }
+
+    // The error catalogue of each contract of a build, for the run panel (step 21e): that of
+    // `lucidc doc`, by value, each error by its names and its value in both languages, its doc's
+    // summary with its links as code; an error code, `err(C)` where `C` holds an integer; two
+    // constants of one value. A source compiled alone gives none.
+    #[test]
+    fn the_errors_of_a_project_are_given_by_value() {
+        let source = "contract Vault {\n    \
+                      /// The amount is zero; see [withdraw].\n    \
+                      const ERR_ZERO = err(100);\n    \
+                      @name(\"err-low\") const ERR_LOW = err(101);\n    \
+                      /// Also 100.\n    \
+                      const ERR_NONE = err(100);\n    \
+                      const NOT_FOUND = 404;\n    \
+                      /// @error ERR_ZERO\n    \
+                      /// @error ERR_LOW\n    \
+                      /// @error ERR_NONE\n    \
+                      public fn withdraw(amount: uint): Result<bool, uint> {\n        \
+                      require(amount > 0, ERR_ZERO);\n        \
+                      require(amount > 1, ERR_LOW);\n        \
+                      require(amount > 2, ERR_NONE);\n        \
+                      require(amount > 3, err(NOT_FOUND));\n        \
+                      return ok(true);\n    }\n}\n";
+        let files = serde_json::json!({
+            "lucid.json": r#"{"contracts": [{"name": "vault", "source": "Vault.luc"}]}"#,
+            "Vault.luc": source,
+        });
+        let found = built(serde_json::json!({ "files": files }));
+        assert_eq!(found["diagnostics"], serde_json::json!([]), "{found}");
+        let named = |name: &str, clarity: &str, value: (&str, &str), code: bool, summary| {
+            serde_json::json!({"name": name, "clarity": clarity,
+                "value": {"lucid": value.0, "clarity": value.1}, "code": code, "summary": summary})
+        };
+        assert_eq!(
+            found["contracts"][0]["errors"],
+            serde_json::json!([
+                named(
+                    "ERR_NONE",
+                    "ERR_NONE",
+                    ("err(100)", "(err u100)"),
+                    false,
+                    Some("Also 100.")
+                ),
+                named(
+                    "ERR_ZERO",
+                    "ERR_ZERO",
+                    ("err(100)", "(err u100)"),
+                    false,
+                    Some("The amount is zero; see `withdraw`.")
+                ),
+                named(
+                    "ERR_LOW",
+                    "err-low",
+                    ("err(101)", "(err u101)"),
+                    false,
+                    None
+                ),
+                named(
+                    "NOT_FOUND",
+                    "NOT_FOUND",
+                    ("err(404)", "(err u404)"),
+                    true,
+                    None
+                ),
+            ])
+        );
+        let alone = output(serde_json::json!({"file": "Vault.luc", "source": source}));
+        assert_eq!(alone["contracts"][0]["errors"], serde_json::Value::Null);
     }
 
     // A value of the run panel (v0.16, step 16c): a Lucid literal compiled as a constant of its

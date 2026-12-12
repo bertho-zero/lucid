@@ -38,19 +38,26 @@ pub trait Workspace {
 // hover of its functions and constants from its reference; and the index of each test file
 // (v0.20), from that of its contract merged with it.
 pub fn indexes(analysed: &[Analysed]) -> Vec<(PathBuf, String, Index)> {
-    let references: Vec<Reference> = (analysed.iter())
+    indexed(analysed, &references(analysed))
+}
+// The reference of each contract analysed, in their order.
+pub fn references(analysed: &[Analysed]) -> Vec<Reference> {
+    (analysed.iter())
         .map(|a| Reference::of(a, Path::new("")))
-        .collect();
+        .collect()
+}
+// The same indexes, from the references of the contracts, which the playground keeps too.
+pub fn indexed(analysed: &[Analysed], references: &[Reference]) -> Vec<(PathBuf, String, Index)> {
     let mut indexes: Vec<(PathBuf, String, Index)> = analysed
         .iter()
-        .zip(&references)
+        .zip(references)
         .map(|(a, reference)| {
             let mut index = index::index(&a.module, Some(&a.typed));
             index.refer(reference);
             (a.path.clone(), a.source.clone(), index)
         })
         .collect();
-    for (a, reference) in analysed.iter().zip(&references) {
+    for (a, reference) in analysed.iter().zip(references) {
         let Some((module, typed)) = &a.tested else {
             continue;
         };

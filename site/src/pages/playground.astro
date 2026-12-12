@@ -141,7 +141,7 @@ const label = key => data.examples.find(e => e.key === key).label;
           <p class="pg-form__error" id="pg-convert-error" data-form-error role="alert" hidden></p>
         </form>
       </div>
-      <p class="pg-editor-hint" id="pg-editor-hint"><span data-hint>Tab indents; Ctrl+Space completes; Esc, then Tab, leaves the editor</span><span class="pg-sr">; Ctrl+K, then Ctrl+I, describes the name at the caret</span></p>
+      <p class="pg-editor-hint" id="pg-editor-hint"><span data-hint>Tab indents; Ctrl+Space completes; Esc, then Tab, leaves the editor</span><span class="pg-sr">; Ctrl+K, then Ctrl+I, describes what is at the caret</span></p>
       <div class="pg-scroll" id="pg-source-panel">
         <div class="pg-stack">
           <div class="pg-gutter pg-code" aria-hidden="true" data-lines={count}>{Array.from({ length: count }, (_, i) => i + 1).join('\n')}</div>

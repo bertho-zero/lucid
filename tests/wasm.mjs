@@ -23,7 +23,9 @@
 //   - the same Clarity, byte for byte, when Clarinet accepts it (for a project, what `lucidc
 //     build` writes in `out_dir`, or in its generation without one); a program or a project that
 //     only Clarinet refuses has its Clarity in the module, counted apart;
-//   - no contract when a stage of Lucid refuses the program or the project.
+//   - no contract when a stage of Lucid refuses the program or the project;
+//   - for each contract of a project that the native build builds, the error catalogue of `lucidc
+//     doc` (v0.21, step 21e), by which the run panel names the error that a call returns.
 // The Clarity of the examples is also that of examples/clarity, and the Clarity of a project of
 // the repository that has an `out_dir`, its published files. The size of the module, raw and
 // gzip, its instantiation and the compile and build times are printed.
@@ -380,7 +382,7 @@ const relativeTo = ({top, dir}, value) => {
   const path = new RegExp(`${folder}/([^"\\s:]*)`, 'g');
   return JSON.parse(JSON.stringify(value).replace(path, (_, file) => relative(dir, join(top, file))));
 };
-const tally = {clarity: 0, contracts: 0, refused: 0, clarinet: 0, diagnostics: 0, published: 0, placed: 0};
+const tally = {clarity: 0, contracts: 0, refused: 0, clarinet: 0, diagnostics: 0, published: 0, placed: 0, errors: 0};
 const buildTimes = {};
 for (const [i, p] of projects.entries()) {
   const before = performance.now();
@@ -407,6 +409,19 @@ for (const [i, p] of projects.entries()) {
     for (const contract of out.contracts) {
       tally.contracts++;
       if (contract.clarity !== native.clarity[contract.name]) problem(`the Clarity of ${contract.name} differs:\n--- native:\n${native.clarity[contract.name]}--- wasm:\n${contract.clarity}`);
+    }
+    // The error catalogue of each contract, for the run panel (v0.21, step 21e): that of `lucidc
+    // doc`, each error with its names, its value, whether it is a code, and its summary, each link
+    // `[name]` as code.
+    const doc = spawnSync(compiler, ['doc', '--manifest', join(p.dir, 'lucid.json'), '--message-format', 'json'], {cwd: p.dir, encoding: 'utf8', maxBuffer: 1 << 26});
+    if (doc.status !== 0) problem(`lucidc doc fails: ${doc.stderr}`);
+    const references = doc.status === 0 ? JSON.parse(doc.stdout).contracts : [];
+    for (const contract of out.contracts) {
+      const summary = text => (text?.trim() ? text.replace(/\[([\w.-]+)\]/g, '`$1`') : null);
+      const expected = (references.find(r => r.name === contract.name)?.errors ?? [])
+        .map(e => ({name: e.name, clarity: e.clarity, value: e.value, code: e.code, summary: summary(e.doc?.summary)}));
+      tally.errors += expected.length;
+      if (!isDeepStrictEqual(contract.errors, expected)) problem(`the errors of ${contract.name} are not those of lucidc doc:\n--- native:\n${JSON.stringify(expected)}\n--- wasm:\n${JSON.stringify(contract.errors)}`);
     }
   } else if (errors.length && errors.every(d => d.origin === 'clarinet')) {
     tally.clarinet++;
@@ -1321,7 +1336,7 @@ console.log(`wasm: ${cases.length} programs (${examplesCount} examples, ${cases.
 console.log(`wasm: ${projects.length} projects (${manifests.length} manifests of the repository, 4 templates of lucidc new, ` +
   `${Object.keys(made).length} made here, and ${Object.keys(judged).length} made for Clarinet, compared below), the diagnostics of lucidc build, Clarinet apart, ${tally.diagnostics} in all, ` +
   `${tally.placed} errors of a manifest at their place in it · ` +
-  `${tally.clarity} built, ${tally.contracts} contracts with the same Clarity (${tally.published} published in the repository), ` +
+  `${tally.clarity} built, ${tally.contracts} contracts with the same Clarity (${tally.published} published in the repository) and the error catalogue of lucidc doc (${tally.errors} errors), ` +
   `${tally.refused} refused, ${tally.clarinet} refused by Clarinet only · build: lucid.json ${ms(buildTimes['lucid.json'])}, ` +
   `Esbee ${ms(buildTimes[join('corpus', 'esbee-bond-staker', 'lucid.json')])} · ${edits} edits of the manifests of lucidc new, their layout kept · ` +
   `${fetchedCases} dependencies asked of a node on disk as lucidc deps add asks them: ${fetchedTally.added} added (${fetchedTally.contracts} contracts fetched), ` +

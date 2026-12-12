@@ -211,6 +211,18 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-hover strong { color: var(--lx-ink); font-weight: 650; }
 .pg-hover a { color: var(--lx-brand); text-underline-offset: 2px; }
 .pg-hover a:hover { color: var(--lx-brand-hover); }
+/* The problems at the place (step 21e), first, as Problems shows them: the icon and the rule in the
+   colour of the severity, the message whole, `?` at the end; a rule under them when the hover goes
+   on. */
+.pg-hover > .pg-hover__problems { display: grid; gap: 6px; margin: 0; padding: 8px 12px; list-style: none; }
+.pg-hover__problems:not(:last-child) { border-bottom: 1px solid var(--lx-rule); }
+.pg-hover .pg-hover__problems + .pg-hover__code { margin-top: 0; border-top: 0; }
+.pg-hover__problem { display: flex; align-items: flex-start; gap: 8px; }
+.pg-hover__problem .pg-sevicon { margin-top: 3px; }
+.pg-hover__said { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--lx-ink); overflow-wrap: anywhere; }
+.pg-hover__said code { font-size: 0.75rem; }
+.pg-hover .pg-help { width: 20px; height: 20px; font-size: 0.6875rem; color: var(--lx-ink-2); }
+.pg-hover .pg-help:hover { color: var(--lx-ink); background: var(--lx-surface); }
 .pg-complete { min-width: 14rem; max-height: calc(8 * 28px + 10px); padding: 4px; list-style: none; font: 0.8125rem/1.2 var(--lx-mono); overscroll-behavior: contain; }
 .pg-complete [role='option'] { display: flex; align-items: baseline; gap: 16px; min-height: 28px; box-sizing: border-box; padding: 6px 8px; border-radius: 4px; white-space: nowrap; cursor: pointer; }
 .pg-complete [role='option']:hover { background: var(--lx-surface-2); }
@@ -339,7 +351,11 @@ code.pg-prule__name { font: 600 0.75rem var(--lx-mono); }
 .pg-log > li.pg-log__advance { background: none; border-style: dashed; color: var(--lx-ink-2); padding: 5px 12px; }
 .pg-log code { font-family: var(--lx-mono); font-size: 0.8125rem; overflow-wrap: anywhere; white-space: pre-wrap; }
 .pg-log__by, .pg-log__cost { color: var(--lx-ink-3); font-size: 0.75rem; }
+.pg-log__out { margin: 0; color: var(--lx-ink-2); overflow-wrap: anywhere; }
 .pg-log__result { color: var(--lx-ink); font-weight: 600; }
+/* The error constant of an `err` that a call returned, and what it means (step 21e). */
+.pg-log .pg-log__named code { color: var(--lx-ink); font-weight: 600; }
+.pg-log__dot { color: var(--lx-ink-3); }
 .pg-events, .pg-changes { list-style: none; margin: 0; padding: 0; color: var(--lx-ink-2); }
 .pg-events code { font-size: 0.75rem !important; }
 .pg-changes { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 0.75rem; }

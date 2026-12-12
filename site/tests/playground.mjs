@@ -77,7 +77,12 @@
 // hover of a function, an error constant and the standard library, by the pointer and by Ctrl+K
 // Ctrl+I, Ctrl+K the site's search outside the editor; a doc comment's HTML as text; the completion
 // after `.` and by Ctrl+Space, its keys, its undo; the links to the documentation in a new tab; a
-// problem reached centred in the editor; their times on Esbee. No request leaves the test.
+// problem reached centred in the editor; their times on Esbee. The problems in the hover (step
+// 21e), first: over a warning's squiggle, its `?` opening its section of Warnings in a new tab;
+// over an error on a literal, with the warning there; in a Clarity dependency; by Ctrl+K Ctrl+I;
+// within 390 pixels. The error constant of an `err` that a call returns, by its name and its doc,
+// in Lucid and in Clarity; nothing for an error that no constant holds. No request leaves the
+// test.
 // Prints what it measured: the loads, the first compilation, a keystroke, the validations, and the
 // time from the navigation to the first validation.
 //
@@ -229,7 +234,7 @@ try {
   oneLine(exampleBar, 'the first example at 1440');
   // The keys of the editor said (WCAG 2.1.2), and targets of 24 px at least (WCAG 2.5.8).
   assert.equal(await page.locator('.pg-input').getAttribute('aria-describedby'), 'pg-editor-hint');
-  assert.equal(await page.locator('#pg-editor-hint').textContent(), 'Tab indents; Ctrl+Space completes; Esc, then Tab, leaves the editor; Ctrl+K, then Ctrl+I, describes the name at the caret');
+  assert.equal(await page.locator('#pg-editor-hint').textContent(), 'Tab indents; Ctrl+Space completes; Esc, then Tab, leaves the editor; Ctrl+K, then Ctrl+I, describes what is at the caret');
   for (const box of await page.locator('[data-lang-switch] button').evaluateAll(bs => bs.map(b => b.getBoundingClientRect().height))) assert.ok(box >= 24, `a button of the switch is ${box} px high`);
   const groups = await page.locator('#pg-example optgroup').evaluateAll(gs => gs.map(g => [g.label, [...g.querySelectorAll('option')].map(o => [o.value, o.textContent])]));
   assert.deepEqual(groups, [
@@ -773,6 +778,10 @@ try {
   assert.equal(await balance.locator('.pg-log__result').textContent(), '100');
   const refused = await callWith('mint', [`'${wallet}`, '100'], 'wallet_1');
   assert.equal(await refused.locator('.pg-log__result').textContent(), 'err(100)');
+  // The error constant of that value, from the contract's catalogue (step 21e): its name, said
+  // with the result.
+  assert.equal(await refused.locator('.pg-log__out').textContent(), 'err(100) · OWNER_ONLY');
+  assert.equal(await page.locator('[data-run] [data-said]').textContent(), `mint('${wallet}, 100): err(100), OWNER_ONLY`);
   await page.selectOption('#pg-example', 'template=marketplace');
   await clarinet.and(page.locator('[data-state="ok"]')).waitFor({ timeout: 60000 });
   await page.locator('[data-call]').waitFor({ timeout: 60000 });
@@ -785,6 +794,15 @@ try {
   assert.match(await nft.textContent(), /collectible, by wallet_1/);
   const owner = await callWith('get-owner', ['1'], 'deployer', 'collectible');
   assert.equal(await owner.locator('.pg-log__result').textContent(), `ok(some('${wallet}))`);
+  // An error constant with its doc: its name and the summary of its doc beside the result, in
+  // Lucid and in Clarity; a native error, which no constant of the contract holds, alone.
+  const notHeld = await callWith('list-for-sale', ['1', '10'], 'deployer', 'collectible');
+  assert.equal(await notHeld.locator('.pg-log__out').textContent(), 'err(400) · OWNER_ONLY — The caller does not hold the NFT, or is not the seller of its listing.');
+  const native = await callWith('transfer', ['99', `'${wallet}`, `'${wallet}`], 'wallet_1', 'collectible');
+  assert.equal(await native.locator('.pg-log__out').textContent(), 'err(2)');
+  await page.click('[data-lang-switch] [data-lang="clarity"]');
+  assert.deepEqual(await page.locator('[data-log] > li .pg-log__out').evaluateAll(outs => outs.slice(0, 2).map(o => o.textContent)), ['(err u2)', '(err u400) · OWNER_ONLY — The caller does not hold the NFT, or is not the seller of its listing.']);
+  await page.click('[data-lang-switch] [data-lang="lucid"]');
 
   // A function that calls itself, which Clarinet refuses without a position: lucidc refuses it
   // first, at the call that closes the cycle, listed at its line and underlined.
@@ -1323,6 +1341,7 @@ try {
   const refusedCall = await callRun();
   assert.equal(await refusedCall.locator('.pg-log__result').textContent(), 'err(7)');
   assert.equal(await refusedCall.getAttribute('class'), 'is-error');
+  assert.equal(await refusedCall.locator('.pg-log__out').textContent(), 'err(7)', 'an error that no constant holds is named');
   // A change of the contract: deployed again, and the calls made so far made again on it.
   await open(run, 'src/Probe.luc');
   await run.locator('.pg-input').fill(PROBE.replace('return err(7);', 'return err(8);'));
@@ -2954,7 +2973,7 @@ try {
   const caretOn = (page, needle, shift) => page.evaluate(([needle, shift]) => { const i = document.querySelector('.pg-input'); i.focus(); const at = i.value.indexOf(needle) + shift; i.setSelectionRange(at, at); }, [needle, shift]);
   await caretOn(ide, 'fn count', 4);
   await ide.keyboard.press('Control+k');
-  assert.equal(await ide.locator('[data-hint]').textContent(), 'Ctrl+K: then Ctrl+I describes the name at the caret, Ctrl+K searches');
+  assert.equal(await ide.locator('[data-hint]').textContent(), 'Ctrl+K: then Ctrl+I describes what is at the caret, Ctrl+K searches');
   await ide.keyboard.press('Control+i');
   assert.equal(await hoverShown(ide), 'readonly fn count(who: principal): uint');
   assert.equal(await ide.locator('[data-editor-said]').textContent(), 'readonly fn count(who: principal): uint');
@@ -2981,6 +3000,67 @@ try {
   assert.deepEqual(await ide.locator('[data-hover]').evaluate(b => [b.querySelectorAll('img').length, b.querySelector('strong')?.textContent, [...b.querySelectorAll('a')].map(a => a.getAttribute('href'))]), [0, 'Counted', ['../docs/storage/#maps']]);
   assert.equal(await ide.evaluate(() => window.__pwned), undefined);
   await ide.keyboard.press('Escape');
+
+  // The problems at a place, first (step 21e), as Problems shows them: over a warning's squiggle,
+  // its icon, its name, its message with its code and `?`, which opens its section of Warnings in
+  // a new tab, with no mark after it; a rule, then what the name is. Over an error on a literal,
+  // which has no hover, the problems there alone, the error first, by its stage. At the caret by
+  // Ctrl+K, Ctrl+I, the same, said to a screen reader; within the window at 390 pixels.
+  const unflawed = await textOf(ide);
+  const flawed = unflawed.replace('        return mints[who] ?? 0;', '        let unused_x = 1;\n        return mints[who] ?? 0;')
+    .replace('        return token.balance_of(who);', '        let wrong = some(1 + true)!;\n        return token.balance_of(who);');
+  await rebuilt(ide, () => ide.locator('.pg-input').fill(flawed));
+  // The parts of the hover, the problems each as its severity, its icon, its text, its code and its
+  // `?`: href, target, rel, name, text and the mark after it.
+  const hoverParts = page => page.locator('[data-hover]').evaluate(b => [...b.children].map(part => (part.matches('.pg-hover__problems')
+    ? [...part.children].map(p => ({
+      severity: p.className, icon: p.querySelector('.pg-sevicon') !== null, said: p.querySelector('.pg-hover__said').textContent,
+      code: [...p.querySelectorAll('.pg-hover__said code:not(.pg-prule__name)')].map(c => c.textContent),
+      help: [...p.querySelectorAll('.pg-help')].map(a => [a.getAttribute('href'), a.target, a.rel, a.getAttribute('aria-label'), a.textContent, getComputedStyle(a, '::after').content]),
+    }))
+    : part.textContent)));
+  const unusedX = {
+    severity: 'pg-hover__problem pg-prule--warning', icon: true,
+    said: 'warning: unused-binding unused_x is never read; to ignore the value on purpose, write _unused_x or _', code: ['unused_x', '_unused_x', '_'],
+    help: [['../docs/warnings/#unused-binding', '_blank', 'noopener', 'unused-binding, in Warnings and lints, opens in a new tab', '?', 'none']],
+  };
+  await pause(ide, 'unused_x', 3);
+  assert.deepEqual(await hoverParts(ide), [[unusedX], '(binding) unused_x: int']);
+  assert.equal(await ide.locator('.pg-input').getAttribute('aria-describedby'), 'pg-editor-hint pg-hover');
+  const [warningsTab] = await Promise.all([ide.context().waitForEvent('page'), ide.locator('[data-hover] .pg-help').click()]);
+  await warningsTab.waitForLoadState();
+  assert.equal(warningsTab.url(), `${origin}${BASE}docs/warnings/#unused-binding`);
+  assert.equal(await warningsTab.locator('#unused-binding').count(), 1);
+  await warningsTab.close();
+  assert.ok(ide.url().startsWith(`${playground}#example=token`), 'the ? of a problem left the playground');
+  const literal = [
+    { severity: 'pg-hover__problem pg-prule--error', icon: true, said: 'error: types + expects integers (int or uint), found bool', code: ['+'], help: [] },
+    { severity: 'pg-hover__problem pg-prule--warning', icon: true, said: `warning: unwrap-panic ${(await problemsListed(ide)).find(p => p.rule === 'unwrap-panic').message}`, code: ['!', '?? return err(…)', '?', 'match', '@allow(unwrap-panic)'], help: [['../docs/warnings/#unwrap-panic', '_blank', 'noopener', 'unwrap-panic, in Warnings and lints, opens in a new tab', '?', 'none']] },
+  ];
+  await pause(ide, '1 + true)!', 5);
+  assert.deepEqual(await hoverParts(ide), [literal]);
+  await ide.mouse.move(2, 2);
+  await ide.waitForFunction(() => !document.querySelector('[data-hover]').matches(':popover-open'));
+  await caretOn(ide, 'unused_x', 'unused_x'.length);
+  await ide.keyboard.press('Control+k');
+  await ide.keyboard.press('Control+i');
+  assert.deepEqual(await hoverParts(ide), [[unusedX], '(binding) unused_x: int']);
+  assert.equal(await ide.locator('[data-editor-said]').textContent(), 'warning: unused-binding, unused_x is never read; to ignore the value on purpose, write _unused_x or _. (binding) unused_x: int');
+  await ide.keyboard.press('Escape');
+  await caretOn(ide, '1 + true)!', 4);
+  await ide.keyboard.press('Control+k');
+  await ide.keyboard.press('Control+i');
+  assert.deepEqual(await hoverParts(ide), [literal]);
+  assert.match(await ide.locator('[data-editor-said]').textContent(), /^error: types, \+ expects integers \(int or uint\), found bool\. warning: unwrap-panic, ! aborts/);
+  await ide.keyboard.press('Escape');
+  await ide.setViewportSize({ width: 390, height: 800 });
+  await ide.locator('.pg-source .pg-scroll').evaluate(s => s.scrollIntoView({ block: 'center' }));
+  await pause(ide, 'unused_x', 3);
+  const narrowHover = await ide.locator('[data-hover]').evaluate(b => { const r = b.getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom, b.scrollWidth <= b.clientWidth]; });
+  assert.ok(narrowHover[0] >= 0 && narrowHover[1] <= 390 && narrowHover[2] >= 0 && narrowHover[3] <= 800 && narrowHover[4], `the hover outside the window at 390 pixels: ${narrowHover}`);
+  await ide.mouse.move(2, 2);
+  await ide.setViewportSize({ width: 1440, height: 900 });
+  await rebuilt(ide, () => ide.locator('.pg-input').fill(unflawed));
 
   // The completion: after `.` and by Ctrl+Space only, a list under the word, as the language
   // server proposes it, filtered as the word is typed; up and down choose, Enter and Tab write the
@@ -3037,6 +3117,15 @@ try {
   }
   await ide.keyboard.press('Escape');
   await ide.close();
+  // In a Clarity dependency, where Clarinet's error stands at its line: the problem alone, by its
+  // origin, with no `?`.
+  const notes = { 'lucid.json': `${JSON.stringify({ contracts: [{ name: 'token', source: 'src/Token.luc' }], dependencies: [{ name: 'notes', source: 'deps/notes.clar' }] }, null, 2)}\n`, 'deps/notes.clar': ';; Notes.\n(define-read-only (get-x)\n  (+ u1 true))\n' };
+  const clarityHover = await fresh(`#example=token&edits=${packed(notes)}&file=deps/notes.clar`);
+  await clarityHover.locator('[data-clarinet][data-state="error"]').waitFor({ timeout: 120000 });
+  assert.deepEqual((await problemsListed(clarityHover)).map(p => [p.file, p.origin, p.at]), [['deps/notes.clar', 'clarinet', '3:3']]);
+  await pause(clarityHover, '(+ u1 true)', 3);
+  assert.deepEqual(await hoverParts(clarityHover), [[{ severity: 'pg-hover__problem pg-prule--error', icon: true, said: 'error: Clarinet expecting expression of type \'uint\', found \'bool\'', code: [], help: [] }]]);
+  await clarityHover.close();
 
   // A jump to a place (a problem clicked or reached by the keyboard, Format's first error): its
   // line centred when it is out of view, as an editor goes to a problem, left where it is when it is
@@ -3124,7 +3213,7 @@ try {
   console.log(`playground: ${keys.length} entries in ${groups.length} groups (2 new projects, Empty and From a Clarity contract…, 4 templates of lucidc new, without deny_warnings, and 3 examples of one contract) built to the 9 contracts of examples/clarity/, the select within a narrow screen; errors underlined and listed with their file in a contract (src/Token.luc:${line}:${column}), a module and lucid.json, a missing dependency at its source; ` +
     `a warning listed with the Clarity built (${warningAt}), refused once lucid.json denies warnings; ` +
     `New contract and Add to lucid.json in the manifest's layout, a rename and a deletion with it, undone, and so for a test file, said the tests of its contract; a project's link and 3 links of the old playground opened; a link of ${length.toLocaleString('en')} characters given up for a .zip built by lucidc build to the page's Clarity; a draft kept, a link of other changes opened as a project, once, the draft's link as the draft, reset and undone, and one that denies warnings kept; ` +
-    `Clarinet's check loaded by itself while they compiled, then the token validated with no click and the SDK loaded, mint, balance and a refused mint called, the marketplace validated (3 contracts) and collectible called, a recursion refused by lucidc at its call (${recursionAt}); a failed load of each retried; nothing loaded under save-data until the button; ` +
+    `Clarinet's check loaded by itself while they compiled, then the token validated with no click and the SDK loaded, mint, balance and a refused mint called, its error named by its constant, the marketplace validated (3 contracts) and collectible called, an error named with its doc in Lucid and in Clarity and a native error alone, a recursion refused by lucidc at its call (${recursionAt}); a failed load of each retried; nothing loaded under save-data until the button; ` +
     `a lint of Clarinet at its Lucid line (${lintAt}), silenced by @allow, an error of a clarity block at its line (${blockAt}), two contracts refused at once; ` +
     `Problems by file and by rule, the errors first, a count, each place with its line, selected by a click, code for the backquotes, ? to each section of Warnings, folded by the keyboard and kept so, within 390 pixels; ` +
     `a dependency added with the contract that it calls (${fetchTimings.contracts} contracts in ${t(fetchTimings.took)}, routed) as lucidc deps add adds it, called from Lucid, validated and called, undone and added again, carried by a link, another fetched from its error into the source that lucid.json gives, a known contract refused, a 404 on testnet, the network gone, a 429 and a cancel leaving the project as it was; ` +
@@ -3137,7 +3226,7 @@ try {
     `ready in ${t(ready)} (compiler and data ${t(timings.load)}, first build ${t(timings.firstCompile)} after the navigation), a build ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), ` +
     `Clarinet's check loaded in ${t(checkLoad)}, then the SDK in ${t(sdkLoad)} while the check validates (on the button, nothing held back), a validation ${t(token1.took)} (the SIP traits and the token checked, then given to lucidc), ${t(market.took)} for the marketplace, ` +
     `the token validated ${t(firstValidated)} after the navigation (the session of the check prepared in ${t(preparedIn)} while Clarinet loaded, the first validation ${shownFirst.took.toFixed(1)} ms) · ` +
-    `the hover of a function with its errors, an error constant with its value and the standard library with its link in a new tab, by the pointer and by Ctrl+K Ctrl+I, a doc comment's HTML as text, Ctrl+K the search outside the editor and twice in it; the completion after . and by Ctrl+Space, filtered, chosen by the arrows, written by Enter and Tab and taken back by one Ctrl+Z, closed by Esc, Esc then Tab leaving the editor, within 390 pixels; a problem out of view centred, one well inside left where it is, the far right in view, by a click, by Enter and Format's first error, typing scrolling the least; ` +
+    `the hover of a function with its errors, an error constant with its value and the standard library with its link in a new tab, by the pointer and by Ctrl+K Ctrl+I, a doc comment's HTML as text, Ctrl+K the search outside the editor and twice in it; the problems at a place first, a warning with its ? opening Warnings in a new tab, an error on a literal before a warning, Clarinet's error in a Clarity dependency, by the pointer and by Ctrl+K Ctrl+I, within 390 pixels; the completion after . and by Ctrl+Space, filtered, chosen by the arrows, written by Enter and Tab and taken back by one Ctrl+Z, closed by Esc, Esc then Tab leaving the editor, within 390 pixels; a problem out of view centred, one well inside left where it is, the far right in view, by a click, by Enter and Format's first error, typing scrolling the least; ` +
     `on Esbee, a hover in ${median(ideTimes.hover).toFixed(1)} ms from the keys to the next frame (${median(ideTimes.hoverModule).toFixed(1)} in the module), a completion in ${median(ideTimes.complete).toFixed(1)} ms (${median(ideTimes.completeModule).toFixed(1)} in the module), medians of ${ideTimes.hover.length}`);
 } finally {
   await browser.close();

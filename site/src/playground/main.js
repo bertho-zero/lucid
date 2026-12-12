@@ -42,7 +42,8 @@
 // The hover and the completion of the language server (v0.21, step 21c) answer in the editor from
 // the compiler's last build (`lucid_hover`, `lucid_complete`): the hover after a pause of the
 // pointer over a name or by Ctrl+K then Ctrl+I, the completion by Ctrl+Space and after a `.`. The
-// links to the documentation open in a new tab, so that the page keeps its state.
+// hover starts with the problems at that place, as in VS Code (step 21e), in any file. The links
+// to the documentation open in a new tab, so that the page keeps its state.
 //
 // *Convert to Lucid* writes the Clarity file in the editor in Lucid, as `lucidc import` writes it
 // (v0.17, step 17g), by the compiler (`lucid_import`): a deployed contract fetched as the command
@@ -626,9 +627,11 @@ function revealSelection() {
 // screen are reckoned from its metrics, the width of a character of its monospace font and its
 // line height, a tab to the next multiple of 4. The hover shows after a pause of the pointer over a
 // name, or by Ctrl+K then Ctrl+I at the caret, as in VS Code; the editor takes Ctrl+K while it has
-// the focus, and Ctrl+K again opens the site's search. The completion opens by Ctrl+Space and after
-// a `.`, the list filtered as the word is typed. Both float above the page (the popover API), so
-// that no scroller cuts them.
+// the focus, and Ctrl+K again opens the site's search. Over a squiggle, in any file, it starts with
+// the problems there, as Problems lists them, the errors first (step 21e): the text area hides the
+// layer that draws the squiggles from the pointer. The completion opens by Ctrl+Space and after a
+// `.`, the list filtered as the word is typed. Both float above the page (the popover API), so that
+// no scroller cuts them.
 const hoverBox = $('[data-hover]');
 const menuBox = $('[data-complete]');
 const editorSaid = $('[data-editor-said]');
@@ -662,21 +665,23 @@ function screenOf(text, at) {
   for (const ch of text.slice(from, at)) col = ch === '\t' ? (Math.floor(col / 4) + 1) * 4 : col + 1;
   return { row: text.slice(0, from).split('\n').length - 1, col };
 }
-// The UTF-16 offset under a point of the screen, inside the text of its line; null elsewhere.
+// The UTF-16 offset under a point of the screen, inside the text of its line or on the character
+// after its end, where the squiggle of an empty range stands; null elsewhere.
 function offsetAt(x, y) {
   const m = metrics(), rect = input.getBoundingClientRect();
   const row = Math.floor((y - rect.top - m.top) / m.line);
   const across = (x - rect.left - m.left) / m.char;
   const rows = input.value.split('\n');
   if (row < 0 || row >= rows.length || across < 0) return null;
+  const start = rows.slice(0, row).reduce((n, r) => n + r.length + 1, 0);
   let col = 0, unit = 0;
   for (const ch of rows[row]) {
     const next = ch === '\t' ? (Math.floor(col / 4) + 1) * 4 : col + 1;
-    if (across < next) return rows.slice(0, row).reduce((n, r) => n + r.length + 1, 0) + unit;
+    if (across < next) return start + unit;
     col = next;
     unit += ch.length;
   }
-  return null;
+  return across < col + 1 ? start + unit : null;
 }
 // A place of the compiler, its line and its column in characters, both from 1, from a UTF-16
 // offset; and back.
@@ -769,7 +774,7 @@ function rendered(markdown) {
   return out.join('');
 }
 
-// The hover: the range of the name it shows, `{from, to}` in UTF-16, and how it was asked for.
+// The hover: the range of what it shows, `{from, to}` in UTF-16, and how it was asked for.
 let hovered = null, hoverTimer = 0, leaveTimer = 0;
 function hideHover() {
   clearTimeout(leaveTimer);
@@ -783,28 +788,58 @@ function cancelHover() {
   clearTimeout(hoverTimer);
   hideHover();
 }
-// The hover of the name at an offset: `pointer` after a pause over it, `key` at the caret.
+// The problems of the file in the editor at an offset (step 21e), those of Problems: under the
+// pointer, those whose range holds the character; at the caret, those whose range touches it; an
+// empty range at its place. The errors first, each problem once, with its range in UTF-16.
+function problemsAt(at, caret) {
+  const text = input.value, seen = new Set();
+  return problemsOf().filter(d => d.range && fileOf(d) === state.active)
+    .map(d => ({ d, from: offsetOf(text, d.range.start), to: offsetOf(text, d.range.end) }))
+    .filter(({ from, to }) => (to <= from ? at === from : from <= at && (caret ? at <= to : at < to)))
+    .sort((a, b) => (b.d.severity === 'error') - (a.d.severity === 'error'))
+    .filter(({ d }) => {
+      const key = `${d.severity}\n${d.name ?? d.origin}\n${d.message}`;
+      return !seen.has(key) && seen.add(key);
+    });
+}
+// A problem in the hover, as Problems shows it: its icon, its rule, its message with its code, and
+// `?` to its section of Warnings; and as a screen reader is told it.
+const problemHtml = ({ d }) => `<li class="pg-hover__problem pg-prule--${esc(d.severity)}">${ICONS[d.severity] ?? ''}`
+  + `<p class="pg-hover__said"><span class="pg-sr">${esc(d.severity)}: </span>${ruleName(d)} ${inline(d.message)}</p>${helpLink(d)}</li>`;
+const problemSaid = ({ d }) => `${d.severity}: ${d.name ?? (d.origin === 'clarinet' ? 'Clarinet' : d.origin)}, ${bare(d.message).replace(/[^.]$/, '$&.')}`;
+// The hover at an offset: `pointer` after a pause over it, `key` at the caret. The problems there,
+// then, in a Lucid file, what the name there is.
 function showHover(at, how) {
-  if (!lucidFile() || menu) return;
+  if (!state.ready || !state.active || menu) return;
   const text = input.value;
-  const started = performance.now();
-  const out = lucidc.hover({ file: state.active, text, ...placeOf(text, at) });
-  state.timings.hover = performance.now() - started;
-  if (!out.markdown) {
+  const found = problemsAt(at, how === 'key');
+  let out = {};
+  if (lucidFile()) {
+    const started = performance.now();
+    out = lucidc.hover({ file: state.active, text, ...placeOf(text, at) });
+    state.timings.hover = performance.now() - started;
+  }
+  if (!out.markdown && !found.length) {
     hideHover();
     if (how === 'key') tell('Nothing to show at the caret.');
     return;
   }
-  hoverBox.innerHTML = rendered(out.markdown);
-  hovered = { from: offsetOf(text, out.range.start), to: offsetOf(text, out.range.end), how };
+  const doc = out.markdown ? rendered(out.markdown) : '';
+  hoverBox.innerHTML = (found.length ? `<ul class="pg-hover__problems" role="list">${found.map(problemHtml).join('')}</ul>` : '') + doc;
+  // The box stays while the pointer is over what all of it is about.
+  const spans = out.markdown ? [...found, { from: offsetOf(text, out.range.start), to: offsetOf(text, out.range.end) }] : found;
+  hovered = { from: Math.max(...spans.map(r => r.from)), to: Math.min(...spans.map(r => r.to)), how };
   hoverBox.scrollTop = 0;
   openBox(hoverBox);
   placeBox(hoverBox, hovered.from);
   input.setAttribute('aria-describedby', 'pg-editor-hint pg-hover');
-  if (how === 'key') tell(hoverBox.textContent.replace(/\s+/g, ' ').trim());
+  if (how === 'key') {
+    const named = Object.assign(document.createElement('div'), { innerHTML: doc }).textContent;
+    tell([...found.map(problemSaid), named].join(' ').replace(/\s+/g, ' ').trim());
+  }
 }
-// The pointer, not a touch: a pause over a name shows its hover; a move off it hides it, unless
-// it goes into the hover, which stays while the pointer is over it.
+// The pointer, not a touch: a pause over a name or a squiggle shows the hover; a move off it hides
+// it, unless it goes into the hover, which stays while the pointer is over it.
 input.addEventListener('pointermove', e => {
   if (e.pointerType === 'touch' || e.buttons) return;
   const at = offsetAt(e.clientX, e.clientY);
@@ -938,7 +973,7 @@ input.addEventListener('keydown', e => {
     e.preventDefault();
     e.stopPropagation();
     chord = true;
-    hintText.textContent = 'Ctrl+K: then Ctrl+I describes the name at the caret, Ctrl+K searches';
+    hintText.textContent = 'Ctrl+K: then Ctrl+I describes what is at the caret, Ctrl+K searches';
   }
 }, true);
 input.addEventListener('input', e => {
@@ -2199,6 +2234,10 @@ const ICONS = {
 };
 // A warning's section of Warnings, as the language server links it (lsp.rs, `warning_anchor`).
 const anchorOf = name => (name.startsWith('clarinet:') ? 'lints-of-clarinet' : name);
+// The rule of a problem, as Problems and the hover name it: a warning by its name, as code, an
+// error by the stage that refused it; and `?`, to the warning's section of Warnings in a new tab.
+const ruleName = d => (d.name ? `<code class="pg-prule__name">${esc(d.name)}</code>` : `<span class="pg-prule__name">${esc(d.origin === 'clarinet' ? 'Clarinet' : d.origin)}</span>`);
+const helpLink = d => (d.name ? `<a class="pg-help" href="../docs/warnings/#${esc(anchorOf(d.name))}" ${NEW_TAB} title="${esc(d.name)}, in Warnings and lints (opens in a new tab)" aria-label="${esc(d.name)}, in Warnings and lints, opens in a new tab">?</a>` : '');
 // The line of a file at a place, without its indentation, the range marked; from just before the
 // range when it starts far in.
 function excerpt(rows, d) {
@@ -2228,11 +2267,9 @@ function paintProblems() {
   const rule = (f, r, rows) => {
     const { d } = r;
     const placed = r.at.filter(i => all[i].range).sort((a, b) => place(a) - place(b));
-    const name = d.name ? `<code class="pg-prule__name">${esc(d.name)}</code>` : `<span class="pg-prule__name">${esc(d.origin === 'clarinet' ? 'Clarinet' : d.origin)}</span>`;
-    const head = `${ICONS[d.severity] ?? ''}<span class="pg-sr">${esc(d.severity)}: </span>${name}${r.at.length > 1 ? `<span class="pg-prule__n">×${r.at.length}</span>` : ''}<span class="pg-prule__msg">${inline(d.message)}</span>`;
+    const head = `${ICONS[d.severity] ?? ''}<span class="pg-sr">${esc(d.severity)}: </span>${ruleName(d)}${r.at.length > 1 ? `<span class="pg-prule__n">×${r.at.length}</span>` : ''}<span class="pg-prule__msg">${inline(d.message)}</span>`;
     const id = fetchable(d);
-    const after = (id ? `<button type="button" class="pg-btn pg-btn--small" data-fetch="${esc(id)}" aria-label="Fetch ${esc(id)}">Fetch</button>` : '')
-      + (d.name ? `<a class="pg-help" href="../docs/warnings/#${esc(anchorOf(d.name))}" ${NEW_TAB} title="${esc(d.name)}, in Warnings and lints (opens in a new tab)" aria-label="${esc(d.name)}, in Warnings and lints, opens in a new tab">?</a>` : '');
+    const after = (id ? `<button type="button" class="pg-btn pg-btn--small" data-fetch="${esc(id)}" aria-label="Fetch ${esc(id)}">Fetch</button>` : '') + helpLink(d);
     const attrs = `class="pg-prule pg-prule--${esc(d.severity)}${placed.length ? '' : ' pg-prule--whole'}" data-rule="${esc(d.name ?? d.origin)}" data-severity="${esc(d.severity)}" data-origin="${esc(d.origin)}"`;
     if (!placed.length) return `<li ${attrs}><div class="pg-prule__head"><span class="pg-prule__fold"><span class="pg-chev"></span>${head}</span>${after}</div></li>`;
     const key = `r\n${f.file}\n${r.key}`, list = `pg-pr-${n++}`, open = !folded.has(key);
@@ -2529,9 +2566,11 @@ async function deploy() {
 // and their types (`functions` of `build`), converts and writes each value (`value`); the page
 // keeps what was typed, in the language it was typed in. A call is sent by an account of the
 // devnet, or by an address that deploys a contract of the project (`senders`). Each call says what
-// it cost, and what it changed in the balances of the accounts; *Advance* mines empty blocks;
-// after a change of the project, *Replay* makes the calls made so far again, on the contracts
-// deployed anew; *Reset chain* deploys them anew with nothing to replay.
+// it cost, and what it changed in the balances of the accounts; an `err` that the catalogue of the
+// contract holds, by the name of its constant and the summary of its doc (`errors` of `build`, step
+// 21e). *Advance* mines empty blocks; after a change of the project, *Replay* makes the calls made
+// so far again, on the contracts deployed anew; *Reset chain* deploys them anew with nothing to
+// replay.
 const LANGUAGE = 'lucid-playground:run-language';
 const switcher = $('[data-lang-switch]');
 state.lang = (() => {
@@ -2565,11 +2604,12 @@ switcher.addEventListener('click', e => {
 });
 
 // What the panel calls: the contracts of the project, by their name, then its Clarity
-// dependencies, a deployed contract by its id; each with its id in the simnet and its functions.
+// dependencies, a deployed contract by its id; each with its id in the simnet and its functions,
+// and a contract with the catalogue of its errors (step 21e).
 function runnable() {
   const dependencies = state.out.dependencies ?? [];
   // A contract written in Lucid named by an id is deployed there (v0.17, step 17j).
-  return [...state.out.contracts.map(c => ({ value: c.name, id: c.name.includes('.') ? c.name : `${DEPLOYER}.${c.name}`, functions: c.functions })),
+  return [...state.out.contracts.map(c => ({ value: c.name, id: c.name.includes('.') ? c.name : `${DEPLOYER}.${c.name}`, functions: c.functions, errors: c.errors ?? [] })),
     ...(state.plan?.deployments ?? []).filter(d => !d.lucid).map(d => {
       const value = d.issuer === DEPLOYER ? d.name : d.id;
       return { value, id: d.id, functions: dependencies.find(x => x.name === value)?.functions ?? [] };
@@ -2721,7 +2761,7 @@ function logEntry(e) {
   return `<li class="${e.ok ? 'is-ok' : 'is-error'}">
     <code class="pg-log__call">${esc(said(e.call))}</code>
     <span class="pg-log__by" title="${esc(e.contract)}">${e.ok ? '' : '<span class="pg-sr">Error, </span>'}${esc(short(e.contract))}, by ${esc(e.by)}${e.took !== undefined ? ` · ${ms(e.took)}` : ''}</span>
-    <code class="pg-log__result">${esc(e.result ? said(e.result) : e.error)}</code>
+    <p class="pg-log__out"><code class="pg-log__result">${esc(e.result ? said(e.result) : e.error)}</code>${(e.named ?? []).map(namedHtml).join('')}</p>
     ${e.costs ? `<span class="pg-log__cost" title="${esc(costTitle(e.costs))}">${esc(cost(e.costs))}</span>` : ''}
     ${e.events?.length ? `<ul class="pg-events" aria-label="Events">${e.events.map(ev => `<li><code>${esc(said(ev))}</code></li>`).join('')}</ul>` : ''}
     ${e.changes?.length ? `<ul class="pg-changes" aria-label="Balances changed">${e.changes.map(change).join('')}</ul>` : ''}</li>`;
@@ -2879,7 +2919,8 @@ function perform(step) {
   state.steps.push(step);
   state.log.push(entry);
   paintLog();
-  const result = entry.kind === 'advance' ? `Advanced ${counted(entry.blocks, 'block')}` : `${said(entry.call)}: ${entry.result ? said(entry.result) : entry.error}`;
+  const result = entry.kind === 'advance' ? `Advanced ${counted(entry.blocks, 'block')}`
+    : `${said(entry.call)}: ${[entry.result ? said(entry.result) : entry.error, ...(entry.named ?? []).map(namedSaid)].join(', ')}`;
   runBox.querySelector('[data-said]').textContent = result;
   // The panel is short: what the call gave comes into view.
   runBox.querySelector('[data-log] > li')?.scrollIntoView({ block: 'nearest' });
@@ -2914,6 +2955,7 @@ function called(step) {
     entry.took = performance.now() - started;
     entry.ok = r.result?.type !== 'err';
     entry.result = convert({ value: r.result, type: fn.result.abi });
+    if (!entry.ok) entry.named = namedErrors(target, entry.result.clarity);
     entry.events = (r.events ?? []).map(ev => {
       const out = convert({ event: ev });
       if (out.lucid) return out;
@@ -2927,6 +2969,20 @@ function called(step) {
   entry.changes = changes(before, holdings());
   return entry;
 }
+// The error constants of the contract called whose value is the `err` that a call returned, as
+// its catalogue gives them (step 21e): each by its name in both languages, an error code as
+// `err(C)`, with the summary of its doc. Its Clarity and the catalogue's, compared as one line;
+// an error of another contract or of a native operation names none.
+const oneLine = text => String(text ?? '').replace(/\s+/g, ' ').trim();
+function namedErrors(target, clarity) {
+  return (target.errors ?? []).filter(e => oneLine(e.value.clarity) === oneLine(clarity)).map(e => ({
+    name: e.code ? { lucid: `err(${e.name})`, clarity: `(err ${e.clarity})` } : { lucid: e.name, clarity: e.clarity },
+    summary: e.summary,
+  }));
+}
+// An error named beside the result of a call, and as a screen reader is told it.
+const namedHtml = n => `<span class="pg-log__named"><span class="pg-log__dot"> · </span><code>${esc(said(n.name))}</code>${n.summary ? ` — ${inline(n.summary)}` : ''}</span>`;
+const namedSaid = n => `${said(n.name)}${n.summary ? `: ${bare(n.summary)}` : ''}`;
 // The calls made before the project changed, made again on the contracts deployed anew.
 function replay() {
   const steps = state.offer ?? [];
