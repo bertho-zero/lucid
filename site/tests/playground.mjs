@@ -1738,6 +1738,41 @@ try {
   assert.equal(toHiro.length, 4, 'a link asks Hiro\'s API before the reader fetches');
   assert.equal(await storedProjects(linkedFrom), 1, 'a link to a deployed contract makes a project before its fetch');
   await linkedFrom.context().close();
+  // A link opened while the page is still writing the link of the project that it has just made:
+  // the address changes, then the page's link is compressed, then the event `hashchange` comes, as
+  // a slow machine ran them once. The address stays the link opened, which the page opens, the
+  // form of From a Clarity contract on its id. Forced here: the compression held until the address
+  // changes, and the event until the page's link is done.
+  const raced = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
+  await raced.addInitScript(() => {
+    const Real = CompressionStream;
+    let held = null;
+    window.holdLink = () => { held = new Promise(done => addEventListener('popstate', done, { once: true })); };
+    window.CompressionStream = class {
+      constructor(format) {
+        const real = new Real(format), gate = held;
+        this.writable = real.writable;
+        this.readable = gate ? real.readable.pipeThrough(new TransformStream({ flush: () => gate })) : real.readable;
+      }
+    };
+    addEventListener('hashchange', e => {
+      if (!held || !e.isTrusted) return;
+      e.stopImmediatePropagation();
+      held = null;
+      const late = () => (window.__playground.linkPending ? setTimeout(late) : dispatchEvent(new HashChangeEvent('hashchange', { oldURL: e.oldURL, newURL: e.newURL })));
+      late();
+    });
+  });
+  await raced.route(HIRO, hiro);
+  await raced.goto(`${playground}#deployed=${ORACLE}`);
+  await raced.locator('[data-clarinet][data-state="ok"]').waitFor({ state: 'attached', timeout: 120000 });
+  await raced.evaluate(() => window.holdLink());
+  await rebuilt(raced, () => raced.keyboard.press('Enter'));
+  assert.equal(await raced.evaluate(() => window.__playground.project.name), 'price-oracle');
+  await raced.goto(`${playground}#deployed=${nowhere}`);
+  await raced.waitForFunction(() => window.__playground.project === null, null, { timeout: 10000 }).catch(() => {});
+  assert.deepEqual(await raced.evaluate(() => [location.hash, window.__playground.project?.name ?? null, document.querySelector('#pg-from-input').value]), [`#deployed=${nowhere}`, null, nowhere], 'a link opened while the page writes its own is written over and not opened');
+  await raced.context().close();
   await starting.context().close();
 
   // 19. Convert to Lucid to a new project (v0.17, steps 17g and 17j), by the module of the compiler

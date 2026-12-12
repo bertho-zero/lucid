@@ -279,9 +279,12 @@ async function linkFor() {
 const ADDRESS = 'lucid-playground:address';
 let hashTimer, hashRun = 0;
 // `state.linkPending` holds from a change until the link that follows it is written.
+// An address that changed after the change, a link opened or Back, is the visitor's, which its
+// `hashchange` opens: the link is not written over it, which would leave that event nothing to open.
 function writeHash(now = false) {
   clearTimeout(hashTimer);
   const run = ++hashRun;
+  const at = location.hash;
   state.linkPending = true;
   hashTimer = setTimeout(async () => {
     const link = await linkFor();
@@ -290,7 +293,7 @@ function writeHash(now = false) {
     state.linkPending = false;
     // In the view of a new project, the address is the form's (`formLink`) until a project
     // opens, or *Cancel* gives back the one left.
-    if (!away) {
+    if (!away && location.hash === at) {
       if (location.hash !== link.hash) history.replaceState(null, '', link.hash);
       try { sessionStorage.setItem(ADDRESS, link.hash); } catch { /* a reload opens the link as another's */ }
     }
