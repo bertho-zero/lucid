@@ -24,7 +24,9 @@
 //      its id, the contract itself kept, a contract never deployed recorded; where it comes from
 //      on the first line of the Lucid, each migration under a comment at its line, no file of
 //      notes (step 17l), the code run at deployment in `init` (step 18d); the folder refused when it exists, `--keep-names`, a refusal at its line and a
-//      contract not deployed, nothing written; the JSON; a file whose `.feed` is given or missing;
+//      contract not deployed, nothing written; the JSON; the address of its deployer that a
+//      contract writes, noted at each place and in the report, and not at its id (step 22d); a
+//      file whose `.feed` is given or missing;
 //      an interface that differs, refused, then written with `--allow-abi-change`; a contract that
 //      a dependency calls back, kept among the dependencies and built offline (step 19a); the
 //      arguments refused and the help.
@@ -393,6 +395,26 @@ const OLD = ';; Reads the past (Clarity 2).\n(define-data-var n uint u0)\n(defin
 // A market that its launcher, deployed after it, calls back (step 19a).
 const MARKET = ';; A market that its launcher calls back (Clarity 2).\n(define-constant launcher .launcher)\n(define-data-var reserve uint u10)\n(define-read-only (get-reserve) (ok (var-get reserve)))\n(define-read-only (is-launcher (who principal)) (is-eq who launcher))\n';
 const LAUNCHER = ';; Calls back the market that names it (Clarity 7).\n(define-read-only (reserve) (contract-call? .market get-reserve))\n';
+// A contract that writes the address of its deployer (step 22d): an owner, a check of
+// `tx-sender`, a contract of that address called, another as a value, and in a definition kept in
+// Clarity; besides, another address, and `.feed`, which the import writes by its id.
+const OTHER = 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5';
+const OWNED = `;; Owned by its deployer, whose address it writes (Clarity 2).
+(define-constant owner '${nodeDeployer})
+(define-constant other '${OTHER})
+(define-data-var fee uint u1)
+(define-public (set-fee (value uint))
+  (begin
+    (asserts! (is-eq tx-sender '${nodeDeployer}) (err u401))
+    (var-set fee value)
+    (ok value)))
+(define-read-only (price) (contract-call? '${nodeDeployer}.feed get-price))
+(define-read-only (feed-price) (contract-call? .feed get-price))
+(define-read-only (is-pool (who principal)) (is-eq who '${nodeDeployer}.pool))
+(define-read-only (is-other (who principal)) (is-eq who other))
+;; A \`let\` in an operation, which Lucid has no form for.
+(define-read-only (owners) (list (let ((o '${nodeDeployer})) o) owner))
+`;
 
 async function theCommand() {
   const node = join(temporary, 'node');
@@ -401,16 +423,19 @@ async function theCommand() {
   // The originals, deployed in a simnet for their interfaces, then on the node.
   const files = join(temporary, 'command');
   mkdirSync(files, {recursive: true});
-  const served = [['feed', FEED], ['vault', VAULT], ['old', OLD], ['market', MARKET], ['launcher', LAUNCHER]];
+  const served = [['feed', FEED], ['vault', VAULT], ['old', OLD], ['market', MARKET], ['launcher', LAUNCHER], ['owned', OWNED]];
   for (const [name, text] of served) writeFileSync(join(files, name + '.clar'), text);
+  // The owned contract in the simnet of the originals, its feed that of the simnet's deployer: the
+  // same interface.
+  writeFileSync(join(files, 'owned-simnet.clar'), OWNED.replaceAll(nodeDeployer, 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM'));
   const marker = join(files, 'marker.clar');
   writeFileSync(marker, '(define-read-only (epoch) true)\n');
   const originals = await initSimnet(clarinetProject(join(temporary, 'command-originals'),
     [['feed', join(files, 'feed.clar'), 2], ['vault', join(files, 'vault.clar'), 2], ['old', join(files, 'old.clar'), 2],
-      ['market', join(files, 'market.clar'), 2], ['launcher', join(files, 'launcher.clar'), 7], ['marker', marker, 7]]),
+      ['market', join(files, 'market.clar'), 2], ['launcher', join(files, 'launcher.clar'), 7], ['owned', join(files, 'owned-simnet.clar'), 2], ['marker', marker, 7]]),
   true, {trackCosts: false, trackCoverage: false});
   const faces = new Map([...originals.getContractsInterfaces()].map(([i, face]) => [i.split('.')[1], face]));
-  const heights = {feed: 40, vault: 41, old: 42, market: 43, launcher: 44};
+  const heights = {feed: 40, vault: 41, old: 42, market: 43, launcher: 44, owned: 45};
   for (const [name, text] of served) {
     for (const kind of ['interface', 'source']) mkdirSync(join(node, 'v2/contracts', kind, nodeDeployer), {recursive: true});
     writeFileSync(join(node, 'v2/contracts/interface', nodeDeployer, name), JSON.stringify(faces.get(name)));
@@ -522,6 +547,55 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   assert.equal(refusal.stdout, '');
   const diagnostic = JSON.parse(refusal.stderr);
   assert.deepEqual([diagnostic.type, diagnostic.origin, diagnostic.file, diagnostic.range.start.line], ['diagnostic', 'import', id('old'), 3]);
+
+  // The address of its deployer, which the original writes (step 22d): each place under a comment,
+  // and in the report, the lines of the Lucid; the project built with Clarinet. Converted into a
+  // project at its id, where it keeps its address: no note.
+  const owned = lucidc(['import', id('owned'), '--api', api]);
+  assert.equal(owned.status, 0, owned.stderr);
+  const ownedLucid = readFileSync(join(here, 'owned', 'src', 'Owned.luc'), 'utf8');
+  const addressNote = "// lucidc import: the address of the original's deployer: a copy deployed from another address still names it";
+  assert.equal(owned.stdout, `owned: imported ${id('owned')}, deployed in Clarity 2 at height 45
+  lucid.json
+  src/Owned.luc: 8 definitions in Lucid, 1 in \`clarity\` blocks, 0 migrations
+  src/Owned.luc: the address of the original's deployer, at lines 6, 12, 19, 28 and 39: a copy deployed from another address still names it
+  deps/${id('feed')}.clar: ${id('feed')}, published at height 40, called by ${id('owned')}
+  ${id('pool')}: not deployed, named by ${id('owned')}: recorded in \`dependencies\`, not fetched
+The type checker gives src/Owned.luc the interface of ${id('owned')}.
+In owned, \`lucidc build\` compiles the project and has Clarinet validate it.
+`);
+  const ownedAt = n => lines(ownedLucid)[n - 1].trim();
+  const ownedJson = lucidc(['import', id('owned'), '--api', api, '--out', 'owned-json', '--message-format', 'json']);
+  assert.equal(ownedJson.status, 0, ownedJson.stderr);
+  const ownedBlock = `(define-read-only (owners) (list (let ((o '${nodeDeployer})) o) OWNER))`;
+  assert.deepEqual(JSON.parse(ownedJson.stdout).notes.map(n => [n.kind, n.line, ownedAt(n.lucid_line), n.definition]), [
+    ['address', 2, `const OWNER = '${nodeDeployer};`, 'owner'],
+    ['address', 7, `require(tx.sender == '${nodeDeployer}, err(401));`, 'set-fee'],
+    ['address', 10, `return '${nodeDeployer}.feed.get_price();`, 'price'],
+    ['address', 12, `return who == '${nodeDeployer}.pool;`, 'is-pool'],
+    ['clarity', 15, ownedBlock, 'owners'],
+    ['address', 15, ownedBlock, null],
+  ]);
+  for (const [n, text] of [[5, `const OWNER = '${nodeDeployer};`], [11, `require(tx.sender == '${nodeDeployer}, err(401));`],
+    [18, `return '${nodeDeployer}.feed.get_price();`], [27, `return who == '${nodeDeployer}.pool;`], [37, 'clarity {']]) {
+    assert.deepEqual([ownedAt(n), ownedAt(n + 1)], [addressNote, text], ownedLucid);
+  }
+  assert.equal(lines(ownedLucid).filter(l => l.trim() === addressNote).length, 5, ownedLucid);
+  assert.ok(ownedLucid.includes(`    const OTHER = '${OTHER};\n`) && ownedLucid.includes(`    readonly fn feed_price(): Result<uint, uint> {\n        return '${nodeDeployer}.feed.get_price();`), ownedLucid);
+  const ownedBuilt = run(['build', '--clarinet', clarinet], join(here, 'owned'));
+  assert.equal(ownedBuilt.status, 0, ownedBuilt.stdout + ownedBuilt.stderr);
+  const ownedVm = await initSimnet(ownedBuilt.stdout.trim(), true, {trackCosts: false, trackCoverage: false});
+  assert.equal(compared(ownedVm.getContractsInterfaces().get(`${ownedVm.deployer}.owned`)), compared(faces.get('owned')));
+  assert.equal(read(ownedVm, 'owned', 'price'), '(ok u100)');
+  const ownedInto = join(here, 'owned-into');
+  mkdirSync(join(ownedInto, 'src'), {recursive: true});
+  writeFileSync(join(ownedInto, 'lucid.json'), `{\n  "lucidc": "${version}",\n  "epoch": "4.1",\n  "contracts": [\n    { "name": "main", "source": "src/Main.luc" }\n  ]\n}\n`);
+  writeFileSync(join(ownedInto, 'src', 'Main.luc'), 'contract Main {\n    readonly fn base(): uint {\n        return 40;\n    }\n}\n');
+  assert.equal(run(['deps', 'add', id('owned'), '--api', api], ownedInto).status, 0);
+  const ownedIn = run(['import', id('owned'), '--api', api, '--into', 'lucid.json', '--message-format', 'json'], ownedInto);
+  assert.equal(ownedIn.status, 0, ownedIn.stderr);
+  assert.deepEqual(JSON.parse(ownedIn.stdout).notes.map(n => n.kind), ['clarity']);
+  assert.ok(!readFileSync(join(ownedInto, 'deps', 'Owned.luc'), 'utf8').includes(addressNote));
 
   // A file: `.feed` stays a contract of the project, which must be given.
   const local = join(files, 'local');
@@ -726,7 +800,8 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
   assert.match(run(['--help']).stdout, /\n {7}lucidc import ADDRESS\.name \| FILE\.clar /);
   console.log('import: the command against a node on disk: a contract and the feed of its deployer, its project built with Clarinet, the interface ' +
     'and a call the same; where it comes from on its first line, its code run at deployment in `init` and its migrations under comments at their lines; the folder refused; --keep-names; refused at its line and not deployed, nothing written; ' +
-    'JSON; a file, its `.feed` given or missing; an interface that differs, refused, then written with --allow-abi-change; ' +
+    'JSON; the address of its deployer that a contract writes, noted at each line, its project built with Clarinet, and none at its id; ' +
+    'a file, its `.feed` given or missing; an interface that differs, refused, then written with --allow-abi-change; ' +
     '--into: the feed refused before the vault that calls it, the vault then the feed converted at their ids, their Lucid in deps/, their interfaces kept, built with Clarinet, which requires each id once, and called, ' +
     'a file of a project converted under its name, one that it does not list from another folder, 3 refusals; ' +
     'a contract that its dependency calls back, kept among the dependencies and built offline, and converted into a project at its id, not kept; 6 arguments refused');

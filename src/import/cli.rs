@@ -503,6 +503,21 @@ fn human_report(original: &Original, decided: &project::Project, out: &Path) -> 
         project::origin(original),
         what.join(", ")
     );
+    // The principals of the original's deployer, kept (step 22d).
+    let addressed = project::addressed(imported);
+    if let Some((last, others)) = addressed.split_last() {
+        let lines = match others {
+            [] => format!("line {last}"),
+            _ => {
+                let others: Vec<String> = others.iter().map(usize::to_string).collect();
+                format!("lines {} and {last}", others.join(", "))
+            }
+        };
+        text.push_str(&format!(
+            "  {lucid}: the address of the original's deployer, at {lines}: a copy deployed from \
+             another address still names it\n"
+        ));
+    }
     for line in &original.lines {
         text.push_str(&format!("  {line}\n"));
     }

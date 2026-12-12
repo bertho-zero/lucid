@@ -1018,6 +1018,15 @@ pub fn counts(imported: &Imported) -> Counts {
         migrations,
     }
 }
+// The lines of the Lucid that name the original's deployer, kept in a contract imported from its
+// id into a new project (step 22d), in their order.
+pub fn addressed(imported: &Imported) -> Vec<usize> {
+    let lines: BTreeSet<usize> = (imported.notes.iter())
+        .filter(|n| n.kind == Kind::Address)
+        .map(|n| n.lucid_line)
+        .collect();
+    lines.into_iter().collect()
+}
 pub fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }

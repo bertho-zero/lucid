@@ -6,20 +6,12 @@
 
 ## Requirements
 
-The extension runs the compiler; it does not ship it.
+The extension runs the compiler; it does not ship it. [Getting started](https://bertho-zero.github.io/lucid/docs/getting-started/#install) installs both, on macOS and Linux (on Windows, in WSL):
 
-- **lucidc 0.21**, the version of the extension, in the `PATH`, or named by the setting `lucid.path`.
-- **[Clarinet 4.3.0](https://bertho-zero.github.io/lucid/docs/getting-started/#clarinet)** in the `PATH`, which `lucidc` runs to validate a contract when it is saved.
+- **lucidc 0.21**, the version of the extension, in the `PATH`, or named by the setting `lucid.path`;
+- **Clarinet 4.3.0** in the `PATH`, which `lucidc` runs to validate a contract when it is saved.
 
-## Installing lucidc
-
-On macOS or Linux (on Windows, in WSL), with Rust 1.100 or later from [rustup](https://rustup.rs):
-
-```bash
-cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.21.0 lucidc
-```
-
-`cargo install` puts `lucidc` in `~/.cargo/bin`, which rustup adds to the `PATH`. [Install and build](../../README.md#install-and-build) gives the details, and [Building a project](https://bertho-zero.github.io/lucid/docs/project/) what `lucidc` does.
+[Building a project](https://bertho-zero.github.io/lucid/docs/project/) says what `lucidc` does.
 
 ## What it gives
 

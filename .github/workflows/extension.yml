@@ -1,13 +1,21 @@
-# Publishes the VS Code extension (editors/vscode), « Lucid for Stacks », on the Visual Studio
-# Marketplace and on Open VSX: on a release tag, or by hand. The job `build` builds and tests the
-# package as the CI does (ci.yml, step VS Code extension), the end-to-end test included, and keeps
-# it as an artifact. The job `publish`, the only one that may ask GitHub for an OIDC token,
-# publishes that package under the publisher of editors/vscode/package.json, by Trusted
-# Publishing: no token is stored for the Marketplace, nor for Open VSX once its first version is
-# out (CONTRIBUTING.md, Publishing the VS Code extension). It runs only on a tag `vX.Y.Z` that is
-# the version of the extension, which has no pre-release suffix: a run on a branch builds and tests
-# the package, but publishes nothing.
-name: Extension
+# A release of Lucid, on a release tag, or by hand: the binaries of lucidc, attached to a draft of
+# the GitHub Release of the tag, and the VS Code extension (editors/vscode), « Lucid for Stacks »,
+# published on the Visual Studio Marketplace and on Open VSX. This file keeps its name: the
+# policies of Trusted Publishing name it.
+#
+# The job `binaries` builds lucidc on the runner of each platform, puts it in an archive with its
+# licences, and runs the binary of that archive with the Clarinet of the platform. The job
+# `release` attests the provenance of the archives and creates the release of the tag as a draft,
+# with the archives and their SHA256SUMS: the maintainer reads it and publishes it (CONTRIBUTING.md,
+# Publishing a release). The job `build` builds and tests the package of the extension as the CI
+# does (ci.yml, step VS Code extension), the end-to-end test included, and keeps it as an artifact.
+# The job `publish` publishes that package under the publisher of editors/vscode/package.json, by
+# Trusted Publishing: no token is stored for the Marketplace, nor for Open VSX once its first
+# version is out (CONTRIBUTING.md, Publishing the VS Code extension). `release` and `publish`, the
+# only jobs that may ask GitHub for an OIDC token, run only on a tag `vX.Y.Z` that is the version
+# of lucidc and of the extension, which has no pre-release suffix: a run on a branch builds and
+# tests the binaries and the package, but publishes nothing.
+name: Release
 
 on:
   push:
@@ -24,7 +32,7 @@ env:
 
 # One publication at a time, and none cancelled halfway.
 concurrency:
-  group: extension
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -113,6 +121,207 @@ jobs:
           path: ${{ runner.temp }}/lucid-vscode.vsix
           if-no-files-found: error
 
+  # lucidc for each platform, built on its own runner with the Rust of rust-toolchain.toml and no
+  # cache, its symbols stripped by Cargo (a `strip` after the link would break the signature that
+  # the linker gives an arm64 binary of macOS). For Linux, against musl and statically linked, so
+  # that it runs on any distribution, whatever its libc: the job fails if it is not. Its archive,
+  # lucidc-<platform>.tar.gz, its platform named as Clarinet names its own but without `-glibc`,
+  # holds lucidc at its root, Lucid's licences, and the licences of the crates compiled in
+  # (wasm/clarinet/licences.mjs). The binary of the archive is then run with the Clarinet 4.3.0 of
+  # the platform, checked against its SHA-256: its version, the tag's on a tag; the published
+  # Clarity of the examples checked; a project of `lucidc new` built.
+  binaries:
+    name: lucidc (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x64
+            target: x86_64-unknown-linux-musl
+            clarinet: clarinet-linux-x64-glibc.tar.gz
+            # SHA-256 of that archive, as listed in the checksums.txt of the release.
+            clarinet-sha256: ff4fd27dc7d3cd36583a290b0225cb97d1e7a1c5963591c23bb530bd7b3b0b91
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
+            target: aarch64-unknown-linux-musl
+            clarinet: clarinet-linux-arm64-glibc.tar.gz
+            clarinet-sha256: ef1f8bde5b2178951848032437d05caabe6f49bdc71a1d6fdeef6f65869e002f
+          - runner: macos-15
+            platform: darwin-arm64
+            target: aarch64-apple-darwin
+            clarinet: clarinet-darwin-arm64.tar.gz
+            clarinet-sha256: d45ea3a8032e195486f2b4c07369be161073e92d720332344c499de619733077
+          - runner: macos-15-intel
+            platform: darwin-x64
+            target: x86_64-apple-darwin
+            clarinet: clarinet-darwin-x64.tar.gz
+            clarinet-sha256: 7784e732e7fedaa56c028c0d914b8c95f9a72e1572f8219968af092502e26ac5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The target of the platform, for the Rust of rust-toolchain.toml.
+      - name: Install Rust (rust-toolchain.toml)
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+          rustc --version
+
+      # For licences.mjs.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install Clarinet
+        env:
+          ARCHIVE: ${{ matrix.clarinet }}
+          SHA256: ${{ matrix.clarinet-sha256 }}
+        run: |
+          archive="$RUNNER_TEMP/$ARCHIVE"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/stx-labs/clarinet/releases/download/v$CLARINET_VERSION/$ARCHIVE"
+          if [ "$RUNNER_OS" = macOS ]; then
+            echo "$SHA256  $archive" | shasum -a 256 --check --strict
+          else
+            echo "$SHA256  $archive" | sha256sum --check --strict
+          fi
+          mkdir -p "$RUNNER_TEMP/clarinet"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/clarinet" clarinet
+          echo "$RUNNER_TEMP/clarinet" >> "$GITHUB_PATH"
+
+      - name: Build
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked --target "$TARGET"
+
+      # No dynamic linker, no libc of the system: `file` says static-pie linked.
+      - name: Statically linked
+        if: runner.os == 'Linux'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          kind=$(file -b "target/$TARGET/release/lucidc")
+          echo "$kind"
+          case "$kind" in
+            *'static-pie linked'* | *'statically linked'*) ;;
+            *)
+              echo "::error::lucidc for $TARGET is not statically linked"
+              exit 1
+              ;;
+          esac
+
+      # lucidc at the root of the archive, as `tar -xzf ARCHIVE lucidc` extracts it (Getting
+      # started), its licences beside it; no AppleDouble file from the tar of macOS.
+      - name: Archive
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          stage="$RUNNER_TEMP/stage"
+          archive="$RUNNER_TEMP/lucidc-$PLATFORM.tar.gz"
+          mkdir -p "$stage"
+          cp "target/$TARGET/release/lucidc" LICENSE-MIT LICENSE-APACHE "$stage/"
+          cargo metadata --locked --format-version 1 --filter-platform "$TARGET" \
+            | node wasm/clarinet/licences.mjs "$stage"
+          COPYFILE_DISABLE=1 tar -czf "$archive" -C "$stage" lucidc LICENSE-MIT LICENSE-APACHE licences.json licences
+          top=$(tar -tzf "$archive" | grep -v '^licences/' | LC_ALL=C sort | tr '\n' ' ')
+          if [ "$top" != "LICENSE-APACHE LICENSE-MIT licences.json lucidc " ]; then
+            echo "::error::the archive holds $top"
+            exit 1
+          fi
+          ls -l "target/$TARGET/release/lucidc" "$archive"
+
+      # The binary that the archive holds.
+      - name: Smoke test
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          smoke="$RUNNER_TEMP/smoke"
+          mkdir -p "$smoke/bin"
+          tar -xzf "$RUNNER_TEMP/lucidc-$PLATFORM.tar.gz" -C "$smoke/bin" lucidc
+          lucidc="$smoke/bin/lucidc"
+          clarinet --version
+          version=$("$lucidc" --version)
+          echo "$version"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$version" != "lucidc ${GITHUB_REF_NAME#v}" ]; then
+            echo "::error::$version is not the version of the tag $GITHUB_REF_NAME"
+            exit 1
+          fi
+          "$lucidc" build --check --deny-warnings
+          cd "$smoke"
+          "$lucidc" new token
+          cd token
+          "$lucidc" build
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lucidc-${{ matrix.platform }}
+          path: ${{ runner.temp }}/lucidc-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+
+  # The release of the tag, as a draft, which the maintainer alone sees until they publish it:
+  # SHA256SUMS of the archives, the provenance of the archives attested (`gh attestation verify
+  # lucidc-<platform>.tar.gz --repo OWNER/lucid`), and the draft with the archives, SHA256SUMS and a
+  # paragraph that links the section of the changelog and Getting started. Only on the tag of the
+  # version, as `publish`, once the binaries and the package of the extension have passed.
+  release:
+    name: Draft release
+    needs: [build, binaries]
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: lucidc-*
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
+      - name: SHA256SUMS
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          sha256sum lucidc-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+          if [ "$(wc -l < SHA256SUMS)" -ne 4 ]; then
+            echo "::error::4 archives expected"
+            exit 1
+          fi
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/lucidc-*.tar.gz
+      # The section of the changelog by its anchor on GitHub: the heading lowercased, without
+      # punctuation, each space a hyphen.
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          heading=$(grep -m 1 "^## $VERSION " CHANGELOG.md || true)
+          if [ -z "$heading" ]; then
+            echo "::error::CHANGELOG.md has no section ## $VERSION"
+            exit 1
+          fi
+          anchor=$(printf '%s' "${heading#'## '}" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9 _-]//g; s/ /-/g')
+          changelog="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md#$anchor"
+          install="https://bertho-zero.github.io/lucid/docs/getting-started/#install"
+          printf '%s\n' "Lucid $VERSION: [what it changes]($changelog). [Getting started]($install) installs \`lucidc\` from these archives, for macOS (Apple silicon, Intel) and Linux (x86-64, arm64), each checked against \`SHA256SUMS\`." > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+          cd "$RUNNER_TEMP/release"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Lucid $VERSION" --notes-file "$RUNNER_TEMP/notes.md" lucidc-*.tar.gz SHA256SUMS
 
   publish:
     name: Publish

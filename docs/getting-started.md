@@ -4,13 +4,33 @@ This page installs the compiler, `lucidc`, starts a project, builds it into Clar
 
 ## Install
 
-`lucidc` is built from source with Cargo, on macOS (Apple silicon or Intel) and Linux (x86-64 or arm64), with Rust 1.100 or later from [rustup](https://rustup.rs). On Windows, install it in WSL, as on Linux:
+`lucidc` is one binary, for macOS (Apple silicon or Intel) and Linux (x86-64 or arm64); on Windows, install it in WSL, as on Linux. Each of these downloads it from the release, checks it against the `SHA256SUMS` of the release, and puts it in `~/.local/bin`, which must be in the `PATH`.
+
+macOS:
 
 ```bash
-cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.21.0 lucidc
+archive=lucidc-darwin-arm64.tar.gz    # Intel: lucidc-darwin-x64.tar.gz
+curl -fsSLO https://github.com/bertho-zero/lucid/releases/download/v0.22.0/$archive
+curl -fsSL https://github.com/bertho-zero/lucid/releases/download/v0.22.0/SHA256SUMS | grep $archive | shasum -a 256 -c
+mkdir -p ~/.local/bin && tar -xzf $archive -C ~/.local/bin lucidc
 ```
 
-`lucidc --version` then prints `lucidc 0.21.0`.
+Linux, where the binary is static, so it runs on any distribution:
+
+```bash
+archive=lucidc-linux-x64.tar.gz    # arm64: lucidc-linux-arm64.tar.gz
+curl -fsSLO https://github.com/bertho-zero/lucid/releases/download/v0.22.0/$archive
+curl -fsSL https://github.com/bertho-zero/lucid/releases/download/v0.22.0/SHA256SUMS | grep $archive | sha256sum -c
+mkdir -p ~/.local/bin && tar -xzf $archive -C ~/.local/bin lucidc
+```
+
+`lucidc --version` then prints `lucidc 0.22.0`. Downloaded with a browser rather than `curl`, the archive is quarantined by macOS, which then refuses to run `lucidc`: `xattr -d com.apple.quarantine ~/.local/bin/lucidc` lifts it.
+
+To build it from source instead, with Rust 1.100 or later from [rustup](https://rustup.rs):
+
+```bash
+cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.22.0 lucidc
+```
 
 ## Clarinet
 

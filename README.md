@@ -93,10 +93,9 @@ Vault.luc:5:16: error: return type: `balance` is declared to return uint, but th
 
 ## Install and build
 
-`lucidc` is built from source on macOS and Linux (on Windows, in WSL), with Rust 1.100 or later from [rustup](https://rustup.rs). It needs Clarinet 4.3.0 in the `PATH`, which validates every contract the compiler writes: [Getting started](https://bertho-zero.github.io/lucid/docs/getting-started/#clarinet) gives its install lines for each platform.
+[Getting started](https://bertho-zero.github.io/lucid/docs/getting-started/#install) installs `lucidc`, a binary for macOS and Linux (on Windows, in WSL) or built from source with Cargo, and Clarinet 4.3.0, which validates every contract the compiler writes. Then:
 
 ```bash
-cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.21.0 lucidc
 lucidc new my-token                # a project: lucid.json and a token in src/
 cd my-token && lucidc build        # its Clarity in contracts/, validated by Clarinet
 ```
@@ -122,7 +121,7 @@ It never adds a runtime, a hidden call or a guessed default. Scenario tests in s
 - Clarinet 4.3.0 is required: it validates every contract the compiler writes.
 - Before 1.0, the language changes in breaking ways. A removed form is refused, most often with a message that gives the new one, and the [changelog](CHANGELOG.md) records each change.
 - Lucid is young: no contract written in it runs on mainnet yet.
-- The compiler is built from source, on macOS and Linux, or in WSL on Windows.
+- The compiler runs on macOS and Linux, and in WSL on Windows.
 
 ## Learn more
 

@@ -919,9 +919,10 @@ const formatTimes = Object.fromEntries(['examples/Collectible.luc', 'corpus/esbe
 // and once without; then a node on disk (`--api file://…`), its answers given to the module as the
 // page gives it those of Hiro's API: a contract and the feed of its deployer that it calls, a
 // refusal at its line, an interface that differs, refused then written with `allow_abi_change`,
-// a contract that gives one never deployed to a call, which is recorded (step 17i), and a contract
-// that the node does not have. The same files, byte for byte, the same report
-// (`--message-format json`, but its folder), or the same diagnostics.
+// a contract that gives one never deployed to a call, which is recorded (step 17i), one that writes
+// the address of its deployer, noted (step 22d), and a contract that the node does not have. The
+// same files, byte for byte, the same report (`--message-format json`, but its folder), or the
+// same diagnostics.
 const importCases = join(root, 'tests', 'import');
 const importNode = join(temporary, 'import-node');
 const importTally = {runs: 0, written: 0, files: 0, refused: 0, fetched: 0, notes: 0};
@@ -1028,6 +1029,7 @@ const nodeContracts = {
   old: [42, ';; Reads the past (Clarity 2).\n(define-data-var n uint u0)\n(define-read-only (then) (at-block 0x0101010101010101010101010101010101010101010101010101010101010101 (var-get n)))\n'],
   narrow: [43, ';; Its interface, served below, gives its variable another type (Clarity 2).\n(define-data-var size uint u1)\n(define-read-only (get-size) (var-get size))\n'],
   router: [44, ';; Gives the pool, never deployed, to a call (Clarity 2).\n(define-private (check (entry {pool: principal, fee: uint})) (ok (get pool entry)))\n(define-public (route) (check {pool: .pool, fee: u3}))\n'],
+  owned: [45, `;; Writes the address of its deployer (Clarity 2).\n(define-constant owner '${nodeIssuer})\n(define-read-only (is-owner) (is-eq tx-sender owner))\n(define-read-only (price) (contract-call? '${nodeIssuer}.feed get-price))\n`],
 };
 const nodeSimnet = await getSDK();
 await nodeSimnet.initEmptySession({enabled: false, api_url: '', initial_height: null});
@@ -1052,6 +1054,7 @@ for (const [label, id, extra] of [
   ['an interface that differs, written', `${nodeIssuer}.narrow`, ['--allow-abi-change']],
   ['a contract that the node does not have', `${nodeIssuer}.nowhere`, []],
   ['a contract that gives one never deployed to a call (step 17i)', `${nodeIssuer}.router`, []],
+  ['a contract that writes the address of its deployer, noted (step 22d)', `${nodeIssuer}.owned`, []],
   ['a contract that the compiler knows, which the node does not have', 'SP000000000000000000002Q6VF78.pox-4', []],
 ]) {
   const input = {import: id, api: nodeApi, ...(extra.includes('--keep-names') && {keep_names: true}), ...(extra.includes('--allow-abi-change') && {allow_abi_change: true})};

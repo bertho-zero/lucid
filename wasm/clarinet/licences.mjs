@@ -5,6 +5,9 @@
 // from its source, into OUT/licences.json and OUT/licences/. A crate of Clarinet or stacks-core
 // keeps its licence at the root of its repository, and this crate at the root of Lucid's: a text
 // is looked for from the folder of the crate up to there. The site lists them (site/lib/licences.mjs).
+// The same for lucidc, in the archive of each binary of a release (.github/workflows/extension.yml,
+// job `binaries`): the crates of `cargo metadata --filter-platform` for its target, lucidc's own
+// licence at the root of the repository.
 //
 // Usage: cargo metadata --format-version 1 … | node wasm/clarinet/licences.mjs OUT
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';

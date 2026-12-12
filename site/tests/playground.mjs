@@ -40,7 +40,9 @@
 // Lucid (step 17l): by its id, cancelled leaving nothing, then by Enter the same project, its
 // interface the original's on its tab until a function is added, its dependency converted as
 // `lucidc import --into` converts it, undone, its links `#convert=…` converting the same in another
-// browser, once, another lucidc said; a link `#convert=…` of a contract that a dependency calls
+// browser, once, another lucidc said; a link `#convert=…` of a contract that writes the address of
+// its deployer, the lines that name it said and marked as `lucidc import` marks them (step 22d);
+// a link `#convert=…` of a contract that a dependency calls
 // back, its original kept, validated by Clarinet's check as `lucidc build` validates it, the
 // dependencies deployed by their height, each after what it calls, then all converted at their
 // ids, in deps/, the original's Lucid told apart from the visitor's by its id in the list, and a
@@ -1718,6 +1720,10 @@ try {
     functions: [{ name: 'approved', access: 'read_only', args: [], outputs: response('bool', 'none') }, { name: 'ask', access: 'public', args: [{ name: 'other', type: 'trait_reference' }], outputs: response('bool', 'uint128') }], variables: [constant('NEXT')] };
   deployedHere[ROUTER] = { height: 45, source: ';; Calls the pool, published in the same block; closed by its deployer alone.\n(define-constant OWNER tx-sender)\n(define-data-var open bool true)\n(define-read-only (route) (contract-call? .pool approved))\n(define-public (close) (begin (asserts! (is-eq tx-sender OWNER) (err u401)) (ok (var-set open false))))\n',
     functions: [{ name: 'close', access: 'public', args: [], outputs: response('bool', 'uint128') }, { name: 'route', access: 'read_only', args: [], outputs: response('bool', 'none') }], variables: [constant('OWNER'), { name: 'open', type: 'bool', access: 'variable' }] };
+  // And one that writes the address of its deployer (step 22d).
+  const ADMIN = `${ADDRESS}.price-admin`;
+  deployedHere[ADMIN] = { height: 46, source: `;; Reads the feed of its deployer, whose address it writes, as its admin.\n(define-constant ADMIN '${ADDRESS})\n(define-read-only (is-admin) (is-eq tx-sender ADMIN))\n(define-read-only (price) (contract-call? '${ADDRESS}.price-feed get-price))\n`,
+    functions: [{ name: 'is-admin', access: 'read_only', args: [], outputs: { type: 'bool' } }, { name: 'price', access: 'read_only', args: [], outputs: response('uint128', 'uint128') }], variables: [constant('ADMIN')] };
   const node = join(scratch, 'node');
   for (const [id, contract] of Object.entries(deployedHere)) {
     const [address, name] = id.split('.');
@@ -2000,6 +2006,19 @@ try {
     await elsewhere.context().close();
   }
   await byId.context().close();
+
+  // A contract that writes the address of its deployer (step 22d): its link converts it as
+  // `lucidc import` does, the lines that name that address marked in the Lucid, and said.
+  const nativeAdmin = imported([ADMIN, '--api', `file://${node}`, '--out', 'admin'], scratch);
+  const admin = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
+  await admin.route(HIRO, hiro);
+  await admin.goto(`${playground}#convert=${ADMIN}&lucidc=${version}`);
+  await admin.waitForFunction(() => /^Converted/.test(document.querySelector('[data-status]')?.textContent ?? ''), null, { timeout: 60000 });
+  assert.match(await admin.locator('[data-status]').textContent(), /^Converted price-admin: 3 definitions, same interface; the address of the original's deployer on 2 lines(?: · \d+ lints? on the original)?$/);
+  const adminLucid = (await projectOf(admin))['src/PriceAdmin.luc'];
+  assert.equal(adminLucid, nativeAdmin['src/PriceAdmin.luc'], 'the Lucid is not the one of lucidc import');
+  assert.equal(adminLucid.split('\n').filter(l => l.trim() === "// lucidc import: the address of the original's deployer: a copy deployed from another address still names it").length, 2, adminLucid);
+  await admin.context().close();
 
   // A conversion whose original a dependency calls back, published after it: the link `#convert=`
   // of the keeper writes the project of `lucidc import`, the original kept among the dependencies;

@@ -14,7 +14,7 @@ npm run package --prefix editors/vscode -- --out "$PWD/lucid-vscode.vsix"
 code --install-extension lucid-vscode.vsix
 ```
 
-The extension runs the compiler, which it does not ship, and Clarinet 4.3.0 for the diagnostics of Clarinet:
+The extension runs the compiler, which it does not ship ([installing it](getting-started.md#install)), and Clarinet 4.3.0 for the diagnostics of Clarinet:
 
 | Setting | Default | |
 |---|---|---|

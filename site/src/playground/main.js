@@ -1707,11 +1707,13 @@ function refusedConversion(target, diagnostics) {
 }
 // What the import did, in one line: its definitions and its interface, then, when there is
 // something to note, what it kept in Clarity and what it migrated, each said at its line in the
-// Lucid (step 17l).
+// Lucid (step 17l), and the lines that name the original's deployer (step 22d).
 function result(out) {
   const { lucid: inLucid, clarity, deployment } = out.definitions;
   const check = out.interface.compared ? (out.interface.same ? 'same interface' : 'another interface') : 'interface not compared';
-  const noted = [clarity && `${clarity} kept in Clarity`, deployment && 'code run at deployment kept in Clarity', out.migrations && `${out.migrations} migrated`].filter(Boolean);
+  const addressed = new Set(out.notes.filter(n => n.kind === 'address').map(n => n.lucid_line)).size;
+  const noted = [clarity && `${clarity} kept in Clarity`, deployment && 'code run at deployment kept in Clarity', out.migrations && `${out.migrations} migrated`,
+    addressed && `the address of the original's deployer on ${counted(addressed, 'line')}`].filter(Boolean);
   return `${counted(inLucid + clarity, 'definition')}, ${check}${noted.length ? `; ${noted.join(', ')}` : ''}`;
 }
 // The files that a conversion into this project writes and removes, written in the page, or in
