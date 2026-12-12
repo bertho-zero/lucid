@@ -26,6 +26,7 @@ export const home = {
       'Errors land on the faulty expression, in a millisecond or two.',
       '{Warnings} warnings flag code that compiles but often hides a defect.',
       'Clarinet’s lints come back on save, at the Lucid line.',
+      'Through `lucidc mcp`, an agent gets the same checks and the documentation of the compiler’s version: [Agents](/docs/agents/).',
     ],
     link: { text: 'Set up your editor', href: '/editors/' },
     note: 'The program and the warning of [Warnings](/docs/warnings/), as `lucidc` reports it.',
@@ -151,6 +152,6 @@ export const editors = {
   vscode: { title: 'VS Code', text: '« Lucid for Stacks » is the client of `lucidc lsp`. It is not yet on the Visual Studio Marketplace or Open VSX: install the `.vsix` that each run of the continuous integration builds, or build it.', after: '`lucid.path` names the compiler; `lucid.clarinetOnSave` runs Clarinet on save; `lucid.inlayHints.published` and `lucid.inlayHints.bindings` show the type a function publishes when it is another one, and the type of a binding written without one.' },
   neovim: { title: 'Neovim', text: 'Neovim 0.11 or later, with its own client, in `init.lua`.' },
   helix: { title: 'Helix', text: 'In `languages.toml`, the server, then the language that uses it.' },
-  more: 'All the details, the tree-sitter grammar and the other editors: [Editors](/docs/editors/) in the docs. The Neovim and Helix configurations follow the documentation of each editor; they have not been tried in either.',
+  more: 'All the details, the tree-sitter grammar and the other editors: [Editors](/docs/editors/) in the docs. An agent in the editor, Copilot, Cursor’s or Zed’s, takes the compiler and its documentation as tools through `lucidc mcp`: [Agents](/docs/agents/). The Neovim and Helix configurations follow the documentation of each editor; they have not been tried in either.',
   completionNote: 'After `token.`, the methods of a token, each with the Clarity it becomes.',
 };

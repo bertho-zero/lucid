@@ -45,7 +45,7 @@
 | [The mainnet, imported](mainnet.md) | What `lucidc import` gives on a sample of 2,000 families of mainnet contracts: how many import with no `clarity` block, what stays in blocks and why, what is refused, the behaviour against the originals, `lucidc build` offline, the time of an import |
 | [Formatting](formatting.md) | `lucidc fmt`: the one layout of Lucid, `--check` for continuous integration, and the rules: blank lines, blocks, lists, operators, parentheses, comments |
 | [Editors](editors.md) | The VS Code extension, the language server `lucidc lsp`, Neovim and Helix, `lucidc check` and `lucidc fmt -` in any other editor, the tree-sitter grammar |
-| [Agents](agents.md) | `lucidc mcp`, the server of the Model Context Protocol: its tools, the loop of an agent writing Lucid, and the configuration of Claude Code, Codex, Cursor, VS Code, Gemini CLI and Zed; the tools that the site's pages give an agent in a browser |
+| [Agents](agents.md) | `lucidc mcp`, the server of the Model Context Protocol: its tools, the loop of an agent writing Lucid, and its configuration in a client, with add-mcp; the tools that the site's pages give an agent in a browser |
 | [Deploying on testnet](testnet.md) | The mainnet ids in the sources, what Clarinet replaces on testnet by itself, `[remaps]` for the other contracts, the copies of the SIP traits, the addresses on both networks |
 
 ## Reference

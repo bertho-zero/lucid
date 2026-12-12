@@ -108,6 +108,7 @@
 .lx-checks { list-style: none; margin-top: 30px !important; display: grid; gap: 14px; padding: 0; }
 .lx-checks li { position: relative; padding-left: 32px; color: var(--lx-ink-2); }
 .lx-checks li::before { content: ''; position: absolute; left: 2px; top: 0.42em; width: 14px; height: 7px; border-left: 2.5px solid var(--lx-brand); border-bottom: 2.5px solid var(--lx-brand); rotate: -45deg; }
+.lx-checks code, .lx-note code { white-space: nowrap; }
 .lx-go { display: inline-block; margin-top: 30px; font-weight: 720; color: var(--lx-brand) !important; text-decoration: none !important; border-bottom: 2px solid currentColor; padding-bottom: 2px; }
 .lx-go:hover { color: var(--lx-brand-hover) !important; }
 @media (max-width: 960px) { .lx-duo, .lx-duo--head, .lx-head2 { grid-template-columns: minmax(0, 1fr); } }

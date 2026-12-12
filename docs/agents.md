@@ -29,57 +29,13 @@ A compile error is a result, not a failure of the tool: `ok` is false, and the d
 
 ## Adding it to a client
 
-Each client runs `lucidc` from the `PATH` ([installing it](getting-started.md#install)), with no option but `mcp`.
-
-**Claude Code**, for you in the current project; with `--scope project`, in the project's `.mcp.json`, shared with the repository:
+[add-mcp](https://add-mcp.com) writes the configuration of `lucidc mcp` in the format of each client, Claude Code, Codex, Cursor, VS Code, Gemini CLI and Zed among others:
 
 ```bash
-claude mcp add --transport stdio lucid -- lucidc mcp
+npx add-mcp "lucidc mcp" -n lucid
 ```
 
-**Codex**, in `~/.codex/config.toml` or a project's `.codex/config.toml`, or with `codex mcp add lucid -- lucidc mcp`:
-
-```toml
-[mcp_servers.lucid]
-command = "lucidc"
-args = ["mcp"]
-```
-
-**Cursor**, in a project's `.cursor/mcp.json` or in `~/.cursor/mcp.json`:
-
-```json
-{
-  "mcpServers": {
-    "lucid": { "type": "stdio", "command": "lucidc", "args": ["mcp"] }
-  }
-}
-```
-
-**VS Code**, for Copilot, in `.mcp.json` at the root of the workspace, or in `~/.copilot/mcp-config.json` for every workspace:
-
-```json
-{
-  "mcpServers": {
-    "lucid": { "type": "stdio", "command": "lucidc", "args": ["mcp"], "tools": ["*"] }
-  }
-}
-```
-
-**Gemini CLI**, in the project's `.gemini/settings.json`, or in `~/.gemini/settings.json` with `--scope user`:
-
-```bash
-gemini mcp add lucid lucidc mcp
-```
-
-**Zed**, in its settings file (`zed: open settings file`):
-
-```json
-{
-  "context_servers": {
-    "lucid": { "command": "lucidc", "args": ["mcp"] }
-  }
-}
-```
+It finds the clients that the project already configures, and asks which ones to write; `-a cursor` names one, and `-g` writes the configuration of your user rather than that of the project. A client that it does not know starts `lucidc mcp` and speaks to it on its standard input and output. Every client runs `lucidc` from the `PATH` ([installing it](getting-started.md#install)).
 
 ## On the site
 
