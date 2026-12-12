@@ -11,9 +11,8 @@
 use crate::analysis::{self, Sources};
 use crate::complete::{self, Context, Receiver as Before};
 use crate::diagnostics::{Diagnostic as Found, Severity, Stage};
+use crate::ide::{self, Workspace};
 use crate::index::{self, Deployed, Index, Target};
-use crate::names::Interface;
-use crate::reference::Reference;
 use crate::{clarinet, lint, lower, modules::Modules, parser::Parser, project, semantic, validate};
 use crate::{Contract, Parsed};
 use crossbeam_channel::{select, unbounded, Receiver, Sender, TryRecvError};
@@ -24,16 +23,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::str::FromStr;
-
-// The guide of the standard library, which the hover of a primitive links to.
-const STDLIB: &str = "https://github.com/bertho-zero/lucid/blob/main/docs/stdlib.md";
-
-// The section of the guide on `init { … }` (v0.18), which its hover links to (a Rust test checks
-// the heading).
-const DEPLOYMENT: &str =
-    "https://github.com/bertho-zero/lucid/blob/main/docs/contracts.md#code-run-at-deployment";
-// The page of the test files (v0.20).
-const PROPERTIES: &str = "https://github.com/bertho-zero/lucid/blob/main/docs/properties.md";
 
 // The page of the warnings, whose sections a warning links to (a Rust test checks them).
 const WARNINGS: &str = "https://github.com/bertho-zero/lucid/blob/main/docs/warnings.md";
@@ -442,7 +431,7 @@ impl Server {
                 "textDocument/semanticTokens/full" => {
                     self.answer(request, |server, p: lsp::SemanticTokensParams| {
                         let path = path_of(&p.text_document.uri)?;
-                        let (text, index) = server.view(&path)?;
+                        let (text, index) = ide::view(server, &path)?;
                         let data = semantic::tokens(&index, &text)
                             .into_iter()
                             .map(|[delta_line, delta_start, length, token_type, modifiers]| {
@@ -890,154 +879,27 @@ impl Server {
         }
     }
 
-    // The text of a file: the document open, or the file on disk.
-    fn text(&self, path: &Path) -> Option<String> {
-        self.open
-            .get(path)
-            .cloned()
-            .or_else(|| std::fs::read_to_string(path).ok())
-    }
-    // The index of a file and the text it reads: that of the last analysis of its scope while
-    // the text is the same; otherwise that of the file alone, without the types, as far as it
-    // parses (v0.14, step 14b-7).
-    fn view(&self, path: &Path) -> Option<(String, Rc<Index>)> {
-        let text = self.text(path)?;
-        if let Some((_, analysed, index)) = self.indexes.get(path) {
-            if *analysed == text {
-                return Some((text, index.clone()));
-            }
-        }
-        let (module, _) = Parser::parse_partial(&text);
-        let index = index::index(&module?, None);
-        Some((text, Rc::new(index)))
-    }
     // The name at a position of a document, and the index and the text it is read in.
     fn named(
         &self,
         at: &lsp::TextDocumentPositionParams,
     ) -> Option<(PathBuf, String, Rc<Index>, index::Use)> {
         let path = path_of(&at.text_document.uri)?;
-        let (text, index) = self.view(&path)?;
+        let (text, index) = ide::view(self, &path)?;
         let offset = offset(&text, at.position);
         let found = index.at(offset)?.clone();
         Some((path, text, index, found))
     }
 
-    // The hover of a name: its declaration and its type, then its doc comment; or the entry of
-    // the standard library that it names, with a link to the guide. The keyword of `init { … }`
-    // (v0.18), which names nothing: what it does, with a link to its section of the guide.
+    // The hover of a name (ide.rs), its range in the positions of the protocol.
     fn hover(&self, at: &lsp::TextDocumentPositionParams) -> Option<lsp::Hover> {
         let path = path_of(&at.text_document.uri)?;
-        let (text, index) = self.view(&path)?;
-        let here = offset(&text, at.position);
-        let keyword = index.init.map(|from| (from, from + "init".len()));
-        if let Some((from, to)) = keyword.filter(|(from, to)| (*from..=*to).contains(&here)) {
-            let value = format!(
-                "```lucid\ninit {{ … }}\n```\n\nRuns once, when the contract is deployed, after \
-                 every declaration; its exits stop the deployment.\n\n[Code run at \
-                 deployment]({DEPLOYMENT})"
-            );
-            return Some(lsp::Hover {
-                contents: lsp::HoverContents::Markup(lsp::MarkupContent {
-                    kind: lsp::MarkupKind::Markdown,
-                    value,
-                }),
-                range: Some(lsp::Range::new(position(&text, from), position(&text, to))),
-            });
-        }
-        let found = index.at(here)?.clone();
-        let value = match &found.target {
-            Target::Declared(key) => described(index.declaration(*key)?),
-            // The words of a test file (v0.20).
-            Target::Std(key) if matches!(key.as_str(), "assume" | "assert" | "called") => {
-                let (shown, said) = match key.as_str() {
-                    "assume" => (
-                        "assume(c);",
-                        "Discards the case of the property when `c` is false.",
-                    ),
-                    "assert" => (
-                        "assert(c);",
-                        "Fails the property when `c` is false, at this line.",
-                    ),
-                    _ => (
-                        "called(f): uint",
-                        "In an invariant: the number of successful calls of the public function \
-                         `f` in the run.",
-                    ),
-                };
-                format!(
-                    "```lucid\n{shown}\n```\n\n{said}\n\n[Properties and invariants]({PROPERTIES})"
-                )
-            }
-            Target::Std(key) => {
-                let entries = index::stdlib(key);
-                if entries.is_empty() {
-                    return None;
-                }
-                let shown: Vec<String> = entries
-                    .iter()
-                    .map(|e| {
-                        let mut out = format!(
-                            "```lucid\n{}\n```\n",
-                            e["lucid_name"].as_str().unwrap_or("")
-                        );
-                        if let Some(typing) = e["typing"].as_str() {
-                            out.push_str(&format!("`{typing}`  \n"));
-                        }
-                        out.push_str(&format!(
-                            "Clarity: `{}`, since Clarity {}",
-                            e["clarity_name"].as_str().unwrap_or(""),
-                            e["introduced_in"]
-                        ));
-                        out
-                    })
-                    .collect();
-                format!("{}\n\n[Standard library]({STDLIB})", shown.join("\n\n"))
-            }
-            Target::Contract(contract) => format!("```lucid\ncontract {}\n```", written(contract)),
-            // A definition of another contract: its declaration in the index of that contract, or
-            // its `define-…` line in a Clarity dependency.
-            Target::Member(contract, name) => {
-                // A contract known by its interface (v0.15): the declaration of the function in
-                // Lucid, to copy into a type alias; no documentation, which an interface has not.
-                let typed = self.external(&path, contract).filter(|(_, typed)| *typed);
-                if let Some(line) = typed.and_then(|(i, _)| declaration(&i, name)) {
-                    let value = format!("```lucid\n{line}\n```\n\nFrom `{}`.", written(contract));
-                    return Some(lsp::Hover {
-                        contents: lsp::HoverContents::Markup(lsp::MarkupContent {
-                            kind: lsp::MarkupKind::Markdown,
-                            value,
-                        }),
-                        range: Some(lsp::Range::new(
-                            position(&text, found.at),
-                            position(&text, found.end),
-                        )),
-                    });
-                }
-                let file = self.place(&path, contract);
-                let declared = file.as_ref().and_then(|file| {
-                    let (_, _, other) = self.indexes.get(file)?;
-                    other.published(name).map(described)
-                });
-                let defined = || {
-                    let file = file.as_ref()?;
-                    let text = self.text(file)?;
-                    let (at, _) = clarity_definition(&text, name)?;
-                    let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
-                    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
-                    Some(format!("```clarity\n{}\n```", text[line..end].trim()))
-                };
-                declared
-                    .or_else(defined)
-                    .unwrap_or_else(|| format!("```lucid\n{}.{name}\n```", written(contract)))
-            }
-            Target::File(path) => format!("```lucid\n\"{path}\"\n```"),
-            Target::Shared(path, name) => format!("```lucid\n{name}\n```\nfrom `{path}`"),
-        };
+        let text = self.text(&path)?;
+        let found = ide::hover(self, &path, offset(&text, at.position))?;
         Some(lsp::Hover {
             contents: lsp::HoverContents::Markup(lsp::MarkupContent {
                 kind: lsp::MarkupKind::Markdown,
-                value,
+                value: found.markdown,
             }),
             range: Some(lsp::Range::new(
                 position(&text, found.at),
@@ -1051,7 +913,7 @@ impl Server {
     // kinds that the client did not turn off.
     fn inlay_hints(&self, p: &lsp::InlayHintParams) -> Option<Vec<lsp::InlayHint>> {
         let path = path_of(&p.text_document.uri)?;
-        let (text, index) = self.view(&path)?;
+        let (text, index) = ide::view(self, &path)?;
         let (from, to) = (offset(&text, p.range.start), offset(&text, p.range.end));
         let shown: Vec<&index::Hint> = index
             .hints
@@ -1137,7 +999,7 @@ impl Server {
                 let file = self.place(from, contract)?;
                 let text = self.text(&file)?;
                 let span = if file.extension().is_some_and(|e| e == "clar") {
-                    clarity_definition(&text, name)?
+                    ide::clarity_definition(&text, name)?
                 } else {
                     declared_in(&Parser::parse_partial(&text).0?, name)?
                 };
@@ -1146,197 +1008,12 @@ impl Server {
             Target::Declared(_) | Target::Std(_) => None,
         }
     }
-    // The file of a contract that a source of the scope of `from` names: a contract of its
-    // project, or one of its dependencies.
-    fn place(&self, from: &Path, contract: &Deployed) -> Option<PathBuf> {
-        let scope = self
-            .scopes
-            .get(from)
-            .or_else(|| self.indexes.get(from).map(|(scope, ..)| scope))?;
-        let places = self.places.get(scope)?;
-        let id = match &contract.address {
-            Some(address) => format!("{address}.{}", contract.name),
-            None => contract.name.clone(),
-        };
-        places.get(&id).cloned()
-    }
-
-    // What may be written at a position (v0.14, step 14b-8): after `receiver.`, its members;
-    // otherwise the names in scope and the keywords of the place.
+    // What may be written at a position (ide.rs), as items of the protocol.
     fn completion(&self, at: &lsp::TextDocumentPositionParams) -> Option<Vec<lsp::CompletionItem>> {
         let path = path_of(&at.text_document.uri)?;
         let text = self.text(&path)?;
-        let library = !text
-            .lines()
-            .any(|line| line.trim_start().starts_with("contract "));
-        let (start, context) = complete::context(&text, offset(&text, at.position), library);
-        let (index, here) = self.memory(&path, &text, start);
-        let items = match context {
-            Context::Nothing => return None,
-            Context::Member(Before::Root(root)) => complete::root_members(&root),
-            Context::Member(Before::Family(family)) => complete::properties(&family),
-            Context::Member(Before::Contract(contract)) => self.functions(&path, &contract),
-            Context::Member(Before::Chain(names)) => self.members(&path, &index, here, &names),
-            Context::Name(place) => {
-                let mut items = vec![];
-                if place != complete::Place::File {
-                    let mut seen = BTreeSet::new();
-                    for d in index.locals(here).chain(index.definitions()) {
-                        if seen.insert(d.name.clone()) {
-                            items.push(named(d));
-                        }
-                    }
-                }
-                items.extend(complete::keywords(place, index.init.is_none()));
-                items
-            }
-        };
+        let (_, items) = ide::completion(self, &path, &text, offset(&text, at.position))?;
         Some(items.into_iter().map(item).collect())
-    }
-    // The index to complete from, and the position in its text: that of this text; or, while it
-    // does not parse, that of the last analysis, the position carried back over the edit.
-    fn memory(&self, path: &Path, text: &str, at: usize) -> (Rc<Index>, usize) {
-        let analysed = self.indexes.get(path);
-        if let Some((_, _, index)) = analysed.filter(|(_, t, _)| t == text) {
-            return (index.clone(), at);
-        }
-        let (module, errors) = Parser::parse_partial(text);
-        if let (Some((_, before, index)), false) = (analysed, errors.is_empty()) {
-            return (index.clone(), carried(before, text, at));
-        }
-        let index = module.map(|m| index::index(&m, None)).unwrap_or_default();
-        (Rc::new(index), at)
-    }
-    // The members of `name.field.…`: the functions of an imported contract, the methods of a map
-    // or a token, or the fields and the methods of a value by its type.
-    fn members(
-        &self,
-        path: &Path,
-        index: &Index,
-        here: usize,
-        names: &[(String, bool)],
-    ) -> Vec<complete::Item> {
-        let (first, called) = &names[0];
-        let declared = index
-            .locals(here)
-            .find(|d| d.name == *first)
-            .or_else(|| index.definitions().find(|d| d.name == *first));
-        let Some(d) = declared else {
-            return vec![];
-        };
-        // A function is called, and only a function.
-        if *called != d.kind.ends_with(" fn") {
-            return vec![];
-        }
-        if names.len() == 1 {
-            if let Some(Target::Contract(contract)) = &d.goes {
-                return self.functions(path, contract);
-            }
-            if matches!(d.kind, "map" | "fungible" | "nonfungible") {
-                return complete::storage_members(d.kind);
-            }
-        }
-        // The result of a function of a contract, `pox_5.get_pox_info().` (v0.15).
-        let (mut ty, rest) = match (&d.goes, names.get(1)) {
-            (Some(Target::Contract(contract)), Some((function, true))) => {
-                match self.result(path, contract, function) {
-                    Some(ty) => (ty, &names[2..]),
-                    None => return vec![],
-                }
-            }
-            _ => match &d.value {
-                Some(ty) => (ty.clone(), &names[1..]),
-                None => return vec![],
-            },
-        };
-        for (name, _) in rest {
-            match complete::field(&ty, name) {
-                Some(field) => ty = field,
-                None => return vec![],
-            }
-        }
-        complete::value_members(&ty)
-    }
-    // The functions that a contract of the project or a Clarity dependency offers to another
-    // contract, with their signatures.
-    fn functions(&self, from: &Path, contract: &Deployed) -> Vec<complete::Item> {
-        let function = |label: String, detail: String| complete::Item {
-            label,
-            kind: complete::Kind::Function,
-            detail: Some(detail),
-        };
-        // A Clarity dependency, typed by the interface beside it, or a contract that the compiler
-        // knows (v0.15).
-        if let Some((interface, _)) = self.external(from, contract) {
-            return interface
-                .signatures
-                .functions
-                .iter()
-                .map(|(name, signature)| {
-                    let params: Vec<String> = signature
-                        .params
-                        .iter()
-                        .map(|(n, t)| format!("{n}: {t}"))
-                        .collect();
-                    let detail = format!("({}): {}", params.join(", "), signature.result);
-                    function(crate::names::designated_writing(name), detail)
-                })
-                .collect();
-        }
-        let Some(file) = self.place(from, contract) else {
-            return vec![];
-        };
-        let Some(text) = self.text(&file) else {
-            return vec![];
-        };
-        let index = match self.indexes.get(&file) {
-            Some((_, _, index)) => index.clone(),
-            None => match Parser::parse_partial(&text).0 {
-                Some(module) => Rc::new(index::index(&module, None)),
-                None => return vec![],
-            },
-        };
-        index
-            .declared
-            .values()
-            .filter(|d| matches!(d.kind, "public fn" | "readonly fn"))
-            .map(|d| {
-                let detail = format!("{} {}{}", d.kind, d.name, d.ty.as_deref().unwrap_or(""));
-                function(d.name.clone(), detail)
-            })
-            .collect()
-    }
-
-    // The interface of a contract that a source names without its Lucid source (v0.15): a Clarity
-    // dependency, its results typed by the interface beside it when there is one; or a contract
-    // that the compiler knows (the table, the shipped SIP traits). The flag says whether its
-    // results are known.
-    fn external(&self, from: &Path, contract: &Deployed) -> Option<(Interface, bool)> {
-        match self.place(from, contract) {
-            Some(file) if file.extension().is_some_and(|e| e == "clar") => {
-                let source = Interface::from_clarity(&self.text(&file)?)?;
-                let typed = self
-                    .text(&file.with_extension("json"))
-                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-                    .filter(|json| json.get("functions").is_some())
-                    .and_then(|json| Interface::from_contract_interface(&json).ok())
-                    .and_then(|typed| source.clone().typed_by(typed).ok());
-                Some(match typed {
-                    Some(typed) => (typed, true),
-                    None => (source, false),
-                })
-            }
-            Some(_) => None,
-            None => {
-                let known = crate::names::Externals::default();
-                let address = contract.address.as_deref();
-                let name = match known.interface(address, &contract.name) {
-                    Some(_) => contract.name.clone(),
-                    None => crate::names::find(&contract.name, &known.names(address))?,
-                };
-                Some((known.interface(address, &name)?.clone(), true))
-            }
-        }
     }
 
     // The signatures of the call that the cursor is in (v0.15): a function of the contract, of
@@ -1351,7 +1028,7 @@ impl Server {
         let (paren, active) = complete::call(&text, offset(&text, at.position))?;
         let (start, context) = complete::context(&text, paren, library);
         let name = &text[start..paren];
-        let (index, here) = self.memory(&path, &text, start);
+        let (index, here) = ide::memory(self, &path, &text, start);
         let signatures = match context {
             Context::Member(Before::Contract(contract)) => {
                 self.contract_signatures(&path, &contract, name)
@@ -1390,24 +1067,6 @@ impl Server {
             active_parameter: u32::try_from(active).ok(),
         })
     }
-    // The type of the result of the function `name` (written in Lucid) of another contract.
-    fn result(&self, from: &Path, contract: &Deployed, name: &str) -> Option<crate::types::Ty> {
-        if let Some((interface, _)) = self.external(from, contract) {
-            return interface
-                .signatures
-                .functions
-                .iter()
-                .find(|(real, _)| *real == name || crate::names::designated_writing(real) == name)
-                .map(|(_, s)| s.result.clone());
-        }
-        let file = self.place(from, contract)?;
-        let (_, _, index) = self.indexes.get(&file)?;
-        let found = index
-            .declared
-            .values()
-            .find(|d| d.name == name && matches!(d.kind, "public fn" | "readonly fn"));
-        found?.value.clone()
-    }
     // The signature of the function `name` (written in Lucid) of another contract.
     fn contract_signatures(
         &self,
@@ -1415,7 +1074,7 @@ impl Server {
         contract: &Deployed,
         name: &str,
     ) -> Vec<lsp::SignatureInformation> {
-        if let Some((interface, _)) = self.external(from, contract) {
+        if let Some((interface, _)) = ide::external(self, from, contract) {
             let found =
                 interface.signatures.functions.iter().find(|(real, _)| {
                     *real == name || crate::names::designated_writing(real) == name
@@ -1436,8 +1095,8 @@ impl Server {
         let Some(file) = self.place(from, contract) else {
             return vec![];
         };
-        let index = match self.indexes.get(&file) {
-            Some((_, _, index)) => index.clone(),
+        let index = match self.analysed(&file) {
+            Some((_, index)) => index,
             None => match self.text(&file).and_then(|t| Parser::parse_partial(&t).0) {
                 Some(module) => Rc::new(index::index(&module, None)),
                 None => return vec![],
@@ -1501,24 +1160,36 @@ impl Server {
     }
 }
 
-// A declaration as the hover shows it: what it is, its name and its type, then its doc comment.
-// A function of a contract known by its interface, as Lucid declares it (v0.15):
-// `readonly fn get_balance(who: principal): Result<uint, _>`.
-fn declaration(interface: &Interface, name: &str) -> Option<String> {
-    let s = interface.signatures.functions.get(name)?;
-    let kind = if interface.read_only.contains(name) {
-        "readonly fn"
-    } else {
-        "public fn"
-    };
-    let params: Vec<String> = s.params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
-    Some(format!(
-        "{kind} {}({}): {}",
-        crate::names::designated_writing(name),
-        params.join(", "),
-        s.result
-    ))
+// The workspace of the hover and the completion (ide.rs): the documents of the editor, or the
+// files on disk; the indexes of the last analysis of each scope; its places.
+impl ide::Workspace for Server {
+    // The text of a file: the document open, or the file on disk.
+    fn text(&self, path: &Path) -> Option<String> {
+        self.open
+            .get(path)
+            .cloned()
+            .or_else(|| std::fs::read_to_string(path).ok())
+    }
+    fn analysed(&self, path: &Path) -> Option<(String, Rc<Index>)> {
+        let (_, text, index) = self.indexes.get(path)?;
+        Some((text.clone(), index.clone()))
+    }
+    // The file of a contract that a source of the scope of `from` names: a contract of its
+    // project, or one of its dependencies.
+    fn place(&self, from: &Path, contract: &Deployed) -> Option<PathBuf> {
+        let scope = self
+            .scopes
+            .get(from)
+            .or_else(|| self.indexes.get(from).map(|(scope, ..)| scope))?;
+        let places = self.places.get(scope)?;
+        let id = match &contract.address {
+            Some(address) => format!("{address}.{}", contract.name),
+            None => contract.name.clone(),
+        };
+        places.get(&id).cloned()
+    }
 }
+
 // A signature for the protocol: `name(p: T, …)` and what follows, each parameter by its range.
 fn information(name: &str, params: &[String], tail: &str) -> lsp::SignatureInformation {
     let mut label = format!("{name}(");
@@ -1609,48 +1280,6 @@ fn stdlib_signatures(key: &str) -> Vec<lsp::SignatureInformation> {
         })
         .collect()
 }
-// The hover of a declaration of a Lucid file: what it is, its name and its type, then its doc
-// comment read, and for a function or a constant, what its contract's reference says of it
-// (index.rs, `refer`). A public or read-only function that publishes another type than the one it
-// declares (v0.17, step 17c): its signature as declared, then the type published and why.
-fn described(d: &index::Declared) -> String {
-    let shown = match (&d.ty, d.kind, &d.publishes) {
-        (_, kind, Some(p)) => format!("{kind} {}{}", d.name, p.declared),
-        (Some(ty), kind, None) if kind.ends_with(" fn") => format!("{kind} {}{ty}", d.name),
-        (Some(ty), "parameter" | "binding", _) => format!("({}) {}: {ty}", d.kind, d.name),
-        (None, "parameter" | "binding", _) => format!("({}) {}", d.kind, d.name),
-        (Some(ty), kind, _) => format!("{kind} {}: {ty}", d.name),
-        (None, kind, _) => format!("{kind} {}", d.name),
-    };
-    let mut out = format!("```lucid\n{shown}\n```");
-    if let Some(p) = &d.publishes {
-        out.push_str(&format!("\n\nPublished: `{}`  \n{}", p.ty, p.why));
-    }
-    if let Some(doc) = &d.doc {
-        out.push_str(&format!("\n\n{doc}"));
-    }
-    out
-}
-// A name in scope, as the completion proposes it.
-fn named(d: &index::Declared) -> complete::Item {
-    use complete::Kind;
-    let kind = match d.kind {
-        "const" | "clarity" => Kind::Constant,
-        "public fn" | "readonly fn" | "private fn" => Kind::Function,
-        "contract" | "import" => Kind::Module,
-        _ => Kind::Variable,
-    };
-    let detail = match (&d.ty, d.kind) {
-        (Some(ty), kind) if kind.ends_with(" fn") => format!("{kind} {}{ty}", d.name),
-        (Some(ty), kind) => format!("{kind} {}: {ty}", d.name),
-        (None, kind) => format!("{kind} {}", d.name),
-    };
-    complete::Item {
-        label: d.name.clone(),
-        kind,
-        detail: Some(detail),
-    }
-}
 // An item of the completion, as the protocol gives it.
 fn item(i: complete::Item) -> lsp::CompletionItem {
     use complete::Kind;
@@ -1669,37 +1298,6 @@ fn item(i: complete::Item) -> lsp::CompletionItem {
         kind: Some(kind),
         detail: i.detail,
         ..Default::default()
-    }
-}
-// Where the byte `at` of `after` was in `before`: the same before the edit that turned one into
-// the other, shifted after it, and at its start inside it.
-fn carried(before: &str, after: &str, at: usize) -> usize {
-    let prefix = before
-        .char_indices()
-        .zip(after.chars())
-        .find(|((_, a), b)| a != b)
-        .map_or(before.len().min(after.len()), |((i, _), _)| i);
-    let room = before.len().min(after.len()) - prefix;
-    let suffix = before
-        .bytes()
-        .rev()
-        .zip(after.bytes().rev())
-        .take(room)
-        .take_while(|(a, b)| a == b)
-        .count();
-    if at <= prefix {
-        at
-    } else if at >= after.len() - suffix {
-        (at + before.len()).saturating_sub(after.len())
-    } else {
-        prefix
-    }
-}
-// A contract as the source writes it.
-fn written(contract: &Deployed) -> String {
-    match &contract.address {
-        Some(address) => format!("'{address}.{}", contract.name),
-        None => format!(".{}", contract.name),
     }
 }
 // The location of a range of a file.
@@ -1733,36 +1331,6 @@ fn declared_in(module: &crate::ast::Module, name: &str) -> Option<(usize, usize)
         }
         _ => None,
     })
-}
-// The name of `(define-… name …)` or `(define-… (name …) …)` in a Clarity source, outside its
-// comments.
-fn clarity_definition(text: &str, name: &str) -> Option<(usize, usize)> {
-    let mut from = 0;
-    while let Some(i) = text[from..].find("(define-") {
-        let at = from + i;
-        from = at + 1;
-        let line = text[..at].rfind('\n').map_or(0, |j| j + 1);
-        if text[line..at].contains(';') {
-            continue;
-        }
-        let rest = &text[at + 1..];
-        let Some(kind) = rest.find(char::is_whitespace) else {
-            continue;
-        };
-        let mut start = at + 1 + kind;
-        start += text[start..].len() - text[start..].trim_start().len();
-        if text[start..].starts_with('(') {
-            start += 1;
-            start += text[start..].len() - text[start..].trim_start().len();
-        }
-        let end = text[start..]
-            .find(|c: char| c.is_whitespace() || c == ')')
-            .map_or(text.len(), |j| start + j);
-        if &text[start..end] == name {
-            return Some((start, end));
-        }
-    }
-    None
 }
 
 // Every stage of Lucid on a scope: its diagnostics, and when it has no error, the contracts that
@@ -1893,31 +1461,9 @@ fn analysed(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis
             };
         }
     };
-    // The hover of a function or a constant renders its entry of the reference (v0.21).
-    let references: Vec<Reference> = (analysed.iter())
-        .map(|a| Reference::of(a, Path::new("")))
+    let indexes = (ide::indexes(&analysed).into_iter())
+        .map(|(path, text, index)| (key(&path), text, index))
         .collect();
-    let mut indexes: Vec<(PathBuf, String, Index)> = analysed
-        .iter()
-        .zip(&references)
-        .map(|(a, reference)| {
-            let mut index = index::index(&a.module, Some(&a.typed));
-            index.refer(reference);
-            (key(&a.path), a.source.clone(), index)
-        })
-        .collect();
-    // Each test file (v0.20), from the index of its contract merged with it.
-    for (a, reference) in analysed.iter().zip(&references) {
-        let Some((module, typed)) = &a.tested else {
-            continue;
-        };
-        let mut merged = index::index(module, Some(typed));
-        merged.refer(reference);
-        for file in module.tests.iter().flat_map(|t| &t.files) {
-            let index = merged.excerpt(file, &a.name);
-            indexes.push((key(&file.path), file.source.to_string(), index));
-        }
-    }
     for a in &analysed {
         found.extend(a.errors.iter().cloned());
         found.extend(
@@ -2154,6 +1700,7 @@ fn range_key(range: &lsp::Range) -> (u32, u32, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagnostics::Position;
     use serde_json::{json, Value};
     use std::fs;
     use std::time::Duration;
@@ -3062,6 +2609,41 @@ mod tests {
         client.stop();
     }
 
+    // The project of the test of the completion: its files, by their paths, `Vault.luc` last.
+    const COMPLETED: &[(&str, &str)] = &[
+        (
+            "lucid.json",
+            r#"{"contracts": [{"name": "vault", "source": "Vault.luc"}, {"name": "coin", "source": "Coin.luc"}],
+                "dependencies": [{"name": "oracle", "source": "oracle.clar"}]}"#,
+        ),
+        ("types/Shared.luc", "const LIMIT = 10u;\n"),
+        (
+            "oracle.clar",
+            "(define-read-only (get-price (pair uint))\n  (ok pair))\n",
+        ),
+        (
+            "Coin.luc",
+            "contract Coin {\n    readonly fn supply(): uint { return 1; }\n    \
+             private fn hidden(): uint { return 2; }\n}\n",
+        ),
+        (
+            "Vault.luc",
+            "import { LIMIT } from \"./types/Shared.luc\";\nimport coin from .coin;\n\n\
+             contract Vault {\n    struct Quote { amount: uint, buyer: principal }\n\n    \
+             state total: uint = 0;\n    map quotes: Map<uint, Quote>;\n\n    \
+             readonly fn limit(extra: uint, quote: Quote): uint {\n        \
+             let doubled = extra * 2;\n        if extra > 1 {\n            \
+             let inner = 1;\n            return inner;\n        }\n        \
+             return LIMIT + doubled + total + quote.amount;\n    }\n\n    \
+             readonly fn who(): principal {\n        return tx.sender;\n    }\n\n    \
+             readonly fn supply(): uint {\n        return coin.supply();\n    }\n\n    \
+             readonly fn price(): Result<uint, uint> {\n        \
+             return .oracle.get_price(1);\n    }\n\n    \
+             private fn first(): Quote {\n        return { amount: 1, buyer: tx.sender };\n    \
+             }\n\n    readonly fn buyer(): principal {\n        return first().buyer;\n    }\n}\n",
+        ),
+    ];
+
     // Completion (v0.14, step 14b-8) in a project: the members of a root, the fields of a struct,
     // the functions of a contract of the project and of a Clarity dependency, the names in scope
     // and the keywords of the place; then, as a line is typed and does not parse, the methods of a
@@ -3075,35 +2657,10 @@ mod tests {
             fs::write(&path, text).unwrap();
             path
         };
-        write(
-            "lucid.json",
-            r#"{"contracts": [{"name": "vault", "source": "Vault.luc"}, {"name": "coin", "source": "Coin.luc"}],
-                "dependencies": [{"name": "oracle", "source": "oracle.clar"}]}"#,
-        );
-        write("types/Shared.luc", "const LIMIT = 10u;\n");
-        write(
-            "oracle.clar",
-            "(define-read-only (get-price (pair uint))\n  (ok pair))\n",
-        );
-        write(
-            "Coin.luc",
-            "contract Coin {\n    readonly fn supply(): uint { return 1; }\n    \
-             private fn hidden(): uint { return 2; }\n}\n",
-        );
-        let text = "import { LIMIT } from \"./types/Shared.luc\";\nimport coin from .coin;\n\n\
-                    contract Vault {\n    struct Quote { amount: uint, buyer: principal }\n\n    \
-                    state total: uint = 0;\n    map quotes: Map<uint, Quote>;\n\n    \
-                    readonly fn limit(extra: uint, quote: Quote): uint {\n        \
-                    let doubled = extra * 2;\n        if extra > 1 {\n            \
-                    let inner = 1;\n            return inner;\n        }\n        \
-                    return LIMIT + doubled + total + quote.amount;\n    }\n\n    \
-                    readonly fn who(): principal {\n        return tx.sender;\n    }\n\n    \
-                    readonly fn supply(): uint {\n        return coin.supply();\n    }\n\n    \
-                    readonly fn price(): Result<uint, uint> {\n        \
-                    return .oracle.get_price(1);\n    }\n\n    \
-                    private fn first(): Quote {\n        return { amount: 1, buyer: tx.sender };\n    \
-                    }\n\n    readonly fn buyer(): principal {\n        return first().buyer;\n    }\n}\n";
-        let vault = write("Vault.luc", text);
+        for (name, text) in COMPLETED {
+            write(name, text);
+        }
+        let (vault, text) = (dir.path().join("Vault.luc"), COMPLETED[4].1);
         let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
         client.notify("textDocument/didOpen", opened(&vault, text));
         let found = client.diagnostics(&vault, |_| true);
@@ -3206,6 +2763,268 @@ mod tests {
             Value::Null
         );
         client.stop();
+    }
+
+    // The playground answers as the server (v0.21, step 21c), both running ide.rs: for every name
+    // of each file of the projects of the repository, the hover of the module after its build
+    // (playground.rs) is the server's, Markdown and range; and so is the completion after each
+    // `.`. A project whose contracts stand outside the folder of its manifest
+    // (corpus/zest-dao) is left out: the server, which looks for the manifest of a file in the
+    // folders above it, analyses each of them alone. Then the completion of the test above, at its
+    // positions, as its lines are typed: the same items.
+    #[test]
+    fn the_playground_answers_as_the_server() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut manifests = vec![];
+        let mut folders = vec![repo.to_owned()];
+        while let Some(folder) = folders.pop() {
+            for e in fs::read_dir(&folder).unwrap().map(Result::unwrap) {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let skipped = ["target", "node_modules", "build", "site"].contains(&name.as_str());
+                if e.file_type().unwrap().is_dir() && !name.starts_with('.') && !skipped {
+                    folders.push(e.path());
+                } else if name == "lucid.json" {
+                    manifests.push(e.path());
+                }
+            }
+        }
+        manifests.sort();
+        assert!(manifests.len() >= 10, "{manifests:?}");
+        manifests.retain(|m| {
+            !fs::read_to_string(m)
+                .unwrap()
+                .contains(r#""source": "../zest-"#)
+        });
+        let (mut names, mut hovers, mut completions) = (0, 0, 0);
+        for manifest in &manifests {
+            let home = manifest.parent().unwrap();
+            let files = project_files(manifest);
+            let built = crate::playground::build(&json!({ "files": files }).to_string());
+            let mut client = Client::start(home, Path::new(NO_CLARINET), &[]);
+            // The contracts that the manifest lists, with their test files, and the modules; not
+            // a contract that it does not list, which the server analyses alone and the page
+            // leaves out of the build.
+            let setup: Value = serde_json::from_str(&files["lucid.json"]).unwrap();
+            let members: BTreeSet<PathBuf> = (setup["contracts"].as_array().unwrap().iter())
+                .flat_map(|c| {
+                    let tests = c["tests"].as_array().into_iter().flatten();
+                    std::iter::once(&c["source"]).chain(tests)
+                })
+                .map(|source| key(&home.join(source.as_str().unwrap())))
+                .collect();
+            let read = |file: &str, text: &str| {
+                let module = !text
+                    .lines()
+                    .any(|l| l.trim_start().starts_with("contract "));
+                file.ends_with(".luc") && (module || members.contains(&key(&home.join(file))))
+            };
+            // Each file open in the editor, as the one the page shows.
+            for (file, text) in files.iter().filter(|(f, t)| read(f, t)) {
+                let path = key(&home.join(file));
+                client.notify("textDocument/didOpen", opened(&path, text));
+                client.diagnostics(&path, |_| true);
+                let uri = uri_of(&path).unwrap();
+                let words = text.char_indices().filter(|(i, c)| {
+                    let before = text[..*i].chars().next_back();
+                    (c.is_ascii_alphabetic() || *c == '_')
+                        && !before.is_some_and(|b| b.is_ascii_alphanumeric() || b == '_')
+                });
+                let dots = text.match_indices('.').map(|(i, _)| (i + 1, '.'));
+                for (at, c) in words.chain(dots) {
+                    let place = Position::of(text, at);
+                    let asked = json!({"file": file, "line": place.line, "column": place.column});
+                    let params =
+                        json!({"textDocument": {"uri": uri}, "position": position(text, at)});
+                    if c != '.' {
+                        names += 1;
+                        let theirs = client.request("textDocument/hover", params.clone());
+                        let ours: Value =
+                            serde_json::from_str(&crate::playground::hover(&asked.to_string()))
+                                .unwrap();
+                        let range = |r: &Value| -> (usize, usize) {
+                            let r: lsp::Range = serde_json::from_value(r.clone()).unwrap();
+                            (offset(text, r.start), offset(text, r.end))
+                        };
+                        let expected = (!theirs.is_null()).then(|| {
+                            (theirs["contents"]["value"].clone(), range(&theirs["range"]))
+                        });
+                        let found = ours.get("markdown").map(|markdown| {
+                            let (start, end) = (&ours["range"]["start"], &ours["range"]["end"]);
+                            let bytes = |p: &Value| p["offset"].as_u64().unwrap() as usize;
+                            (markdown.clone(), (bytes(start), bytes(end)))
+                        });
+                        assert_eq!(found, expected, "{file} at {place:?}");
+                        hovers += usize::from(found.is_some());
+                        continue;
+                    }
+                    let mut asked = asked;
+                    asked["text"] = text.as_str().into();
+                    let theirs = client.request("textDocument/completion", params);
+                    let ours: Value =
+                        serde_json::from_str(&crate::playground::complete(&asked.to_string()))
+                            .unwrap();
+                    assert_eq!(
+                        items_of(&ours),
+                        theirs.as_array().map(|items| protocol_items(items)),
+                        "{file} at {place:?}"
+                    );
+                    completions += usize::from(!theirs.is_null());
+                }
+            }
+            client.stop();
+            drop(built);
+        }
+        eprintln!(
+            "{} projects: {names} names, {hovers} hovers, {completions} completions",
+            manifests.len()
+        );
+
+        // The project of the completion test, its lines typed as there; the module built after
+        // each change, as the page builds it.
+        let dir = tempfile::tempdir().unwrap();
+        let mut files = BTreeMap::new();
+        for (name, text) in COMPLETED {
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            files.insert(name.to_string(), text.to_string());
+        }
+        let (vault, text) = (dir.path().join("Vault.luc"), COMPLETED[4].1);
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
+        client.notify("textDocument/didOpen", opened(&vault, text));
+        assert!(client.diagnostics(&vault, |_| true).is_empty());
+        crate::playground::build(&json!({ "files": files }).to_string());
+        let same = |client: &mut Client, text: &str, needle: &str, shift: usize| {
+            let at = text.find(needle).expect(needle) + shift;
+            let theirs = client.request(
+                "textDocument/completion",
+                json!({"textDocument": {"uri": uri_of(&key(&vault)).unwrap()}, "position": position(text, at)}),
+            );
+            let place = Position::of(text, at);
+            let asked = json!({"file": "Vault.luc", "text": text, "line": place.line, "column": place.column});
+            let ours: Value =
+                serde_json::from_str(&crate::playground::complete(&asked.to_string())).unwrap();
+            let theirs = theirs.as_array().map(|items| protocol_items(items));
+            assert_eq!(items_of(&ours), theirs, "{needle}");
+            theirs.unwrap_or_default().len()
+        };
+        for (needle, shift) in [
+            ("tx.", 3),
+            ("quote.amount", 6),
+            ("coin.supply", 5),
+            ("first().buyer", 8),
+            (".oracle.", 8),
+            ("LIMIT + doubled", 0),
+            ("state total", 0),
+        ] {
+            assert!(same(&mut client, text, needle, shift) > 0, "{needle}");
+        }
+        let mut version = 1;
+        let mut change = |client: &mut Client, files: &mut BTreeMap<String, String>, to: &str| {
+            version += 1;
+            client.notify("textDocument/didChange", changed(&vault, version, to));
+            client.diagnostics(&vault, |_| true);
+            files.insert("Vault.luc".into(), to.to_owned());
+            crate::playground::build(&json!({ "files": files }).to_string());
+        };
+        let commented = text.replace("return tx.sender;", "return tx.sender; // tx.");
+        change(&mut client, &mut files, &commented);
+        assert_eq!(same(&mut client, &commented, "// tx.", 6), 0);
+        for (line, needle, shift) in [
+            ("let t = total.", "total.", 6),
+            ("quotes.", "quotes.", 7),
+            ("let t = dou", "let t = dou", 11),
+        ] {
+            let typed = text.replace(
+                "        return LIMIT",
+                &format!("        {line}\n        return LIMIT"),
+            );
+            change(&mut client, &mut files, &typed);
+            assert!(same(&mut client, &typed, needle, shift) > 0, "{line}");
+        }
+        client.stop();
+    }
+    // The items of the module, and of the server, as (label, kind, detail).
+    fn items_of(found: &Value) -> Option<Vec<(String, String, String)>> {
+        let items = found.get("items")?.as_array()?;
+        let named = |i: &Value| {
+            let text = |key: &str| i[key].as_str().unwrap_or("").to_owned();
+            (text("label"), text("kind"), text("detail"))
+        };
+        Some(items.iter().map(named).collect())
+    }
+    fn protocol_items(items: &[Value]) -> Vec<(String, String, String)> {
+        let kind = |k: &Value| -> String {
+            let k: lsp::CompletionItemKind = serde_json::from_value(k.clone()).unwrap();
+            let names = [
+                (lsp::CompletionItemKind::KEYWORD, "keyword"),
+                (lsp::CompletionItemKind::MODULE, "module"),
+                (lsp::CompletionItemKind::FUNCTION, "function"),
+                (lsp::CompletionItemKind::METHOD, "method"),
+                (lsp::CompletionItemKind::FIELD, "field"),
+                (lsp::CompletionItemKind::PROPERTY, "property"),
+                (lsp::CompletionItemKind::VARIABLE, "variable"),
+                (lsp::CompletionItemKind::CONSTANT, "constant"),
+            ];
+            names.iter().find(|(n, _)| *n == k).unwrap().1.to_owned()
+        };
+        let named = |i: &Value| {
+            let text = |key: &str| i[key].as_str().unwrap_or("").to_owned();
+            (text("label"), kind(&i["kind"]), text("detail"))
+        };
+        items.iter().map(named).collect()
+    }
+    // The files of a project of the repository, as the playground is given them, by their paths
+    // from its manifest: the folder of each contract and dependency, whole, but its generations
+    // (`build/`), as tests/wasm.mjs copies them.
+    fn project_files(manifest: &Path) -> BTreeMap<String, String> {
+        let home = manifest.parent().unwrap();
+        let setup: Value = serde_json::from_str(&fs::read_to_string(manifest).unwrap()).unwrap();
+        let mut folders = BTreeSet::new();
+        for list in ["contracts", "dependencies"] {
+            for entry in setup[list].as_array().into_iter().flatten() {
+                let source = home.join(entry["source"].as_str().unwrap());
+                folders.insert(key(source.parent().unwrap()));
+            }
+        }
+        let home = key(home);
+        let mut files = BTreeMap::new();
+        files.insert(
+            "lucid.json".to_owned(),
+            fs::read_to_string(manifest).unwrap(),
+        );
+        let mut walked: Vec<PathBuf> = folders.into_iter().collect();
+        while let Some(folder) = walked.pop() {
+            for e in fs::read_dir(&folder).unwrap().map(Result::unwrap) {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if e.file_type().unwrap().is_dir() {
+                    if name != "build" && name != "node_modules" && !name.starts_with('.') {
+                        walked.push(e.path());
+                    }
+                    continue;
+                }
+                let Ok(text) = fs::read_to_string(e.path()) else {
+                    continue;
+                };
+                // The path from the manifest, `../` where it leaves its folder.
+                let path = key(&e.path());
+                let common = home
+                    .components()
+                    .zip(path.components())
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                let up = home.components().count() - common;
+                let rest: Vec<String> = (path.components().skip(common))
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                let relative = std::iter::repeat_n("..".to_owned(), up)
+                    .chain(rest)
+                    .collect::<Vec<_>>()
+                    .join("/");
+                files.insert(relative, text);
+            }
+        }
+        files
     }
 
     // Semantic tokens (v0.14, step 14b-9): the delta encoding decoded, and the type and the

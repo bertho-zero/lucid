@@ -39,6 +39,11 @@
 // *Format* lays out the Lucid file in the editor as `lucidc fmt` lays out a file (v0.16, step 16d),
 // by the compiler (`lucid_format`): one edit of the text area, which its undo takes back.
 //
+// The hover and the completion of the language server (v0.21, step 21c) answer in the editor from
+// the compiler's last build (`lucid_hover`, `lucid_complete`): the hover after a pause of the
+// pointer over a name or by Ctrl+K then Ctrl+I, the completion by Ctrl+Space and after a `.`. The
+// links to the documentation open in a new tab, so that the page keeps its state.
+//
 // *Convert to Lucid* writes the Clarity file in the editor in Lucid, as `lucidc import` writes it
 // (v0.17, step 17g), by the compiler (`lucid_import`): a deployed contract fetched as the command
 // fetches it, or a file with the version of Clarity that the reader gives. In this project (step
@@ -60,7 +65,7 @@ import checkUrl from '../generated/clarinet_bg.wasm?url';
 import dataUrl from '../generated/playground.json?url';
 import wasmUrl from '../generated/lucidc.wasm?url';
 import sdkUrl from '@stacks/clarinet-sdk-wasm-browser/clarinet_sdk_bg.wasm?url';
-import { about, allowed, bare, convertAll, counted, dependenciesToConvert, deployed, entriesOf, esc, fileOptions, fileRows, inline, kindOf, language, listed, nameProblem, named, namedIn, ordered, originals, plain, problemsText, readManifest, readOnly, short, shortAddress } from './project.js';
+import { about, allowed, bare, convertAll, counted, dependenciesToConvert, deployed, entriesOf, esc, fileOptions, fileRows, inline, kindOf, language, listed, nameProblem, named, namedIn, NEW_TAB, NEW_TAB_SAID, ordered, originals, plain, problemsText, readManifest, readOnly, short, shortAddress } from './project.js';
 import { zip } from './zip.js';
 
 const root = document.querySelector('[data-playground]');
@@ -593,10 +598,369 @@ function selectRange(d) {
   if (file !== state.active) show(file);
   const rows = input.value.split('\n');
   const offset = (line, column) => rows.slice(0, line - 1).reduce((n, r) => n + r.length + 1, 0) + charToUnit(rows[line - 1] ?? '', column);
-  input.focus();
+  input.focus({ preventScroll: true });
   input.setSelectionRange(offset(d.range.start.line, d.range.start.column), offset(d.range.end.line, d.range.end.column));
-  revealCaret();
+  revealSelection();
 }
+// A jump to a place of the text (a problem, the first error of Format, a refusal of a conversion),
+// as an editor goes to a problem: its line centred in the editor when it is out of view or within
+// three lines of an edge, left where it is otherwise; the start of the selection in view across,
+// with four characters of margin, a third of the way in when the view moves; the editor in the
+// window. Typing keeps the caret in view with the least scroll (`revealCaret`).
+function revealSelection() {
+  const m = metrics();
+  const { row, col } = screenOf(input.value, input.selectionStart);
+  const y = m.top + row * m.line, top = scroller.scrollTop, height = scroller.clientHeight;
+  if (y < top + 3 * m.line || y + m.line > top + height - 3 * m.line) scroller.scrollTop = y + m.line / 2 - height / 2;
+  const side = gutter.offsetWidth, x = side + m.left + col * m.char, margin = 4 * m.char;
+  const left = scroller.scrollLeft, width = scroller.clientWidth;
+  if (x < left + side + margin || x > left + width - margin) scroller.scrollLeft = Math.max(0, x - side - Math.max(margin, (width - side) / 3));
+  const shown = scroller.getBoundingClientRect();
+  if (shown.top < 0 || shown.bottom > innerHeight) scroller.scrollIntoView({ block: 'nearest' });
+}
+
+// ---------------------------------------------------------------- hover and completion
+// What a name is, and what may be written (v0.21, step 21c): the hover and the completion of the
+// language server, answered by the compiler from its last build (`lucid_hover`, `lucid_complete`),
+// in Lucid files. The text area draws no text of its own: a place of the text and a point of the
+// screen are reckoned from its metrics, the width of a character of its monospace font and its
+// line height, a tab to the next multiple of 4. The hover shows after a pause of the pointer over a
+// name, or by Ctrl+K then Ctrl+I at the caret, as in VS Code; the editor takes Ctrl+K while it has
+// the focus, and Ctrl+K again opens the site's search. The completion opens by Ctrl+Space and after
+// a `.`, the list filtered as the word is typed. Both float above the page (the popover API), so
+// that no scroller cuts them.
+const hoverBox = $('[data-hover]');
+const menuBox = $('[data-complete]');
+const editorSaid = $('[data-editor-said]');
+const hintText = $('[data-hint]');
+const layered = typeof HTMLElement.prototype.showPopover === 'function';
+for (const box of [hoverBox, menuBox]) box.removeAttribute(layered ? 'hidden' : 'popover');
+const isOpen = box => (layered ? box.matches(':popover-open') : !box.hidden);
+function openBox(box) {
+  if (isOpen(box)) return;
+  if (layered) box.showPopover();
+  else box.hidden = false;
+}
+function closeBox(box) {
+  if (!isOpen(box)) return;
+  if (layered) box.hidePopover();
+  else box.hidden = true;
+}
+// The metrics of the text area: its line height, its padding, and the width of a character,
+// measured on a run of them in its font.
+const probe = Object.assign(document.createElement('span'), { className: 'pg-code pg-probe', textContent: '0'.repeat(64) });
+probe.setAttribute('aria-hidden', 'true');
+$('.pg-source').append(probe);
+function metrics() {
+  const style = getComputedStyle(input);
+  return { line: parseFloat(style.lineHeight), top: parseFloat(style.paddingTop), left: parseFloat(style.paddingLeft), char: probe.getBoundingClientRect().width / 64 };
+}
+// The row of a UTF-16 offset of the text, and its column on the screen, in characters.
+function screenOf(text, at) {
+  const from = text.lastIndexOf('\n', at - 1) + 1;
+  let col = 0;
+  for (const ch of text.slice(from, at)) col = ch === '\t' ? (Math.floor(col / 4) + 1) * 4 : col + 1;
+  return { row: text.slice(0, from).split('\n').length - 1, col };
+}
+// The UTF-16 offset under a point of the screen, inside the text of its line; null elsewhere.
+function offsetAt(x, y) {
+  const m = metrics(), rect = input.getBoundingClientRect();
+  const row = Math.floor((y - rect.top - m.top) / m.line);
+  const across = (x - rect.left - m.left) / m.char;
+  const rows = input.value.split('\n');
+  if (row < 0 || row >= rows.length || across < 0) return null;
+  let col = 0, unit = 0;
+  for (const ch of rows[row]) {
+    const next = ch === '\t' ? (Math.floor(col / 4) + 1) * 4 : col + 1;
+    if (across < next) return rows.slice(0, row).reduce((n, r) => n + r.length + 1, 0) + unit;
+    col = next;
+    unit += ch.length;
+  }
+  return null;
+}
+// A place of the compiler, its line and its column in characters, both from 1, from a UTF-16
+// offset; and back.
+function placeOf(text, at) {
+  const from = text.lastIndexOf('\n', at - 1) + 1;
+  return { line: text.slice(0, from).split('\n').length, column: [...text.slice(from, at)].length + 1 };
+}
+function offsetOf(text, { line, column }) {
+  const rows = text.split('\n');
+  return rows.slice(0, line - 1).reduce((n, r) => n + r.length + 1, 0) + charToUnit(rows[line - 1] ?? '', column);
+}
+// A box under the line of an offset of the text, or over it when it does not fit under, within the
+// window.
+function placeBox(box, at) {
+  const m = metrics(), rect = input.getBoundingClientRect();
+  const { row, col } = screenOf(input.value, at);
+  const x = rect.left + m.left + col * m.char, y = rect.top + m.top + row * m.line;
+  box.style.left = '0px';
+  box.style.top = '0px';
+  const { width, height } = box.getBoundingClientRect();
+  const below = y + m.line + 2;
+  const fits = below + height <= innerHeight - 8 || y - height - 2 < 8;
+  box.style.left = `${Math.max(8, Math.min(x - 1, innerWidth - width - 8))}px`;
+  box.style.top = `${fits ? below : y - height - 2}px`;
+}
+// Whether the line of an offset is in the view of the editor's scroller.
+function inView(at) {
+  const m = metrics(), rect = input.getBoundingClientRect(), view = scroller.getBoundingClientRect();
+  const y = rect.top + m.top + screenOf(input.value, at).row * m.line;
+  return y >= view.top && y + m.line <= view.bottom;
+}
+const tell = text => { editorSaid.textContent = ''; editorSaid.textContent = text; };
+const lucidFile = () => state.ready && state.active?.endsWith('.luc');
+
+// The Markdown of a hover, as the language server writes it, as HTML: code blocks coloured as the
+// editor colours them, paragraphs, lists, inline code, bold, emphasis, line breaks and links; the
+// rest as text, and all text escaped, since a doc comment is the author's Markdown. A link to a page
+// of the documentation on GitHub leads to the site's, in a new tab.
+const GITHUB_DOCS = 'https://github.com/bertho-zero/lucid/blob/main/docs/';
+function siteLink(url) {
+  if (url.startsWith(GITHUB_DOCS)) {
+    const [file, anchor] = url.slice(GITHUB_DOCS.length).split('#');
+    if (/^[\w-]+\.md$/.test(file)) return `../docs/${file.slice(0, -3).toLowerCase()}/${anchor ? `#${anchor}` : ''}`;
+  }
+  return /^https?:\/\/[^\s"<>]+$/.test(url) ? url : null;
+}
+function spanned(text, links = true) {
+  let html = '', at = 0;
+  for (const m of text.matchAll(/`([^`]+)`|\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*| {2,}\n/g)) {
+    html += esc(text.slice(at, m.index).replace(/\n/g, ' '));
+    at = m.index + m[0].length;
+    const href = m[2] && links ? siteLink(m[3]) : null;
+    if (m[1] !== undefined) html += `<code>${esc(m[1])}</code>`;
+    else if (m[2] !== undefined) html += href ? `<a href="${esc(href)}" ${NEW_TAB}>${spanned(m[2], false)}${NEW_TAB_SAID}</a>` : spanned(m[2], false);
+    else if (m[4] !== undefined) html += `<strong>${spanned(m[4], links)}</strong>`;
+    else if (m[5] !== undefined) html += `<em>${spanned(m[5], links)}</em>`;
+    else html += '<br>';
+  }
+  return html + esc(text.slice(at).replace(/\n/g, ' '));
+}
+function rendered(markdown) {
+  const out = [];
+  let para = [], list = null;
+  const flush = () => {
+    if (para.length) out.push(`<p>${spanned(para.join('\n'))}</p>`);
+    if (list) out.push(`<ul>${list.map(item => `<li>${spanned(item)}</li>`).join('')}</ul>`);
+    para = [];
+    list = null;
+  };
+  const rows = markdown.split('\n');
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i], fence = /^```(\w*)\s*$/.exec(row), item = /^\s*[-*] (.*)$/.exec(row);
+    if (fence) {
+      flush();
+      const code = [];
+      while (++i < rows.length && !/^```\s*$/.test(rows[i])) code.push(rows[i]);
+      const lang = ['lucid', 'clarity'].includes(fence[1]) ? fence[1] : null;
+      out.push(`<pre class="pg-code pg-hover__code">${lang && lines ? lines(code.join('\n'), lang).join('\n') : esc(code.join('\n'))}</pre>`);
+    } else if (!row.trim()) flush();
+    else if (item) {
+      if (para.length) { const kept = list; list = null; flush(); list = kept; }
+      (list ??= []).push(item[1]);
+    } else if (list && /^\s+\S/.test(row)) list[list.length - 1] += `\n${row.trim()}`;
+    else {
+      if (list) flush();
+      para.push(row);
+    }
+  }
+  flush();
+  return out.join('');
+}
+
+// The hover: the range of the name it shows, `{from, to}` in UTF-16, and how it was asked for.
+let hovered = null, hoverTimer = 0, leaveTimer = 0;
+function hideHover() {
+  clearTimeout(leaveTimer);
+  if (!hovered) return;
+  hovered = null;
+  closeBox(hoverBox);
+  input.setAttribute('aria-describedby', 'pg-editor-hint');
+}
+// …and the one that the pointer was about to show.
+function cancelHover() {
+  clearTimeout(hoverTimer);
+  hideHover();
+}
+// The hover of the name at an offset: `pointer` after a pause over it, `key` at the caret.
+function showHover(at, how) {
+  if (!lucidFile() || menu) return;
+  const text = input.value;
+  const started = performance.now();
+  const out = lucidc.hover({ file: state.active, text, ...placeOf(text, at) });
+  state.timings.hover = performance.now() - started;
+  if (!out.markdown) {
+    hideHover();
+    if (how === 'key') tell('Nothing to show at the caret.');
+    return;
+  }
+  hoverBox.innerHTML = rendered(out.markdown);
+  hovered = { from: offsetOf(text, out.range.start), to: offsetOf(text, out.range.end), how };
+  hoverBox.scrollTop = 0;
+  openBox(hoverBox);
+  placeBox(hoverBox, hovered.from);
+  input.setAttribute('aria-describedby', 'pg-editor-hint pg-hover');
+  if (how === 'key') tell(hoverBox.textContent.replace(/\s+/g, ' ').trim());
+}
+// The pointer, not a touch: a pause over a name shows its hover; a move off it hides it, unless
+// it goes into the hover, which stays while the pointer is over it.
+input.addEventListener('pointermove', e => {
+  if (e.pointerType === 'touch' || e.buttons) return;
+  const at = offsetAt(e.clientX, e.clientY);
+  if (hovered && at !== null && at >= hovered.from && at <= hovered.to) { clearTimeout(leaveTimer); return; }
+  clearTimeout(hoverTimer);
+  if (hovered?.how === 'pointer') { clearTimeout(leaveTimer); leaveTimer = setTimeout(hideHover, 300); }
+  if (at !== null) hoverTimer = setTimeout(() => showHover(at, 'pointer'), 400);
+});
+input.addEventListener('pointerleave', () => {
+  clearTimeout(hoverTimer);
+  if (hovered?.how === 'pointer') leaveTimer = setTimeout(hideHover, 300);
+});
+hoverBox.addEventListener('pointerenter', () => clearTimeout(leaveTimer));
+hoverBox.addEventListener('pointerleave', () => { if (hovered?.how === 'pointer') leaveTimer = setTimeout(hideHover, 300); });
+input.addEventListener('pointerdown', cancelHover);
+input.addEventListener('blur', () => { if (hovered?.how === 'key') cancelHover(); closeMenu(); });
+
+// The completion: the items given, from the start of the word they replace (UTF-16), those that
+// the word typed so far begins, and the one chosen.
+let menu = null;
+function closeMenu() {
+  if (!menu) return;
+  menu = null;
+  closeBox(menuBox);
+  for (const name of ['aria-activedescendant', 'aria-controls', 'aria-autocomplete']) input.removeAttribute(name);
+}
+// `asked`: by Ctrl+Space, which says when there is nothing to propose; not after a `.`.
+function openMenu(asked = false) {
+  cancelHover();
+  if (!lucidFile() || input.readOnly || input.selectionStart !== input.selectionEnd) return;
+  const text = input.value, caret = input.selectionEnd;
+  const started = performance.now();
+  const out = lucidc.complete({ file: state.active, text, ...placeOf(text, caret) });
+  state.timings.complete = performance.now() - started;
+  if (!out.items?.length) {
+    closeMenu();
+    if (asked) tell('Nothing to complete here.');
+    return;
+  }
+  menu = { start: offsetOf(text, out.range.start), items: out.items, shown: [], chosen: 0 };
+  filterMenu(true);
+}
+// The items that the word typed begins, whatever its case, in the order given; none once the
+// caret leaves the word or the word ends.
+function filterMenu(opened = false) {
+  if (!menu) return;
+  const caret = input.selectionEnd, typed = input.value.slice(menu.start, caret);
+  if (input.selectionStart !== caret || caret < menu.start || !(typed.startsWith('`') ? /^`[\w-]*`?$/ : /^\w*$/).test(typed)) { closeMenu(); return; }
+  const lower = typed.toLowerCase();
+  const kept = menu.shown[menu.chosen];
+  menu.shown = menu.items.filter(i => i.label.toLowerCase().startsWith(lower));
+  if (!menu.shown.length) { closeMenu(); return; }
+  menu.chosen = Math.max(0, menu.shown.indexOf(kept));
+  menuBox.innerHTML = menu.shown.map((item, i) => `<li role="option" id="pg-complete-${i}" data-item="${i}" aria-selected="${i === menu.chosen}">`
+    + `<span class="pg-complete__label"><span class="pg-complete__typed">${esc(item.label.slice(0, typed.length))}</span>${esc(item.label.slice(typed.length))}</span>`
+    + `<span class="pg-complete__detail">${esc(item.detail || item.kind)}</span></li>`).join('');
+  input.setAttribute('aria-controls', 'pg-complete');
+  input.setAttribute('aria-autocomplete', 'list');
+  openBox(menuBox);
+  placeBox(menuBox, menu.start);
+  choose(menu.chosen);
+  if (opened) tell(`${counted(menu.shown.length, 'completion')}; up and down to choose, Enter or Tab to write it, Escape to close.`);
+}
+function choose(i) {
+  const n = menu.shown.length;
+  menu.chosen = (i + n) % n;
+  for (const option of menuBox.children) option.setAttribute('aria-selected', String(Number(option.dataset.item) === menu.chosen));
+  const option = menuBox.children[menu.chosen];
+  input.setAttribute('aria-activedescendant', option.id);
+  if (option.offsetTop < menuBox.scrollTop) menuBox.scrollTop = option.offsetTop;
+  else if (option.offsetTop + option.offsetHeight > menuBox.scrollTop + menuBox.clientHeight) menuBox.scrollTop = option.offsetTop + option.offsetHeight - menuBox.clientHeight;
+}
+// The item chosen, written over the word typed: what it adds to the word, or the word replaced
+// when their cases differ; one edit, which the undo takes back.
+function acceptItem() {
+  const item = menu.shown[menu.chosen], start = menu.start, caret = input.selectionEnd;
+  const typed = input.value.slice(start, caret);
+  closeMenu();
+  if (!item.label.startsWith(typed)) input.setSelectionRange(start, caret);
+  insert(item.label.startsWith(typed) ? item.label.slice(typed.length) : item.label);
+}
+menuBox.addEventListener('mousedown', e => e.preventDefault());
+menuBox.addEventListener('click', e => {
+  const option = e.target.closest('[data-item]');
+  if (!option || !menu) return;
+  choose(Number(option.dataset.item));
+  acceptItem();
+});
+
+// The keys, before those of the editor: the list's while it is open, then Ctrl+Space, and the
+// chord Ctrl+K Ctrl+I; Esc closes what is open, and still lets Tab leave the editor next.
+let chord = false;
+const keysSaid = hintText.textContent;
+function endChord() {
+  chord = false;
+  hintText.textContent = keysSaid;
+}
+input.addEventListener('keydown', e => {
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (['Control', 'Meta', 'Shift', 'Alt'].includes(e.key)) return;
+  if (chord) {
+    endChord();
+    if (ctrl && e.key.toLowerCase() === 'i') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      showHover(input.selectionStart, 'key');
+      return;
+    }
+    if (ctrl && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      document.querySelector('[data-search]')?.click();
+      return;
+    }
+  }
+  if (e.key !== 'Escape' || !menu) cancelHover();
+  if (menu && !ctrl && !e.altKey) {
+    const keys = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 };
+    if (e.key in keys) { e.preventDefault(); choose(menu.chosen + keys[e.key]); return; }
+    if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); acceptItem(); return; }
+    if (e.key === 'Escape') { closeMenu(); return; }
+  }
+  if (menu && (ctrl || e.altKey)) closeMenu();
+  if (ctrl && !e.altKey && !e.shiftKey && (e.code === 'Space' || e.key === ' ')) {
+    e.preventDefault();
+    openMenu(true);
+    return;
+  }
+  // Ctrl+K belongs to the editor while it has the focus: the first key of a chord, said in its hint.
+  if (ctrl && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    e.stopPropagation();
+    chord = true;
+    hintText.textContent = 'Ctrl+K: then Ctrl+I describes the name at the caret, Ctrl+K searches';
+  }
+}, true);
+input.addEventListener('input', e => {
+  if (menu) filterMenu();
+  else if (e.inputType === 'insertText' && e.data === '.') openMenu();
+});
+input.addEventListener('keyup', e => { if (menu && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) filterMenu(); });
+input.addEventListener('click', closeMenu);
+input.addEventListener('blur', endChord);
+// A scroll of the editor or of the page hides the hover, and moves the list with its word, which
+// closes once out of view.
+function scrolled() {
+  cancelHover();
+  if (menu && inView(menu.start)) placeBox(menuBox, menu.start);
+  else closeMenu();
+}
+scroller.addEventListener('scroll', scrolled, { passive: true });
+addEventListener('scroll', scrolled, { passive: true });
+addEventListener('resize', () => { cancelHover(); closeMenu(); });
+// Esc hides the hover wherever the focus is.
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && hovered && e.target !== input) cancelHover(); });
+
 
 // ---------------------------------------------------------------- format
 // *Format* (v0.16, step 16d): the Lucid file in the editor laid out as `lucidc fmt` lays out a
@@ -724,6 +1088,8 @@ function paintFiles() {
 // Shows a file in the editor, with its own selection and scroll; the Clarity of a contract, as
 // soon as the build gives it (step 17k); the link on that file.
 function show(path) {
+  cancelHover();
+  closeMenu();
   const leaving = state.files.get(state.active);
   if (leaving) Object.assign(leaving, { start: input.selectionStart, end: input.selectionEnd, scroll: scroller.scrollTop, left: scroller.scrollLeft });
   state.active = path;
@@ -1866,7 +2232,7 @@ function paintProblems() {
     const head = `${ICONS[d.severity] ?? ''}<span class="pg-sr">${esc(d.severity)}: </span>${name}${r.at.length > 1 ? `<span class="pg-prule__n">×${r.at.length}</span>` : ''}<span class="pg-prule__msg">${inline(d.message)}</span>`;
     const id = fetchable(d);
     const after = (id ? `<button type="button" class="pg-btn pg-btn--small" data-fetch="${esc(id)}" aria-label="Fetch ${esc(id)}">Fetch</button>` : '')
-      + (d.name ? `<a class="pg-help" href="../docs/warnings/#${esc(anchorOf(d.name))}" title="${esc(d.name)}, in Warnings and lints" aria-label="${esc(d.name)}, in Warnings and lints">?</a>` : '');
+      + (d.name ? `<a class="pg-help" href="../docs/warnings/#${esc(anchorOf(d.name))}" ${NEW_TAB} title="${esc(d.name)}, in Warnings and lints (opens in a new tab)" aria-label="${esc(d.name)}, in Warnings and lints, opens in a new tab">?</a>` : '');
     const attrs = `class="pg-prule pg-prule--${esc(d.severity)}${placed.length ? '' : ' pg-prule--whole'}" data-rule="${esc(d.name ?? d.origin)}" data-severity="${esc(d.severity)}" data-origin="${esc(d.origin)}"`;
     if (!placed.length) return `<li ${attrs}><div class="pg-prule__head"><span class="pg-prule__fold"><span class="pg-chev"></span>${head}</span>${after}</div></li>`;
     const key = `r\n${f.file}\n${r.key}`, list = `pg-pr-${n++}`, open = !folded.has(key);
@@ -1899,7 +2265,7 @@ function paintProblems() {
   const lints = lintsOnOriginal().length;
   const head = $('[data-problems-head]');
   head.hidden = !lints;
-  head.innerHTML = lints ? `${esc(counted(lints, 'lint'))} on the original · <a href="../docs/warnings/">Warnings and lints</a>` : '';
+  head.innerHTML = lints ? `${esc(counted(lints, 'lint'))} on the original · <a href="../docs/warnings/" ${NEW_TAB}>Warnings and lints${NEW_TAB_SAID}</a>` : '';
   head.title = lints ? `${counted(lints, 'lint')} on the original, whose code the conversion keeps as it was` : '';
   const count = $('[data-problems-count]');
   count.textContent = all.length ? String(all.length) : '';

@@ -166,7 +166,7 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-convert__foot { display: flex; align-items: center; gap: 12px; }
 .pg-convert__docs { font-size: 0.75rem; color: var(--lx-ink-2); }
 /* The keys of the editor, said while it has the focus, over its corner. */
-.pg-editor-hint { position: absolute; right: 14px; bottom: 14px; z-index: 2; margin: 0; padding: 2px 8px; font-size: 0.6875rem; color: var(--lx-ink-3); background: var(--lx-surface); border: 1px solid var(--lx-rule); border-radius: 4px; pointer-events: none; opacity: 0; }
+.pg-editor-hint { position: absolute; right: 14px; bottom: 14px; z-index: 2; max-width: calc(100% - 28px); box-sizing: border-box; margin: 0; padding: 2px 8px; font-size: 0.6875rem; color: var(--lx-ink-3); background: var(--lx-surface); border: 1px solid var(--lx-rule); border-radius: 4px; pointer-events: none; opacity: 0; }
 .pg-source:has(.pg-input:focus) .pg-editor-hint { opacity: 1; }
 
 /* Code, in the editor and in the output: one metric for the text area and the layer under it. */
@@ -192,6 +192,37 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-mark--error { text-decoration-color: var(--lx-err); }
 .pg-mark--warning { text-decoration-color: var(--lx-warn); }
 .pg-mark--end { display: inline-block; width: 1ch; }
+/* The width of a character of the editor, measured off the window. */
+.pg-probe { position: fixed; top: 0; right: 100%; padding: 0; visibility: hidden; pointer-events: none; }
+
+/* The hover and the completion (v0.21, step 21c): raised over the editor in the top layer, so that
+   no scroller cuts them, in the page's surface, rule and shadow; code in the editor's colours. */
+.pg-hover, .pg-complete { position: fixed; inset: auto; margin: 0; box-sizing: border-box; max-width: min(36rem, calc(100vw - 16px)); overflow: auto; background: var(--lx-bg); color: var(--lx-ink-2); border: 1px solid var(--lx-rule-strong); border-radius: var(--lx-radius-s); box-shadow: var(--lx-shadow); }
+.pg-hover { width: max-content; max-height: min(20rem, 50vh); padding: 0; font: 0.8125rem/1.5 var(--lx-font); overscroll-behavior: contain; }
+.pg-hover:popover-open { opacity: 1; transition: opacity 120ms var(--lx-ease); }
+@starting-style { .pg-hover:popover-open { opacity: 0; } }
+.pg-hover > * { margin: 8px 12px; }
+.pg-hover > ul { padding-left: 1.1rem; }
+.pg-hover li + li { margin-top: 2px; }
+.pg-hover .pg-hover__code { margin: 0; padding: 7px 12px; font-size: 0.8rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--lx-surface); border-bottom: 1px solid var(--lx-rule); }
+.pg-hover .pg-hover__code:not(:first-child) { border-top: 1px solid var(--lx-rule); margin-top: 8px; }
+.pg-hover .pg-hover__code:last-child { border-bottom: 0; }
+.pg-hover code { color: var(--lx-ink); }
+.pg-hover strong { color: var(--lx-ink); font-weight: 650; }
+.pg-hover a { color: var(--lx-brand); text-underline-offset: 2px; }
+.pg-hover a:hover { color: var(--lx-brand-hover); }
+.pg-complete { min-width: 14rem; max-height: calc(8 * 28px + 10px); padding: 4px; list-style: none; font: 0.8125rem/1.2 var(--lx-mono); overscroll-behavior: contain; }
+.pg-complete [role='option'] { display: flex; align-items: baseline; gap: 16px; min-height: 28px; box-sizing: border-box; padding: 6px 8px; border-radius: 4px; white-space: nowrap; cursor: pointer; }
+.pg-complete [role='option']:hover { background: var(--lx-surface-2); }
+.pg-complete [aria-selected='true'], .pg-complete [aria-selected='true']:hover { background: var(--lx-brand-soft); }
+.pg-complete__label { flex: none; color: var(--lx-ink); }
+.pg-complete__typed { font-weight: 700; color: var(--lx-brand-strong); }
+.pg-complete__detail { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; font-size: 0.75rem; color: var(--lx-ink-3); }
+.pg-complete [aria-selected='true'] .pg-complete__detail { color: var(--lx-ink-2); }
+/* A link to the documentation opens in a new tab, so that the page keeps its state: a small mark
+   after its text, said to a screen reader in its name; not on the `?` of a warning. */
+.pg a[target='_blank']:not(.pg-help)::after { content: ''; display: inline-block; width: 0.62em; height: 0.62em; margin-left: 0.22em; vertical-align: 0.02em; background: currentColor; opacity: 0.7;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M4.5 1.5h6v6M10.5 1.5 4 8M8.5 7.5v3h-7v-7h3' fill='none' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E") center / contain no-repeat; }
 
 /* The Clarity: when the project is refused, that of the last build, greyed, said in its head. */
 .pg-output { grid-area: output; }
@@ -360,6 +391,6 @@ code.pg-prule__name { font: 600 0.75rem var(--lx-mono); }
   .pg-arg__error { grid-column: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pg-btn, .pg-file, .pg-switch button { transition: none; }
+  .pg-btn, .pg-file, .pg-switch button, .pg-hover:popover-open { transition: none; }
   .pg-form.is-fetching .pg-form__progress::before { animation: none; }
 }

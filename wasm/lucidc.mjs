@@ -13,11 +13,14 @@
 //   const {value, lucid, clarity} = lucidc.value({lucid: '100', type: 'uint128', deployer});
 //   const {formatted, diagnostics} = lucidc.format({file: 'src/Main.luc', source});
 //   const step = lucidc.import({import: 'SP….name', answers});  // next, the project or diagnostics
+//   const {markdown, range} = lucidc.hover({file: 'src/Main.luc', line: 3, column: 12});
+//   const {items, range} = lucidc.complete({file: 'src/Main.luc', text, line: 3, column: 12});
 //
 // The module imports nothing. A call that traps, a fault of the compiler, leaves its instance in
 // no known state: the call gives the fault as its entry gives its failures (`FAILED`), and the
 // next call runs in a new instance of the module, compiled once, as at the load; nothing is
-// downloaded again. `linter`, which has no failure, throws it.
+// downloaded again. `linter`, which has no failure, throws it. The new instance has not kept the
+// last build: `hover` and `complete` answer `{}` until the next one.
 export async function load(bytes) {
   const {module, instance} = await WebAssembly.instantiate(bytes, {});
   let exports = instance.exports;
@@ -65,6 +68,13 @@ export async function load(bytes) {
     // to the caller: a deployed one, the contract to fetch next given the answers so far, then the
     // files and the report; or a file.
     import: input => call('lucid_import', input),
+    // The hover of the name at a place of a file of the last build, as the language server gives
+    // it: its Markdown and its range; `{}` where there is none.
+    hover: input => call('lucid_hover', input),
+    // What may be written at a place of a file of the last build, its text as the editor holds it,
+    // as the language server proposes it: the items and the range of the word that one replaces;
+    // `{}` in a comment or a string.
+    complete: input => call('lucid_complete', input),
   };
 }
 
@@ -80,4 +90,6 @@ const FAILED = {
   lucid_edit: message => ({error: message}),
   lucid_deps: message => ({error: message}),
   lucid_value: message => ({error: message}),
+  lucid_hover: () => ({}),
+  lucid_complete: () => ({}),
 };

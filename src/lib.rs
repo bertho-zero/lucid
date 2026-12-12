@@ -2,13 +2,13 @@
 // (`validate`), the build of a project on disk, the language server and the network; without it,
 // the library is the stages of Lucid, the manifest of a project (`manifest`), what `deps add` and
 // `verify` decide (`fetch`, `verify`), the core of `import` (v0.17), what Clarinet reports, read
-// and placed (`clarinet`), the formatter (`fmt`, but its command): the playground's WebAssembly.
+// and placed (`clarinet`), the formatter (`fmt`, but its command), the hover and the completion
+// (`ide`): the playground's WebAssembly.
 #![cfg_attr(not(feature = "cli"), allow(dead_code, unused_imports))]
 mod analysis;
 mod ast;
 mod clarinet;
 mod clarity;
-#[cfg(feature = "cli")]
 mod complete;
 #[cfg(feature = "cli")]
 mod deps;
@@ -17,8 +17,8 @@ mod docs;
 mod exits;
 mod fetch;
 mod fmt;
+mod ide;
 mod import;
-#[cfg(feature = "cli")]
 mod index;
 mod lexer;
 mod lint;

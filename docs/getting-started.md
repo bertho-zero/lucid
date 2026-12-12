@@ -80,6 +80,7 @@ The [playground](https://bertho-zero.github.io/lucid/playground/) is a project i
 - **Share it.** A link carries the changes, up to 8,000 characters. *Download* gives the project, laid out as `lucidc new` writes it, which `lucidc build` builds to the same Clarity.
 - **Call a deployed contract.** *Add dependency* fetches it as `lucidc deps add` does ([Fetching a deployed contract](project.md#fetching-a-deployed-contract)). The simnet starts empty, not from the state of the contract on chain.
 - **Read the diagnostics.** *Problems* lists the errors and warnings of lucidc and Clarinet, each at its line, and links each warning to its section of [Warnings](warnings.md).
+- **Hover and complete.** The pointer on a name, or Ctrl+K then Ctrl+I at the caret, shows what an [editor](editors.md) shows: its declaration, its doc, and the errors that a function returns, with their values. Ctrl+Space, or a `.`, proposes what can be written there.
 - **Format.** Shift+Alt+F lays out the Lucid file as `lucidc fmt` does. In the editor, Tab indents; Esc, then Tab, leaves it.
 
 ## Where to go next

@@ -41,7 +41,7 @@
 // lucidc.wasm by default; CLARINET_PKG: the folder of Clarinet's check, target/clarinet/pkg by
 // default, left out when it is not built; LUCIDC and CLARINET as for the other suites)
 import assert from 'node:assert/strict';
-import {execFile, spawnSync} from 'node:child_process';
+import {execFile, spawn, spawnSync} from 'node:child_process';
 import {chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -1118,6 +1118,122 @@ function intoBoth(label, args, files, input) {
 }
 const importSorted = [...importTimes].sort((a, b) => a - b);
 
+// Hover and completion (v0.21, step 21c): `hover` and `complete`, which answer from the last build,
+// against the real `lucidc lsp`, spoken to over its standard input and output as an editor speaks to
+// it, on the examples and Esbee: each file of the project open in the server, as the page shows it;
+// at every name, the same Markdown and the same range (the server's in UTF-16, the module's in
+// characters); at every name and after every `.`, the same items, label, kind and detail. Each
+// project is built in the module first. A contract that its manifest does not list, which the
+// server analyses alone and the page leaves out of the build, is left out.
+// A client of the protocol over the standard input and output of `lucidc lsp`, in `cwd`.
+function lspClient(cwd) {
+  const child = spawn(compiler, ['lsp'], {cwd, stdio: ['pipe', 'pipe', 'inherit']});
+  let buffer = Buffer.alloc(0), id = 0;
+  const waiting = new Map(), published = new Map();
+  child.stdout.on('data', chunk => {
+    buffer = Buffer.concat([buffer, chunk]);
+    for (;;) {
+      const head = buffer.indexOf('\r\n\r\n');
+      if (head < 0) return;
+      const length = Number(/Content-Length: (\d+)/i.exec(buffer.subarray(0, head).toString())[1]);
+      if (buffer.length < head + 4 + length) return;
+      const message = JSON.parse(buffer.subarray(head + 4, head + 4 + length).toString());
+      buffer = buffer.subarray(head + 4 + length);
+      if (message.id !== undefined && waiting.has(message.id)) {
+        waiting.get(message.id)(message.result);
+        waiting.delete(message.id);
+      } else if (message.method === 'textDocument/publishDiagnostics') {
+        published.get(message.params.uri)?.();
+        published.delete(message.params.uri);
+      }
+    }
+  });
+  const send = message => {
+    const body = Buffer.from(JSON.stringify({jsonrpc: '2.0', ...message}));
+    child.stdin.write(`Content-Length: ${body.length}\r\n\r\n`);
+    child.stdin.write(body);
+  };
+  const request = (method, params) => new Promise(done => { waiting.set(++id, done); send({id, method, params}); });
+  return {
+    request,
+    // A document opened, once the server has published its diagnostics, its scope analysed.
+    open: (uri, text) => new Promise(done => {
+      published.set(uri, done);
+      send({method: 'textDocument/didOpen', params: {textDocument: {uri, languageId: 'lucid', version: 1, text}}});
+    }),
+    initialize: () => request('initialize', {processId: null, rootUri: pathToFileURL(cwd).href, capabilities: {}}).then(() => send({method: 'initialized', params: {}})),
+    stop: async () => {
+      await request('shutdown', null);
+      send({method: 'exit'});
+      await new Promise(done => child.on('exit', done));
+    },
+  };
+}
+// A place of a text, from a UTF-16 index: the server's position, and the module's line and column.
+const placeOf = (text, at) => {
+  const line = text.slice(0, at).split('\n').length - 1;
+  const character = at - (text.lastIndexOf('\n', at - 1) + 1);
+  const row = text.split('\n')[line];
+  return {lsp: {line, character}, line: line + 1, column: [...row.slice(0, character)].length + 1};
+};
+// A range of the module, in the server's positions.
+const lspRange = (text, {start, end}) => {
+  const at = ({line, column}) => ({line: line - 1, character: [...text.split('\n')[line - 1] ?? ''].slice(0, column - 1).join('').length});
+  return {start: at(start), end: at(end)};
+};
+const KINDS = {1: 'text', 3: 'function', 2: 'method', 5: 'field', 6: 'variable', 9: 'module', 10: 'property', 14: 'keyword', 21: 'constant'};
+const itemsOf = items => items ? items.map(i => [i.label, typeof i.kind === 'string' ? i.kind : KINDS[i.kind], i.detail ?? '']) : null;
+const hoverTally = {projects: 0, files: 0, names: 0, hovers: 0, completions: 0, items: 0};
+const hoverTimes = [], completeTimes = [];
+for (const where of ['lucid.json', join('corpus', 'esbee-bond-staker', 'lucid.json')]) {
+  const i = projects.findIndex(p => p.where === where);
+  const p = projects[i], input = inputs[i];
+  const problem = message => failures.push(`${where} (hover and completion): ${message}`);
+  lucidc.build(input);
+  const setup = JSON.parse(input.files['lucid.json']);
+  const listed = new Set(setup.contracts.flatMap(c => [c.source, ...(c.tests ?? [])]).map(s => relative(p.dir, join(p.dir, s))));
+  const server = lspClient(p.dir);
+  await server.initialize();
+  hoverTally.projects++;
+  for (const [file, text] of Object.entries(input.files)) {
+    const module = !text.split('\n').some(l => l.trimStart().startsWith('contract '));
+    if (!file.endsWith('.luc') || !(module || listed.has(file))) continue;
+    hoverTally.files++;
+    const uri = pathToFileURL(join(p.dir, file)).href;
+    await server.open(uri, text);
+    const names = [...text.matchAll(/[A-Za-z_][A-Za-z0-9_]*/g)].map(m => [m.index, false]);
+    const dots = [...text.matchAll(/\./g)].map(m => [m.index + 1, true]);
+    for (const [at, dot] of [...names, ...dots]) {
+      const place = placeOf(text, at);
+      const position = {textDocument: {uri}, position: place.lsp};
+      const asked = {file, line: place.line, column: place.column};
+      if (!dot) {
+        hoverTally.names++;
+        const theirs = await server.request('textDocument/hover', position);
+        const started = performance.now();
+        const ours = lucidc.hover(asked);
+        hoverTimes.push(performance.now() - started);
+        const expected = theirs && {markdown: theirs.contents.value, range: theirs.range};
+        const found = ours.markdown === undefined ? null : {markdown: ours.markdown, range: lspRange(text, ours.range)};
+        if (!isDeepStrictEqual(found, expected)) problem(`the hover of ${file}:${place.line}:${place.column} differs:\n--- lucidc lsp:\n${JSON.stringify(expected)}\n--- wasm:\n${JSON.stringify(found)}`);
+        if (found) hoverTally.hovers++;
+      }
+      const theirs = await server.request('textDocument/completion', position);
+      const started = performance.now();
+      const ours = lucidc.complete({...asked, text});
+      completeTimes.push(performance.now() - started);
+      const expected = itemsOf(theirs), found = itemsOf(ours.items);
+      if (!isDeepStrictEqual(found, expected)) problem(`the completion of ${file}:${place.line}:${place.column} differs:\n--- lucidc lsp:\n${JSON.stringify(expected)}\n--- wasm:\n${JSON.stringify(found)}`);
+      if (found) {
+        hoverTally.completions++;
+        hoverTally.items += found.length;
+      }
+    }
+  }
+  await server.stop();
+}
+const hoverSorted = [...hoverTimes].sort((a, b) => a - b), completeSorted = [...completeTimes].sort((a, b) => a - b);
+
 // A trap (v0.17): a fault of the compiler that traps in a call leaves its instance in no known
 // state; the call gives the fault as its entry gives its failures, `linter` throws it, and the
 // next call runs in a new instance of the module that `load` compiled (wasm/lucidc.mjs). The trap
@@ -1170,6 +1286,22 @@ try {
     assert.deepEqual(recovering.build(echoBuild), built, `a build after a trap in ${entry} gives another output`);
     trapTally.entries++;
   }
+  // Hover and completion (v0.21, step 21c): a trap gives `{}`, and the new instance, which has not
+  // kept the last build, answers `{}` until the next one.
+  for (const [entry, input] of [['hover', {file: 'Echo.luc', line: 2, column: 17}], ['complete', {file: 'Echo.luc', text: echoes, line: 3, column: 16}]]) {
+    recovering.build(echoBuild);
+    const before = recovering[entry](input);
+    assert.ok(Object.keys(before).length, `${entry} gives nothing after a build`);
+    const made = instances;
+    trapping = `lucid_${entry}`;
+    assert.deepEqual(recovering[entry](input), {}, `a trap in ${entry} is not given as {}`);
+    assert.equal(trapping, null, `${entry} did not reach the module`);
+    assert.equal(instances, made + 1, `a trap in ${entry} leaves the instance in use`);
+    assert.deepEqual(recovering[entry](input), {}, `${entry} answers in a new instance before its first build`);
+    assert.deepEqual(recovering.build(echoBuild), built, `a build after a trap in ${entry} gives another output`);
+    assert.deepEqual(recovering[entry](input), before, `${entry} after the next build gives another output`);
+    trapTally.entries++;
+  }
 } finally {
   Object.defineProperty(WebAssembly.Instance.prototype, 'exports', exportsDescriptor);
 }
@@ -1209,7 +1341,10 @@ console.log(`wasm: the import, ${importCasesTally.runs} imports of the ${caseFil
   `${importTally.written} projects written, the same ${importTally.files} files byte for byte and the same report (${importTally.notes} notes), ${importTally.refused} refusals with the same diagnostics · ` +
   `import: median ${importSorted[importSorted.length >> 1].toFixed(1)} ms, max ${importSorted.at(-1).toFixed(1)} ms`);
 console.log(`wasm: into a project, ${intoTally.runs} conversions by lucidc import --into and by the module: ${intoTally.converted} converted, the same files after (${intoTally.files} written or removed) and the same report, ${intoTally.refused} refused with the same diagnostics`);
-console.log(`wasm: a trap in each of the ${trapTally.entries} entries, in the instance: given as the entry gives its failures (linter thrown), the instance replaced by a new one of the module compiled once (${instances} instances), then the same call and a build as before it`);
+console.log(`wasm: hover and completion, ${hoverTally.projects} projects (the examples and Esbee), ${hoverTally.files} files open in lucidc lsp: at ${hoverTally.names} names, the same ${hoverTally.hovers} hovers, Markdown and range, and none elsewhere; ` +
+  `at those names and after each \`.\`, the same ${hoverTally.completions} completions (${hoverTally.items} items) · ` +
+  `hover: median ${ms(hoverSorted[hoverSorted.length >> 1])}, max ${ms(hoverSorted.at(-1))}; complete: median ${ms(completeSorted[completeSorted.length >> 1])}, max ${ms(completeSorted.at(-1))}`);
+console.log(`wasm: a trap in each of the ${trapTally.entries} entries, in the instance: given as the entry gives its failures (linter thrown, {} for hover and complete), the instance replaced by a new one of the module compiled once (${instances} instances), then the same call and a build as before it, hover and complete after the build`);
 if (checks) {
   const sorted = [...checks.times].sort((a, b) => a - b);
   console.log(`wasm: Clarinet's check for the playground, ${checks.bytes} bytes, ${checks.gzip} gzip, instantiation ${ms(checks.instantiated)}, its session prepared in ${ms(checks.prepared)} · ${checks.projects} projects checked as the page checks them: ` +

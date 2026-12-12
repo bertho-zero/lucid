@@ -136,12 +136,12 @@ const label = key => data.examples.find(e => e.key === key).label;
           </div>
           <div class="pg-convert__foot">
             <button type="button" class="pg-btn pg-btn--small" data-form-cancel>Cancel</button>
-            <a class="pg-convert__docs" href={`${base}docs/import/#in-the-playground`}>How converting works</a>
+            <a class="pg-convert__docs" href={`${base}docs/import/#in-the-playground`} target="_blank" rel="noopener">How converting works<span class="pg-sr">, opens in a new tab</span></a>
           </div>
           <p class="pg-form__error" id="pg-convert-error" data-form-error role="alert" hidden></p>
         </form>
       </div>
-      <p class="pg-editor-hint" id="pg-editor-hint">Tab indents; Esc, then Tab, leaves the editor</p>
+      <p class="pg-editor-hint" id="pg-editor-hint"><span data-hint>Tab indents; Ctrl+Space completes; Esc, then Tab, leaves the editor</span><span class="pg-sr">; Ctrl+K, then Ctrl+I, describes the name at the caret</span></p>
       <div class="pg-scroll" id="pg-source-panel">
         <div class="pg-stack">
           <div class="pg-gutter pg-code" aria-hidden="true" data-lines={count}>{Array.from({ length: count }, (_, i) => i + 1).join('\n')}</div>
@@ -151,6 +151,9 @@ const label = key => data.examples.find(e => e.key === key).label;
           </div>
         </div>
       </div>
+      <div class="pg-hover" id="pg-hover" role="tooltip" popover="manual" hidden data-hover></div>
+      <ul class="pg-complete" id="pg-complete" role="listbox" aria-label="Completions" popover="manual" hidden data-complete></ul>
+      <p class="pg-sr" aria-live="polite" data-editor-said></p>
     </section>
 
     <section class="pg-panel pg-output" aria-label="Clarity">
@@ -205,7 +208,7 @@ const label = key => data.examples.find(e => e.key === key).label;
         </div>
         <div class="pg-convert__foot">
           <button type="button" class="pg-btn pg-btn--small" data-form-cancel>Cancel</button>
-          <span class="pg-from__docs"><a href={`${base}docs/import/#in-the-playground`}>How converting works</a><a href={`${base}docs/project/#fetching-a-deployed-contract`}>How fetching works</a></span>
+          <span class="pg-from__docs"><a href={`${base}docs/import/#in-the-playground`} target="_blank" rel="noopener">How converting works<span class="pg-sr">, opens in a new tab</span></a><a href={`${base}docs/project/#fetching-a-deployed-contract`} target="_blank" rel="noopener">How fetching works<span class="pg-sr">, opens in a new tab</span></a></span>
         </div>
         <input type="file" accept=".clar" hidden data-clar-file>
       </form>

@@ -73,7 +73,11 @@
 // Convert all to Lucid, its mark gone with an edit that changes the interface. Convert all to Lucid
 // (step 17n), on the heading Dependencies of any project and beside the select of a narrow screen:
 // the project of Call it from Lucid converted as `lucidc import --into` converts each in turn,
-// cancelled, cancelled by a change, undone, its count. No request leaves the test.
+// cancelled, cancelled by a change, undone, its count. Hover and completion (v0.21, step 21c): the
+// hover of a function, an error constant and the standard library, by the pointer and by Ctrl+K
+// Ctrl+I, Ctrl+K the site's search outside the editor; a doc comment's HTML as text; the completion
+// after `.` and by Ctrl+Space, its keys, its undo; the links to the documentation in a new tab; a
+// problem reached centred in the editor; their times on Esbee. No request leaves the test.
 // Prints what it measured: the loads, the first compilation, a keystroke, the validations, and the
 // time from the navigation to the first validation.
 //
@@ -225,7 +229,7 @@ try {
   oneLine(exampleBar, 'the first example at 1440');
   // The keys of the editor said (WCAG 2.1.2), and targets of 24 px at least (WCAG 2.5.8).
   assert.equal(await page.locator('.pg-input').getAttribute('aria-describedby'), 'pg-editor-hint');
-  assert.equal(await page.locator('#pg-editor-hint').textContent(), 'Tab indents; Esc, then Tab, leaves the editor');
+  assert.equal(await page.locator('#pg-editor-hint').textContent(), 'Tab indents; Ctrl+Space completes; Esc, then Tab, leaves the editor; Ctrl+K, then Ctrl+I, describes the name at the caret');
   for (const box of await page.locator('[data-lang-switch] button').evaluateAll(bs => bs.map(b => b.getBoundingClientRect().height))) assert.ok(box >= 24, `a button of the switch is ${box} px high`);
   const groups = await page.locator('#pg-example optgroup').evaluateAll(gs => gs.map(g => [g.label, [...g.querySelectorAll('option')].map(o => [o.value, o.textContent])]));
   assert.deepEqual(groups, [
@@ -857,8 +861,10 @@ try {
   const lintItems = await problemsListed(lints);
   assert.equal(lintItems.length, 1, `Problems does not list the lint alone: ${JSON.stringify(lintItems)}`);
   assert.deepEqual(lintItems[0], { file: 'src/Token.luc', severity: 'warning', rule: 'clarinet:unused_const', origin: 'clarinet', message: 'constant SPARE is never used', at: lintAt, line: 'const SPARE = 5u;' });
-  // Its `?`, to the section of Warnings on the lints of Clarinet (step 17m).
+  // Its `?`, to the section of Warnings on the lints of Clarinet (step 17m), in a new tab, which
+  // its name says (step 21c).
   assert.equal(await lints.locator('[data-problems] .pg-help').getAttribute('href'), '../docs/warnings/#lints-of-clarinet');
+  assert.deepEqual(await lints.locator('[data-problems] .pg-help').evaluate(a => [a.target, a.rel, a.title, a.getAttribute('aria-label'), a.textContent]), ['_blank', 'noopener', 'clarinet:unused_const, in Warnings and lints (opens in a new tab)', 'clarinet:unused_const, in Warnings and lints, opens in a new tab', '?']);
   assert.equal(await lints.locator('.pg-layer .pg-mark--warning').allTextContents().then(t => t.join('')), 'SPARE', 'the lint is not underlined at the constant');
   assert.match(await lints.locator('[data-files] [data-path="src/Token.luc"]').textContent(), /1 warning/);
   assert.equal(await checkedLucid.getAttribute('data-state'), 'ok');
@@ -1532,7 +1538,7 @@ try {
   assert.equal(await starting.title(), 'From a Clarity contract · Playground | Lucid');
   assert.deepEqual(await starting.locator('.pg-from__ways > *').allTextContents(), ['Convert it to Lucid', 'as lucidc import writes it, the original beside it', 'Call it from Lucid', 'fetched into a new project, as a dependency']);
   assert.deepEqual(await starting.locator('.pg-from__ways .pg-btn').evaluateAll(bs => bs.map(b => [b.className.includes('pg-btn--primary'), b.getAttribute('aria-disabled')])), [[true, null], [false, null]], 'Convert it to Lucid is not the first way, or a way does not apply');
-  assert.deepEqual(await starting.locator('.pg-from__docs a').evaluateAll(as => as.map(a => [a.textContent, a.getAttribute('href')])), [['How converting works', '/lucid/docs/import/#in-the-playground'], ['How fetching works', '/lucid/docs/project/#fetching-a-deployed-contract']]);
+  assert.deepEqual(await starting.locator('.pg-from__docs a').evaluateAll(as => as.map(a => [a.textContent, a.getAttribute('href'), a.target, a.rel])), [['How converting works, opens in a new tab', '/lucid/docs/import/#in-the-playground', '_blank', 'noopener'], ['How fetching works, opens in a new tab', '/lucid/docs/project/#fetching-a-deployed-contract', '_blank', 'noopener']]);
   assert.equal(await starting.inputValue('#pg-from-input'), '');
   assert.equal(await starting.evaluate(() => document.activeElement.id), 'pg-from-input', 'the field has not the focus');
   assert.equal(await starting.inputValue('#pg-example'), 'new=clarity', 'the select is not on the command chosen');
@@ -1586,8 +1592,9 @@ try {
   assert.equal(toHiro.length, 4);
   assert.equal(await starting.evaluate(() => window.__playground.project.name), 'price-oracle', 'the project is not named after the contract');
   assert.match(await starting.locator('[data-status]').textContent(), /^Fetched price-oracle and 1 contract that it names\./);
-  assert.match(await starting.locator('[data-about]').textContent(), /^A deployed contract and those it names, to call\. Docs$/);
+  assert.match(await starting.locator('[data-about]').textContent(), /^A deployed contract and those it names, to call\. Docs, opens in a new tab$/);
   assert.equal(await starting.locator('[data-about] a').getAttribute('href'), '../docs/project/#fetching-a-deployed-contract');
+  assert.equal(await starting.locator('[data-about] a').getAttribute('target'), '_blank');
   // The title of the page, the project's name (step 17l, D5).
   assert.equal(await starting.title(), 'price-oracle · Playground | Lucid');
   const deployedProject = await starting.evaluate(() => window.__playground.project.id);
@@ -1756,6 +1763,7 @@ try {
   const ways = await converting.locator('[data-convert-form] .pg-convert__ways .pg-btn').evaluateAll(bs => bs.map(b => [b.getBoundingClientRect().width, b.className]));
   assert.ok(ways[0][0] === ways[1][0] && ways[0][1] === ways[1][1], `the two ways are not of equal weight: ${JSON.stringify(ways)}`);
   assert.equal(await converting.locator('.pg-convert__docs').getAttribute('href'), '/lucid/docs/import/#in-the-playground');
+  assert.equal(await converting.locator('.pg-convert__docs').getAttribute('target'), '_blank');
   assert.equal(await converting.evaluate(() => document.activeElement.dataset.convertHere), '', 'the focus is not on In this project');
   await converting.click('[data-convert-new]');
   await converting.waitForFunction(() => window.__playground.example.key === 'example=converted', null, { timeout: 60000 });
@@ -1780,7 +1788,7 @@ try {
   assert.ok(convertedOracle['src/PriceOracle.luc'].startsWith(`// Imported from ${ORACLE}.\n\n// Reads the feed`), convertedOracle['src/PriceOracle.luc']);
   assert.match(await converting.locator('[data-status]').textContent(), /^Converted price-oracle to a new project: 2 definitions, same interface(?: · \d+ lints? on the original)?Back to price-oracle$/);
   assert.equal(await converting.locator('[data-status]').getAttribute('data-tone'), 'ok');
-  assert.match(await converting.locator('[data-about]').textContent(), /^A contract converted to Lucid, the original beside it\. Docs$/);
+  assert.match(await converting.locator('[data-about]').textContent(), /^A contract converted to Lucid, the original beside it\. Docs, opens in a new tab$/);
   await converting.waitForFunction(() => /^#project=[a-z0-9]+&example=converted&name=price-oracle%20\(Lucid\)&edits=/.test(location.hash));
   const convertedProject = await converting.evaluate(() => window.__playground.project.id);
   assert.ok(await converting.evaluate(id => localStorage.getItem(`lucid-playground:project:${id}`), convertedProject), 'the project converted is not stored');
@@ -2143,9 +2151,10 @@ try {
   const linted = `${lintCount} lint${lintCount === 1 ? '' : 's'}`;
   assert.equal(await converting.locator('[data-status]').textContent(), `${fileResult} · ${linted} on the original`);
   assert.match(await converting.locator('[data-clarinet]').getAttribute('title'), new RegExp(`^Validated by Clarinet in [\\d.]+ ms, ${linted} on the original$`));
-  assert.equal(await converting.locator('[data-problems-head]').textContent(), `${linted} on the original · Warnings and lints`);
+  assert.equal(await converting.locator('[data-problems-head]').textContent(), `${linted} on the original · Warnings and lints, opens in a new tab`);
   assert.equal(await converting.locator('[data-problems-head]').getAttribute('title'), `${linted} on the original, whose code the conversion keeps as it was`);
   assert.equal(await converting.locator('[data-problems-head] a').getAttribute('href'), '../docs/warnings/');
+  assert.equal(await converting.locator('[data-problems-head] a').getAttribute('target'), '_blank');
   assert.match(await converting.locator('[data-files] [data-path="src/Contract.luc"]').textContent(), new RegExp(`· ${linted}$`));
   assert.deepEqual(await converting.locator('[data-contract] option').allTextContents(), ['contract', 'contract-original']);
   // The same results: the original's written with their `u`, its source the only type of its
@@ -2893,6 +2902,220 @@ try {
   const matrixTook = Date.now() - matrixStarted;
   const cellCount = [...cells.values()].reduce((n, done) => n + done.length, 0);
 
+  // 21. Hover and completion (v0.21, step 21c), from the compiler's last build. The pointer still
+  // over a function shows its signature and its errors with their values, over an error constant
+  // its value and the function that returns it, in a tooltip that the editor is described by; off
+  // the name, it goes. Ctrl+K, Ctrl+I shows it at the caret, said to a screen reader, and Esc hides
+  // it; Ctrl+K opens the site's search from outside the editor, and Ctrl+K twice from it. A doc
+  // comment's Markdown is text: an `<img>` is not an element, a link to `javascript:` not a link.
+  const ide = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
+  await ide.goto(`${playground}#example=token`);
+  await ide.locator('[data-lucid][data-state="ok"]').waitFor({ timeout: 30000 });
+  // The point of the `nth` occurrence of `needle`, `shift` characters in, from the metrics of the
+  // editor, its line brought into view.
+  const pointAt = (page, needle, shift = 1, nth = 0) => page.evaluate(([needle, shift, nth]) => {
+    const input = document.querySelector('.pg-input'), scroller = document.querySelector('.pg-source .pg-scroll');
+    let at = -1;
+    for (let i = 0; i <= nth; i++) at = input.value.indexOf(needle, at + 1);
+    at += shift;
+    const style = getComputedStyle(input), line = parseFloat(style.lineHeight), char = document.querySelector('.pg-probe').getBoundingClientRect().width / 64;
+    const before = input.value.slice(0, at), row = before.split('\n').length - 1, col = before.length - before.lastIndexOf('\n') - 1;
+    const y = parseFloat(style.paddingTop) + row * line;
+    if (y < scroller.scrollTop || y + line > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = y - scroller.clientHeight / 2;
+    const r = input.getBoundingClientRect();
+    return { x: r.left + parseFloat(style.paddingLeft) + (col + 0.5) * char, y: r.top + parseFloat(style.paddingTop) + (row + 0.5) * line, at };
+  }, [needle, shift, nth]);
+  // The text of the hover shown, as it reads, the name of a link in one piece; null when there is none.
+  const hoverShown = page => page.evaluate(() => { const b = document.querySelector('[data-hover]'); return b.matches(':popover-open') ? b.innerText.replace(/\n, opens in a new tab/g, ', opens in a new tab') : null; });
+  const pause = async (page, needle, shift) => {
+    await page.mouse.move(2, 2);
+    await page.waitForFunction(() => !document.querySelector('[data-hover]').matches(':popover-open'));
+    const p = await pointAt(page, needle, shift);
+    await page.mouse.move(p.x, p.y);
+    await page.waitForFunction(() => document.querySelector('[data-hover]').matches(':popover-open'));
+    return hoverShown(page);
+  };
+  assert.equal(await hoverShown(ide), null);
+  assert.equal(await pause(ide, 'fn mint', 4), 'public fn mint(to: principal, amount: uint): Result<bool, uint>\n\nErrors:\n\nOWNER_ONLY, (err u100)\nZERO_AMOUNT, (err u101)');
+  assert.equal(await ide.locator('[data-hover]').getAttribute('role'), 'tooltip');
+  assert.equal(await ide.locator('.pg-input').getAttribute('aria-describedby'), 'pg-editor-hint pg-hover');
+  assert.equal(await ide.locator('[data-hover] .pg-hover__code [style]').count() > 3, true, 'the signature is not coloured');
+  const mintAt = await pointAt(ide, 'fn mint', 4);
+  await ide.mouse.move(mintAt.x, mintAt.y + 160);
+  await ide.waitForFunction(() => !document.querySelector('[data-hover]').matches(':popover-open'));
+  assert.equal(await ide.locator('.pg-input').getAttribute('aria-describedby'), 'pg-editor-hint');
+  assert.equal(await pause(ide, 'OWNER_ONLY);', 2), 'const OWNER_ONLY: Result<_, uint>\n\n(err u100), returned by mint.');
+  // The standard library, its link to the site's page in a new tab.
+  assert.match(await pause(ide, 'balance_of', 2), /^asset\.balance_of\(who\)\n\nClarity: ft-get-balance, since Clarity 1/);
+  assert.deepEqual(await ide.locator('[data-hover] a').evaluateAll(as => as.map(a => [a.getAttribute('href'), a.target, a.rel, a.textContent])), [['../docs/stdlib/', '_blank', 'noopener', 'Standard library, opens in a new tab']]);
+  await ide.mouse.move(2, 2);
+  await ide.waitForFunction(() => !document.querySelector('[data-hover]').matches(':popover-open'));
+  // The keyboard, at the caret.
+  const caretOn = (page, needle, shift) => page.evaluate(([needle, shift]) => { const i = document.querySelector('.pg-input'); i.focus(); const at = i.value.indexOf(needle) + shift; i.setSelectionRange(at, at); }, [needle, shift]);
+  await caretOn(ide, 'fn count', 4);
+  await ide.keyboard.press('Control+k');
+  assert.equal(await ide.locator('[data-hint]').textContent(), 'Ctrl+K: then Ctrl+I describes the name at the caret, Ctrl+K searches');
+  await ide.keyboard.press('Control+i');
+  assert.equal(await hoverShown(ide), 'readonly fn count(who: principal): uint');
+  assert.equal(await ide.locator('[data-editor-said]').textContent(), 'readonly fn count(who: principal): uint');
+  assert.equal(await ide.locator('[data-hint]').textContent(), 'Tab indents; Ctrl+Space completes; Esc, then Tab, leaves the editor');
+  assert.equal(await ide.evaluate(() => document.querySelector('dialog.lx-search').open), false, 'Ctrl+K in the editor opened the search');
+  await ide.keyboard.press('Escape');
+  assert.equal(await hoverShown(ide), null, 'Esc does not hide the hover');
+  await ide.keyboard.press('Control+k');
+  await ide.keyboard.press('Control+k');
+  await ide.waitForFunction(() => document.querySelector('dialog.lx-search').open);
+  await ide.keyboard.press('Escape');
+  await ide.locator('[data-format]').focus();
+  await ide.keyboard.press('Control+k');
+  await ide.waitForFunction(() => document.querySelector('dialog.lx-search').open);
+  await ide.keyboard.press('Escape');
+  await ide.waitForFunction(() => !document.querySelector('dialog.lx-search').open);
+  // A doc comment written as HTML, bold, and a link that is not one: text, bold, and text.
+  const hostile = (await textOf(ide)).replace('    readonly fn count(', '    /// <img src=x onerror="window.__pwned=1"> **Counted** [run](javascript:alert(1)) [docs](https://github.com/bertho-zero/lucid/blob/main/docs/storage.md#maps)\n    readonly fn count(');
+  await rebuilt(ide, () => ide.locator('.pg-input').fill(hostile));
+  await caretOn(ide, 'fn count', 4);
+  await ide.keyboard.press('Control+k');
+  await ide.keyboard.press('Control+i');
+  assert.equal(await hoverShown(ide), 'readonly fn count(who: principal): uint\n\n<img src=x onerror="window.__pwned=1"> Counted run docs, opens in a new tab');
+  assert.deepEqual(await ide.locator('[data-hover]').evaluate(b => [b.querySelectorAll('img').length, b.querySelector('strong')?.textContent, [...b.querySelectorAll('a')].map(a => a.getAttribute('href'))]), [0, 'Counted', ['../docs/storage/#maps']]);
+  assert.equal(await ide.evaluate(() => window.__pwned), undefined);
+  await ide.keyboard.press('Escape');
+
+  // The completion: after `.` and by Ctrl+Space only, a list under the word, as the language
+  // server proposes it, filtered as the word is typed; up and down choose, Enter and Tab write the
+  // item, which one Ctrl+Z takes back; Esc closes it, and Esc then Tab still leaves the editor.
+  const listedNow = page => page.evaluate(() => { const b = document.querySelector('[data-complete]'); return b.matches(':popover-open') ? [...b.querySelectorAll('[role=option]')].map(o => `${o.getAttribute('aria-selected') === 'true' ? '> ' : ''}${o.querySelector('.pg-complete__label').textContent} · ${o.querySelector('.pg-complete__detail').textContent}`) : null; });
+  const lineNow = page => page.evaluate(() => { const i = document.querySelector('.pg-input'), at = i.selectionStart, from = i.value.lastIndexOf('\n', at - 1) + 1; return i.value.slice(from, i.value.indexOf('\n', at)); });
+  await caretOn(ide, 'return mints[who] ?? 0;', 'return mints[who] ?? 0;'.length);
+  await ide.keyboard.press('Enter');
+  await ide.keyboard.type('let s');
+  assert.equal(await listedNow(ide), null, 'a letter opens the list');
+  await ide.keyboard.type(' = tx.');
+  assert.deepEqual(await listedNow(ide), ['> sender · tx.sender', 'sponsor · tx.sponsor']);
+  assert.equal(await ide.locator('[data-complete]').getAttribute('role'), 'listbox');
+  assert.deepEqual(await ide.locator('.pg-input').evaluate(i => ['aria-activedescendant', 'aria-controls', 'aria-autocomplete'].map(a => i.getAttribute(a))), ['pg-complete-0', 'pg-complete', 'list']);
+  assert.equal(await ide.locator('[data-editor-said]').textContent(), '2 completions; up and down to choose, Enter or Tab to write it, Escape to close.');
+  await ide.keyboard.press('ArrowDown');
+  assert.deepEqual(await listedNow(ide), ['sender · tx.sender', '> sponsor · tx.sponsor']);
+  assert.equal(await ide.locator('.pg-input').getAttribute('aria-activedescendant'), 'pg-complete-1');
+  await ide.keyboard.type('se');
+  assert.deepEqual(await listedNow(ide), ['> sender · tx.sender']);
+  await ide.keyboard.press('Enter');
+  assert.equal(await lineNow(ide), '        let s = tx.sender');
+  assert.equal(await listedNow(ide), null);
+  assert.equal(await ide.locator('.pg-input').getAttribute('aria-activedescendant'), null);
+  await ide.keyboard.press('Control+z');
+  assert.equal(await lineNow(ide), '        let s = tx.se', 'Ctrl+Z does not take the item back');
+  await ide.keyboard.type('nder;');
+  await ide.keyboard.press('Enter');
+  await ide.keyboard.type('let t = MI');
+  await ide.keyboard.press('Control+Space');
+  assert.deepEqual(await listedNow(ide), ['> mints · map mints: Map<principal, uint>', 'mint · public fn mint(to: principal, amount: uint): Result<bool, uint>']);
+  await ide.keyboard.press('Escape');
+  assert.equal(await listedNow(ide), null, 'Esc does not close the list');
+  await ide.keyboard.press('Control+Space');
+  await ide.keyboard.press('ArrowUp');
+  await ide.keyboard.press('Tab');
+  assert.equal(await lineNow(ide), '        let t = mint', 'Tab does not write the item, over a word of another case');
+  await ide.keyboard.type(' ');
+  await ide.keyboard.press('Control+Space');
+  assert.ok((await listedNow(ide)).length > 10, 'Ctrl+Space proposes the names in scope');
+  await ide.keyboard.type('(');
+  assert.equal(await listedNow(ide), null, 'the list stays once the word ends');
+  await ide.keyboard.press('Control+Space');
+  await ide.keyboard.press('Escape');
+  await ide.keyboard.press('Tab');
+  assert.notEqual(await ide.evaluate(() => document.activeElement.className), 'pg-code pg-input', 'Esc, then Tab, does not leave the editor');
+  // The list and the hover within a narrow window, over its scrollers.
+  await ide.setViewportSize({ width: 390, height: 800 });
+  await caretOn(ide, 'let t = mint', 'let t = mint'.length);
+  await ide.keyboard.press('Control+Space');
+  for (const box of ['[data-complete]']) {
+    const r = await ide.locator(box).evaluate(b => { const r = b.getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom]; });
+    assert.ok(r[0] >= 0 && r[1] <= 390 && r[2] >= 0 && r[3] <= 800, `${box} outside the window: ${r}`);
+  }
+  await ide.keyboard.press('Escape');
+  await ide.close();
+
+  // A jump to a place (a problem clicked or reached by the keyboard, Format's first error): its
+  // line centred when it is out of view, as an editor goes to a problem, left where it is when it is
+  // well inside, its start in view across; typing scrolls the least.
+  const jumps = await fresh('#example=token');
+  const filler = Array.from({ length: 120 }, (_, i) => `    // ${i}`).join('\n');
+  const chain = Array.from({ length: 40 }, (_, i) => `let x${i} = ${i ? `x${i - 1}` : '1'};`).join(' ');
+  const long = `contract Token {\n    readonly fn first(): uint {\n        let unused_top = 1;\n        return 0;\n    }\n${filler}\n    readonly fn wide(): uint {\n        ${chain} let unused_far = x39;\n        return 0;\n    }\n${filler}\n    readonly fn last(): uint {\n        let unused_bottom = 1;\n        return 0;\n    }\n}\n`;
+  await rebuilt(jumps, () => jumps.locator('.pg-input').fill(long));
+  await jumps.click('[data-bottom="problems"]');
+  const placed = () => jumps.evaluate(() => {
+    const input = document.querySelector('.pg-input'), s = document.querySelector('.pg-source .pg-scroll');
+    const style = getComputedStyle(input), line = parseFloat(style.lineHeight), char = document.querySelector('.pg-probe').getBoundingClientRect().width / 64, side = document.querySelector('.pg-gutter').offsetWidth;
+    const before = input.value.slice(0, input.selectionStart), row = before.split('\n').length - 1, col = before.length - before.lastIndexOf('\n') - 1;
+    const y = parseFloat(style.paddingTop) + row * line, x = side + parseFloat(style.paddingLeft) + col * char;
+    return { at: (y + line / 2 - s.scrollTop) / s.clientHeight, across: x >= s.scrollLeft + side && x + 10 * char <= s.scrollLeft + s.clientWidth, top: s.scrollTop, selected: input.value.slice(input.selectionStart, input.selectionEnd), focused: document.activeElement === input };
+  });
+  const scrollTo = (top, left = 0) => jumps.evaluate(([top, left]) => { const s = document.querySelector('.pg-source .pg-scroll'); s.scrollTop = top; s.scrollLeft = left; }, [top, left]);
+  const problemRows = jumps.locator('[data-problems] [data-problem]');
+  assert.equal(await problemRows.count(), 3);
+  for (const start of [0, 1e6]) {
+    await scrollTo(start);
+    await problemRows.nth(1).click();
+    const far = await placed();
+    assert.ok(Math.abs(far.at - 0.5) < 0.05 && far.across && far.selected === 'unused_far' && far.focused, `the far problem is not centred and in view across: ${JSON.stringify(far)}`);
+    await scrollTo(start);
+    await problemRows.nth(2).click();
+    const bottom = await placed();
+    assert.ok(bottom.at > 0.5 && bottom.at < 0.95 && bottom.across && bottom.selected === 'unused_bottom', `the last problem is not in view: ${JSON.stringify(bottom)}`);
+    await scrollTo(start, 2000);
+    await problemRows.nth(0).focus();
+    await jumps.keyboard.press('Enter');
+    const top = await placed();
+    assert.ok(top.at < 0.5 && top.top === 0 && top.across && top.selected === 'unused_top', `the first problem is not in view: ${JSON.stringify(top)}`);
+  }
+  const inside = await jumps.evaluate(() => { const s = document.querySelector('.pg-source .pg-scroll'), line = parseFloat(getComputedStyle(document.querySelector('.pg-input')).lineHeight); s.scrollTop = 12 + 126 * line - 0.35 * s.clientHeight; return s.scrollTop; });
+  await problemRows.nth(1).click();
+  assert.equal((await placed()).top, inside, 'a problem well inside the view scrolls it');
+  await jumps.evaluate(() => { const i = document.querySelector('.pg-input'); i.setSelectionRange(i.value.length, i.value.length); document.querySelector('.pg-source .pg-scroll').scrollTop = 0; });
+  await jumps.keyboard.type('x');
+  assert.ok((await placed()).at > 0.9, 'typing at the end does not keep the least scroll');
+  // Format's first error, centred too.
+  const unformatted = long.replace('        let unused_bottom = 1;', '        let unused_bottom = 1 +;');
+  await jumps.locator('.pg-input').fill(unformatted);
+  await scrollTo(0);
+  await jumps.click('[data-format]');
+  const formatError = await placed();
+  assert.ok(formatError.at > 0.5 && formatError.at < 0.95 && formatError.focused, `Format's first error is not in view: ${JSON.stringify(formatError)}`);
+  await jumps.close();
+
+  // The hover and the completion on Esbee (corpus/esbee-bond-staker), its contracts in src/: from
+  // the key to the next frame, the box drawn, and in the module.
+  const esbee = JSON.parse(read('corpus/esbee-bond-staker/lucid.json'));
+  const esbeeEdits = { 'src/Token.luc': null, 'lucid.json': `${JSON.stringify({ contracts: esbee.contracts.map(c => ({ name: c.name, source: `src/${c.source}` })), dependencies: [{ name: esbee.dependencies[0].name, source: 'deps/sbtc-withdrawal.clar' }] }, null, 2)}\n` };
+  for (const c of esbee.contracts) esbeeEdits[`src/${c.source}`] = read(`corpus/esbee-bond-staker/${c.source}`);
+  for (const ext of ['clar', 'json']) esbeeEdits[`deps/sbtc-withdrawal.${ext}`] = read(`corpus/deps/sbtc-withdrawal.${ext}`);
+  const staker = await fresh(`#example=token&edits=${packed(esbeeEdits)}&file=src/BondStaker.luc`);
+  assert.deepEqual(await built(staker).then(o => o.diagnostics), []);
+  const stakerText = await textOf(staker);
+  const ideTimes = { hover: [], complete: [], hoverModule: [], completeModule: [] };
+  for (const m of [...stakerText.matchAll(/\b(get_[a-z_]+|ERR_[A-Z_]+|tx\.sender|block\.height)\b/g)].slice(0, 40)) {
+    for (const [what, keys] of [['hover', [{ key: 'k', code: 'KeyK' }, { key: 'i', code: 'KeyI' }]], ['complete', [{ key: ' ', code: 'Space' }]]]) {
+      ideTimes[what].push(await staker.evaluate(async ([at, keys]) => {
+        const input = document.querySelector('.pg-input');
+        input.focus();
+        input.setSelectionRange(at, at);
+        const started = performance.now();
+        for (const k of keys) input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ctrlKey: true, ...k }));
+        await new Promise(done => requestAnimationFrame(() => done()));
+        return performance.now() - started;
+      }, [m.index + 1, keys]));
+      ideTimes[`${what}Module`].push(await staker.evaluate(what => window.__playground.timings[what], what));
+      await staker.keyboard.press('Escape');
+    }
+  }
+  assert.ok(ideTimes.hoverModule.every(Boolean) && ideTimes.completeModule.every(Boolean), 'a hover or a completion on Esbee gave nothing');
+  const median = values => [...values].sort((a, b) => a - b)[values.length >> 1];
+  await staker.close();
+
   const timings = await page.evaluate(() => window.__playground.timings);
   assert.deepEqual(errors, [], 'errors in the page');
   assert.deepEqual(outside, [], 'requests outside the site');
@@ -2913,7 +3136,9 @@ try {
     `a contract formatted as lucidc fmt formats it by the button (${formatModule.toFixed(1)} ms in the module, ${t(formatTook)} for the click), the caret at its token, carried by the draft and a link, undone by Ctrl+Z and by Undo, formatted by Shift+Alt+F, a formatted file left as it is, a syntax error refused as lucidc fmt refuses it, no Format for lucid.json and a Clarity file · ` +
     `ready in ${t(ready)} (compiler and data ${t(timings.load)}, first build ${t(timings.firstCompile)} after the navigation), a build ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), ` +
     `Clarinet's check loaded in ${t(checkLoad)}, then the SDK in ${t(sdkLoad)} while the check validates (on the button, nothing held back), a validation ${t(token1.took)} (the SIP traits and the token checked, then given to lucidc), ${t(market.took)} for the marketplace, ` +
-    `the token validated ${t(firstValidated)} after the navigation (the session of the check prepared in ${t(preparedIn)} while Clarinet loaded, the first validation ${shownFirst.took.toFixed(1)} ms)`);
+    `the token validated ${t(firstValidated)} after the navigation (the session of the check prepared in ${t(preparedIn)} while Clarinet loaded, the first validation ${shownFirst.took.toFixed(1)} ms) · ` +
+    `the hover of a function with its errors, an error constant with its value and the standard library with its link in a new tab, by the pointer and by Ctrl+K Ctrl+I, a doc comment's HTML as text, Ctrl+K the search outside the editor and twice in it; the completion after . and by Ctrl+Space, filtered, chosen by the arrows, written by Enter and Tab and taken back by one Ctrl+Z, closed by Esc, Esc then Tab leaving the editor, within 390 pixels; a problem out of view centred, one well inside left where it is, the far right in view, by a click, by Enter and Format's first error, typing scrolling the least; ` +
+    `on Esbee, a hover in ${median(ideTimes.hover).toFixed(1)} ms from the keys to the next frame (${median(ideTimes.hoverModule).toFixed(1)} in the module), a completion in ${median(ideTimes.complete).toFixed(1)} ms (${median(ideTimes.completeModule).toFixed(1)} in the module), medians of ${ideTimes.hover.length}`);
 } finally {
   await browser.close();
   server.close();

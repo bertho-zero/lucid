@@ -150,22 +150,39 @@
 // prints for the dependencies.
 // Nothing is decided before every contract is fetched and checked.
 //
-// In WebAssembly (wasm/build.sh), ten functions: `lucid_alloc(len)` gives a buffer for the input,
-// `lucid_compile(ptr, len)`, `lucid_build(ptr, len)`, `lucid_edit(ptr, len)`, `lucid_deps(ptr,
-// len)`, `lucid_linter(ptr, len)`, `lucid_value(ptr, len)`, `lucid_format(ptr, len)` and
-// `lucid_import(ptr, len)` take it and return a buffer, a length of 4 bytes, little endian, then
-// the output, which `lucid_free(ptr, 4 + length)` releases (wasm/lucidc.mjs).
+// `hover` and `complete`, the hover and the completion of the language server (v0.21, step 21c),
+// the same functions (ide.rs), from what the last `build` kept: the files it was given, the index
+// of each file that its analysis read, and where its contracts and dependencies are. Input, JSON:
+//   {"file": "src/Token.luc", "line": 3, "column": 12, "text": "contract Token { … }"}
+// a place of a file of the build, its line and its column from 1, the column in characters, as
+// the ranges of the diagnostics count them; `text`, the file as the editor holds it, which may be
+// ahead of the build (optional for `hover`). Output, JSON: for `hover`,
+//   {"markdown": "```lucid\npublic fn mint(…)…", "range": {"start": {…}, "end": {…}}}
+// the Markdown of the language server and the range of the name; for `complete`,
+//   {"items": [{"label": "sender", "kind": "property", "detail": "tx.sender"}, …], "range": …}
+// what may be written there, and the range of the word being written, which an item replaces; `{}`
+// where there is nothing, before the first build, and in a comment or a string for `complete`.
+//
+// In WebAssembly (wasm/build.sh), twelve functions: `lucid_alloc(len)` gives a buffer for the
+// input, `lucid_compile(ptr, len)`, `lucid_build(ptr, len)`, `lucid_edit(ptr, len)`,
+// `lucid_deps(ptr, len)`, `lucid_linter(ptr, len)`, `lucid_value(ptr, len)`, `lucid_format(ptr,
+// len)`, `lucid_import(ptr, len)`, `lucid_hover(ptr, len)` and `lucid_complete(ptr, len)` take it
+// and return a buffer, a length of 4 bytes, little endian, then the output, which
+// `lucid_free(ptr, 4 + length)` releases (wasm/lucidc.mjs).
 use crate::clarinet::{self, Reported};
-use crate::diagnostics::{Diagnostic, Failure, Severity, Stage};
+use crate::diagnostics::{Diagnostic, Failure, Position, Severity, Stage};
+use crate::index::{Deployed, Index};
 use crate::types::{self, Ty};
 use crate::value;
 use crate::{
-    clarity_version, compile_input, docs, fetch, manifest, modules, names, reference, warnings_of,
-    Contract, EPOCH,
+    analysis, clarity_version, compile_input, docs, fetch, ide, manifest, modules, names,
+    reference, warnings_of, Contract, EPOCH,
 };
 use serde::Deserialize;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1003,6 +1020,7 @@ fn build_project(
     for (file, text) in &project.files {
         modules.sources.open(Path::new(file), text.as_str());
     }
+    given(&project.files);
     let manifest = Path::new(&project.manifest);
     let root = manifest.parent().unwrap_or(Path::new(""));
     let (mut contracts, setup) = match project_contracts(manifest, &mut modules) {
@@ -1127,16 +1145,158 @@ fn project_contracts(
         .read(path)
         .map_err(|e| Stage::Project.fail(format!("{}: {e}", path.display())))?;
     let setup = manifest::setup(path, &text, None, false)?;
-    let parsed = crate::gathered(manifest::read(&setup, modules))?;
-    let contracts = crate::compile(
+    // As lib.rs compiles them (`gathered`, `compile`), the analysis kept for the hover and the
+    // completion on the way (`keep`). When a contract does not parse, the build fails with the
+    // errors of each one, and the others are analysed for the hover and the completion alone,
+    // knowing it by its name, as the language server analyses them.
+    let read = manifest::read(&setup, modules);
+    let names: Vec<String> = (setup.contracts.iter().zip(&read))
+        .filter(|(_, r)| r.is_err())
+        .map(|((name, _), _)| name.clone())
+        .collect();
+    let (parsed, failed): (Vec<_>, Vec<_>) = read.into_iter().partition(Result::is_ok);
+    let parsed: Vec<crate::Parsed> = parsed.into_iter().flatten().collect();
+    let failure = crate::gathered(failed).err();
+    let unread = if failure.is_some() { names } else { vec![] };
+    let places = (setup.deps.iter().cloned())
+        .chain(parsed.iter().map(|p| (p.name.clone(), p.path.clone())))
+        .collect();
+    let analysed = analysis::analyse(
         parsed,
+        &unread,
         &setup.deps,
         setup.version,
         Some(&setup),
-        modules,
-        usize::MAX,
-    )?;
+        &modules.sources,
+    );
+    keep(analysed.as_deref().ok(), places);
+    if let Some(failure) = failure {
+        return Err(failure);
+    }
+    let contracts = analysis::outcome(analysed?, &modules.warnings, usize::MAX)?;
     Ok((contracts, setup))
+}
+
+// What the last build kept (v0.21, step 21c), which `hover` and `complete` read as the language
+// server reads its own (ide.rs): the files of the project, as `build` gave them; the index of each
+// file that its analysis read, with the text it read, one that the analysis did not reach keeping
+// that of its last analysis, so that a line being typed completes from it; and where its
+// contracts and dependencies are, by their names. Each path as the page names it, `./` and `..`
+// folded. A new instance of the module, after a trap, has nothing until its first build.
+#[derive(Default)]
+struct Kept {
+    texts: BTreeMap<PathBuf, String>,
+    indexes: BTreeMap<PathBuf, (String, Rc<Index>)>,
+    places: BTreeMap<String, PathBuf>,
+}
+thread_local! {
+    static KEPT: RefCell<Kept> = RefCell::default();
+}
+impl ide::Workspace for Kept {
+    fn text(&self, path: &Path) -> Option<String> {
+        self.texts.get(&plain(path)).cloned()
+    }
+    fn analysed(&self, path: &Path) -> Option<(String, Rc<Index>)> {
+        self.indexes.get(&plain(path)).cloned()
+    }
+    fn place(&self, _: &Path, contract: &Deployed) -> Option<PathBuf> {
+        let id = match &contract.address {
+            Some(address) => format!("{address}.{}", contract.name),
+            None => contract.name.clone(),
+        };
+        self.places.get(&id).cloned()
+    }
+}
+// A path with its `.` and its `name/..` folded, as the page names the files (project.js, `plain`).
+fn plain(path: &Path) -> PathBuf {
+    let mut out: Vec<&std::ffi::OsStr> = vec![];
+    for step in path.iter() {
+        match step.to_str() {
+            Some(".") => {}
+            Some("..") if out.last().is_some_and(|last| *last != "..") => {
+                out.pop();
+            }
+            _ => out.push(step),
+        }
+    }
+    out.iter().collect()
+}
+// The files of a build, kept before it reads them; the index of a file that it does not hold
+// goes.
+fn given(files: &BTreeMap<String, String>) {
+    KEPT.with_borrow_mut(|kept| {
+        kept.texts = (files.iter())
+            .map(|(path, text)| (plain(Path::new(path)), text.clone()))
+            .collect();
+        let texts = &kept.texts;
+        kept.indexes.retain(|path, _| texts.contains_key(path));
+        kept.places.clear();
+    });
+}
+// What the analysis of a build gives: the index of each file analysed, and the contracts read
+// and the dependencies by their names.
+fn keep(analysed: Option<&[analysis::Analysed]>, places: Vec<(String, PathBuf)>) {
+    let indexes = analysed.map(ide::indexes).unwrap_or_default();
+    KEPT.with_borrow_mut(|kept| {
+        for (path, text, index) in indexes {
+            kept.indexes.insert(plain(&path), (text, Rc::new(index)));
+        }
+        kept.places = (places.into_iter())
+            .map(|(name, path)| (name, plain(&path)))
+            .collect();
+    });
+}
+
+// The input of `hover` and `complete`: a place in a file of the last build, its line and column
+// from 1, the column in characters; and the text of the file in the editor, which may be ahead of
+// the build (optional for `hover`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Asked {
+    file: String,
+    line: usize,
+    column: usize,
+    text: Option<String>,
+}
+// The path asked, its text and the byte of the place, the text given kept for the file.
+fn asked(input: &str) -> Option<(PathBuf, String, usize)> {
+    let asked = serde_json::from_str::<Asked>(input).ok()?;
+    let path = plain(Path::new(&asked.file));
+    let text = KEPT.with_borrow_mut(|kept| match asked.text {
+        Some(text) if kept.texts.contains_key(&path) => {
+            kept.texts.insert(path.clone(), text.clone());
+            Some(text)
+        }
+        _ => kept.texts.get(&path).cloned(),
+    })?;
+    let at = Position::at_line(&text, asked.line, asked.column).offset;
+    Some((path, text, at))
+}
+// A range of a text, as the diagnostics give theirs.
+fn range(text: &str, at: usize, end: usize) -> serde_json::Value {
+    serde_json::json!({ "start": Position::of(text, at), "end": Position::of(text, end) })
+}
+// The output of `hover` for an input, both JSON: the hover of the name at the place, as the
+// language server gives it, and its range; `{}` when there is none.
+pub fn hover(input: &str) -> String {
+    let found = asked(input).and_then(|(path, text, at)| {
+        let found = KEPT.with_borrow(|kept| ide::hover(kept, &path, at))?;
+        Some(serde_json::json!({ "markdown": found.markdown, "range": range(&text, found.at, found.end) }))
+    });
+    found.map_or_else(|| "{}".to_owned(), |found| found.to_string())
+}
+// The output of `complete` for an input, both JSON: what may be written at the place, as the
+// language server proposes it, and the range of the word being written, which an item replaces;
+// `{}` in a comment or a string.
+pub fn complete(input: &str) -> String {
+    let found = asked(input).and_then(|(path, text, at)| {
+        let (start, items) = KEPT.with_borrow(|kept| ide::completion(kept, &path, &text, at))?;
+        let items: Vec<serde_json::Value> = (items.into_iter())
+            .map(|i| serde_json::json!({ "label": i.label, "kind": i.kind.name(), "detail": i.detail }))
+            .collect();
+        Some(serde_json::json!({ "items": items, "range": range(&text, start, at) }))
+    });
+    found.map_or_else(|| "{}".to_owned(), |found| found.to_string())
 }
 
 // The functions of the WebAssembly module.
@@ -1179,6 +1339,14 @@ mod exports {
     #[no_mangle]
     pub extern "C" fn lucid_import(ptr: *mut u8, len: usize) -> *mut u8 {
         reply(ptr, len, super::import)
+    }
+    #[no_mangle]
+    pub extern "C" fn lucid_hover(ptr: *mut u8, len: usize) -> *mut u8 {
+        reply(ptr, len, super::hover)
+    }
+    #[no_mangle]
+    pub extern "C" fn lucid_complete(ptr: *mut u8, len: usize) -> *mut u8 {
+        reply(ptr, len, super::complete)
     }
     // The output of `entry` for the input at `ptr`, after its length.
     fn reply(ptr: *mut u8, len: usize, entry: fn(&str) -> String) -> *mut u8 {
@@ -2070,5 +2238,107 @@ mod tests {
                 .unwrap()
                 .starts_with("the input of the playground: "));
         }
+    }
+
+    // The hover and the completion (v0.21, step 21c), from what the last build kept: nothing
+    // before a build; then the hover of a function with its errors and of an error constant with
+    // its value, at their ranges, `./` folded in the path; a text ahead of the build, read for the
+    // hover and completed from the last analysis while it does not parse; a contract that does not
+    // parse, the other analysed knowing it by its name; a file that the build does not hold, nothing
+    // in a comment, an input that is not the playground's; a build without the file, and a new
+    // instance of the module, which have nothing.
+    #[test]
+    fn hover_and_completion_answer_from_the_last_build() {
+        let ask = |entry: fn(&str) -> String, input: serde_json::Value| -> serde_json::Value {
+            serde_json::from_str(&entry(&input.to_string())).expect("JSON")
+        };
+        let at = |file: &str, line: usize, column: usize| serde_json::json!({"file": file, "line": line, "column": column});
+        let vault =
+            "contract Vault {\n    const ERR_ZERO = err(100);\n\n    /// Takes [amount].\n    \
+                     public fn take(amount: uint): Result<bool, uint> {\n        \
+                     require(amount > 0, ERR_ZERO);\n        return ok(true);\n    }\n}\n";
+        let user =
+            "import vault from .vault;\n\ncontract User {\n    public fn run(): Result<bool, \
+                    uint> {\n        return vault.take(1);\n    }\n}\n";
+        let manifest = r#"{"contracts": [{"name": "vault", "source": "./src/Vault.luc"}, {"name": "user", "source": "src/User.luc"}]}"#;
+        let files = serde_json::json!({"lucid.json": manifest, "src/Vault.luc": vault, "src/User.luc": user});
+        assert_eq!(
+            ask(hover, at("src/Vault.luc", 5, 16)),
+            serde_json::json!({})
+        );
+        assert!(built(serde_json::json!({ "files": files }))["diagnostics"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        let take = "```lucid\npublic fn take(amount: uint): Result<bool, uint>\n```\n\nTakes \
+                    `amount`.\n\nErrors:\n\n- `ERR_ZERO`, `(err u100)`";
+        let found = ask(hover, at("src/Vault.luc", 5, 16));
+        assert_eq!(found["markdown"], take);
+        let range = &found["range"];
+        assert_eq!(
+            (&range["start"]["line"], &range["start"]["column"]),
+            (&5.into(), &15.into())
+        );
+        assert_eq!(
+            (&range["end"]["line"], &range["end"]["column"]),
+            (&5.into(), &19.into())
+        );
+        assert_eq!(ask(hover, at("./src/User.luc", 5, 23))["markdown"], take);
+        assert_eq!(
+            ask(hover, at("src/Vault.luc", 2, 12))["markdown"],
+            "```lucid\nconst ERR_ZERO: Result<_, uint>\n```\n\n`(err u100)`, returned by `take`."
+        );
+        // A line being typed in User.luc, ahead of the build: the functions of the vault, then,
+        // built, the same from the analysis kept.
+        let typing = user.replace("return vault.take(1);", "vault.");
+        let mut asked = at("src/User.luc", 5, 15);
+        asked["text"] = typing.as_str().into();
+        let labels = |found: &serde_json::Value| -> Vec<String> {
+            let items = found["items"].as_array().unwrap().iter();
+            items
+                .map(|i| i["label"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let found = ask(complete, asked.clone());
+        assert_eq!(labels(&found), ["take"]);
+        assert_eq!(found["items"][0]["kind"], "function");
+        assert_eq!(found["range"]["start"], found["range"]["end"]);
+        let mut changed = files.clone();
+        changed["src/User.luc"] = typing.as_str().into();
+        assert!(
+            !built(serde_json::json!({ "files": changed }))["diagnostics"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(labels(&ask(complete, asked)), ["take"]);
+        assert_eq!(ask(hover, at("src/Vault.luc", 5, 16))["markdown"], take);
+        // In a comment, nothing; a file that the build does not hold, and an input that is not
+        // the playground's, nothing.
+        let mut asked = at("src/Vault.luc", 1, 3);
+        asked["text"] = format!("// vault.\n{vault}").into();
+        assert_eq!(ask(complete, asked), serde_json::json!({}));
+        assert_eq!(ask(hover, at("src/Other.luc", 1, 1)), serde_json::json!({}));
+        assert_eq!(
+            ask(hover, serde_json::json!({"file": "src/Vault.luc"})),
+            serde_json::json!({})
+        );
+        // A new instance of the module: nothing until its first build, then the vault analysed
+        // while the other contract does not parse.
+        let fresh = std::thread::spawn(move || {
+            let before = ask(hover, at("src/Vault.luc", 5, 16));
+            built(serde_json::json!({ "files": changed }));
+            (before, ask(hover, at("src/Vault.luc", 5, 16)))
+        });
+        let (before, after) = fresh.join().unwrap();
+        assert_eq!(before, serde_json::json!({}));
+        assert_eq!(after["markdown"], take);
+        // A build without the file: its analysis goes with it.
+        let alone = serde_json::json!({"lucid.json": r#"{"contracts": [{"name": "user", "source": "src/User.luc"}]}"#, "src/User.luc": user});
+        built(serde_json::json!({ "files": alone }));
+        assert_eq!(
+            ask(hover, at("src/Vault.luc", 5, 16)),
+            serde_json::json!({})
+        );
     }
 }

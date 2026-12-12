@@ -261,6 +261,9 @@ export function fileOptions(files, active, problems = new Map()) {
 }
 // What an example is, as the list of files introduces it (lib/playground.mjs writes it, for a
 // template its id in `lucidc new`): two lines at most, the whole in its title; `code` spans for
-// its backquotes, and a link to the documentation, `[Docs](../docs/import/#…)`.
+// its backquotes, and a link to the documentation, `[Docs](../docs/import/#…)`, in a new tab, as
+// every link of the playground to the documentation, so that the page keeps its state.
+export const NEW_TAB = 'target="_blank" rel="noopener"';
+export const NEW_TAB_SAID = '<span class="pg-sr">, opens in a new tab</span>';
 export const about = example => esc(example.what).replace(/`([^`]+)`/g, '<code>$1</code>')
-  .replace(/\[([^\]]+)\]\((\.\.\/docs\/[\w/#-]+)\)/g, '<a href="$2">$1</a>');
+  .replace(/\[([^\]]+)\]\((\.\.\/docs\/[\w/#-]+)\)/g, `<a href="$2" ${NEW_TAB}>$1${NEW_TAB_SAID}</a>`);

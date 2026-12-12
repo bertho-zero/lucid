@@ -54,6 +54,21 @@ pub enum Kind {
     Variable,
     Constant,
 }
+impl Kind {
+    // Its name, as the playground gives it (playground.rs, `complete`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Keyword => "keyword",
+            Kind::Module => "module",
+            Kind::Function => "function",
+            Kind::Method => "method",
+            Kind::Field => "field",
+            Kind::Property => "property",
+            Kind::Variable => "variable",
+            Kind::Constant => "constant",
+        }
+    }
+}
 #[derive(Clone, Debug)]
 pub struct Item {
     pub label: String,
