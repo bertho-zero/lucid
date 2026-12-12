@@ -639,7 +639,7 @@ try {
   const shown = [...agents.matchAll(/<pre class="lx-xchg__json"><code>([\s\S]*?)<\/code><\/pre>/g)]
     .map(m => [...m[1].matchAll(/<span class="lx-xchg__j" style="--i:(\d+)">([\s\S]*?)<\/span>(?=<span class="lx-xchg__j"|$)/g)].map(l => ' '.repeat(+l[1]) + decode(l[2])).join('\n'));
   assert.deepEqual(shown, [excerptText(excerpt(mcpSearch, 'search')), excerptText(excerpt(mcpFirst, 'check')), excerptText(excerpt(mcpSecond, 'check'))], 'the results of the home are not what lucidc mcp answers');
-  assert.ok(shown.every(r => !/"(?:range|rendered|suggestions|markdown|snippet)"/.test(r)) && shown[1].includes(`"name": "${EXCHANGE.expect.warning}"`), 'the results of the home are not the parts that they say');
+  assert.ok(shown.every(r => !/"(?:range|rendered|suggestions|snippet)"/.test(r)) && shown[0].includes(`"id": "${EXCHANGE.expect.section}"`) && shown[1].includes(`"name": "${EXCHANGE.expect.warning}"`) && shown[1].includes(EXCHANGE.expect.fix), 'the results of the home are not the parts that they say');
   assert.ok(agents.includes(`<a class="j-u j-h" href="/lucid/docs/warnings/#${EXCHANGE.expect.warning}">&quot;https://bertho-zero.github.io/lucid/docs/warnings/#${EXCHANGE.expect.warning}&quot;</a>`), 'the address of the warning is not linked on the site');
   const codeLines = cls => [...agents.matchAll(new RegExp(`<span class="line${cls}" data-ln="(\\d+)">([\\s\\S]*?)</span>(?=<span class="line|</code>)`, 'g'))].map(m => [+m[1], decode(m[2])]);
   assert.deepEqual(codeLines(''), exchangeSources.written.replace(/\n$/, '').split('\n').map((l, i) => [i + 1, l || ' ']), 'the contract of the home is not the one checked');

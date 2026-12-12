@@ -37,9 +37,9 @@ export const home = {
     lede: 'Through `lucidc mcp`, an agent reads the documentation of your compiler’s version and checks each edit.',
     head: 'An agent and lucidc mcp',
     steps: [
-      'The agent looks up a Solidity name.',
+      'The agent looks up how to define a token.',
       'It writes a token transfer and checks it: the warning finds that anyone could move anyone’s tokens, and its `url` is the section that says why.',
-      'It requires `contract.caller`, the Lucid of `msg.sender`, to be `sender`, and checks again.',
+      'It checks the sender as the warning says, and checks again.',
     ],
     ways: [
       { title: 'Claude Code, Codex, Cursor and the others', cmd: 'npx add-mcp "lucidc mcp" -n lucid', text: '[add-mcp](https://add-mcp.com) writes it in the format of each client, which runs `lucidc` from the `PATH` ([installing it](/docs/getting-started/#install)).' },

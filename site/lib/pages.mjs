@@ -89,7 +89,7 @@ function jsonLines(lines, L) {
 }
 function exchangeFigure(d, L) {
   const x = d.exchange, a = home.agents;
-  if (!x.search.version || !x.first.diagnostics.every(g => g.url?.startsWith(SITE_URL))) throw new Error('site: the exchange of the home has no version, or a url outside the site (lib/exchange.mjs)');
+  if (!x.search.version || ![x.search.results[0], ...x.first.diagnostics].every(g => g.url?.startsWith(SITE_URL))) throw new Error('site: the exchange of the home has no version, or a url outside the site (lib/exchange.mjs)');
   const call = (name, args) => `<p class="lx-xchg__call"><code><span class="lx-xchg__tool">${esc(name)}</span> ${jsonLines([args], L)}</code></p>`;
   const result = (r, kind, state) => `<div class="lx-xchg__band lx-xchg__band--result">
           <p class="lx-xchg__label"><span>lucidc mcp</span>${state ?? ''}</p>

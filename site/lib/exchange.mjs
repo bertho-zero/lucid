@@ -1,5 +1,5 @@
 // The exchange of the home between an agent and `lucidc mcp`: a search of the documentation, a
-// contract checked, then checked again once fixed. Nothing of the results is typed here: lib/sync.mjs
+// contract checked, then checked again once fixed as the warning says. Nothing of the results is typed here: lib/sync.mjs
 // runs the server at each build on the inputs below, as an agent's client speaks to it, and the page
 // shows parts of each result, the rest marked `…` (`excerpt`). What the text of the home says of
 // them is checked here, and a result that no longer says it fails the build. Its Clarinet is the
@@ -7,10 +7,10 @@
 import { execFileSync } from 'node:child_process';
 import { LUCIDC } from './paths.mjs';
 
-// The inputs: the name looked up, then the contract as the agent fixes it, the lines of the fix
+// The inputs: the words looked up, then the contract as the agent fixes it, the lines of the fix
 // marked; the contract as it wrote it first is the same without them.
 export const EXCHANGE = {
-  query: 'msg.sender',
+  query: 'define a token',
   file: 'Coin.luc',
   fixed: [
     'contract Coin {',
@@ -22,7 +22,7 @@ export const EXCHANGE = {
     '    }',
     '',
     '    public fn transfer(amount: uint, sender: principal, to: principal): Result<bool, uint> {',
-    '+        require(contract.caller == sender, ERR_NOT_OWNER);',
+    '+        require(tx.sender == sender, ERR_NOT_OWNER);',
     '        coin.transfer(amount, sender, to)?;',
     '        return ok(true);',
     '    }',
@@ -30,11 +30,12 @@ export const EXCHANGE = {
   ],
   // What the text of the home says of the results (lib/copy.mjs, home.agents.steps).
   expect: {
-    synonym: { language: 'Solidity', name: 'msg.sender', lucid: 'contract.caller, tx.sender' },
-    section: 'guide-solidity#contractcaller-is-msgsender-txsender-is-txorigin',
+    section: 'storage#tokens',
     warning: 'unchecked-sender',
     // What the warning says, in the words of the step.
     says: 'anyone can call `transfer` with the principal of another holder',
+    // The check that the warning gives, which the fix writes.
+    fix: 'require(tx.sender == sender, ERR_NOT_OWNER);',
   },
 };
 
@@ -82,15 +83,13 @@ export function callTools(list, lucidc = LUCIDC) {
 export function runExchange(lucidc = LUCIDC) {
   const [search, first, second, ...formatted] = callTools(calls(), lucidc);
   const fail = what => { throw new Error(`site: the exchange of the home (lib/exchange.mjs): ${what}; update EXCHANGE and the text of home.agents in lib/copy.mjs`); };
-  const { synonym, section, warning, says } = EXCHANGE.expect;
-  const syn = search.synonyms?.find(s => s.name === synonym.name);
-  if (!syn || syn.language !== synonym.language || syn.lucid !== synonym.lucid) fail(`lucid_docs_search gives ${JSON.stringify(search.synonyms)} for ${EXCHANGE.query}, not ${JSON.stringify(synonym)}`);
+  const { section, warning, says, fix } = EXCHANGE.expect;
   if (search.results?.[0]?.id !== section) fail(`lucid_docs_search ranks ${search.results?.[0]?.id} first for ${EXCHANGE.query}, not ${section}`);
   const d = first.diagnostics;
-  if (first.errors !== 0 || first.warnings !== 1 || d.length !== 1 || d[0].name !== warning || !d[0].url?.endsWith(`/docs/warnings/#${warning}`) || !d[0].message.includes(says)) fail(`the contract written gives ${JSON.stringify(d.map(x => [x.severity, x.name ?? x.code, x.url]))}, not the one warning ${warning} with its url, saying ${says}`);
+  if (first.errors !== 0 || first.warnings !== 1 || d.length !== 1 || d[0].name !== warning || !d[0].url?.endsWith(`/docs/warnings/#${warning}`) || !d[0].message.includes(says) || !d[0].message.includes(`\`${fix}\``)) fail(`the contract written gives ${JSON.stringify(d.map(x => [x.severity, x.name ?? x.code, x.url]))}, not the one warning ${warning} with its url, saying ${says} and ${fix}`);
   if (!second.ok || second.errors !== 0 || second.warnings !== 0) fail(`the contract fixed gives ${second.errors} errors and ${second.warnings} warnings`);
   if (formatted.some(f => !f.ok || f.changed)) fail('a source of the exchange is not in the layout of lucidc fmt');
-  if (!sources.added.some(a => a.text.includes(`${synonym.lucid.split(', ')[0]} == sender`))) fail(`the fix does not compare ${synonym.lucid.split(', ')[0]} with sender`);
+  if (!sources.added.some(a => a.text.trim() === fix)) fail(`the fix does not write ${fix}`);
   return { version: search.version, query: EXCHANGE.query, file: EXCHANGE.file, sources, search, first, second };
 }
 
@@ -104,23 +103,29 @@ const value = v => [[typeof v === 'string' ? 's' : 'l', JSON.stringify(v)]];
 const field = (k, v, hot) => [...key(k), ...value(v).map(t => (hot ? [...t, true] : t))];
 const join = (parts, sep = [['p', ', ']]) => parts.flatMap((p, i) => (i ? [...sep, ...p] : p));
 const more = [['x', '…']];
-// The first sentence of a message, the rest left out.
-const sentence = m => {
-  const first = m.match(/^.*?\.(?=\s)/)?.[0];
-  return first && first.length < m.length ? [['s', JSON.stringify(first).slice(0, -1)], ['x', ' …'], ['s', '"']] : value(m);
+// The first sentence of a text, the rest left out; given a part of the text, the clause that ends
+// with it is kept too, the part marked.
+const str = t => JSON.stringify(t).slice(1, -1);
+const sentence = (m, part) => {
+  const first = m.match(/^[\s\S]*?\.(?=\s)/)?.[0];
+  if (!first || first.length >= m.length) return value(m);
+  const at = part ? m.indexOf(part, first.length) : -1;
+  if (at < 0) return [['s', '"' + str(first)], ['x', ' …'], ['s', '"']];
+  const from = m.lastIndexOf('. ', at) + 2;
+  const end = at + part.length;
+  return [['s', '"' + str(first)], ['x', ' … '], ['s', str(m.slice(from, at))], ['s', str(part), true], ...(end < m.length ? [['s', str(m.slice(end, end + 1) === '`' ? '`' : '')], ['x', ' …']] : []), ['s', '"']];
 };
 
 export function excerpt(result, kind) {
   if (kind === 'search') {
-    const syns = result.synonyms.map(s => [['p', '{'], ...join([field('language', s.language), field('name', s.name), field('lucid', s.lucid, true)]), ['p', '}']]);
-    // Each synonym; the first section by its id, the others left out.
+    // The first section, its id, its address and the first sentence of its text; the others left out.
+    const r = result.results[0];
     return [
       [['p', '{']],
-      [['p', '  '], ...key('synonyms'), ['p', '[']],
-      ...syns.map((t, i) => [['p', '    '], ...t, ...(i < syns.length - 1 ? [['p', ',']] : [])]),
-      [['p', '  ],']],
       [['p', '  '], ...key('results'), ['p', '[']],
-      [['p', '    {'], ...field('id', result.results[0].id), ['p', ', '], ...more, ['p', '}'], ...(result.results.length > 1 ? [['p', ', '], ...more] : [])],
+      [['p', '    {'], ...field('id', r.id, true), ['p', ',']],
+      [['p', '     '], ...key('url'), ['u', JSON.stringify(r.url)], ['p', ',']],
+      [['p', '     '], ...key('markdown'), ...sentence(r.markdown), ['p', ', '], ...more, ['p', '}'], ...(result.results.length > 1 ? [['p', ', '], ...more] : [])],
       [['p', '  ], '], ...more],
       [['p', '}']],
     ];
@@ -130,7 +135,7 @@ export function excerpt(result, kind) {
   // Each diagnostic, its other fields (code, origin, file, range, suggestions…) left out.
   const diagnostic = d => [
     [['p', '    '], ...join([field('severity', d.severity), field('name', d.name)]), ['p', ',']],
-    [['p', '    '], ...key('message'), ...sentence(d.message), ['p', ',']],
+    [['p', '    '], ...key('message'), ...sentence(d.message, EXCHANGE.expect.fix), ['p', ',']],
     [['p', '    '], ...key('url'), ['u', JSON.stringify(d.url), true], ['p', ', '], ...more],
   ];
   const ds = result.diagnostics.flatMap((d, i) => [...(i ? [[['p', '  }, {']]] : []), ...diagnostic(d)]);
