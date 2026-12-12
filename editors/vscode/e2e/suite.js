@@ -2,14 +2,15 @@
 // Run in the VS Code that e2e/run.js starts: a Lucid file opened, the diagnostic of the real
 // `lucidc lsp` while it is typed, not saved, a hover, a definition, a completion, the semantic
 // tokens, an inlay hint and a signature help, then formatting, then two restarts asked at once; last, a module
-// edited on disk while the contract that imports it is open.
+// edited on disk while the contract that imports it is open. On Linux, the server is the lucidc
+// that run.js expects, LUCID_E2E_LUCIDC: that of `lucid.path`, or the one held by the package.
 'use strict';
 
 const vscode = require('vscode');
 const assert = require('node:assert/strict');
 const {writeFileSync} = require('node:fs');
 const {join} = require('node:path');
-const {servers} = require('./servers.js');
+const {program, servers} = require('./servers.js');
 
 /**
  * The first value of `probe` that is truthy, within 30 s.
@@ -38,6 +39,7 @@ async function run() {
   const error = await until('error', () => vscode.languages.getDiagnostics(uri).find(d => d.source === 'lucidc'));
   assert.deepEqual([error.code, error.severity, error.range.start.line, error.range.start.character], ['names', vscode.DiagnosticSeverity.Error, 3, 15]);
   assert.match(error.message, /^unknown value `totl`; close name: state variable `total`/);
+  if (process.platform === 'linux') assert.deepEqual(servers(folder).map(program), [process.env.LUCID_E2E_LUCIDC]);
 
   // Typed, not saved: the name fixed, a binding that nothing reads, its warning.
   const line = document.lineAt(3);

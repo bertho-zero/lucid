@@ -2,3 +2,6 @@
 /LICENSE
 # The VS Code that `npm run test:e2e` downloads.
 /.vscode-test/
+# The lucidc of a platform and its licences, which the workflow Release extracts before
+# `vsce package --target` (CONTRIBUTING.md, Publishing a release).
+/bin/

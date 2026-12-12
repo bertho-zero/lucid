@@ -1,0 +1,7 @@
+{
+  "lucid": {
+    "command": "lucidc",
+    "args": ["lsp"],
+    "extensionToLanguage": { ".luc": "lucid" }
+  }
+}

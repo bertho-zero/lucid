@@ -6,20 +6,9 @@
 
 ## Requirements
 
-The extension runs the compiler; it does not ship it.
+On macOS (Apple silicon, Intel) and Linux (x86-64, arm64), the extension holds **lucidc**, the compiler of its version, and runs it: `lucidc` needs no install of its own. On Windows, open the folder in WSL with VS Code's WSL extension: the extension runs there, with the `lucidc` for Linux. Elsewhere, it runs the `lucidc` of the `PATH`, or the one that the setting `lucid.path` names, which [Getting started](https://bertho-zero.github.io/lucid/docs/getting-started/#install) installs.
 
-- **lucidc 0.21**, the version of the extension, in the `PATH`, or named by the setting `lucid.path`.
-- **[Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0)** in the `PATH`, which `lucidc` runs to validate a contract when it is saved.
-
-## Installing lucidc
-
-With Rust 1.100 or later, from [rustup](https://rustup.rs):
-
-```bash
-cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.21.0 lucidc
-```
-
-`cargo install` puts `lucidc` in `~/.cargo/bin`, which rustup adds to the `PATH`. [Install and build](../../README.md#install-and-build) gives the details, and [Building a project](https://bertho-zero.github.io/lucid/docs/project/) what `lucidc` does.
+**Clarinet 4.3.0** in the `PATH` gives the diagnostics of Clarinet, which `lucidc` runs to validate a contract when it is saved ([installing it](https://bertho-zero.github.io/lucid/docs/getting-started/#clarinet)). [Building a project](https://bertho-zero.github.io/lucid/docs/project/) says what `lucidc` does.
 
 ## What it gives
 
@@ -46,11 +35,21 @@ The extension is the client of the language server of the compiler, `lucidc lsp`
 
 *Lucid: Restart Server* restarts `lucidc lsp`, after a new `lucidc` is built for example; *Lucid: Show Output* shows its messages.
 
+## Which lucidc runs
+
+The first of these:
+
+1. the `lucidc` that `lucid.path` names, when it is set;
+2. the `lucidc` that the extension holds;
+3. `lucidc` in the `PATH`.
+
+*Lucid: Show Output* says which runs, with its version, as does the status of a `.luc` file. A `lucidc` held by the extension that cannot be started is said once, and the one of the `PATH` runs instead. A project that [pins](https://bertho-zero.github.io/lucid/docs/project/#pinning-the-compiler) another version of `lucidc` than the extension's is refused at its pin, in its `lucid.json`: set `lucid.path` to the `lucidc` of that version.
+
 ## Settings
 
 | Setting | Default | |
 |---|---|---|
-| `lucid.path` | `lucidc` | The compiler: a name looked up in the `PATH`, or a path, absolute or relative to the workspace folder; `${workspaceFolder}` stands for that folder |
+| `lucid.path` | empty | The compiler: a name looked up in the `PATH`, or a path, absolute or relative to the workspace folder; `${workspaceFolder}` stands for that folder; empty, the order above |
 | `lucid.clarinetOnSave` | `true` | Run Clarinet when a `.luc` file is saved; the diagnostics of Lucid show as you type whatever it is |
 | `lucid.inlayHints.published` | `true` | Show the type that a function publishes after its return type, when it is another one |
 | `lucid.inlayHints.bindings` | `true` | Show the type of a `let` or a `const` written without one after its name |
@@ -71,4 +70,4 @@ In an untrusted folder, sources are highlighted and nothing runs: the extension 
 
 The extension follows the versions of Lucid, and its changes are in [the changelog of Lucid](../../CHANGELOG.md).
 
-`MIT OR Apache-2.0`, as Lucid. The package holds the client of the Language Server Protocol of VS Code, [vscode-languageclient](https://github.com/microsoft/vscode-languageserver-node) (MIT), and the packages it needs, each with its licence (MIT, ISC, BlueOak-1.0.0). The extension is developed in [editors/vscode](https://github.com/bertho-zero/lucid/tree/main/editors/vscode) of the Lucid repository.
+`MIT OR Apache-2.0`, as Lucid. The package holds the client of the Language Server Protocol of VS Code, [vscode-languageclient](https://github.com/microsoft/vscode-languageserver-node) (MIT), and the packages it needs, each with its licence (MIT, ISC, BlueOak-1.0.0). The package of a platform holds `lucidc` in `bin/`, with the licences of the crates compiled into it, `bin/licences.json` and `bin/licences/`, each under MIT, Apache-2.0 or both. The extension is developed in [editors/vscode](https://github.com/bertho-zero/lucid/tree/main/editors/vscode) of the Lucid repository.

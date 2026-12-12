@@ -301,6 +301,10 @@ Vault.luc:4:23: error: `list` is a name reserved by Clarity (native function): t
 
 The roots of the standard library, `tx`, `contract`, `stx`, `block`, `chain`, `secp256k1`, `secp256r1`, `ed25519` and `bitcoin`, are reserved in the same way, and so are the keywords of Lucid, such as `principal`. When an interface needs one of these names on a parameter, `@name("tx") tx_value` publishes it.
 
+One exception comes from Clarity 7: a public or readonly function may take a name that an earlier version of Clarity left free, such as `stx_account`, to implement the method of that name of a trait defined in that version, which the contract implements. The version of the trait's contract is the one of the `.json` beside it, which `lucidc deps add` writes. The contract cannot call that function, since Clarity reads `stx-account` there as the native function; other contracts call it through the trait.
+
 ## Deployment name
 
 A contract of a project deploys under its `name` in [`lucid.json`](project.md#the-manifest). Compiled alone, it deploys under `--contract-name`, or else under its label converted: `contract ClarityCoin` deploys as `clarity-coin`, `contract Sip010Token` as `sip010-token`. The label has one capital per word so that the conversion is exact: `NftMarket`, not `NFTMarket`.
+
+A deployment name has 1 to 40 bytes: an ASCII letter, then letters, digits, `-` and `_`. A longer one is refused, at the label when it comes from it; `--contract-name`, or `name` in the manifest, gives a shorter one.

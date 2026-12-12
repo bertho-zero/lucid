@@ -172,9 +172,9 @@ impl Original {
                 ))
             }
         };
-        if !names::valid_name(name) {
+        if let Some(why) = names::name_problem(name) {
             return Err(format!(
-                "`{name}` is not the name of a contract: give one with --name"
+                "`{name}` is not the name of a contract, as {why}: give one with --name"
             ));
         }
         let mut original = Original {
@@ -217,10 +217,10 @@ impl Original {
                     json_path.display()
                 ));
             }
+            // Its interface, or its epoch and version alone, which the import reads too.
             let interface = json
                 .as_ref()
-                .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
-                .filter(|i| i.get("functions").is_some());
+                .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok());
             let at = format!("deps/{dependency}.clar");
             original.files.push((at.clone(), text.clone().into_bytes()));
             if let Some(bytes) = json {
@@ -1017,6 +1017,15 @@ pub fn counts(imported: &Imported) -> Counts {
         init: imported.init,
         migrations,
     }
+}
+// The lines of the Lucid that name the original's deployer, kept in a contract imported from its
+// id into a new project (step 22d), in their order.
+pub fn addressed(imported: &Imported) -> Vec<usize> {
+    let lines: BTreeSet<usize> = (imported.notes.iter())
+        .filter(|n| n.kind == Kind::Address)
+        .map(|n| n.lucid_line)
+        .collect();
+    lines.into_iter().collect()
 }
 pub fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })

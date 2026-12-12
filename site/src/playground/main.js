@@ -61,12 +61,14 @@
 // contract by its name, `v0-vault-sbtc`, its id in the title of what shows it; the explanations in
 // the documentation.
 import { checkProject, epochOf, EPOCHS, prepare } from '../../../wasm/clarinet/clarinet.mjs';
-import { load } from '../../../wasm/lucidc.mjs';
 import checkUrl from '../generated/clarinet_bg.wasm?url';
 import dataUrl from '../generated/playground.json?url';
-import wasmUrl from '../generated/lucidc.wasm?url';
 import sdkUrl from '@stacks/clarinet-sdk-wasm-browser/clarinet_sdk_bg.wasm?url';
 import { about, allowed, bare, convertAll, counted, dependenciesToConvert, deployed, entriesOf, esc, fileOptions, fileRows, inline, kindOf, language, listed, nameProblem, named, namedIn, NEW_TAB, NEW_TAB_SAID, ordered, originals, plain, problemsText, readManifest, readOnly, short, shortAddress } from './project.js';
+import { deflate, inflate, LINK_LIMIT } from './link.js';
+import playgroundTools from '../generated/webmcp-playground.json';
+import { compiler } from '../webmcp/compiler.js';
+import { registerTools } from '../webmcp/register.js';
 import { zip } from './zip.js';
 
 const root = document.querySelector('[data-playground]');
@@ -123,7 +125,6 @@ const BALANCE = 100_000_000_000_000n;
 // The example of a page opened without one, the longest link the page writes, and the entry of
 // the select whose form starts a project from a Clarity contract.
 const FIRST = 'example=token';
-const LINK_LIMIT = 8000;
 const FROM_CONTRACT = 'new=clarity';
 
 let data, lucidc, lines;
@@ -139,7 +140,7 @@ let data, lucidc, lines;
 // conversion wrote, by path, each with the hash of its text then, whose warnings are lints on the
 // original while the text is the same (step 17l). A project made by a conversion from an id holds
 // how, `convert`: `{id, deps, hash}`, the hash of its changes then, its link while they are the same.
-const state = { example: null, project: null, files: new Map(), active: null, origin: 'example', out: null, shown: [], tab: null, verdict: null, check: null, checkStatus: 'idle', plan: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, message: null, link: null, refusal: null, unsaved: null, ready: false, converted: {} };
+const state = { example: null, project: null, files: new Map(), active: null, origin: 'example', out: null, shown: [], tab: null, verdict: null, check: null, checkStatus: 'idle', plan: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, message: null, link: null, linkPending: false, refusal: null, unsaved: null, ready: false, converted: {} };
 window.__playground = state;
 
 const ms = t => (t < 10 ? t.toFixed(1) : Math.round(t)) + ' ms';
@@ -172,16 +173,7 @@ const lists = () => listed(readManifest(textOf('lucid.json')));
 const texts = () => new Map([...state.files].map(([path, f]) => [path, f.text]));
 
 // ---------------------------------------------------------------- the link and the draft
-const b64 = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-async function deflate(text) {
-  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('deflate-raw'));
-  return b64(new Uint8Array(await new Response(stream).arrayBuffer()));
-}
-async function inflate(code) {
-  const stream = new Blob([unb64(code)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  return new Response(stream).text();
-}
+// The files compressed into the link, and back (./link.js).
 // What the visitor changed: each file edited or added, by its text, and each deleted, null.
 function edits() {
   const out = {};
@@ -277,13 +269,16 @@ async function linkFor() {
 // is newer than it (step 17k).
 const ADDRESS = 'lucid-playground:address';
 let hashTimer, hashRun = 0;
+// `state.linkPending` holds from a change until the link that follows it is written.
 function writeHash(now = false) {
   clearTimeout(hashTimer);
   const run = ++hashRun;
+  state.linkPending = true;
   hashTimer = setTimeout(async () => {
     const link = await linkFor();
     if (run !== hashRun) return;
     state.link = link;
+    state.linkPending = false;
     // In the view of a new project, the address is the form's (`formLink`) until a project
     // opens, or *Cancel* gives back the one left.
     if (!away) {
@@ -431,9 +426,13 @@ function backToWorkspace() {
 // warning stands before a storage full, which stands before what was done.
 // A conversion's message counts the lints on the original once Clarinet has validated the project
 // (`lints`, step 17l): ` · 12 lints on the original`, on the same line.
-let paintedStatus = null;
-function say(text, { tone = 'ok', undo = null, lints = false } = {}) {
-  state.message = { text, tone, undo, lints };
+// What an agent did through the tools of the page (step 22i) is said there too, marked as the
+// agent's (`agent`), each message anew; what it is doing, a fetch or a conversion in progress
+// (`agent: 'progress'`, step 22k), marked but not lit, so that the line lights once, when it is done.
+let paintedStatus = null, agentSaid = 0;
+function say(text, { tone = 'ok', undo = null, lints = false, agent = false } = {}) {
+  const progress = agent === 'progress';
+  state.message = { text, tone, undo, lints, agent: agent && (progress ? agentSaid : ++agentSaid), progress };
   paintStatus();
 }
 function paintStatus() {
@@ -448,7 +447,9 @@ function paintStatus() {
   // A message names a contract by its name, the whole in its title; `code` for its backquotes.
   const shown = inline(short(line.text));
   const action = line.undo ? `<button type="button" class="pg-link" data-undo>${esc(line.undo.label ?? 'Undo')}</button>` : '';
-  const html = `${line.mark ? '<span class="pg-status__mark" aria-hidden="true"></span>' : ''}<span class="pg-status__text"${line.unsaved ? ' data-unsaved' : ''} title="${esc(bare(line.text))}">${shown}</span>${action}`;
+  const agent = line.agent !== undefined && line.agent !== false;
+  const mark = agent ? `<span class="pg-status__agent${line.progress ? ' pg-status__agent--busy' : ''}" aria-hidden="true"></span>` : line.mark ? '<span class="pg-status__mark" aria-hidden="true"></span>' : '';
+  const html = `${mark}<span class="pg-status__text${agent && !line.progress ? ' pg-status__text--agent' : ''}"${line.unsaved ? ' data-unsaved' : ''}${agent ? ` data-agent="${line.agent}"` : ''} title="${esc(bare(line.text))}">${shown}</span>${action}`;
   // Painted again only when it changes: its action keeps the focus.
   if (paintedStatus !== html) statusBox.innerHTML = paintedStatus = html;
   statusBox.dataset.tone = line.tone;
@@ -1352,7 +1353,9 @@ function rename(from, to) {
   compile();
   $('[data-rename-file]').focus();
 }
-function remove(path) {
+// An agent's deletion (`lucid_playground_write_file` with `text: null`) is said as its own, the
+// focus left where it is.
+function remove(path, { agent = false } = {}) {
   if (path === 'lucid.json') return;
   const kept = snapshot();
   const entry = lists().get(path);
@@ -1368,10 +1371,11 @@ function remove(path) {
   state.active = null;
   show(next);
   changed();
-  say(refusal ? `Deleted ${path}, but lucid.json could not be edited (${refusal}): it still names it.` : `Deleted ${path}.`, { tone: refusal ? 'warn' : 'ok', undo: kept });
+  const did = agent ? 'An agent deleted' : 'Deleted';
+  say(refusal ? `${did} ${path}, but lucid.json could not be edited (${refusal}): it still names it.` : `${did} ${path}.`, { tone: refusal ? 'warn' : 'ok', undo: kept, agent });
   invalidate();
   compile();
-  statusBox.querySelector('[data-undo]')?.focus();
+  if (!agent) statusBox.querySelector('[data-undo]')?.focus();
 }
 
 // ---------------------------------------------------------------- dependencies fetched
@@ -1386,22 +1390,26 @@ const CANCEL = new Error('cancelled');
 // The answers of the node in this page, by URL, a 404 as null: a conversion reuses them (v0.17).
 const answered = new Map();
 const hostOf = url => new URL(url).host;
-class Unanswered extends Error {}
+// A request that the node did not answer, and how (`kind`): `busy` (429), `http`, `slow` or
+// `offline`, which an agent is told what to do about (`agentFailure`).
+class Unanswered extends Error {
+  constructor(message, kind) { super(message); this.kind = kind; }
+}
 // The body at `url`, or null when the node does not have it (a 404).
 async function answerOf(url, signal) {
   const host = hostOf(url);
   try {
     const response = await fetch(url, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
     if (response.status === 404) { answered.set(url, null); return null; }
-    if (response.status === 429) throw new Unanswered(`${host} refused the request: too many requests (HTTP 429). Wait a minute, then fetch again.`);
-    if (!response.ok) throw new Unanswered(`${host} answered ${`HTTP ${response.status} ${response.statusText}`.trim()}.`);
+    if (response.status === 429) throw new Unanswered(`${host} refused the request: too many requests (HTTP 429). Wait a minute, then fetch again.`, 'busy');
+    if (!response.ok) throw new Unanswered(`${host} answered ${`HTTP ${response.status} ${response.statusText}`.trim()}.`, 'http');
     const body = await response.text();
     answered.set(url, body);
     return body;
   } catch (e) {
     if (e instanceof Unanswered) throw e;
-    if (signal.aborted) throw signal.reason?.name === 'TimeoutError' ? new Unanswered(`${host} did not answer within 60 seconds.`) : signal.reason;
-    throw new Unanswered(`${host} could not be reached: this browser is offline, or it refused the answer.`);
+    if (signal.aborted) throw signal.reason?.name === 'TimeoutError' ? new Unanswered(`${host} did not answer within 60 seconds.`, 'slow') : signal.reason;
+    throw new Unanswered(`${host} could not be reached: this browser is offline, or it refused the answer.`, 'offline');
   }
 }
 function cancelFetch(said = false) {
@@ -1409,6 +1417,8 @@ function cancelFetch(said = false) {
   const { controller, form } = fetching;
   fetching = null;
   controller.abort(CANCEL);
+  // A fetch of an agent, its progress on the message line (`fetchDependency`).
+  if (!form) { if (said) say('Fetch cancelled: nothing changed.'); return; }
   busy(form, false);
   if (!said) return;
   const progress = form.querySelector('[data-form-progress]');
@@ -1423,13 +1433,19 @@ function busy(form, on) {
   for (const button of form.querySelectorAll('[type="submit"]')) button.disabled = on;
 }
 // A fetch from a form: of the files (`dependency`, `fetch`), or *Call it from Lucid* (`deployed`).
-async function fetchDependency(form, mode, id) {
+// Without a form, an agent's (`lucid_playground_import`): its progress on the message line, with
+// *Cancel*, as a conversion from a link says its own, and the focus left where it is. What it gave:
+// null once done, `{cancelled}`, or `{error, kind}`, the kind of an answer that did not come.
+async function fetchDependency(form, mode, id, { agent = false } = {}) {
   const run = fetching = { controller: new AbortController(), form, mode, id };
-  const progress = form.querySelector('[data-form-progress]');
-  busy(form, true);
-  form.querySelector('[data-form-error]').hidden = true;
-  form.querySelector('[data-form-hint]').hidden = true;
-  progress.hidden = false;
+  const progress = form?.querySelector('[data-form-progress]');
+  if (form) {
+    busy(form, true);
+    form.querySelector('[data-form-error]').hidden = true;
+    form.querySelector('[data-form-hint]').hidden = true;
+    progress.hidden = false;
+  }
+  const progressed = text => (form ? (progress.textContent = text) : say(`An agent is ${text[0].toLowerCase()}${text.slice(1)}`, { undo: { label: 'Cancel', run: () => cancelFetch(true) }, agent: 'progress' }));
   const started = performance.now();
   const answers = {};
   let out, failure = null;
@@ -1438,28 +1454,32 @@ async function fetchDependency(form, mode, id) {
       out = lucidc.deps({ [mode === 'fetch' ? 'fetch' : 'add']: id, manifest: manifestOf(mode), answers });
       if (!out.next) break;
       const { next } = out;
-      progress.textContent = fetchingText(out);
+      progressed(fetchingText(out));
       const signal = AbortSignal.any([run.controller.signal, AbortSignal.timeout(60000)]);
       const iface = await answerOf(next.interface, signal);
       const source = iface === null ? null : await answerOf(next.source, signal);
       answers[next.id] = { interface: iface, source };
     }
   } catch (e) {
-    if (e === CANCEL) return;
-    failure = e instanceof Unanswered ? e.message : String(e?.message ?? e);
+    if (e === CANCEL) return { cancelled: true };
+    failure = e instanceof Unanswered ? e : new Error(String(e?.message ?? e));
   }
-  if (fetching !== run) return;
+  if (fetching !== run) return { cancelled: true };
   fetching = null;
-  busy(form, false);
-  const refusal = failure ?? out.error ?? (mode === 'deployed' ? startFetched(id, out) : applyFetched(mode, id, out));
+  if (form) busy(form, false);
+  const refusal = failure?.message ?? out.error ?? (mode === 'deployed' ? startFetched(id, out, agent) : applyFetched(mode, id, out, agent));
   if (refusal) {
-    refuse(form, refusal);
-    progress.textContent = 'Nothing written.';
-    return;
+    if (form) {
+      refuse(form, refusal);
+      progress.textContent = 'Nothing written.';
+    } else say(`Not fetched: ${refusal}`, { tone: 'error', agent: true });
+    return { error: refusal, kind: failure?.kind };
   }
   state.timings.fetch = { took: performance.now() - started, contracts: out.written.length };
+  if (!form) return null;
   closeForms();
   input.focus();
+  return null;
 }
 // What a fetch is doing: the contract asked for, then each that a source names, with the count of
 // those fetched and of those known to fetch so far, which a source read may raise.
@@ -1481,20 +1501,22 @@ function fetchedManifest(manifest, out) {
   if (outside) return { error: `${outside[0]} is outside the project of this page: nothing written.` };
   return { manifest, files };
 }
-// *Call it from Lucid*: the project made once the contract is fetched, named after it.
-function startFetched(id, out) {
+// *Call it from Lucid*: the project made once the contract is fetched, named after it. An
+// agent's, with *Back to* the project that the page showed.
+function startFetched(id, out, agent = false) {
   const start = startOf();
   const { manifest, files, error } = fetchedManifest(start.files['lucid.json'], out);
   if (error) return error;
   const changes = { 'lucid.json': manifest, ...Object.fromEntries(files) };
+  const from = placeNow();
   createProject(start, id.slice(id.indexOf('.') + 1), { changes, active: files[0][0] });
   const others = out.written.length - 1;
-  say(`Fetched ${id}${others ? ` and ${counted(others, 'contract')} that it names` : ''}.`);
+  say(`${agent ? 'An agent fetched' : 'Fetched'} ${id}${others ? ` and ${counted(others, 'contract')} that it names` : ''}${agent ? ', to call it from Lucid' : ''}.`, { agent, undo: agent ? backTo(from) : null });
   return null;
 }
 // The files and the edits of the manifest that the module gives, made at once; or why not, and
 // nothing changes.
-function applyFetched(mode, id, out) {
+function applyFetched(mode, id, out, agent = false) {
   const { manifest, files, error } = fetchedManifest(textOf('lucid.json'), out);
   if (error) return error;
   const others = out.written.length - 1;
@@ -1508,7 +1530,8 @@ function applyFetched(mode, id, out) {
   if (state.active === files[0][0]) state.active = null;
   show(files[0][0]);
   changed();
-  say(`${mode === 'fetch' ? 'Fetched' : 'Added'} ${id}${others ? ` and ${counted(others, 'contract')} that it names` : ''}.`, { undo: kept });
+  const did = mode === 'fetch' ? 'fetched' : 'added';
+  say(`${agent ? `An agent ${did}` : did[0].toUpperCase() + did.slice(1)} ${id}${others ? ` and ${counted(others, 'contract')} that it names` : ''}.`, { undo: kept, agent });
   invalidate();
   compile();
   return null;
@@ -1704,11 +1727,13 @@ function refusedConversion(target, diagnostics) {
 }
 // What the import did, in one line: its definitions and its interface, then, when there is
 // something to note, what it kept in Clarity and what it migrated, each said at its line in the
-// Lucid (step 17l).
+// Lucid (step 17l), and the lines that name the original's deployer (step 22d).
 function result(out) {
   const { lucid: inLucid, clarity, deployment } = out.definitions;
   const check = out.interface.compared ? (out.interface.same ? 'same interface' : 'another interface') : 'interface not compared';
-  const noted = [clarity && `${clarity} kept in Clarity`, deployment && 'code run at deployment kept in Clarity', out.migrations && `${out.migrations} migrated`].filter(Boolean);
+  const addressed = new Set(out.notes.filter(n => n.kind === 'address').map(n => n.lucid_line)).size;
+  const noted = [clarity && `${clarity} kept in Clarity`, deployment && 'code run at deployment kept in Clarity', out.migrations && `${out.migrations} migrated`,
+    addressed && `the address of the original's deployer on ${counted(addressed, 'line')}`].filter(Boolean);
   return `${counted(inLucid + clarity, 'definition')}, ${check}${noted.length ? `; ${noted.join(', ')}` : ''}`;
 }
 // The files that a conversion into this project writes and removes, written in the page, or in
@@ -1742,7 +1767,7 @@ function convertedHere(target, out) {
 // Lucid contract in the editor. From the head of a Clarity file, *X (Lucid)*, with *Back to* the
 // project converted from; from *Convert it to Lucid* (`made`, step 17l), named after the contract,
 // and, converted from an id, how, for its link (`convert`).
-function openConverted(target, out, answers, { made = false, note = '' } = {}) {
+function openConverted(target, out, answers, { made = false, note = '', agent = false } = {}) {
   const example = data.examples.find(e => e.converted);
   const files = new Map(out.files.filter(([path]) => allowed(path)));
   let manifest = files.get('lucid.json');
@@ -1785,15 +1810,22 @@ function openConverted(target, out, answers, { made = false, note = '' } = {}) {
   for (const path of Object.keys(example.files)) if (!files.has(path)) changes[path] = null;
   const lucid = `src/${out.label}.luc`;
   const converted = { [lucid]: hashOf(files.get(lucid)) };
+  // The project converted from, to go back to.
+  const from = placeNow();
   if (made) {
     createProject(example, out.contract, { changes, active: lucid, converted, convert: target.id ? { id: target.id, deps: false } : null });
-    say(`Converted ${target.id ?? target.path}: ${result(out)}${apart}${note}`, { lints: true });
+    // An agent's, with *Back to* the project that the page showed.
+    say(`${agent ? 'An agent converted' : 'Converted'} ${target.id ?? target.path}: ${result(out)}${apart}${note}`, { lints: true, agent, undo: agent ? backTo(from) : null });
     return;
   }
-  // The project converted from, to go back to.
-  const from = state.project ? { project: state.project.id, name: state.project.name } : { example: state.example, name: state.example.label };
   createProject(example, `${out.contract} (Lucid)`, { changes, active: lucid, converted });
-  const back = () => {
+  say(`Converted ${target.id ?? target.path} to a new project: ${result(out)}${apart}`, { undo: backTo(from), lints: true });
+}
+// What the page shows, a project of the visitor or an example, to go back to after an action that
+// opens another: a conversion to a new project, or what an agent opens (step 22k).
+const placeNow = () => (state.project ? { project: state.project.id, name: state.project.name } : { example: state.example, name: state.example.label });
+function backTo(from) {
+  const run = () => {
     if (!from.project || !openProject(from.project)) {
       const draft = readDraft(from.example);
       open(from.example, draft ? { changes: draft.edits, active: draft.active, origin: 'draft', converted: draft.converted } : {});
@@ -1801,7 +1833,7 @@ function openConverted(target, out, answers, { made = false, note = '' } = {}) {
     paintSelect();
     writeHash(true);
   };
-  say(`Converted ${target.id ?? target.path} to a new project: ${result(out)}${apart}`, { undo: { label: `Back to ${from.name}`, run: back }, lints: true });
+  return { label: `Back to ${from.name}`, run };
 }
 
 // *From a Clarity contract…*, in the select: a form in place of the project shown (step 17m), one
@@ -1958,12 +1990,14 @@ addEventListener('drop', async e => {
 // The conversion of *Convert it to Lucid*: from the form (`form`), its progress and its refusal in
 // it, or from a link, on the message line, with *Cancel*; `deps`, its dependencies converted after
 // it; `version`, the lucidc of the link, said when it is not this page's.
-async function convertContract(target, { form = false, deps = false, version = null } = {}) {
-  if (converting) return;
+// `agent`: an agent's (`lucid_playground_import`), said as its own, the focus left where it is. What
+// it gave: null once done, `{cancelled}`, or `{error, kind}`.
+async function convertContract(target, { form = false, deps = false, version = null, agent = false } = {}) {
+  if (converting) return { error: 'a conversion is in progress' };
   const run = converting = { controller: new AbortController(), target, form };
   const started = performance.now();
   const progress = text => {
-    if (!form) { say(text, { undo: { label: 'Cancel', run: () => cancelConvert(true) } }); return; }
+    if (!form) { say(agent ? `An agent is ${text[0].toLowerCase()}${text.slice(1)}` : text, { undo: { label: 'Cancel', run: () => cancelConvert(true) }, agent: agent && 'progress' }); return; }
     sourceProgress.textContent = text;
     sourceProgress.hidden = false;
   };
@@ -1976,17 +2010,18 @@ async function convertContract(target, { form = false, deps = false, version = n
     fromForm.querySelector('[data-form-error]').hidden = true;
     fromForm.querySelector('[data-form-hint]').hidden = true;
   }
-  let out, answers = {}, failure = null, fetched = 0;
+  let out, answers = {}, failure = null, fetched = 0, kind;
   try {
     if (target.id) {
       progress(`Converting ${target.id}…`);
       ({ out, answers, fetched } = await imported({ import: target.id }, run, o => progress(`Converting ${target.id}: ${fetchingText(o).replace(/^F/, 'f')}`)));
     } else out = lucidc.import({ file: target.path, source: target.source, clarity_version: target.version, name: target.name });
   } catch (e) {
-    if (e === CANCEL) return;
+    if (e === CANCEL) return { cancelled: true };
     failure = e instanceof Unanswered ? e.message : `lucidc import failed: ${String(e?.message ?? e)}.`;
+    kind = e?.kind;
   }
-  if (converting !== run) return;
+  if (converting !== run) return { cancelled: true };
   converting = null;
   if (form) busy(fromForm, false);
   if (!failure && out.diagnostics) {
@@ -1994,18 +2029,19 @@ async function convertContract(target, { form = false, deps = false, version = n
     failure = `${line ? `line ${line}: ` : ''}${message}.`;
   }
   if (failure) {
-    if (!form) { say(`Not converted: ${failure}`, { tone: 'error' }); return; }
+    if (!form) { say(`Not converted: ${failure}`, { tone: 'error', agent }); return { error: failure, kind }; }
     refuse(fromForm, `Not converted: ${failure}`);
     sourceProgress.textContent = 'Nothing written.';
-    return;
+    return { error: failure, kind };
   }
   state.timings.convert = { took: performance.now() - started, contracts: Object.keys(answers).length, fetched, where: 'made' };
   closeForms();
   const note = version && version !== data.version ? ` · converted by lucidc ${data.version}; the link was made with ${version}` : '';
-  openConverted(target, out, answers, { made: true, note });
-  input.focus();
+  openConverted(target, out, answers, { made: true, note, agent });
+  if (!agent) input.focus();
   // A link's conversion is the project as the link gives it: nothing of the reader's to undo (17m).
   if (deps) await convertDependencies(note, { undo: false });
+  return null;
 }
 
 // *Convert all to Lucid* (step 17n), at the right of the heading *Dependencies* of the list, beside
@@ -2232,12 +2268,13 @@ const ICONS = {
   error: '<svg class="pg-sevicon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m5.7 5.7 4.6 4.6m0-4.6-4.6 4.6"/></svg>',
   warning: '<svg class="pg-sevicon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.3 14.2 13.2H1.8Z"/><path d="M8 6.5v3.2m0 1.8v.2"/></svg>',
 };
-// A warning's section of Warnings, as the language server links it (lsp.rs, `warning_anchor`).
-const anchorOf = name => (name.startsWith('clarinet:') ? 'lints-of-clarinet' : name);
+// A warning's section of Warnings, on this site: the address that its diagnostic gives, `url`,
+// read from the site's root.
+const helpHref = url => { const u = new URL(url); return '..' + u.pathname.replace(/^\/lucid/, '') + u.hash; };
 // The rule of a problem, as Problems and the hover name it: a warning by its name, as code, an
 // error by the stage that refused it; and `?`, to the warning's section of Warnings in a new tab.
 const ruleName = d => (d.name ? `<code class="pg-prule__name">${esc(d.name)}</code>` : `<span class="pg-prule__name">${esc(d.origin === 'clarinet' ? 'Clarinet' : d.origin)}</span>`);
-const helpLink = d => (d.name ? `<a class="pg-help" href="../docs/warnings/#${esc(anchorOf(d.name))}" ${NEW_TAB} title="${esc(d.name)}, in Warnings and lints (opens in a new tab)" aria-label="${esc(d.name)}, in Warnings and lints, opens in a new tab">?</a>` : '');
+const helpLink = d => (d.name && d.url ? `<a class="pg-help" href="${esc(helpHref(d.url))}" ${NEW_TAB} title="${esc(d.name)}, in Warnings and lints (opens in a new tab)" aria-label="${esc(d.name)}, in Warnings and lints, opens in a new tab">?</a>` : '');
 // The line of a file at a place, without its indentation, the range marked; from just before the
 // range when it starts far in.
 function excerpt(rows, d) {
@@ -2838,7 +2875,7 @@ runBox.addEventListener('click', e => {
   if (e.target.closest('[data-replay]')) replay();
   if (e.target.closest('[data-show-problems]')) showBottom('problems', true);
 });
-resetChainButton.addEventListener('click', resetChain);
+resetChainButton.addEventListener('click', () => resetChain());
 runBox.addEventListener('change', e => {
   const t = e.target;
   if (t.matches('[data-contract]')) { state.run = { ...state.run, contract: t.value, fn: null }; paintRun(); }
@@ -2995,7 +3032,7 @@ function replay() {
 // calls and the advances made are forgotten, and none is offered to replay. Replay offers, after
 // the next change, the calls made since. It waits for a call or an advance, and the focus goes to
 // *Call* once it is done.
-async function resetChain() {
+async function resetChain({ focus = true } = {}) {
   if (!state.simnet || state.verdict?.generation !== state.generation) return;
   resetChainButton.disabled = true;
   Object.assign(state, { steps: [], offer: null });
@@ -3003,7 +3040,7 @@ async function resetChain() {
   paintRun();
   if (!state.simnet) return;
   runBox.querySelector('[data-said]').textContent = `Chain reset: the project deployed again in a new simnet, at block ${state.simnet.stacksBlockHeight}.`;
-  runBox.querySelector('[data-go]:not(:disabled), [data-blocks]')?.focus();
+  if (focus) runBox.querySelector('[data-go]:not(:disabled), [data-blocks]')?.focus();
 }
 
 // ---------------------------------------------------------------- projects, link, reset, download
@@ -3258,13 +3295,266 @@ addEventListener('storage', e => {
   writeHash(true);
 });
 
+// ---------------------------------------------------------------- the tools of an agent
+// The tools that the playground's page gives an agent that reads WebMCP (step 22i), beside those
+// of every page (../webmcp/site.js): read the project open, write or delete one of its files, call
+// a function on its simnet, and (step 22k) open a project as the select or a link opens one, import
+// a deployed contract as *From a Clarity contract…* and *Add dependency* do, reset or advance the
+// chain as the run panel does; as their definitions say (src/tools.json, host `playground`,
+// written at the build from the compiler's). Each acts as the visitor's own action does, on the
+// project shown when it runs, and the page shows it: the editor on the file written, the run panel
+// on the call, and the message line, which names what the agent did, marked as its own, with Undo
+// after a write or a delete (the snapshot of an action, as Reset and Delete keep), and *Back to*
+// the project shown before after it opens another. A call waits for the simnet, and gives up if
+// the visitor opens another project meanwhile. A refusal says what to do instead; the page reads
+// nothing outside the project, and asks the network for nothing but the contracts that an import
+// fetches from Hiro's API, as the visitor's own import does.
+let markLoaded;
+const loaded = new Promise(done => (markLoaded = done));
+const DIAGNOSTICS = 50;
+const quoted = paths => paths.map(p => `\`${p}\``).join(', ');
+// The problems of the last build, Clarinet's once it has validated it: the errors, then the
+// warnings, the first 50.
+function reported() {
+  const all = problemsOf();
+  const errors = all.filter(d => d.severity === 'error'), warnings = all.filter(d => d.severity !== 'error');
+  const listed = [...errors, ...warnings];
+  return { ok: state.out.contracts.length > 0 && !errors.length, errors: errors.length, warnings: warnings.length, diagnostics: listed.slice(0, DIAGNOSTICS), omitted: Math.max(0, listed.length - DIAGNOSTICS) };
+}
+// Why the page cannot act on a project now, or null.
+function occupied() {
+  if (away) return 'the playground shows its form From a Clarity contract…, not a project: ask the user to finish or cancel it, then call again';
+  if (fetching || converting) return 'the playground is fetching or converting a contract: wait for it to end, then call again';
+  return null;
+}
+// A function as Lucid declares it.
+const declaration = f => `${f.access === 'public' ? 'public' : 'readonly'} fn ${f.name}(${f.args.map(a => `${a.name}: ${a.type.lucid}`).join(', ')}): ${f.result.lucid}`;
+function clarinetSaid() {
+  const v = state.verdict?.generation === state.generation ? state.verdict : null;
+  if (v) return v.refused ? 'refused' : 'validated';
+  if (!state.out.contracts.length) return 'none';
+  return state.checkStatus === 'save-data' || state.checkStatus === 'failed' ? 'not loaded' : 'pending';
+}
+function agentRead() {
+  const dependencies = (state.out.dependencies ?? []).map(d => ({ name: d.name, functions: d.functions.map(declaration) }));
+  return {
+    project: state.project?.name ?? state.example.label,
+    open: state.active,
+    files: Object.fromEntries(texts()),
+    contracts: [...state.out.contracts.map(c => ({ name: c.name, file: c.file, functions: c.functions.map(declaration) })), ...dependencies],
+    ...reported(),
+    clarinet: clarinetSaid(),
+  };
+}
+// The row of a file that the agent wrote, lit for a moment.
+function lit(path) {
+  const row = fileList.querySelector(`[data-path="${CSS.escape(path)}"]`);
+  if (!row) return;
+  row.classList.remove('pg-file--agent');
+  void row.offsetWidth;
+  row.classList.add('pg-file--agent');
+  row.addEventListener('animationend', () => row.classList.remove('pg-file--agent'), { once: true });
+}
+function agentWrite({ path, text }) {
+  if (!allowed(path)) return { error: `\`${path}\` is not a path that the playground takes: write it from the folder of lucid.json, without \`./\` or \`..\`, for a .luc, .clar, .json or .md, as \`src/Token.luc\`` };
+  if (text === null) return agentDelete(path);
+  if (typeof text !== 'string') return { error: '`text` is the whole text of the file, a string, or null to delete it' };
+  if (readOnly(path, lists())) return { error: `\`${path}\` is a contract fetched by its id, read-only in the playground: write a contract of the project beside it` };
+  const kept = snapshot();
+  const file = state.files.get(path);
+  const created = !file;
+  if (created) state.files.set(path, { text, start: 0, end: 0, scroll: 0, left: 0 });
+  else file.text = text;
+  // The editor on the file as written; the caret where the visitor left it, within the text.
+  show(path);
+  changed();
+  invalidate();
+  compile();
+  say(`An agent ${created ? 'created' : 'wrote'} ${path}.`, { undo: kept, agent: true });
+  lit(path);
+  return { path, created, ...reported() };
+}
+// A file deleted as *Delete* deletes it, with the entries of lucid.json that name it.
+function agentDelete(path) {
+  if (path === 'lucid.json') return { error: 'lucid.json is the project itself and cannot be deleted: write it instead, or open another project with lucid_playground_open' };
+  if (!state.files.has(path)) return { error: `the project has no \`${path}\`: its files are ${quoted(ordered(state.files.keys()))}` };
+  remove(path, { agent: true });
+  return { path, created: false, deleted: true, ...reported() };
+}
+// The projects that the playground opens for an agent: a template of `lucidc new` and an example
+// of one contract, by their slug, as the select lists them.
+const startable = kind => data.examples.filter(e => e.kind === kind).map(e => e.slug);
+function agentOpen({ template, example, files, file, name }) {
+  const given = Object.entries({ template, example, files }).filter(([, v]) => v !== undefined).map(([k]) => k);
+  if (given.length > 1) return { error: `give one of \`template\`, \`example\` and \`files\`, not ${quoted(given)}; none opens a new empty project` };
+  if (file !== undefined && files === undefined) return { error: '`file` goes with `files`: it names the one that the editor opens first' };
+  if (name !== undefined && (template !== undefined || example !== undefined)) return { error: '`name` names a new project, empty or of `files`: a template or an example opens as itself, as the select opens it' };
+  if (name !== undefined && (typeof name !== 'string' || !name.trim() || name.trim().length > 60)) return { error: '`name` is the name of the new project, 1 to 60 characters' };
+  const from = placeNow();
+  if (template !== undefined || example !== undefined) {
+    const kind = template !== undefined ? 'template' : 'example';
+    const slug = template ?? example;
+    const found = data.examples.find(e => e.kind === kind && e.slug === slug);
+    if (!found) return { error: `the playground has no ${kind} \`${slug}\`: give one of ${quoted(startable(kind))}` };
+    openExample(found);
+    writeHash(true);
+    say(`An agent opened ${found.label}${state.origin === 'draft' ? ', with your draft' : ''}.`, { agent: true, undo: backTo(from) });
+    return agentRead();
+  }
+  const empty = data.examples.find(e => e.key === 'example=empty');
+  const changes = {};
+  if (files !== undefined) {
+    if (!files || typeof files !== 'object' || Array.isArray(files)) return { error: '`files` is an object of texts by path: `{"lucid.json": "…", "src/Token.luc": "…"}`' };
+    const paths = Object.keys(files);
+    const wrong = paths.find(p => !allowed(p));
+    if (wrong !== undefined) return { error: `\`${wrong}\` is not a path that the playground takes: write it from the folder of lucid.json, without \`./\` or \`..\`, for a .luc, .clar, .json or .md, as \`src/Token.luc\`` };
+    const textless = paths.find(p => typeof files[p] !== 'string');
+    if (textless !== undefined) return { error: `\`files\` gives no text for \`${textless}\`: each value is the text of its file` };
+    if (!('lucid.json' in files)) return { error: '`files` has no lucid.json: add one that lists the contracts, as `{"contracts": [{"name": "token", "source": "src/Token.luc"}]}`' };
+    if (file !== undefined && !paths.includes(file)) return { error: `\`file\` is one of the paths of \`files\`: ${quoted(paths)}` };
+    Object.assign(changes, files);
+    for (const p of Object.keys(empty.files)) if (!(p in files)) changes[p] = null;
+  }
+  const start = data.news.find(n => n.base === empty.key);
+  createProject(empty, name?.trim().replace(/\s+/g, ' ') ?? start.name, { changes, active: file ?? null });
+  say(`An agent opened a new project, ${state.project.name}.`, { agent: true, undo: backTo(from) });
+  return agentRead();
+}
+// What an agent is told of an import that did not happen: the page's reason, and what to do next.
+function agentFailure({ error, kind }) {
+  const reason = error.replace(/ Wait a minute, then fetch again\.$/, '').replace(/\.$/, '');
+  if (kind === 'busy') return `${reason}: wait a minute, then call lucid_playground_import again`;
+  if (kind === 'offline') return `${reason}: ask the user whether the browser is online, then call again`;
+  if (kind === 'slow' || kind === 'http') return `${reason}: call again in a moment`;
+  if (/is not deployed/.test(reason)) return `${reason}: check the contract's address and name, and its network, SP or SM on mainnet, ST or SN on testnet`;
+  if (/is known to the compiler/.test(reason)) return `${reason}; lucid_docs_search finds how, or \`mode: "convert"\` converts it to Lucid`;
+  if (/is already a dependency/.test(reason)) return `${reason}: lucid_playground_read lists it among the contracts`;
+  return reason;
+}
+async function agentImport({ id, mode }, signal) {
+  const given = typeof id === 'string' ? idOf(id) : null;
+  if (!given) return { error: `\`${id}\` is not the id of a deployed contract: give \`SP….name\` or \`SM….name\` on mainnet, \`ST….name\` or \`SN….name\` on testnet` };
+  if (!['convert', 'call', 'dependency'].includes(mode)) return { error: '`mode` is `convert`, to convert it to Lucid in a new project, `call`, to call it from Lucid in a new project, or `dependency`, to add it to the project open' };
+  // The refusals of the module before the network, as the forms check them.
+  if (mode !== 'convert') {
+    const out = check(mode === 'call' ? 'deployed' : 'dependency', given);
+    if (out.problem) return { error: agentFailure({ error: out.problem.replace(/^lucid\.json: /, '') }) };
+  }
+  const run = mode === 'convert' ? convertContract({ id: given }, { agent: true }) : fetchDependency(null, mode === 'call' ? 'deployed' : 'dependency', given, { agent: true });
+  // The agent's cancel is the visitor's *Cancel*.
+  const stop = () => (fetching?.id === given ? cancelFetch(true) : converting?.target?.id === given ? cancelConvert(true) : null);
+  signal?.addEventListener('abort', stop, { once: true });
+  const outcome = await run;
+  signal?.removeEventListener('abort', stop);
+  if (signal?.aborted) throw signal.reason;
+  if (outcome?.cancelled) return { error: 'the import stopped, and nothing changed: the user cancelled it, or opened another project; ask them before importing it again' };
+  if (outcome) return { error: agentFailure(outcome) };
+  return { ...agentRead(), message: bare(state.message?.text ?? '') };
+}
+// *Reset chain* or *Advance*, once the simnet of the project shown runs.
+async function agentChain({ reset, advance }, signal) {
+  if (reset !== undefined && reset !== true) return { error: '`reset` is true, to start the chain again; leave it out otherwise' };
+  if (advance !== undefined && !(Number.isInteger(advance) && advance >= 1 && advance <= 1000)) return { error: '`advance` is a whole number of blocks from 1 to 1,000' };
+  if ((reset === undefined) === (advance === undefined)) return { error: 'give `reset: true` or `advance: N`, one per call' };
+  const waited = await simnetFor(signal);
+  if (waited) return { error: waited };
+  if (reset) {
+    await resetChain({ focus: false });
+    if (!state.simnet) return { error: unrunnable() ?? 'the chain did not start again: ask the user what the run panel says' };
+    say('An agent reset the chain.', { agent: true });
+  } else {
+    state.offer = null;
+    perform({ kind: 'advance', blocks: advance });
+    say(`An agent advanced the chain by ${counted(advance, 'block')}, to block ${state.simnet.stacksBlockHeight.toLocaleString('en')}.`, { agent: true });
+  }
+  return { block: state.simnet.stacksBlockHeight, bitcoin_block: state.simnet.burnBlockHeight };
+}
+// Why the simnet cannot take a call, or null while it may still come.
+function unrunnable() {
+  if (!state.out.contracts.length) return 'lucidc refused the project, so nothing is deployed: fix the errors that lucid_playground_read gives';
+  if (state.checkStatus === 'save-data') return "the user's browser asks to save data, so Clarinet, which runs the simnet, did not load: ask the user to press Load Clarinet in the run panel, then call again";
+  if (state.checkStatus === 'failed' || state.sdkStatus === 'failed') return 'Clarinet could not be loaded in this page: ask the user to press Retry in the run panel, then call again';
+  const v = state.verdict?.generation === state.generation ? state.verdict : null;
+  if (v?.refused) return 'Clarinet refused the project, so nothing is deployed: its errors are in the diagnostics of lucid_playground_read';
+  if (v?.failures?.length) return `the simnet could not deploy ${v.failures[0].contract}: ${v.failures[0].message}`;
+  return null;
+}
+const running = () => Boolean(state.simnet) && state.verdict?.generation === state.generation;
+// Until the simnet of the project shown runs: checked every 50 ms for a minute, the call cancelled
+// by the agent, or given up when the visitor opens another project.
+function simnetFor(signal) {
+  const place = state.place;
+  return new Promise((resolve, reject) => {
+    const until = performance.now() + 60_000;
+    const check = () => {
+      if (signal?.aborted) return reject(signal.reason);
+      if (state.place !== place) return resolve('the user opened another project while the call waited: read it with lucid_playground_read, then call again');
+      const busy = occupied();
+      if (busy) return resolve(busy);
+      if (running()) return resolve(null);
+      const refused = unrunnable();
+      if (refused) return resolve(refused);
+      if (performance.now() > until) return resolve('the simnet did not start within a minute: ask the user what the run panel says, then call again');
+      setTimeout(check, 50);
+    };
+    check();
+  });
+}
+// A principal as Lucid writes it: an account by its name.
+const holderLucid = p => nameOf(p) ?? convert({ value: { type: p.includes('.') ? 'contract' : 'address', value: p } }).lucid;
+const assetLucid = asset => (asset === 'STX' ? 'µSTX' : convert({ name: asset.slice(asset.lastIndexOf('.') + 1) }).lucid);
+async function agentCall({ contract, function: name, arguments: args = [], sender = 'deployer' }, signal) {
+  if (typeof contract !== 'string' || typeof name !== 'string') return { error: '`contract` and `function` are names, as lucid_playground_read gives them' };
+  if (!Array.isArray(args) || args.some(a => typeof a !== 'string')) return { error: '`arguments` is a list of Lucid literals, one string per parameter, as `["100", "\'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM"]`' };
+  if (typeof sender !== 'string') return { error: '`sender` is `deployer`, `wallet_1` to `wallet_8`, or an address' };
+  const waited = await simnetFor(signal);
+  if (waited) return { error: waited };
+  const contracts = runnable();
+  const target = contracts.find(c => c.value === contract) ?? contracts.find(c => short(c.value) === contract || c.id === contract);
+  if (!target) return { error: `the project has no contract \`${contract}\` deployed: call one of ${quoted(contracts.map(c => short(c.value)))}` };
+  const fn = target.functions.find(f => f.name === name) ?? target.functions.find(f => f.clarity === name);
+  if (!fn) return { error: `${short(target.value)} has no public or read-only function \`${name}\`: call one of ${quoted(target.functions.map(f => f.name))}` };
+  if (args.length !== fn.args.length) return { error: `\`${fn.name}\` takes ${counted(fn.args.length, 'argument')}${fn.args.length ? `, ${fn.args.map(a => `\`${a.name}: ${a.type.lucid}\``).join(', ')}` : ''}, as Lucid literals` };
+  const typed = args.map(text => ({ lang: 'lucid', text }));
+  for (const [i, arg] of fn.args.entries()) {
+    const out = readArg(arg, typed[i]);
+    if (out.error) return { error: `argument ${i + 1}, \`${arg.name}: ${arg.type.lucid}\`: ${out.error}` };
+  }
+  const from = senders().find(([n, a]) => n === sender || a === sender);
+  if (!from) return { error: `\`${sender}\` is not a sender of the simnet: give one of ${quoted(senders().map(([n]) => n))}` };
+  // The run panel on the call, its fields as the agent gave them.
+  state.offer = null;
+  state.run = { ...state.run, contract: target.value, fn: fn.clarity, sender: from[1] };
+  (state.run.args ??= {})[typedKey(target, fn)] = typed.map(t => ({ ...t }));
+  paintRun();
+  const entry = perform({ kind: 'call', contract: target.value, fn: fn.clarity, args: typed.map(t => ({ ...t })), sender: from[1] });
+  say(`An agent called ${fn.name} on ${short(target.value)}: ${entry.result ? short(entry.result.lucid) : 'aborted'}.`, { agent: true });
+  const out = { call: entry.call.lucid, sender: senderName(from[1]), ok: entry.ok, block: state.simnet.stacksBlockHeight };
+  if (entry.result) Object.assign(out, { result: entry.result.lucid, named: (entry.named ?? []).map(n => `${n.name.lucid}${n.summary ? `: ${bare(n.summary)}` : ''}`) });
+  else out.aborted = entry.error;
+  if (entry.events) out.events = entry.events.map(e => e.lucid);
+  if (entry.costs) out.cost = cost(entry.costs);
+  if (entry.changes) out.balances = entry.changes.map(c => `${holderLucid(c.owner)} ${c.delta > 0n ? '+' : '-'}${(c.delta < 0n ? -c.delta : c.delta).toString()} ${assetLucid(c.asset)}`);
+  return out;
+}
+const AGENT_TOOLS = { lucid_playground_read: agentRead, lucid_playground_open: agentOpen, lucid_playground_import: agentImport, lucid_playground_write_file: agentWrite, lucid_playground_call: agentCall, lucid_playground_chain: agentChain };
+// The tools that act at once are refused while the form of *From a Clarity contract…* is open or a
+// contract is fetched or converted; a call and the chain wait for the simnet, which says it.
+const AT_ONCE = new Set(['lucid_playground_read', 'lucid_playground_open', 'lucid_playground_import', 'lucid_playground_write_file']);
+registerTools(playgroundTools.tools, async (name, input, signal) => {
+  const ready = await Promise.race([loaded, new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }))]);
+  if (!ready) return { error: 'the compiler did not load in this page: ask the user to reload it' };
+  const busy = AT_ONCE.has(name) ? occupied() : null;
+  return busy ? { error: busy } : AGENT_TOOLS[name](input, signal);
+}, playgroundTools.tools.map(t => t.name));
+
 // ---------------------------------------------------------------- start
 async function start() {
   const started = performance.now();
   try {
     const [d, module, render] = await Promise.all([
       fetch(dataUrl).then(r => r.json()),
-      fetch(wasmUrl).then(r => r.arrayBuffer()).then(load),
+      compiler(),
       import('./render.js'),
     ]);
     data = d;
@@ -3274,6 +3564,7 @@ async function start() {
   } catch (e) {
     setState('lucid', 'error', 'The compiler did not load in this browser');
     root.querySelector('[data-problems-empty]').textContent = String(e?.message ?? e);
+    markLoaded(false);
     return;
   }
   state.timings.load = performance.now() - started;
@@ -3287,6 +3578,7 @@ async function start() {
   try { own = sessionStorage.getItem(ADDRESS) === location.hash; } catch { /* none */ }
   await openAddress(own);
   writeHash(true);
+  markLoaded(true);
   startClarinet();
 }
 start();

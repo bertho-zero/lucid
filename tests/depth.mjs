@@ -7,7 +7,7 @@ import { initSimnet } from '@stacks/clarinet-sdk';
 import { Cl, cvToString } from '@stacks/transactions';
 import { temporaryFolder } from './temporary.mjs';
 
-// Depth of the Clarity produced (v0.12, step 12c, F1). Two limits, measured on Clarinet 4.2.0
+// Depth of the Clarity produced (v0.12, step 12c, F1). Two limits, measured on Clarinet 4.3.0
 // and read in stacks-core 4.1.0:
 //   - Clarity refuses at publication an expression nested deeper than 132 lists; the compiler
 //     refuses it first, at the position of the list too deep;
@@ -152,7 +152,7 @@ try {
         const [line, column] = warned[0].split(':').map(Number);
         assert.ok(line > count, `${what}: ${warned[0]}`);
         assert.ok(column > 4 * 18, `${what}: ${warned[0]}`);
-        assert.match(warned[0], new RegExp(`beyond the ${limit} that the simnet of Clarinet 4.2.0 deploys`), what);
+        assert.match(warned[0], new RegExp(`beyond the ${limit} that the simnet of Clarinet 4.3.0 deploys`), what);
         outcomes.push(`${what} ${count}: refused`);
       }
     }

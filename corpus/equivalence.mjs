@@ -8,7 +8,7 @@
 // constants — type and value identical, name up to case and separator
 // (ERR-NOT-FOUND, err-not-found and ERR_NOT_FOUND are taken as the same name).
 // A suite may declare Clarinet `requirements` (published contracts, offline: those that the
-// simnet of Clarinet 4.2.0 does not embed are seeded in .cache/requirements from deps/), and
+// simnet of Clarinet 4.3.0 does not embed are seeded in .cache/requirements from deps/), and
 // `assets: 'all'` to compare the final balances of every asset (fungible tokens included), not
 // only STX. The suites of the Esbee DAO system are in esbee-bond-staker/scenarios.mjs.
 // Usage: node equivalence.mjs [suite]   (LUCIDC=… to choose the compiler;

@@ -123,7 +123,7 @@ contract PriceFeed {
 
 **Two clocks.** `block.info(h).time` is the time that the miner set on the Stacks block. `block.tenure_info(h).time` is the time of the Bitcoin block that started its tenure, accurate to about two hours.
 
-Each property read is one call, which Clarity charges, so `block.info(h)` alone is not a value. `block_reward` is `none` until the reward matures, at least 101 blocks later on mainnet. In the simnet of Clarinet 4.2.0, reading `miner_spend_winner` stops the call with an internal error. A function named like a property that it reads, `time`, is refused as recursive, since Clarity reads the property as the name of the function ([Recursion](contracts.md#recursion)): name it `block_time`.
+Each property read is one call, which Clarity charges, so `block.info(h)` alone is not a value. `block_reward` is `none` until the reward matures, at least 101 blocks later on mainnet. In the simnet of Clarinet 4.3.0, reading `miner_spend_winner` stops the call with an internal error. A function named like a property that it reads, `time`, is refused as recursive, since Clarity reads the property as the name of the function ([Recursion](contracts.md#recursion)): name it `block_time`.
 
 ## Consensus encoding
 

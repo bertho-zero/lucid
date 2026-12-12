@@ -5,12 +5,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');
-const {existsSync, mkdtempSync, realpathSync, rmSync} = require('node:fs');
+const {chmodSync, copyFileSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join, resolve} = require('node:path');
 const {pathToFileURL} = require('node:url');
 const rpc = require('vscode-jsonrpc/node');
-const {ask, program, version} = require('../src/lucidc.js');
+const {ask, choose, program, version} = require('../src/lucidc.js');
 
 const root = resolve(__dirname, '../../..');
 const compiler = resolve(root, process.env.LUCIDC ?? 'target/release/lucidc');
@@ -37,6 +37,58 @@ test('a program that cannot be started, and one that can', async () => {
   const found = await ask(compiler, tmpdir());
   assert.equal(found.missing, false);
   assert.equal(version(found.stdout)?.supported, true);
+});
+
+// Which lucidc runs: `lucid.path` when it is set, else the one that the extension holds when it
+// answers, else that of the PATH. `lucidc` of the PATH is not run: it answers as a stub.
+test('which lucidc runs: the setting, the one held by the extension, the PATH', async t => {
+  assert.ok(existsSync(compiler), `${compiler}: build lucidc first (cargo build --release --locked), or give LUCIDC`);
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'lucid-choose-')));
+  t.after(() => rmSync(scratch, {recursive: true, force: true}));
+  const file = (/** @type {string} */ name, /** @type {string} */ text, /** @type {number} */ mode) => {
+    const path = join(scratch, name);
+    writeFileSync(path, text);
+    chmodSync(path, mode);
+    return path;
+  };
+  const held = join(scratch, 'held');
+  copyFileSync(compiler, held);
+  chmodSync(held, 0o755);
+  /** @type {string[]} */
+  let asked = [];
+  /** @param {string} name @param {string} cwd */
+  const asker = (name, cwd) => {
+    asked.push(name);
+    return name === 'lucidc' ? Promise.resolve({stdout: 'lucidc 0.14.0\n', missing: false, reason: ''}) : ask(name, cwd);
+  };
+  const run = async (/** @type {string} */ setting, /** @type {string | undefined} */ bundled) => {
+    asked = [];
+    const choice = await choose({setting, folder: scratch, bundled, cwd: scratch}, asker);
+    return {origin: choice.origin, program: choice.program, asked, skipped: choice.skipped?.reason};
+  };
+
+  // The setting, when set, whatever the extension holds; it alone is asked, found or not.
+  assert.deepEqual(await run('/opt/lucid/lucidc', held), {origin: 'setting', program: '/opt/lucid/lucidc', asked: ['/opt/lucid/lucidc'], skipped: undefined});
+  assert.deepEqual(await run('lucidc', held), {origin: 'setting', program: 'lucidc', asked: ['lucidc'], skipped: undefined});
+  assert.deepEqual(await run('./held', undefined), {origin: 'setting', program: held, asked: [held], skipped: undefined});
+  // Unset, or blank: the one held, when it answers its version.
+  assert.deepEqual(await run('', held), {origin: 'bundled', program: held, asked: [held], skipped: undefined});
+  assert.deepEqual(await run('  ', held), {origin: 'bundled', program: held, asked: [held], skipped: undefined});
+  // The universal package holds none: the PATH, nothing said.
+  assert.deepEqual(await run('', join(scratch, 'bin', 'lucidc')), {origin: 'path', program: 'lucidc', asked: ['lucidc'], skipped: undefined});
+  assert.deepEqual(await run('', undefined), {origin: 'path', program: 'lucidc', asked: ['lucidc'], skipped: undefined});
+  // Held but not executable, failing, or not lucidc: the PATH, and why.
+  const unexecutable = file('unexecutable', '#!/bin/sh\necho lucidc 0.22.0\n', 0o644);
+  assert.deepEqual(await run('', unexecutable), {origin: 'path', program: 'lucidc', asked: [unexecutable, 'lucidc'], skipped: 'EACCES'});
+  const failing = file('failing', '#!/bin/sh\nexit 1\n', 0o755);
+  assert.deepEqual((await run('', failing)).skipped, 'exit status 1');
+  const other = file('other', '#!/bin/sh\necho something else\n', 0o755);
+  assert.deepEqual((await run('', other)).skipped, 'no version printed');
+  const foreign = file('foreign', '\x7fELF\x02\x01\x01', 0o755);
+  assert.deepEqual((await run('', foreign)).origin, 'path');
+  // A program that cannot be spawned at all makes execFile throw, as macOS does for a binary of
+  // another format (ENOEXEC): an answer still, not an exception.
+  assert.deepEqual(await ask('not\0a program', scratch), {stdout: '', missing: false, reason: 'ERR_INVALID_ARG_VALUE'});
 });
 
 test('the real lucidc lsp: a diagnostic while typing, formatting, and the end of the server', async t => {

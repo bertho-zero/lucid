@@ -6,11 +6,12 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { DOCS_INDEX, NAVIGATION } from './lib/curation.mjs';
 import { clarityGrammar, lucidDark, lucidGrammar, lucidLight } from './lib/palette.mjs';
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLARINET_LICENCES, SDK_LICENCES } from './lib/licences.mjs';
-import { GITHUB, REPO } from './lib/paths.mjs';
+import { BASE, GITHUB, REPO, SITE_ORIGIN } from './lib/paths.mjs';
+import { AGENTS } from './lib/agents.mjs';
 
 // The licence of each package that the playground ships, copied from the package into the build
 // (dist/licences/), never into the repository; and those of the crates of Clarinet's check, from
@@ -30,13 +31,26 @@ const licences = {
   },
 };
 
+// The documentation for agents that lib/sync.mjs writes from the compiler (lib/agents.mjs): the
+// Markdown of each page beside it, llms.txt and llms-full.txt at the root.
+const agents = {
+  name: 'lucid-agents',
+  hooks: {
+    'astro:build:done': ({ dir }) => {
+      if (!existsSync(AGENTS)) throw new Error('site: no src/generated/agents/: run lib/sync.mjs first');
+      cpSync(AGENTS, fileURLToPath(dir), { recursive: true });
+    },
+  },
+};
+
 export default defineConfig({
-  site: 'https://bertho-zero.github.io',
-  base: '/lucid/',
+  site: SITE_ORIGIN,
+  base: BASE,
   // The playground imports wasm/lucidc.mjs, outside the site's folder.
   vite: { server: { fs: { allow: [REPO] } } },
   integrations: [
     licences,
+    agents,
     starlight({
       title: 'Lucid',
       description: 'A language for Stacks smart contracts that compiles to readable Clarity.',

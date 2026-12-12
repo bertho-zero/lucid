@@ -1,6 +1,6 @@
 # Deploying on testnet
 
-A source names the contracts it calls by their mainnet ids, and Clarinet replaces them with their testnet ids when it publishes on testnet: some by itself, the others from `Clarinet.toml`. This page follows Clarinet 4.2.0, the version that the compiler validates with.
+A source names the contracts it calls by their mainnet ids, and Clarinet replaces them with their testnet ids when it publishes on testnet: some by itself, the others from `Clarinet.toml`. This page follows Clarinet 4.3.0, the version that the compiler validates with.
 
 ## Write the mainnet ids
 
@@ -102,7 +102,7 @@ No SIP-009, SIP-010 or SIP-013 trait is deployed on testnet since it restarted f
       remap-sender: ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM
 ```
 
-with your deployer in place of `ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM`. That transaction ends with `clarity-version: 1`, the version of the mainnet trait, which Clarinet 4.2.0 refuses to publish at epoch 4.1 (`cannot publish Clarity 1 in epoch 4.1`). Write `clarity-version: 7` there, then publish the plan as it is on disk:
+with your deployer in place of `ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM`. That transaction ends with `clarity-version: 1`, the version of the mainnet trait, which Clarinet 4.3.0 refuses to publish at epoch 4.1 (`cannot publish Clarity 1 in epoch 4.1`). Write `clarity-version: 7` there, then publish the plan as it is on disk:
 
 ```bash
 clarinet deployments apply --testnet --use-on-disk-deployment-plan
@@ -117,7 +117,7 @@ The testnet id of a contract cannot be computed from its mainnet id, as the two 
 | Contracts | Mainnet | Testnet |
 |---|---|---|
 | The 14 boot contracts: `pox-5`, `bns`, `signers`… | `SP000000000000000000002Q6VF78` | `ST000000000000000000002AMW42H` |
-| sBTC: `sbtc-token`, `sbtc-registry`, `sbtc-deposit`, `sbtc-withdrawal`, `sbtc-bootstrap-signers` | `SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4` | `SN3VMHXEN64ZZF71JQ5VESXDWTR301XTTXGF4J8F1` ([Clarinet 4.2.0](https://github.com/stx-labs/clarinet/blob/v4.2.0/components/clarity-repl/src/repl/boot/mod.rs#L53-L54)) |
+| sBTC: `sbtc-token`, `sbtc-registry`, `sbtc-deposit`, `sbtc-withdrawal`, `sbtc-bootstrap-signers` | `SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4` | `SN3VMHXEN64ZZF71JQ5VESXDWTR301XTTXGF4J8F1` ([Clarinet 4.3.0](https://github.com/stx-labs/clarinet/blob/v4.3.0/components/clarity-repl/src/repl/boot/mod.rs#L53-L54)) |
 | SIP-009: `nft-trait` | `SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9` | none; [SIP-009](https://github.com/stacksgov/sips/blob/14584fd0f3510d2fba4337f5e8802bd7f9230d97/sips/sip-009/sip-009-nft-standard.md) gives `ST1NXBK3K5YYMD6FD41MVNP3JS1GABZ8TRVX023PT`, gone with the old testnet |
 | SIP-010: `sip-010-trait-ft-standard` | `SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE` | none; [SIP-010](https://github.com/stacksgov/sips/blob/14584fd0f3510d2fba4337f5e8802bd7f9230d97/sips/sip-010/sip-010-fungible-token-standard.md) gives `ST1NXBK3K5YYMD6FD41MVNP3JS1GABZ8TRVX023PT`, gone |
 | SIP-013: `sip013-semi-fungible-token-trait`, `sip013-transfer-many-trait` | `SPDBEG5X8XD50SPM1JJH0E5CTXGDV5NJTKAKKR5V` | none; [SIP-013](https://github.com/stacksgov/sips/blob/14584fd0f3510d2fba4337f5e8802bd7f9230d97/sips/sip-013/sip-013-semi-fungible-token-standard.md) gives `STDBEG5X8XD50SPM1JJH0E5CTXGDV5NJTJTTH7YB`, gone |

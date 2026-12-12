@@ -21,6 +21,8 @@
 // `alex-vault`, converted from it, is told apart. A file that two entries name, the visitor's
 // contract deployed at the id too, is listed once with both names.
 
+import { allowed, plain } from './link.js';
+
 export const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // The code spans of a message, `x` or `` a`b ``, as Markdown reads them: a run of backquotes
 // that the next run of as many closes, a space inside each end dropped; one without its pair is
@@ -44,20 +46,8 @@ function spans(text) {
 export const inline = text => spans(text).map(p => (p.code ? `<code>${esc(p.text)}</code>` : esc(p.text))).join('');
 export const bare = text => spans(text).map(p => p.text).join('');
 
-// `path` written plainly: no `.` nor empty step, a `..` folded into the step before it.
-export function plain(path) {
-  const out = [];
-  for (const step of String(path).split('/')) {
-    if (step === '' || step === '.') continue;
-    if (step === '..' && out.length && out.at(-1) !== '..') out.pop();
-    else out.push(step);
-  }
-  return out.join('/');
-}
-// Whether the page takes `path` for a file of a project: plain, inside the folder, a source, a
-// Clarity file, JSON or notes in Markdown.
-export const allowed = path => typeof path === 'string' && path === plain(path) && !path.split('/').includes('..')
-  && /^[\w.-]+(?:\/[\w.-]+)*\.(luc|clar|json|md)$/.test(path);
+// A path written plainly, and whether the page takes it for a file of a project (./link.js).
+export { allowed, plain } from './link.js';
 // The language of a file, for the highlighting.
 export const language = path => path.endsWith('.luc') ? 'lucid' : path.endsWith('.clar') ? 'clarity' : path.endsWith('.json') ? 'json' : 'text';
 
@@ -76,12 +66,16 @@ export const readOnly = (path, lists) => {
 
 // The contract that a source declares, or none: `contract Vault {` at the start of a line.
 export const declared = text => text.match(/^[ \t]*contract[ \t]+([A-Za-z_]\w*)/m)?.[1] ?? null;
-// Why `name` is not the name of a new contract (PascalCase, one capital per word), or null.
-export const nameProblem = name => /^[A-Z][A-Za-z0-9]*$/.test(name) && !/[A-Z]{2}/.test(name) ? null
-  : 'Write the name in PascalCase, one capital per word: Vault, PriceFeed.';
 // The deployment name of a contract, from its name, as `lucidc` derives it: `PriceFeed` gives
 // `price-feed`.
 export const deployed = name => name.replace(/(?!^)([A-Z])/g, '-$1').toLowerCase();
+// Why `name` is not the name of a new contract (PascalCase, one capital per word), or null; nor
+// one whose deployment name passes the 40 bytes of a contract name, in the words of `lucidc`.
+export const nameProblem = name => {
+  if (!/^[A-Z][A-Za-z0-9]*$/.test(name) || /[A-Z]{2}/.test(name)) return 'Write the name in PascalCase, one capital per word: Vault, PriceFeed.';
+  const at = deployed(name);
+  return at.length > 40 ? `${name} deploys as ${at}, an invalid deployment name: a contract name has at most 40 bytes, and this one has ${at.length}. Shorten the name.` : null;
+};
 
 // The manifest's text read, or null when it is not a JSON object.
 export function readManifest(text) {

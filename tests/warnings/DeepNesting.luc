@@ -1,6 +1,6 @@
 // Warning deep-nesting: a function body that the simnet of Clarinet cannot deploy.
-// warning 28:85 [deep-nesting] the Clarity of `numbers` nests 42 lists deep here, beyond the 41 that the simnet of Clarinet 4.2.0 deploys
-// warning 70:85 [deep-nesting] the Clarity of `strings` nests 41 lists deep here around a string or a contract principal, beyond the 39 that the simnet of Clarinet 4.2.0 deploys
+// warning 28:85 [deep-nesting] the Clarity of `numbers` nests 42 lists deep here, beyond the 41 that the simnet of Clarinet 4.3.0 deploys
+// warning 70:85 [deep-nesting] the Clarity of `strings` nests 41 lists deep here around a string or a contract principal, beyond the 39 that the simnet of Clarinet 4.3.0 deploys
 contract DeepNesting {
     state count: uint = 0;
 

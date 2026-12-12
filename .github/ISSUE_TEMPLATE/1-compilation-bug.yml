@@ -52,7 +52,7 @@ body:
     attributes:
       label: Clarinet version
       description: The output of `clarinet --version`.
-      placeholder: clarinet 4.2.0
+      placeholder: clarinet 4.3.0
     validations:
       required: true
   - type: textarea

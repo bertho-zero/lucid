@@ -1,0 +1,10 @@
+{
+  "name": "lucid-mcpb",
+  "private": true,
+  "description": "The MCP Bundle of lucidc mcp, packed by the mcpb CLI of this lockfile (bundle.mjs).",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "devDependencies": {
+    "@anthropic-ai/mcpb": "2.1.2"
+  }
+}

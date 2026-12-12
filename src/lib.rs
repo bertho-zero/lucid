@@ -26,9 +26,11 @@ mod lower;
 #[cfg(feature = "cli")]
 mod lsp;
 mod manifest;
+pub mod manual;
+#[cfg(feature = "cli")]
+mod mcp;
 mod modules;
 mod names;
-#[cfg(feature = "cli")]
 mod new;
 mod parser;
 pub mod playground;
@@ -40,6 +42,7 @@ mod reference;
 mod runner;
 #[cfg(feature = "cli")]
 mod semantic;
+mod tools;
 mod typer;
 mod types;
 #[cfg(feature = "cli")]
@@ -62,8 +65,10 @@ Usage: lucidc INPUT.luc [OPTIONS]
                     [--message-format human|json]
        lucidc check [INPUT.luc] [OPTIONS]
        lucidc doc [INPUT.luc] [OPTIONS]
+       lucidc docs search QUERY… | lucidc docs read [ID] | lucidc docs export
        lucidc fmt [FILE.luc… | FOLDER… | -] [--check] [--exclude PATH]… [--manifest lucid.json]
        lucidc lsp
+       lucidc mcp [--instructions]
        lucidc deps add ADDRESS.name [--api URL] | lucidc deps check [--api URL]
        lucidc verify ADDRESS.name [--contract NAME] [--api URL] [--manifest lucid.json]
                      [--message-format human|json]
@@ -81,8 +86,12 @@ Compiles one contract, has Clarinet validate the Clarity produced, then writes i
 `lucidc check --help`.
 `lucidc doc` writes the reference of a contract or of a project, its functions and its
 errors: see `lucidc doc --help`.
+`lucidc docs` searches and reads the documentation of Lucid itself, which the compiler holds
+for its version: see `lucidc docs --help`.
 `lucidc fmt` formats Lucid sources: see `lucidc fmt --help`.
 `lucidc lsp` runs the language server, for an editor: see `lucidc lsp --help`.
+`lucidc mcp` runs the server of the Model Context Protocol, for an agent: see `lucidc mcp
+--help`.
 `lucidc deps add` fetches a deployed contract into the dependencies of a project, and
 `lucidc deps check` compares them with the network: see `lucidc deps --help`.
 `lucidc verify` compares a deployed contract with the Clarity that the project compiles:
@@ -111,7 +120,7 @@ Options:
                             validated with it under the local name NAME; only the input
                             is written
   --epoch 4.1               the target: epoch 4.1 (Clarity 7), the only accepted value
-  --clarinet PATH           the Clarinet 4.2.0 binary; without it, the CLARINET variable,
+  --clarinet PATH           the Clarinet 4.3.0 binary; without it, the CLARINET variable,
                             then clarinet in the PATH
   --deny-warnings           turn warnings into errors
   --check                   write nothing, and fail if the file of -o differs from the
@@ -159,7 +168,8 @@ signatures in Lucid and in Clarity, their parameters and the errors that each re
 catalogue of its errors by value, its constants, variables, maps and tokens, the traits it
 defines and the types its signatures name. The contracts are compiled as `lucidc check`
 compiles them, Clarinet apart, and their errors are reported as it reports them; their
-warnings are written to standard error.
+warnings are written to standard error. `lucidc docs` searches the documentation of Lucid
+itself instead.
 
 Options:
   --manifest PATH       the manifest of the project (default: lucid.json)
@@ -352,7 +362,34 @@ impl Parsed {
             .read(&path)
             .map_err(|e| setup.fail(format!("{}: {e}", path.display())))?;
         let module = modules.contract(&path, &source)?;
-        let name = name.unwrap_or_else(|| names::label(&module.name.text));
+        // A name of the contract whose deployment name is too long, refused at the name.
+        let name = match name {
+            Some(name) => name,
+            None => {
+                let label = &module.name;
+                let name = names::label(&label.text);
+                if let Some(why) = names::name_problem(&name) {
+                    let given = match setup {
+                        Stage::Cli => "--contract-name",
+                        _ => "`name` in lucid.json",
+                    };
+                    return Err(Diagnostic::at(
+                        &path,
+                        &source,
+                        (label.at, label.at + label.text.len()),
+                        Severity::Error,
+                        Stage::Names,
+                        format!(
+                            "contract `{}` deploys as `{name}`, an invalid deployment name: \
+                             {why}; shorten its name, or give the deployment name with {given}",
+                            label.text
+                        ),
+                    )
+                    .into());
+                }
+                name
+            }
+        };
         Ok(Self {
             name,
             path,
@@ -587,12 +624,16 @@ const VALUED: &[&str] = &[
     "--rv",
     "--runs",
     "--seed",
+    "--limit",
+    "--scope",
+    "--offset",
 ];
 // `--message-format`, read before any other argument, so that every diagnostic of the run, an
 // error of the command line included, is written in that format.
 fn message_format(args: &[String]) -> Result<(), Failure> {
     let mut i = 0;
-    while i < args.len() {
+    // `--` ends the options: what follows is a word (`lucidc docs search -- --help`).
+    while i < args.len() && args[i] != "--" {
         if args[i] == "--message-format" {
             let value = args
                 .get(i + 1)
@@ -626,11 +667,17 @@ fn run() -> std::result::Result<ExitCode, Failure> {
     if args.next_if(|a| a == "doc").is_some() {
         return done(doc(args));
     }
+    if args.next_if(|a| a == "docs").is_some() {
+        return done(manual::cli::run(args));
+    }
     if args.next_if(|a| a == "fmt").is_some() {
         return done(fmt::cli::run(args));
     }
     if args.next_if(|a| a == "lsp").is_some() {
         return done(lsp::serve(args));
+    }
+    if args.next_if(|a| a == "mcp").is_some() {
+        return done(mcp::serve(args));
     }
     if args.next_if(|a| a == "deps").is_some() {
         return done(deps::run(args));
@@ -1583,6 +1630,62 @@ mod tests {
             assert!(found.contains(message), "{body} : {found}");
             assert!(position.starts_with(at), "{body} : {position}");
         }
+        // A public or readonly function takes a name that Clarity 7 reserves, and Clarity 1 left
+        // free, to implement the method of that name of a trait of Clarity 1 that the contract
+        // implements (stacks-core 4.1, `TraitChecker`): not without the trait, nor for a trait
+        // of a contract of the target's version, nor private; a call to it by that name, where
+        // Clarity applies the native, is refused, and a keyword's name applied calls it.
+        let mut known = names::Externals::default();
+        let traits = "(define-trait t ((stx-account () (response bool uint)))) \
+                      (define-trait h ((stacks-block-height (uint) (response uint uint))))";
+        let old = names::Interface {
+            clarity: Some(1),
+            ..names::Interface::from_clarity(traits).unwrap()
+        };
+        known.contracts.insert("old".to_owned(), Some(old));
+        known
+            .contracts
+            .insert("new".to_owned(), names::Interface::from_clarity(traits));
+        let implementing = |from: &str, body: &str| {
+            format!(
+                "import {{ t as T, h as H }} from .{from}; contract C implements T, H {{ {body} }}"
+            )
+        };
+        let code = lower::compile_with(
+            &implementing(
+                "old",
+                "public fn stx_account(): Result<bool, uint> { return ok(true); } \
+                 @name(\"stacks-block-height\") readonly fn height_of(x: uint): Result<uint, uint> { return ok(x); } \
+                 readonly fn mine(): Result<uint, uint> { return height_of(7u); }",
+            ),
+            7,
+            Some(&known),
+        )
+        .unwrap()
+        .program
+        .text;
+        let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
+        for expected in [
+            "(define-public (stx-account) (ok true))",
+            "(define-read-only (mine) (stacks-block-height u7))",
+        ] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+        for (src, at, message) in [
+            (implementing("new", "public fn stx_account(): Result<bool, uint> { return ok(true); }"), "stx_account()",
+             "a name reserved by Clarity (native function): the deployment would fail; rename the declaration; a public or readonly function takes it only to implement the method of that name of a trait defined in Clarity 1, which the contract implements"),
+            (implementing("old", "private fn stx_account(): Result<bool, uint> { return ok(true); }"), "stx_account()",
+             "rename the declaration"),
+            (crate::ast::example("public fn stx_account(): Result<bool, uint> { return ok(true); }"), "stx_account()",
+             "a trait defined in Clarity 1"),
+            (implementing("old", "public fn stx_account(): Result<bool, uint> { return ok(true); } \
+                                  public fn g(): Result<bool, uint> { return stx_account(); }"), "stx_account(); }",
+             "`stx_account` is published as `stx-account`, the name of a native function of Clarity: in this contract, `(stx-account …)` applies the native"),
+        ] {
+            let (found, position) = failure(&src, Some(&known));
+            assert!(found.contains(message), "{src} : {found}");
+            assert!(position.starts_with(at), "{src} : {position}");
+        }
         // Fields live in their tuple: any name is accepted there.
         let code = compact(
             "readonly fn f(a: { list: uint, is_ok: bool }): uint { return { get: a.list }.get; }",
@@ -2442,16 +2545,20 @@ mod tests {
             assert!(error.contains(message), "{body} : {error}");
         }
     }
-    // Its contract nests deeply: a debug build needs about 2 MB of stack to compile it, the whole
-    // stack of a test thread, so it runs on a thread of 8 MB, the stack of `lucidc`'s main thread.
-    #[test]
-    fn an_if_whose_other_branch_is_true_or_false_is_and_or_or() {
+    /// Runs `test` on a thread of 8 MB, the stack of `lucidc`'s main thread. A contract that
+    /// nests deeply needs about 2 MB of stack to compile in a debug build, the whole stack of a
+    /// test thread, and more on arm64.
+    pub(crate) fn on_the_stack_of_lucidc(test: fn()) {
         std::thread::Builder::new()
             .stack_size(8 << 20)
-            .spawn(if_branches_true_or_false)
+            .spawn(test)
             .expect("a thread")
             .join()
             .expect("the test");
+    }
+    #[test]
+    fn an_if_whose_other_branch_is_true_or_false_is_and_or_or() {
+        on_the_stack_of_lucidc(if_branches_true_or_false);
     }
     fn if_branches_true_or_false() {
         // A1 (v0.19): a statement `if` without `else` is `(and c …)`, its mirror `(or c …)`; a
@@ -2561,6 +2668,9 @@ mod tests {
     }
     #[test]
     fn else_if_chains_nest_and_stay_values() {
+        on_the_stack_of_lucidc(else_if_chains_nest_and_stay_values_deep);
+    }
+    fn else_if_chains_nest_and_stay_values_deep() {
         let code = compact(
             "readonly fn f(n: uint): uint {
                  let grade = if n < 10u { 1u } else if n < 20u { 2u } else if n < 30u { 3u } else { 4u };
@@ -4052,6 +4162,9 @@ mod tests {
     }
     #[test]
     fn nesting_too_deep_is_refused_or_reported_where_it_is_written() {
+        on_the_stack_of_lucidc(nesting_too_deep_is_refused_or_reported_where_it_is_written_deep);
+    }
+    fn nesting_too_deep_is_refused_or_reported_where_it_is_written_deep() {
         let nested = |count: usize| {
             let mut body = String::from(
                 "state total: uint = 0;\npublic fn f(n: uint): Result<uint, uint> {\n",
@@ -4105,7 +4218,7 @@ mod tests {
         assert_eq!(word, "total");
         assert!(message.starts_with(
             "the Clarity of `f` nests 42 lists deep here, beyond the 41 that the simnet of \
-             Clarinet 4.2.0 deploys in a function body"
+             Clarinet 4.3.0 deploys in a function body"
         ));
         let allowed = src(19).replace("public fn f", "@allow(deep-nesting)\npublic fn f");
         assert!(warned(&allowed).is_empty());
@@ -4131,6 +4244,9 @@ mod tests {
     }
     #[test]
     fn tuples_are_written_with_braces_as_clarinet_format_spaces_them() {
+        on_the_stack_of_lucidc(tuples_are_written_with_braces_as_clarinet_format_spaces_them_deep);
+    }
+    fn tuples_are_written_with_braces_as_clarinet_format_spaces_them_deep() {
         // Values and types, one field or several, nested, in a list, a spread, a map key; a
         // `clarity` block keeps what it writes.
         let code = compact(
@@ -5655,8 +5771,10 @@ contract Sample {
 
     // An error has a code when something reads it, `lucidc import`: the number of arguments,
     // whichever stage counts them; the default of `??`, a tuple of other fields than the optional
-    // value's, or an optional of one; `?` on a response that is always `ok(…)`. Any other error
-    // has none. The JSON format gives it as `code`.
+    // value's, or an optional of one; two values joined whose tuples have other fields, one more
+    // than the other; `fold` whose function's result alone takes the default; `replace_at` given
+    // an empty element; `?` on a response that is always `ok(…)`. Any other error has none. The
+    // JSON format gives it as `code`.
     #[test]
     fn an_error_has_a_code_when_something_reads_it() {
         let map = "map m: Map<uint, { a: bool, b: uint }>;";
@@ -5687,6 +5805,36 @@ contract Sample {
                 "private fn g(): Result<uint, uint> { return ok(1u); } \
                  public fn f(): Result<uint, uint> { let v = g()?; return ok(v); }",
                 Some(diagnostics::PROPAGATION_ALWAYS_OK),
+            ),
+            (
+                "readonly fn f(c: bool): { a: uint } { return if c { { a: 1u } } else { { a: 1u, b: true } }; }",
+                Some(diagnostics::TUPLE_FIELDS),
+            ),
+            (
+                "readonly fn f(): bool { return { a: 1u } == { a: 1u, b: true }; }",
+                Some(diagnostics::TUPLE_FIELDS),
+            ),
+            (
+                "readonly fn f(): bool { let x = [{ a: 1u }, { a: 1u, b: true }]; return x.len() == 2u; }",
+                Some(diagnostics::TUPLE_FIELDS),
+            ),
+            (
+                "private fn keep(x: Buff<1>, acc: Ascii<5>?): Ascii<5>? { return none; } \
+                 readonly fn f(): uint { return 0x.fold(keep, some(\"hello\")) ?? 1u; }",
+                Some(diagnostics::FOLD_INITIAL),
+            ),
+            (
+                "readonly fn f(): Buff<2>? { return 0x0102.replace_at(0u, 0x); }",
+                Some(diagnostics::EMPTY_ELEMENT),
+            ),
+            (
+                "readonly fn f(): Utf8<2>? { return u\"ab\".replace_at(0u, u\"\"); }",
+                Some(diagnostics::EMPTY_ELEMENT),
+            ),
+            // Tuples of other fields, neither the fields of the other: Clarity 2 refused them too.
+            (
+                "readonly fn f(c: bool): { a: uint } { return if c { { a: 1u } } else { { b: 1u } }; }",
+                None,
             ),
             ("readonly fn f(o: uint?): uint { return o ?? -1; }", None),
             (

@@ -4,17 +4,73 @@ This page installs the compiler, `lucidc`, starts a project, builds it into Clar
 
 ## Install
 
-`lucidc` is built from source with Cargo, on Linux x86-64, with Rust 1.100 or later from [rustup](https://rustup.rs):
+`lucidc` is one binary, for macOS (Apple silicon or Intel) and Linux (x86-64 or arm64); on Windows, install it in WSL, as on Linux. Each of these downloads it from the release, checks it against the `SHA256SUMS` of the release, and puts it in `~/.local/bin`, which must be in the `PATH`.
+
+macOS:
 
 ```bash
-cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.21.0 lucidc
+archive=lucidc-darwin-arm64.tar.gz    # Intel: lucidc-darwin-x64.tar.gz
+curl -fsSLO https://github.com/bertho-zero/lucid/releases/download/v0.22.0/$archive
+curl -fsSL https://github.com/bertho-zero/lucid/releases/download/v0.22.0/SHA256SUMS | grep $archive | shasum -a 256 -c
+mkdir -p ~/.local/bin && tar -xzf $archive -C ~/.local/bin lucidc
 ```
 
-`lucidc --version` then prints `lucidc 0.21.0`.
+Linux, where the binary is static, so it runs on any distribution:
+
+```bash
+archive=lucidc-linux-x64.tar.gz    # arm64: lucidc-linux-arm64.tar.gz
+curl -fsSLO https://github.com/bertho-zero/lucid/releases/download/v0.22.0/$archive
+curl -fsSL https://github.com/bertho-zero/lucid/releases/download/v0.22.0/SHA256SUMS | grep $archive | sha256sum -c
+mkdir -p ~/.local/bin && tar -xzf $archive -C ~/.local/bin lucidc
+```
+
+`lucidc --version` then prints `lucidc 0.22.0`. Downloaded with a browser rather than `curl`, the archive is quarantined by macOS, which then refuses to run `lucidc`: `xattr -d com.apple.quarantine ~/.local/bin/lucidc` lifts it.
+
+To build it from source instead, with Rust 1.100 or later from [rustup](https://rustup.rs):
+
+```bash
+cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.22.0 lucidc
+```
+
+For VS Code alone, the extension is enough: on macOS and Linux, and in WSL on Windows, its package holds `lucidc` ([Editors](editors.md#vs-code)). The commands of this page need the `lucidc` installed above.
 
 ## Clarinet
 
-`lucidc` has [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) validate every contract it writes, so Clarinet must be in the `PATH`: a build fails without it. `--clarinet PATH`, or the `CLARINET` variable, names another binary. Clarinet also does what comes after the build: tests in simnet ([Testing a project](guide-testing.md)), the console, deployment plans.
+`lucidc` has Clarinet validate every contract it writes, so Clarinet must be in the `PATH`: a build fails without it. It runs Clarinet 4.3.0 and refuses any other version, so install that release, not the latest that a package manager such as Homebrew gives. Each of these puts `clarinet` in `~/.local/bin`, which must be in the `PATH`:
+
+macOS, Apple silicon:
+
+```bash
+curl -fsSLO https://github.com/stx-labs/clarinet/releases/download/v4.3.0/clarinet-darwin-arm64.tar.gz
+echo "d45ea3a8032e195486f2b4c07369be161073e92d720332344c499de619733077  clarinet-darwin-arm64.tar.gz" | shasum -a 256 -c
+mkdir -p ~/.local/bin && tar -xzf clarinet-darwin-arm64.tar.gz -C ~/.local/bin clarinet
+```
+
+macOS, Intel:
+
+```bash
+curl -fsSLO https://github.com/stx-labs/clarinet/releases/download/v4.3.0/clarinet-darwin-x64.tar.gz
+echo "7784e732e7fedaa56c028c0d914b8c95f9a72e1572f8219968af092502e26ac5  clarinet-darwin-x64.tar.gz" | shasum -a 256 -c
+mkdir -p ~/.local/bin && tar -xzf clarinet-darwin-x64.tar.gz -C ~/.local/bin clarinet
+```
+
+Linux, x86-64:
+
+```bash
+curl -fsSLO https://github.com/stx-labs/clarinet/releases/download/v4.3.0/clarinet-linux-x64-glibc.tar.gz
+echo "ff4fd27dc7d3cd36583a290b0225cb97d1e7a1c5963591c23bb530bd7b3b0b91  clarinet-linux-x64-glibc.tar.gz" | sha256sum -c
+mkdir -p ~/.local/bin && tar -xzf clarinet-linux-x64-glibc.tar.gz -C ~/.local/bin clarinet
+```
+
+Linux, arm64:
+
+```bash
+curl -fsSLO https://github.com/stx-labs/clarinet/releases/download/v4.3.0/clarinet-linux-arm64-glibc.tar.gz
+echo "ef1f8bde5b2178951848032437d05caabe6f49bdc71a1d6fdeef6f65869e002f  clarinet-linux-arm64-glibc.tar.gz" | sha256sum -c
+mkdir -p ~/.local/bin && tar -xzf clarinet-linux-arm64-glibc.tar.gz -C ~/.local/bin clarinet
+```
+
+`clarinet --version` then prints `clarinet 4.3.0`. `--clarinet PATH`, or the `CLARINET` variable, names another binary. Clarinet also does what comes after the build: tests in simnet ([Testing a project](guide-testing.md)), the console, deployment plans.
 
 ## Start a project
 
@@ -28,7 +84,7 @@ cd my-token
 - `lucid.json`, the manifest: the contracts of the project, the version of `lucidc` that builds it, and the folder of the published Clarity;
 - `src/ClarityCoin.luc`, the token;
 - `src/ClarityCoin.test.luc`, its properties and its invariant ([Properties and invariants](properties.md));
-- a README and a `.gitignore`.
+- a README, a `.gitignore`, and an `AGENTS.md` for an agent that works in the folder ([Agents](agents.md#in-a-project)).
 
 `--template nft`, `marketplace` or `dao` starts from another example ([Starting a project](project.md#starting-a-project)).
 

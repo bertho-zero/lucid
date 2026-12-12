@@ -24,17 +24,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::str::FromStr;
 
-// The page of the warnings, whose sections a warning links to (a Rust test checks them).
-const WARNINGS: &str = "https://github.com/bertho-zero/lucid/blob/main/docs/warnings.md";
-
-// The section of a warning: its own, `### \`name\``, whose anchor is its name; a lint of Clarinet,
-// the section of the relayed lints.
-fn warning_anchor(name: &str) -> &str {
-    if name.starts_with("clarinet:") {
-        "lints-of-clarinet"
-    } else {
-        name
-    }
+// The documentation on GitHub, whose section of a warning a warning links to: the section that
+// its JSON diagnostic gives on the site (manual.rs, `diagnostic_section`).
+const DOCS: &str = "https://github.com/bertho-zero/lucid/blob/main/docs";
+fn warning_link(name: &str) -> Option<String> {
+    let (page, anchor) = crate::manual::diagnostic_section(name)?.split_once('#')?;
+    Some(format!("{DOCS}/{page}.md#{anchor}"))
 }
 
 pub const HELP: &str = "Usage: lucidc lsp
@@ -775,12 +770,12 @@ impl Server {
             };
             let unnecessary = code.starts_with("unused-");
             // A warning, with the section that describes it.
-            let documented = matches!(d.severity, Severity::Warning(_)).then(|| {
-                let href = format!("{WARNINGS}#{}", warning_anchor(&code));
-                lsp::CodeDescription {
+            let documented = matches!(d.severity, Severity::Warning(_))
+                .then(|| warning_link(&code))
+                .flatten()
+                .map(|href| lsp::CodeDescription {
                     href: lsp::Uri::from_str(&href).expect("a link"),
-                }
-            });
+                });
             let related: Vec<lsp::DiagnosticRelatedInformation> = d
                 .related
                 .iter()
@@ -1592,11 +1587,9 @@ fn uri_of(path: &Path) -> Option<lsp::Uri> {
     }
     lsp::Uri::from_str(&text).ok()
 }
-// A path as the server knows it: canonical, or absolute when it is not on disk.
+// A path as the server knows it, as the stages know it (analysis.rs).
 fn key(path: &Path) -> PathBuf {
-    path.canonicalize()
-        .or_else(|_| std::path::absolute(path))
-        .unwrap_or_else(|_| path.to_owned())
+    analysis::key(path)
 }
 // Whether `manifest` lists `path` among its contracts.
 fn lists(manifest: &Path, path: &Path) -> bool {
@@ -1998,7 +1991,7 @@ mod tests {
         );
         assert_eq!(found[0].tags, Some(vec![lsp::DiagnosticTag::UNNECESSARY]));
         let link = found[0].code_description.as_ref().map(|d| d.href.as_str());
-        assert_eq!(link, Some(&*format!("{WARNINGS}#unused-binding")));
+        assert_eq!(link, Some(&*format!("{DOCS}/warnings.md#unused-binding")));
         let fixed = "contract Typed {\n    readonly fn f(): uint { return 1; }\n}\n";
         client.notify("textDocument/didChange", changed(&file, 4, fixed));
         assert!(client.diagnostics(&file, |_| true).is_empty());
@@ -2098,7 +2091,7 @@ mod tests {
         let log = dir.path().join("checks");
         let tool = dir.path().join("clarinet");
         let script = format!(
-            "#!/bin/sh\ncase \"$1\" in\n--version) echo 'clarinet 4.2.0' ;;\nnew) mkdir -p \"$2/contracts\" ;;\n\
+            "#!/bin/sh\ncase \"$1\" in\n--version) echo 'clarinet 4.3.0' ;;\nnew) mkdir -p \"$2/contracts\" ;;\n\
              {GENERATE}check)\n    echo $$ >> '{log}'\n    if [ \"$(wc -l < '{log}')\" -eq 1 ]; then exec sleep 60; fi\n    \
              echo 'the second check' ;;\nesac\n",
             log = log.display()
@@ -2240,30 +2233,17 @@ mod tests {
     // computes it: the text of the heading, code spans unwrapped, in lower case, without the
     // punctuation but `-` and `_`, each space a `-`.
     #[test]
-    fn the_warnings_link_to_their_page() {
-        let page = include_str!("../docs/warnings.md");
-        let anchors: Vec<String> = page
-            .lines()
-            .filter(|l| l.starts_with('#'))
-            .map(|l| {
-                l.trim_start_matches('#')
-                    .trim()
-                    .to_lowercase()
-                    .chars()
-                    .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' '))
-                    .map(|c| if c == ' ' { '-' } else { c })
-                    .collect()
-            })
-            .collect();
-        let names = crate::lint::WARNINGS.iter().map(|(name, _)| *name);
-        for name in names.chain(["clarinet:unused_const"]) {
-            let anchor = warning_anchor(name);
-            assert_eq!(
-                anchors.iter().filter(|a| *a == anchor).count(),
-                1,
-                "{name}: #{anchor}"
-            );
-        }
+    fn the_warnings_link_to_their_section() {
+        assert_eq!(
+            warning_link("unused-binding").as_deref(),
+            Some("https://github.com/bertho-zero/lucid/blob/main/docs/warnings.md#unused-binding")
+        );
+        assert_eq!(
+            warning_link("clarinet:unused_const").as_deref(),
+            Some(
+                "https://github.com/bertho-zero/lucid/blob/main/docs/warnings.md#lints-of-clarinet"
+            )
+        );
     }
 
     #[test]
@@ -3590,7 +3570,7 @@ mod tests {
     // of its own and no token of a name, as a word of the language; in the block, the call leads
     // to the function, has its hover and its token, and a binding its type; `init` is proposed
     // among the declarations of a contract that has none. Then the deployment that `init` stops
-    // in Clarinet's check, at the keyword: the fake Clarinet answers as Clarinet 4.2.0 does.
+    // in Clarinet's check, at the keyword: the fake Clarinet answers as Clarinet 4.3.0 does.
     #[test]
     #[cfg(unix)]
     fn init_in_the_editor() {
@@ -3607,7 +3587,7 @@ mod tests {
         }]}});
         let tool = dir.path().join("clarinet");
         let script = format!(
-            "#!/bin/sh\ncase \"$1\" in\n--version) echo 'clarinet 4.2.0' ;;\n\
+            "#!/bin/sh\ncase \"$1\" in\n--version) echo 'clarinet 4.3.0' ;;\n\
              new) mkdir -p \"$2/contracts\" ;;\n{GENERATE}check) echo '{report}' ;;\nesac\n"
         );
         fs::write(&tool, script).unwrap();

@@ -18,7 +18,9 @@ use std::rc::Rc;
 
 // An error or a warning (diagnostics.rs).
 pub use crate::diagnostics::Severity;
-use crate::diagnostics::{ARITY, DEFAULT_FIELDS, PROPAGATION_ALWAYS_OK};
+use crate::diagnostics::{
+    ARITY, DEFAULT_FIELDS, EMPTY_ELEMENT, FOLD_INITIAL, PROPAGATION_ALWAYS_OK, TUPLE_FIELDS,
+};
 pub struct Diagnostic {
     pub at: At,
     pub end: At,
@@ -568,6 +570,10 @@ struct Checker<'a> {
     // The value a `let` without annotation binds, by Clarity name while the binding is the
     // last one of that name, then for each of its uses, by the address of the use.
     inits: HashMap<String, &'a Expr>,
+    // The result of the function of each `fold`, by the call (`??` reads it), and the last one,
+    // until its call records it.
+    folded: HashMap<usize, Ty>,
+    fold_result: Option<Ty>,
     origins: HashMap<usize, &'a Expr>,
     // The type each type name stands for: the tuple of a struct, the type of an alias.
     aliases: BTreeMap<&'a str, Type>,
@@ -843,6 +849,8 @@ impl<'a> Checker<'a> {
             registry,
             demands: HashSet::new(),
             inits: HashMap::new(),
+            folded: HashMap::new(),
+            fold_result: None,
             origins: HashMap::new(),
             aliases: BTreeMap::new(),
             globals: BTreeMap::new(),
@@ -892,6 +900,15 @@ impl<'a> Checker<'a> {
     // An error that has a code (diagnostics.rs, `ARITY`…).
     fn coded(&mut self, e: &Expr, code: &'static str, message: String) {
         self.report(e.at, e.end, Some(code), message)
+    }
+    // Two values without a common type: coded when only the fields of tuples keep them apart,
+    // which Clarity 2 joined (`types::fields_apart`).
+    fn unjoined(&mut self, e: &Expr, a: &Ty, b: &Ty, message: String) {
+        if types::fields_apart(a, b) {
+            self.coded(e, TUPLE_FIELDS, message);
+        } else {
+            self.error(e, message);
+        }
     }
     fn error_at(&mut self, at: At, end: At, message: String) {
         self.report(at, end, None, message)
@@ -1309,10 +1326,13 @@ impl<'a> Checker<'a> {
         }
         let found = self.out.of(e).clone();
         let differs = self.differs(declared, &found, Some(e));
-        self.error(
-            e,
-            format!("return type: `{function}` is declared to return {shown}, but {differs}"),
-        );
+        let message =
+            format!("return type: `{function}` is declared to return {shown}, but {differs}");
+        if types::fields_apart_admits(declared, &found) {
+            self.coded(e, TUPLE_FIELDS, message);
+        } else {
+            self.error(e, message);
+        }
     }
     // How a value differs from the type declared for it: the field that differs when both are
     // tuples with the same fields (v0.15), its type and the rest elided, else the whole type and
@@ -2302,7 +2322,11 @@ impl<'a> Checker<'a> {
                     format!("exit value: `{function}` is declared to return {shown}, but {differs}")
                 }
             };
-            self.error(e, message);
+            if matches!(how, Leave::Value) && types::fields_apart_admits(&declared, &thrown) {
+                self.coded(e, TUPLE_FIELDS, message);
+            } else {
+                self.error(e, message);
+            }
         }
         let frame = self.frame.as_mut().unwrap();
         frame.exits = Some(match frame.exits.take() {
@@ -2833,10 +2857,9 @@ impl<'a> Checker<'a> {
                         return Ty::Unknown;
                     }
                     let hint = self.hint(&item, ty, Some(e));
-                    self.error(
-                        e,
-                        format!("list elements of different types: {item} before, {ty} here{hint}"),
-                    );
+                    let message =
+                        format!("list elements of different types: {item} before, {ty} here{hint}");
+                    self.unjoined(e, &item, ty, message);
                     return Ty::Unknown;
                 }
             }
@@ -2849,13 +2872,11 @@ impl<'a> Checker<'a> {
             Some(ty) => ty,
             None if self.reconcile(&x.tail, a, &y.tail, b) => Ty::Unknown,
             None => {
-                self.error(
-                    e,
-                    format!(
-                        "the branches of `{what}` return different types: {a} and {b}; \
-                         Clarity requires the same type for both"
-                    ),
+                let message = format!(
+                    "the branches of `{what}` return different types: {a} and {b}; Clarity \
+                     requires the same type for both"
                 );
+                self.unjoined(e, a, b, message);
                 Ty::Unknown
             }
         }
@@ -3044,8 +3065,18 @@ impl<'a> Checker<'a> {
                             }
                             matches!(t, Ty::Tuple(_))
                         };
+                        // `fold`, whose function's result alone takes the default: Clarity 2
+                        // typed `fold` by it, Clarity 7 by the initial value too.
+                        let folded = (self.folded.get(&(x as *const Expr as usize)))
+                            .and_then(|r| match r.shape().0 {
+                                Ty::Optional(inner) => Some(inner.clone()),
+                                _ => None,
+                            })
+                            .is_some_and(|alone| join(&alone, &right).is_some());
                         if tuple(&inner) && tuple(&right) {
                             self.coded(y, DEFAULT_FIELDS, message);
+                        } else if folded {
+                            self.coded(y, FOLD_INITIAL, message);
                         } else {
                             self.error(y, message);
                         }
@@ -3056,13 +3087,10 @@ impl<'a> Checker<'a> {
             "==" | "!=" => {
                 if join(&left, &right).is_none() && !self.reconcile(x, &left, y, &right) {
                     let hint = self.literal_hint(&left, &right, [x, y]);
-                    self.error(
-                        e,
-                        format!(
-                            "{label} compares values of different types: {left} and \
-                             {right}{hint}"
-                        ),
+                    let message = format!(
+                        "{label} compares values of different types: {left} and {right}{hint}"
                     );
+                    self.unjoined(e, &left, &right, message);
                 }
                 Ty::Bool
             }
@@ -3659,6 +3687,9 @@ impl<'a> Checker<'a> {
                     let sequences = (base, &receiver);
                     let result =
                         self.sequence_function(row.1, &label, sequences, args, found, scope);
+                    if let Some(folded) = self.fold_result.take() {
+                        self.folded.insert(e as *const Expr as usize, folded);
+                    }
                     // `(map f xs)` is read as the application of `f`: it writes if `f` does.
                     if let Some(Name(f)) = args.first().map(|f| &f.kind) {
                         if let Some((key, Global::Fn(..) | Global::NativeFn(..))) =
@@ -4060,8 +4091,24 @@ impl<'a> Checker<'a> {
                 if let Some(order) = order {
                     self.out.folds.insert(f as *const Expr as usize, order);
                 }
-                // An empty sequence gives the initial value: the result admits both.
-                join(&seed, &result).unwrap_or(Ty::Unknown)
+                // An empty sequence gives the initial value: the result admits both, which
+                // Clarity 7 asks; Clarity 2 typed it by the function's result alone.
+                self.fold_result = Some(result.clone());
+                match join(&seed, &result) {
+                    Some(ty) => ty,
+                    None => {
+                        self.coded(
+                            initial,
+                            FOLD_INITIAL,
+                            format!(
+                                "{label}: no type holds both the initial value, of type {seed}, \
+                                 and the result of the function, of type {result}; an empty \
+                                 sequence gives the initial value"
+                            ),
+                        );
+                        Ty::Unknown
+                    }
+                }
             }
         }
     }
@@ -4414,14 +4461,11 @@ impl<'a> Checker<'a> {
                 };
                 let item = if a.0 == b.0 { join(&a.1, &b.1) } else { None };
                 let Some(item) = item else {
-                    self.error(
-                        places[1],
-                        format!(
-                            "{label} joins two sequences of the same type: {} on one side, {} \
-                             here",
-                            found[0], found[1]
-                        ),
+                    let message = format!(
+                        "{label} joins two sequences of the same type: {} on one side, {} here",
+                        found[0], found[1]
                     );
+                    self.unjoined(places[1], &found[0], &found[1], message);
                     return Ty::Unknown;
                 };
                 let built = rebuild(a.0, item, a.2.saturating_add(b.2));
@@ -4457,14 +4501,12 @@ impl<'a> Checker<'a> {
                         return Ty::Unknown;
                     }
                     let hint = self.hint(&item, &found[1], Some(places[1]));
-                    self.error(
-                        places[1],
-                        format!(
-                            "{label}: the list holds elements of type {item}, the appended \
-                             element is of type {}{hint}",
-                            found[1]
-                        ),
+                    let message = format!(
+                        "{label}: the list holds elements of type {item}, the appended element \
+                         is of type {}{hint}",
+                        found[1]
                     );
+                    self.unjoined(places[1], &item, &found[1], message);
                     return Ty::Unknown;
                 };
                 found[0].part(types::list(item, len.saturating_add(1)))
@@ -4559,8 +4601,23 @@ impl<'a> Checker<'a> {
                     &found[1],
                 );
                 match sequence(&found[0]) {
-                    Some((_, item, _)) => {
-                        if !self.admitted(places[2], &item, &found[2]) {
+                    Some((kind, item, _)) => {
+                        // An element of a buffer or a string is one byte or one character:
+                        // Clarity 7 refuses one of length 0, which its type admits (stacks-core
+                        // 4.1, `check_special_replace_at`). An empty list is an element.
+                        let empty =
+                            matches!(found[2].shape().0, Ty::Buff(0) | Ty::Ascii(0) | Ty::Utf8(0));
+                        if kind != Seq::List && empty {
+                            self.coded(
+                                places[2],
+                                EMPTY_ELEMENT,
+                                format!(
+                                    "{label} replaces one element with another of length 1, \
+                                     found {}, which is empty: Clarity refuses an empty element",
+                                    found[2]
+                                ),
+                            );
+                        } else if !self.admitted(places[2], &item, &found[2]) {
                             self.error(
                                 places[2],
                                 format!(

@@ -15,15 +15,23 @@
 //   const step = lucidc.import({import: 'SP….name', answers});  // next, the project or diagnostics
 //   const {markdown, range} = lucidc.hover({file: 'src/Main.luc', line: 3, column: 12});
 //   const {items, range} = lucidc.complete({file: 'src/Main.luc', text, line: 3, column: 12});
+//   lucidc.docsLoad(index);              // once: the JSON of `lucidc docs export` (docs-index.json)
+//   const {results} = lucidc.docsSearch({query: 'unwrap!', limit: 6, scope: 'user'});
+//   const {markdown, next_offset} = lucidc.docsRead({id: 'storage#maps', offset: 0});
+//   const {tools, playground, page, instructions} = lucidc.tools();   // the agent tools, for WebMCP
+//   const {result, error} = lucidc.call({name: 'lucid_check', arguments: {files}});
 //
 // The module imports nothing. A call that traps, a fault of the compiler, leaves its instance in
 // no known state: the call gives the fault as its entry gives its failures (`FAILED`), and the
 // next call runs in a new instance of the module, compiled once, as at the load; nothing is
-// downloaded again. `linter`, which has no failure, throws it. The new instance has not kept the
-// last build: `hover` and `complete` answer `{}` until the next one.
+// downloaded again. `linter` and `tools`, which have no failure, throw it. The new instance has not kept the
+// last build: `hover` and `complete` answer `{}` until the next one. It is given the
+// documentation again, when it was loaded.
 export async function load(bytes) {
   const {module, instance} = await WebAssembly.instantiate(bytes, {});
   let exports = instance.exports;
+  // The documentation given to `docsLoad`, given again to a new instance.
+  let docs = null;
   // The output of an entry of the module for an input.
   const call = (entry, input) => {
     // A value of the SDK holds its integers as BigInt: written as their digits.
@@ -39,6 +47,7 @@ export async function load(bytes) {
       lucid_free(out, 4 + length);
     } catch (e) {
       exports = new WebAssembly.Instance(module, {}).exports;
+      if (docs && entry !== 'lucid_docs_load') call('lucid_docs_load', docs);
       if (!FAILED[entry]) throw e;
       return FAILED[entry](`lucidc ${entry.slice('lucid_'.length)} failed: ${e?.message ?? e}`);
     }
@@ -75,6 +84,28 @@ export async function load(bytes) {
     // as the language server proposes it: the items and the range of the word that one replaces;
     // `{}` in a comment or a string.
     complete: input => call('lucid_complete', input),
+    // The documentation that the module searches and reads, which it does not hold: the JSON of
+    // `lucidc docs export` for the same version, its sections not needed. Once, before the first
+    // search or read: `{loaded: true}`, or `{error}` for another version.
+    docsLoad: input => {
+      const out = call('lucid_docs_load', input);
+      if (out.loaded) docs = input;
+      return out;
+    },
+    // The documentation loaded, searched as `lucidc docs search` searches it: the same sections in
+    // the same order, as its JSON gives them.
+    docsSearch: input => call('lucid_docs_search', input),
+    // A page, a section, or without an id the table of contents, as `lucidc docs read` gives it.
+    docsRead: input => call('lucid_docs_read', input),
+    // The tools of an agent that the module runs, those of `lucidc mcp` that run in a page, each
+    // as WebMCP's `registerTool` takes it but `execute`, its output the result or a refusal,
+    // `{error}`; `playground`, those of the playground's page, which the page runs itself, as it
+    // runs those that `page` names; and the instructions of `lucidc mcp`.
+    tools: () => call('lucid_tools', {}),
+    // A tool run on its arguments, `{name, arguments}`: `{result}`, what `lucidc mcp` gives as
+    // `structuredContent`, or `{error}`, what it gives with `isError`. The documentation tools need
+    // `docsLoad` first.
+    call: input => call('lucid_call', input),
   };
 }
 
@@ -92,4 +123,8 @@ const FAILED = {
   lucid_value: message => ({error: message}),
   lucid_hover: () => ({}),
   lucid_complete: () => ({}),
+  lucid_docs_load: message => ({error: message}),
+  lucid_docs_search: message => ({error: message}),
+  lucid_docs_read: message => ({error: message}),
+  lucid_call: message => ({error: message}),
 };

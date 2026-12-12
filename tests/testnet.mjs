@@ -1,5 +1,5 @@
 // Deploying on testnet (v0.15, step 15b-1): what docs/testnet.md says of the plan that Clarinet
-// 4.2.0 writes, checked on the page's own blocks. Its program is built by `lucidc build` into the
+// 4.3.0 writes, checked on the page's own blocks. Its program is built by `lucidc build` into the
 // `contracts/` of a Clarinet project, whose `Clarinet.toml` takes the TOML of the page; the
 // requirements are in its cache (the SIP-010 trait that the compiler ships, the stand-in of
 // `sbtc-withdrawal` of tests/docs/deps), so that Clarinet needs no network: its proxy is a closed

@@ -93,15 +93,14 @@ Vault.luc:5:16: error: return type: `balance` is declared to return uint, but th
 
 ## Install and build
 
-It needs Linux x86-64, Rust 1.100 or later (from [rustup](https://rustup.rs)) and [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) in the `PATH`, which validates every contract the compiler writes.
+[Getting started](https://bertho-zero.github.io/lucid/docs/getting-started/#install) installs `lucidc`, a binary for macOS and Linux (on Windows, in WSL) or built from source with Cargo, and Clarinet 4.3.0, which validates every contract the compiler writes. Then:
 
 ```bash
-cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.21.0 lucidc
 lucidc new my-token                # a project: lucid.json and a token in src/
 cd my-token && lucidc build        # its Clarity in contracts/, validated by Clarinet
 ```
 
-To build from a clone instead: `git clone https://github.com/bertho-zero/lucid && cd lucid && cargo install --locked --path .`, with the Rust that [rust-toolchain.toml](rust-toolchain.toml) pins. [Building a project](https://bertho-zero.github.io/lucid/docs/project/) describes the other commands: `lucidc check`, `lucidc doc`, `lucidc fmt`, `lucidc deps`, `lucidc verify`, `lucidc abi diff` and a contract compiled alone. [Properties and invariants](https://bertho-zero.github.io/lucid/docs/properties/) runs the properties of a contract with `lucidc test`. [Importing a Clarity contract](https://bertho-zero.github.io/lucid/docs/import/) turns a Clarity contract into a Lucid project with `lucidc import`, and [The mainnet, imported](https://bertho-zero.github.io/lucid/docs/mainnet/) says what that gives on the contracts of mainnet. [Editors](https://bertho-zero.github.io/lucid/editors/) sets up the language server, `lucidc lsp`, in VS Code, Neovim and Helix.
+To build from a clone instead: `git clone https://github.com/bertho-zero/lucid && cd lucid && cargo install --locked --path .`, with the Rust that [rust-toolchain.toml](rust-toolchain.toml) pins. [Building a project](https://bertho-zero.github.io/lucid/docs/project/) describes the other commands: `lucidc check`, `lucidc doc`, `lucidc docs`, which searches this documentation, `lucidc fmt`, `lucidc deps`, `lucidc verify`, `lucidc abi diff` and a contract compiled alone. [Properties and invariants](https://bertho-zero.github.io/lucid/docs/properties/) runs the properties of a contract with `lucidc test`. [Importing a Clarity contract](https://bertho-zero.github.io/lucid/docs/import/) turns a Clarity contract into a Lucid project with `lucidc import`, and [The mainnet, imported](https://bertho-zero.github.io/lucid/docs/mainnet/) says what that gives on the contracts of mainnet. [Editors](https://bertho-zero.github.io/lucid/editors/) sets up the language server, `lucidc lsp`, in Neovim and Helix, and in VS Code, whose extension holds `lucidc` on macOS and Linux. [Agents](https://bertho-zero.github.io/lucid/docs/agents/) adds `lucidc mcp`, the documentation and the compiler as the tools of an agent, to its client, Claude Code, Codex, Cursor or another, with one command; Claude Code takes it with the language server and a skill from the plugin of this repository, `/plugin install lucid --marketplace bertho-zero/lucid`, and each project of `lucidc new` holds an `AGENTS.md` for an agent.
 
 ## What Lucid adds, and what it never adds
 
@@ -118,11 +117,11 @@ It never adds a runtime, a hidden call or a guessed default. Scenario tests in s
 
 ## Limits
 
-- One target: Clarity 7, at epoch 4.1. It is active on testnet, and on mainnet from Bitcoin block 979,500 (SIP-046). A Lucid contract can still call contracts deployed in earlier versions.
-- Clarinet 4.2.0 is required: it validates every contract the compiler writes.
+- One target: Clarity 7, at epoch 4.1. It is active on testnet, and on mainnet since Bitcoin block 979,500 (SIP-046). A Lucid contract can still call contracts deployed in earlier versions.
+- Clarinet 4.3.0 is required: it validates every contract the compiler writes.
 - Before 1.0, the language changes in breaking ways. A removed form is refused, most often with a message that gives the new one, and the [changelog](CHANGELOG.md) records each change.
 - Lucid is young: no contract written in it runs on mainnet yet.
-- The compiler is built from source, on Linux x86-64.
+- The compiler runs on macOS and Linux, and in WSL on Windows.
 
 ## Learn more
 

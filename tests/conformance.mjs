@@ -239,7 +239,7 @@ function checkComments(epoch) {
 }
 
 try {
-  assert.equal(run(clarinet,['--version']).trim(),'clarinet 4.2.0');
+  assert.equal(run(clarinet,['--version']).trim(),'clarinet 4.3.0');
   checkRegistry();
   // Only generation target: Clarity 7 at epoch 4.1. The earlier versions are still known to
   // the registry (checkRegistry) and to dependencies already deployed (project.mjs).

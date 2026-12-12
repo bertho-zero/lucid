@@ -40,7 +40,9 @@
 // Lucid (step 17l): by its id, cancelled leaving nothing, then by Enter the same project, its
 // interface the original's on its tab until a function is added, its dependency converted as
 // `lucidc import --into` converts it, undone, its links `#convert=…` converting the same in another
-// browser, once, another lucidc said; a link `#convert=…` of a contract that a dependency calls
+// browser, once, another lucidc said; a link `#convert=…` of a contract that writes the address of
+// its deployer, the lines that name it said and marked as `lucidc import` marks them (step 22d);
+// a link `#convert=…` of a contract that a dependency calls
 // back, its original kept, validated by Clarinet's check as `lucidc build` validates it, the
 // dependencies deployed by their height, each after what it calls, then all converted at their
 // ids, in deps/, the original's Lucid told apart from the visitor's by its id in the list, and a
@@ -81,8 +83,9 @@
 // 21e), first: over a warning's squiggle, its `?` opening its section of Warnings in a new tab;
 // over an error on a literal, with the warning there; in a Clarity dependency; by Ctrl+K Ctrl+I;
 // within 390 pixels. The error constant of an `err` that a call returns, by its name and its doc,
-// in Lucid and in Clarity; nothing for an error that no constant holds. No request leaves the
-// test.
+// in Lucid and in Clarity; nothing for an error that no constant holds. The home's agent and
+// `lucidc mcp` (v0.22): the parts of each result that it shows, those of the server's answers to the
+// same calls now. No request leaves the test.
 // Prints what it measured: the loads, the first compilation, a keystroke, the validations, and the
 // time from the navigation to the first validation.
 //
@@ -98,6 +101,7 @@ import { dirname, extname, join, normalize, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { chromium } from 'playwright-core';
+import { callTools, calls as exchangeCalls, EXCHANGE, excerpt, excerptText, sources as exchangeSources } from '../lib/exchange.mjs';
 import { IMPORTED } from '../lib/imported.mjs';
 import { LUCIDC } from '../lib/paths.mjs';
 
@@ -439,6 +443,10 @@ try {
   await page.click('[data-new] [type="submit"]');
   assert.equal(await page.getAttribute('#pg-new-input', 'aria-invalid'), 'true');
   assert.match(await page.locator('[data-new] [data-form-error]').textContent(), /PascalCase/);
+  // A deployment name beyond 40 bytes, in the words of lucidc.
+  await page.fill('#pg-new-input', 'ContractNameThatGoesWellBeyondFortyBytesLong');
+  await page.click('[data-new] [type="submit"]');
+  assert.match(await page.locator('[data-new] [data-form-error]').textContent(), /deploys as contract-name-that-goes-well-beyond-forty-bytes-long, an invalid deployment name: a contract name has at most 40 bytes, and this one has 52\. Shorten the name\./);
   await page.fill('#pg-new-input', 'Vault');
   assert.match(await page.locator('[data-new] [data-form-hint]').textContent(), /src\/Vault\.luc, added to lucid\.json as vault/);
   await rebuilt(page, () => page.press('#pg-new-input', 'Enter'));
@@ -517,7 +525,7 @@ try {
   const editedCollectible = read('examples/Collectible.luc').replace(/\n$/, '\n// edited in the playground\n');
   await page.locator('.pg-input').fill(editedCollectible);
   await page.waitForFunction(() => location.hash.includes('edits='));
-  await page.waitForTimeout(400);
+  await page.waitForFunction(() => !window.__playground.linkPending);
   const project = await fresh(page.url().slice(playground.length));
   assert.deepEqual(await filesOf(project), await filesOf(page), 'the link does not give the files of the project');
   assert.equal(await project.evaluate(() => window.__playground.files.get('src/lib/Notes.luc').text), 'const NOTE = 1;\n');
@@ -547,7 +555,8 @@ try {
   // docs/mainnet.md, read here on their own, each with its link to where it is measured; the calls
   // that differ are said for what they read, as docs/mainnet.md explains them, never led as a count
   // of failures; the conversion of Why Lucid is what `lucidc import` writes for the original of the
-  // corpus; neither page is wider than a screen of 390 pixels.
+  // corpus. No page of the free set, the home, Why Lucid, the examples, the editors, the playground
+  // and the licences, is wider than a screen of 390 pixels or a window of 1,280.
   const homePage = readFileSync(join(dist, 'index.html'), 'utf8');
   const whyPage = readFileSync(join(dist, 'why', 'index.html'), 'utf8');
   const mainnetDoc = read('docs/mainnet.md');
@@ -618,13 +627,40 @@ try {
   assert.equal(convertCaption.includes('marked lines'), lucidPane.some(l => l.note), 'the caption of the conversion does not speak of marked lines exactly when some are');
   const clarityPane = paneLines(`Clarity ${IMPORTED.clarityVersion}, as written`);
   assert.deepEqual(clarityPane.map(l => [l.n, l.text]), originalLines.slice(clarAt, clarEnd + 1).map((l, i) => [clarAt + 1 + i, l || ' ']), 'the Clarity of Why Lucid is not the original');
-  const narrowPages = await browser.newContext({ viewport: { width: 390, height: 844 } });
-  for (const path of ['', 'why/']) {
-    const narrowPage = watch(await narrowPages.newPage());
-    await narrowPage.goto(`${origin}${BASE}${path}`);
-    assert.ok(await narrowPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `/${path} is wider than 390 pixels`);
+  // The home's agent and lucidc mcp, after the editor and before the examples: what `lucidc mcp`
+  // answers now to the same calls, in the parts that the page shows; the contract as written, the
+  // warning underlined, and the lines of the fix; the address of the section linked on the site;
+  // the command of docs/agents.md; the link to Agents. The editor's points leave the agent to it.
+  const homeSections = [...homePage.matchAll(/<section class="([^"]+)" aria-label(?:ledby)?="([^"]+)"/g)].map(m => m[2]);
+  assert.deepEqual(homeSections.slice(homeSections.indexOf('h-editor'), homeSections.indexOf('h-editor') + 3), ['h-editor', 'h-agents', 'h-examples'], 'the home does not show the agent between the editor and the examples');
+  const agents = homePage.match(/<section class="lx-band lx-agents"[\s\S]*?<\/section>\n\n/)?.[0];
+  assert.ok(agents, 'the home has no section of the agent');
+  const [mcpSearch, mcpFirst, mcpSecond] = callTools(exchangeCalls());
+  const shown = [...agents.matchAll(/<pre class="lx-xchg__json"><code>([\s\S]*?)<\/code><\/pre>/g)]
+    .map(m => [...m[1].matchAll(/<span class="lx-xchg__j" style="--i:(\d+)">([\s\S]*?)<\/span>(?=<span class="lx-xchg__j"|$)/g)].map(l => ' '.repeat(+l[1]) + decode(l[2])).join('\n'));
+  assert.deepEqual(shown, [excerptText(excerpt(mcpSearch, 'search')), excerptText(excerpt(mcpFirst, 'check')), excerptText(excerpt(mcpSecond, 'check'))], 'the results of the home are not what lucidc mcp answers');
+  assert.ok(shown.every(r => !/"(?:range|rendered|suggestions|snippet)"/.test(r)) && shown[0].includes(`"id": "${EXCHANGE.expect.section}"`) && shown[1].includes(`"name": "${EXCHANGE.expect.warning}"`) && shown[1].includes(EXCHANGE.expect.fix), 'the results of the home are not the parts that they say');
+  assert.ok(agents.includes(`<a class="j-u j-h" href="/lucid/docs/warnings/#${EXCHANGE.expect.warning}">&quot;https://bertho-zero.github.io/lucid/docs/warnings/#${EXCHANGE.expect.warning}&quot;</a>`), 'the address of the warning is not linked on the site');
+  const codeLines = cls => [...agents.matchAll(new RegExp(`<span class="line${cls}" data-ln="(\\d+)">([\\s\\S]*?)</span>(?=<span class="line|</code>)`, 'g'))].map(m => [+m[1], decode(m[2])]);
+  assert.deepEqual(codeLines(''), exchangeSources.written.replace(/\n$/, '').split('\n').map((l, i) => [i + 1, l || ' ']), 'the contract of the home is not the one checked');
+  assert.deepEqual(codeLines(' is-added'), exchangeSources.added.map(a => [a.n, a.text]), 'the fix of the home is not the one checked');
+  const { start } = mcpFirst.diagnostics[0].range;
+  assert.match(agents, new RegExp(`data-ln="${start.line}">(?:(?!</span><span class="line).)*class="lx-squiggle"`), 'the warning is not underlined at its line');
+  const addMcp = read('docs/agents.md').match(/```bash\n(npx add-mcp [^\n]+)\n```/)?.[1];
+  assert.ok(addMcp && agents.includes(`data-copy="${addMcp.replace(/"/g, '&quot;')}"`), 'the home does not give the command of docs/agents.md');
+  assert.match(agents, /<a class="lx-go" href="\/lucid\/docs\/agents\/">/, 'the section of the agent does not lead to Agents');
+  assert.ok(!/<ul class="lx-checks">(?:(?!<\/ul>)[\s\S])*lucidc mcp/.test(homePage), 'the editor of the home still speaks of lucidc mcp');
+  for (const width of [390, 1280]) {
+    const sized = await browser.newContext({ viewport: { width, height: 844 } });
+    for (const path of ['', 'why/', 'examples/', 'editors/', 'playground/', 'licences/']) {
+      const sizedPage = watch(await sized.newPage());
+      await sizedPage.goto(`${origin}${BASE}${path}`);
+      await sizedPage.waitForLoadState('load');
+      const wider = await sizedPage.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(wider <= 0, `/${path} is ${wider} pixels wider than a window of ${width}`);
+    }
+    await sized.close();
   }
-  await narrowPages.close();
 
   // 9. Past 8,000 characters, the link holds the example alone and the page offers the download:
   // the project of the page, in a .zip laid out as `lucidc new` writes it, pinned to the page's
@@ -648,11 +684,12 @@ try {
   assert.equal(download.suggestedFilename(), 'nft.zip');
   const zip = unzip(readFileSync(await download.path()));
   const version = JSON.parse(read('lucid.json')).lucidc;
-  assert.deepEqual([...zip.keys()].sort(), ['nft/.gitignore', 'nft/README.md', 'nft/lucid.json', 'nft/src/Collectible.luc', 'nft/src/lib/Notes.luc', 'nft/src/types/Sale.luc']);
+  assert.deepEqual([...zip.keys()].sort(), ['nft/.gitignore', 'nft/AGENTS.md', 'nft/README.md', 'nft/lucid.json', 'nft/src/Collectible.luc', 'nft/src/lib/Notes.luc', 'nft/src/types/Sale.luc']);
   assert.equal(JSON.parse(zip.get('nft/lucid.json')).lucidc, version, 'the project is not pinned to the compiler of the page');
   assert.equal(zip.get('nft/lucid.json'), manifest, 'the manifest is not that of the page');
   assert.equal(zip.get('nft/README.md'), readFileSync(join(scratch, 'nft', 'README.md'), 'utf8'));
   assert.equal(zip.get('nft/.gitignore'), readFileSync(join(scratch, 'nft', '.gitignore'), 'utf8'));
+  assert.equal(zip.get('nft/AGENTS.md'), readFileSync(join(scratch, 'nft', 'AGENTS.md'), 'utf8'));
   assert.equal(zip.get('nft/src/Collectible.luc'), editedCollectible);
   const unzipped = join(scratch, 'unzipped');
   for (const [path, text] of zip) {
@@ -1142,7 +1179,7 @@ try {
   assert.equal(await callHere(ORACLE, 'get-price'), 'ok(7)');
   // The link carries the fetched files, like any edit: another browser opens them and builds.
   await deps.waitForFunction(() => location.hash.includes('edits=') && window.__playground.link?.fits);
-  await deps.waitForTimeout(400);
+  await deps.waitForFunction(() => !window.__playground.linkPending);
   const linked = await fresh(deps.url().slice(playground.length));
   assert.deepEqual(await projectOf(linked), await projectOf(deps), 'the link does not carry the fetched files');
   assert.deepEqual((await built(linked)).contracts.map(c => c.name), ['token', 'reader']);
@@ -1517,7 +1554,7 @@ try {
   const [emptyZip] = await Promise.all([empty.waitForEvent('download'), empty.click('[data-download]')]);
   assert.equal(emptyZip.suggestedFilename(), 'empty-project.zip');
   const emptyFiles = unzip(readFileSync(await emptyZip.path()));
-  assert.deepEqual([...emptyFiles.keys()].sort(), ['empty-project/.gitignore', 'empty-project/README.md', 'empty-project/lucid.json', 'empty-project/src/Main.luc']);
+  assert.deepEqual([...emptyFiles.keys()].sort(), ['empty-project/.gitignore', 'empty-project/AGENTS.md', 'empty-project/README.md', 'empty-project/lucid.json', 'empty-project/src/Main.luc']);
   assert.match(emptyFiles.get('empty-project/README.md'), /^# empty\n\nA Lucid project from the playground of Lucid, started from an empty project\.\n/);
   for (const [path, text] of emptyFiles) {
     mkdirSync(dirname(join(scratch, 'started', path)), { recursive: true });
@@ -1718,6 +1755,10 @@ try {
     functions: [{ name: 'approved', access: 'read_only', args: [], outputs: response('bool', 'none') }, { name: 'ask', access: 'public', args: [{ name: 'other', type: 'trait_reference' }], outputs: response('bool', 'uint128') }], variables: [constant('NEXT')] };
   deployedHere[ROUTER] = { height: 45, source: ';; Calls the pool, published in the same block; closed by its deployer alone.\n(define-constant OWNER tx-sender)\n(define-data-var open bool true)\n(define-read-only (route) (contract-call? .pool approved))\n(define-public (close) (begin (asserts! (is-eq tx-sender OWNER) (err u401)) (ok (var-set open false))))\n',
     functions: [{ name: 'close', access: 'public', args: [], outputs: response('bool', 'uint128') }, { name: 'route', access: 'read_only', args: [], outputs: response('bool', 'none') }], variables: [constant('OWNER'), { name: 'open', type: 'bool', access: 'variable' }] };
+  // And one that writes the address of its deployer (step 22d).
+  const ADMIN = `${ADDRESS}.price-admin`;
+  deployedHere[ADMIN] = { height: 46, source: `;; Reads the feed of its deployer, whose address it writes, as its admin.\n(define-constant ADMIN '${ADDRESS})\n(define-read-only (is-admin) (is-eq tx-sender ADMIN))\n(define-read-only (price) (contract-call? '${ADDRESS}.price-feed get-price))\n`,
+    functions: [{ name: 'is-admin', access: 'read_only', args: [], outputs: { type: 'bool' } }, { name: 'price', access: 'read_only', args: [], outputs: response('uint128', 'uint128') }], variables: [constant('ADMIN')] };
   const node = join(scratch, 'node');
   for (const [id, contract] of Object.entries(deployedHere)) {
     const [address, name] = id.split('.');
@@ -2000,6 +2041,19 @@ try {
     await elsewhere.context().close();
   }
   await byId.context().close();
+
+  // A contract that writes the address of its deployer (step 22d): its link converts it as
+  // `lucidc import` does, the lines that name that address marked in the Lucid, and said.
+  const nativeAdmin = imported([ADMIN, '--api', `file://${node}`, '--out', 'admin'], scratch);
+  const admin = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage());
+  await admin.route(HIRO, hiro);
+  await admin.goto(`${playground}#convert=${ADMIN}&lucidc=${version}`);
+  await admin.waitForFunction(() => /^Converted/.test(document.querySelector('[data-status]')?.textContent ?? ''), null, { timeout: 60000 });
+  assert.match(await admin.locator('[data-status]').textContent(), /^Converted price-admin: 3 definitions, same interface; the address of the original's deployer on 2 lines(?: · \d+ lints? on the original)?$/);
+  const adminLucid = (await projectOf(admin))['src/PriceAdmin.luc'];
+  assert.equal(adminLucid, nativeAdmin['src/PriceAdmin.luc'], 'the Lucid is not the one of lucidc import');
+  assert.equal(adminLucid.split('\n').filter(l => l.trim() === "// lucidc import: the address of the original's deployer: a copy deployed from another address still names it").length, 2, adminLucid);
+  await admin.context().close();
 
   // A conversion whose original a dependency calls back, published after it: the link `#convert=`
   // of the keeper writes the project of `lucidc import`, the original kept among the dependencies;
@@ -2383,7 +2437,7 @@ try {
   assert.ok((await saving.evaluate(id => localStorage.getItem(`lucid-playground:project:${id}`), myToken)).includes('more than fits!'), 'the project is not stored once there is room');
   assert.equal(await saving.locator('[data-status] [data-unsaved]').count(), 0);
   // Its link in another browser: a new project, the same files and name; the same link, the same.
-  await saving.waitForTimeout(400);
+  await saving.waitForFunction(() => !window.__playground.linkPending);
   const sharedLink = await saving.evaluate(() => location.hash);
   const savedFiles = await projectOf(saving);
   const other = await fresh(sharedLink);
@@ -2733,7 +2787,7 @@ try {
   for (const kind of kinds) {
     await kind.make();
     // The link of the last change written.
-    await home.waitForTimeout(400);
+    await home.waitForFunction(() => !window.__playground.linkPending);
     const now = await seen(home);
     kind.url = await home.evaluate(() => location.href);
     kind.option = await home.inputValue('#pg-example');
@@ -2865,7 +2919,7 @@ try {
   // 17l, D6).
   await choose(home, 'template=nft');
   await typeIn(home, 'a caret kept', 'src/Collectible.luc');
-  await home.waitForTimeout(400);
+  await home.waitForFunction(() => !window.__playground.linkPending);
   const caretTab = watch(await life.newPage());
   await reopened(caretTab, async () => caretTab.goto(await home.evaluate(() => location.href)));
   await caretTab.evaluate(() => document.querySelector('.pg-input').setSelectionRange(12, 15));
@@ -2882,7 +2936,7 @@ try {
   // without it, and its link, which holds it, a new project of the same name and files.
   await choose(home, 'new=empty');
   await typeIn(home, 'to delete');
-  await home.waitForTimeout(400);
+  await home.waitForFunction(() => !window.__playground.linkPending);
   const doomed = { name: 'a deleted project', ...(await seen(home)), url: await home.evaluate(() => location.href) };
   doomed.expected = { ...doomed, status: AT_REST.project };
   delete doomed.expected.name; delete doomed.expected.url;

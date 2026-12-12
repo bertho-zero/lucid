@@ -109,7 +109,7 @@ const file = join(stx, 'src/StxDefi.test.luc');
 const loan = `${file}:16:9: error: the property \`borrow_adds_to_the_loan\` fails with amount = u1, called by`;
 const first = test(stx, ['--seed', '1', '--runs', '200']);
 assert.equal(first.status, 1);
-assert.deepEqual(errors(first.stderr), [`${loan} wallet_7: assert(loan_of(tx.sender).amount == before + amount); \`lucidc test --seed 1\` replays it`]);
+assert.deepEqual(errors(first.stderr), [`${loan} deployer: assert(loan_of(tx.sender).amount == before + amount); \`lucidc test --seed 1\` replays it`]);
 assert.match(first.stdout, /OK, invariants passed after 200 runs\./);
 // The lines that the problem matcher of the CI reads: the file, the place, the severity.
 const matcher = JSON.parse(readFileSync(join(root, '.github/lucidc-problem-matcher.json'), 'utf8')).problemMatcher[0].pattern[0];
@@ -119,7 +119,7 @@ const second = test(stx, ['--seed', '2', '--runs', '1000', '--message-format', '
 assert.equal(second.status, 1);
 const found = second.stderr.split('\n').filter(Boolean).map(l => JSON.parse(l));
 assert.deepEqual(found.map(d => [d.code, d.origin, d.range.start.line, d.range.start.column, d.range.end.column]), [['property', 'test', 16, 9, 61], ['invariant', 'test', 20, 15, 41]]);
-assert.equal(found[1].message, 'the invariant `half_of_the_deposits_stays` is false after borrow(u0) by deployer; `lucidc test --seed 2` replays it');
+assert.equal(found[1].message, 'the invariant `half_of_the_deposits_stays` is false after borrow(u0) by wallet_8; `lucidc test --seed 2` replays it');
 // The failures that Rendezvous kept in the folder of the project, replayed.
 assert.ok(readdirSync(join(stx, '.rendezvous-regressions')).length === 1);
 const replayed = test(stx, ['--regr']);

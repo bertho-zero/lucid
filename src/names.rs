@@ -18,11 +18,44 @@ use std::collections::{BTreeMap, BTreeSet};
 // A deployment name, as Clarinet accepts it: a letter, then letters, digits, `-` and `_`, 40 at
 // most.
 pub fn valid_name(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 40
-        && s.as_bytes()[0].is_ascii_alphabetic()
-        && s.bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    name_problem(s).is_none()
+}
+// The longest name of a contract, in bytes (stacks-core, `CONTRACT_MAX_NAME_LENGTH`): a
+// transaction that deploys a contract, or calls one, holds no longer name.
+pub const NAME_LIMIT: usize = 40;
+// Why `s` is not the name of a contract (stacks-core, `ContractName`: an ASCII letter, then
+// ASCII letters, digits, `-` and `_`, 1 to 40 bytes), or `None`.
+pub fn name_problem(s: &str) -> Option<String> {
+    if s.is_empty() {
+        return Some("a contract name has at least one letter".to_owned());
+    }
+    if s.len() > NAME_LIMIT {
+        return Some(format!(
+            "a contract name has at most {NAME_LIMIT} bytes, and this one has {}",
+            s.len()
+        ));
+    }
+    if !s.as_bytes()[0].is_ascii_alphabetic() {
+        return Some("a contract name starts with a letter, a to z or A to Z".to_owned());
+    }
+    if !s
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    {
+        return Some(
+            "a contract name holds ASCII letters, digits, `-` and `_`, and nothing else".to_owned(),
+        );
+    }
+    None
+}
+// `invalid deployment name `x`: why`, for a deployment name refused; that of an id, `ADDRESS.name`,
+// by its name.
+pub fn invalid_deployment(name: &str) -> String {
+    let own = name.rsplit_once('.').map_or(name, |(_, own)| own);
+    match name_problem(own) {
+        Some(why) => format!("invalid deployment name `{name}`: {why}"),
+        None => format!("invalid deployment name `{name}`"),
+    }
 }
 
 // Whether `id` is the identifier of a deployed contract, `ADDRESS.name`, on mainnet (SP, SM) or
@@ -619,6 +652,15 @@ pub struct Interface {
     // the contract is checked: its functions have the types inferred from their bodies.
     pub signatures: Signatures,
     pub ready: bool,
+    // The version of Clarity that deployed it, when a `.json` gives it: a trait of an earlier
+    // version lets a function take a name that Clarity 7 reserves (SPEC, Collisions). `None`
+    // for a contract deployed as those of the build.
+    pub clarity: Option<u8>,
+}
+// `"ClarityN"`, the version of a contract's `.json`: N.
+pub fn clarity_version(json: &serde_json::Value) -> Option<u8> {
+    let version = json["clarity_version"].as_str()?.strip_prefix("Clarity")?;
+    version.parse().ok().filter(|v| (1..=7).contains(v))
 }
 impl Interface {
     pub fn native(&mut self, form: &Sexp) {
@@ -671,6 +713,7 @@ impl Interface {
     pub fn from_contract_interface(json: &serde_json::Value) -> Result<Self, String> {
         let mut interface = Self {
             ready: true,
+            clarity: clarity_version(json),
             ..Self::default()
         };
         let functions = json["functions"]
@@ -792,6 +835,7 @@ impl Interface {
             }
         }
         self.signatures.functions = typed.signatures.functions;
+        self.clarity = self.clarity.or(typed.clarity);
         Ok(self)
     }
     pub fn from_module(module: &Module) -> Self {
@@ -959,14 +1003,20 @@ impl Externals {
             return declared.as_ref();
         }
         let cell = self.known.get(id.as_str())?;
-        Some(cell.get_or_init(|| {
-            match known().get(&id) {
-                Some(line) => {
-                    let json = serde_json::from_str(line).expect("contracts.json");
-                    Interface::from_contract_interface(&json).expect("contracts.json")
+        Some(cell.get_or_init(|| match known().get(&id) {
+            Some(line) => {
+                let json = serde_json::from_str(line).expect("contracts.json");
+                Interface::from_contract_interface(&json).expect("contracts.json")
+            }
+            None => {
+                let (_, source, metadata) = (SHIPPED.iter())
+                    .find(|(shipped, ..)| *shipped == id)
+                    .expect("a shipped trait");
+                let metadata = serde_json::from_str(metadata).expect("a shipped trait");
+                Interface {
+                    clarity: clarity_version(&metadata),
+                    ..Interface::from_clarity(source).expect("a shipped trait")
                 }
-                None => Interface::from_clarity(shipped(&id).expect("a shipped trait"))
-                    .expect("a shipped trait"),
             }
         }))
     }

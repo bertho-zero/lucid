@@ -35,7 +35,10 @@
 // stand before its declaration, a comment on the line of a form after it, and a comment inside
 // a definition before the statement that holds it.
 use crate::ast::{At, Sexp};
-use crate::diagnostics::{Diagnostic, Stage, ARITY, DEFAULT_FIELDS, PROPAGATION_ALWAYS_OK};
+use crate::diagnostics::{
+    Diagnostic, Stage, ARITY, DEFAULT_FIELDS, EMPTY_ELEMENT, FOLD_INITIAL, PROPAGATION_ALWAYS_OK,
+    TUPLE_FIELDS,
+};
 use crate::lexer::Lexer;
 use crate::types::{self, Ty};
 use crate::{analysis, modules, names, Parsed};
@@ -80,6 +83,8 @@ pub struct Input<'a> {
 pub struct Dependency {
     pub name: String,
     pub source: String,
+    // Its interface, as Clarinet writes it, or its epoch and version alone (a `.json` beside a
+    // file given with `--dep`): its version lets a function take a name of a trait method.
     pub interface: Option<Value>,
 }
 // The Lucid contract, formatted, and what the import did.
@@ -118,6 +123,10 @@ pub enum Kind {
     Clarity,
     // A form of Clarity 1–3 written as Clarity 7 has it.
     Migration,
+    // A principal of the address that deployed the contract, written in its code, in a contract
+    // imported from its id into a new project (step 22d): kept, it names that address in a copy
+    // deployed from another one.
+    Address,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
@@ -142,12 +151,16 @@ impl Kind {
         match self {
             Kind::Clarity => "clarity",
             Kind::Migration => "migration",
+            Kind::Address => "address",
         }
     }
 }
 
 // The marker of a definition kept in Clarity, and of a migration that asks for a review.
 const MARK: &str = "lucidc import";
+// The reason of a principal of the original's deployer, kept (step 22d).
+const ADDRESS_NOTE: &str = "the address of the original's deployer: a copy deployed from another \
+                            address still names it";
 // The return type written while the type checker infers the real one (D5).
 const UNKNOWN_RESULT: &str = "LucidImportResult";
 // What `as-contract` asks for in Clarity 7 (D9).
@@ -183,12 +196,19 @@ pub fn import(input: &Input) -> Result<Imported, Refusal> {
             ),
         ));
     }
-    // A contract imported from its id: the contracts of its deployer named by their id.
+    // A contract imported from its id: the contracts of its deployer named by their id. Into a
+    // new project, which deploys it from another address, each principal of that address that its
+    // code writes is noted (step 22d); not at its id (step 17j), where it keeps its address.
     let absolute: String;
     let qualified: Input;
+    let mut addressed = None;
     let input = match input.deployer {
         Some(deployer) => {
-            absolute = of_deployer(input.source, deployer, input.name);
+            let named;
+            (absolute, named) = of_deployer(input.source, deployer, input.name);
+            if !names::contract_id(input.name) {
+                addressed = Some((deployer.to_owned(), named.into_iter().collect()));
+            }
             qualified = Input {
                 source: &absolute,
                 deployer: None,
@@ -204,7 +224,10 @@ pub fn import(input: &Input) -> Result<Imported, Refusal> {
             format!("the source is not read as Clarity: {}", e.message),
         )
     })?;
-    let plan = Plan::new(input, read.forms, read.comments)?;
+    let plan = Plan {
+        addressed,
+        ..Plan::new(input, read.forms, read.comments)?
+    };
     let mut fallen: BTreeMap<usize, String> = BTreeMap::new();
     // D5: the return types that the interface does not give, from the type checker, which
     // checks the contract with those results unknown.
@@ -287,28 +310,48 @@ pub fn import(input: &Input) -> Result<Imported, Refusal> {
 // which has no such contract, and the id names the contract that the original named. The
 // contract itself, `.own`, stays: it names the contract that the project deploys; unless the
 // project deploys it at its id (step 17j), `own` that id, where `.own` is written by it too. Each
-// edit stays on its line, so that the lines of the source are those of the original.
-fn of_deployer(source: &str, deployer: &str, own: &str) -> String {
+// edit stays on its line, so that the lines of the source are those of the original. With it,
+// where the source written holds the principals of the deployer that the original writes,
+// `'DEPLOYER` and `'DEPLOYER.name`, as values or contracts called (step 22d); not the traits of
+// `use-trait` and `impl-trait`, which name an interface.
+fn of_deployer(source: &str, deployer: &str, own: &str) -> (String, Vec<At>) {
     let Ok(read) = Lexer::clarity_source(source) else {
-        return source.to_owned();
+        return (source.to_owned(), vec![]);
     };
     let mut found = vec![];
+    let mut named = vec![];
     for form in &read.forms {
+        let traits = matches!(head(form), "use-trait" | "impl-trait");
         walk(form, &mut |s| {
+            if !is_atom(s) {
+                return;
+            }
             let contract = s.text.strip_prefix('.').map(|r| r.split('.').next());
-            if let Some(Some(contract)) = contract.filter(|_| is_atom(s)) {
+            if let Some(Some(contract)) = contract {
                 if names::valid_name(contract) && contract != own {
                     found.push(s.at);
                 }
+            }
+            let rest = s
+                .text
+                .strip_prefix('\'')
+                .and_then(|t| t.strip_prefix(deployer));
+            if rest.is_some_and(|r| r.is_empty() || r.starts_with('.')) && !traits {
+                named.push(s.at);
             }
         });
     }
     let mut out = source.to_owned();
     found.sort_unstable();
-    for at in found.into_iter().rev() {
+    for &at in found.iter().rev() {
         out.insert_str(at, &format!("'{deployer}"));
     }
-    out
+    // Each one after the insertions before it.
+    let shift = deployer.len() + 1;
+    let named = (named.into_iter())
+        .map(|at| at + shift * found.partition_point(|&f| f < at))
+        .collect();
+    (out, named)
 }
 
 // The line in the Lucid of each note (step 17e), which the report gives. The formatter keeps the
@@ -351,12 +394,19 @@ fn lucid_lines(plan: &Plan, decls: &[Decl], lucid: &str, notes: &mut [Note]) {
             note.lucid_line = lines.line(open) + 1 + note.line.saturating_sub(first);
             continue;
         }
+        note.lucid_line = at;
+        if note.kind == Kind::Address {
+            let text = &lucid[decl.at..decl.end.max(decl.at).min(lucid.len())];
+            if let Some(offset) = address_at(plan, &decls[k].forms, text, note.line) {
+                note.lucid_line = lines.line(decl.at + offset);
+            }
+            continue;
+        }
         let marker = note
             .reason
             .split_once("written `")
             .and_then(|(_, rest)| rest.split_once('`'))
             .map(|(m, _)| m.to_owned());
-        note.lucid_line = at;
         if let Some(marker) = marker {
             let n = placed.entry((k, marker.clone())).or_insert(0);
             let text = &lucid[decl.at..decl.end.max(decl.at).min(lucid.len())];
@@ -379,13 +429,58 @@ fn lucid_lines(plan: &Plan, decls: &[Decl], lucid: &str, notes: &mut [Note]) {
     }
 }
 
+// Where, in the Lucid `text` of a declaration written from `forms`, stands the first principal of
+// the original's deployer that the original writes on its line `line` (step 22d): the principals
+// of that address in these forms, those that the import writes by their id included, are those
+// of the code of the Lucid, in their order; `None` when their numbers differ.
+fn address_at(plan: &Plan, forms: &[usize], text: &str, line: usize) -> Option<At> {
+    let (address, noted) = plan.addressed.as_ref()?;
+    let marker = format!("'{address}");
+    let mut atoms = vec![];
+    for &i in forms {
+        walk(&plan.forms[i], &mut |s| {
+            let rest = s.text.strip_prefix(marker.as_str());
+            if is_atom(s) && rest.is_some_and(|r| r.is_empty() || r.starts_with('.')) {
+                atoms.push(s.at);
+            }
+        });
+    }
+    atoms.sort_unstable();
+    // In the code, not in a comment; the whole address.
+    let found: Vec<At> = (text.match_indices(marker.as_str()))
+        .map(|(at, _)| at)
+        .filter(|&at| {
+            let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+            let next = text[at + marker.len()..].chars().next();
+            !text[start..at].contains("//") && !next.is_some_and(|c| c.is_ascii_alphanumeric())
+        })
+        .collect();
+    if found.len() != atoms.len() {
+        return None;
+    }
+    let k = (atoms.iter()).position(|at| noted.contains(at) && plan.lines.line(*at) == line)?;
+    Some(found[k])
+}
+
 // Whether a refusal of lucidc on a definition written in Lucid is one that the analysis of
 // Clarity 7 makes of the same Clarity, which an older version admitted (step 17h), by the code of
-// the error (v0.20): a call with another number of arguments than the function takes, `default-to`
-// whose default is a tuple that the optional's does not join (Clarity 7 asks the same fields, as
-// from epoch 4.1), `try!` on a response whose error type is undetermined.
+// the error (v0.20): a call with another number of arguments than the function takes; two values
+// joined whose tuples have other fields, one the fields of the other and more, `default-to` among
+// them (Clarity 7 asks the same fields, as from epoch 4.1); the result of `fold` used where only
+// its function's fits, which Clarity 7 types by the initial value too; `replace-at?` given an
+// empty element; `try!` on a response whose error type is undetermined.
 fn clarity7_refuses(code: Option<&str>) -> bool {
-    matches!(code, Some(ARITY | DEFAULT_FIELDS | PROPAGATION_ALWAYS_OK))
+    matches!(
+        code,
+        Some(
+            ARITY
+                | DEFAULT_FIELDS
+                | TUPLE_FIELDS
+                | FOLD_INITIAL
+                | EMPTY_ELEMENT
+                | PROPAGATION_ALWAYS_OK
+        )
+    )
 }
 // Why a word of the source is a name that Clarity reads as a uint literal, `u` and a digit (step
 // 17i): `u1x`, which no version of Clarity reads as a name, so that only a file holds one; or a
@@ -461,8 +556,16 @@ fn fall(
                 format!("lucidc refuses this Clarity: {message}"),
             ));
         }
+        // A type error that Clarity 7 makes too, which a refusal of the lowering in the same
+        // declaration hides.
+        let typed = (compiled.type_errors.iter())
+            .find(|(at, _, code)| decl.at <= *at && *at < decl.end && clarity7_refuses(*code));
+        let (coded, message) = match typed {
+            Some((_, m, _)) if !clarity7_refuses(*code) => (true, m),
+            _ => (clarity7_refuses(*code), message),
+        };
         // `init`: the code at deployment stays in blocks, all of it (step 18d).
-        let reason = if clarity7_refuses(*code) {
+        let reason = if coded {
             format!("{AS_CLARITY_7}{message}")
         } else if plan.deployment.first() == decl.forms.first() {
             format!("{IN_INIT}{message}")
@@ -470,9 +573,19 @@ fn fall(
             format!("lucidc: {message}")
         };
         for &i in &decl.forms {
-            if let std::collections::btree_map::Entry::Vacant(e) = fallen.entry(i) {
-                e.insert(reason.clone());
-                more = true;
+            match fallen.entry(i) {
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    e.insert(reason.clone());
+                    more = true;
+                }
+                // An error that Clarity 7 makes too, found after another: kept in a block, the
+                // definition would not deploy either.
+                std::collections::btree_map::Entry::Occupied(mut e)
+                    if coded && !e.get().starts_with(AS_CLARITY_7) =>
+                {
+                    e.insert(reason.clone());
+                }
+                _ => {}
             }
         }
     }
@@ -612,6 +725,20 @@ fn primitives() -> &'static BTreeMap<String, (u8, Option<u8>)> {
 fn primitive(name: &str) -> bool {
     primitives().contains_key(name)
 }
+// Whether the primitive `name` is a function, not a keyword.
+fn native_function(name: &str) -> bool {
+    static FUNCTIONS: OnceLock<HashSet<String>> = OnceLock::new();
+    FUNCTIONS
+        .get_or_init(|| {
+            let registry: Value =
+                serde_json::from_str(include_str!("primitives.json")).expect("bundled registry");
+            (registry["entries"].as_array().expect("entries").iter())
+                .filter(|e| e["kind"] == "function")
+                .filter_map(|e| e["clarity_name"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .contains(name)
+}
 // Whether Clarity `version` reserves `name`: a primitive it has.
 fn reserved_in(name: &str, version: u8) -> bool {
     primitives()
@@ -708,6 +835,10 @@ struct Plan<'a> {
     deployment: Vec<usize>,
     // Why that code stays in `clarity` blocks rather than in `init` (step 18d), when it does.
     kept: Option<String>,
+    // A contract imported from its id into a new project (step 22d): the address of its
+    // deployer, and where the source holds the principals of that address that the original
+    // writes, each noted.
+    addressed: Option<(String, BTreeSet<At>)>,
 }
 
 impl<'a> Plan<'a> {
@@ -738,6 +869,7 @@ impl<'a> Plan<'a> {
             lines: Lines::new(src),
             deployment: vec![],
             kept: None,
+            addressed: None,
         };
         plan.refusals()?;
         plan.name_definitions()?;
@@ -870,6 +1002,26 @@ impl<'a> Plan<'a> {
                              tenure height to a block",
                         ))
                     }
+                    // Natives of a fixed arity whose analysis read their first arguments and
+                    // ignored the others, which Clarity 7 refuses (stacks-core 4.1,
+                    // `get_fixed_arguments`, `checks_exact_argument_count`).
+                    h @ ("var-set" | "map-get?" | "map-delete" | "map-set" | "map-insert") => {
+                        let wanted = if matches!(h, "map-set" | "map-insert") {
+                            3
+                        } else {
+                            2
+                        };
+                        let given = s.items.len() - 1;
+                        if given > wanted {
+                            found = Some(refusal(
+                                at,
+                                format!(
+                                    "Clarity 7 refuses this Clarity, which Clarity {version} \
+                                     admitted: `{h}` takes {wanted} arguments, found {given}"
+                                ),
+                            ))
+                        }
+                    }
                     "with-stacking" => {
                         found = Some(refusal(
                             at,
@@ -897,7 +1049,7 @@ impl<'a> Plan<'a> {
                 continue;
             };
             let at = Some(self.lines.line(form.at));
-            if primitive(name) {
+            if primitive(name) && !self.unlocked(h, name) {
                 return Err(refusal(
                     at,
                     format!(
@@ -953,6 +1105,43 @@ impl<'a> Plan<'a> {
                 ));
             }
         }
+        // A function that takes a primitive's name to implement a trait (`unlocked`), applied
+        // by that name: Clarity 7 applies the primitive there, a native function.
+        for form in &self.forms {
+            let Some((h, name)) = defined(form) else {
+                continue;
+            };
+            if !primitive(name) || !self.unlocked(h, name) || !native_function(name) {
+                continue;
+            }
+            let mut applied = None;
+            for other in &self.forms {
+                // A definition's signature is not an application.
+                let body = match defined(other) {
+                    Some(_) => &other.items[2.min(other.items.len())..],
+                    None => std::slice::from_ref(other),
+                };
+                for s in body {
+                    walk(s, &mut |s| {
+                        let callback = matches!(head(s), "map" | "filter" | "fold")
+                            && s.items.get(1).is_some_and(|f| atom_is(f, name));
+                        if applied.is_none() && (head(s) == name || callback) {
+                            applied = Some(s.at);
+                        }
+                    });
+                }
+            }
+            if let Some(at) = applied {
+                return Err(refusal(
+                    Some(self.lines.line(at)),
+                    format!(
+                        "`({name} …)` applies the function `{name}` in Clarity {version}, and the \
+                         primitive `{name}` in Clarity 7: no form of Clarity 7 calls the \
+                         function from the contract"
+                    ),
+                ));
+            }
+        }
         // A method of a trait defined by the contract named like a primitive of Clarity 7,
         // `slice?` in a trait of Clarity 1: Clarity 7 refuses to define it (step 17h).
         for form in &self.forms {
@@ -1003,6 +1192,38 @@ impl<'a> Plan<'a> {
             }
         }
         Ok(())
+    }
+
+    // Whether the definition `h` of `name`, a name that Clarity 7 reserves, takes it to implement
+    // the method of that name of a trait defined in a version that left it free, which the
+    // contract implements: Clarity 7 accepts a public or read-only function so named (stacks-core
+    // 4.1, `TraitChecker::run`). The version of the trait's contract is that of its `.json`.
+    fn unlocked(&self, h: &str, name: &str) -> bool {
+        if !matches!(h, "define-public" | "define-read-only") || !reserved_in(name, 7) {
+            return false;
+        }
+        self.forms.iter().any(|form| {
+            let path = match form.items.as_slice() {
+                [k, path] if atom_is(k, "impl-trait") => path,
+                _ => return false,
+            };
+            let Some((contract, t)) = trait_path(&path.text) else {
+                return false;
+            };
+            let key = contract.trim_start_matches(['\'', '.']);
+            let Some(d) = self.input.dependencies.iter().find(|d| d.name == key) else {
+                return false;
+            };
+            let version = d.interface.as_ref().and_then(names::clarity_version);
+            let methods = Lexer::clarity_source(&d.source).ok().and_then(|read| {
+                read.forms
+                    .iter()
+                    .filter(|f| defined(f) == Some(("define-trait", t.as_str())))
+                    .find_map(trait_methods)
+            });
+            version.is_some_and(|v| v < 7 && !reserved_in(name, v))
+                && methods.is_some_and(|(_, m)| m.contains_key(name))
+        })
     }
 
     // The names of the definitions, in Lucid and in the Clarity written.
@@ -1345,11 +1566,14 @@ impl<'a> Plan<'a> {
                 continue;
             }
             let decl = written.decls.iter().find(|x| x.forms.contains(&i));
+            // An error that Clarity 7 makes too, before the others: kept in a block, the
+            // definition would not deploy.
             let error = decl.and_then(|x| {
-                compiled
-                    .type_errors
-                    .iter()
-                    .find(|(at, ..)| x.at <= *at && *at < x.end)
+                let mut within = (compiled.type_errors.iter())
+                    .filter(|(at, ..)| x.at <= *at && *at < x.end)
+                    .peekable();
+                let first = within.peek().copied();
+                within.find(|(.., code)| clarity7_refuses(*code)).or(first)
             });
             let reason = match error {
                 Some((_, m, code)) if clarity7_refuses(*code) => format!("{AS_CLARITY_7}{m}"),
@@ -3534,6 +3758,7 @@ impl<'p> Pass<'p> {
             return Ok((a.to_owned(), UNARY));
         }
         if a.starts_with('\'') || a.starts_with('.') {
+            self.address(g);
             return Ok((contract_path(a), PRIMARY));
         }
         Err(format!("`{a}` names nothing that Lucid reads here"))
@@ -3638,6 +3863,7 @@ impl<'p> Pass<'p> {
         let m = designated_name(&method.text);
         let args = self.list(rest)?;
         let t = if target.text.starts_with('\'') || target.text.starts_with('.') {
+            self.address(target);
             contract_path(&target.text)
         } else if let Some((_, l, _)) = self.lookup(&target.text) {
             l.clone()
@@ -3679,8 +3905,13 @@ impl<'p> Pass<'p> {
         if !list.is_empty() {
             text.push_str(&format!(" with {}", list.join(", ")));
         }
+        // Above the block, what a note of its owner or its allowances says (step 22d), as for the
+        // subject of a `match`.
+        let above = std::mem::take(&mut self.pending);
         let forms: Vec<&Sexp> = body.iter().collect();
         let lines = self.block(&forms, Mode::Value)?;
+        let mut later = std::mem::replace(&mut self.pending, above);
+        self.pending.append(&mut later);
         Ok((format!("{text} {{\n{}\n}}", lines.join("\n")), PRIMARY))
     }
     fn allowance(&mut self, x: &Sexp) -> R<String> {
@@ -3840,6 +4071,25 @@ impl<'p> Pass<'p> {
         // line, which asks for the allowances.
         let line = format!("// {MARK}: {reason}");
         if reason != AS_CONTRACT_NOTE && !self.pending.contains(&line) {
+            self.pending.push(line);
+        }
+    }
+    // A principal of the original's deployer that the original writes, kept in a contract
+    // imported into a new project (step 22d): noted as a migration, above the statement that
+    // holds it.
+    fn address(&mut self, g: &Sexp) {
+        if !(self.plan.addressed.as_ref()).is_some_and(|(_, at)| at.contains(&g.at)) {
+            return;
+        }
+        self.migrations.push(Note {
+            line: self.plan.lines.line(g.at),
+            lucid_line: 0,
+            kind: Kind::Address,
+            definition: self.current.clone(),
+            reason: ADDRESS_NOTE.to_owned(),
+        });
+        let line = format!("// {MARK}: {ADDRESS_NOTE}");
+        if !self.pending.contains(&line) {
             self.pending.push(line);
         }
     }
@@ -4183,6 +4433,16 @@ impl Migrate<'_, '_> {
                 );
                 return Ok(());
             }
+            let plan = self.pass.plan;
+            if (plan.addressed.as_ref()).is_some_and(|(_, at)| at.contains(&g.at)) {
+                self.notes.push(Note {
+                    line: plan.lines.line(g.at),
+                    lucid_line: 0,
+                    kind: Kind::Address,
+                    definition: None,
+                    reason: ADDRESS_NOTE.to_owned(),
+                });
+            }
             self.rename(g);
             return Ok(());
         }
@@ -4385,12 +4645,19 @@ fn compile(plan: &Plan, text: &str) -> Result<Compiled, Refusal> {
         }
         let file = PathBuf::from(format!("{ROOT}/deps/{}.clar", d.name));
         modules.sources.open(&file, d.source.as_str());
+        // A contract of the project without `.json` is deployed as those of the build; a deployed
+        // one has its version.
         let beside = file.with_extension("json");
-        let json = d
-            .interface
-            .clone()
-            .unwrap_or_else(|| json!({ "epoch": "Epoch21", "clarity_version": "Clarity2" }));
-        modules.sources.open(&beside, json.to_string());
+        let json = match &d.interface {
+            Some(json) => Some(json.clone()),
+            None if names::contract_id(&d.name) => {
+                Some(json!({ "epoch": "Epoch21", "clarity_version": "Clarity2" }))
+            }
+            None => None,
+        };
+        if let Some(json) = json {
+            modules.sources.open(&beside, json.to_string());
+        }
         deps.push((d.name.clone(), file));
     }
     let located = |d: &Diagnostic| -> (At, String, Option<&'static str>) {
@@ -5109,7 +5376,7 @@ mod tests {
             interface: None,
         };
         assert_eq!(
-            of_deployer(src, d, "sample"),
+            of_deployer(src, d, "sample").0,
             src.replace(".traits", &format!("'{d}.traits"))
                 .replace(".feed", &format!("'{d}.feed"))
                 .replace(".pool", &format!("'{d}.pool"))
@@ -5134,6 +5401,161 @@ mod tests {
         }
         assert!(out.notes.is_empty(), "{:?}", out.notes);
         assert_eq!(out.definitions, 4);
+    }
+
+    // Step 22d: imported from its id into a new project, each principal of its deployer that the
+    // original writes is noted, at its line, above the statement that holds it, in Lucid and in a
+    // `clarity` block: a standard principal, a contract called, a contract as a value, two on one
+    // line; not another address, nor `.feed`, which the import writes by its id, nor a trait. At
+    // its id (`--into`), the contract keeps its address: no note.
+    #[test]
+    fn the_address_of_the_deployer_is_noted_in_a_new_project() {
+        let d = "ST2CY5V39NHDPWSXMW9QDT3HC3GD6Q6XX4CFRK9AG";
+        let other = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
+        let src = format!(
+            "(use-trait reader '{d}.traits.reader)\n\
+             (define-constant owner '{d})\n\
+             (define-constant stranger '{other})\n\
+             (define-public (set (n uint))\n  (begin\n    (asserts! (is-eq tx-sender '{d}) (err u401))\n    (ok n)))\n\
+             (define-read-only (price) (contract-call? '{d}.feed get-price))\n\
+             (define-read-only (feed-price) (contract-call? .feed get-price))\n\
+             (define-read-only (is-pool (p principal)) (or (is-eq p '{d}.pool) (is-eq p '{d})))\n\
+             (define-read-only (owners) (list (let ((o '{d})) o) owner stranger))\n\
+             (define-public (read (r <reader>)) (contract-call? r read u1))"
+        );
+        let feed = Dependency {
+            name: format!("{d}.feed"),
+            source: "(define-read-only (get-price) (ok u1))".into(),
+            interface: Some(json!({ "functions": [
+                { "name": "get-price", "access": "read_only", "args": [],
+                  "outputs": { "type": { "response": { "ok": "uint128", "error": "none" } } } } ] })),
+        };
+        let traits = Dependency {
+            name: format!("{d}.traits"),
+            source: "(define-trait reader ((read (uint) (response uint uint))))".into(),
+            interface: None,
+        };
+        let imported = |name: &str| {
+            import(&Input {
+                source: &src,
+                version: 2,
+                name,
+                interface: None,
+                dependencies: &[feed.clone(), traits.clone()],
+                keep_names: false,
+                deployer: Some(d),
+            })
+            .expect("imported")
+        };
+        let out = imported("sample");
+        let lines: Vec<&str> = out.lucid.lines().collect();
+        let at = |n: usize| lines[n - 1].trim();
+        let noted: Vec<(Kind, usize, &str)> = (out.notes.iter())
+            .map(|n| (n.kind, n.line, at(n.lucid_line)))
+            .collect();
+        let block = format!("(define-read-only (owners) (list (let ((o '{d})) o) OWNER STRANGER))");
+        assert_eq!(
+            noted,
+            [
+                (Kind::Address, 2, format!("const OWNER = '{d};").as_str()),
+                (
+                    Kind::Address,
+                    6,
+                    format!("require(tx.sender == '{d}, err(401));").as_str()
+                ),
+                (
+                    Kind::Address,
+                    8,
+                    format!("return '{d}.feed.get_price();").as_str()
+                ),
+                (Kind::Address, 10, format!("return p == '{d}.pool").as_str()),
+                (Kind::Clarity, 11, block.as_str()),
+                (Kind::Address, 11, block.as_str()),
+            ],
+            "{}",
+            out.lucid
+        );
+        let mark = format!("// {MARK}: {ADDRESS_NOTE}");
+        let marked: Vec<usize> = (lines.iter().enumerate())
+            .filter(|(_, l)| l.trim() == mark)
+            .map(|(k, _)| k + 1)
+            .collect();
+        // Each among the comments above what it notes, or above its block.
+        assert_eq!(marked.len(), 5, "{}", out.lucid);
+        for n in out.notes.iter().filter(|n| n.kind == Kind::Address) {
+            let mut first = n.lucid_line;
+            if at(first - 1) == "clarity {" {
+                first -= 1;
+            }
+            let comments = (1..first).rev().take_while(|&k| at(k).starts_with("//"));
+            assert!(
+                comments.into_iter().any(|k| marked.contains(&k)),
+                "{n:?}\n{}",
+                out.lucid
+            );
+        }
+        assert!(
+            out.lucid.contains(&format!(
+                "    readonly fn feed_price(): Result<uint, uint> {{\n        return '{d}.feed.get_price();"
+            )),
+            "{}",
+            out.lucid
+        );
+        assert!(!out.lucid.contains(&format!("{mark}\n    const STRANGER")));
+        // In the allowances of an asset block, above the statement that holds the block, not in
+        // the block.
+        let src = format!(
+            "(define-public (give (id uint))\n  (as-contract? ((with-nft '{d}.nft \"token\" (list id)))\n    (try! (contract-call? '{d}.nft transfer id current-contract tx-sender))))"
+        );
+        let nft = Dependency {
+            name: format!("{d}.nft"),
+            source: "(define-non-fungible-token token uint)\n(define-public (transfer (id uint) (from principal) (to principal)) (nft-transfer? token id from to))".into(),
+            interface: Some(json!({ "functions": [
+                { "name": "transfer", "access": "public", "args": [
+                    { "name": "id", "type": "uint128" }, { "name": "from", "type": "principal" },
+                    { "name": "to", "type": "principal" } ],
+                  "outputs": { "type": { "response": { "ok": "bool", "error": "uint128" } } } } ] })),
+        };
+        let out = import(&Input {
+            source: &src,
+            version: 7,
+            name: "giver",
+            interface: None,
+            dependencies: &[nft],
+            keep_names: false,
+            deployer: Some(d),
+        })
+        .expect("imported");
+        let lines: Vec<&str> = out.lucid.lines().collect();
+        let at = |n: usize| lines[n - 1].trim();
+        let noted: Vec<(usize, &str, &str)> = (out.notes.iter())
+            .map(|n| (n.line, at(n.lucid_line - 1), at(n.lucid_line)))
+            .collect();
+        assert_eq!(
+            noted,
+            [
+                (
+                    2,
+                    mark.as_str(),
+                    format!("return as contract with nft('{d}.nft, \"token\", [id]) {{").as_str()
+                ),
+                (
+                    3,
+                    mark.as_str(),
+                    format!("'{d}.nft.transfer(id, contract.self, tx.sender)?").as_str()
+                ),
+            ],
+            "{}",
+            out.lucid
+        );
+        // At its id, none.
+        let at_id = imported(&format!("{d}.sample"));
+        assert!(
+            at_id.notes.iter().all(|n| n.kind != Kind::Address),
+            "{:?}",
+            at_id.notes
+        );
+        assert!(!at_id.lucid.contains(ADDRESS_NOTE), "{}", at_id.lucid);
     }
 
     // What the measure of mainnet and the review of 17j found (step 17k): a trait of another

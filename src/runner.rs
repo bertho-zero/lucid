@@ -10,8 +10,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-// The version of Rendezvous whose conventions the lowering follows, and whose seeds replay a run.
-pub const RENDEZVOUS: &str = "1.2.0";
+pub use crate::lower::RENDEZVOUS;
 
 const HELP: &str =
     "Usage: lucidc test [--manifest lucid.json] [--runs N] [--seed N] [--bail] [--regr]
@@ -35,7 +34,7 @@ Options:
   --regr           replay the failures kept in .rendezvous-regressions/
   --rv PATH        Rendezvous's `rv`; without it, the RV variable, then node_modules/.bin/rv
                    beside the manifest, then rv in the PATH
-  --clarinet PATH  the Clarinet 4.2.0 binary; without it, the CLARINET variable, then clarinet
+  --clarinet PATH  the Clarinet 4.3.0 binary; without it, the CLARINET variable, then clarinet
                    in the PATH
   --message-format FORMAT
                    human (the default), or json: each diagnostic as one JSON object per line,

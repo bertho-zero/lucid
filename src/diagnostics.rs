@@ -38,6 +38,15 @@ pub const ARITY: &str = "arity";
 pub const DEFAULT_FIELDS: &str = "default-fields";
 // `?` on a response that is always `ok(…)`: the type of its error is undetermined.
 pub const PROPAGATION_ALWAYS_OK: &str = "propagation-always-ok";
+// Two values that need a common type and have none because tuples in them have other fields,
+// one the fields of the other and more (branches, the elements of a list, `==`, `append`,
+// `concat`, an exit value): Clarity 2 joined them on the fewer fields.
+pub const TUPLE_FIELDS: &str = "tuple-fields";
+// `fold`, whose result is that of its function or its initial value, an empty sequence giving
+// the latter, used where only the function's result fits: Clarity 2 typed it by the function's.
+pub const FOLD_INITIAL: &str = "fold-initial";
+// `replace_at` on a buffer or a string given an empty element, which its type admits.
+pub const EMPTY_ELEMENT: &str = "empty-element";
 // The stage of `lucidc` that produced a diagnostic, `origin` in the JSON format: an editor tells
 // the errors of a source from those of the command line or of the manifest, a script the
 // refusals of the type checker from those of the syntax or of the lowering. A compilation stops at
@@ -292,6 +301,9 @@ struct Json<'a> {
     name: Option<&'static str>,
     // The name of a warning, or the code of an error that has one (v0.20).
     code: Option<&'static str>,
+    // The address of the section of the documentation that describes it, for one that has a
+    // name or a code described there (manual.rs, `diagnostic_section`).
+    url: Option<String>,
     origin: &'static str,
     message: &'a str,
     file: Option<String>,
@@ -334,6 +346,7 @@ impl Diagnostic {
             severity,
             name,
             code: name.or(self.code),
+            url: name.or(self.code).and_then(crate::manual::diagnostic_url),
             origin: self.origin.name(),
             message: &self.message,
             file: self.location.as_ref().map(|l| l.file.display().to_string()),
@@ -530,7 +543,7 @@ mod tests {
         assert!(
             line.starts_with(
                 "{\"schema\":1,\"type\":\"diagnostic\",\"severity\":\"warning\",\"name\":\"w-x\",\
-                 \"code\":\"w-x\",\"origin\":\"lint\",\"message\":"
+                 \"code\":\"w-x\",\"url\":null,\"origin\":\"lint\",\"message\":"
             ),
             "{line}"
         );
@@ -549,6 +562,20 @@ mod tests {
         assert_eq!(value["suggestions"], serde_json::json!([]));
         assert_eq!(value["related"], serde_json::json!([]));
         assert_eq!(value["rendered"], warning.human());
+        // A warning of the compiler: the address of its section.
+        let known = Diagnostic::at(
+            file,
+            src,
+            (15, 20),
+            Severity::Warning("unwrap-panic"),
+            Stage::Lint,
+            "m",
+        );
+        let known: serde_json::Value = serde_json::from_str(&known.json()).unwrap();
+        assert_eq!(
+            known["url"],
+            "https://bertho-zero.github.io/lucid/docs/warnings/#unwrap-panic"
+        );
         // An error of names (v0.14): the name to write at its range, the declaration it names.
         let src = "contract A {\n    state total: uint = 0;\n    x = totl;\n}";
         let file = Path::new("A.luc");

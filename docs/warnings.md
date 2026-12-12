@@ -291,7 +291,7 @@ Lottery.luc:3:34: warning[height-domain]: `block.tenure_height` is a tenure coun
 
 ### `deep-nesting`
 
-A function whose Clarity nests deeper than the simnet of Clarinet 4.2.0 deploys, about 40 lists. The contract is valid, and a Stacks node accepts it, but its tests in simnet cannot run; the error of the simnet does not say where, the warning does.
+A function whose Clarity nests deeper than the simnet of Clarinet 4.3.0 deploys, about 40 lists. The contract is valid, and a Stacks node accepts it, but its tests in simnet cannot run; the error of the simnet does not say where, the warning does.
 
 <!-- lucid program DeepNesting.luc
 contract DeepNesting {
@@ -325,7 +325,7 @@ contract DeepNesting {
 }
 -->
 ```text
-DeepNesting.luc:25:13: warning[deep-nesting]: the Clarity of `numbers` nests 42 lists deep here, beyond the 41 that the simnet of Clarinet 4.2.0 deploys in a function body (`Failed to deserialize vm.Value`); `clarinet check` and a Stacks node accept 132. To test the contract in the simnet, move part of the body into a private function
+DeepNesting.luc:25:13: warning[deep-nesting]: the Clarity of `numbers` nests 42 lists deep here, beyond the 41 that the simnet of Clarinet 4.3.0 deploys in a function body (`Failed to deserialize vm.Value`); `clarinet check` and a Stacks node accept 132. To test the contract in the simnet, move part of the body into a private function
  25 |             count += 1;
     |             ^^^^^
 ```
@@ -570,6 +570,7 @@ Lint.luc:5:16: warning[clarinet:noop]: `x + 0`: adding zero has no effect; write
 | `noop` | An operation without effect: `x + 0`, `c && true` |
 | `unnecessary_as_max_len` | `xs.as_max_len(n)` with a bound that the list already has |
 | `unnecessary_tuple` | A tuple of one field, or a struct of one field |
+| `at_block`, `renamed_builtin` | `at-block`, and `with-stacking`, which Clarity 6 renamed `with-staking`: Clarity 7 has neither, and refuses them first |
 
 The other lints are not relayed: `panic`, `unused_binding` and `unused_private_fn` repeat warnings of Lucid, and `flatten_variadic`, `unnecessary_public` and the `case_*` lints flag the Clarity or the names that Lucid writes on purpose.
 

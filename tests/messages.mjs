@@ -13,7 +13,8 @@
 //      tests/typing/invalid come from the type checker, the others from the syntax, the
 //      imports or the lowering; their warnings, computed whatever the errors since v0.14, come
 //      after the errors. Each diagnostic has a `code` (v0.20): the name of a warning, one of the
-//      codes of the errors or none for an error.
+//      codes of the errors or none for an error; and a `url` (v0.22, step 22g), the section of
+//      the site that describes that code, none without a code.
 //   2. The warning files (tests/warnings), with Clarinet: the same; a warning comes from `lint`,
 //      or from `clarinet` for a relayed lint.
 //   3. Errors without a position (`file` and `range` null), the refusal of --deny-warnings after
@@ -58,7 +59,7 @@ const dependencies = file => readFileSync(file, 'utf8').split('\n').filter(l => 
 const seen = [];
 const counts = {diagnostics: 0, located: 0, wide: 0, suggested: 0, related: 0, coded: 0};
 // The codes of the errors that have one (src/diagnostics.rs).
-const codes = ['arity', 'default-fields', 'propagation-always-ok'];
+const codes = ['arity', 'default-fields', 'tuple-fields', 'fold-initial', 'empty-element', 'propagation-always-ok'];
 // The stages of `lucidc` that a diagnostic comes from (`origin`), and how many of each the suite
 // sees: `format`, a fault of the formatter, is never expected.
 const stages = ['cli', 'project', 'syntax', 'imports', 'names', 'lowering', 'types', 'lint', 'clarinet', 'check', 'format'];
@@ -82,7 +83,10 @@ function compare(label, human, json, base = here) {
   assert.equal(all.map(d => d.rendered).join('\n') + (all.length ? '\n' : ''), human.stderr, label + ': rendered texts');
   for (const d of all) {
     counts.diagnostics++;
-    assert.deepEqual(Object.keys(d), ['schema', 'type', 'severity', 'name', 'code', 'origin', 'message', 'file', 'range', 'suggestions', 'related', 'rendered'], label);
+    assert.deepEqual(Object.keys(d), ['schema', 'type', 'severity', 'name', 'code', 'url', 'origin', 'message', 'file', 'range', 'suggestions', 'related', 'rendered'], label);
+    // The section of a warning or a code, on the site: every one has its own.
+    const section = d.code === null ? null : d.code.startsWith('clarinet:') ? 'warnings/#lints-of-clarinet' : d.severity === 'warning' ? `warnings/#${d.code}` : 'project/#diagnostics-as-json';
+    assert.equal(d.url, section && `https://bertho-zero.github.io/lucid/docs/${section}`, `${label}: url`);
     assert.equal(d.schema, 1, label);
     assert.equal(d.type, 'diagnostic', label);
     assert.ok(d.severity === 'error' ? d.name === null : d.severity === 'warning' && typeof d.name === 'string', label);

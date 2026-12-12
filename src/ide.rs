@@ -357,10 +357,14 @@ fn functions(ws: &dyn Workspace, from: &Path, contract: &Deployed) -> Vec<comple
 pub fn external(ws: &dyn Workspace, from: &Path, contract: &Deployed) -> Option<(Interface, bool)> {
     match ws.place(from, contract) {
         Some(file) if file.extension().is_some_and(|e| e == "clar") => {
-            let source = Interface::from_clarity(&ws.text(&file)?)?;
-            let typed = ws
+            let json = ws
                 .text(&file.with_extension("json"))
-                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+            let source = Interface {
+                clarity: json.as_ref().and_then(crate::names::clarity_version),
+                ..Interface::from_clarity(&ws.text(&file)?)?
+            };
+            let typed = json
                 .filter(|json| json.get("functions").is_some())
                 .and_then(|json| Interface::from_contract_interface(&json).ok())
                 .and_then(|typed| source.clone().typed_by(typed).ok());

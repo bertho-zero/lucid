@@ -1,6 +1,6 @@
 ;; Stub of SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-withdrawal, written for the corpus.
 ;;
-;; Clarinet 4.2.0 embeds sbtc-registry, sbtc-token and sbtc-deposit in its simnet, but not
+;; Clarinet 4.3.0 embeds sbtc-registry, sbtc-token and sbtc-deposit in its simnet, but not
 ;; sbtc-withdrawal, which it would fetch from the network. This contract stands in for it, at the
 ;; same identifier (seeded into .cache/requirements): it is not the sBTC contract and copies none of
 ;; its code. It keeps the signature of `initiate-withdrawal-request`, the only function that

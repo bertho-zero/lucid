@@ -103,9 +103,9 @@
       "properties": {
         "lucid.path": {
           "type": "string",
-          "default": "lucidc",
+          "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "The `lucidc` compiler: a name looked up in the `PATH`, or a path, absolute or relative to the workspace folder; `${workspaceFolder}` stands for that folder."
+          "markdownDescription": "The `lucidc` compiler: a name looked up in the `PATH`, or a path, absolute or relative to the workspace folder; `${workspaceFolder}` stands for that folder. Empty, the extension runs the `lucidc` it holds on macOS and Linux, or else the one of the `PATH`."
         },
         "lucid.clarinetOnSave": {
           "type": "boolean",

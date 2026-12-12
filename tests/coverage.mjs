@@ -160,7 +160,7 @@ async function runMode(mode,version,epoch,probes,reference) {
 
 try {
   assert.equal(get(compiler,['--version']),'lucidc '+registry.lucid_version);
-  assert.match(get(clarinet,['--version']),/\b4\.2\.0\b/);
+  assert.match(get(clarinet,['--version']),/\b4\.3\.0\b/);
   checkSignatures();
   for(const [version,epoch] of targets) {
     const active=checkInventory(version);

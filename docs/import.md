@@ -99,6 +99,8 @@ The contracts that the vault names are fetched as `lucidc deps add` fetches them
 
 A contract of the same deployer, `.feed` in the original, is written by its id, `'SP….feed`: deployed from another address, the Lucid would find no `.feed` of its own. The contract itself, `.vault`, stays `.vault`. When a contract that it names calls it back, the original is fetched among the dependencies too: on chain, that contract calls the original, not the Lucid deployed from another address.
 
+The address that deployed the original stays wherever its code writes it: an owner, `'SP…`, a check of `tx-sender` against it, the id of another contract of that address, `'SP….feed`. A copy deployed from another address still names that address, so each of these places is marked with a `// lucidc import:` line, and the output gives their lines. Where it stands for the owner, a constant `const OWNER = tx.sender;` names the deployer of each copy instead.
+
 From a file or from a node, the folder holds:
 
 | File | Content |
@@ -203,9 +205,13 @@ old.clar:3:1: error: the import is refused: `at-block` reads the state of a past
 | `at-block` | Clarity 5 removed it, and nothing in Clarity 7 reads the past |
 | `get-block-info?` in Clarity 1 and 2 | Its height is a tenure height since epoch 3.0, which no later form maps to a block |
 | `with-stacking` | Clarity 6 removed it |
-| A definition, or a method of a trait of the contract, named like a primitive of Clarity 7 | Clarity 7 refuses the name, which the contract publishes |
+| A definition, or a method of a trait of the contract, named like a primitive of Clarity 7 | Clarity 7 refuses the name, which the contract publishes. A public or read-only function that implements the method of that name of a trait of an earlier version, which left the name free, is converted; the import is refused if the contract calls it, where Clarity 7 calls the native function |
 | A parameter or a binding named like a definition or a primitive | Clarity 7 refuses the name, or the original aborts the call where the binding runs |
-| A `default-to` whose default lacks fields of the optional, a call with the wrong number of arguments, a contract named `.u1-token` | The original's version admitted them; Clarity 7 refuses them |
+| Two values joined whose tuples have other fields, one more than the other: the branches of an `if`, the elements of a list, `is-eq`, `append`, `concat`, an exit value, a `default-to` | The original's version admitted it; Clarity 7 refuses it |
+| A `fold` whose result is used where only its function's result fits, not its initial value | The original's version admitted it; Clarity 7 refuses it |
+| A call with the wrong number of arguments, `map-set`, `map-insert`, `map-get?`, `map-delete` and `var-set` given one too many included | The original's version admitted it; Clarity 7 refuses it |
+| `replace-at?` on a buffer or a string given an empty element, `0x` or `""` | The original's version admitted it; Clarity 7 refuses it |
+| A contract named `.u1-token` | The original's version admitted it; Clarity 7 refuses it |
 
 ## Checking the import
 
@@ -282,7 +288,7 @@ The tab of the Clarity of a converted contract says *same interface* while the b
 | `dependencies` | As `lucid.json` lists them |
 | `definitions` | The counts: `lucid`, `clarity` (in blocks), `init` (forms run at deployment written in `init`), `deployment` (forms run at deployment kept in blocks) |
 | `migrations` | Their count |
-| `notes` | Each block and migration: `kind`, `line` in the original, `lucid_line`, `definition`, `reason` |
+| `notes` | Each block, migration and place that names the address of the original's deployer: `kind` (`clarity`, `migration` or `address`), `line` in the original, `lucid_line`, `definition`, `reason` |
 | `comments` | `kept` and `total` |
 | `constants` | Each constant renamed, or kept through `@name`: `name`, `lucid`, `published`, and `taken`, the spelling another name took |
 | `interface` | The check: `compared`, `same`, `differences` |

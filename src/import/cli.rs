@@ -28,7 +28,8 @@ line, which says why.
 
 Every version of Clarity is read, and the Lucid compiles to Clarity 7. What has no exact
 form in Clarity 7 refuses the import, at its line: `at-block`, `get-block-info?` of
-Clarity 1 and 2, `with-stacking`, a name that Clarity 7 reserves. A definition that Lucid
+Clarity 1 and 2, `with-stacking`, a name that Clarity 7 reserves, and what Clarity 7
+refuses of the Clarity that the original's version admitted. A definition that Lucid
 cannot write is kept whole in a `clarity { }` block. The published names are kept; the
 constants take the spelling of Lucid, ERR_NOT_FOUND for err-not-found, unless --keep-names.
 
@@ -503,6 +504,21 @@ fn human_report(original: &Original, decided: &project::Project, out: &Path) -> 
         project::origin(original),
         what.join(", ")
     );
+    // The principals of the original's deployer, kept (step 22d).
+    let addressed = project::addressed(imported);
+    if let Some((last, others)) = addressed.split_last() {
+        let lines = match others {
+            [] => format!("line {last}"),
+            _ => {
+                let others: Vec<String> = others.iter().map(usize::to_string).collect();
+                format!("lines {} and {last}", others.join(", "))
+            }
+        };
+        text.push_str(&format!(
+            "  {lucid}: the address of the original's deployer, at {lines}: a copy deployed from \
+             another address still names it\n"
+        ));
+    }
     for line in &original.lines {
         text.push_str(&format!("  {line}\n"));
     }

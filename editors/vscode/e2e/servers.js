@@ -1,6 +1,6 @@
 // @ts-check
 // The servers `lucidc lsp` running in a folder, read from /proc: on Linux only, an empty list
-// elsewhere. e2e/run.js and e2e/suite.js count them.
+// elsewhere. e2e/run.js and e2e/suite.js count them, and suite.js reads the program they run.
 'use strict';
 
 const {readdirSync, readFileSync, readlinkSync} = require('node:fs');
@@ -23,4 +23,12 @@ function servers(folder) {
     .map(Number);
 }
 
-module.exports = {servers};
+/**
+ * The program that a process runs, as it was started: the first word of its command line.
+ * @param {number} pid
+ */
+function program(pid) {
+  return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0')[0];
+}
+
+module.exports = {program, servers};

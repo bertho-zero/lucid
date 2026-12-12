@@ -1,0 +1,12 @@
+{
+  "name": "lucid",
+  "displayName": "Lucid",
+  "version": "0.21.0",
+  "description": "Lucid, a language for Stacks smart contracts that compiles to Clarity: the documentation and the checks of lucidc as tools (lucidc mcp), its language server for .luc files (lucidc lsp), and a skill for writing Lucid. Runs the lucidc of the PATH.",
+  "author": { "name": "bertho-zero", "url": "https://github.com/bertho-zero" },
+  "homepage": "https://bertho-zero.github.io/lucid/docs/agents/",
+  "repository": "https://github.com/bertho-zero/lucid",
+  "license": "MIT OR Apache-2.0",
+  "keywords": ["lucid", "clarity", "stacks", "smart-contracts"],
+  "network": { "hosts": ["api.hiro.so"] }
+}

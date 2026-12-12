@@ -3,12 +3,14 @@
 // @vscode/test-electron or the one that VSCODE_EXECUTABLE names, opens a Lucid file in a
 // workspace whose `lucid.path` is the lucidc built for the tests (target/release/lucidc, or
 // LUCIDC); suite.js checks a diagnostic of the real server and formatting. With LUCID_VSIX, the
-// extension is the one that the package holds, unzipped, not the folder. Every process started
-// is stopped: VS Code by runTests, the server by the client, and a server left is a failure.
+// extension is the one that the package holds, unzipped, not the folder; when the package holds
+// lucidc, the package of a platform, `lucid.path` is left unset and that lucidc must be the one
+// that runs. Every process started is stopped: VS Code by runTests, the server by the client, and
+// a server left is a failure.
 'use strict';
 
 const {execFileSync} = require('node:child_process');
-const {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} = require('node:fs');
+const {existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join, resolve} = require('node:path');
 const {runTests} = require('@vscode/test-electron');
@@ -21,20 +23,24 @@ async function main() {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'lucid-e2e-')));
   try {
     const workspace = join(scratch, 'workspace');
-    mkdirSync(join(workspace, '.vscode'), {recursive: true});
-    writeFileSync(join(workspace, '.vscode', 'settings.json'), JSON.stringify({'lucid.path': compiler, 'lucid.clarinetOnSave': false}));
-    writeFileSync(join(workspace, 'Typo.luc'), 'contract Typo {\n    state total: uint = 0;\n    readonly fn f(): uint {\n        return totl;\n    }\n}\n');
     let extension = here;
     if (process.env.LUCID_VSIX) {
       execFileSync('unzip', ['-q', resolve(process.env.LUCID_VSIX), '-d', join(scratch, 'vsix')]);
       extension = join(scratch, 'vsix', 'extension');
     }
+    const held = join(extension, 'bin', 'lucidc');
+    const lucidc = process.env.LUCID_VSIX && existsSync(held) ? held : compiler;
+    mkdirSync(join(workspace, '.vscode'), {recursive: true});
+    writeFileSync(join(workspace, '.vscode', 'settings.json'), JSON.stringify({...(lucidc === held ? {} : {'lucid.path': compiler}), 'lucid.clarinetOnSave': false}));
+    writeFileSync(join(workspace, 'Typo.luc'), 'contract Typo {\n    state total: uint = 0;\n    readonly fn f(): uint {\n        return totl;\n    }\n}\n');
+    console.log(`lucidc: ${lucidc}`);
     await runTests({
       vscodeExecutablePath: process.env.VSCODE_EXECUTABLE,
       version: process.env.VSCODE_VERSION ?? 'stable',
       cachePath: join(here, '.vscode-test'),
       extensionDevelopmentPath: extension,
       extensionTestsPath: join(__dirname, 'suite.js'),
+      extensionTestsEnv: {LUCID_E2E_LUCIDC: lucidc},
       launchArgs: [
         workspace,
         '--user-data-dir', join(scratch, 'user'),

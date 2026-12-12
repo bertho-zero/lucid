@@ -30,6 +30,24 @@ export const home = {
     link: { text: 'Set up your editor', href: '/editors/' },
     note: 'The program and the warning of [Warnings](/docs/warnings/), as `lucidc` reports it.',
   },
+  // An agent and `lucidc mcp` (lib/exchange.mjs): each step says what the agent does, and the
+  // build checks what it says of the results.
+  agents: {
+    title: 'Your agent learns Lucid as it writes.',
+    lede: 'Through `lucidc mcp`, an agent reads the documentation of your compiler’s version and checks each edit.',
+    head: 'An agent and lucidc mcp',
+    steps: [
+      'The agent looks up how to define a token.',
+      'It writes a token transfer and checks it: the warning finds that anyone could move anyone’s tokens, and its `url` is the section that says why.',
+      'It checks the sender as the warning says, and checks again.',
+    ],
+    ways: [
+      { title: 'Claude Code, Codex, Cursor and the others', cmd: 'npx add-mcp "lucidc mcp" -n lucid', text: '[add-mcp](https://add-mcp.com) writes it in the format of each client, which runs `lucidc` from the `PATH` ([installing it](/docs/getting-started/#install)).' },
+      { title: 'An agent in a browser', text: 'Each page of this site gives the documentation and the checks to the agent of a browser that supports WebMCP.' },
+      { title: 'An agent without a server', text: '`lucidc docs search` and `lucidc docs read` give the same documentation on the command line, and [`llms.txt`](/llms.txt) lists its pages in Markdown.' },
+    ],
+    link: { text: 'Set up your agent', href: '/docs/agents/' },
+  },
   showcase: {
     title: 'Start from an example.',
     lede: 'Contracts of the repository, each compiled by the test suite. `lucidc new` starts a project from them.',
@@ -57,8 +75,8 @@ export const home = {
         { name: 'Start', cmd: 'lucidc new my-token' },
         { name: 'Build', cmd: 'cd my-token && lucidc build' },
       ],
-      needs: 'Needs Rust 1.100 or later, and Clarinet 4.2.0, which validates every contract.',
-      link: { text: 'Getting started', href: '/docs/getting-started/' },
+      needs: 'Needs macOS or Linux (on Windows, WSL), Rust 1.100 or later, and Clarinet 4.3.0, which validates every contract. A binary for each platform, without Rust:',
+      link: { text: 'Getting started', href: '/docs/getting-started/#install' },
     },
   },
 };
@@ -119,10 +137,10 @@ export const why = {
     title: 'Limits',
     rows: [
       'One target: Clarity 7, at epoch 4.1. A Lucid contract can still call contracts deployed in earlier versions.',
-      'Clarinet 4.2.0 is required: it validates every contract the compiler writes.',
+      'Clarinet 4.3.0 is required: it validates every contract the compiler writes.',
       'Before 1.0, the language changes in breaking ways: a removed form is refused, most often with a message that gives the new one. The [changelog](repo:CHANGELOG.md) records each change.',
       'Lucid is young: no contract written in it runs on mainnet yet.',
-      'The compiler is built from source, on Linux x86-64; the playground runs it in the browser.',
+      'The compiler runs on macOS and Linux, and in WSL on Windows; the playground runs it in the browser.',
     ],
   },
   closing: {
@@ -148,9 +166,9 @@ export const editors = {
     'Semantic colours for each kind of name',
   ],
   // The configurations are those of docs/editors.md, read from it at build time.
-  vscode: { title: 'VS Code', text: '« Lucid for Stacks » is the client of `lucidc lsp`. It is not yet on the Visual Studio Marketplace or Open VSX: install the `.vsix` that each run of the continuous integration builds, or build it.', after: '`lucid.path` names the compiler; `lucid.clarinetOnSave` runs Clarinet on save; `lucid.inlayHints.published` and `lucid.inlayHints.bindings` show the type a function publishes when it is another one, and the type of a binding written without one.' },
+  vscode: { title: 'VS Code', text: '« Lucid for Stacks » is the client of `lucidc lsp`. It is not yet on the Visual Studio Marketplace or Open VSX: install the `.vsix` of your platform from a release. On macOS and Linux, it holds `lucidc`; on Windows, install it in WSL.', after: '`lucid.path` names another compiler than the one it holds; `lucid.clarinetOnSave` runs Clarinet on save; `lucid.inlayHints.published` and `lucid.inlayHints.bindings` show the type a function publishes when it is another one, and the type of a binding written without one.' },
   neovim: { title: 'Neovim', text: 'Neovim 0.11 or later, with its own client, in `init.lua`.' },
   helix: { title: 'Helix', text: 'In `languages.toml`, the server, then the language that uses it.' },
-  more: 'All the details, the tree-sitter grammar and the other editors: [Editors](/docs/editors/) in the docs. The Neovim and Helix configurations follow the documentation of each editor; they have not been tried in either.',
+  more: 'All the details, the tree-sitter grammar and the other editors: [Editors](/docs/editors/) in the docs. An agent in the editor, Copilot, Cursor’s or Zed’s, takes the compiler and its documentation as tools through `lucidc mcp`: [Agents](/docs/agents/). The Neovim and Helix configurations follow the documentation of each editor; they have not been tried in either.',
   completionNote: 'After `token.`, the methods of a token, each with the Clarity it becomes.',
 };

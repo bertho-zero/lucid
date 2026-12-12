@@ -244,6 +244,60 @@ pub fn join(a: &Ty, b: &Ty) -> Option<Ty> {
     })
 }
 
+// Two types that have no common type, or a type that does not admit another, only because
+// tuples in them have other fields, one the fields of the other and more: Clarity 2 joined such
+// tuples on the fewer fields, dropping the others; Clarity 7 asks the same fields
+// (stacks-core 4.1, `least_supertype_v2_1_impl`, `exact_tuple_fields` from epoch 4.1).
+pub fn fields_apart(a: &Ty, b: &Ty) -> bool {
+    join(a, b).is_none() && {
+        let (x, y) = narrowed(a, b);
+        join(&x, &y).is_some()
+    }
+}
+pub fn fields_apart_admits(expected: &Ty, actual: &Ty) -> bool {
+    !admits(expected, actual) && {
+        let (x, y) = narrowed(expected, actual);
+        admits(&x, &y)
+    }
+}
+// `a` and `b`, each tuple in them that has the fields of the other and more cut to the other's.
+fn narrowed(a: &Ty, b: &Ty) -> (Ty, Ty) {
+    use Ty::*;
+    let pair = |x: &Ty, y: &Ty, f: &dyn Fn(Ty, Ty) -> (Ty, Ty)| {
+        let (p, q) = narrowed(x, y);
+        f(p, q)
+    };
+    match (a, b) {
+        (Sub(x), Sub(y)) => pair(x, y, &|p, q| (Ty::sub(p), Ty::sub(q))),
+        (Sub(x), _) => pair(x, b, &|p, q| (Ty::sub(p), q)),
+        (_, Sub(y)) => pair(a, y, &|p, q| (p, Ty::sub(q))),
+        (List(x, n), List(y, m)) => pair(x, y, &|p, q| (list(p, *n), list(q, *m))),
+        (Optional(x), Optional(y)) => pair(x, y, &|p, q| (optional(p), optional(q))),
+        (Response(o, e), Response(p, f)) => {
+            let (o, p) = narrowed(o, p);
+            let (e, f) = narrowed(e, f);
+            (response(o, e), response(p, f))
+        }
+        (Tuple(x), Tuple(y)) => {
+            let within =
+                |x: &[Field], y: &[Field]| x.iter().all(|f| y.iter().any(|g| g.name == f.name));
+            if !within(x, y) && !within(y, x) {
+                return (a.clone(), b.clone());
+            }
+            let (mut p, mut q) = (vec![], vec![]);
+            for f in x.iter() {
+                if let Some(g) = y.iter().find(|g| g.name == f.name) {
+                    let (s, t) = narrowed(&f.ty, &g.ty);
+                    p.push(Field { ty: s, ..f.clone() });
+                    q.push(Field { ty: t, ..g.clone() });
+                }
+            }
+            (Tuple(Rc::new(p)), Tuple(Rc::new(q)))
+        }
+        _ => (a.clone(), b.clone()),
+    }
+}
+
 // The largest buffer that `to-consensus-buff?` returns: Clarity types the result
 // `(optional (buff N))`, and an optional value takes one byte more than its content, at most
 // 1,048,576 bytes (`MAX_VALUE_SIZE`): N is at most 1,048,571.
@@ -600,7 +654,7 @@ mod tests {
             let mut loose = false;
             max_serialized_size(ty, &mut loose).map(|n| (n, loose))
         };
-        // Measured with Clarinet 4.2.0: the N of `(to-consensus-buff? x)`, `(optional (buff N))`.
+        // Measured with Clarinet 4.3.0: the N of `(to-consensus-buff? x)`, `(optional (buff N))`.
         let point = tup(&[("x", Int), ("y", Int)]);
         let order = tup(&[("user", Principal), ("amount", Uint), ("expiry", Uint)]);
         let nested = list(opt(tup(&[("a", Buff(3)), ("b", list(Bool, 2))])), 2);

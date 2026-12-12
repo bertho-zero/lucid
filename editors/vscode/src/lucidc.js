@@ -3,6 +3,7 @@
 'use strict';
 
 const {execFile} = require('node:child_process');
+const {existsSync} = require('node:fs');
 const {isAbsolute, resolve} = require('node:path');
 
 // The first version of lucidc that has `lucidc lsp`.
@@ -37,19 +38,62 @@ function version(stdout) {
 }
 
 /**
- * Runs `program --version` in `cwd`: its standard output, or `missing` when it cannot be started
- * (not found, not executable).
+ * @typedef {{stdout: string, missing: boolean, reason: string}} Answer
+ * `missing` when the program cannot be started (not found, not executable, not a program of
+ * this system); `reason`, the error of the run, if any (`EACCES`, `ENOEXEC`, `exit status 1`).
+ */
+
+/**
+ * Runs `program --version` in `cwd`.
  * @param {string} program
  * @param {string} cwd
- * @returns {Promise<{stdout: string, missing: boolean}>}
+ * @returns {Promise<Answer>}
  */
 function ask(program, cwd) {
+  /** @param {any} error @param {string} stdout */
+  const answer = (error, stdout) => {
+    const code = error?.code;
+    const reason = !error ? '' : typeof code === 'string' ? code : code != null ? `exit status ${code}` : String(error.signal ?? error.message);
+    return {stdout, missing: code === 'ENOENT' || code === 'EACCES' || code === 'ENOTDIR' || code === 'ENOEXEC', reason};
+  };
   return new Promise(settle => {
-    execFile(program, ['--version'], {cwd, timeout: 30_000, encoding: 'utf8', windowsHide: true}, (error, stdout) => {
-      const code = /** @type {any} */ (error)?.code;
-      settle({stdout, missing: code === 'ENOENT' || code === 'EACCES' || code === 'ENOTDIR'});
-    });
+    // A program that the system cannot run at all, such as a binary of another format on macOS,
+    // makes execFile throw (ENOEXEC) rather than call back.
+    try {
+      execFile(program, ['--version'], {cwd, timeout: 30_000, encoding: 'utf8', windowsHide: true}, (error, stdout) => settle(answer(error, stdout)));
+    } catch (error) {
+      settle(answer(error, ''));
+    }
   });
 }
 
-module.exports = {ask, program, version};
+/**
+ * @typedef {'setting' | 'bundled' | 'path'} Origin
+ * @typedef {{program: string, origin: Origin, answer: Answer, skipped?: {program: string, reason: string}}} Choice
+ */
+
+/**
+ * The lucidc to run, in this order: the one that `lucid.path` names, when it is set; else the
+ * one that the extension holds, `bundled`, when the package holds it and it answers
+ * `--version`; else `lucidc` in the `PATH`. `skipped` is the bundled one when it did not answer,
+ * with why.
+ * @param {{setting: string, folder: string | undefined, bundled: string | undefined, cwd: string}} where
+ * @param {(program: string, cwd: string) => Promise<Answer>} [asker]
+ * @returns {Promise<Choice>}
+ */
+async function choose({setting, folder, bundled, cwd}, asker = ask) {
+  if (setting.trim()) {
+    const named = program(setting, folder);
+    return {program: named, origin: 'setting', answer: await asker(named, cwd)};
+  }
+  /** @type {Choice['skipped']} */
+  let skipped;
+  if (bundled && existsSync(bundled)) {
+    const answer = await asker(bundled, cwd);
+    if (version(answer.stdout)) return {program: bundled, origin: 'bundled', answer};
+    skipped = {program: bundled, reason: answer.reason || 'no version printed'};
+  }
+  return {program: 'lucidc', origin: 'path', answer: await asker('lucidc', cwd), skipped};
+}
+
+module.exports = {ask, choose, program, version};

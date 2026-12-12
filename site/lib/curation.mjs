@@ -42,6 +42,7 @@ const NAV = [
     ['The mainnet, imported', 'mainnet.md'],
     ['Formatting', 'formatting.md'],
     ['Editors', 'editors.md'],
+    ['Agents', 'agents.md'],
     ['Deploying on testnet', 'testnet.md'],
   ]],
   ['Reference', [
@@ -100,6 +101,23 @@ export function mapLink(href, fromRoute, fromFile = 'docs') {
   const example = relative(REPO, target).match(/^examples\/(\w+)\.luc$/);
   if (example && EXAMPLES.has(example[1]) && !hash) return relativeUrl(fromRoute, exampleRoute(example[1]));
   return github(relative(REPO, target)) + hash;
+}
+
+// The links of one line of prose, as the site serves them; code spans are left as they are.
+export function rewriteLine(line, map) {
+  return line.split(/(`+[^`]*`+)/).map(part => part.startsWith('`') ? part : part
+    .replace(/\]\(\s*<?([^)\s>]+)>?((?:\s+"[^"]*")?)\s*\)/g, (m, href, title) => `](${map(href)}${title})`)
+    .replace(/^(\s*\[[^\]]+\]:\s*)(\S+)/, (m, head, href) => head + map(href))
+    .replace(/<a\s+href="([^"]+)"/g, (m, href) => `<a href="${map(href)}"`)).join('');
+}
+// The links of a page of Markdown, outside its fences.
+export function rewriteMarkdown(text, map) {
+  let fence = null;
+  return text.split('\n').map(line => {
+    const marker = line.match(/^\s*(```+|~~~+)/);
+    if (marker) { if (!fence) fence = marker[1][0]; else if (marker[1][0] === fence) fence = null; return line; }
+    return fence ? line : rewriteLine(line, map);
+  }).join('\n');
 }
 
 // The examples: their groups, the function that each card shows (extracted from the source at

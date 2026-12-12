@@ -40,11 +40,12 @@
 
 | Page | Content |
 |---|---|
-| [Building a project](project.md) | `lucidc new`, `lucidc build`, the `lucid.json` manifest, build outputs, `--check` and the pin of the compiler, `lucidc check`, the reference of a project with `lucidc doc`, a single contract, dependencies and `lucidc deps`, a deployed contract verified with `lucidc verify`, two interfaces compared with `lucidc abi diff`, error messages and their JSON |
+| [Building a project](project.md) | `lucidc new`, `lucidc build`, the `lucid.json` manifest, build outputs, `--check` and the pin of the compiler, `lucidc check`, the reference of a project with `lucidc doc`, the documentation searched with `lucidc docs`, a single contract, dependencies and `lucidc deps`, a deployed contract verified with `lucidc verify`, two interfaces compared with `lucidc abi diff`, error messages and their JSON |
 | [Importing a Clarity contract](import.md) | `lucidc import`: a Lucid project from a deployed contract or a file, what it keeps in Clarity, migrates or refuses, said in the Lucid at its line, and how to check the import, then with `lucidc verify` |
 | [The mainnet, imported](mainnet.md) | What `lucidc import` gives on a sample of 2,000 families of mainnet contracts: how many import with no `clarity` block, what stays in blocks and why, what is refused, the behaviour against the originals, `lucidc build` offline, the time of an import |
 | [Formatting](formatting.md) | `lucidc fmt`: the one layout of Lucid, `--check` for continuous integration, and the rules: blank lines, blocks, lists, operators, parentheses, comments |
 | [Editors](editors.md) | The VS Code extension, the language server `lucidc lsp`, Neovim and Helix, `lucidc check` and `lucidc fmt -` in any other editor, the tree-sitter grammar |
+| [Agents](agents.md) | `lucidc mcp`, the server of the Model Context Protocol: its tools, the loop of an agent writing Lucid, the `AGENTS.md` of a project, and its configuration in a client, with add-mcp, the plugin for Claude Code or the bundle for Claude Desktop; the tools that the site's pages give an agent in a browser |
 | [Deploying on testnet](testnet.md) | The mainnet ids in the sources, what Clarinet replaces on testnet by itself, `[remaps]` for the other contracts, the copies of the SIP traits, the addresses on both networks |
 
 ## Reference

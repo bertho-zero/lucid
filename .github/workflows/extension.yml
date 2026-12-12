@@ -1,13 +1,27 @@
-# Publishes the VS Code extension (editors/vscode), « Lucid for Stacks », on the Visual Studio
-# Marketplace and on Open VSX: on a release tag, or by hand. The job `build` builds and tests the
-# package as the CI does (ci.yml, step VS Code extension), the end-to-end test included, and keeps
-# it as an artifact. The job `publish`, the only one that may ask GitHub for an OIDC token,
-# publishes that package under the publisher of editors/vscode/package.json, by Trusted
-# Publishing: no token is stored for the Marketplace, nor for Open VSX once its first version is
-# out (CONTRIBUTING.md, Publishing the VS Code extension). It runs only on a tag `vX.Y.Z` that is
-# the version of the extension, which has no pre-release suffix: a run on a branch builds and tests
-# the package, but publishes nothing.
-name: Extension
+# A release of Lucid, on a release tag, or by hand: the binaries of lucidc, attached to a draft of
+# the GitHub Release of the tag, and the VS Code extension (editors/vscode), « Lucid for Stacks »,
+# published on the Visual Studio Marketplace and on Open VSX. This file keeps its name: the
+# policies of Trusted Publishing name it.
+#
+# The job `binaries` builds lucidc on the runner of each platform, puts it in an archive with its
+# licences, and runs the binary of that archive with the Clarinet of the platform. The job
+# `bundle` packs the two binaries for macOS into the MCP Bundle of `lucidc mcp`, lucid.mcpb, for
+# Claude Desktop. The job `build` builds and tests the package of the extension as the CI does
+# (ci.yml, step VS Code extension), the end-to-end test included, and keeps it as an artifact: the
+# universal package, without lucidc. The job `platforms` packs the extension for each platform of
+# `binaries`, holding the lucidc of its archive, and runs the end-to-end test on the one for
+# linux-x64. The job `release` attests the provenance of the archives, of the bundle and of the
+# packages of the extension and creates the release of the tag as a draft, with them, their
+# SHA256SUMS and the server.json of the MCP Registry: the maintainer reads it and publishes it
+# (CONTRIBUTING.md, Publishing a release). The job `publish` publishes the five packages under the
+# publisher of editors/vscode/package.json, by Trusted Publishing: no token is stored for the
+# Marketplace, nor for Open VSX once its first version is out (CONTRIBUTING.md, Publishing the VS
+# Code extension). VS Code installs the package of its platform, and the universal one elsewhere
+# (Windows, Alpine, linux-armhf), where the lucidc of the PATH or of `lucid.path` runs. `release`
+# and `publish`, the only jobs that may ask GitHub for an OIDC token, run only on a tag `vX.Y.Z`
+# that is the version of lucidc and of the extension, which has no pre-release suffix: a run on a
+# branch builds and tests the binaries and the packages, but publishes nothing.
+name: Release
 
 on:
   push:
@@ -18,13 +32,13 @@ permissions:
   contents: read
 
 env:
-  CLARINET_VERSION: 4.2.0
+  CLARINET_VERSION: 4.3.0
   # SHA-256 of clarinet-linux-x64-glibc.tar.gz, as listed in the checksums.txt of the release.
-  CLARINET_SHA256: 464225ed27a3d60dc7d6d6cb0147d4e69e8ff84bac54ec4ae9261dd28a7fd4dd
+  CLARINET_SHA256: ff4fd27dc7d3cd36583a290b0225cb97d1e7a1c5963591c23bb530bd7b3b0b91
 
 # One publication at a time, and none cancelled halfway.
 concurrency:
-  group: extension
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -113,10 +127,376 @@ jobs:
           path: ${{ runner.temp }}/lucid-vscode.vsix
           if-no-files-found: error
 
+  # lucidc for each platform, built on its own runner with the Rust of rust-toolchain.toml and no
+  # cache, its symbols stripped by Cargo (a `strip` after the link would break the signature that
+  # the linker gives an arm64 binary of macOS). For Linux, against musl and statically linked, so
+  # that it runs on any distribution, whatever its libc: the job fails if it is not. Its archive,
+  # lucidc-<platform>.tar.gz, its platform named as Clarinet names its own but without `-glibc`,
+  # holds lucidc at its root, Lucid's licences, and the licences of the crates compiled in
+  # (wasm/clarinet/licences.mjs). The binary of the archive is then run with the Clarinet 4.3.0 of
+  # the platform, checked against its SHA-256: its version, the tag's on a tag; the published
+  # Clarity of the examples checked; a project of `lucidc new` built.
+  binaries:
+    name: lucidc (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x64
+            target: x86_64-unknown-linux-musl
+            clarinet: clarinet-linux-x64-glibc.tar.gz
+            # SHA-256 of that archive, as listed in the checksums.txt of the release.
+            clarinet-sha256: ff4fd27dc7d3cd36583a290b0225cb97d1e7a1c5963591c23bb530bd7b3b0b91
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
+            target: aarch64-unknown-linux-musl
+            clarinet: clarinet-linux-arm64-glibc.tar.gz
+            clarinet-sha256: ef1f8bde5b2178951848032437d05caabe6f49bdc71a1d6fdeef6f65869e002f
+          - runner: macos-15
+            platform: darwin-arm64
+            target: aarch64-apple-darwin
+            clarinet: clarinet-darwin-arm64.tar.gz
+            clarinet-sha256: d45ea3a8032e195486f2b4c07369be161073e92d720332344c499de619733077
+          - runner: macos-15-intel
+            platform: darwin-x64
+            target: x86_64-apple-darwin
+            clarinet: clarinet-darwin-x64.tar.gz
+            clarinet-sha256: 7784e732e7fedaa56c028c0d914b8c95f9a72e1572f8219968af092502e26ac5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
+      # The target of the platform, for the Rust of rust-toolchain.toml.
+      - name: Install Rust (rust-toolchain.toml)
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+          rustc --version
+
+      # For licences.mjs.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install Clarinet
+        env:
+          ARCHIVE: ${{ matrix.clarinet }}
+          SHA256: ${{ matrix.clarinet-sha256 }}
+        run: |
+          archive="$RUNNER_TEMP/$ARCHIVE"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/stx-labs/clarinet/releases/download/v$CLARINET_VERSION/$ARCHIVE"
+          if [ "$RUNNER_OS" = macOS ]; then
+            echo "$SHA256  $archive" | shasum -a 256 --check --strict
+          else
+            echo "$SHA256  $archive" | sha256sum --check --strict
+          fi
+          mkdir -p "$RUNNER_TEMP/clarinet"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/clarinet" clarinet
+          echo "$RUNNER_TEMP/clarinet" >> "$GITHUB_PATH"
+
+      - name: Build
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked --target "$TARGET"
+
+      # No dynamic linker, no libc of the system: `file` says static-pie linked.
+      - name: Statically linked
+        if: runner.os == 'Linux'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          kind=$(file -b "target/$TARGET/release/lucidc")
+          echo "$kind"
+          case "$kind" in
+            *'static-pie linked'* | *'statically linked'*) ;;
+            *)
+              echo "::error::lucidc for $TARGET is not statically linked"
+              exit 1
+              ;;
+          esac
+
+      # lucidc at the root of the archive, as `tar -xzf ARCHIVE lucidc` extracts it (Getting
+      # started), its licences beside it; no AppleDouble file from the tar of macOS.
+      - name: Archive
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          stage="$RUNNER_TEMP/stage"
+          archive="$RUNNER_TEMP/lucidc-$PLATFORM.tar.gz"
+          mkdir -p "$stage"
+          cp "target/$TARGET/release/lucidc" LICENSE-MIT LICENSE-APACHE "$stage/"
+          cargo metadata --locked --format-version 1 --filter-platform "$TARGET" \
+            | node wasm/clarinet/licences.mjs "$stage"
+          COPYFILE_DISABLE=1 tar -czf "$archive" -C "$stage" lucidc LICENSE-MIT LICENSE-APACHE licences.json licences
+          top=$(tar -tzf "$archive" | grep -v '^licences/' | LC_ALL=C sort | tr '\n' ' ')
+          if [ "$top" != "LICENSE-APACHE LICENSE-MIT licences.json lucidc " ]; then
+            echo "::error::the archive holds $top"
+            exit 1
+          fi
+          ls -l "target/$TARGET/release/lucidc" "$archive"
+
+      # The binary that the archive holds.
+      - name: Smoke test
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          smoke="$RUNNER_TEMP/smoke"
+          mkdir -p "$smoke/bin"
+          tar -xzf "$RUNNER_TEMP/lucidc-$PLATFORM.tar.gz" -C "$smoke/bin" lucidc
+          lucidc="$smoke/bin/lucidc"
+          clarinet --version
+          version=$("$lucidc" --version)
+          echo "$version"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$version" != "lucidc ${GITHUB_REF_NAME#v}" ]; then
+            echo "::error::$version is not the version of the tag $GITHUB_REF_NAME"
+            exit 1
+          fi
+          "$lucidc" build --check --deny-warnings
+          cd "$smoke"
+          "$lucidc" new token
+          cd token
+          "$lucidc" build
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lucidc-${{ matrix.platform }}
+          path: ${{ runner.temp }}/lucidc-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+
+  # The extension of each platform of `binaries`, editors/vscode with the lucidc of its archive
+  # and the licences of the crates compiled in, in bin/ (git-ignored), packed by
+  # `vsce package --target`, which keeps the executable bit of lucidc. Each package is checked:
+  # its target, lucidc executable in it. The end-to-end test runs on the one for linux-x64, with
+  # `lucid.path` unset: the lucidc it holds must be the server. The README's links as in `build`.
+  platforms:
+    name: VS Code extension (platforms)
+    needs: [build, binaries]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: editors/vscode
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: lucidc-*
+          path: ${{ runner.temp }}/archives
+          merge-multiple: true
+      - name: Package
+        working-directory: editors/vscode
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then ref=$GITHUB_REF_NAME; else ref=$GITHUB_SHA; fi
+          mkdir -p "$RUNNER_TEMP/vsix"
+          for platform in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
+            rm -rf bin
+            mkdir bin
+            tar -xzf "$RUNNER_TEMP/archives/lucidc-$platform.tar.gz" -C bin lucidc licences.json licences
+            vsix="$RUNNER_TEMP/vsix/lucid-vscode-$platform.vsix"
+            npx --no vsce package --target "$platform" --out "$vsix" \
+              --baseContentUrl "https://github.com/$GITHUB_REPOSITORY/blob/$ref/editors/vscode" \
+              --baseImagesUrl "https://github.com/$GITHUB_REPOSITORY/raw/$ref/editors/vscode"
+            if ! unzip -p "$vsix" extension.vsixmanifest | grep -q "TargetPlatform=\"$platform\""; then
+              echo "::error::$vsix is not packed for $platform"
+              exit 1
+            fi
+            mode=$(zipinfo "$vsix" extension/bin/lucidc | cut -c1-10)
+            if ! [[ "$mode" =~ ^-..x..x..x$ ]]; then
+              echo "::error::lucidc in $vsix is $mode, not executable"
+              exit 1
+            fi
+          done
+          rm -rf bin
+          ls -l "$RUNNER_TEMP/vsix"
+      - name: End-to-end test (linux-x64)
+        working-directory: editors/vscode
+        run: LUCID_VSIX="$RUNNER_TEMP/vsix/lucid-vscode-linux-x64.vsix" xvfb-run -a npm run test:e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lucid-vscode-platforms-${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/vsix/lucid-vscode-*.vsix
+          if-no-files-found: error
+
+  # The MCP Bundle of `lucidc mcp`, lucid.mcpb (editors/mcpb/bundle.mjs), for Claude Desktop and
+  # the MCP Registry: one bundle for macOS, its lucidc the universal binary of the two archives for
+  # macOS, joined by lipo, with their licences, which must be the same; staged with its manifest,
+  # validated and packed by the mcpb CLI of the lockfile of editors/mcpb, then extracted and its
+  # server run as its manifest says: `initialize` answered at the version of the tag on a tag, and
+  # `tools/list` the tools of `lucidc mcp`.
+  bundle:
+    name: MCP Bundle
+    needs: binaries
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: editors/mcpb/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: editors/mcpb
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: lucidc-darwin-*
+          path: ${{ runner.temp }}/archives
+          merge-multiple: true
+      - name: Universal binary
+        run: |
+          for platform in darwin-arm64 darwin-x64; do
+            mkdir -p "$RUNNER_TEMP/$platform"
+            tar -xzf "$RUNNER_TEMP/archives/lucidc-$platform.tar.gz" -C "$RUNNER_TEMP/$platform"
+          done
+          if ! diff -r "$RUNNER_TEMP/darwin-arm64/licences" "$RUNNER_TEMP/darwin-x64/licences" \
+            || ! cmp "$RUNNER_TEMP/darwin-arm64/licences.json" "$RUNNER_TEMP/darwin-x64/licences.json"; then
+            echo "::error::the archives for macOS do not hold the same licences"
+            exit 1
+          fi
+          lipo -create -output "$RUNNER_TEMP/lucidc" "$RUNNER_TEMP/darwin-arm64/lucidc" "$RUNNER_TEMP/darwin-x64/lucidc"
+          archs=$(lipo -archs "$RUNNER_TEMP/lucidc")
+          echo "$archs"
+          if [ "$(printf '%s\n' $archs | sort | tr '\n' ' ')" != 'arm64 x86_64 ' ]; then
+            echo "::error::lucidc holds $archs, not arm64 and x86_64"
+            exit 1
+          fi
+      - name: Pack
+        run: |
+          node editors/mcpb/bundle.mjs stage "$RUNNER_TEMP/stage" "$RUNNER_TEMP/lucidc" "$RUNNER_TEMP/darwin-arm64"
+          cd editors/mcpb
+          npx --no mcpb validate "$RUNNER_TEMP/stage/manifest.json"
+          npx --no mcpb pack "$RUNNER_TEMP/stage" "$RUNNER_TEMP/lucid.mcpb"
+          ls -l "$RUNNER_TEMP/lucid.mcpb"
+      - name: Smoke test
+        run: |
+          smoke="$RUNNER_TEMP/smoke"
+          mkdir -p "$smoke"
+          unzip -q "$RUNNER_TEMP/lucid.mcpb" -d "$smoke"
+          command=$(node -p "require('$smoke/manifest.json').server.mcp_config.command.replace('\${__dirname}', '$smoke')")
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"release","version":"1"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | "$command" mcp > "$smoke/answers.jsonl"
+          version=$(node -p "JSON.parse(require('fs').readFileSync('$smoke/answers.jsonl', 'utf8').split('\n')[0]).result.serverInfo.version")
+          tools=$(node -p "JSON.parse(require('fs').readFileSync('$smoke/answers.jsonl', 'utf8').split('\n')[1]).result.tools.map(t => t.name).join(' ')")
+          expected=$(node -p "require('./src/tools.json').tools.filter(t => t.hosts.includes('mcp')).map(t => t.name).join(' ')")
+          echo "lucidc $version: $tools"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$version" != "${GITHUB_REF_NAME#v}" ]; then
+            echo "::error::the bundle's server is $version, not the version of the tag $GITHUB_REF_NAME"
+            exit 1
+          fi
+          if [ "$tools" != "$expected" ]; then
+            echo "::error::the bundle's server lists $tools, not $expected"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lucid-mcpb
+          path: ${{ runner.temp }}/lucid.mcpb
+          if-no-files-found: error
+
+  # The release of the tag, as a draft, which the maintainer alone sees until they publish it:
+  # SHA256SUMS of the archives, of the bundle and of the five packages of the extension, their
+  # provenance attested (`gh attestation verify lucidc-<platform>.tar.gz --repo OWNER/lucid`), the
+  # server.json of the MCP Registry for the bundle at its address in the release, with its SHA-256
+  # (editors/mcpb/bundle.mjs), and the draft with them all and a paragraph that links the section
+  # of the changelog, Getting started, Editors and Agents. Only on the tag of the version, as
+  # `publish`, once the binaries, the bundle and the packages of the extension have passed.
+  release:
+    name: Draft release
+    needs: [build, binaries, bundle, platforms]
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: lucidc-*
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lucid-mcpb
+          path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: lucid-vscode-*${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
+      - name: SHA256SUMS
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          sha256sum lucidc-*.tar.gz lucid.mcpb lucid-vscode*.vsix > SHA256SUMS
+          cat SHA256SUMS
+          if [ "$(wc -l < SHA256SUMS)" -ne 10 ]; then
+            echo "::error::4 archives, the bundle and 5 packages of the extension expected"
+            exit 1
+          fi
+      - name: server.json
+        run: |
+          node editors/mcpb/bundle.mjs server "$RUNNER_TEMP/release/lucid.mcpb" "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release/server.json"
+          cat "$RUNNER_TEMP/release/server.json"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/release/lucidc-*.tar.gz
+            ${{ runner.temp }}/release/lucid.mcpb
+            ${{ runner.temp }}/release/lucid-vscode*.vsix
+      # The section of the changelog by its anchor on GitHub: the heading lowercased, without
+      # punctuation, each space a hyphen.
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          heading=$(grep -m 1 "^## $VERSION " CHANGELOG.md || true)
+          if [ -z "$heading" ]; then
+            echo "::error::CHANGELOG.md has no section ## $VERSION"
+            exit 1
+          fi
+          anchor=$(printf '%s' "${heading#'## '}" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9 _-]//g; s/ /-/g')
+          changelog="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md#$anchor"
+          install="https://bertho-zero.github.io/lucid/docs/getting-started/#install"
+          agents="https://bertho-zero.github.io/lucid/docs/agents/#claude-desktop"
+          editors="https://bertho-zero.github.io/lucid/docs/editors/#vs-code"
+          printf '%s\n' "Lucid $VERSION: [what it changes]($changelog). [Getting started]($install) installs \`lucidc\` from these archives, for macOS (Apple silicon, Intel) and Linux (x86-64, arm64), each checked against \`SHA256SUMS\`. \`lucid-vscode-<platform>.vsix\` is the VS Code extension with the \`lucidc\` of that platform, and \`lucid-vscode.vsix\` the extension without it ([Editors]($editors)). \`lucid.mcpb\` adds \`lucidc mcp\` to Claude Desktop on macOS ([Agents]($agents))." > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+          cd "$RUNNER_TEMP/release"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Lucid $VERSION" --notes-file "$RUNNER_TEMP/notes.md" lucidc-*.tar.gz lucid.mcpb lucid-vscode*.vsix SHA256SUMS server.json
+
+  # The five packages, each under its target: a package of a platform, then the universal one.
   publish:
     name: Publish
-    needs: build
+    needs: [build, platforms]
     if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -137,13 +517,22 @@ jobs:
         working-directory: editors/vscode
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: lucid-vscode-${{ needs.build.outputs.version }}
-          path: ${{ runner.temp }}
+          pattern: lucid-vscode-*${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/vsix
+          merge-multiple: true
+      - name: Packages
+        working-directory: ${{ runner.temp }}/vsix
+        run: |
+          ls -l
+          if [ "$(ls lucid-vscode-*.vsix | wc -l)" -ne 4 ] || [ ! -f lucid-vscode.vsix ]; then
+            echo "::error::4 packages of a platform and the universal one expected"
+            exit 1
+          fi
 
       # Trusted Publishing: the policy of the publisher names this repository and this workflow.
       - name: Publish on the Visual Studio Marketplace
         working-directory: editors/vscode
-        run: npx --no vsce publish --oidc --skip-duplicate --packagePath "$RUNNER_TEMP/lucid-vscode.vsix"
+        run: npx --no vsce publish --oidc --skip-duplicate --packagePath "$RUNNER_TEMP"/vsix/lucid-vscode-*.vsix "$RUNNER_TEMP/vsix/lucid-vscode.vsix"
       # Open VSX, once its namespace is ready: the repository variable OPEN_VSX set to true. Its
       # ownership is claimed with the extension on the Marketplace, so the first release publishes
       # there alone, and a run by hand on the same tag then adds Open VSX (the Marketplace skips the
@@ -157,10 +546,10 @@ jobs:
         run: |
           if [ -n "$OVSX_PAT" ]; then
             echo "::notice::Open VSX: published with the token OVSX_PAT"
-            npx --no ovsx publish --skip-duplicate --packagePath "$RUNNER_TEMP/lucid-vscode.vsix"
+            npx --no ovsx publish --skip-duplicate --packagePath "$RUNNER_TEMP"/vsix/lucid-vscode-*.vsix "$RUNNER_TEMP/vsix/lucid-vscode.vsix"
           else
             unset OVSX_PAT
-            npx --no ovsx publish --trusted-publishing --skip-duplicate --packagePath "$RUNNER_TEMP/lucid-vscode.vsix"
+            npx --no ovsx publish --trusted-publishing --skip-duplicate --packagePath "$RUNNER_TEMP"/vsix/lucid-vscode-*.vsix "$RUNNER_TEMP/vsix/lucid-vscode.vsix"
           fi
       - name: Open VSX not yet
         if: vars.OPEN_VSX != 'true'

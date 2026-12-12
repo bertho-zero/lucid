@@ -2,10 +2,12 @@
 // Lucid for Stacks: the client of the language server of Lucid, `lucidc lsp` (v0.14, step 14b-6),
 // through vscode-languageclient. The server gives the errors and warnings while a source is typed,
 // those of Clarinet on save, and formatting; the highlighting and the language configuration are
-// declared in package.json.
+// declared in package.json. The lucidc that runs is the one of `lucid.path` when it is set, else
+// the one that the package of a platform holds, bin/lucidc, else that of the PATH (lucidc.js).
 'use strict';
 
 const vscode = require('vscode');
+const {join} = require('node:path');
 const {LanguageClient} = require('vscode-languageclient/node');
 const lucidc = require('./lucidc.js');
 
@@ -17,6 +19,11 @@ let output;
 let status;
 // The programs whose absence, or whose age, was already said: once, not at each start.
 const told = new Set();
+// Where the package of a platform holds lucidc; the universal package holds none.
+/** @type {string | undefined} */
+let bundled;
+// What each origin of the program is called, in the output and the status.
+const ORIGINS = {setting: 'lucid.path', bundled: 'held by the extension', path: 'from the PATH'};
 // The last start or restart: each waits for the one before, so that one server runs at most.
 /** @type {Promise<void>} */
 let pending = Promise.resolve();
@@ -24,6 +31,7 @@ let pending = Promise.resolve();
 /** @param {vscode.ExtensionContext} context */
 function activate(context) {
   output = vscode.window.createOutputChannel('Lucid', {log: true});
+  bundled = join(context.extensionPath, 'bin', 'lucidc');
   status = vscode.languages.createLanguageStatusItem('lucid.lucidc', {language: 'lucid'});
   status.name = 'lucidc';
   status.text = 'lucidc';
@@ -45,11 +53,11 @@ function activate(context) {
   return restart();
 }
 
-/** The program that `lucid.path` names, against the first workspace folder. */
-function programOf() {
+/** The lucidc to run, from the first workspace folder. */
+function chooseLucidc() {
   const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  const setting = vscode.workspace.getConfiguration('lucid').get('path');
-  return {folder, program: lucidc.program(String(setting ?? 'lucidc'), folder)};
+  const setting = String(vscode.workspace.getConfiguration('lucid').get('path') ?? '');
+  return lucidc.choose({setting, folder, bundled, cwd: folder ?? process.cwd()}).then(choice => ({folder, ...choice}));
 }
 
 /**
@@ -73,14 +81,19 @@ function missing(program) {
 // Starts `lucidc lsp`, once the folder is trusted and the program found.
 async function start() {
   if (!vscode.workspace.isTrusted) return;
-  const {folder, program} = programOf();
+  const {folder, program, origin, answer, skipped} = await chooseLucidc();
   const cwd = folder ?? process.cwd();
-  const outcome = await lucidc.ask(program, cwd);
-  if (outcome.missing) return missing(program);
-  const version = lucidc.version(outcome.stdout);
+  if (skipped && !told.has(skipped.program)) {
+    told.add(skipped.program);
+    output.warn(`the lucidc held by the extension cannot be started (${skipped.reason}): ${skipped.program}; the lucidc of the PATH runs instead`);
+    vscode.window.showWarningMessage(`Lucid: the lucidc held by the extension cannot be started (${skipped.reason}); the lucidc of the PATH runs instead.`);
+  }
+  if (answer.missing) return missing(program);
+  const version = lucidc.version(answer.stdout);
+  output.info(`lucidc ${version?.text ?? 'of an unknown version'}, ${ORIGINS[origin]}: ${program}`);
   status.severity = vscode.LanguageStatusSeverity.Information;
   status.text = `lucidc ${version?.text ?? ''}`.trim();
-  status.detail = program;
+  status.detail = `${ORIGINS[origin]}: ${program}`;
   if (!version?.supported) {
     status.severity = vscode.LanguageStatusSeverity.Warning;
     if (!told.has(program)) {

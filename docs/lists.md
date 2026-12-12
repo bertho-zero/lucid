@@ -212,4 +212,4 @@ public fn correct(i: uint, amount: uint): Result<bool, uint> {
     (ok true)))
 ```
 
-A list is a value: `history[i] = amount` is refused, and `replace_at` gives the new list to store. Brackets after the name of a map read the map; a list held in a map entry is indexed once its absence is handled, `(queues[who] ?? [])[0]`. `map`, `filter`, `fold`, `as_max_len`, brackets, `slice` and `replace_at` also apply to strings and buffers, an element being a string or a buffer of length 1: `text[0]` is an `Ascii<1>?`.
+A list is a value: `history[i] = amount` is refused, and `replace_at` gives the new list to store. Brackets after the name of a map read the map; a list held in a map entry is indexed once its absence is handled, `(queues[who] ?? [])[0]`. `map`, `filter`, `fold`, `as_max_len`, brackets, `slice` and `replace_at` also apply to strings and buffers, an element being a string or a buffer of length 1: `text[0]` is an `Ascii<1>?`. `replace_at` on a string or a buffer takes an element of length 1: the compiler refuses an empty one, `0x` or `""`, and one that is empty at run time, a `Buff<1>` argument given `0x`, aborts the call.

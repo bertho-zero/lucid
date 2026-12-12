@@ -11,7 +11,7 @@
 #      outflows, before the lists of v0.10, before the naming rule of v0.11, before the storage
 #      of v0.11, before its control flow, then before snake_case) → after.
 # Usage: corpus/check.sh        or: npm run test:corpus --prefix tests
-# Requirements: cargo build --release --locked; npm ci --prefix tests; Clarinet 4.2.0.
+# Requirements: cargo build --release --locked; npm ci --prefix tests; Clarinet 4.3.0.
 set -euo pipefail
 cd "$(dirname "$0")"
 [ -e node_modules ] || ln -s ../tests/node_modules node_modules
