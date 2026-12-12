@@ -23,8 +23,18 @@ pub struct Sources {
     // The files asked for, those missing included, shared by the copies (v0.15): those whose
     // change on disk the language server analyses a scope again for.
     asked: Rc<RefCell<BTreeSet<PathBuf>>>,
+    // The texts given and nothing else, the disk never read (v0.22, step 22h): the files of the
+    // playground's module and of an agent's tool, which a native process reads as the module does.
+    closed: bool,
 }
 impl Sources {
+    // Only the texts given: a file that is not one is missing, as in WebAssembly.
+    pub fn closed() -> Self {
+        Self {
+            closed: true,
+            ..Self::default()
+        }
+    }
     // The text of a file, read in place of the disk.
     pub fn open(&mut self, path: &Path, text: impl Into<String>) {
         self.open.insert(key(path), text.into());
@@ -35,6 +45,7 @@ impl Sources {
         self.asked.borrow_mut().insert(key.clone());
         match self.open.get(&key) {
             Some(text) => Ok(text.clone()),
+            None if self.closed => Err(missing()),
             None => Self::disk(std::fs::read_to_string(path)),
         }
     }
@@ -43,6 +54,12 @@ impl Sources {
     pub fn canonical(&self, path: &Path) -> io::Result<PathBuf> {
         let key = key(path);
         self.asked.borrow_mut().insert(key.clone());
+        if self.closed {
+            return match self.open.contains_key(&key) {
+                true => Ok(key),
+                false => Err(missing()),
+            };
+        }
         path.canonicalize().or_else(|e| {
             if self.open.contains_key(&key) {
                 Ok(key)
@@ -56,12 +73,7 @@ impl Sources {
     // on this platform", so that a file that a project does not hold reads as on the command line.
     fn disk<T>(result: io::Result<T>) -> io::Result<T> {
         if cfg!(target_arch = "wasm32") {
-            result.map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "No such file or directory (os error 2)",
-                )
-            })
+            result.map_err(|_| missing())
         } else {
             result
         }
@@ -69,6 +81,13 @@ impl Sources {
     pub fn asked(&self) -> BTreeSet<PathBuf> {
         self.asked.borrow().clone()
     }
+}
+// A file missing, with the message of the disk.
+fn missing() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        "No such file or directory (os error 2)",
+    )
 }
 // A file as the stages and the language server know it: its canonical path; for a file not on
 // disk, such as a document that an editor has not saved yet, the canonical path of its nearest

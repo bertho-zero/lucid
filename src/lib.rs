@@ -27,6 +27,8 @@ mod lower;
 mod lsp;
 mod manifest;
 pub mod manual;
+#[cfg(feature = "cli")]
+mod mcp;
 mod modules;
 mod names;
 #[cfg(feature = "cli")]
@@ -41,6 +43,7 @@ mod reference;
 mod runner;
 #[cfg(feature = "cli")]
 mod semantic;
+mod tools;
 mod typer;
 mod types;
 #[cfg(feature = "cli")]
@@ -66,6 +69,7 @@ Usage: lucidc INPUT.luc [OPTIONS]
        lucidc docs search QUERY… | lucidc docs read [ID] | lucidc docs export
        lucidc fmt [FILE.luc… | FOLDER… | -] [--check] [--exclude PATH]… [--manifest lucid.json]
        lucidc lsp
+       lucidc mcp [--instructions]
        lucidc deps add ADDRESS.name [--api URL] | lucidc deps check [--api URL]
        lucidc verify ADDRESS.name [--contract NAME] [--api URL] [--manifest lucid.json]
                      [--message-format human|json]
@@ -87,6 +91,8 @@ errors: see `lucidc doc --help`.
 for its version: see `lucidc docs --help`.
 `lucidc fmt` formats Lucid sources: see `lucidc fmt --help`.
 `lucidc lsp` runs the language server, for an editor: see `lucidc lsp --help`.
+`lucidc mcp` runs the server of the Model Context Protocol, for an agent: see `lucidc mcp
+--help`.
 `lucidc deps add` fetches a deployed contract into the dependencies of a project, and
 `lucidc deps check` compares them with the network: see `lucidc deps --help`.
 `lucidc verify` compares a deployed contract with the Clarity that the project compiles:
@@ -643,6 +649,9 @@ fn run() -> std::result::Result<ExitCode, Failure> {
     }
     if args.next_if(|a| a == "lsp").is_some() {
         return done(lsp::serve(args));
+    }
+    if args.next_if(|a| a == "mcp").is_some() {
+        return done(mcp::serve(args));
     }
     if args.next_if(|a| a == "deps").is_some() {
         return done(deps::run(args));

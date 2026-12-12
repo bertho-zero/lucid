@@ -170,12 +170,19 @@
 // what may be written there, and the range of the word being written, which an item replaces; `{}`
 // where there is nothing, before the first build, and in a comment or a string for `complete`.
 //
-// In WebAssembly (wasm/build.sh), twelve functions: `lucid_alloc(len)` gives a buffer for the
+// `lucid_tools` and `lucid_call`, the tools of an agent (v0.22, step 22h), the same as those of
+// `lucidc mcp` (tools.rs): the tools that the module runs, as WebMCP registers them, and a call,
+// `{"name": "lucid_check", "arguments": {…}}`, which gives `{"result": …}` or `{"error": …}`. A
+// build of a tool keeps nothing for `hover` and `complete`.
+//
+// In WebAssembly (wasm/build.sh), seventeen functions: `lucid_alloc(len)` gives a buffer for the
 // input, `lucid_compile(ptr, len)`, `lucid_build(ptr, len)`, `lucid_edit(ptr, len)`,
 // `lucid_deps(ptr, len)`, `lucid_linter(ptr, len)`, `lucid_value(ptr, len)`, `lucid_format(ptr,
-// len)`, `lucid_import(ptr, len)`, `lucid_hover(ptr, len)` and `lucid_complete(ptr, len)` take it
-// and return a buffer, a length of 4 bytes, little endian, then the output, which
-// `lucid_free(ptr, 4 + length)` releases (wasm/lucidc.mjs).
+// len)`, `lucid_import(ptr, len)`, `lucid_hover(ptr, len)`, `lucid_complete(ptr, len)`,
+// `lucid_docs_load(ptr, len)`, `lucid_docs_search(ptr, len)`, `lucid_docs_read(ptr, len)`,
+// `lucid_tools(ptr, len)` and `lucid_call(ptr, len)` take it and return a buffer, a length of 4
+// bytes, little endian, then the output, which `lucid_free(ptr, 4 + length)` releases
+// (wasm/lucidc.mjs).
 use crate::clarinet::{self, Reported};
 use crate::diagnostics::{Diagnostic, Failure, Position, Severity, Stage};
 use crate::index::{Deployed, Index};
@@ -235,9 +242,22 @@ pub fn compile(input: &str) -> String {
 }
 // The output of `build` for an input, both JSON.
 pub fn build(input: &str) -> String {
+    build_as(input, Reading::Page)
+}
+// How a build reads its files and what it keeps (v0.22, step 22h): the page's, the files given
+// only and the analysis kept for its hover and completion; an agent's tool, the files given only,
+// or the disk under the manifest's folder (natively), and nothing kept, so that a tool of the page
+// leaves the hover of its editor as it was.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Reading {
+    Page,
+    Given,
+    Disk,
+}
+pub fn build_as(input: &str, reading: Reading) -> String {
     let (mut dependencies, mut order) = (vec![], vec![]);
     let built = serde_json::from_str::<Project>(input)
-        .map(|p| build_project(p, &mut dependencies, &mut order));
+        .map(|p| build_project(p, reading, &mut dependencies, &mut order));
     output(built, Some((dependencies, order)))
 }
 // The output of `linter`, whatever the input.
@@ -550,7 +570,7 @@ fn importing(input: &str) -> Result<serde_json::Value, Failure> {
     let into = match fields.get("into") {
         None | Some(Value::Null) => None,
         Some(Value::Object(files)) => {
-            let mut sources = crate::analysis::Sources::default();
+            let mut sources = crate::analysis::Sources::closed();
             let mut texts = std::collections::BTreeMap::new();
             for (path, text) in files {
                 let text = text
@@ -1003,6 +1023,7 @@ fn run(input: Input) -> (Vec<serde_json::Value>, Vec<Diagnostic>) {
         }
     };
     let mut modules = modules::Modules::default();
+    modules.sources = analysis::Sources::closed();
     for (file, text) in &input.files {
         modules.sources.open(Path::new(file), text.as_str());
     }
@@ -1036,17 +1057,25 @@ fn run(input: Input) -> (Vec<serde_json::Value>, Vec<Diagnostic>) {
 // Clarinet validated the contracts.
 fn build_project(
     project: Project,
+    reading: Reading,
     dependencies: &mut Vec<serde_json::Value>,
     order: &mut Vec<String>,
 ) -> Built {
     let mut modules = modules::Modules::default();
+    if reading != Reading::Disk {
+        modules.sources = analysis::Sources::closed();
+    }
     for (file, text) in &project.files {
         modules.sources.open(Path::new(file), text.as_str());
     }
-    given(&project.files);
+    let keep = reading == Reading::Page;
+    if keep {
+        given(&project.files);
+    }
     let manifest = Path::new(&project.manifest);
     let root = manifest.parent().unwrap_or(Path::new(""));
-    let (mut contracts, setup, catalogues) = match project_contracts(manifest, &mut modules) {
+    let built = project_contracts(manifest, &mut modules, keep);
+    let (mut contracts, setup, catalogues) = match built {
         Ok(built) => built,
         Err(failure) => return ((vec![], failure.0), false),
     };
@@ -1166,6 +1195,7 @@ fn reported<'a>(files: &'a [(String, &'a str, &'a [serde_json::Value])]) -> Vec<
 fn project_contracts(
     path: &Path,
     modules: &mut modules::Modules,
+    keep_analysis: bool,
 ) -> Result<(Vec<Contract>, manifest::Setup, Catalogues), Failure> {
     let text = modules
         .sources
@@ -1196,7 +1226,7 @@ fn project_contracts(
         Some(&setup),
         &modules.sources,
     );
-    let catalogues = keep(analysed.as_deref().ok(), places);
+    let catalogues = keep(analysed.as_deref().ok(), places, keep_analysis);
     if let Some(failure) = failure {
         return Err(failure);
     }
@@ -1263,18 +1293,25 @@ fn given(files: &BTreeMap<String, String>) {
 // What the analysis of a build gives: the index of each file analysed, and the contracts read
 // and the dependencies by their names; and the error catalogue of each contract analysed, from
 // the reference that its index reads.
-fn keep(analysed: Option<&[analysis::Analysed]>, places: Vec<(String, PathBuf)>) -> Catalogues {
+// `remember`: false for a build that keeps nothing, an agent's tool (step 22h).
+fn keep(
+    analysed: Option<&[analysis::Analysed]>,
+    places: Vec<(String, PathBuf)>,
+    remember: bool,
+) -> Catalogues {
     let analysed = analysed.unwrap_or_default();
     let references = ide::references(analysed);
-    let indexes = ide::indexed(analysed, &references);
-    KEPT.with_borrow_mut(|kept| {
-        for (path, text, index) in indexes {
-            kept.indexes.insert(plain(&path), (text, Rc::new(index)));
-        }
-        kept.places = (places.into_iter())
-            .map(|(name, path)| (name, plain(&path)))
-            .collect();
-    });
+    if remember {
+        let indexes = ide::indexed(analysed, &references);
+        KEPT.with_borrow_mut(|kept| {
+            for (path, text, index) in indexes {
+                kept.indexes.insert(plain(&path), (text, Rc::new(index)));
+            }
+            kept.places = (places.into_iter())
+                .map(|(name, path)| (name, plain(&path)))
+                .collect();
+        });
+    }
     (references.iter())
         .map(|r| (r.name.clone(), catalogue(r)))
         .collect()
@@ -1392,6 +1429,14 @@ mod exports {
     #[no_mangle]
     pub extern "C" fn lucid_docs_read(ptr: *mut u8, len: usize) -> *mut u8 {
         reply(ptr, len, crate::manual::read_entry)
+    }
+    #[no_mangle]
+    pub extern "C" fn lucid_tools(ptr: *mut u8, len: usize) -> *mut u8 {
+        reply(ptr, len, crate::tools::web_tools)
+    }
+    #[no_mangle]
+    pub extern "C" fn lucid_call(ptr: *mut u8, len: usize) -> *mut u8 {
+        reply(ptr, len, crate::tools::web_call)
     }
     // The output of `entry` for the input at `ptr`, after its length.
     fn reply(ptr: *mut u8, len: usize, entry: fn(&str) -> String) -> *mut u8 {

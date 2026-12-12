@@ -18,11 +18,13 @@
 //   lucidc.docsLoad(index);              // once: the JSON of `lucidc docs export` (docs-index.json)
 //   const {results} = lucidc.docsSearch({query: 'unwrap!', limit: 6, scope: 'user'});
 //   const {markdown, next_offset} = lucidc.docsRead({id: 'storage#maps', offset: 0});
+//   const {tools, page, instructions} = lucidc.tools();   // the agent tools, as WebMCP takes them
+//   const {result, error} = lucidc.call({name: 'lucid_check', arguments: {files}});
 //
 // The module imports nothing. A call that traps, a fault of the compiler, leaves its instance in
 // no known state: the call gives the fault as its entry gives its failures (`FAILED`), and the
 // next call runs in a new instance of the module, compiled once, as at the load; nothing is
-// downloaded again. `linter`, which has no failure, throws it. The new instance has not kept the
+// downloaded again. `linter` and `tools`, which have no failure, throw it. The new instance has not kept the
 // last build: `hover` and `complete` answer `{}` until the next one. It is given the
 // documentation again, when it was loaded.
 export async function load(bytes) {
@@ -95,6 +97,14 @@ export async function load(bytes) {
     docsSearch: input => call('lucid_docs_search', input),
     // A page, a section, or without an id the table of contents, as `lucidc docs read` gives it.
     docsRead: input => call('lucid_docs_read', input),
+    // The tools of an agent that the module runs, those of `lucidc mcp` that run in a page, each
+    // as WebMCP's `registerTool` takes it but `execute`; `page`, the names of those that the page
+    // runs itself; and the instructions of `lucidc mcp`.
+    tools: () => call('lucid_tools', {}),
+    // A tool run on its arguments, `{name, arguments}`: `{result}`, what `lucidc mcp` gives as
+    // `structuredContent`, or `{error}`, what it gives with `isError`. The documentation tools need
+    // `docsLoad` first.
+    call: input => call('lucid_call', input),
   };
 }
 
@@ -115,4 +125,5 @@ const FAILED = {
   lucid_docs_load: message => ({error: message}),
   lucid_docs_search: message => ({error: message}),
   lucid_docs_read: message => ({error: message}),
+  lucid_call: message => ({error: message}),
 };

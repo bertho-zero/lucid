@@ -122,7 +122,7 @@ lucidc check src/ClarityCoin.luc   # one contract, as lucidc FILE.luc compiles i
 
 ## Searching the documentation
 
-`lucidc docs` searches and reads these pages, in the version of the compiler that runs it, without a network: for an agent writing Lucid, or for you offline. `lucidc doc` is another command, which writes the reference of your own contracts.
+`lucidc docs` searches and reads these pages, in the version of the compiler that runs it, without a network: for an agent writing Lucid, or for you offline. `lucidc mcp` gives them to an agent as tools, with the compiler ([Agents](agents.md)). `lucidc doc` is another command, which writes the reference of your own contracts.
 
 ```bash
 lucidc docs search "unwrap!"              # the sections about it, and how Lucid writes it

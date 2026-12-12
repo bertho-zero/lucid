@@ -82,6 +82,7 @@ static FILES: &[(&str, &str, bool)] = &[
         false,
     ),
     ("editors", include_str!("../../docs/editors.md"), false),
+    ("agents", include_str!("../../docs/agents.md"), false),
     ("testnet", include_str!("../../docs/testnet.md"), false),
     ("stdlib", include_str!("../../docs/stdlib.md"), false),
     ("warnings", include_str!("../../docs/warnings.md"), false),
@@ -845,6 +846,23 @@ pub fn diagnostic_url(code: &str) -> Option<String> {
         SITE.trim_end_matches('/'),
         route(page)?
     ))
+}
+
+// The id of a page or a section from its address, as `url` gives it, or its Markdown on the site
+// (`…/storage/index.md#maps`) (v0.22, step 22h): what an agent's tool reads from a diagnostic.
+pub fn id_of_url(url: &str) -> Option<String> {
+    let c = Corpus::get();
+    let (address, anchor) = url.trim().split_once('#').unwrap_or((url.trim(), ""));
+    let address = address.strip_suffix("index.md").unwrap_or(address);
+    let page = (0..c.pages.len()).find(|&p| {
+        let own = c.page_url(p);
+        own == address || own.strip_suffix('/') == Some(address)
+    })?;
+    let id = match anchor {
+        "" => c.pages[page].id.clone(),
+        anchor => format!("{}#{anchor}", c.pages[page].id),
+    };
+    Some(id)
 }
 
 // The documentation given to the playground's module: the JSON of `lucidc docs export`, its pages

@@ -42,6 +42,7 @@ const NAV = [
     ['The mainnet, imported', 'mainnet.md'],
     ['Formatting', 'formatting.md'],
     ['Editors', 'editors.md'],
+    ['Agents', 'agents.md'],
     ['Deploying on testnet', 'testnet.md'],
   ]],
   ['Reference', [

@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 353 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 377 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,397 names that the compiler resolves designates the same declaration in the index of the language server.
@@ -164,17 +164,21 @@ The project commands do what [Building a project](project.md) says. The suite ch
 
 ### The documentation searched
 
-`tests/docsearch.mjs` measures `lucidc docs search` on queries whose answers are known: each primitive of Clarity 7 by its name, answered by the sections that write that name as code; each warning and each relayed lint, by its section; each option of the command line that a page names, by those pages; and 103 queries written in an agent's words, at least one for each page, in `tests/docsearch/queries.json`, such as `unwrap! equivalent`, `deny warnings in CI` or `roll back state on failure`. A query is answered at rank *k* when one of its sections is among the first *k* found.
+`tests/docsearch.mjs` measures `lucidc docs search` on queries whose answers are known: each primitive of Clarity 7 by its name, answered by the sections that write that name as code; each warning and each relayed lint, by its section; each option of the command line that a page names, by those pages; and 105 queries written in an agent's words, at least one for each page, in `tests/docsearch/queries.json`, such as `unwrap! equivalent`, `deny warnings in CI` or `roll back state on failure`. A query is answered at rank *k* when one of its sections is among the first *k* found.
 
 | Queries | Recall at 1 | at 3 | at 5 | Mean reciprocal rank |
 |---|---|---|---|---|
 | 148 primitives | 90.5 % | 99.3 % | 100 % | 0.951 |
 | 31 warnings | 100 % | 100 % | 100 % | 1.000 |
-| 29 options | 96.6 % | 100 % | 100 % | 0.983 |
-| 103 written | 67.0 % | 87.4 % | 95.1 % | 0.784 |
-| All 311 | 84.2 % | 95.5 % | 98.4 % | 0.904 |
+| 30 options | 96.7 % | 100 % | 100 % | 0.983 |
+| 105 written | 67.6 % | 87.6 % | 95.2 % | 0.788 |
+| All 314 | 84.4 % | 95.5 % | 98.4 % | 0.904 |
 
-The suite fails when a generated query has no answer among the first five, or when fewer than 90 % of the written ones do. The five written queries without one ask in words that their section does not use, or that many sections hold. Three options are named by no page: `--epoch`, `--fail-on-unchecked` and `--output`. A search writes 1,513 tokens on average and 2,724 at most, and takes 20 ms, the process included.
+The suite fails when a generated query has no answer among the first five, or when fewer than 90 % of the written ones do. The five written queries without one ask in words that their section does not use, or that many sections hold. Three options are named by no page: `--epoch`, `--fail-on-unchecked` and `--output`. A search writes 1,504 tokens on average and 2,724 at most, and takes 20 ms, the process included.
+
+### The agent tools
+
+`tests/mcp.mjs` speaks to `lucidc mcp` as a client of the Model Context Protocol does, one JSON-RPC message per line on its standard input and output, with no SDK. It opens with each handshake, `initialize` and `server/discover`, and lists the tools: those of `src/tools.json`. It calls each tool with an input that the tool takes, one that it cannot use, which gives `isError` and a message that says what to give, and, where the tool compiles, code that does not compile, which is a result with `ok: false`. The documentation tools give the JSON of `lucidc docs`, `lucid_check` the diagnostics of `lucidc check` at the paths given, with Clarinet and without it, and `lucid_from_clarity` the files of `lucidc import`, byte for byte. A malformed line, an unknown method, a request of neither era and an unsupported version get their errors; a ping is answered while a call runs; a cancelled call gets no answer; once its input ends, the server answers what it read and exits. Every line of its output is a message, and no tool writes in the project but Rendezvous, which keeps a failure in `.rendezvous-regressions/`.
 
 ### Imported contracts
 
@@ -368,9 +372,11 @@ The module also imports a Clarity contract as `lucidc import` does. `tests/wasm.
 
 The module gives the hover and the completion of the language server, from what its last build kept. `tests/wasm.mjs` speaks to `lucidc lsp` over its standard input and output, as an editor does, on the examples and the Esbee project, each file open in it: at each of their 13,258 names, the module gives the same hover, its Markdown and its range, or none; at each name and after each `.`, the same items, their labels, kinds and details.
 
-The module searches and reads the documentation as `lucidc docs` does, once given its pages, which it does not hold: those that `lucidc docs export` writes, as the site serves them in `docs-index.json`. For each of the 414 searches of the evaluation above, every query in the default scope and the written ones in all pages, it gives the same JSON as `lucidc docs search`, so the same first five sections in the same order; and the same JSON as `lucidc docs read` for the table of contents, a page, a section and the second part of a long page. Before its pages, it says so; the pages of another version, it refuses.
+The module searches and reads the documentation as `lucidc docs` does, once given its pages, which it does not hold: those that `lucidc docs export` writes, as the site serves them in `docs-index.json`. For each of the 419 searches of the evaluation above, every query in the default scope and the written ones in all pages, it gives the same JSON as `lucidc docs search`, so the same first five sections in the same order; and the same JSON as `lucidc docs read` for the table of contents, a page, a section and the second part of a long page. Before its pages, it says so; the pages of another version, it refuses.
 
-A call that traps, a fault of the compiler, leaves its instance in no known state. `tests/wasm.mjs` makes each entry trap once in the instance, given an input out of its memory through the exports of the instance, which the test alone wraps: the call gives the fault as the entry gives its failures (`linter` throws it), a new instance of the module, compiled once, replaces the old one, and the same call, then a build, give what they gave before. The hover and the completion of a new instance give nothing until its first build, then what they gave before the trap.
+The module runs the tools of an agent that work in a page, those of `lucidc mcp` but `lucid_test`. `tests/wasm.mjs` checks that it gives them with the same names, titles, descriptions and schemas as `lucidc mcp`, the folder of a project left out, and that on 21 inputs of the five tools, taken, unusable or not compiling, it gives what `lucidc mcp` gives without Clarinet: its structured result, or its error. A tool keeps nothing: the hover of the last build is the same after it.
+
+A call that traps, a fault of the compiler, leaves its instance in no known state. `tests/wasm.mjs` makes each entry trap once in the instance, given an input out of its memory through the exports of the instance, which the test alone wraps: the call gives the fault as the entry gives its failures (`linter` and `tools` throw it), a new instance of the module, compiled once, replaces the old one, and the same call, then a build, give what they gave before. The hover and the completion of a new instance give nothing until its first build, then what they gave before the trap.
 
 With Clarinet, the module gives what `lucidc build` gives, Clarinet's lints and errors included. For each of the 29 projects that the native build gives Clarinet, the report of `clarinet check` on its contracts, and on their annotated copies, is kept and given to the module, as the page gives it what Clarinet's check found: the same diagnostics as `lucidc build`, every one. Seven of those projects are there for Clarinet: the lints of `tests/warnings/clarinet`, relayed at their Lucid source in Lucid terms, one silenced by `@allow` and one `@allow` that silences nothing; errors that only Clarinet finds, in the `clarity` blocks of two contracts at once, in a Lucid annotation that a `clarity` block contradicts, and in a Clarity dependency, at its line in its file; a dependency that does not deploy, named at its file; and a lint that `deny_warnings` refuses. Then Clarinet's check of the playground, built from Clarinet's source, checks each of the 29 projects as the page checks it, from the session that the page prepares before its first check, in the order that the module gives, that of the chain of `lucidc build`'s check: for each of their 134 contracts and dependencies, the diagnostics of `clarinet check`, the same; given to the module, those of `lucidc build`. One of them holds a converted contract whose original a dependency calls back: the original names as values two contracts published after it, one that calls it back and names the other, and the other, published in the same block, which calls the first; both checks publish them by their height, each after what it calls.
 
