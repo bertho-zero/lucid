@@ -57,9 +57,9 @@
 // at their lines; whether the interface is still the original's, the build says (`original`).
 //
 // *Make it mine* (v0.22, step 22f), in the head of the editor on the Lucid of a contract at an id,
-// makes it the project's own as `lucidc own` makes it (`lucid_own`): deployed from the project's
-// address under its name, with those that a contract left at its id would otherwise name, which a
-// confirmation lists; *Undo* gives the project back.
+// makes a copy of it the project's own as `lucidc own` makes it (`lucid_own`): deployed from the
+// project's address under its name, called by the project's own contracts, the original left at
+// its id for the contracts at their ids that name it; *Undo* gives the project back.
 //
 // What an action gave is said on one line under the bar, which every action replaces (v0.17, step
 // 17k): one line, in the ink of the page for what was done, warn or error for what was not; a
@@ -69,7 +69,7 @@ import { checkProject, epochOf, EPOCHS, prepare } from '../../../wasm/clarinet/c
 import checkUrl from '../generated/clarinet_bg.wasm?url';
 import dataUrl from '../generated/playground.json?url';
 import sdkUrl from '@stacks/clarinet-sdk-wasm-browser/clarinet_sdk_bg.wasm?url';
-import { about, allowed, bare, convertAll, counted, dependenciesToConvert, deployed, entriesOf, esc, fileOptions, fileRows, inline, kindOf, language, listed, nameProblem, named, namedIn, NEW_TAB, NEW_TAB_SAID, ordered, originals, plain, problemsText, readManifest, readOnly, short, shortAddress } from './project.js';
+import { about, allowed, bare, convertAll, counted, dependenciesToConvert, deployed, entriesOf, esc, fileOptions, fileRows, inline, kindOf, language, listed, nameProblem, named, namedIn, NEW_TAB, NEW_TAB_SAID, ordered, originals, plain, problemsText, readManifest, readOnly, short, shortAddress, shortId } from './project.js';
 import { deflate, inflate, LINK_LIMIT } from './link.js';
 import playgroundTools from '../generated/webmcp-playground.json';
 import { compiler } from '../webmcp/compiler.js';
@@ -108,7 +108,6 @@ const resetChainButton = $('[data-reset-chain]');
 const convertButton = $('[data-convert]');
 const convertForm = $('[data-convert-form]');
 const ownButton = $('[data-own]');
-const ownForm = $('[data-own-form]');
 const fromForm = $('[data-from-contract]');
 const convertAllButton = $('.pg-filepick [data-convert-all]');
 const startView = $('[data-start]');
@@ -1108,7 +1107,7 @@ function paintFiles() {
   $('[data-file-kind]').textContent = `${kind.text}${counts.get(state.active) ? `, ${problemsText(counts.get(state.active))}` : ''}`;
   $('[data-file-kind]').title = kind.names?.join(', ') ?? kind.name ?? '';
   // Hidden too while a form of the head is open, rename or convert.
-  $('[data-file-actions]').hidden = state.active === 'lucid.json' || !renameForm.hidden || !convertForm.hidden || !ownForm.hidden;
+  $('[data-file-actions]').hidden = state.active === 'lucid.json' || !renameForm.hidden || !convertForm.hidden;
   const fixed = readOnly(state.active, all);
   formatButton.hidden = !state.active.endsWith('.luc');
   convertButton.hidden = !state.active.endsWith('.clar');
@@ -1134,10 +1133,6 @@ function paintFiles() {
 // Shows a file in the editor, with its own selection and scroll; the Clarity of a contract, as
 // soon as the build gives it (step 17k); the link on that file.
 function show(path) {
-  if (!ownForm.hidden && path !== ownForm.dataset.path) {
-    ownForm.hidden = true;
-    ownForm.closest('[data-hides]').querySelectorAll('[data-hidden-by-form]').forEach(el => (el.hidden = false));
-  }
   cancelHover();
   closeMenu();
   const leaving = state.files.get(state.active);
@@ -1237,7 +1232,7 @@ function closeForms(restore = false) {
   cancelFetch();
   if (converting?.form) cancelConvert();
   backToWorkspace();
-  for (const form of [newForm, renameForm, convertForm, ownForm]) {
+  for (const form of [newForm, renameForm, convertForm]) {
     if (form.hidden) continue;
     form.hidden = true;
     form.closest('[data-hides]')?.querySelectorAll('[data-hidden-by-form]').forEach(el => (el.hidden = false));
@@ -2191,13 +2186,12 @@ async function convertDependencies(note = '', { undo = true } = {}) {
 convertAllButton.addEventListener('click', () => convertDependencies());
 
 // *Make it mine* (step 22f), in the head of the editor on the Lucid of a contract at an id, which
-// *Convert in this project* or *Convert all to Lucid* wrote: the contract made the project's own,
-// deployed from its address under its name, as `lucidc own` makes it, by the compiler
-// (`lucid_own`). When a contract left at its id names it, which would still name the original, a
-// confirmation in the head lists those that come with it, from the set that the module's refusal
-// gives; then all are made yours at once. A refusal on the message line, in the module's words,
-// what to do in the page's; the files written and removed, the editor on the contract at its new
-// path, and *Undo*, which gives the project back.
+// *Convert in this project* or *Convert all to Lucid* wrote: a copy of the contract made the
+// project's own, deployed from its address under its name, as `lucidc own` makes it, by the
+// compiler (`lucid_own`), at once. The files written and removed, the editor on the copy, and
+// *Undo*, which gives the project back; the message says when the original stays at its id, for
+// the contracts left at their ids that name it. A refusal on the message line, in the module's
+// words, what to do in the page's.
 // The ids of the contract whose Lucid `path` holds at an id, or null.
 function ownable(path) {
   const entry = lists().get(path);
@@ -2205,22 +2199,26 @@ function ownable(path) {
   const ids = entry.names.filter(n => n.includes('.'));
   return ids.length ? ids : null;
 }
+// `text` with each id shortened to the first characters of its address, `SP3K8….alex-vault`,
+// where its name alone would name another contract of the project, or another id of the text, as
+// the list of the files tells them apart; the others are left whole, for `short`.
+const ID = /\bS[0-9A-Z]{20,}\.[A-Za-z][\w-]*/g;
+function distinct(text) {
+  const manifest = readManifest(textOf('lucid.json'));
+  const entries = ['contracts', 'dependencies'].flatMap(list => (Array.isArray(manifest?.[list]) ? manifest[list] : []).map(e => e?.name));
+  const all = [...new Set([...entries.filter(n => typeof n === 'string'), ...(String(text).match(ID) ?? [])])];
+  return String(text).replace(ID, id => (all.some(other => other !== id && short(other) === short(id)) ? shortId(id) : id));
+}
 // A refusal of `lucid_own` as the page says it: the module's words, the commands of `lucidc` given
 // as what the page or its tool does (`agent`).
 function ownSaid(message, agent = false) {
   const into = agent ? 'which the user does with Convert to Lucid, In this project, on its file' : 'with Convert to Lucid, In this project, on its file';
   return message.replace(/^lucid\.json: (?=the project)/, '').replace(/, and nothing is made yours: `lucidc own` takes a project that compiles$/,
     agent ? ': fix the errors that lucid_playground_read gives first' : ': fix the errors that Problems lists first')
-    .replace(/`lucidc own ([^`]+)`/g, (_, ids) => (agent ? `\`ids: ${JSON.stringify(ids.split(' '))}\`` : 'Make it mine on each'))
+    .replace(/`lucidc import \S+ --into lucid\.json` converts a dependency there/, `${agent ? "the user's " : ''}Convert to Lucid, In this project, on its file converts a dependency there`)
     .replace(/`lucidc import \S+ --into lucid\.json`/g, into)
     .replace(/`lucidc own`/g, agent ? 'lucid_playground_own' : 'Make it mine');
 }
-// The set that the module asks for with `ids`: every id of its refusal's command, when the
-// refusal is that a contract left at its id names one of them.
-const ownSet = (out, ids) => {
-  const asked = out.diagnostics?.length === 1 && /names `[^`]+` and stays at its id: give (?:both|them all), `lucidc own ([^`]+)`$/.exec(out.diagnostics[0].message)?.[1].split(' ');
-  return asked && ids.every(id => asked.includes(id)) ? asked : null;
-};
 // What the notes of `out` say on the message line: by file, or `it` for one contract, each
 // principal of the original's deployer still named, at its lines; the files are in the list.
 function ownNotes(out) {
@@ -2235,15 +2233,30 @@ function ownNotes(out) {
   return [...files].map(([file, at]) => `; ${one ? 'it' : file} still names its original's deployer: ${[...at].map(([what, l]) => `${what} at ${lines(l)}`).join(', ')}`).join('');
 }
 const listedWords = words => (words.length < 3 ? words.join(' and ') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`);
+// What `out` made yours, for the message line: each contract by its name; a contract of the
+// project that was its copy already; each original that stays at its id, the first contract left
+// at its id that names it and how many others; the notes.
+function ownMade(out, agent) {
+  const one = out.contracts.length === 1;
+  const lead = `${agent ? 'An agent made' : 'Made'} ${listedWords(out.contracts.map(c => c.name))} yours`;
+  const already = out.contracts.filter(c => c.already).map(c => (one ? `: ${c.source} is its copy already` : `; ${c.source} is the copy of ${c.name} already`));
+  const kept = out.contracts.filter(c => c.kept_for.length).map(c => {
+    const others = c.kept_for.length - 1;
+    return `; the original${one ? '' : ` of ${c.name}`} stays at its id, named by ${c.kept_for[0]}${others ? ` and ${counted(others, 'other')}` : ''}`;
+  });
+  const where = one && already.length ? '' : ', deployed from your address';
+  return `${lead}${where}${already.join('')}${kept.join('')}${ownNotes(out)}.`;
+}
 // The contracts made yours, written in the page: `out.files`, `out.removed`, the Lucid that a
-// conversion wrote still marked as such at its new path (`converted`); the editor on the file it
-// showed, or on where it moved; the message, with *Undo*. Returns the message.
+// conversion wrote still marked as such in its copy (`converted`); the editor on the copy of the
+// contract that it showed, or, for an agent, on the file it showed while it stays; the message,
+// with *Undo*. Returns the message, its ids whole.
 function applyOwn(out, { agent = false } = {}) {
   const kept = snapshot();
+  const shown = lists().get(kept.active)?.names ?? [];
   const converted = { ...state.converted };
+  for (const c of out.contracts) if (c.copied_from && converted[c.copied_from]) converted[c.source] = converted[c.copied_from];
   for (const path of out.removed) {
-    const m = out.contracts.find(c => c.moved_from === path);
-    if (m && converted[path]) converted[m.source] = converted[path];
     delete converted[path];
     state.files.delete(path);
   }
@@ -2253,80 +2266,41 @@ function applyOwn(out, { agent = false } = {}) {
     else state.files.set(path, { text, start: 0, end: 0, scroll: 0, left: 0 });
   }
   state.converted = converted;
-  const moved = out.contracts.find(c => c.moved_from === kept.active)?.source;
-  const active = state.files.has(kept.active) ? kept.active : moved ?? out.contracts[0].source;
+  const copy = out.contracts.find(c => shown.includes(c.id))?.source;
+  const active = (agent || !copy) && state.files.has(kept.active) ? kept.active : copy ?? out.contracts[0].source;
   state.active = null;
   show(active);
   changed();
-  const sources = [...new Set(out.contracts.map(c => c.source))];
-  const text = `${agent ? 'An agent made' : 'Made'} ${listedWords(out.contracts.map(c => c.name))} yours, deployed from your address${ownNotes(out)}.`;
-  say(text, { undo: kept, agent });
+  const text = ownMade(out, agent);
+  say(distinct(text), { undo: kept, agent });
   invalidate();
   compile();
-  if (agent) for (const path of sources) lit(path);
+  if (agent) for (const path of new Set(out.contracts.map(c => c.source))) lit(path);
   return text;
 }
-// *Make it mine* on the contract in the editor: made yours, or the confirmation of the others that
-// come with it, or a refusal.
+// *Make it mine* on the contract in the editor: made yours, or a refusal.
 function makeMine() {
   const ids = ownable(state.active);
   if (!ids || converting) return;
   const out = lucidc.own({ own: ids, files: Object.fromEntries(texts()) });
-  if (!out.diagnostics) {
-    const focus = document.activeElement === ownButton;
-    applyOwn(out);
-    if (focus) statusBox.querySelector('[data-undo]')?.focus();
+  if (out.diagnostics) {
+    say(`Not made yours: ${ownRefusal(out)}.`, { tone: 'error' });
     return;
   }
-  const all = ownSet(out, ids);
-  if (all) { openOwn(ids, all); return; }
-  refusedOwn(out);
+  const focus = document.activeElement === ownButton;
+  applyOwn(out);
+  if (focus) statusBox.querySelector('[data-undo]')?.focus();
 }
 // Why `lucid_own` refused, its last diagnostic, after the errors of a project that does not
 // compile: those of the project as it is, which Problems lists, or else the first of the project
-// made yours.
+// made yours. For the page, each id that its name alone would not tell apart shortened.
 function ownRefusal(out, agent = false) {
   const said = out.diagnostics.at(-1), errors = out.diagnostics.slice(0, -1);
   const listed = /^lucid\.json: the project does not compile, and nothing is made yours/.test(said.message);
   const first = errors.length && !listed ? ` (${errors[0].message.replace(/\.$/, '')}${errors.length > 1 ? `, and ${counted(errors.length - 1, 'other error')}` : ''})` : '';
-  return `${ownSaid(said.message, agent).replace(/\.$/, '')}${first}`;
+  const text = `${ownSaid(said.message, agent).replace(/\.$/, '')}${first}`;
+  return agent ? text : distinct(text);
 }
-function refusedOwn(out) {
-  say(`Not made yours: ${ownRefusal(out)}.`, { tone: 'error' });
-}
-// The confirmation, in the head of the editor: the contract, and those that come with it, each by
-// its name and its file; *Make both mine* or *Make all N mine*, which Enter takes.
-function openOwn(ids, all) {
-  closeForms();
-  opener = document.activeElement;
-  ownForm.dataset.ids = JSON.stringify(all);
-  ownForm.dataset.path = state.active;
-  const title = ownForm.querySelector('[data-form-label]');
-  title.textContent = `Make ${short(ids[0])} yours`;
-  title.title = ids.join(', ');
-  const files = [...lists()];
-  ownForm.querySelector('[data-own-list]').innerHTML = all.filter(id => !ids.includes(id)).map(id => {
-    const path = files.find(([, e]) => e.list === 'contracts' && e.names.includes(id))?.[0];
-    return `<li title="${esc(id)}"><code>${esc(short(id))}</code>${path ? ` <span class="pg-own__path">${esc(path)}</span>` : ''}</li>`;
-  }).join('');
-  ownForm.querySelector('[data-own-all]').textContent = all.length === 2 ? 'Make both mine' : `Make all ${all.length} mine`;
-  ownForm.hidden = false;
-  ownForm.closest('[data-hides]').querySelectorAll('[data-hidden-by-form]').forEach(el => (el.hidden = true));
-  ownForm.querySelector('[data-own-all]').focus();
-}
-ownForm.addEventListener('submit', e => {
-  e.preventDefault();
-  const all = JSON.parse(ownForm.dataset.ids ?? '[]');
-  closeForms();
-  const out = lucidc.own({ own: all, files: Object.fromEntries(texts()) });
-  if (out.diagnostics) { refusedOwn(out); return; }
-  applyOwn(out);
-  statusBox.querySelector('[data-undo]')?.focus();
-});
-ownForm.querySelector('[data-form-cancel]').addEventListener('click', () => closeForms(true));
-ownForm.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { e.preventDefault(); closeForms(true); }
-});
 ownButton.addEventListener('click', makeMine);
 
 // ---------------------------------------------------------------- compiling
@@ -3604,17 +3578,24 @@ async function agentImport({ id, mode }, signal) {
   if (outcome) return { error: agentFailure(outcome) };
   return { ...agentRead(), message: bare(state.message?.text ?? '') };
 }
-// *Make it mine* on the contracts given, all at once, as the confirmation makes them; a refusal
-// in the module's words, what to do in the tool's.
+// *Make it mine* on the contracts given, all at once; a refusal in the module's words, what to do
+// in the tool's. `made`, each copy, `already` when a contract of the project was the copy; `kept`,
+// each original that stays at its id, for the contracts left at their ids that name it.
 function agentOwn({ ids }) {
   if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string')) return { error: '`ids` is a list of ids, `["SP….name"]`, as lucid.json names the contracts at an id' };
   const out = lucidc.own({ own: ids, files: Object.fromEntries(texts()) });
   if (out.diagnostics) {
-    say(`An agent could not make ${listedWords(ids.map(short))} yours: ${ownRefusal(out)}.`, { tone: 'error', agent: true });
+    say(`An agent could not make ${distinct(listedWords(ids))} yours: ${ownRefusal(out)}.`, { tone: 'error', agent: true });
     return { error: ownRefusal(out, true) };
   }
   const message = applyOwn(out, { agent: true });
-  return { ...agentRead(), made: out.contracts.map(({ id, name, source }) => ({ id, name, source })), notes: out.notes.map(({ file, line, principal, reason }) => ({ file, line, principal, reason })), message };
+  return {
+    ...agentRead(),
+    made: out.contracts.map(({ id, name, source, already }) => ({ id, name, source, already })),
+    kept: out.contracts.filter(c => c.kept_for.length).map(c => ({ id: c.id, named_by: c.kept_for })),
+    notes: out.notes.map(({ file, line, principal, reason }) => ({ file, line, principal, reason })),
+    message,
+  };
 }
 // *Reset chain* or *Advance*, once the simnet of the project shown runs.
 async function agentChain({ reset, advance }, signal) {

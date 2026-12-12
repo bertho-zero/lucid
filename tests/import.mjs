@@ -32,8 +32,11 @@
 //      arguments refused and the help. `lucidc own` (step 22e): a contract converted at its id
 //      made yours, what `lucidc import` writes in a new project but the lines of its address
 //      notes, which it lists, the same Clarity built by Clarinet and called from the main
-//      contract; two that name each other, refused alone with the command that gives both, then
-//      made yours together, built and called.
+//      contract; the feed alone, a copy, its original kept for the vault at its id, which still
+//      calls it, built and called; then the vault, whose copy calls the feed's, and the feed
+//      again, the copy already, its original gone, built and called; the launcher that calls back
+//      the market of a new project, both converted at their ids, made yours: a copy that calls
+//      the visitor's market, the originals kept and untouched, built and called.
 //
 // Usage: node import.mjs [cases|corpus|command]: the three parts, or one.
 import assert from 'node:assert/strict';
@@ -611,7 +614,7 @@ In owned, \`lucidc build\` compiles the project and has Clarinet validate it.
   assert.equal(ownedMine.status, 0, ownedMine.stderr);
   const mine = JSON.parse(ownedMine.stdout);
   assert.deepEqual([mine.schema, mine.type, mine.compiler, mine.manifest], [1, 'own', version, 'lucid.json']);
-  assert.deepEqual(mine.contracts, [{id: id('owned'), name: 'owned', source: 'src/Owned.luc', moved_from: 'deps/Owned.luc', merged: false}]);
+  assert.deepEqual(mine.contracts, [{id: id('owned'), name: 'owned', source: 'src/Owned.luc', copied_from: 'deps/Owned.luc', already: false, kept_for: []}]);
   assert.deepEqual(mine.files, ['lucid.json', 'src/Owned.luc', 'src/Main.luc']);
   assert.deepEqual(mine.removed, ['deps/Owned.luc', `contracts/${id('owned')}.clar`]);
   assert.deepEqual(mine.rewritten, [{file: 'src/Main.luc', id: id('owned'), lines: [1]}]);
@@ -770,31 +773,55 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
     assert.equal(result.status, 1, args.join(' '));
     assert.equal(result.stderr, `lucidc: error: ${message}\n`);
   }
-  // Made yours (step 22e): the feed alone refused, which the vault, at its id, names, nothing
-  // written; then both, their entries renamed, their sources moved to src/, each id written by its
-  // name, the Clarity published for the ids removed, the pool of the original's deployer noted.
-  // Built with Clarinet, both deployed from the simnet's deployer, and called: the results of the
-  // originals.
+  // Made yours (step 22e): the feed alone, a copy in src/, which the vault, at its id, does not
+  // call: it names the original, which stays, untouched; built with Clarinet, the copy and the
+  // original called. Then the vault: its entry renamed, its source moved to src/, as no contract
+  // left at its id names it, the copy of the feed written by its name in it, its id written by its
+  // name in the main contract, the Clarity published for it removed, the pool of the original's
+  // deployer noted. Then the feed again: the copy already, the original, which nothing at an id
+  // names any more, removed. Built with Clarinet, both deployed from the simnet's deployer, and
+  // called: the results of the originals.
   const intoTree = () => Object.fromEntries(readdirSync(into, {recursive: true, withFileTypes: true})
     .filter(e => e.isFile() && !join(e.parentPath, e.name).startsWith(join(into, 'build')))
     .map(e => [join(e.parentPath, e.name), readFileSync(join(e.parentPath, e.name), 'utf8')]));
   const beforeOwn = intoTree();
   const feedMine = inProject(['own', id('feed')]);
-  assert.equal(feedMine.status, 1);
-  assert.equal(feedMine.stderr, `lucidc: error: \`${id('vault')}\` names \`${id('feed')}\` and stays at its id: give both, \`lucidc own ${id('feed')} ${id('vault')}\`\n`);
-  assert.deepEqual(intoTree(), beforeOwn);
-  const bothMine = inProject(['own', id('vault'), id('feed')]);
-  assert.equal(bothMine.status, 0, bothMine.stderr);
-  assert.equal(bothMine.stdout, `lucid.json: ${id('vault')} and ${id('feed')} made yours
+  assert.equal(feedMine.status, 0, feedMine.stderr);
+  assert.equal(feedMine.stdout, `lucid.json: ${id('feed')} made yours
+  lucid.json: \`feed\` added, a copy of \`${id('feed')}\`, its source src/Feed.luc
+  src/Feed.luc: copied from deps/Feed.luc
+  lucid.json: \`${id('feed')}\` stays at its id: \`${id('vault')}\` names it
+\`lucidc build\` deploys \`feed\` from the address of the project's deployer, and the project's own contracts call it; on chain, the original stays as deployed.
+`);
+  const afterFeed = intoTree();
+  for (const [path, text] of Object.entries(beforeOwn)) {
+    if (path !== join(into, 'lucid.json')) assert.equal(afterFeed[path], text, path);
+  }
+  assert.equal(afterFeed[join(into, 'src', 'Feed.luc')], beforeOwn[join(into, 'deps', 'Feed.luc')]);
+  assert.deepEqual(JSON.parse(afterFeed[join(into, 'lucid.json')]).contracts.map(c => c.name), ['main', id('vault'), id('feed'), 'feed']);
+  const feedBuilt = run(['build', '--clarinet', clarinet], into);
+  assert.equal(feedBuilt.status, 0, feedBuilt.stdout + feedBuilt.stderr);
+  const withFeed = await initSimnet(feedBuilt.stdout.trim(), true, {trackCosts: false, trackCoverage: false});
+  assert.equal(read(withFeed, 'feed', 'get-price'), read(originals, 'feed', 'get-price'));
+  assert.equal(read(withFeed, id('vault'), 'price'), '(ok u100)');
+  const vaultMine = inProject(['own', id('vault')]);
+  assert.equal(vaultMine.status, 0, vaultMine.stderr);
+  assert.equal(vaultMine.stdout, `lucid.json: ${id('vault')} made yours
   lucid.json: \`${id('vault')}\` renamed \`vault\`, its source src/Vault.luc
   src/Vault.luc: moved from deps/Vault.luc
-  lucid.json: \`${id('feed')}\` renamed \`feed\`, its source src/Feed.luc
-  src/Feed.luc: moved from deps/Feed.luc
   src/Main.luc: \`'${id('vault')}\` written \`.vault\` at line 1
   src/Vault.luc: \`'${id('feed')}\` written \`.feed\` at line 24; \`'${id('vault')}\` written \`.vault\` at line 32
-  removed: deps/Feed.luc, deps/Vault.luc, contracts/${id('vault')}.clar, contracts/${id('feed')}.clar
+  removed: deps/Vault.luc, contracts/${id('vault')}.clar
   src/Vault.luc: \`${id('pool')}\`, at line 28: a contract of the original's deployer: a copy deployed from another address still names the one deployed there
-\`lucidc build\` deploys \`vault\` and \`feed\` from the address of the project's deployer, and the contracts of the project call them; on chain, the originals stay as deployed.
+\`lucidc build\` deploys \`vault\` from the address of the project's deployer, and the project's own contracts call it; on chain, the original stays as deployed.
+`);
+  const feedAgain = inProject(['own', id('feed')]);
+  assert.equal(feedAgain.status, 0, feedAgain.stderr);
+  assert.equal(feedAgain.stdout, `lucid.json: ${id('feed')} made yours
+  lucid.json: \`feed\`, src/Feed.luc, has the interface of \`${id('feed')}\`: it is its copy already
+  lucid.json: the entry of \`${id('feed')}\` removed
+  removed: deps/Feed.luc, contracts/${id('feed')}.clar
+\`lucidc build\` deploys \`feed\` from the address of the project's deployer, and the project's own contracts call it; on chain, the original stays as deployed.
 `);
   assert.equal(readFileSync(join(into, 'lucid.json'), 'utf8'), `{
   "lucidc": "${version}",
@@ -813,7 +840,7 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
   assert.deepEqual(readdirSync(join(into, 'deps')).sort(), [`${id('feed')}.json`, `${id('vault')}.json`]);
   assert.deepEqual(readdirSync(join(into, 'src')).sort(), ['Feed.luc', 'Main.luc', 'Vault.luc']);
   assert.equal(readFileSync(join(into, 'src', 'Vault.luc'), 'utf8'), movedLucid.replaceAll(`'${id('vault')}`, '.vault').replaceAll(`'${id('feed')}`, '.feed'));
-  assert.deepEqual(readdirSync(join(into, 'contracts')).sort(), ['main.clar']);
+  assert.deepEqual(readdirSync(join(into, 'contracts')).sort(), ['feed.clar', 'main.clar']);
   const mineBoth = run(['build', '--clarinet', clarinet], into);
   assert.equal(mineBoth.status, 0, mineBoth.stdout + mineBoth.stderr);
   const ours = await initSimnet(mineBoth.stdout.trim(), true, {trackCosts: false, trackCoverage: false});
@@ -823,7 +850,7 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
   assert.equal(read(ours, 'main', 'age'), read(ours, 'vault', 'age'));
   // Refused: the ids of the project no longer, a Clarity dependency, and the arguments.
   for (const [args, message] of [
-    [['own', id('vault')], `\`${id('vault')}\` is not a contract of lucid.json: \`lucidc own\` makes yours a contract that the project holds in Lucid at its id, as \`lucidc import ${id('vault')} --into lucid.json\` converts a dependency`],
+    [['own', id('vault')], `\`${id('vault')}\` is not a contract of lucid.json: \`lucidc own\` makes yours a contract that the project holds in Lucid at its id; \`lucidc import ${id('vault')} --into lucid.json\` converts a dependency there`],
     [['own'], '`lucidc own` takes the id of each contract to make yours, ADDRESS.name'],
     [['own', id('vault'), '--into', 'x'], 'unknown argument for own `--into`'],
   ]) {
@@ -887,6 +914,41 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
   const callBackManifest = JSON.parse(readFileSync(join(callBack, 'lucid.json'), 'utf8'));
   assert.deepEqual([callBackManifest.contracts.map(c => c.name), callBackManifest.dependencies.map(d => d.name)], [['main', id('market')], [id('launcher')]]);
   assert.deepEqual(readdirSync(join(callBack, 'deps')).sort(), ['Market.luc', `${id('launcher')}.clar`, `${id('launcher')}.json`, `${id('market')}.json`]);
+  // Made yours where its dependency calls the original back (step 22e): the project of the
+  // market, its dependencies converted at their ids, the launcher then the market, as the
+  // playground's Convert all to Lucid converts them; the launcher made yours: a copy, which calls
+  // the market of the project, the copy already, of the same interface; the launcher at its id
+  // stays for the market at its id, which names it, and both untouched. Built with Clarinet and
+  // called: the copy and the original, the results of the originals. Then the market: the
+  // project's, its copy already, the original kept for the launcher at its id, which calls it.
+  const marketOwn = join(here, 'market-own');
+  cpSync(join(here, 'market'), marketOwn, {recursive: true});
+  for (const name of ['launcher', 'market']) {
+    const converted = run(['import', id(name), '--api', api, '--into', 'lucid.json'], marketOwn);
+    assert.equal(converted.status, 0, converted.stderr);
+  }
+  const atTheirIds = Object.fromEntries(['deps/Launcher.luc', 'deps/Market.luc', 'src/Market.luc'].map(p => [p, readFileSync(join(marketOwn, p), 'utf8')]));
+  const launcherMine = run(['own', id('launcher'), '--message-format', 'json'], marketOwn);
+  assert.equal(launcherMine.status, 0, launcherMine.stderr);
+  const launcherReport = JSON.parse(launcherMine.stdout);
+  assert.deepEqual(launcherReport.contracts, [{id: id('launcher'), name: 'launcher', source: 'src/Launcher.luc', copied_from: 'deps/Launcher.luc', already: false, kept_for: [id('market')]}]);
+  assert.deepEqual([launcherReport.files, launcherReport.removed], [['lucid.json', 'src/Launcher.luc', 'src/Market.luc'], []]);
+  assert.equal(readFileSync(join(marketOwn, 'src', 'Launcher.luc'), 'utf8'), atTheirIds['deps/Launcher.luc'].replaceAll(`'${id('market')}`, '.market'));
+  assert.equal(readFileSync(join(marketOwn, 'src', 'Market.luc'), 'utf8'), atTheirIds['src/Market.luc'].replaceAll(`'${id('launcher')}`, '.launcher'));
+  for (const path of ['deps/Launcher.luc', 'deps/Market.luc']) assert.equal(readFileSync(join(marketOwn, path), 'utf8'), atTheirIds[path], path);
+  const launcherBuilt = run(['build', '--clarinet', clarinet], marketOwn);
+  assert.equal(launcherBuilt.status, 0, launcherBuilt.stdout + launcherBuilt.stderr);
+  const launcherVm = await initSimnet(launcherBuilt.stdout.trim(), true, {trackCosts: false, trackCoverage: false});
+  assert.equal(compared(launcherVm.getContractsInterfaces().get(`${launcherVm.deployer}.launcher`)), compared(faces.get('launcher')));
+  assert.equal(read(launcherVm, 'launcher', 'reserve'), '(ok u10)');
+  assert.equal(read(launcherVm, id('launcher'), 'reserve'), '(ok u10)');
+  assert.equal(read(launcherVm, 'market', 'is-launcher', [principalCV(`${launcherVm.deployer}.launcher`)]), 'true');
+  const marketMine = run(['own', id('market')], marketOwn);
+  assert.equal(marketMine.status, 0, marketMine.stderr);
+  assert.ok(marketMine.stdout.startsWith(`lucid.json: ${id('market')} made yours
+  lucid.json: \`market\`, src/Market.luc, has the interface of \`${id('market')}\`: it is its copy already
+  lucid.json: \`${id('market')}\` stays at its id: \`${id('launcher')}\` names it
+`), marketMine.stdout);
 
   // Arguments refused, and the help.
   for (const [args, message] of [
@@ -915,7 +977,8 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
     'a file of a project converted under its name, one that it does not list from another folder, 3 refusals; ' +
     'a contract that its dependency calls back, kept among the dependencies and built offline, and converted into a project at its id, not kept; 6 arguments refused; ' +
     'lucidc own: the contract converted at its id made what lucidc import writes in a new project, its address notes listed, the same Clarity built with Clarinet and called; ' +
-    'the feed refused alone, nothing written, then the vault and the feed made yours together, built with Clarinet and called; 3 refusals');
+    'the feed alone, a copy, its original kept for the vault at its id, built with Clarinet and both called; then the vault, its copy calling the feed\'s, and the feed again, the copy already, its original removed, built with Clarinet and called; ' +
+    'the launcher that calls back the market of a new project made yours, a copy calling the visitor\'s market, the originals kept, built with Clarinet and both called; 3 refusals');
 }
 
 const part = process.argv[2];

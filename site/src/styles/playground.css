@@ -175,14 +175,7 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-convert__ways .pg-btn { justify-self: stretch; }
 .pg-convert__what { font-size: 0.75rem; color: var(--lx-ink-2); }
 .pg-convert__foot { display: flex; align-items: center; gap: 12px; }
-.pg-convert__docs, .pg-own__docs { font-size: 0.75rem; color: var(--lx-ink-2); }
-/* *Make it mine* when others come with it: the contract, why, and the others by name and file. */
-.pg-own__why { margin: 0; font-size: 0.75rem; color: var(--lx-ink-2); }
-.pg-own__list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 0.8125rem; }
-.pg-own__list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; }
-.pg-own__list code { font-weight: 600; color: var(--lx-ink); }
-.pg-own__path { font: 0.75rem/1.4 var(--lx-mono); color: var(--lx-ink-3); overflow-wrap: anywhere; }
-.pg-own .pg-convert__foot { flex-wrap: wrap; margin-top: 2px; }
+.pg-convert__docs { font-size: 0.75rem; color: var(--lx-ink-2); }
 /* The keys of the editor, said while it has the focus, over its corner. */
 .pg-editor-hint { position: absolute; right: 14px; bottom: 14px; z-index: 2; max-width: calc(100% - 28px); box-sizing: border-box; margin: 0; padding: 2px 8px; font-size: 0.6875rem; color: var(--lx-ink-3); background: var(--lx-surface); border: 1px solid var(--lx-rule); border-radius: 4px; pointer-events: none; opacity: 0; }
 .pg-source:has(.pg-input:focus) .pg-editor-hint { opacity: 1; }

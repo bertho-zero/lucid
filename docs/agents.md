@@ -75,7 +75,7 @@ On a page, `lucid_from_clarity` takes the Clarity of a contract; the playground'
 | `lucid_playground_read` | Returns the project's files, the file in the editor, its contracts and their functions, and the diagnostics of its last build |
 | `lucid_playground_open` | Opens a new project, empty or of the files given, a template of `lucidc new` or an example, as the select or a link opens it |
 | `lucid_playground_import` | Fetches a deployed contract by its id, and converts it to Lucid or calls it from Lucid in a new project, as *From a Clarity contract…* does, or adds it to the project, as *Add dependency* does |
-| `lucid_playground_own` | Makes contracts that the project holds at the ids of deployed contracts its own, deployed from its address, as *Make it mine* and `lucidc own` do |
+| `lucid_playground_own` | Makes a copy of contracts that the project holds at the ids of deployed contracts its own, deployed from its address, as *Make it mine* and `lucidc own` do |
 | `lucid_playground_write_file` | Creates, replaces or deletes a file of the project, which the browser keeps, and builds it as an edit does |
 | `lucid_playground_call` | Calls a function on the simnet, as the run panel does, and returns the result in Lucid |
 | `lucid_playground_chain` | Resets the chain, or mines empty blocks, as *Reset chain* and *Advance* do |

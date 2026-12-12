@@ -49,8 +49,8 @@ contracts of the manifest, in place of the Clarity that it converts, whose files
 removed. A deployed contract keeps its id, which names it in the manifest, and its Lucid
 goes in deps/, beside the other contracts that the project calls: the build deploys it at
 that id in Clarinet's simnet, so that every contract that names it is unchanged; on chain,
-only the owner of the address can deploy it there, and `lucidc own` makes it the project's
-own. Its interface stays in deps/ADDRESS.name.json, which no entry lists, to compare the
+only the owner of the address can deploy it there, and `lucidc own` makes a copy of it the
+project's own. Its interface stays in deps/ADDRESS.name.json, which no entry lists, to compare the
 Lucid's with. A file keeps the name that the manifest gives it, or its file name, its Lucid
 in src/. The project gives what a file calls, its version and its interface beside it,
 FILE.json, unless given. The contracts that the Lucid names and the project lacks are added
@@ -547,27 +547,28 @@ fn human_report(original: &Original, decided: &project::Project, out: &Path) -> 
 pub const OWN_HELP: &str = "Usage: lucidc own ADDRESS.name… [--manifest lucid.json]
                  [--message-format human|json]
 
-Makes contracts that the project holds in Lucid at the id of a deployed contract, as
-`lucidc import ADDRESS.name --into lucid.json` converts one, the project's own, deployed
+Makes a copy of contracts that the project holds in Lucid at the id of a deployed contract,
+as `lucidc import ADDRESS.name --into lucid.json` converts one, the project's own, deployed
 from its deployer's address. For each one:
-  - its entry in lucid.json takes the name of the contract, `vault` for ADDRESS.vault;
-    when an entry of that name has the same source, the two merge;
-  - its source moves from deps/ to src/, where `lucidc import ADDRESS.name` writes it in
-    a new project;
-  - each 'ADDRESS.name in the Lucid sources of the project, in `clarity` blocks too, is
-    written .name; comments and strings are left as they are;
-  - the Clarity published for the id, out_dir/ADDRESS.name.clar, is removed.
-Its interface stays in deps/ADDRESS.name.json, to compare with.
+  - a contract of the project named after it, `vault` for ADDRESS.vault, its source in
+    src/, where `lucidc import ADDRESS.name` writes it in a new project: the Lucid at the
+    id, each 'ADDRESS.name of a contract that is yours written .name; a contract of the
+    project with that name and the interface of the id is its copy already;
+  - each 'ADDRESS.name in the project's own Lucid sources, in `clarity` blocks too, is
+    written .name, so that they call the copy; comments and strings are left as they are.
+The contracts at an id are left as they are: they call the originals, as on chain. The
+entry of the original stays while a contract left at its id, Lucid or Clarity, names it;
+otherwise the copy takes it, its source moves from deps/ to src/, and the Clarity published
+for the id, out_dir/ADDRESS.name.clar, is removed. Its interface stays in
+deps/ADDRESS.name.json, to compare with.
 
 Refused, and nothing is written: an id that the project does not hold in Lucid; a name
-that another contract or a dependency of the project has; a contract that stays at its
-id, or a Clarity dependency, that names one of them, which would still name the original:
-the message gives the ids to make yours together. The project must compile before and
-after, each contract with the interface it had at its id.
+that a dependency of the project has, or a contract of another interface. The project
+must compile before and after, each copy with the interface of its id.
 
-The address of the original's deployer that a contract made yours still writes, and the
-contracts of that address that it names at their ids, are listed: a copy deployed from
-another address still names them.
+The address of the original's deployer that a copy still writes, and the contracts of that
+address that are not yours, are listed: a copy deployed from another address still names
+them.
 
 Options:
   --manifest PATH        the manifest of the project (default: lucid.json)

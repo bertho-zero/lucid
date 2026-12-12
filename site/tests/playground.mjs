@@ -76,10 +76,11 @@
 // (step 17n), on the heading Dependencies of any project and beside the select of a narrow screen:
 // the project of Call it from Lucid converted as `lucidc import --into` converts each in turn,
 // cancelled, cancelled by a change, undone, its count. Make it mine (step 22f), on the Lucid of a
-// contract at an id: the files that `lucidc own` writes from the same files, alone and with the
-// contract at an id that names it, which a confirmation lists; validated, called by their names,
-// undone byte for byte; refused when the project does not compile and when its name is taken,
-// with what to do; within 390 pixels. Hover and completion (v0.21, step 21c): the
+// contract at an id: the files that `lucidc own` writes from the same files, a copy, its original
+// kept for the contracts at their ids that name it or gone, one copy calling another, a contract
+// of the project that is its copy already; validated, called by their names, undone byte for
+// byte; refused when the project does not compile and when its name is taken by a contract of
+// another interface, the two told apart, with what to do. Hover and completion (v0.21, step 21c): the
 // hover of a function, an error constant and the standard library, by the pointer and by Ctrl+K
 // Ctrl+I, Ctrl+K the site's search outside the editor; a doc comment's HTML as text; the completion
 // after `.` and by Ctrl+Space, its keys, its undo; the links to the documentation in a new tab; a
@@ -2120,12 +2121,64 @@ try {
   assert.deepEqual(await rowsOf(calledBack), [['pg-files-title', 'lucid.json', 'manifest', ''], ['pg-files-title', 'src/Keeper.luc', 'contract keeper', ''], ...['approver-trait', 'keeper', 'pool', 'router'].map(at)], 'the list does not tell the keeper at its id from the visitor\'s');
   await open(calledBack, 'deps/Keeper.luc');
   assert.deepEqual([await calledBack.locator('[data-file-kind]').textContent(), await calledBack.locator('[data-file-kind]').getAttribute('title')], ['contract SP3TA….keeper', KEEPER]);
-  // Make it mine (step 22f) refused, its name taken by the visitor's keeper: what to do, and
-  // the project as it was.
+  // Make it mine (step 22f) on the pool, which the keeper at its id names and the router calls, as
+  // the visitor of alex-vault makes a dependency theirs: a copy, as `lucidc own` writes it from the
+  // same files, which calls the visitor's keeper, the copy of the keeper already, and which the
+  // visitor's keeper names; the originals untouched, kept for those at their ids; the editor on the
+  // copy; validated, called by its name, and undone byte for byte.
+  const ownedKeeper = ids => {
+    const folder = join(scratch, `own-${ids.map(id => id.split('.')[1]).join('-')}`);
+    for (const [path, text] of Object.entries(keeperAll)) {
+      mkdirSync(dirname(join(folder, path)), { recursive: true });
+      writeFileSync(join(folder, path), text);
+    }
+    const run = spawnSync(LUCIDC, ['own', ...ids], { cwd: folder, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    return treeOf(folder);
+  };
+  await open(calledBack, 'deps/Pool.luc');
+  await rebuilt(calledBack, () => calledBack.click('[data-own]'));
+  assert.equal(await calledBack.locator('[data-status] .pg-status__text').textContent(), "Made pool yours, deployed from your address; the original stays at its id, named by router and 1 other; it still names its original's deployer: router at line 7.");
+  assert.equal(await calledBack.locator('[data-status] .pg-status__text').getAttribute('title'), `Made pool yours, deployed from your address; the original stays at its id, named by ${ROUTER} and 1 other; it still names its original's deployer: ${ROUTER} at line 7.`);
+  const poolMine = await projectOf(calledBack);
+  assert.deepEqual(poolMine, ownedKeeper([POOL]), 'Make it mine does not write what lucidc own writes, the pool');
+  assert.equal(poolMine['src/Pool.luc'], keeperAll['deps/Pool.luc'].replaceAll(`'${KEEPER}`, '.keeper'));
+  assert.equal(poolMine['src/Keeper.luc'], keeperAll['src/Keeper.luc'].replaceAll(`'${POOL}`, '.pool'));
+  for (const path of Object.keys(keeperAll).filter(p => p.startsWith('deps/'))) assert.equal(poolMine[path], keeperAll[path], `${path} changed`);
+  assert.equal(await calledBack.evaluate(() => window.__playground.active), 'src/Pool.luc', 'the editor is not on the copy');
+  await calledBack.waitForFunction(() => {
+    const p = window.__playground;
+    return p.verdict?.generation === p.generation && document.querySelector('[data-clarinet]').dataset.state !== 'pending';
+  }, null, { timeout: 120000 });
+  assert.equal(await calledBack.locator('[data-clarinet]').getAttribute('data-state'), 'ok', `Clarinet's check refuses the pool made yours: ${JSON.stringify(await problemsListed(calledBack))}`);
+  await calledBack.locator('[data-call]').waitFor({ timeout: 120000 });
+  assert.equal(await callOn(calledBack, 'pool', 'approved'), 'ok(true)');
+  assert.equal(await callOn(calledBack, ROUTER, 'route'), 'ok(true)');
+  await rebuilt(calledBack, () => calledBack.click('[data-status] [data-undo]'));
+  assert.deepEqual(await projectOf(calledBack), keeperAll, 'Undo does not give the project back');
+  // On the keeper at its id: the visitor's keeper, of its interface, is its copy already; once it
+  // has another interface, refused, the two told apart, nothing changed.
+  await open(calledBack, 'deps/Keeper.luc');
   await calledBack.click('[data-own]');
-  assert.equal(await calledBack.locator('[data-status] .pg-status__text').textContent(), 'Not made yours: keeper is a contract of lucid.json already, src/Keeper.luc: to have the contracts that name keeper call it, point the entry of keeper to src/Keeper.luc first; the two entries then merge.');
+  assert.equal(await calledBack.locator('[data-status] .pg-status__text').textContent(), "Made keeper yours: src/Keeper.luc is its copy already; the original stays at its id, named by pool; it still names its original's deployer: pool at line 7, router at line 8.");
+  assert.deepEqual(await projectOf(calledBack), ownedKeeper([KEEPER]), 'Make it mine does not write what lucidc own writes, the keeper');
+  await rebuilt(calledBack, () => calledBack.click('[data-status] [data-undo]'));
+  assert.deepEqual(await projectOf(calledBack), keeperAll, 'Undo does not give the project back');
+  await open(calledBack, 'src/Keeper.luc');
+  const otherKeeper = keeperAll['src/Keeper.luc'].replace(/\n}\s*$/, '\n\n    readonly fn version(): uint {\n        return 2;\n    }\n}\n');
+  await rebuilt(calledBack, () => calledBack.locator('.pg-input').fill(otherKeeper));
+  const otherProject = await projectOf(calledBack);
+  await open(calledBack, 'deps/Keeper.luc');
+  await calledBack.click('[data-own]');
+  assert.equal(await calledBack.locator('[data-status] .pg-status__text').textContent(), 'Not made yours: keeper, src/Keeper.luc, has another interface than SP3TA….keeper, whose copy deploys as keeper: rename that contract first.');
   assert.equal(await calledBack.locator('[data-status]').getAttribute('data-tone'), 'error');
-  assert.deepEqual(await projectOf(calledBack), keeperAll, 'a refusal of Make it mine changed the project');
+  assert.deepEqual(await projectOf(calledBack), otherProject, 'a refusal of Make it mine changed the project');
+  await open(calledBack, 'src/Keeper.luc');
+  await rebuilt(calledBack, () => calledBack.locator('.pg-input').fill(keeperAll['src/Keeper.luc']));
+  assert.deepEqual(await projectOf(calledBack), keeperAll);
+  await calledBack.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
+  await calledBack.locator('[data-call]').waitFor({ timeout: 120000 });
+  await calledBack.waitForFunction(() => document.querySelectorAll('[data-sender] option').length === 10, null, { timeout: 120000 });
   // The address that deploys them among the senders, after the accounts: the router, at its id, is
   // its own, closed by it alone.
   const senders = await calledBack.locator('[data-sender] option').evaluateAll(options => options.map(o => [o.textContent, o.value]));
@@ -2705,10 +2758,10 @@ try {
   await all.waitForFunction(() => window.__playground.active === 'deps/PriceOracle.luc', null, { timeout: 60000 });
   assert.deepEqual([await allButton.innerText(), await allButton.getAttribute('aria-label')], ['Convert', 'Convert the dependency to Lucid']);
   // Make it mine (step 22f), once the feed is converted too: on the Lucid of a contract at an id
-  // only. The feed, which the oracle names at its id, with a confirmation that lists the oracle,
-  // cancelled leaving nothing; the oracle alone, then both, each as `lucidc own` writes it from
-  // the same files, validated and called by its name, undone byte for byte; a project that does
-  // not compile refused; the confirmation within 390 pixels.
+  // only, at once. The feed, which the oracle at its id names: a copy, the original kept for the
+  // oracle; the oracle alone, its original gone; the feed then the oracle, whose copy calls the
+  // feed's; each as `lucidc own` writes it from the same files, the editor on the copy, validated
+  // and called by its name, undone byte for byte; a project that does not compile refused.
   await allButton.click();
   await all.waitForFunction(() => /^(Converted|Not converted)/.test(document.querySelector('[data-status]').textContent), null, { timeout: 60000 });
   const atIds = await projectOf(all);
@@ -2718,50 +2771,51 @@ try {
     await open(all, path);
     assert.ok(await ownButton.isHidden(), `Make it mine on ${path}`);
   }
-  // What `lucidc own` writes in a folder of the same files.
-  const ownedBy = (name, ids) => {
+  // What `lucidc own` writes in a folder of the same files, run after run.
+  const ownedBy = (name, ...runs) => {
     const folder = join(scratch, name);
     for (const [path, text] of Object.entries(atIds)) {
       mkdirSync(dirname(join(folder, path)), { recursive: true });
       writeFileSync(join(folder, path), text);
     }
-    const run = spawnSync(LUCIDC, ['own', ...ids], { cwd: folder, encoding: 'utf8' });
-    assert.equal(run.status, 0, run.stderr);
+    for (const ids of runs) {
+      const run = spawnSync(LUCIDC, ['own', ...ids], { cwd: folder, encoding: 'utf8' });
+      assert.equal(run.status, 0, run.stderr);
+    }
     return treeOf(folder);
   };
   await open(all, 'deps/PriceFeed.luc');
-  assert.deepEqual([await ownButton.innerText(), await ownButton.getAttribute('title')], ['Make it mine', 'Deploy it from your address under its name, as lucidc own does']);
-  await ownButton.click();
-  const ownForm = all.locator('[data-own-form]');
-  await ownForm.waitFor();
-  assert.deepEqual([await ownForm.locator('h2').textContent(), await ownForm.locator('[data-own-list] li').allTextContents(), await ownForm.locator('[data-own-list] li').getAttribute('title')], ['Make price-feed yours', ['price-oracle deps/PriceOracle.luc'], ORACLE]);
-  assert.ok(await all.evaluate(() => document.activeElement.matches('[data-own-all]')) && await all.locator('[data-own-all]').textContent() === 'Make both mine', 'the confirmation is not on Make both mine');
-  await all.keyboard.press('Escape');
-  assert.ok(await ownForm.isHidden() && await ownButton.evaluate(b => b === document.activeElement), 'Esc does not close the confirmation, the focus back on Make it mine');
-  assert.deepEqual(await projectOf(all), atIds, 'a confirmation cancelled changed the project');
+  assert.deepEqual([await ownButton.innerText(), await ownButton.getAttribute('title')], ['Make it mine', 'Deploy a copy from your address under its name, as lucidc own does']);
+  await rebuilt(all, () => ownButton.click());
+  assert.equal(await all.locator('[data-status] .pg-status__text').textContent(), 'Made price-feed yours, deployed from your address; the original stays at its id, named by price-oracle.');
+  assert.deepEqual(await projectOf(all), ownedBy('own-feed', [FEED]), 'Make it mine does not write what lucidc own writes, the feed');
+  assert.equal(await all.evaluate(() => window.__playground.active), 'src/PriceFeed.luc', 'the editor is not on the copy');
+  assert.ok(await all.evaluate(() => document.activeElement.matches('[data-status] [data-undo]')), 'the focus is not on Undo');
+  await rebuilt(all, () => all.click('[data-status] [data-undo]'));
+  assert.deepEqual(await projectOf(all), atIds, 'Undo does not give the project back');
   // The oracle alone: the feed stays at its id, the line that names it said.
   await open(all, 'deps/PriceOracle.luc');
   await rebuilt(all, () => ownButton.click());
   assert.equal(await all.locator('[data-status] .pg-status__text').textContent(), "Made price-oracle yours, deployed from your address; it still names its original's deployer: price-feed at line 8.");
   assert.deepEqual(await projectOf(all), ownedBy('own-oracle', [ORACLE]), 'Make it mine does not write what lucidc own writes, the oracle');
-  assert.equal(await all.evaluate(() => window.__playground.active), 'src/PriceOracle.luc', 'the editor is not on the oracle at its new path');
-  assert.ok(await all.evaluate(() => document.activeElement.matches('[data-status] [data-undo]')), 'the focus is not on Undo');
+  assert.equal(await all.evaluate(() => window.__playground.active), 'src/PriceOracle.luc', 'the editor is not on the copy');
   await rebuilt(all, () => all.click('[data-status] [data-undo]'));
   assert.deepEqual(await projectOf(all), atIds, 'Undo does not give the project back');
-  // Both, by Enter on the confirmation.
+  // The feed, then the oracle: its copy calls the feed's.
   await open(all, 'deps/PriceFeed.luc');
-  await ownButton.click();
-  await rebuilt(all, () => all.keyboard.press('Enter'));
-  assert.equal(await all.locator('[data-status] .pg-status__text').textContent(), 'Made price-feed and price-oracle yours, deployed from your address.');
-  assert.deepEqual(await projectOf(all), ownedBy('own-both', [FEED, ORACLE]), 'Make it mine does not write what lucidc own writes, the feed and the oracle');
-  assert.deepEqual(await all.locator('[data-files] [data-path]').evaluateAll(rows => rows.map(r => r.dataset.path)), ['lucid.json', 'src/Main.luc', 'src/PriceFeed.luc', 'src/PriceOracle.luc']);
+  await rebuilt(all, () => ownButton.click());
+  const feedMine = await projectOf(all);
+  await open(all, 'deps/PriceOracle.luc');
+  await rebuilt(all, () => ownButton.click());
+  assert.equal(await all.locator('[data-status] .pg-status__text').textContent(), 'Made price-oracle yours, deployed from your address.');
+  assert.deepEqual(await projectOf(all), ownedBy('own-both', [FEED], [ORACLE]), 'Make it mine does not write what lucidc own writes, the feed then the oracle');
+  assert.ok((await projectOf(all))['src/PriceOracle.luc'].includes('.price-feed.'), 'the copy of the oracle does not call the feed\'s');
   await all.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
   await all.locator('[data-call]').waitFor({ timeout: 120000 });
-  assert.deepEqual(await all.locator('[data-contract] option').allTextContents(), ['main', 'price-oracle', 'price-feed']);
   assert.equal(await callOn(all, 'price-feed', 'set-price', ['9']), 'ok(true)');
   assert.equal(await callOn(all, 'price-oracle', 'get-price'), 'ok(9)');
   await rebuilt(all, () => all.click('[data-status] [data-undo]'));
-  assert.deepEqual(await projectOf(all), atIds, 'Undo does not give the project back');
+  assert.deepEqual(await projectOf(all), feedMine, 'Undo does not give the project back');
   // Refused: a project that does not compile.
   await open(all, 'src/Main.luc');
   await rebuilt(all, () => all.locator('.pg-input').fill('contract Main {\n'));
@@ -2771,15 +2825,6 @@ try {
   assert.equal(await all.locator('[data-status] .pg-status__text').textContent(), 'Not made yours: the project does not compile: fix the errors that Problems lists first.');
   assert.equal(await all.locator('[data-status]').getAttribute('data-tone'), 'error');
   assert.deepEqual(await projectOf(all), brokenOwn, 'a refusal changed the project');
-  await open(all, 'src/Main.luc');
-  await rebuilt(all, () => all.locator('.pg-input').fill(atIds['src/Main.luc']));
-  // Within 390 pixels: the confirmation under the select of the files.
-  await all.setViewportSize({ width: 390, height: 844 });
-  await all.selectOption('#pg-file', 'deps/PriceFeed.luc');
-  await ownButton.click();
-  await ownForm.waitFor();
-  const ownFit = await all.evaluate(() => ({ page: document.documentElement.scrollWidth, right: Math.max(...[...document.querySelectorAll('[data-own-form] :is(button, a, li)')].map(e => e.getBoundingClientRect().right)) }));
-  assert.ok(ownFit.page === 390 && ownFit.right <= 390, `the confirmation overflows at 390 pixels: ${JSON.stringify(ownFit)}`);
   await all.context().close();
 
   // 21. The life of a project across visits (step 17k). Each kind of project, made once, then

@@ -1,24 +1,25 @@
-// `lucidc own ID…` (v0.22, step 22e): contracts that a project holds in Lucid at the id of a
-// deployed contract (`lucidc import ID --into`, the page's *Convert in this project*) made the
-// project's own, to deploy from its deployer's address. Outside the feature `cli`, as
-// import/project.rs is, so that the playground runs the same; the command (import/cli.rs) reads
-// and writes the disk.
+// `lucidc own ID…` (v0.22, step 22e): a copy, made the project's own and deployed from its
+// deployer's address, of contracts that the project holds in Lucid at the id of a deployed
+// contract (`lucidc import ID --into`, the page's *Convert in this project*). Outside the feature
+// `cli`, as import/project.rs is, so that the playground runs the same; the command
+// (import/cli.rs) reads and writes the disk.
 //
-// For each contract `A.n` of the set: its entry in the manifest renamed `n`, or, when an entry
-// `n` has the same source, dropped (the two merge); its source moved from `deps/`, where the
-// conversion writes what the project calls without owning, to `src/`, as `lucidc import A.n`
-// names it in a new project; each `'A.n` of the Lucid sources of the project written `.n`, in
-// Lucid and in `clarity` blocks, the token of the address deleted and nothing else, comments and
-// strings untouched; and `out_dir/A.n.clar`, the Clarity published for the id, removed. Its
-// interface stays in `deps/A.n.json`, which no entry lists, to compare with.
+// For each contract `A.n` given: a contract `n` of the project, its source `src/Name.luc`, as
+// `lucidc import A.n` names it in a new project, a copy of the Lucid at the id in which each
+// `'A.x` of a contract that is yours is written `.x`: one given, or one at an id whose name a
+// contract of the project has, with its interface. When a contract of the project has the name
+// `n` and the interface of `A.n`, it is the copy already, and no file is added. In the project's
+// own contracts, those that no entry at an id lists, each `'A.n` is written `.n`, in Lucid and in
+// `clarity` blocks, the token of the address deleted and nothing else, comments and strings
+// untouched: they call the copy. The contracts at an id are untouched: they call the originals,
+// as on chain. The entry of `A.n` stays while a contract left at its id, Lucid or Clarity, names
+// it; otherwise it goes, with its source in `deps/` and `out_dir/A.n.clar`, the Clarity
+// published for the id: the copy then takes its entry, its source moved. Its interface stays in
+// `deps/A.n.json`, which no entry lists, to compare with.
 //
-// Exact when every contract that names a member of the set names the copy afterwards: a Lucid
-// contract of the project under its own name, rewritten, or a member. Refused otherwise: a
-// contract at an id that names a member (the message gives the whole set to give), or a Clarity
-// dependency that names one, which would still name the original. The project compiles before
-// and after, each contract made yours with the interface that it had at its id; otherwise
-// nothing is written. What still names the original's deployer in a contract made yours is
-// noted, not refused: its address, and its contracts that stay at their ids.
+// The project compiles before and after, each copy with the interface of its id; otherwise
+// nothing is written. What still names the original's deployer in a copy is noted, not refused:
+// its address, and its contracts that are not yours.
 use super::project::{at_lines, compiled, plain, Target};
 use super::ADDRESS_NOTE;
 use crate::analysis::key;
@@ -26,33 +27,36 @@ use crate::ast::Sexp;
 use crate::diagnostics::Stage;
 use crate::lexer::{Kind as Token, Lexer};
 use crate::{fetch, manifest, names, Failure};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
-// The reason of a standard principal of the original's deployer kept in a contract made yours is
-// that of `lucidc import` (import.rs, `ADDRESS_NOTE`); this one, of a contract of that deployer
-// that stays at its id.
+// The reason of a standard principal of the original's deployer kept in a copy is that of
+// `lucidc import` (import.rs, `ADDRESS_NOTE`); this one, of a contract of that deployer that is
+// not yours.
 pub const CONTRACT_NOTE: &str = "a contract of the original's deployer: a copy deployed from \
                                  another address still names the one deployed there";
 
-// A contract made yours: its id, its name, its source, the source that it leaves when moved, and
-// whether its entry merged with the entry of its name.
+// A contract made yours: its id, its name, the source of its copy, the source at the id that it
+// copies (none when it is the copy already, or its source is the one at the id), whether a
+// contract of the project was the copy already, and the contracts left at their ids that name
+// the original, which stays for them.
 pub struct Made {
     pub id: String,
     pub name: String,
     pub source: String,
-    pub moved: Option<String>,
-    pub merged: bool,
+    pub copied_from: Option<String>,
+    pub already: bool,
+    pub kept_for: Vec<String>,
 }
-// The ids of a set written `.n` in a file, each with its lines.
+// The ids written `.n` in a file, each with its lines.
 pub struct Rewritten {
     pub file: String,
     pub id: String,
     pub lines: Vec<usize>,
 }
-// What still names the original's deployer in a contract made yours: its address (`principal`
-// an address) or one of its contracts (`principal` an id), at a line.
+// What still names the original's deployer in a copy: its address (`principal` an address) or
+// one of its contracts (`principal` an id), at a line.
 pub struct Note {
     pub file: String,
     pub line: usize,
@@ -70,9 +74,8 @@ pub struct Owned {
 }
 
 // The contracts `ids` of the project `target` made yours. Refused, nothing written: an id that is
-// not a contract of the project in Lucid at an id; a name taken by another contract or a
-// dependency; a contract at an id or a Clarity dependency that names one of them; a project that
-// does not compile, before or after.
+// not a contract of the project in Lucid at an id; a name taken by a dependency, or by a contract
+// of another interface; a project that does not compile, before or after.
 pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
     let shown = &target.shown;
     let fail = |message: String| Stage::Project.fail(message);
@@ -91,6 +94,11 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
     let deps =
         fetch::dependencies(&target.text).map_err(|r| r.at(&target.manifest, &target.text))?;
     let text_of = |v: &Value, key: &str| v[key].as_str().map(str::to_owned);
+    let source_of = |v: &Value| text_of(v, "source").map(|s| plain(&s)).unwrap_or_default();
+    let split = |id: &str| -> (String, String) {
+        let (a, n) = id.split_once('.').expect("an id");
+        (a.to_owned(), n.to_owned())
+    };
     // Each id, a contract of the project in Lucid: its entry and its name.
     let mut entries: Vec<(usize, String)> = vec![];
     for id in &set {
@@ -117,36 +125,17 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
                 ),
                 None => format!(
                     "`{id}` is not a contract of {shown}: `lucidc own` makes yours a contract that \
-                     the project holds in Lucid at its id, as `lucidc import {id} --into {shown}` \
-                     converts a dependency"
+                     the project holds in Lucid at its id; `lucidc import {id} --into {shown}` \
+                     converts a dependency there"
                 ),
             };
             return Err(fail(message));
         };
-        let name = id.split_once('.').expect("an id").1.to_owned();
+        let name = split(id).1;
         if let Some((other, _)) = (set.iter().zip(&entries)).find(|(_, (_, n))| *n == name) {
             return Err(fail(format!(
                 "`{other}` and `{id}` would both deploy as `{name}`: make one of them yours"
             )));
-        }
-        entries.push((index, name));
-    }
-    // A name taken: by a contract with another source, or by a dependency. With the same source,
-    // the two entries merge.
-    let mut merged: BTreeSet<usize> = BTreeSet::new();
-    for (id, (index, name)) in set.iter().zip(&entries) {
-        let source = text_of(&contracts[*index], "source").map(|s| plain(&s));
-        if let Some(c) = contracts.iter().find(|c| c["name"] == name.as_str()) {
-            let theirs = text_of(c, "source").map(|s| plain(&s));
-            if theirs != source {
-                let theirs = theirs.unwrap_or_default();
-                return Err(fail(format!(
-                    "`{name}` is a contract of {shown} already, {theirs}: to have the contracts \
-                     that name `{id}` call it, point the entry of `{id}` to {theirs} first; the \
-                     two entries then merge"
-                )));
-            }
-            merged.insert(*index);
         }
         if let Some(d) = deps.iter().find(|d| d["name"] == name.as_str()) {
             let what = text_of(d, "source").unwrap_or_else(|| "not deployed".into());
@@ -155,6 +144,7 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
                  as `{name}`; remove that dependency first"
             )));
         }
+        entries.push((index, name));
     }
     // The project as it is, compiled: the Clarity of each contract, and the Lucid files read.
     let note = format!(
@@ -168,31 +158,49 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
         &note,
     )?;
     let built = |name: &str| before.iter().find(|c| c.name == name);
-    // The contracts at an id that name a member, added until none is left: the set to give.
-    let given = set.len();
-    let mut first: Option<(String, String)> = None;
-    loop {
-        let mut added = false;
-        for c in &contracts {
-            let Some(name) = c["name"].as_str().filter(|n| names::contract_id(n)) else {
-                continue;
-            };
-            let (Some(contract), false) = (built(name), set.iter().any(|s| s == name)) else {
-                continue;
-            };
-            let address = name.split_once('.').map(|(a, _)| a);
-            let named = fetch::references(&contract.built.program.text, address);
-            if let Some((member, _)) = named.iter().find(|(r, _)| set.contains(r)) {
-                first.get_or_insert((name.to_owned(), member.clone()));
-                set.push(name.to_owned());
-                added = true;
+    let same_interface = |a: &str, b: &str| {
+        built(a)
+            .zip(built(b))
+            .is_some_and(|(a, b)| a.interface == b.interface)
+    };
+    // A name taken by a contract of the project: the copy already, with the interface of the id;
+    // refused otherwise.
+    let mut already: Vec<Option<usize>> = vec![];
+    for (id, (_, name)) in set.iter().zip(&entries) {
+        let at = contracts.iter().position(|c| c["name"] == name.as_str());
+        if let Some(at) = at {
+            if !same_interface(name, id) {
+                return Err(fail(format!(
+                    "`{name}`, {}, has another interface than `{id}`, whose copy deploys as \
+                     `{name}`: rename that contract first",
+                    source_of(&contracts[at])
+                )));
             }
         }
-        if !added {
-            break;
+        already.push(at);
+    }
+    // The contracts at an id that are yours: those given, and those whose name a contract of the
+    // project has, with their interface.
+    fn at_id(c: &Value) -> Option<&str> {
+        c["name"].as_str().filter(|n| names::contract_id(n))
+    }
+    let mut yours: BTreeSet<(String, String)> = set.iter().map(|id| split(id)).collect();
+    for id in contracts.iter().filter_map(at_id) {
+        let name = split(id).1;
+        if contracts.iter().any(|c| c["name"] == name.as_str()) && same_interface(&name, id) {
+            yours.insert(split(id));
         }
     }
-    // A Clarity dependency that names a member names the original on chain.
+    // What each contract left at its id names: a contract in Lucid, by its Clarity; a Clarity
+    // dependency, by its source.
+    let mut naming: Vec<(String, BTreeSet<String>)> = vec![];
+    for name in contracts.iter().filter_map(at_id) {
+        if let Some(contract) = built(name) {
+            let address = name.split_once('.').map(|(a, _)| a);
+            let named = fetch::references(&contract.built.program.text, address);
+            naming.push((name.to_owned(), named.into_iter().map(|(r, _)| r).collect()));
+        }
+    }
     for d in &deps {
         let (Some(name), Some(source)) = (text_of(d, "name"), text_of(d, "source")) else {
             continue;
@@ -202,25 +210,27 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
         };
         let address = name.split_once('.').map(|(a, _)| a);
         let named = fetch::references(&text, address);
-        if let Some((member, _)) = named.iter().find(|(r, _)| set.contains(r)) {
-            let convert = if names::contract_id(&name) {
-                format!("`lucidc import {name} --into {shown}`, and give it too")
-            } else {
-                format!("`lucidc import {source} --into {shown}`")
-            };
-            return Err(fail(format!(
-                "`{name}`, a Clarity dependency of {shown}, names `{member}`: on chain, it names the \
-                 original, not your copy; convert it first, {convert}, or remove it"
-            )));
-        }
+        naming.push((name, named.into_iter().map(|(r, _)| r).collect()));
     }
-    if set.len() > given {
-        let (caller, member) = first.expect("a contract that names a member");
-        let all = if set.len() == 2 { "both" } else { "them all" };
-        return Err(fail(format!(
-            "`{caller}` names `{member}` and stays at its id: give {all}, `lucidc own {}`",
-            set.join(" ")
-        )));
+    // The originals that stay, each for the contracts left at their ids that name it: one given
+    // counts while its original stays.
+    let mut kept: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    loop {
+        let mut more = false;
+        for id in &set {
+            let by: Vec<String> = (naming.iter())
+                .filter(|(n, named)| n != id && named.contains(id))
+                .filter(|(n, _)| !set.contains(n) || kept.contains_key(n))
+                .map(|(n, _)| n.clone())
+                .collect();
+            if !by.is_empty() && kept.get(id) != Some(&by) {
+                kept.insert(id.clone(), by);
+                more = true;
+            }
+        }
+        if !more {
+            break;
+        }
     }
     // The Lucid files of the project, by their path from the folder of the manifest: those that
     // the build read.
@@ -228,10 +238,10 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
         .parent()
         .map(Path::to_owned)
         .unwrap_or_default();
-    let ids: BTreeSet<(String, String)> = (set.iter())
-        .map(|id| id.split_once('.').expect("an id"))
-        .map(|(a, n)| (a.to_owned(), n.to_owned()))
-        .collect();
+    let given: BTreeSet<(String, String)> = set.iter().map(|id| split(id)).collect();
+    let names_one = |m: &Mention, ids: &BTreeSet<(String, String)>| {
+        (m.name.as_ref()).is_some_and(|n| ids.contains(&(m.address.clone(), n.clone())))
+    };
     let mut lucid: BTreeMap<String, String> = BTreeMap::new();
     for path in target.sources.asked() {
         if path.extension().is_none_or(|e| e != "luc") {
@@ -245,9 +255,10 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
             .ok()
             .filter(|p| !p.components().any(|c| matches!(c, Component::ParentDir)));
         let Some(within) = within else {
-            let named = mentions(&text).unwrap_or_default().into_iter().find(|m| {
-                (m.name.as_ref()).is_some_and(|n| ids.contains(&(m.address.clone(), n.clone())))
-            });
+            let named = mentions(&text)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|m| names_one(m, &given));
             if let Some(m) = named {
                 return Err(fail(format!(
                     "{}, outside the folder of {shown}, names `{}.{}`: `lucidc own` writes only \
@@ -264,22 +275,32 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
             .collect();
         lucid.insert(parts.join("/"), text);
     }
-    // Each contract: its entry renamed or merged, its source moved out of `deps/`.
+    // Each contract: the copy already, its source left where it is when its original goes and no
+    // other entry lists it outside `deps/`, or a copy in `src/`.
     let mut made = vec![];
     let mut taken: BTreeSet<String> = BTreeSet::new();
-    let mut moves: BTreeMap<String, String> = BTreeMap::new();
-    for (id, (index, name)) in set.iter().zip(&entries) {
-        let source = plain(&text_of(&contracts[*index], "source").unwrap_or_default());
-        let is_merged = merged.contains(index);
-        // A source that a contract left at its id shares stays where it is.
-        let shared = contracts.iter().any(|c| {
-            let other = c["name"].as_str().unwrap_or_default();
-            !set.iter().any(|s| s == other)
-                && text_of(c, "source").is_some_and(|s| plain(&s) == source)
-        });
-        let moved = if is_merged || shared || !source.starts_with("deps/") {
+    let mut copies: BTreeMap<String, String> = BTreeMap::new();
+    for ((id, (index, name)), at) in set.iter().zip(&entries).zip(&already) {
+        let source = source_of(&contracts[*index]);
+        let kept_for = kept.get(id).cloned().unwrap_or_default();
+        if let Some(at) = at {
+            made.push(Made {
+                id: id.clone(),
+                name: name.clone(),
+                source: source_of(&contracts[*at]),
+                copied_from: None,
+                already: true,
+                kept_for,
+            });
+            continue;
+        }
+        let alone = !contracts
+            .iter()
+            .enumerate()
+            .any(|(i, c)| i != *index && source_of(c) == source);
+        let to = if kept_for.is_empty() && alone && !source.starts_with("deps/") {
             None
-        } else if let Some(to) = moves.get(&source) {
+        } else if let Some(to) = copies.get(&source) {
             Some(to.clone())
         } else {
             let label = built(id).map_or(name.clone(), |c| c.module.name.text.clone());
@@ -291,77 +312,125 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
                 .find(|p| target.read(p).is_none() && !taken.contains(p))
                 .expect("a free path");
             taken.insert(to.clone());
-            moves.insert(source.clone(), to.clone());
+            copies.insert(source.clone(), to.clone());
             Some(to)
         };
         made.push(Made {
             id: id.clone(),
             name: name.clone(),
-            source: moved.clone().unwrap_or_else(|| source.clone()),
-            moved: moved.map(|_| source),
-            merged: is_merged,
+            source: to.clone().unwrap_or_else(|| source.clone()),
+            copied_from: to.map(|_| source),
+            already: false,
+            kept_for,
         });
     }
-    // The manifest: each entry renamed and its source set, then the merged ones removed, the last
-    // first.
+    // The manifest: the entry of each original that goes renamed and its source set, or removed
+    // when a contract of the project is its copy already, the last first; an entry added for
+    // each copy whose original stays.
     let edit = |e: String| {
         fail(format!(
             "{shown} could not be edited ({e}): nothing is written"
         ))
     };
     let mut text = target.text.clone();
+    let at = |index: usize, field: &str| {
+        [
+            manifest::key("contracts"),
+            manifest::Step::Index(index),
+            manifest::key(field),
+        ]
+    };
     for (m, (index, _)) in made.iter().zip(&entries) {
-        if m.merged {
+        if m.already || !m.kept_for.is_empty() {
             continue;
         }
-        let at = |field: &str| {
-            [
-                manifest::key("contracts"),
-                manifest::Step::Index(*index),
-                manifest::key(field),
-            ]
-        };
-        text = manifest::with_value(&text, &at("name"), &json!(m.name)).map_err(edit)?;
-        if m.moved.is_some() {
-            text = manifest::with_value(&text, &at("source"), &json!(m.source)).map_err(edit)?;
+        text = manifest::with_value(&text, &at(*index, "name"), &json!(m.name)).map_err(edit)?;
+        if m.copied_from.is_some() {
+            text = manifest::with_value(&text, &at(*index, "source"), &json!(m.source))
+                .map_err(edit)?;
         }
     }
-    for index in merged.iter().rev() {
+    let gone: BTreeSet<usize> = (made.iter().zip(&entries))
+        .filter(|(m, _)| m.already && m.kept_for.is_empty())
+        .map(|(_, (index, _))| *index)
+        .collect();
+    for index in gone.iter().rev() {
         let path = [manifest::key("contracts"), manifest::Step::Index(*index)];
         text = manifest::without(&text, &path).map_err(edit)?;
     }
-    // The sources: each `'A.n` written `.n`; a source moved, written at its new path.
+    let added: Vec<String> = (made.iter())
+        .filter(|m| !m.already && !m.kept_for.is_empty())
+        .map(|m| {
+            let mut entry = Map::new();
+            entry.insert("name".into(), json!(m.name));
+            entry.insert("source".into(), json!(m.source));
+            manifest::entry_text(&entry)
+        })
+        .collect();
+    if !added.is_empty() {
+        text = manifest::with_entries(&text, "contracts", &added).map_err(edit)?;
+    }
+    // The entries after: the sources that they list, and those of the contracts at an id, which
+    // stay untouched.
+    let after_contracts = fetch::contracts(&text);
+    let in_use: BTreeSet<String> = after_contracts.iter().map(source_of).collect();
+    let untouched: BTreeSet<String> = (after_contracts.iter())
+        .filter(|c| at_id(c).is_some())
+        .map(source_of)
+        .collect();
+    // The sources at the ids that no entry lists any more, in `deps/`, removed.
+    let mut removed: Vec<String> = vec![];
+    for (index, _) in &entries {
+        let source = source_of(&contracts[*index]);
+        if source.starts_with("deps/") && !in_use.contains(&source) && !removed.contains(&source) {
+            removed.push(source);
+        }
+    }
+    // The files written: each copy, then the project's own Lucid, each `'A.n` given written `.n`.
     let shown_manifest = target
         .manifest
         .file_name()
         .map_or("lucid.json".into(), |f| f.to_string_lossy().into_owned());
     let mut files: Vec<(String, Vec<u8>)> = vec![(shown_manifest, text.clone().into_bytes())];
-    let mut removed: Vec<String> = vec![];
     let mut rewritten = vec![];
     let mut notes = vec![];
-    for (path, source) in &lucid {
-        let found = mentions(source).unwrap_or_default();
-        let named = |m: &Mention| {
-            (m.name.as_ref()).is_some_and(|n| ids.contains(&(m.address.clone(), n.clone())))
-        };
-        let out = rewrite(source, &ids).unwrap_or_else(|| source.clone());
-        let written = moves.get(path).cloned().unwrap_or_else(|| path.clone());
-        for id in &set {
-            let lines: BTreeSet<usize> = (found.iter())
-                .filter(|m| named(m) && m.id() == *id)
-                .map(|m| m.line)
-                .collect();
-            if !lines.is_empty() {
-                rewritten.push(Rewritten {
-                    file: written.clone(),
-                    id: id.clone(),
-                    lines: lines.into_iter().collect(),
-                });
+    let mut written: Vec<(String, String, bool)> = vec![];
+    for m in &made {
+        if let Some(from) = &m.copied_from {
+            if !written.iter().any(|(p, _, _)| *p == m.source) {
+                let text = lucid.get(from).cloned().or_else(|| target.read(from));
+                written.push((m.source.clone(), text.unwrap_or_default(), true));
             }
         }
-        // In a contract made yours, what still names its original's deployer.
+    }
+    for (path, source) in &lucid {
+        if removed.contains(path) || untouched.contains(path) {
+            continue;
+        }
+        // A source at an id that the copy takes in place is the copy.
+        let copy = made.iter().any(|m| !m.already && m.source == *path);
+        written.push((path.clone(), source.clone(), copy));
+    }
+    for (path, source, copy) in &written {
+        let ids = if *copy { &yours } else { &given };
+        let found = mentions(source).unwrap_or_default();
+        let out = rewrite(source, ids).unwrap_or_else(|| source.clone());
+        let mut by_id: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+        for m in found.iter().filter(|m| names_one(m, ids)) {
+            by_id.entry(m.id()).or_default().insert(m.line);
+        }
+        let mut order: Vec<(String, BTreeSet<usize>)> = by_id.into_iter().collect();
+        order.sort_by_key(|(_, lines)| lines.first().copied());
+        for (id, lines) in order {
+            rewritten.push(Rewritten {
+                file: path.clone(),
+                id,
+                lines: lines.into_iter().collect(),
+            });
+        }
+        // In a copy, what still names its original's deployer.
         let deployers: BTreeSet<&str> = (made.iter())
-            .filter(|m| m.moved.as_deref().unwrap_or(&m.source) == path)
+            .filter(|m| m.source == *path)
             .map(|m| m.id.split_once('.').expect("an id").0)
             .collect();
         for m in found
@@ -370,13 +439,13 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
         {
             match &m.name {
                 None => notes.push(Note {
-                    file: written.clone(),
+                    file: path.clone(),
                     line: m.line,
                     principal: m.address.clone(),
                     reason: ADDRESS_NOTE,
                 }),
-                Some(_) if !m.of_trait && !named(m) => notes.push(Note {
-                    file: written.clone(),
+                Some(_) if !m.of_trait && !names_one(m, ids) => notes.push(Note {
+                    file: path.clone(),
                     line: m.line,
                     principal: m.id(),
                     reason: CONTRACT_NOTE,
@@ -384,26 +453,23 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
                 Some(_) => {}
             }
         }
-        if out != *source || written != *path {
-            files.push((written.clone(), out.into_bytes()));
-        }
-        if written != *path {
-            removed.push(path.clone());
+        if out != *source || lucid.get(path) != Some(source) {
+            files.push((path.clone(), out.into_bytes()));
         }
     }
-    // The Clarity published for each id.
+    // The Clarity published for each id whose entry went.
     let out_dir = serde_json::from_str::<Value>(&target.text)
         .ok()
         .and_then(|v| v["out_dir"].as_str().map(str::to_owned));
     if let Some(dir) = out_dir {
-        for id in &set {
-            let path = plain(&format!("{dir}/{id}.clar"));
+        for m in made.iter().filter(|m| m.kept_for.is_empty()) {
+            let path = plain(&format!("{dir}/{}.clar", m.id));
             if target.read(&path).is_some() {
                 removed.push(path);
             }
         }
     }
-    // The project made yours, compiled from these files: each contract with its interface.
+    // The project made yours, compiled from these files: each copy with the interface of its id.
     let mut sources = target.sources.clone();
     let root = target.manifest.parent().unwrap_or(Path::new(""));
     for (path, bytes) in &files {
@@ -423,8 +489,8 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
             .map(|c| &c.interface);
         if theirs != ours {
             return Err(fail(format!(
-                "the interface of {} made yours is not the one it had at `{}`: a fault of \
-                 lucidc own, and nothing is written",
+                "the interface of {} made yours is not the one of `{}`: a fault of lucidc own, \
+                 and nothing is written",
                 m.source, m.id
             )));
         }
@@ -606,8 +672,9 @@ pub fn json_report(owned: &Owned, manifest: &str, files: Value) -> Value {
                 "id": m.id,
                 "name": m.name,
                 "source": m.source,
-                "moved_from": m.moved,
-                "merged": m.merged,
+                "copied_from": m.copied_from,
+                "already": m.already,
+                "kept_for": m.kept_for,
             })
         })
         .collect();
@@ -644,19 +711,38 @@ pub fn human_report(owned: &Owned, manifest: &str) -> String {
     let ids: Vec<&str> = owned.made.iter().map(|m| m.id.as_str()).collect();
     let mut text = format!("{manifest}: {} made yours\n", words(&ids));
     for m in &owned.made {
-        if m.merged {
-            text.push_str(&format!(
-                "  {manifest}: the entry of `{}` removed: `{}` has its source, {}\n",
-                m.id, m.name, m.source
-            ));
-        } else {
-            text.push_str(&format!(
-                "  {manifest}: `{}` renamed `{}`, its source {}\n",
-                m.id, m.name, m.source
-            ));
+        let (id, name, source) = (&m.id, &m.name, &m.source);
+        match (&m.copied_from, m.kept_for.is_empty()) {
+            _ if m.already => text.push_str(&format!(
+                "  {manifest}: `{name}`, {source}, has the interface of `{id}`: it is its copy \
+                 already\n"
+            )),
+            (_, true) => text.push_str(&format!(
+                "  {manifest}: `{id}` renamed `{name}`, its source {source}\n"
+            )),
+            (_, false) => text.push_str(&format!(
+                "  {manifest}: `{name}` added, a copy of `{id}`, its source {source}\n"
+            )),
         }
-        if let Some(from) = &m.moved {
-            text.push_str(&format!("  {}: moved from {from}\n", m.source));
+        if let Some(from) = &m.copied_from {
+            let how = if owned.removed.contains(from) {
+                "moved"
+            } else {
+                "copied"
+            };
+            text.push_str(&format!("  {source}: {how} from {from}\n"));
+        }
+        if m.already && m.kept_for.is_empty() {
+            text.push_str(&format!("  {manifest}: the entry of `{id}` removed\n"));
+        }
+        if !m.kept_for.is_empty() {
+            let by: Vec<String> = m.kept_for.iter().map(|k| format!("`{k}`")).collect();
+            let by: Vec<&str> = by.iter().map(String::as_str).collect();
+            let name = if by.len() == 1 { "names" } else { "name" };
+            text.push_str(&format!(
+                "  {manifest}: `{id}` stays at its id: {} {name} it\n",
+                words(&by)
+            ));
         }
     }
     // Each file once, its ids in the order of their first line.
@@ -705,7 +791,7 @@ pub fn human_report(owned: &Owned, manifest: &str) -> String {
     };
     text.push_str(&format!(
         "`lucidc build` deploys {} from the address of the project's deployer, and the \
-         contracts of the project call {it}; on chain, {originals} as deployed.\n",
+         project's own contracts call {it}; on chain, {originals} as deployed.\n",
         words(&names)
     ));
     text
@@ -848,29 +934,93 @@ mod tests {
         );
     }
 
-    // Two contracts at their ids made yours together, as the third, which names one, asks: their
-    // entries renamed, their sources moved from deps/ to src/, each id written by its name in the
-    // project, the Clarity published for the id removed, its interface kept; what still names the
-    // original's deployer noted at its line. The feed, which stays at its id, unchanged.
+    // What each contract made yours is: its name, its source, the source it copies, whether it
+    // is the copy already, and what keeps its original, `A` written for the address.
+    type Summary = (String, String, Option<String>, bool, Vec<String>);
+    fn made(owned: &Owned) -> Vec<Summary> {
+        (owned.made.iter())
+            .map(|m| {
+                (
+                    m.name.clone(),
+                    m.source.clone(),
+                    m.copied_from.clone(),
+                    m.already,
+                    m.kept_for.iter().map(|k| k.replace(A, "A")).collect(),
+                )
+            })
+            .collect()
+    }
+    fn summary(
+        name: &str,
+        source: &str,
+        from: Option<&str>,
+        already: bool,
+        kept_for: &[&str],
+    ) -> Summary {
+        (
+            name.into(),
+            source.into(),
+            from.map(str::to_owned),
+            already,
+            kept_for.iter().map(|k| (*k).to_owned()).collect(),
+        )
+    }
+    // The project of `files` once `owned` is written: its files, those removed left out.
+    fn written(files: &[(&str, &str)], owned: &Owned) -> Target {
+        let mut all: Vec<(String, String)> = (files.iter())
+            .map(|(p, t)| {
+                (
+                    p.replace("A.", &format!("{A}.")),
+                    t.replace("'A", &format!("'{A}")),
+                )
+            })
+            .filter(|(p, _)| !owned.removed.contains(p))
+            .collect();
+        for (path, bytes) in &owned.files {
+            let text = String::from_utf8_lossy(bytes).into_owned();
+            match all.iter_mut().find(|(p, _)| p == path) {
+                Some(file) => file.1 = text,
+                None => all.push((path.clone(), text)),
+            }
+        }
+        let mut sources = Sources::closed();
+        for (path, text) in &all {
+            sources.open(Path::new(path), text.clone());
+        }
+        Target {
+            manifest: PathBuf::from("lucid.json"),
+            shown: "lucid.json".into(),
+            text: String::from_utf8_lossy(&owned.files[0].1).into_owned(),
+            sources,
+        }
+    }
+    fn paths(owned: &Owned) -> Vec<&str> {
+        owned.files.iter().map(|(p, _)| p.as_str()).collect()
+    }
+
+    // Two contracts at their ids made yours together, which no contract left at its id names: each
+    // entry takes the name of its contract, its source moved from deps/ to src/, as `lucidc import`
+    // writes it in a new project; each id written by its name in the copies and in the project's
+    // own contracts, the Clarity published for the id removed, its interface kept; what still
+    // names the original's deployer noted at its line. The feed, which stays at its id, unchanged.
     #[test]
     fn contracts_at_their_ids_are_made_yours() {
         let project = target(&project());
         let owned = own(&project, &ids(&["A.vault", "A.gate"])).unwrap();
-        let paths: Vec<&str> = owned.files.iter().map(|(p, _)| p.as_str()).collect();
         assert_eq!(
-            paths,
+            paths(&owned),
             [
                 "lucid.json",
-                "src/Gate.luc",
                 "src/Vault.luc",
+                "src/Gate.luc",
                 "src/Main.luc"
             ]
         );
         assert_eq!(
             owned.removed,
             [
-                "deps/Gate.luc".to_owned(),
-                "deps/Vault.luc".into(),
+                "deps/Vault.luc".to_owned(),
+                "deps/Gate.luc".into(),
                 format!("contracts/{A}.vault.clar")
             ]
         );
@@ -890,21 +1040,11 @@ mod tests {
             file(&owned, "src/Gate.luc"),
             GATE.replace("'A.vault", ".vault")
         );
-        let made: Vec<(&str, &str, Option<&str>, bool)> = (owned.made.iter())
-            .map(|m| {
-                (
-                    m.name.as_str(),
-                    m.source.as_str(),
-                    m.moved.as_deref(),
-                    m.merged,
-                )
-            })
-            .collect();
         assert_eq!(
-            made,
+            made(&owned),
             [
-                ("vault", "src/Vault.luc", Some("deps/Vault.luc"), false),
-                ("gate", "src/Gate.luc", Some("deps/Gate.luc"), false)
+                summary("vault", "src/Vault.luc", Some("deps/Vault.luc"), false, &[]),
+                summary("gate", "src/Gate.luc", Some("deps/Gate.luc"), false, &[])
             ]
         );
         let rewritten: Vec<(&str, String, &[usize])> = (owned.rewritten.iter())
@@ -913,8 +1053,8 @@ mod tests {
         assert_eq!(
             rewritten,
             [
-                ("src/Gate.luc", "A.vault".into(), &[3][..]),
                 ("src/Vault.luc", "A.vault".into(), &[11][..]),
+                ("src/Gate.luc", "A.vault".into(), &[3][..]),
                 ("src/Main.luc", "A.vault".into(), &[1][..])
             ]
         );
@@ -935,6 +1075,9 @@ mod tests {
                 ("src/Vault.luc", 7, "A.feed".into(), CONTRACT_NOTE)
             ]
         );
+        assert!(human_report(&owned, "lucid.json").replace(A, "A").starts_with(
+            "lucid.json: A.vault and A.gate made yours\n  lucid.json: `A.vault` renamed `vault`, its source src/Vault.luc\n  src/Vault.luc: moved from deps/Vault.luc\n"
+        ));
         // All three: the feed written by its name in the vault, nothing left to note but the
         // address.
         let all = own(&project, &ids(&["A.feed", "A.vault", "A.gate"])).unwrap();
@@ -949,21 +1092,110 @@ mod tests {
         assert_eq!(noted, [4]);
     }
 
-    // An entry of the contract's name with the same source: the two merge, the source stays.
+    // A contract that a contract left at its id names: a copy added under its name, which the
+    // project's own contracts call; the original stays at its id, untouched, for that contract.
+    // Then the feed, which the vault at its id names, and the vault: the copy of the vault calls
+    // the copy of the feed, which is yours.
     #[test]
-    fn an_entry_of_the_same_source_merges() {
+    fn an_original_that_a_contract_at_its_id_names_stays() {
+        let files = project();
+        let project = target(&files);
+        let owned = own(&project, &ids(&["A.vault"])).unwrap();
+        assert_eq!(
+            made(&owned),
+            [summary(
+                "vault",
+                "src/Vault.luc",
+                Some("deps/Vault.luc"),
+                false,
+                &["A.gate"]
+            )]
+        );
+        assert_eq!(
+            paths(&owned),
+            ["lucid.json", "src/Vault.luc", "src/Main.luc"]
+        );
+        assert!(owned.removed.is_empty());
+        assert_eq!(
+            file(&owned, "lucid.json"),
+            MANIFEST.replace(
+                "\"deps/Gate.luc\" }\n",
+                "\"deps/Gate.luc\" },\n    { \"name\": \"vault\", \"source\": \"src/Vault.luc\" }\n"
+            )
+        );
+        assert_eq!(
+            file(&owned, "src/Vault.luc"),
+            VAULT.replace("who == 'A.vault", "who == .vault")
+        );
+        assert_eq!(
+            file(&owned, "src/Main.luc"),
+            MAIN.replace("'A.vault", ".vault")
+        );
+        assert!(human_report(&owned, "lucid.json").replace(A, "A").contains(
+            "  lucid.json: `vault` added, a copy of `A.vault`, its source src/Vault.luc\n  src/Vault.luc: copied from deps/Vault.luc\n  lucid.json: `A.vault` stays at its id: `A.gate` names it\n"
+        ));
+        // The feed, which the vault at its id names, then the vault.
+        let feed = own(&project, &ids(&["A.feed"])).unwrap();
+        assert_eq!(
+            made(&feed),
+            [summary(
+                "feed",
+                "src/Feed.luc",
+                Some("deps/Feed.luc"),
+                false,
+                &["A.vault"]
+            )]
+        );
+        assert_eq!(paths(&feed), ["lucid.json", "src/Feed.luc"]);
+        let vault = own(&written(&files, &feed), &ids(&["A.vault"])).unwrap();
+        assert_eq!(
+            file(&vault, "src/Vault.luc"),
+            VAULT
+                .replace("'A.feed", ".feed")
+                .replace("who == 'A.vault", "who == .vault")
+        );
+        let noted: Vec<usize> = vault.notes.iter().map(|n| n.line).collect();
+        assert_eq!(noted, [4]);
+    }
+
+    // A Clarity dependency that names a contract keeps its original, as on chain.
+    #[test]
+    fn a_clarity_dependency_keeps_the_original() {
+        let manifest = MANIFEST.replace(
+            "\n  ]\n}\n",
+            "\n  ],\n  \"dependencies\": [\n    { \"name\": \"B.reader\", \"source\": \"deps/B.reader.clar\" }\n  ]\n}\n",
+        );
+        let b = "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9";
+        let mut files: Vec<(&str, &str)> = project();
+        files[0].1 = &manifest;
+        let reader = format!("deps/{b}.reader.clar");
+        let face = format!("deps/{b}.reader.json");
+        files.push((&reader, "(define-read-only (vault) 'A.vault)\n"));
+        files.push((
+            &face,
+            "{\"epoch\":\"Epoch41\",\"clarity_version\":\"Clarity7\"}\n",
+        ));
+        let mut project = target(&files);
+        project.text = project.text.replace("B.", &format!("{b}."));
+        let owned = own(&project, &ids(&["A.vault", "A.gate"])).unwrap();
+        let kept: Vec<Vec<String>> = owned.made.iter().map(|m| m.kept_for.clone()).collect();
+        assert_eq!(kept, [vec![format!("{b}.reader")], vec![]]);
+    }
+
+    // A contract of the project under the name, with the interface of the id: the copy already.
+    // Of the same source, the source stays; of another, the source at the id goes with its entry,
+    // or stays with it while a contract left at its id names it.
+    #[test]
+    fn a_contract_of_the_name_and_the_interface_is_the_copy_already() {
+        let vault = FEED.replace("Feed", "Vault").replace("get_price", "price");
         let manifest = "{\n  \"contracts\": [\n    { \"name\": \"main\", \"source\": \"src/Main.luc\" },\n    { \"name\": \"vault\", \"source\": \"src/Vault.luc\" },\n    { \"name\": \"A.vault\", \"source\": \"./src/Vault.luc\" }\n  ]\n}\n";
         let project = target(&[
             ("lucid.json", manifest),
             ("src/Main.luc", MAIN),
-            (
-                "src/Vault.luc",
-                &FEED.replace("Feed", "Vault").replace("get_price", "price"),
-            ),
+            ("src/Vault.luc", &vault),
         ]);
         let owned = own(&project, &ids(&["A.vault"])).unwrap();
-        let paths: Vec<&str> = owned.files.iter().map(|(p, _)| p.as_str()).collect();
-        assert_eq!(paths, ["lucid.json", "src/Main.luc"]);
+        assert_eq!(paths(&owned), ["lucid.json", "src/Main.luc"]);
         assert!(owned.removed.is_empty());
         assert_eq!(
             file(&owned, "lucid.json"),
@@ -973,30 +1205,88 @@ mod tests {
             file(&owned, "src/Main.luc"),
             MAIN.replace("'A.vault", ".vault")
         );
-        assert!(owned.made[0].merged && owned.made[0].moved.is_none());
-        assert!(human_report(&owned, "lucid.json").contains(
-            "  lucid.json: the entry of `SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF.vault` removed: `vault` has its source, src/Vault.luc\n"
+        assert_eq!(
+            made(&owned),
+            [summary("vault", "src/Vault.luc", None, true, &[])]
+        );
+        assert!(human_report(&owned, "lucid.json").replace(A, "A").contains(
+            "  lucid.json: `vault`, src/Vault.luc, has the interface of `A.vault`: it is its copy already\n  lucid.json: the entry of `A.vault` removed\n"
         ));
-    }
-
-    // A source that a contract left at its id shares is not moved.
-    #[test]
-    fn a_source_shared_with_a_contract_left_at_its_id_stays() {
-        let b = "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9";
-        let manifest = format!("{{\n  \"contracts\": [\n    {{ \"name\": \"A.vault\", \"source\": \"deps/Shared.luc\" }},\n    {{ \"name\": \"{b}.copy\", \"source\": \"deps/Shared.luc\" }}\n  ]\n}}\n");
-        let project = target(&[
-            ("lucid.json", &manifest),
+        // Another source, which the import writes with other comments: its entry and its source
+        // go, the Clarity of the id too.
+        let elsewhere = "{\n  \"out_dir\": \"contracts\",\n  \"contracts\": [\n    { \"name\": \"main\", \"source\": \"src/Main.luc\" },\n    { \"name\": \"vault\", \"source\": \"src/Vault.luc\" },\n    { \"name\": \"A.vault\", \"source\": \"deps/Vault.luc\" }\n  ]\n}\n";
+        let at_id = format!("// Imported from A.vault.\n\n{vault}");
+        let files = [
+            ("lucid.json", elsewhere),
+            ("src/Main.luc", MAIN),
+            ("src/Vault.luc", &vault),
+            ("deps/Vault.luc", &at_id),
             (
-                "deps/Shared.luc",
-                "contract Shared {\n    readonly fn f(): uint {\n        return 1;\n    }\n}\n",
+                "contracts/A.vault.clar",
+                "(define-read-only (price) (ok u1))\n",
             ),
-        ]);
-        let owned = own(&project, &ids(&["A.vault"])).unwrap();
-        assert_eq!(owned.made[0].source, "deps/Shared.luc");
-        assert!(owned.made[0].moved.is_none() && owned.removed.is_empty());
+        ];
+        let owned = own(&target(&files), &ids(&["A.vault"])).unwrap();
+        assert_eq!(
+            made(&owned),
+            [summary("vault", "src/Vault.luc", None, true, &[])]
+        );
+        assert_eq!(
+            owned.removed,
+            [
+                "deps/Vault.luc".to_owned(),
+                format!("contracts/{A}.vault.clar")
+            ]
+        );
         assert_eq!(
             file(&owned, "lucid.json"),
-            manifest.replace("A.vault", "vault")
+            "{\n  \"out_dir\": \"contracts\",\n  \"contracts\": [\n    { \"name\": \"main\", \"source\": \"src/Main.luc\" },\n    { \"name\": \"vault\", \"source\": \"src/Vault.luc\" }\n  ]\n}\n"
+        );
+        // Named by a contract left at its id: the entry and its source stay.
+        let gate = elsewhere.replace(
+            "\"deps/Vault.luc\" }\n",
+            "\"deps/Vault.luc\" },\n    { \"name\": \"A.gate\", \"source\": \"deps/Gate.luc\" }\n",
+        );
+        let mut files = files.to_vec();
+        files[0].1 = &gate;
+        files.push(("deps/Gate.luc", GATE));
+        let owned = own(&target(&files), &ids(&["A.vault"])).unwrap();
+        assert_eq!(
+            made(&owned),
+            [summary("vault", "src/Vault.luc", None, true, &["A.gate"])]
+        );
+        assert!(owned.removed.is_empty());
+        assert_eq!(paths(&owned), ["lucid.json", "src/Main.luc"]);
+        assert_eq!(file(&owned, "lucid.json"), gate);
+    }
+
+    // A source that a contract left at its id shares: copied, and left to that contract.
+    #[test]
+    fn a_source_shared_with_a_contract_left_at_its_id_is_copied() {
+        let b = "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9";
+        let manifest = format!("{{\n  \"contracts\": [\n    {{ \"name\": \"A.vault\", \"source\": \"deps/Shared.luc\" }},\n    {{ \"name\": \"{b}.copy\", \"source\": \"deps/Shared.luc\" }}\n  ]\n}}\n");
+        let shared =
+            "contract Shared {\n    readonly fn f(): uint {\n        return 1;\n    }\n}\n";
+        let project = target(&[("lucid.json", &manifest), ("deps/Shared.luc", shared)]);
+        let owned = own(&project, &ids(&["A.vault"])).unwrap();
+        assert_eq!(
+            made(&owned),
+            [summary(
+                "vault",
+                "src/Shared.luc",
+                Some("deps/Shared.luc"),
+                false,
+                &[]
+            )]
+        );
+        assert!(owned.removed.is_empty());
+        assert_eq!(file(&owned, "src/Shared.luc"), shared);
+        assert_eq!(
+            file(&owned, "lucid.json"),
+            manifest.replace(
+                "\"A.vault\", \"source\": \"deps/Shared.luc\"",
+                "\"vault\", \"source\": \"src/Shared.luc\""
+            )
         );
     }
 
@@ -1039,19 +1329,6 @@ mod tests {
                 &format!("\n  ],\n  \"dependencies\": [\n    {entry}\n  ]\n}}\n"),
             )
         };
-        let reading = with(
-            &deps(reader),
-            &[
-                (
-                    "deps/B.reader.clar",
-                    "(define-read-only (vault) 'A.vault)\n",
-                ),
-                (
-                    "deps/B.reader.json",
-                    "{\"epoch\":\"Epoch41\",\"clarity_version\":\"Clarity7\"}\n",
-                ),
-            ],
-        );
         let (nft, reader_id, pool) = (
             format!("{b}.nft-trait"),
             format!("{b}.reader"),
@@ -1064,17 +1341,13 @@ mod tests {
             (with(&deps(reader), &[("deps/B.reader.clar", "(define-read-only (n) u1)\n"), ("deps/B.reader.json", "{\"epoch\":\"Epoch41\",\"clarity_version\":\"Clarity7\"}\n")]), vec![reader_id.as_str()],
                 format!("`{b}.reader` is a Clarity dependency of lucid.json: convert it into the project first, `lucidc import {b}.reader --into lucid.json`, then make it yours")),
             (with(&deps(&format!("{{ \"name\": \"{b}.pool\", \"deployed\": false }}")), &[]), vec![pool.as_str()], format!("`{b}.pool` is recorded in lucid.json as not deployed: it has no source to make yours")),
-            (with(MANIFEST, &[]), vec!["A.vault", "A.gate", "A.nowhere"], "`A.nowhere` is not a contract of lucid.json: `lucidc own` makes yours a contract that the project holds in Lucid at its id, as `lucidc import A.nowhere --into lucid.json` converts a dependency".into()),
+            (with(MANIFEST, &[]), vec!["A.vault", "A.gate", "A.nowhere"], "`A.nowhere` is not a contract of lucid.json: `lucidc own` makes yours a contract that the project holds in Lucid at its id; `lucidc import A.nowhere --into lucid.json` converts a dependency there".into()),
             (with(&entry("contracts", "{ \"name\": \"B.vault\", \"source\": \"src/Other.luc\" }"), &[("src/Other.luc", "contract Other {}\n")]), vec!["A.vault", b_vault.as_str()],
                 format!("`A.vault` and `{b}.vault` would both deploy as `vault`: make one of them yours")),
             (with(&entry("contracts", "{ \"name\": \"gate\", \"source\": \"src/Other.luc\" }"), &[("src/Other.luc", "contract Other {}\n")]), vec!["A.vault", "A.gate"],
-                "`gate` is a contract of lucid.json already, src/Other.luc: to have the contracts that name `A.gate` call it, point the entry of `A.gate` to src/Other.luc first; the two entries then merge".into()),
+                "`gate`, src/Other.luc, has another interface than `A.gate`, whose copy deploys as `gate`: rename that contract first".into()),
             (with(&deps("{ \"name\": \"gate\", \"source\": \"deps/gate.clar\" }"), &[("deps/gate.clar", "(define-read-only (n) u1)\n")]), vec!["A.vault", "A.gate"],
                 "`gate` is a dependency of lucid.json already, deps/gate.clar: your copy of `A.gate` deploys as `gate`; remove that dependency first".into()),
-            (with(MANIFEST, &[]), vec!["A.vault"], "`A.gate` names `A.vault` and stays at its id: give both, `lucidc own A.vault A.gate`".into()),
-            (with(MANIFEST, &[]), vec!["A.feed"], "`A.vault` names `A.feed` and stays at its id: give them all, `lucidc own A.feed A.vault A.gate`".into()),
-            (reading, vec!["A.vault", "A.gate"],
-                format!("`{b}.reader`, a Clarity dependency of lucid.json, names `A.vault`: on chain, it names the original, not your copy; convert it first, `lucidc import {b}.reader --into lucid.json`, and give it too, or remove it")),
             (with(&MANIFEST.replace("src/Main.luc", "src/Broken.luc"), &[("src/Broken.luc", "contract Broken {\n    readonly fn f(): uint {\n        return true;\n    }\n}\n")]), vec!["A.vault", "A.gate"],
                 "lucid.json: the project does not compile, and nothing is made yours: `lucidc own` takes a project that compiles".into()),
             // A source moved away from the file that it imports: the project made yours does not

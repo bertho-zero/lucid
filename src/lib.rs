@@ -101,8 +101,8 @@ see `lucidc verify --help`.
 and says whether the changes break its callers: see `lucidc abi --help`.
 `lucidc import` writes a Lucid project from a Clarity contract, deployed or in a file, or
 converts it into a project: see `lucidc import --help`.
-`lucidc own` makes contracts that a project holds in Lucid at their ids its own, deployed
-from its address: see `lucidc own --help`.
+`lucidc own` makes a copy of contracts that a project holds in Lucid at their ids its
+own, deployed from its address: see `lucidc own --help`.
 `lucidc test` runs the properties and the invariants of a project's test files with
 Rendezvous: see `lucidc test --help`.
 

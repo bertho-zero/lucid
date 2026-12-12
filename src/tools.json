@@ -434,7 +434,7 @@
     {
       "name": "lucid_playground_own",
       "title": "Make contracts yours in the playground",
-      "description": "Make contracts that the playground's project holds in Lucid at the ids of deployed contracts its own, as the page's Make it mine and `lucidc own` do, with Undo: each deployed from the project's address under its name, its source moved to src/, each `'SP….name` of the project written `.name`. Give with them every contract at an id that names one, which a refusal lists. Returns the project as lucid_playground_read does, what was made yours, and the lines that still name the original's deployer.",
+      "description": "Make a copy of contracts that the playground's project holds in Lucid at the ids of deployed contracts its own, as Make it mine and `lucidc own` do, with Undo: each deployed from the project's address under its name, called by the project's own contracts; one of that name and interface is the copy already. The contracts at an id are untouched, and an original stays while one names it. Returns the project as lucid_playground_read does, what was made yours, the originals kept, and the notes.",
       "hosts": ["playground"],
       "handler": "page",
       "hints": { "read_only": false, "untrusted_output": true, "open_world": false },
@@ -472,17 +472,22 @@
           "omitted": { "type": "integer" },
           "made": {
             "type": "array",
-            "description": "Each contract made yours: its id, the name it deploys under, its source.",
-            "items": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "source": { "type": "string" } }, "required": ["id", "name", "source"] }
+            "description": "Each contract made yours: its id, the name it deploys under, the source of its copy, and whether a contract of the project was the copy already.",
+            "items": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "source": { "type": "string" }, "already": { "type": "boolean" } }, "required": ["id", "name", "source", "already"] }
+          },
+          "kept": {
+            "type": "array",
+            "description": "Each original that stays at its id, and the contracts left at their ids that name it.",
+            "items": { "type": "object", "properties": { "id": { "type": "string" }, "named_by": { "type": "array", "items": { "type": "string" } } }, "required": ["id", "named_by"] }
           },
           "notes": {
             "type": "array",
-            "description": "Each line of a contract made yours that still names its original's deployer: its address, or a contract of that address left at its id.",
+            "description": "Each line of a copy that still names its original's deployer: its address, or a contract of that address that is not yours.",
             "items": { "type": "object", "properties": { "file": { "type": "string" }, "line": { "type": "integer" }, "principal": { "type": "string" }, "reason": { "type": "string" } }, "required": ["file", "line", "principal", "reason"] }
           },
           "message": { "type": "string", "description": "What the page said under its bar." }
         },
-        "required": ["project", "open", "files", "contracts", "ok", "errors", "warnings", "clarinet", "diagnostics", "omitted", "made", "notes", "message"]
+        "required": ["project", "open", "files", "contracts", "ok", "errors", "warnings", "clarinet", "diagnostics", "omitted", "made", "kept", "notes", "message"]
       }
     },
     {

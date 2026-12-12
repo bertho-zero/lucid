@@ -181,7 +181,7 @@ A contract written in Lucid may be named by the id of a deployed contract, `SP�
 ]
 ```
 
-The build deploys it at that id in Clarinet's simnet, so every contract that names `SP….vault` calls the Lucid, unchanged; its Clarity is written to `out_dir` as `SP….vault.clar`. On chain, only the owner of the address can deploy a contract at that id; `lucidc own SP….vault` makes it a contract of the project, deployed from your address ([Making a contract yours](import.md#making-a-contract-yours)). In that contract, `.feed` would name a contract of the address `SP…`, not one of the project, so the compiler asks for its id, `'SP….feed`.
+The build deploys it at that id in Clarinet's simnet, so every contract that names `SP….vault` calls the Lucid, unchanged; its Clarity is written to `out_dir` as `SP….vault.clar`. On chain, only the owner of the address can deploy a contract at that id; `lucidc own SP….vault` makes a copy of it a contract of the project, deployed from your address ([Making a contract yours](import.md#making-a-contract-yours)). In that contract, `.feed` would name a contract of the address `SP…`, not one of the project, so the compiler asks for its id, `'SP….feed`.
 
 The build refuses the id when:
 
