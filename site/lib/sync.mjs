@@ -14,7 +14,7 @@ import { coverageGrid } from './pages.mjs';
 import { importExample } from './imported.mjs';
 import { copyClarinet, copyWasm, playgroundData } from './playground.mjs';
 import { clarityPrimitives, commandLine, knownContracts, REF_CLOSE, REF_OPEN, warningsTable } from './reference.mjs';
-import { exportDocs, writeAgents } from './agents.mjs';
+import { exportDocs, webTools, writeAgents } from './agents.mjs';
 
 checkCuration();
 // Every figure the site quotes is read here first: a sentence that changed fails the build now.
@@ -34,6 +34,8 @@ copyWasm(join(generated, 'lucidc.wasm'));
 copyClarinet(generated);
 const playground = await playgroundData();
 writeFileSync(join(generated, 'playground.json'), JSON.stringify(playground));
+// The tools that the pages register with WebMCP, from the module.
+await webTools(generated, playground);
 // Astro keeps rendered Markdown in a cache that a change of the code theme does not invalidate.
 for (const cache of [join(SITE, '.astro'), join(SITE, 'node_modules', '.astro')]) rmSync(cache, { recursive: true, force: true });
 

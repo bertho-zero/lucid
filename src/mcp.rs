@@ -480,14 +480,16 @@ mod tests {
                 "{name}: {refused:?}"
             );
         }
-        for tool in tools::list(Host::Web) {
-            let name = tool["name"].as_str().unwrap();
-            let handled = tools::call(Host::Web, name, &json!({"nothing": 1}));
-            assert_eq!(
-                handled.is_some(),
-                !tools::page_tools().contains(&name),
-                "{name}"
-            );
+        for host in [Host::Web, Host::Playground] {
+            for tool in tools::list(host) {
+                let name = tool["name"].as_str().unwrap();
+                let handled = tools::call(host, name, &json!({"nothing": 1}));
+                assert_eq!(
+                    handled.is_some(),
+                    !tools::page_tools().contains(&name),
+                    "{name}"
+                );
+            }
         }
     }
 

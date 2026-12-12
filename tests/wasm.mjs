@@ -1297,9 +1297,11 @@ let docsIndex;
 
 // The tools of an agent (v0.22, step 22h): `tools` gives the tools of `lucidc mcp` that run in a
 // page, with the same names, titles, descriptions, schemas (but the properties of `lucidc mcp`
-// only) and read-only hint, and `call` gives, for each of them, on the same inputs, what `lucidc
-// mcp` gives in `tools/call`: its `structuredContent` as `result`, or its error text as `error`;
-// `lucidc mcp` run without Clarinet, as the module. A call keeps nothing for `hover`.
+// only, and for WebMCP the output as the result or a refusal; step 22i) and read-only hint, then
+// the tools that the playground's page runs itself; and `call` gives, for each of the former, on
+// the same inputs, what `lucidc mcp` gives in `tools/call`: its `structuredContent` as `result`,
+// or its error text as `error`; `lucidc mcp` run without Clarinet, as the module. A call keeps
+// nothing for `hover`.
 const toolsTally = {calls: 0, refusals: 0};
 {
   const counter = '(define-data-var n uint u0)\n(define-public (bump) (begin (var-set n (+ (var-get n) u1)) (ok (var-get n))))\n';
@@ -1328,12 +1330,18 @@ const toolsTally = {calls: 0, refusals: 0};
   const answers = new Map(served.stdout.trim().split('\n').map(l => JSON.parse(l)).map(m => [m.id, m.result]));
   const listed = lucidc.tools();
   const mcpTools = answers.get(1).tools;
-  assert.deepEqual(listed.page, ['lucid_playground_link']);
+  assert.deepEqual(listed.page, ['lucid_playground_link', ...listed.playground.map(t => t.name)]);
+  assert.deepEqual(listed.playground.map(t => t.name), ['lucid_playground_read', 'lucid_playground_write_file', 'lucid_playground_call', 'lucid_playground_reset']);
   assert.equal(listed.instructions, answers.get(0).instructions);
   for (const tool of listed.tools.filter(t => !listed.page.includes(t.name))) {
     const theirs = mcpTools.find(t => t.name === tool.name);
     assert.ok(theirs, `${tool.name} is not a tool of lucidc mcp`);
-    for (const key of ['title', 'description', 'outputSchema']) assert.deepEqual(tool[key], theirs[key], `${tool.name}: ${key}`);
+    for (const key of ['title', 'description']) assert.deepEqual(tool[key], theirs[key], `${tool.name}: ${key}`);
+    // For WebMCP, the result of lucidc mcp, or a refusal, `{error}`.
+    const {$defs, ...result} = theirs.outputSchema;
+    assert.deepEqual(tool.outputSchema.anyOf[0], result, `${tool.name}: outputSchema`);
+    assert.deepEqual(tool.outputSchema.$defs, $defs, `${tool.name}: outputSchema`);
+    assert.deepEqual(tool.outputSchema.anyOf[1].required, ['error'], `${tool.name}: outputSchema`);
     const properties = Object.fromEntries(Object.entries(theirs.inputSchema.properties).filter(([k]) => k in tool.inputSchema.properties));
     assert.deepEqual(tool.inputSchema, {...theirs.inputSchema, properties}, `${tool.name}: inputSchema`);
     assert.equal(tool.annotations.readOnlyHint, theirs.annotations.readOnlyHint);

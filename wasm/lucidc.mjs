@@ -18,7 +18,7 @@
 //   lucidc.docsLoad(index);              // once: the JSON of `lucidc docs export` (docs-index.json)
 //   const {results} = lucidc.docsSearch({query: 'unwrap!', limit: 6, scope: 'user'});
 //   const {markdown, next_offset} = lucidc.docsRead({id: 'storage#maps', offset: 0});
-//   const {tools, page, instructions} = lucidc.tools();   // the agent tools, as WebMCP takes them
+//   const {tools, playground, page, instructions} = lucidc.tools();   // the agent tools, for WebMCP
 //   const {result, error} = lucidc.call({name: 'lucid_check', arguments: {files}});
 //
 // The module imports nothing. A call that traps, a fault of the compiler, leaves its instance in
@@ -98,8 +98,9 @@ export async function load(bytes) {
     // A page, a section, or without an id the table of contents, as `lucidc docs read` gives it.
     docsRead: input => call('lucid_docs_read', input),
     // The tools of an agent that the module runs, those of `lucidc mcp` that run in a page, each
-    // as WebMCP's `registerTool` takes it but `execute`; `page`, the names of those that the page
-    // runs itself; and the instructions of `lucidc mcp`.
+    // as WebMCP's `registerTool` takes it but `execute`, its output the result or a refusal,
+    // `{error}`; `playground`, those of the playground's page, which the page runs itself, as it
+    // runs those that `page` names; and the instructions of `lucidc mcp`.
     tools: () => call('lucid_tools', {}),
     // A tool run on its arguments, `{name, arguments}`: `{result}`, what `lucidc mcp` gives as
     // `structuredContent`, or `{error}`, what it gives with `isError`. The documentation tools need

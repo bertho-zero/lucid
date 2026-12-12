@@ -4,12 +4,14 @@
 // writing, building and auditing a contract in one file; docs-index.json, the pages for the
 // compiler for WebAssembly to search. Written into src/generated/agents/,
 // which the build copies into dist/ (astro.config.mjs). The export is checked against the site
-// first: the same pages, at the same routes.
+// first: the same pages, at the same routes. And the tools that the pages register with WebMCP
+// (step 22i), as the compiler for WebAssembly gives them (`webTools`).
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { BUILT, DOCS_INDEX, mapLink, NAVIGATION, rewriteMarkdown } from './curation.mjs';
-import { DOCS, LUCIDC, SITE } from './paths.mjs';
+import { DOCS, LUCID_WASM, LUCIDC, SITE } from './paths.mjs';
+import { load } from '../../wasm/lucidc.mjs';
 
 export const SITE_URL = 'https://bertho-zero.github.io/lucid/';
 export const AGENTS = join(SITE, 'src', 'generated', 'agents');
@@ -80,6 +82,7 @@ function llms(docs, pages) {
   const out = [
     '# Lucid', '', `> ${SUMMARY}`, '', `Base URL: ${SITE_URL}`, '',
     `Each link is the Markdown of a page of the site, for Lucid ${docs.version}. [llms-full.txt](llms-full.txt) holds the pages for writing, building and auditing a contract in one file. With \`lucidc\` installed, \`lucidc docs search QUERY\` and \`lucidc docs read ID\` search and read the same pages for its version.`,
+    '', `Each HTML page of the site registers tools with WebMCP for the agent of a browser: the documentation searched and read, Lucid checked and formatted, Clarity converted, a link to the playground; the playground adds tools on its project ([Agents](${markdownOf('/docs/agents/').slice(1)}#on-the-site)).`,
   ];
   const line = page => `- [${page.title}](${markdownOf(page.route).slice(1)})${page.note ? `: ${page.note}` : ''}`;
   for (const group of docs.groups) {
@@ -107,4 +110,20 @@ function full(docs, pages) {
     }
   }
   return out.join('\n');
+}
+
+// The tools of an agent that the pages register with WebMCP (src/webmcp/), as the module's `tools()`
+// gives them: its mapping of the table (src/tools.json, src/tools.rs), so that the page's
+// definitions are the module's, and a page loads no module to register them. Those of every page,
+// with the paths of the empty project, which `lucid_playground_link` writes its files over; those
+// of the playground's page apart, which the other pages do not carry.
+export async function webTools(generated, playground) {
+  const lucidc = await load(readFileSync(LUCID_WASM));
+  const { tools, playground: own, page } = lucidc.tools();
+  const empty = playground.examples.find(e => e.key === 'example=empty');
+  if (!empty) throw new Error('site: the playground has no example=empty, over which lucid_playground_link writes its files');
+  const handled = new Set(page);
+  for (const t of own) if (!handled.has(t.name)) throw new Error(`site: ${t.name}, a tool of the playground, is not run by the page`);
+  writeFileSync(join(generated, 'webmcp-site.json'), JSON.stringify({ tools, page: page.filter(n => tools.some(t => t.name === n)), empty: { key: empty.key, paths: Object.keys(empty.files) } }));
+  writeFileSync(join(generated, 'webmcp-playground.json'), JSON.stringify({ tools: own }));
 }

@@ -10,7 +10,7 @@
     "dev": "node lib/sync.mjs && ASTRO_TELEMETRY_DISABLED=1 astro dev",
     "preview": "ASTRO_TELEMETRY_DISABLED=1 astro preview",
     "check-links": "node lib/check-links.mjs",
-    "test": "node tests/playground.mjs"
+    "test": "node tests/playground.mjs && node tests/webmcp.mjs"
   },
   "engines": {
     "node": ">=22"

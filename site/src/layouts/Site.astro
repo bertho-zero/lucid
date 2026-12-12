@@ -3,7 +3,8 @@
 // documentation, with the same links (lib/copy.mjs, also in HeaderLinks.astro), the same theme
 // preference as Starlight's (localStorage 'starlight-theme') and the search over the same Pagefind
 // index. Fixed and opaque, as Starlight's header is: a sticky header drew its content one device
-// pixel higher or lower from one scroll step to the next at a pixel ratio of 1.25 or 1.5.
+// pixel higher or lower from one scroll step to the next at a pixel ratio of 1.25 or 1.5. The
+// tools of an agent, as on every page (src/webmcp/site.js).
 import '@fontsource-variable/atkinson-hyperlegible-next';
 import '@fontsource-variable/atkinson-hyperlegible-mono';
 import '../styles/tokens.css';
@@ -66,6 +67,8 @@ const current = (to: string) => (to === '/docs/' ? /^\/(docs|guides|reference)\/
       <div class="lx-search__box"><div id="lx-pagefind"></div><button type="button" class="lx-btn lx-btn--secondary lx-btn--small" data-close>Close</button></div>
     </dialog>
     <script>
+      // The tools of an agent, registered with WebMCP where the browser reads it (src/webmcp/).
+      import '../webmcp/site.js';
       // Copy buttons.
       for (const b of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
         b.addEventListener('click', async () => {

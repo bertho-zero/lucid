@@ -1,6 +1,6 @@
 # Agents
 
-`lucidc mcp` gives an agent the documentation and the compiler of its own version as tools, so that it writes Lucid from the pages that match the compiler, and checks each edit.
+`lucidc mcp` gives an agent the documentation and the compiler of its own version as tools, so that it writes Lucid from the pages that match the compiler, and checks each edit; the pages of the site give the same tools to an agent in a browser.
 
 ## The tools
 
@@ -15,7 +15,7 @@
 | `lucid_from_clarity` | The files of the Lucid project that `lucidc import` writes from a Clarity contract |
 | `lucid_test` | The failures of a project's properties and invariants, as `lucidc test` reports them |
 
-No tool writes a source file: the agent writes what they return. `lucid_check` takes the files themselves, or the folder of a `lucid.json`. Clarinet 4.3.0 validates the Clarity when the server finds it, as `lucidc check` finds it, and the result says whether it did. `lucid_test` runs Rendezvous, which keeps each failure in `.rendezvous-regressions/` beside `lucid.json`.
+No tool of `lucidc mcp` writes a source file: the agent writes what they return. `lucid_check` takes the files themselves, or the folder of a `lucid.json`. Clarinet 4.3.0 validates the Clarity when the server finds it, as `lucidc check` finds it, and the result says whether it did. `lucid_test` runs Rendezvous, which keeps each failure in `.rendezvous-regressions/` beside `lucid.json`.
 
 ## The loop
 
@@ -80,6 +80,26 @@ gemini mcp add lucid lucidc mcp
   }
 }
 ```
+
+## On the site
+
+Each page of the site registers tools with WebMCP, a draft of the W3C's Web Machine Learning Community Group, for the agent of a browser that reads it. They run in the page, on the compiler for WebAssembly and the documentation of the site, each loaded at the first call that needs it.
+
+| Pages | Tools |
+|---|---|
+| Every page | `lucid_docs_search`, `lucid_docs_read`, `lucid_check`, `lucid_format`, `lucid_from_clarity`, and `lucid_playground_link`, which returns the address of the playground holding the files given |
+| The playground | Those, and four tools on the project open there |
+
+| Playground tool | What it does |
+|---|---|
+| `lucid_playground_read` | Returns the project's files, the file in the editor, its contracts and their functions, and the diagnostics of its last build |
+| `lucid_playground_write_file` | Creates or replaces a file of the project, which the browser keeps, and builds it as an edit does |
+| `lucid_playground_call` | Calls a function on the simnet, as the run panel does, and returns the result in Lucid |
+| `lucid_playground_reset` | Resets the chain, as *Reset chain* does |
+
+The playground shows what the agent does: the editor opens the file written, the run panel shows the call, and the line under the bar names the action, with *Undo* after a write. The files of a project opened from a link, or converted from mainnet, are someone else's code: the tools that return them mark their output as untrusted. The tools read nothing but the page's project and the documentation, and ask the network for nothing but the site's own files.
+
+The built-in browser of ChatGPT's desktop app gives these tools to its agents, ChatGPT Work and Codex. Chrome and Edge test WebMCP in an origin trial, which a site joins with a token of its own; this site has none, so Chrome gives its tools to an agent only once WebMCP is turned on for testing, at `chrome://flags/#enable-webmcp-testing`.
 
 ## Without a server
 

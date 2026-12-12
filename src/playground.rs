@@ -171,7 +171,7 @@
 // where there is nothing, before the first build, and in a comment or a string for `complete`.
 //
 // `lucid_tools` and `lucid_call`, the tools of an agent (v0.22, step 22h), the same as those of
-// `lucidc mcp` (tools.rs): the tools that the module runs, as WebMCP registers them, and a call,
+// `lucidc mcp` (tools.rs): the tools of the site, as WebMCP registers them (step 22i), and a call,
 // `{"name": "lucid_check", "arguments": {…}}`, which gives `{"result": …}` or `{"error": …}`. A
 // build of a tool keeps nothing for `hover` and `complete`.
 //

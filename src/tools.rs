@@ -1,9 +1,10 @@
 // The tools of Lucid for an agent (v0.22, step 22h): one table, src/tools.json, which `lucidc mcp`
-// serves (mcp.rs) and the site registers through the playground's module (`lucid_tools`,
-// `lucid_call`), with the same names, descriptions and schemas. Each tool has a host list, `mcp`
-// and `web`, and neutral hints, which each host turns into its annotations (`definition`); a
-// property of an input schema marked `"x-hosts"` is given to those hosts only. `handler`: `lucidc`
-// for a tool that `call` runs, `page` for one that the page runs itself.
+// serves (mcp.rs) and the site registers with WebMCP from the playground's module (`lucid_tools`,
+// `lucid_call`; step 22i), with the same names, descriptions and schemas. Each tool has a host
+// list, `mcp`, `web` (every page of the site) and `playground` (the playground's page, tools on the
+// project open there), and neutral hints, which each host turns into its annotations
+// (`definition`); a property of an input schema marked `"x-hosts"` is given to those hosts only.
+// `handler`: `lucidc` for a tool that `call` runs, `page` for one that the page runs itself.
 //
 // `call` runs a tool on its arguments, JSON in and JSON out, the same on both hosts: the stages of
 // the playground's module (playground.rs) and the documentation of `lucidc docs` (manual). Natively,
@@ -20,15 +21,19 @@ use std::sync::OnceLock;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Host {
     Mcp,
-    // The site, through the playground's module, which the command line does not build.
+    // The site, through the playground's module, which the command line does not build: every
+    // page, and the playground's.
     #[cfg_attr(feature = "cli", allow(dead_code))]
     Web,
+    #[cfg_attr(feature = "cli", allow(dead_code))]
+    Playground,
 }
 impl Host {
     fn name(self) -> &'static str {
         match self {
             Host::Mcp => "mcp",
             Host::Web => "web",
+            Host::Playground => "playground",
         }
     }
 }
@@ -75,12 +80,16 @@ pub fn page_tools() -> Vec<&'static str> {
 fn definition(tool: &Value, host: Host) -> Value {
     let read_only = tool["hints"]["read_only"] == true;
     let untrusted = tool["hints"]["untrusted_output"] == true;
+    let output = match host {
+        Host::Mcp => with_defs(&tool["outputSchema"]),
+        Host::Web | Host::Playground => refusable(&tool["outputSchema"]),
+    };
     let mut out = json!({
         "name": tool["name"],
         "title": tool["title"],
         "description": tool["description"],
         "inputSchema": input_schema(tool, host),
-        "outputSchema": with_defs(&tool["outputSchema"]),
+        "outputSchema": output,
     });
     out["annotations"] = match host {
         // No tool deletes or overwrites anything (`lucid_test` adds Rendezvous's regressions), and
@@ -92,7 +101,12 @@ fn definition(tool: &Value, host: Host) -> Value {
             "idempotentHint": read_only,
             "openWorldHint": false,
         }),
-        Host::Web => json!({ "readOnlyHint": read_only, "untrustedContentHint": untrusted }),
+        // WebMCP's hints, as its specification defines them; `consequentialHint`, for an action
+        // significant, real-world or non-reversible, fits no tool: a page's tools change only the
+        // project kept in the browser and its simnet, which the page undoes or resets.
+        Host::Web | Host::Playground => {
+            json!({ "readOnlyHint": read_only, "untrustedContentHint": untrusted })
+        }
     };
     out
 }
@@ -120,6 +134,25 @@ fn with_defs(schema: &Value) -> Value {
     }
     schema
 }
+// The output of a tool for WebMCP: its result, or the refusal of an input that it cannot use. MCP
+// has `isError` for the refusal; WebMCP gives the agent what `execute` resolves to, and only the
+// name of an exception, so that the page resolves a refusal as `{"error": …}`, which says what to
+// give instead. The definitions at the root, where the result's `#/$defs/` points.
+fn refusable(schema: &Value) -> Value {
+    let refusal = json!({
+        "type": "object",
+        "properties": {
+            "error": { "type": "string", "description": "Why the tool refused the call, and what to give instead." }
+        },
+        "required": ["error"],
+        "additionalProperties": false,
+    });
+    let mut out = json!({ "type": "object", "anyOf": [schema, refusal] });
+    if schema.to_string().contains("\"#/$defs/") {
+        out["$defs"] = table()["$defs"].clone();
+    }
+    out
+}
 // The properties that a host gives a tool.
 fn properties(tool: &Value, host: Host) -> Vec<String> {
     let schema = input_schema(tool, host);
@@ -127,13 +160,15 @@ fn properties(tool: &Value, host: Host) -> Vec<String> {
     properties.map(|(name, _)| name.clone()).collect()
 }
 
-// The entries of the playground's module (playground.rs): the tools as WebMCP takes them, those
-// that the page runs itself, and the instructions; a call, `{"name": …, "arguments": {…}}`, which
-// gives `{"result": …}`, the tool's output, or `{"error": …}`, what the page throws.
+// The entries of the playground's module (playground.rs): the tools as WebMCP takes them, those of
+// every page and those of the playground's, the names of those that the page runs itself, and the
+// instructions; a call, `{"name": …, "arguments": {…}}`, which gives `{"result": …}`, the tool's
+// output, or `{"error": …}`, the refusal that the page gives the agent.
 #[cfg_attr(feature = "cli", allow(dead_code))]
 pub fn web_tools(_input: &str) -> String {
     json!({
         "tools": list(Host::Web),
+        "playground": list(Host::Playground),
         "page": page_tools(),
         "instructions": instructions(),
     })
@@ -370,7 +405,7 @@ fn check(host: Host, args: Args) -> Result<Value, String> {
     let files = args.files("files")?;
     let dir = match host {
         Host::Mcp => args.text("dir")?,
-        Host::Web => None,
+        Host::Web | Host::Playground => None,
     };
     let checked = match (files, dir) {
         (Some(_), Some(_)) => {
@@ -392,7 +427,7 @@ fn check(host: Host, args: Args) -> Result<Value, String> {
                     "give `files`, the texts of a lucid.json and the files of its project or of \
                               one contract's .luc, or `dir`, the folder of a lucid.json on disk"
                 }
-                Host::Web => {
+                Host::Web | Host::Playground => {
                     "give `files`, the texts of a lucid.json and the files of its project or of \
                               one contract's .luc"
                 }
@@ -790,8 +825,18 @@ mod tests {
             }
             assert_eq!(tool["inputSchema"]["type"], "object");
             assert_eq!(tool["outputSchema"]["type"], "object");
-            for host in tool["hosts"].as_array().unwrap() {
-                assert!(host == "mcp" || host == "web", "{name}: {host}");
+            let hosts = tool["hosts"].as_array().unwrap();
+            for host in hosts {
+                assert!(
+                    host == "mcp" || host == "web" || host == "playground",
+                    "{name}: {host}"
+                );
+            }
+            // The playground's page registers the tools of every page too: a tool of both would
+            // be registered twice, which WebMCP refuses; and the page runs the playground's.
+            if hosts.contains(&json!("playground")) {
+                assert_eq!(hosts, &vec![json!("playground")], "{name}");
+                assert_eq!(tool["handler"], "page", "{name}");
             }
             assert!(
                 tool["handler"] == "lucidc" || tool["handler"] == "page",
@@ -853,17 +898,43 @@ mod tests {
         );
         let test = mcp.iter().find(|t| t["name"] == "lucid_test").unwrap();
         assert_eq!(test["annotations"]["readOnlyHint"], false);
-        assert_eq!(page_tools(), vec!["lucid_playground_link"]);
+        // For WebMCP, the output is the result or a refusal, the definitions at the root.
+        let schema = &check(&web)["outputSchema"];
+        assert_eq!(
+            schema["anyOf"][0],
+            tools().find(|t| t["name"] == "lucid_check").unwrap()["outputSchema"]
+        );
+        assert_eq!(schema["anyOf"][1]["required"], json!(["error"]));
+        assert!(schema["$defs"]["diagnostic"].is_object());
+        assert!(check(&mcp)["outputSchema"].get("anyOf").is_none());
+        let playground = list(Host::Playground);
+        assert!(!playground.is_empty());
+        for tool in &playground {
+            let name = tool["name"].as_str().unwrap();
+            assert!(name.starts_with("lucid_playground_"), "{name}");
+            assert!(!web.iter().chain(&mcp).any(|t| t["name"] == name), "{name}");
+        }
+        let write = playground
+            .iter()
+            .find(|t| t["name"] == "lucid_playground_write_file")
+            .unwrap();
+        assert_eq!(
+            write["annotations"],
+            json!({"readOnlyHint": false, "untrustedContentHint": true})
+        );
+        let mut page = vec!["lucid_playground_link"];
+        page.extend(playground.iter().map(|t| t["name"].as_str().unwrap()));
+        assert_eq!(page_tools(), page);
         let refused = call(Host::Web, "lucid_check", &json!({"dir": "."}));
         assert!(matches!(refused, Some(Err(m)) if m.contains("takes no `dir`")));
         assert!(call(Host::Web, "lucid_test", &json!({})).is_none());
     }
 
-    // The page about agents lists every tool of `lucidc mcp`.
+    // The page about agents lists every tool, of `lucidc mcp` and of the site.
     #[test]
     fn docs_agents_lists_every_tool() {
         let page = include_str!("../docs/agents.md");
-        for tool in list(Host::Mcp) {
+        for tool in tools() {
             let name = tool["name"].as_str().unwrap();
             assert!(
                 page.contains(&format!("`{name}`")),

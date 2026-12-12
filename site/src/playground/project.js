@@ -21,6 +21,8 @@
 // `alex-vault`, converted from it, is told apart. A file that two entries name, the visitor's
 // contract deployed at the id too, is listed once with both names.
 
+import { allowed, plain } from './link.js';
+
 export const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // The code spans of a message, `x` or `` a`b ``, as Markdown reads them: a run of backquotes
 // that the next run of as many closes, a space inside each end dropped; one without its pair is
@@ -44,20 +46,8 @@ function spans(text) {
 export const inline = text => spans(text).map(p => (p.code ? `<code>${esc(p.text)}</code>` : esc(p.text))).join('');
 export const bare = text => spans(text).map(p => p.text).join('');
 
-// `path` written plainly: no `.` nor empty step, a `..` folded into the step before it.
-export function plain(path) {
-  const out = [];
-  for (const step of String(path).split('/')) {
-    if (step === '' || step === '.') continue;
-    if (step === '..' && out.length && out.at(-1) !== '..') out.pop();
-    else out.push(step);
-  }
-  return out.join('/');
-}
-// Whether the page takes `path` for a file of a project: plain, inside the folder, a source, a
-// Clarity file, JSON or notes in Markdown.
-export const allowed = path => typeof path === 'string' && path === plain(path) && !path.split('/').includes('..')
-  && /^[\w.-]+(?:\/[\w.-]+)*\.(luc|clar|json|md)$/.test(path);
+// A path written plainly, and whether the page takes it for a file of a project (./link.js).
+export { allowed, plain } from './link.js';
 // The language of a file, for the highlighting.
 export const language = path => path.endsWith('.luc') ? 'lucid' : path.endsWith('.clar') ? 'clarity' : path.endsWith('.json') ? 'json' : 'text';
 

@@ -61,12 +61,14 @@
 // contract by its name, `v0-vault-sbtc`, its id in the title of what shows it; the explanations in
 // the documentation.
 import { checkProject, epochOf, EPOCHS, prepare } from '../../../wasm/clarinet/clarinet.mjs';
-import { load } from '../../../wasm/lucidc.mjs';
 import checkUrl from '../generated/clarinet_bg.wasm?url';
 import dataUrl from '../generated/playground.json?url';
-import wasmUrl from '../generated/lucidc.wasm?url';
 import sdkUrl from '@stacks/clarinet-sdk-wasm-browser/clarinet_sdk_bg.wasm?url';
 import { about, allowed, bare, convertAll, counted, dependenciesToConvert, deployed, entriesOf, esc, fileOptions, fileRows, inline, kindOf, language, listed, nameProblem, named, namedIn, NEW_TAB, NEW_TAB_SAID, ordered, originals, plain, problemsText, readManifest, readOnly, short, shortAddress } from './project.js';
+import { deflate, inflate, LINK_LIMIT } from './link.js';
+import playgroundTools from '../generated/webmcp-playground.json';
+import { compiler } from '../webmcp/compiler.js';
+import { registerTools } from '../webmcp/register.js';
 import { zip } from './zip.js';
 
 const root = document.querySelector('[data-playground]');
@@ -123,7 +125,6 @@ const BALANCE = 100_000_000_000_000n;
 // The example of a page opened without one, the longest link the page writes, and the entry of
 // the select whose form starts a project from a Clarity contract.
 const FIRST = 'example=token';
-const LINK_LIMIT = 8000;
 const FROM_CONTRACT = 'new=clarity';
 
 let data, lucidc, lines;
@@ -172,16 +173,7 @@ const lists = () => listed(readManifest(textOf('lucid.json')));
 const texts = () => new Map([...state.files].map(([path, f]) => [path, f.text]));
 
 // ---------------------------------------------------------------- the link and the draft
-const b64 = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-async function deflate(text) {
-  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('deflate-raw'));
-  return b64(new Uint8Array(await new Response(stream).arrayBuffer()));
-}
-async function inflate(code) {
-  const stream = new Blob([unb64(code)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  return new Response(stream).text();
-}
+// The files compressed into the link, and back (./link.js).
 // What the visitor changed: each file edited or added, by its text, and each deleted, null.
 function edits() {
   const out = {};
@@ -434,9 +426,11 @@ function backToWorkspace() {
 // warning stands before a storage full, which stands before what was done.
 // A conversion's message counts the lints on the original once Clarinet has validated the project
 // (`lints`, step 17l): ` · 12 lints on the original`, on the same line.
-let paintedStatus = null;
-function say(text, { tone = 'ok', undo = null, lints = false } = {}) {
-  state.message = { text, tone, undo, lints };
+// What an agent did through the tools of the page (step 22i) is said there too, marked as the
+// agent's (`agent`), each message anew.
+let paintedStatus = null, agentSaid = 0;
+function say(text, { tone = 'ok', undo = null, lints = false, agent = false } = {}) {
+  state.message = { text, tone, undo, lints, agent: agent && ++agentSaid };
   paintStatus();
 }
 function paintStatus() {
@@ -451,7 +445,8 @@ function paintStatus() {
   // A message names a contract by its name, the whole in its title; `code` for its backquotes.
   const shown = inline(short(line.text));
   const action = line.undo ? `<button type="button" class="pg-link" data-undo>${esc(line.undo.label ?? 'Undo')}</button>` : '';
-  const html = `${line.mark ? '<span class="pg-status__mark" aria-hidden="true"></span>' : ''}<span class="pg-status__text"${line.unsaved ? ' data-unsaved' : ''} title="${esc(bare(line.text))}">${shown}</span>${action}`;
+  const mark = line.agent ? '<span class="pg-status__agent" aria-hidden="true"></span>' : line.mark ? '<span class="pg-status__mark" aria-hidden="true"></span>' : '';
+  const html = `${mark}<span class="pg-status__text${line.agent ? ' pg-status__text--agent' : ''}"${line.unsaved ? ' data-unsaved' : ''}${line.agent ? ` data-agent="${line.agent}"` : ''} title="${esc(bare(line.text))}">${shown}</span>${action}`;
   // Painted again only when it changes: its action keeps the focus.
   if (paintedStatus !== html) statusBox.innerHTML = paintedStatus = html;
   statusBox.dataset.tone = line.tone;
@@ -2844,7 +2839,7 @@ runBox.addEventListener('click', e => {
   if (e.target.closest('[data-replay]')) replay();
   if (e.target.closest('[data-show-problems]')) showBottom('problems', true);
 });
-resetChainButton.addEventListener('click', resetChain);
+resetChainButton.addEventListener('click', () => resetChain());
 runBox.addEventListener('change', e => {
   const t = e.target;
   if (t.matches('[data-contract]')) { state.run = { ...state.run, contract: t.value, fn: null }; paintRun(); }
@@ -3001,7 +2996,7 @@ function replay() {
 // calls and the advances made are forgotten, and none is offered to replay. Replay offers, after
 // the next change, the calls made since. It waits for a call or an advance, and the focus goes to
 // *Call* once it is done.
-async function resetChain() {
+async function resetChain({ focus = true } = {}) {
   if (!state.simnet || state.verdict?.generation !== state.generation) return;
   resetChainButton.disabled = true;
   Object.assign(state, { steps: [], offer: null });
@@ -3009,7 +3004,7 @@ async function resetChain() {
   paintRun();
   if (!state.simnet) return;
   runBox.querySelector('[data-said]').textContent = `Chain reset: the project deployed again in a new simnet, at block ${state.simnet.stacksBlockHeight}.`;
-  runBox.querySelector('[data-go]:not(:disabled), [data-blocks]')?.focus();
+  if (focus) runBox.querySelector('[data-go]:not(:disabled), [data-blocks]')?.focus();
 }
 
 // ---------------------------------------------------------------- projects, link, reset, download
@@ -3264,13 +3259,171 @@ addEventListener('storage', e => {
   writeHash(true);
 });
 
+// ---------------------------------------------------------------- the tools of an agent
+// The tools that the playground's page gives an agent that reads WebMCP (step 22i), beside those
+// of every page (../webmcp/site.js): read the project open, write one of its files, call a
+// function on its simnet, reset the chain, as their definitions say (src/tools.json, host
+// `playground`, written at the build from the compiler's). Each acts as the visitor's own action
+// does, on the project shown when it runs, and the page shows it: the editor on the file written,
+// the run panel on the call, and the message line, which names what the agent did, marked as its
+// own, with Undo after a write (the snapshot of an action, as Reset and Delete keep). A call waits
+// for the simnet, and gives up if the visitor opens another project meanwhile. A refusal says what
+// to do instead; the page reads nothing outside the project, and asks the network for nothing.
+let markLoaded;
+const loaded = new Promise(done => (markLoaded = done));
+const DIAGNOSTICS = 50;
+const quoted = paths => paths.map(p => `\`${p}\``).join(', ');
+// The problems of the last build, Clarinet's once it has validated it: the errors, then the
+// warnings, the first 50.
+function reported() {
+  const all = problemsOf();
+  const errors = all.filter(d => d.severity === 'error'), warnings = all.filter(d => d.severity !== 'error');
+  const listed = [...errors, ...warnings];
+  return { ok: state.out.contracts.length > 0 && !errors.length, errors: errors.length, warnings: warnings.length, diagnostics: listed.slice(0, DIAGNOSTICS), omitted: Math.max(0, listed.length - DIAGNOSTICS) };
+}
+// Why the page cannot act on a project now, or null.
+function occupied() {
+  if (away) return 'the playground shows its form From a Clarity contract…, not a project: ask the user to finish or cancel it, then call again';
+  if (fetching || converting) return 'the playground is fetching or converting a contract: wait for it to end, then call again';
+  return null;
+}
+// A function as Lucid declares it.
+const declaration = f => `${f.access === 'public' ? 'public' : 'readonly'} fn ${f.name}(${f.args.map(a => `${a.name}: ${a.type.lucid}`).join(', ')}): ${f.result.lucid}`;
+function clarinetSaid() {
+  const v = state.verdict?.generation === state.generation ? state.verdict : null;
+  if (v) return v.refused ? 'refused' : 'validated';
+  if (!state.out.contracts.length) return 'none';
+  return state.checkStatus === 'save-data' || state.checkStatus === 'failed' ? 'not loaded' : 'pending';
+}
+function agentRead() {
+  const dependencies = (state.out.dependencies ?? []).map(d => ({ name: d.name, functions: d.functions.map(declaration) }));
+  return {
+    project: state.project?.name ?? state.example.label,
+    open: state.active,
+    files: Object.fromEntries(texts()),
+    contracts: [...state.out.contracts.map(c => ({ name: c.name, file: c.file, functions: c.functions.map(declaration) })), ...dependencies],
+    ...reported(),
+    clarinet: clarinetSaid(),
+  };
+}
+// The row of a file that the agent wrote, lit for a moment.
+function lit(path) {
+  const row = fileList.querySelector(`[data-path="${CSS.escape(path)}"]`);
+  if (!row) return;
+  row.classList.remove('pg-file--agent');
+  void row.offsetWidth;
+  row.classList.add('pg-file--agent');
+  row.addEventListener('animationend', () => row.classList.remove('pg-file--agent'), { once: true });
+}
+function agentWrite({ path, text }) {
+  if (!allowed(path)) return { error: `\`${path}\` is not a path that the playground takes: write it from the folder of lucid.json, without \`./\` or \`..\`, for a .luc, .clar, .json or .md, as \`src/Token.luc\`` };
+  if (typeof text !== 'string') return { error: '`text` is the whole text of the file, a string' };
+  if (readOnly(path, lists())) return { error: `\`${path}\` is a contract fetched by its id, read-only in the playground: write a contract of the project beside it` };
+  const kept = snapshot();
+  const file = state.files.get(path);
+  const created = !file;
+  if (created) state.files.set(path, { text, start: 0, end: 0, scroll: 0, left: 0 });
+  else file.text = text;
+  // The editor on the file as written; the caret where the visitor left it, within the text.
+  show(path);
+  changed();
+  invalidate();
+  compile();
+  say(`An agent ${created ? 'created' : 'wrote'} ${path}.`, { undo: kept, agent: true });
+  lit(path);
+  return { path, created, ...reported() };
+}
+// Why the simnet cannot take a call, or null while it may still come.
+function unrunnable() {
+  if (!state.out.contracts.length) return 'lucidc refused the project, so nothing is deployed: fix the errors that lucid_playground_read gives';
+  if (state.checkStatus === 'save-data') return "the user's browser asks to save data, so Clarinet, which runs the simnet, did not load: ask the user to press Load Clarinet in the run panel, then call again";
+  if (state.checkStatus === 'failed' || state.sdkStatus === 'failed') return 'Clarinet could not be loaded in this page: ask the user to press Retry in the run panel, then call again';
+  const v = state.verdict?.generation === state.generation ? state.verdict : null;
+  if (v?.refused) return 'Clarinet refused the project, so nothing is deployed: its errors are in the diagnostics of lucid_playground_read';
+  if (v?.failures?.length) return `the simnet could not deploy ${v.failures[0].contract}: ${v.failures[0].message}`;
+  return null;
+}
+const running = () => Boolean(state.simnet) && state.verdict?.generation === state.generation;
+// Until the simnet of the project shown runs: checked every 50 ms for a minute, the call cancelled
+// by the agent, or given up when the visitor opens another project.
+function simnetFor(signal) {
+  const place = state.place;
+  return new Promise((resolve, reject) => {
+    const until = performance.now() + 60_000;
+    const check = () => {
+      if (signal?.aborted) return reject(signal.reason);
+      if (state.place !== place) return resolve('the user opened another project while the call waited: read it with lucid_playground_read, then call again');
+      const busy = occupied();
+      if (busy) return resolve(busy);
+      if (running()) return resolve(null);
+      const refused = unrunnable();
+      if (refused) return resolve(refused);
+      if (performance.now() > until) return resolve('the simnet did not start within a minute: ask the user what the run panel says, then call again');
+      setTimeout(check, 50);
+    };
+    check();
+  });
+}
+// A principal as Lucid writes it: an account by its name.
+const holderLucid = p => nameOf(p) ?? convert({ value: { type: p.includes('.') ? 'contract' : 'address', value: p } }).lucid;
+const assetLucid = asset => (asset === 'STX' ? 'µSTX' : convert({ name: asset.slice(asset.lastIndexOf('.') + 1) }).lucid);
+async function agentCall({ contract, function: name, arguments: args = [], sender = 'deployer' }, signal) {
+  if (typeof contract !== 'string' || typeof name !== 'string') return { error: '`contract` and `function` are names, as lucid_playground_read gives them' };
+  if (!Array.isArray(args) || args.some(a => typeof a !== 'string')) return { error: '`arguments` is a list of Lucid literals, one string per parameter, as `["100", "\'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM"]`' };
+  if (typeof sender !== 'string') return { error: '`sender` is `deployer`, `wallet_1` to `wallet_8`, or an address' };
+  const waited = await simnetFor(signal);
+  if (waited) return { error: waited };
+  const contracts = runnable();
+  const target = contracts.find(c => c.value === contract) ?? contracts.find(c => short(c.value) === contract || c.id === contract);
+  if (!target) return { error: `the project has no contract \`${contract}\` deployed: call one of ${quoted(contracts.map(c => short(c.value)))}` };
+  const fn = target.functions.find(f => f.name === name) ?? target.functions.find(f => f.clarity === name);
+  if (!fn) return { error: `${short(target.value)} has no public or read-only function \`${name}\`: call one of ${quoted(target.functions.map(f => f.name))}` };
+  if (args.length !== fn.args.length) return { error: `\`${fn.name}\` takes ${counted(fn.args.length, 'argument')}${fn.args.length ? `, ${fn.args.map(a => `\`${a.name}: ${a.type.lucid}\``).join(', ')}` : ''}, as Lucid literals` };
+  const typed = args.map(text => ({ lang: 'lucid', text }));
+  for (const [i, arg] of fn.args.entries()) {
+    const out = readArg(arg, typed[i]);
+    if (out.error) return { error: `argument ${i + 1}, \`${arg.name}: ${arg.type.lucid}\`: ${out.error}` };
+  }
+  const from = senders().find(([n, a]) => n === sender || a === sender);
+  if (!from) return { error: `\`${sender}\` is not a sender of the simnet: give one of ${quoted(senders().map(([n]) => n))}` };
+  // The run panel on the call, its fields as the agent gave them.
+  state.offer = null;
+  state.run = { ...state.run, contract: target.value, fn: fn.clarity, sender: from[1] };
+  (state.run.args ??= {})[typedKey(target, fn)] = typed.map(t => ({ ...t }));
+  paintRun();
+  const entry = perform({ kind: 'call', contract: target.value, fn: fn.clarity, args: typed.map(t => ({ ...t })), sender: from[1] });
+  say(`An agent called ${fn.name} on ${short(target.value)}: ${entry.result ? short(entry.result.lucid) : 'aborted'}.`, { agent: true });
+  const out = { call: entry.call.lucid, sender: senderName(from[1]), ok: entry.ok, block: state.simnet.stacksBlockHeight };
+  if (entry.result) Object.assign(out, { result: entry.result.lucid, named: (entry.named ?? []).map(n => `${n.name.lucid}${n.summary ? `: ${bare(n.summary)}` : ''}`) });
+  else out.aborted = entry.error;
+  if (entry.events) out.events = entry.events.map(e => e.lucid);
+  if (entry.costs) out.cost = cost(entry.costs);
+  if (entry.changes) out.balances = entry.changes.map(c => `${holderLucid(c.owner)} ${c.delta > 0n ? '+' : '-'}${(c.delta < 0n ? -c.delta : c.delta).toString()} ${assetLucid(c.asset)}`);
+  return out;
+}
+async function agentReset(input, signal) {
+  const waited = await simnetFor(signal);
+  if (waited) return { error: waited };
+  await resetChain({ focus: false });
+  if (!state.simnet) return { error: unrunnable() ?? 'the chain did not start again: ask the user what the run panel says' };
+  say('An agent reset the chain.', { agent: true });
+  return { block: state.simnet.stacksBlockHeight };
+}
+const AGENT_TOOLS = { lucid_playground_read: agentRead, lucid_playground_write_file: agentWrite, lucid_playground_call: agentCall, lucid_playground_reset: agentReset };
+registerTools(playgroundTools.tools, async (name, input, signal) => {
+  const ready = await Promise.race([loaded, new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }))]);
+  if (!ready) return { error: 'the compiler did not load in this page: ask the user to reload it' };
+  const busy = name === 'lucid_playground_read' || name === 'lucid_playground_write_file' ? occupied() : null;
+  return busy ? { error: busy } : AGENT_TOOLS[name](input, signal);
+}, playgroundTools.tools.map(t => t.name));
+
 // ---------------------------------------------------------------- start
 async function start() {
   const started = performance.now();
   try {
     const [d, module, render] = await Promise.all([
       fetch(dataUrl).then(r => r.json()),
-      fetch(wasmUrl).then(r => r.arrayBuffer()).then(load),
+      compiler(),
       import('./render.js'),
     ]);
     data = d;
@@ -3280,6 +3433,7 @@ async function start() {
   } catch (e) {
     setState('lucid', 'error', 'The compiler did not load in this browser');
     root.querySelector('[data-problems-empty]').textContent = String(e?.message ?? e);
+    markLoaded(false);
     return;
   }
   state.timings.load = performance.now() - started;
@@ -3293,6 +3447,7 @@ async function start() {
   try { own = sessionStorage.getItem(ADDRESS) === location.hash; } catch { /* none */ }
   await openAddress(own);
   writeHash(true);
+  markLoaded(true);
   startClarinet();
 }
 start();

@@ -30,6 +30,14 @@
 .pg-status__text { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .pg-status__text code { font-size: 0.75rem; }
 .pg-status__mark { width: 8px; height: 8px; border-radius: 2px; background: var(--lx-brand); flex: none; }
+/* What an agent did through the page's tools (step 22i): a ring where the visitor's own work has a
+   filled square, and its line lit once in the brand's soft tint; the row of the file written, which
+   the editor shows and so already has that tint, marked once by an edge in the brand's colour. */
+.pg-status__agent { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--lx-brand); box-sizing: border-box; flex: none; }
+.pg-status__text--agent { margin-left: -4px; padding: 3px 4px; border-radius: 4px; animation: pg-agent 2.4s var(--lx-ease) both; }
+.pg-file--agent { animation: pg-agent-row 2.4s var(--lx-ease); }
+@keyframes pg-agent { from { background-color: var(--lx-brand-soft); } to { background-color: transparent; } }
+@keyframes pg-agent-row { from { box-shadow: inset 3px 0 0 var(--lx-brand); } to { box-shadow: inset 3px 0 0 transparent; } }
 .pg-projectform { flex: 0 1 22rem; padding: 0; flex-wrap: nowrap; }
 .pg-projectform .pg-form__input { min-width: 6rem; }
 .pg-link { font: inherit; font-weight: 600; color: var(--lx-brand); background: none; border: 0; padding: 0 4px; min-height: 24px; flex: none; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
@@ -408,5 +416,5 @@ code.pg-prule__name { font: 600 0.75rem var(--lx-mono); }
 }
 @media (prefers-reduced-motion: reduce) {
   .pg-btn, .pg-file, .pg-switch button, .pg-hover:popover-open { transition: none; }
-  .pg-form.is-fetching .pg-form__progress::before { animation: none; }
+  .pg-form.is-fetching .pg-form__progress::before, .pg-status__text--agent, .pg-file--agent { animation: none; }
 }

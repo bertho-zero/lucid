@@ -1,6 +1,7 @@
 ---
 // In place of Starlight's SocialIcons: the links of the site (lib/copy.mjs, the same as the header
-// of the free pages, src/layouts/Site.astro), then the GitHub link.
+// of the free pages, src/layouts/Site.astro), then the GitHub link; and, on every page of the
+// documentation, the tools of an agent registered with WebMCP (src/webmcp/site.js).
 import Default from '@astrojs/starlight/components/SocialIcons.astro';
 import { nav } from '../../lib/copy.mjs';
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
@@ -11,3 +12,6 @@ const current = (to: string) => (to === '/docs/' ? /^\/(docs|guides|reference)\/
   {nav.map(([text, to]) => <a href={base + to.slice(1)} aria-current={current(to)}>{text}</a>)}
 </nav>
 <Default />
+<script>
+  import '../webmcp/site.js';
+</script>
