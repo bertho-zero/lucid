@@ -1121,7 +1121,8 @@ function intoBoth(label, args, files, input) {
 // (`own`): the same files after, byte for byte, the same removed and the same report, or the same
 // refusal. The project where the vault and the feed were converted at their ids: the feed alone,
 // a copy, its original kept for the vault at its id, which names it; both made yours; the feed
-// once its copy is a contract of the project, the copy already.
+// once its copy is a contract of the project, the copy already; then the vault, whose original
+// goes, and the feed's with it, which no contract left at an id names then.
 const ownTally = {runs: 0, made: 0, refused: 0};
 function ownBoth(label, ids, files) {
   ownTally.runs++;
@@ -1171,6 +1172,7 @@ function ownBoth(label, ids, files) {
     const feedMine = ownBoth('the feed alone, which the vault names', [`${nodeIssuer}.feed`], feedIn);
     ownBoth('the vault and the feed', [`${nodeIssuer}.vault`, `${nodeIssuer}.feed`], feedIn);
     if (feedMine) ownBoth('the feed again, its copy already', [`${nodeIssuer}.feed`], feedMine);
+    if (feedMine) ownBoth('then the vault, both originals removed', [`${nodeIssuer}.vault`], feedMine);
   }
   const counter = {
     'lucid.json': `{\n  "lucidc": "${nodeVersion}",\n  "contracts": [\n    { "name": "main", "source": "src/Main.luc" }\n  ],\n  "dependencies": [\n    { "name": "tally", "source": "clarity/counter.clar" }\n  ]\n}\n`,

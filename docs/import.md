@@ -272,16 +272,17 @@ $ lucidc own SP….vault
 lucid.json: SP….vault made yours
   lucid.json: `SP….vault` renamed `vault`, its source src/Vault.luc
   src/Vault.luc: moved from deps/Vault.luc
+  lucid.json: the entry of `SP….feed` removed: `feed` is its copy, and no contract left at an id names it
   src/Main.luc: `'SP….vault` written `.vault` at line 1
   src/Vault.luc: `'SP….feed` written `.feed` at line 24; `'SP….vault` written `.vault` at line 32
-  removed: deps/Vault.luc, contracts/SP….vault.clar
+  removed: deps/Vault.luc, deps/Feed.luc, contracts/SP….vault.clar, contracts/SP….feed.clar
   src/Vault.luc: `SP….pool`, at line 28: a contract of the original's deployer: a copy deployed from another address still names the one deployed there
 `lucidc build` deploys `vault` from the address of the project's deployer, and the project's own contracts call it; on chain, the original stays as deployed.
 ```
 
 The original stays at its id while a contract left at its id, in Lucid or in Clarity, names it. When none does, the copy takes its entry, its source moves from `deps/` to `src/`, and its Clarity leaves `contracts/`: a contract made yours alone is what `lucidc import SP….vault` writes in a new project, and publishes the same Clarity. Its interface stays in `deps/SP….vault.json`, to compare with.
 
-A contract of the project with the name and the interface of the id is its copy already: no file is added, and the project's own contracts call it. Above, once the vault is yours, `lucidc own SP….feed` again removes the original of the feed, which no contract at an id names.
+A contract of the project with the name and the interface of the id is its copy already: no file is added, and the project's own contracts call it. Every other original whose copy is in the project goes the same way, whichever contract the run makes yours, once no contract left at an id names it and none of the project's own contracts names it by its id: above, the run of the vault removes the original of the feed too, which only the original of the vault named. `--message-format json` lists the originals removed in `originals_removed`.
 
 Where the copy writes the address of the original's deployer, an owner for instance ([Importing a deployed contract](#importing-a-deployed-contract)), the output gives the line, where the import writes a `// lucidc import:` line above it; it gives the contracts of that address that are not yours too.
 
@@ -292,7 +293,7 @@ Nothing is written when:
 - a contract of the project has the name and another interface: rename it first;
 - the project does not compile, before or after.
 
-In the [playground](#in-the-playground), *Make it mine*, above the Lucid of a contract at its id, does the same and opens the copy.
+In the [playground](#in-the-playground), *Make it mine*, above the Lucid of a contract at its id, does the same and opens the copy. Each line of the copy that still names the original's deployer gets a note there, in the editor and in *Problems*, until that line is edited.
 
 ## In the playground
 

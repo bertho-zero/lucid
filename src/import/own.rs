@@ -15,7 +15,8 @@
 // as on chain. The entry of `A.n` stays while a contract left at its id, Lucid or Clarity, names
 // it; otherwise it goes, with its source in `deps/` and `out_dir/A.n.clar`, the Clarity
 // published for the id: the copy then takes its entry, its source moved. Its interface stays in
-// `deps/A.n.json`, which no entry lists, to compare with.
+// `deps/A.n.json`, which no entry lists, to compare with. So does every other original whose copy
+// is in the project already, as a fixpoint: one that goes keeps none of those that it names.
 //
 // The project compiles before and after, each copy with the interface of its id; otherwise
 // nothing is written. What still names the original's deployer in a copy is noted, not refused:
@@ -63,10 +64,13 @@ pub struct Note {
     pub principal: String,
     pub reason: &'static str,
 }
-// The project made yours, decided before anything is written: the files to write, the manifest
-// first, by their path from the folder of the manifest; the files to remove.
+// The project made yours, decided before anything is written: the originals that go, their
+// entries removed, those given first, then those whose copy was in the project already and that
+// no contract left at an id names any more; the files to write, the manifest first, by their path
+// from the folder of the manifest; the files to remove.
 pub struct Owned {
     pub made: Vec<Made>,
+    pub originals: Vec<String>,
     pub files: Vec<(String, Vec<u8>)>,
     pub removed: Vec<String>,
     pub rewritten: Vec<Rewritten>,
@@ -201,6 +205,20 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
             naming.push((name.to_owned(), named.into_iter().map(|(r, _)| r).collect()));
         }
     }
+    // A contract of the project's own names an original that is not given, which stays for it:
+    // the ids given, it calls by their names.
+    for c in &contracts {
+        let Some(contract) = (at_id(c).is_none())
+            .then(|| text_of(c, "name"))
+            .flatten()
+            .and_then(|name| built(&name))
+        else {
+            continue;
+        };
+        let named = fetch::references(&contract.built.program.text, None);
+        let named = (named.into_iter().map(|(r, _)| r)).filter(|r| !set.contains(r));
+        naming.push((contract.name.clone(), named.collect()));
+    }
     for d in &deps {
         let (Some(name), Some(source)) = (text_of(d, "name"), text_of(d, "source")) else {
             continue;
@@ -212,15 +230,20 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
         let named = fetch::references(&text, address);
         naming.push((name, named.into_iter().map(|(r, _)| r).collect()));
     }
-    // The originals that stay, each for the contracts left at their ids that name it: one given
-    // counts while its original stays.
+    // The originals that have a copy among the project's contracts: those given, and those whose
+    // copy is in the project already. Each stays for the contracts left at their ids that name it,
+    // one of them counting while its own original stays; the others go.
+    let copied: Vec<String> = (contracts.iter().filter_map(at_id))
+        .filter(|id| yours.contains(&split(id)))
+        .map(str::to_owned)
+        .collect();
     let mut kept: BTreeMap<String, Vec<String>> = BTreeMap::new();
     loop {
         let mut more = false;
-        for id in &set {
+        for id in &copied {
             let by: Vec<String> = (naming.iter())
                 .filter(|(n, named)| n != id && named.contains(id))
-                .filter(|(n, _)| !set.contains(n) || kept.contains_key(n))
+                .filter(|(n, _)| !copied.contains(n) || kept.contains_key(n))
                 .map(|(n, _)| n.clone())
                 .collect();
             if !by.is_empty() && kept.get(id) != Some(&by) {
@@ -232,6 +255,17 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
             break;
         }
     }
+    // The originals not given that go, their copy in the project already: each by its entry.
+    let freed: Vec<usize> = (contracts.iter().enumerate())
+        .filter(|(_, c)| {
+            at_id(c).is_some_and(|id| {
+                copied.iter().any(|k| k == id)
+                    && !set.iter().any(|k| k == id)
+                    && !kept.contains_key(id)
+            })
+        })
+        .map(|(index, _)| index)
+        .collect();
     // The Lucid files of the project, by their path from the folder of the manifest: those that
     // the build read.
     let base = key(&target.manifest)
@@ -353,6 +387,7 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
     let gone: BTreeSet<usize> = (made.iter().zip(&entries))
         .filter(|(m, _)| m.already && m.kept_for.is_empty())
         .map(|(_, (index, _))| *index)
+        .chain(freed.iter().copied())
         .collect();
     for index in gone.iter().rev() {
         let path = [manifest::key("contracts"), manifest::Step::Index(*index)];
@@ -380,7 +415,7 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
         .collect();
     // The sources at the ids that no entry lists any more, in `deps/`, removed.
     let mut removed: Vec<String> = vec![];
-    for (index, _) in &entries {
+    for index in entries.iter().map(|(index, _)| index).chain(&freed) {
         let source = source_of(&contracts[*index]);
         if source.starts_with("deps/") && !in_use.contains(&source) && !removed.contains(&source) {
             removed.push(source);
@@ -457,13 +492,22 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
             files.push((path.clone(), out.into_bytes()));
         }
     }
-    // The Clarity published for each id whose entry went.
+    // The originals that go, those given first, and the Clarity published for each.
+    let originals: Vec<String> = (made.iter())
+        .filter(|m| m.kept_for.is_empty())
+        .map(|m| m.id.clone())
+        .chain(
+            freed
+                .iter()
+                .filter_map(|i| at_id(&contracts[*i]).map(str::to_owned)),
+        )
+        .collect();
     let out_dir = serde_json::from_str::<Value>(&target.text)
         .ok()
         .and_then(|v| v["out_dir"].as_str().map(str::to_owned));
     if let Some(dir) = out_dir {
-        for m in made.iter().filter(|m| m.kept_for.is_empty()) {
-            let path = plain(&format!("{dir}/{}.clar", m.id));
+        for id in &originals {
+            let path = plain(&format!("{dir}/{id}.clar"));
             if target.read(&path).is_some() {
                 removed.push(path);
             }
@@ -497,6 +541,7 @@ pub fn own(target: &Target, ids: &[String]) -> Result<Owned, Failure> {
     }
     Ok(Owned {
         made,
+        originals,
         files,
         removed,
         rewritten,
@@ -698,6 +743,7 @@ pub fn json_report(owned: &Owned, manifest: &str, files: Value) -> Value {
         "compiler": manifest::VERSION,
         "manifest": manifest,
         "contracts": made,
+        "originals_removed": owned.originals,
         "files": files,
         "removed": owned.removed,
         "rewritten": rewritten,
@@ -744,6 +790,13 @@ pub fn human_report(owned: &Owned, manifest: &str) -> String {
                 words(&by)
             ));
         }
+    }
+    for id in (owned.originals.iter()).filter(|id| !owned.made.iter().any(|m| m.id == **id)) {
+        let name = id.split_once('.').expect("an id").1;
+        text.push_str(&format!(
+            "  {manifest}: the entry of `{id}` removed: `{name}` is its copy, and no contract left \
+             at an id names it\n"
+        ));
     }
     // Each file once, its ids in the order of their first line.
     let mut by_file: BTreeMap<&str, Vec<(usize, String)>> = BTreeMap::new();
@@ -967,13 +1020,19 @@ mod tests {
     }
     // The project of `files` once `owned` is written: its files, those removed left out.
     fn written(files: &[(&str, &str)], owned: &Owned) -> Target {
-        let mut all: Vec<(String, String)> = (files.iter())
+        let all: Vec<(String, String)> = (files.iter())
             .map(|(p, t)| {
                 (
                     p.replace("A.", &format!("{A}.")),
                     t.replace("'A", &format!("'{A}")),
                 )
             })
+            .collect();
+        project_of(applied(all, owned), owned)
+    }
+    // `files`, their addresses written whole, once `owned` is written.
+    fn applied(files: Vec<(String, String)>, owned: &Owned) -> Vec<(String, String)> {
+        let mut all: Vec<(String, String)> = (files.into_iter())
             .filter(|(p, _)| !owned.removed.contains(p))
             .collect();
         for (path, bytes) in &owned.files {
@@ -983,6 +1042,9 @@ mod tests {
                 None => all.push((path.clone(), text)),
             }
         }
+        all
+    }
+    fn project_of(all: Vec<(String, String)>, owned: &Owned) -> Target {
         let mut sources = Sources::closed();
         for (path, text) in &all {
             sources.open(Path::new(path), text.clone());
@@ -1156,6 +1218,119 @@ mod tests {
         );
         let noted: Vec<usize> = vault.notes.iter().map(|n| n.line).collect();
         assert_eq!(noted, [4]);
+        // The vault stays for the gate at its id, and the feed for the vault: none goes.
+        assert_eq!(
+            made(&vault),
+            [summary(
+                "vault",
+                "src/Vault.luc",
+                Some("deps/Vault.luc"),
+                false,
+                &["A.gate"]
+            )]
+        );
+        assert!(vault.originals.is_empty() && vault.removed.is_empty());
+        // Then the gate, which frees the vault, which frees the feed: the three originals go, with
+        // their sources and the Clarity published for the vault.
+        let all: Vec<(String, String)> = (files.iter())
+            .map(|(p, t)| {
+                (
+                    p.replace("A.", &format!("{A}.")),
+                    t.replace("'A", &format!("'{A}")),
+                )
+            })
+            .collect();
+        let feed_vault = applied(applied(all, &feed), &vault);
+        let gate = own(&project_of(feed_vault, &vault), &ids(&["A.gate"])).unwrap();
+        let gone: Vec<String> = gate.originals.iter().map(|o| o.replace(A, "A")).collect();
+        assert_eq!(gone, ["A.gate", "A.vault", "A.feed"]);
+        assert_eq!(
+            gate.removed,
+            [
+                "deps/Gate.luc".to_owned(),
+                "deps/Vault.luc".into(),
+                "deps/Feed.luc".into(),
+                format!("contracts/{A}.vault.clar")
+            ]
+        );
+        assert_eq!(
+            file(&gate, "lucid.json"),
+            "{\n  \"out_dir\": \"contracts\",\n  \"contracts\": [\n    { \"name\": \"main\", \"source\": \"src/Main.luc\" },\n    { \"name\": \"gate\", \"source\": \"src/Gate.luc\" },\n    { \"name\": \"feed\", \"source\": \"src/Feed.luc\" },\n    { \"name\": \"vault\", \"source\": \"src/Vault.luc\" }\n  ]\n}\n"
+        );
+        assert_eq!(
+            file(&gate, "src/Gate.luc"),
+            GATE.replace("'A.vault", ".vault")
+        );
+        assert!(human_report(&gate, "lucid.json").replace(A, "A").contains(
+            "  lucid.json: the entry of `A.vault` removed: `vault` is its copy, and no contract left at an id names it\n  lucid.json: the entry of `A.feed` removed: `feed` is its copy, and no contract left at an id names it\n"
+        ));
+        assert_eq!(
+            json_report(&gate, "lucid.json", json!([]))["originals_removed"],
+            json!([
+                format!("{A}.gate"),
+                format!("{A}.vault"),
+                format!("{A}.feed")
+            ])
+        );
+    }
+
+    // The feed, which the vault at its id names, then the vault, which no contract left at its id
+    // names: the vault goes, and the feed with it, which nothing at an id names then.
+    #[test]
+    fn an_original_that_nothing_names_goes_whichever_run() {
+        let mut files = project();
+        let manifest = MANIFEST.replace(
+            ",\n    { \"name\": \"A.gate\", \"source\": \"deps/Gate.luc\" }",
+            "",
+        );
+        files[0].1 = &manifest;
+        files.retain(|(p, _)| *p != "deps/Gate.luc");
+        let feed = own(&target(&files), &ids(&["A.feed"])).unwrap();
+        assert_eq!(made(&feed)[0].4, ["A.vault"]);
+        assert!(feed.originals.is_empty());
+        let vault = own(&written(&files, &feed), &ids(&["A.vault"])).unwrap();
+        assert_eq!(
+            made(&vault),
+            [summary(
+                "vault",
+                "src/Vault.luc",
+                Some("deps/Vault.luc"),
+                false,
+                &[]
+            )]
+        );
+        let gone: Vec<String> = vault.originals.iter().map(|o| o.replace(A, "A")).collect();
+        assert_eq!(gone, ["A.vault", "A.feed"]);
+        assert_eq!(
+            vault.removed,
+            [
+                "deps/Vault.luc".to_owned(),
+                "deps/Feed.luc".into(),
+                format!("contracts/{A}.vault.clar")
+            ]
+        );
+        assert_eq!(
+            file(&vault, "lucid.json"),
+            "{\n  \"out_dir\": \"contracts\",\n  \"contracts\": [\n    { \"name\": \"main\", \"source\": \"src/Main.luc\" },\n    { \"name\": \"vault\", \"source\": \"src/Vault.luc\" },\n    { \"name\": \"feed\", \"source\": \"src/Feed.luc\" }\n  ]\n}\n"
+        );
+        assert_eq!(
+            file(&vault, "src/Vault.luc"),
+            VAULT
+                .replace("'A.feed", ".feed")
+                .replace("who == 'A.vault", "who == .vault")
+        );
+        // A contract of the project's own that names the feed by its id calls the original, which
+        // stays for it.
+        let main = MAIN.replace("vault.price()", "'A.feed.get_price()");
+        let named = written(&files, &feed).with_file("src/Main.luc", &main);
+        let vault = own(&named, &ids(&["A.vault"])).unwrap();
+        let gone: Vec<String> = vault.originals.iter().map(|o| o.replace(A, "A")).collect();
+        assert_eq!(gone, ["A.vault"]);
+        assert_eq!(
+            file(&vault, "src/Main.luc"),
+            main.replace("'A.vault", ".vault")
+        );
+        assert!(file(&vault, "lucid.json").contains("\"A.feed\""));
     }
 
     // A Clarity dependency that names a contract keeps its original, as on chain.

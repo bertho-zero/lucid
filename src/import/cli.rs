@@ -560,7 +560,9 @@ The contracts at an id are left as they are: they call the originals, as on chai
 entry of the original stays while a contract left at its id, Lucid or Clarity, names it;
 otherwise the copy takes it, its source moves from deps/ to src/, and the Clarity published
 for the id, out_dir/ADDRESS.name.clar, is removed. Its interface stays in
-deps/ADDRESS.name.json, to compare with.
+deps/ADDRESS.name.json, to compare with. Every other original whose copy is a contract of
+the project, the same name and the same interface, goes the same way once no contract left
+at an id names it.
 
 Refused, and nothing is written: an id that the project does not hold in Lucid; a name
 that a dependency of the project has, or a contract of another interface. The project

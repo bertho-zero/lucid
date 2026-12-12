@@ -33,10 +33,12 @@
 //      made yours, what `lucidc import` writes in a new project but the lines of its address
 //      notes, which it lists, the same Clarity built by Clarinet and called from the main
 //      contract; the feed alone, a copy, its original kept for the vault at its id, which still
-//      calls it, built and called; then the vault, whose copy calls the feed's, and the feed
-//      again, the copy already, its original gone, built and called; the launcher that calls back
+//      calls it, built and called; then the vault, whose copy calls the feed's, the two originals
+//      gone, the feed's that no contract left at an id names then, built and called; the
+//      launcher that calls back
 //      the market of a new project, both converted at their ids, made yours: a copy that calls
-//      the visitor's market, the originals kept and untouched, built and called.
+//      the visitor's market, the two originals, which name each other only, gone, built and
+//      called.
 //
 // Usage: node import.mjs [cases|corpus|command]: the three parts, or one.
 import assert from 'node:assert/strict';
@@ -778,9 +780,9 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
   // original called. Then the vault: its entry renamed, its source moved to src/, as no contract
   // left at its id names it, the copy of the feed written by its name in it, its id written by its
   // name in the main contract, the Clarity published for it removed, the pool of the original's
-  // deployer noted. Then the feed again: the copy already, the original, which nothing at an id
-  // names any more, removed. Built with Clarinet, both deployed from the simnet's deployer, and
-  // called: the results of the originals.
+  // deployer noted; and the original of the feed, which no contract left at an id names then, its
+  // copy in the project, removed with it. Built with Clarinet, both deployed from the simnet's
+  // deployer, and called: the results of the originals.
   const intoTree = () => Object.fromEntries(readdirSync(into, {recursive: true, withFileTypes: true})
     .filter(e => e.isFile() && !join(e.parentPath, e.name).startsWith(join(into, 'build')))
     .map(e => [join(e.parentPath, e.name), readFileSync(join(e.parentPath, e.name), 'utf8')]));
@@ -809,19 +811,12 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
   assert.equal(vaultMine.stdout, `lucid.json: ${id('vault')} made yours
   lucid.json: \`${id('vault')}\` renamed \`vault\`, its source src/Vault.luc
   src/Vault.luc: moved from deps/Vault.luc
+  lucid.json: the entry of \`${id('feed')}\` removed: \`feed\` is its copy, and no contract left at an id names it
   src/Main.luc: \`'${id('vault')}\` written \`.vault\` at line 1
   src/Vault.luc: \`'${id('feed')}\` written \`.feed\` at line 24; \`'${id('vault')}\` written \`.vault\` at line 32
-  removed: deps/Vault.luc, contracts/${id('vault')}.clar
+  removed: deps/Vault.luc, deps/Feed.luc, contracts/${id('vault')}.clar, contracts/${id('feed')}.clar
   src/Vault.luc: \`${id('pool')}\`, at line 28: a contract of the original's deployer: a copy deployed from another address still names the one deployed there
 \`lucidc build\` deploys \`vault\` from the address of the project's deployer, and the project's own contracts call it; on chain, the original stays as deployed.
-`);
-  const feedAgain = inProject(['own', id('feed')]);
-  assert.equal(feedAgain.status, 0, feedAgain.stderr);
-  assert.equal(feedAgain.stdout, `lucid.json: ${id('feed')} made yours
-  lucid.json: \`feed\`, src/Feed.luc, has the interface of \`${id('feed')}\`: it is its copy already
-  lucid.json: the entry of \`${id('feed')}\` removed
-  removed: deps/Feed.luc, contracts/${id('feed')}.clar
-\`lucidc build\` deploys \`feed\` from the address of the project's deployer, and the project's own contracts call it; on chain, the original stays as deployed.
 `);
   assert.equal(readFileSync(join(into, 'lucid.json'), 'utf8'), `{
   "lucidc": "${version}",
@@ -848,9 +843,10 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
   assert.equal(read(ours, 'vault', 'price'), '(ok u100)');
   assert.equal(read(ours, 'vault', 'is-self', [principalCV(`${ours.deployer}.vault`)]), 'true');
   assert.equal(read(ours, 'main', 'age'), read(ours, 'vault', 'age'));
-  // Refused: the ids of the project no longer, a Clarity dependency, and the arguments.
+  // Refused: the ids that the project no longer holds, and the arguments.
   for (const [args, message] of [
     [['own', id('vault')], `\`${id('vault')}\` is not a contract of lucid.json: \`lucidc own\` makes yours a contract that the project holds in Lucid at its id; \`lucidc import ${id('vault')} --into lucid.json\` converts a dependency there`],
+    [['own', id('feed')], `\`${id('feed')}\` is not a contract of lucid.json: \`lucidc own\` makes yours a contract that the project holds in Lucid at its id; \`lucidc import ${id('feed')} --into lucid.json\` converts a dependency there`],
     [['own'], '`lucidc own` takes the id of each contract to make yours, ADDRESS.name'],
     [['own', id('vault'), '--into', 'x'], 'unknown argument for own `--into`'],
   ]) {
@@ -917,10 +913,9 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
   // Made yours where its dependency calls the original back (step 22e): the project of the
   // market, its dependencies converted at their ids, the launcher then the market, as the
   // playground's Convert all to Lucid converts them; the launcher made yours: a copy, which calls
-  // the market of the project, the copy already, of the same interface; the launcher at its id
-  // stays for the market at its id, which names it, and both untouched. Built with Clarinet and
-  // called: the copy and the original, the results of the originals. Then the market: the
-  // project's, its copy already, the original kept for the launcher at its id, which calls it.
+  // the market of the project, the copy already, of the same interface. The two originals name
+  // each other and nothing else at an id names them: both go, their sources in deps/ with them.
+  // Built with Clarinet and called: the copy, the results of the original.
   const marketOwn = join(here, 'market-own');
   cpSync(join(here, 'market'), marketOwn, {recursive: true});
   for (const name of ['launcher', 'market']) {
@@ -931,24 +926,20 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
   const launcherMine = run(['own', id('launcher'), '--message-format', 'json'], marketOwn);
   assert.equal(launcherMine.status, 0, launcherMine.stderr);
   const launcherReport = JSON.parse(launcherMine.stdout);
-  assert.deepEqual(launcherReport.contracts, [{id: id('launcher'), name: 'launcher', source: 'src/Launcher.luc', copied_from: 'deps/Launcher.luc', already: false, kept_for: [id('market')]}]);
-  assert.deepEqual([launcherReport.files, launcherReport.removed], [['lucid.json', 'src/Launcher.luc', 'src/Market.luc'], []]);
+  assert.deepEqual(launcherReport.contracts, [{id: id('launcher'), name: 'launcher', source: 'src/Launcher.luc', copied_from: 'deps/Launcher.luc', already: false, kept_for: []}]);
+  assert.deepEqual(launcherReport.originals_removed, [id('launcher'), id('market')]);
+  assert.deepEqual([launcherReport.files, launcherReport.removed], [['lucid.json', 'src/Launcher.luc', 'src/Market.luc'], ['deps/Launcher.luc', 'deps/Market.luc']]);
+  assert.deepEqual(manifestOf(marketOwn).contracts, [{name: 'market', source: 'src/Market.luc'}, {name: 'launcher', source: 'src/Launcher.luc'}]);
   assert.equal(readFileSync(join(marketOwn, 'src', 'Launcher.luc'), 'utf8'), atTheirIds['deps/Launcher.luc'].replaceAll(`'${id('market')}`, '.market'));
   assert.equal(readFileSync(join(marketOwn, 'src', 'Market.luc'), 'utf8'), atTheirIds['src/Market.luc'].replaceAll(`'${id('launcher')}`, '.launcher'));
-  for (const path of ['deps/Launcher.luc', 'deps/Market.luc']) assert.equal(readFileSync(join(marketOwn, path), 'utf8'), atTheirIds[path], path);
+  assert.deepEqual(readdirSync(join(marketOwn, 'deps')).sort(), [`${id('launcher')}.json`, `${id('market')}.json`]);
   const launcherBuilt = run(['build', '--clarinet', clarinet], marketOwn);
   assert.equal(launcherBuilt.status, 0, launcherBuilt.stdout + launcherBuilt.stderr);
   const launcherVm = await initSimnet(launcherBuilt.stdout.trim(), true, {trackCosts: false, trackCoverage: false});
   assert.equal(compared(launcherVm.getContractsInterfaces().get(`${launcherVm.deployer}.launcher`)), compared(faces.get('launcher')));
-  assert.equal(read(launcherVm, 'launcher', 'reserve'), '(ok u10)');
-  assert.equal(read(launcherVm, id('launcher'), 'reserve'), '(ok u10)');
+  assert.equal(read(launcherVm, 'launcher', 'reserve'), read(originals, 'launcher', 'reserve'));
   assert.equal(read(launcherVm, 'market', 'is-launcher', [principalCV(`${launcherVm.deployer}.launcher`)]), 'true');
-  const marketMine = run(['own', id('market')], marketOwn);
-  assert.equal(marketMine.status, 0, marketMine.stderr);
-  assert.ok(marketMine.stdout.startsWith(`lucid.json: ${id('market')} made yours
-  lucid.json: \`market\`, src/Market.luc, has the interface of \`${id('market')}\`: it is its copy already
-  lucid.json: \`${id('market')}\` stays at its id: \`${id('launcher')}\` names it
-`), marketMine.stdout);
+  assert.ok(!launcherVm.getContractsInterfaces().has(id('launcher')) && !launcherVm.getContractsInterfaces().has(id('market')));
 
   // Arguments refused, and the help.
   for (const [args, message] of [
@@ -977,8 +968,8 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
     'a file of a project converted under its name, one that it does not list from another folder, 3 refusals; ' +
     'a contract that its dependency calls back, kept among the dependencies and built offline, and converted into a project at its id, not kept; 6 arguments refused; ' +
     'lucidc own: the contract converted at its id made what lucidc import writes in a new project, its address notes listed, the same Clarity built with Clarinet and called; ' +
-    'the feed alone, a copy, its original kept for the vault at its id, built with Clarinet and both called; then the vault, its copy calling the feed\'s, and the feed again, the copy already, its original removed, built with Clarinet and called; ' +
-    'the launcher that calls back the market of a new project made yours, a copy calling the visitor\'s market, the originals kept, built with Clarinet and both called; 3 refusals');
+    'the feed alone, a copy, its original kept for the vault at its id, built with Clarinet and both called; then the vault, its copy calling the feed\'s, both originals removed, built with Clarinet and called; ' +
+    'the launcher that calls back the market of a new project made yours, a copy calling the visitor\'s market, the two originals removed, built with Clarinet and called; 4 refusals');
 }
 
 const part = process.argv[2];

@@ -72,6 +72,7 @@
 .pg-count { font-weight: 600; }
 .pg-count[data-severity='error'] { color: var(--lx-err); }
 .pg-count[data-severity='warning'] { color: var(--lx-warn); }
+.pg-count[data-severity='info'] { color: var(--lx-brand-strong); }
 .pg-tab { font: 600 0.8125rem/1 var(--lx-font); color: var(--lx-ink-3); padding: 12px 6px 11px; border: 0; border-bottom: 2px solid transparent; background: none; white-space: nowrap; cursor: default; }
 button.pg-tab { cursor: pointer; }
 .pg-tab[aria-selected='true'] { color: var(--lx-ink); border-bottom-color: var(--lx-brand); }
@@ -202,6 +203,8 @@ button.pg-tab:hover { color: var(--lx-ink); }
 .pg-mark { text-decoration: underline wavy; text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
 .pg-mark--error { text-decoration-color: var(--lx-err); }
 .pg-mark--warning { text-decoration-color: var(--lx-warn); }
+/* A note (step 22f), not a fault: a dotted line in the page's accent, where a fault waves. */
+.pg-mark--info { text-decoration-style: dotted; text-decoration-thickness: 2px; text-decoration-color: var(--lx-brand); }
 .pg-mark--end { display: inline-block; width: 1ch; }
 /* The width of a character of the editor, measured off the window. */
 .pg-probe { position: fixed; top: 0; right: 100%; padding: 0; visibility: hidden; pointer-events: none; }
@@ -278,6 +281,7 @@ button.pg-tab:hover { color: var(--lx-ink); }
 code.pg-prule__name { font: 600 0.75rem var(--lx-mono); }
 .pg-prule--error :is(.pg-sevicon, .pg-prule__name) { color: var(--lx-err); }
 .pg-prule--warning :is(.pg-sevicon, .pg-prule__name) { color: var(--lx-warn); }
+.pg-prule--info :is(.pg-sevicon, .pg-prule__name) { color: var(--lx-brand-strong); }
 .pg-prule__n { flex: none; font-size: 0.75rem; color: var(--lx-ink-2); font-variant-numeric: tabular-nums; }
 .pg-prule__msg { flex: 1 1 0; min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; color: var(--lx-ink); }
 .pg-prule__msg code { font-size: 0.75rem; }
@@ -291,6 +295,7 @@ code.pg-prule__name { font: 600 0.75rem var(--lx-mono); }
 .pg-ploc__mark { text-decoration: underline wavy; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
 .pg-prule--error .pg-ploc__mark { text-decoration-color: var(--lx-err); }
 .pg-prule--warning .pg-ploc__mark { text-decoration-color: var(--lx-warn); }
+.pg-prule--info .pg-ploc__mark { text-decoration-style: dotted; text-decoration-color: var(--lx-brand); }
 .pg-help { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--lx-rule-strong); border-radius: 50%; font-size: 0.75rem; font-weight: 600; color: var(--lx-ink-2); text-decoration: none; }
 .pg-help:hover { color: var(--lx-ink); background: var(--lx-bg); }
 .pg-prule__head .pg-btn { flex: none; }

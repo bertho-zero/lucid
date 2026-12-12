@@ -59,7 +59,8 @@
 // *Make it mine* (v0.22, step 22f), in the head of the editor on the Lucid of a contract at an id,
 // makes a copy of it the project's own as `lucidc own` makes it (`lucid_own`): deployed from the
 // project's address under its name, called by the project's own contracts, the original left at
-// its id for the contracts at their ids that name it; *Undo* gives the project back.
+// its id for the contracts at their ids that name it; *Undo* gives the project back. What still
+// names the original's deployer in the copy is a note at its line, in the editor and in Problems.
 //
 // What an action gave is said on one line under the bar, which every action replaces (v0.17, step
 // 17k): one line, in the ink of the page for what was done, warn or error for what was not; a
@@ -146,7 +147,9 @@ let data, lucidc, lines;
 // conversion wrote, by path, each with the hash of its text then, whose warnings are lints on the
 // original while the text is the same (step 17l). A project made by a conversion from an id holds
 // how, `convert`: `{id, deps, hash}`, the hash of its changes then, its link while they are the same.
-const state = { example: null, project: null, files: new Map(), active: null, origin: 'example', out: null, shown: [], tab: null, verdict: null, check: null, checkStatus: 'idle', plan: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, message: null, link: null, linkPending: false, refusal: null, unsaved: null, ready: false, converted: {} };
+// `notes`: what *Make it mine* noted in the copies, by path, each file's text then and its notes,
+// `{text, notes: [{line, principal, kind, reason}]}`, until their line changes (step 22f).
+const state = { notes: null, example: null, project: null, files: new Map(), active: null, origin: 'example', out: null, shown: [], tab: null, verdict: null, check: null, checkStatus: 'idle', plan: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, message: null, link: null, linkPending: false, refusal: null, unsaved: null, ready: false, converted: {} };
 window.__playground = state;
 
 const ms = t => (t < 10 ? t.toFixed(1) : Math.round(t)) + ' ms';
@@ -479,7 +482,7 @@ function changed() {
 }
 // What an action that removes something keeps, to undo it.
 function snapshot() {
-  return { files: new Map([...state.files].map(([p, f]) => [p, { ...f }])), active: state.active, origin: state.origin, stored: readStored(storedKey()), example: state.example, project: state.project, converted: { ...state.converted } };
+  return { files: new Map([...state.files].map(([p, f]) => [p, { ...f }])), active: state.active, origin: state.origin, stored: readStored(storedKey()), example: state.example, project: state.project, converted: { ...state.converted }, notes: state.notes && structuredClone(state.notes) };
 }
 // The warnings of the last build in the files as a conversion wrote them: lints on the original,
 // which the conversion keeps as they were (step 17l).
@@ -491,6 +494,7 @@ function undo() {
   state.files = s.files;
   state.origin = s.origin;
   state.converted = s.converted;
+  state.notes = s.notes;
   state.project = s.project;
   state.message = null;
   store(storedKey(), s.stored);
@@ -515,14 +519,47 @@ function charToUnit(text, column) {
   return units + Math.max(0, column - chars);
 }
 const fileOf = d => (d.file ? plain(d.file) : null);
-// The problems shown: a conversion refused, then those of the last build.
-const problemsOf = () => (state.refusal ? [state.refusal, ...(state.out?.diagnostics ?? [])] : state.out?.diagnostics ?? []);
+// The problems shown: a conversion refused, then those of the last build, then the notes of
+// *Make it mine*.
+const problemsOf = () => [...(state.refusal ? [state.refusal] : []), ...(state.out?.diagnostics ?? []), ...notesShown()];
+// The notes of *Make it mine* where their line is as it was (step 22f): an edit of a file keeps
+// the notes of the lines above and below what it changed, those below moved with it, and drops
+// those of the lines that it changed; a file removed drops its notes. Each a problem of the lowest
+// severity, `info`, at the principal that it is about in its line.
+function notesShown() {
+  if (!state.notes) return [];
+  const shown = [];
+  for (const [path, at] of Object.entries(state.notes)) {
+    const text = textOf(path);
+    if (text === undefined) { delete state.notes[path]; continue; }
+    if (text !== at.text) {
+      const a = at.text.split('\n'), b = text.split('\n');
+      let top = 0, end = 0;
+      while (top < a.length && top < b.length && a[top] === b[top]) top++;
+      while (end < a.length - top && end < b.length - top && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+      at.notes = at.notes.flatMap(n => (n.line <= top ? [n] : n.line > a.length - end ? [{ ...n, line: n.line + b.length - a.length }] : []));
+      at.text = text;
+    }
+    const rows = text.split('\n');
+    for (const n of at.notes) shown.push(noteProblem(path, rows[n.line - 1] ?? '', n));
+  }
+  return shown;
+}
+const columnAt = (row, unit) => [...row.slice(0, unit)].length + 1;
+function noteProblem(file, row, { line, principal, kind, reason }) {
+  // `'SP…` alone, or `'SP….name` whole; the line itself when it is not there.
+  const found = new RegExp(`'${principal.replace(/[.]/g, '\\.')}${kind === 'address' ? '(?![\\w.])' : '(?![\\w-])'}`).exec(row);
+  const indent = row.length - row.trimStart().length;
+  const [from, to] = found ? [found.index, found.index + found[0].length] : [indent, row.trimEnd().length];
+  const message = kind === 'address' ? reason : `\`${principal}\`, ${reason}`;
+  return { severity: 'info', origin: 'own', file, message, range: { start: { line, column: columnAt(row, from) }, end: { line, column: columnAt(row, to) } } };
+}
 function marksOf(diagnostics, file, source) {
   const rows = source.split('\n');
   const marks = [];
   for (const d of diagnostics) {
     if (!d.range || fileOf(d) !== file) continue;
-    const kind = d.severity === 'error' ? 'error' : 'warning';
+    const kind = d.severity === 'error' || d.severity === 'info' ? d.severity : 'warning';
     const { start, end } = d.range;
     for (let line = start.line; line <= end.line; line++) {
       const text = rows[line - 1] ?? '';
@@ -803,7 +840,7 @@ function problemsAt(at, caret) {
   return problemsOf().filter(d => d.range && fileOf(d) === state.active)
     .map(d => ({ d, from: offsetOf(text, d.range.start), to: offsetOf(text, d.range.end) }))
     .filter(({ from, to }) => (to <= from ? at === from : from <= at && (caret ? at <= to : at < to)))
-    .sort((a, b) => (b.d.severity === 'error') - (a.d.severity === 'error'))
+    .sort((a, b) => rank(a.d) - rank(b.d))
     .filter(({ d }) => {
       const key = `${d.severity}\n${d.name ?? d.origin}\n${d.message}`;
       return !seen.has(key) && seen.add(key);
@@ -813,7 +850,7 @@ function problemsAt(at, caret) {
 // `?` to its section of Warnings; and as a screen reader is told it.
 const problemHtml = ({ d }) => `<li class="pg-hover__problem pg-prule--${esc(d.severity)}">${ICONS[d.severity] ?? ''}`
   + `<p class="pg-hover__said"><span class="pg-sr">${esc(d.severity)}: </span>${ruleName(d)} ${inline(d.message)}</p>${helpLink(d)}</li>`;
-const problemSaid = ({ d }) => `${d.severity}: ${d.name ?? (d.origin === 'clarinet' ? 'Clarinet' : d.origin)}, ${bare(d.message).replace(/[^.]$/, '$&.')}`;
+const problemSaid = ({ d }) => `${d.severity}: ${d.name ?? originName(d)}, ${bare(d.message).replace(/[^.]$/, '$&.')}`;
 // The hover at an offset: `pointer` after a pause over it, `key` at the caret. The problems there,
 // then, in a Lucid file, what the name there is.
 function showHover(at, how) {
@@ -1078,7 +1115,7 @@ function problemsByFile() {
   const found = new Map();
   for (const d of problemsOf()) {
     const file = fileOf(d);
-    if (!file) continue;
+    if (!file || d.severity === 'info') continue;
     const c = found.get(file) ?? { errors: 0, warnings: 0, lints: asConverted(file) };
     c[d.severity === 'error' ? 'errors' : 'warnings']++;
     found.set(file, c);
@@ -2190,8 +2227,9 @@ convertAllButton.addEventListener('click', () => convertDependencies());
 // project's own, deployed from its address under its name, as `lucidc own` makes it, by the
 // compiler (`lucid_own`), at once. The files written and removed, the editor on the copy, and
 // *Undo*, which gives the project back; the message says when the original stays at its id, for
-// the contracts left at their ids that name it. A refusal on the message line, in the module's
-// words, what to do in the page's.
+// the contracts left at their ids that name it, and counts the lines of the notes, each at its
+// line of the copy in the editor and in Problems (`notesShown`). A refusal on the message line,
+// in the module's words, what to do in the page's.
 // The ids of the contract whose Lucid `path` holds at an id, or null.
 function ownable(path) {
   const entry = lists().get(path);
@@ -2219,23 +2257,11 @@ function ownSaid(message, agent = false) {
     .replace(/`lucidc import \S+ --into lucid\.json`/g, into)
     .replace(/`lucidc own`/g, agent ? 'lucid_playground_own' : 'Make it mine');
 }
-// What the notes of `out` say on the message line: by file, or `it` for one contract, each
-// principal of the original's deployer still named, at its lines; the files are in the list.
-function ownNotes(out) {
-  const files = new Map();
-  for (const n of out.notes) {
-    const at = files.get(n.file) ?? files.set(n.file, new Map()).get(n.file);
-    const what = n.kind === 'address' ? 'its address' : n.principal;
-    (at.get(what) ?? at.set(what, []).get(what)).push(n.line);
-  }
-  const lines = l => (l.length === 1 ? `line ${l[0]}` : `lines ${l.slice(0, -1).join(', ')} and ${l.at(-1)}`);
-  const one = new Set(out.contracts.map(c => c.source)).size === 1;
-  return [...files].map(([file, at]) => `; ${one ? 'it' : file} still names its original's deployer: ${[...at].map(([what, l]) => `${what} at ${lines(l)}`).join(', ')}`).join('');
-}
 const listedWords = words => (words.length < 3 ? words.join(' and ') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`);
-// What `out` made yours, for the message line: each contract by its name; a contract of the
-// project that was its copy already; each original that stays at its id, the first contract left
-// at its id that names it and how many others; the notes.
+// What `out` made yours, for the message line, one line: each contract by its name; a contract of
+// the project that was its copy already; each original that stays at its id, the first contract
+// left at its id that names it and how many others; how many lines of the copies still name the
+// original's deployer, each a note at its line, which Problems lists.
 function ownMade(out, agent) {
   const one = out.contracts.length === 1;
   const lead = `${agent ? 'An agent made' : 'Made'} ${listedWords(out.contracts.map(c => c.name))} yours`;
@@ -2244,8 +2270,10 @@ function ownMade(out, agent) {
     const others = c.kept_for.length - 1;
     return `; the original${one ? '' : ` of ${c.name}`} stays at its id, named by ${c.kept_for[0]}${others ? ` and ${counted(others, 'other')}` : ''}`;
   });
-  const where = one && already.length ? '' : ', deployed from your address';
-  return `${lead}${where}${already.join('')}${kept.join('')}${ownNotes(out)}.`;
+  const lines = new Set(out.notes.map(n => `${n.file}\n${n.line}`)).size;
+  const whose = new Set(out.notes.map(n => n.file)).size > 1 ? "their originals' deployers" : "its original's deployer";
+  const noted = lines ? `; ${counted(lines, 'line')} still ${lines === 1 ? 'names' : 'name'} ${whose}: Problems lists ${lines === 1 ? 'it' : 'them'}` : '';
+  return `${lead}${already.join('')}${kept.join('')}${noted}.`;
 }
 // The contracts made yours, written in the page: `out.files`, `out.removed`, the Lucid that a
 // conversion wrote still marked as such in its copy (`converted`); the editor on the copy of the
@@ -2266,6 +2294,15 @@ function applyOwn(out, { agent = false } = {}) {
     else state.files.set(path, { text, start: 0, end: 0, scroll: 0, left: 0 });
   }
   state.converted = converted;
+  // The notes of the copies made now, at their lines, in place of those of these files before.
+  const notes = { ...(state.notes && structuredClone(state.notes)) };
+  for (const path of new Set(out.contracts.map(c => c.source))) {
+    if (!state.files.has(path)) continue;
+    const here = out.notes.filter(n => n.file === path).map(({ line, principal, kind, reason }) => ({ line, principal, kind, reason }));
+    if (here.length) notes[path] = { text: textOf(path), notes: here };
+    else delete notes[path];
+  }
+  state.notes = Object.keys(notes).length ? notes : null;
   const copy = out.contracts.find(c => shown.includes(c.id))?.source;
   const active = (agent || !copy) && state.files.has(kept.active) ? kept.active : copy ?? out.contracts[0].source;
   state.active = null;
@@ -2394,13 +2431,20 @@ const CHEVRON = '<svg class="pg-chev" viewBox="0 0 16 16" aria-hidden="true"><pa
 const ICONS = {
   error: '<svg class="pg-sevicon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m5.7 5.7 4.6 4.6m0-4.6-4.6 4.6"/></svg>',
   warning: '<svg class="pg-sevicon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.3 14.2 13.2H1.8Z"/><path d="M8 6.5v3.2m0 1.8v.2"/></svg>',
+  info: '<svg class="pg-sevicon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.8m0-6v.2"/></svg>',
 };
+// The errors first, then the warnings, then the notes.
+const RANK = { error: 0, warning: 1, info: 2 };
+const rank = d => RANK[d.severity] ?? 1;
+// What made a problem, when it has no name: Clarinet, *Make it mine*, or a stage of lucidc.
+const ORIGINS = { clarinet: 'Clarinet', own: 'Make it mine' };
+const originName = d => ORIGINS[d.origin] ?? d.origin;
 // A warning's section of Warnings, on this site: the address that its diagnostic gives, `url`,
 // read from the site's root.
 const helpHref = url => { const u = new URL(url); return '..' + u.pathname.replace(/^\/lucid/, '') + u.hash; };
 // The rule of a problem, as Problems and the hover name it: a warning by its name, as code, an
 // error by the stage that refused it; and `?`, to the warning's section of Warnings in a new tab.
-const ruleName = d => (d.name ? `<code class="pg-prule__name">${esc(d.name)}</code>` : `<span class="pg-prule__name">${esc(d.origin === 'clarinet' ? 'Clarinet' : d.origin)}</span>`);
+const ruleName = d => (d.name ? `<code class="pg-prule__name">${esc(d.name)}</code>` : `<span class="pg-prule__name">${esc(originName(d))}</span>`);
 const helpLink = d => (d.name && d.url ? `<a class="pg-help" href="${esc(helpHref(d.url))}" ${NEW_TAB} title="${esc(d.name)}, in Warnings and lints (opens in a new tab)" aria-label="${esc(d.name)}, in Warnings and lints, opens in a new tab">?</a>` : '');
 // The line of a file at a place, without its indentation, the range marked; from just before the
 // range when it starts far in.
@@ -2426,7 +2470,7 @@ function paintProblems() {
     if (d.severity === 'error') f.errors++;
   });
   const place = i => (all[i].range ? all[i].range.start.line * 1e6 + all[i].range.start.column : 0);
-  const worse = (a, b) => (b.d.severity === 'error') - (a.d.severity === 'error') || place(a.at[0]) - place(b.at[0]);
+  const worse = (a, b) => rank(a.d) - rank(b.d) || place(a.at[0]) - place(b.at[0]);
   let n = 0;
   const rule = (f, r, rows) => {
     const { d } = r;
@@ -2470,7 +2514,7 @@ function paintProblems() {
   head.title = lints ? `${counted(lints, 'lint')} on the original, whose code the conversion keeps as it was` : '';
   const count = $('[data-problems-count]');
   count.textContent = all.length ? String(all.length) : '';
-  count.dataset.severity = all.some(d => d.severity === 'error') ? 'error' : all.length ? 'warning' : '';
+  count.dataset.severity = all.length ? ['error', 'warning', 'info'][Math.min(...all.map(rank))] : '';
   $('[data-problems-empty]').hidden = all.length > 0;
 }
 // A group folded or unfolded, kept so for the next builds.
@@ -3191,6 +3235,7 @@ function open(example, { changes = null, active = null, origin = 'example', proj
   state.project = project;
   state.origin = origin;
   state.converted = { ...converted };
+  state.notes = null;
   // What the page said of the last one: its message, its link, a write refused (step 17k).
   Object.assign(state, { message: null, link: null, unsaved: null });
   state.tab = null;
@@ -3443,7 +3488,7 @@ const quoted = paths => paths.map(p => `\`${p}\``).join(', ');
 // The problems of the last build, Clarinet's once it has validated it: the errors, then the
 // warnings, the first 50.
 function reported() {
-  const all = problemsOf();
+  const all = problemsOf().filter(d => d.severity !== 'info');
   const errors = all.filter(d => d.severity === 'error'), warnings = all.filter(d => d.severity !== 'error');
   const listed = [...errors, ...warnings];
   return { ok: state.out.contracts.length > 0 && !errors.length, errors: errors.length, warnings: warnings.length, diagnostics: listed.slice(0, DIAGNOSTICS), omitted: Math.max(0, listed.length - DIAGNOSTICS) };

@@ -419,15 +419,15 @@ try {
   const owned = await owning({ ids: [FEED, ORACLE] });
   assert.deepEqual(owned.made, [{ id: FEED, name: 'price-feed', source: 'src/PriceFeed.luc', already: false }, { id: ORACLE, name: 'price-oracle', source: 'src/PriceOracle.luc', already: false }]);
   assert.deepEqual([owned.kept, owned.notes], [[], []]);
-  assert.equal(owned.message, 'An agent made price-feed and price-oracle yours, deployed from your address.');
+  assert.equal(owned.message, 'An agent made price-feed and price-oracle yours.');
   assert.ok(owned.files['src/PriceFeed.luc'] && !owned.files['deps/PriceFeed.luc'] && /"name": "price-feed"/.test(owned.files['lucid.json']), JSON.stringify(Object.keys(owned.files)));
   assert.equal(await page.locator('[data-status] .pg-status__text--agent').count(), 1);
   await page.click('[data-status] [data-undo]');
   assert.deepEqual((await call(page, 'lucid_playground_read', {})).files, atIds, 'Undo does not give the project back');
   const feedOwned = await owning({ ids: [FEED] });
   assert.deepEqual([feedOwned.made, feedOwned.kept], [[{ id: FEED, name: 'price-feed', source: 'src/PriceFeed.luc', already: false }], [{ id: FEED, named_by: [ORACLE] }]]);
-  assert.equal(feedOwned.message, `An agent made price-feed yours, deployed from your address; the original stays at its id, named by ${ORACLE}.`);
-  assert.equal(await notice.textContent(), 'An agent made price-feed yours, deployed from your address; the original stays at its id, named by price-oracle.');
+  assert.equal(feedOwned.message, `An agent made price-feed yours; the original stays at its id, named by ${ORACLE}.`);
+  assert.equal(await notice.textContent(), 'An agent made price-feed yours; the original stays at its id, named by price-oracle.');
   assert.ok(feedOwned.files['src/PriceFeed.luc'] && feedOwned.files['deps/PriceFeed.luc'], JSON.stringify(Object.keys(feedOwned.files)));
   const again = await owning({ ids: [FEED] });
   assert.deepEqual([again.made, again.kept], [[{ id: FEED, name: 'price-feed', source: 'src/PriceFeed.luc', already: true }], [{ id: FEED, named_by: [ORACLE] }]]);
