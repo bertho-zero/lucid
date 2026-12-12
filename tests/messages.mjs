@@ -59,7 +59,7 @@ const dependencies = file => readFileSync(file, 'utf8').split('\n').filter(l => 
 const seen = [];
 const counts = {diagnostics: 0, located: 0, wide: 0, suggested: 0, related: 0, coded: 0};
 // The codes of the errors that have one (src/diagnostics.rs).
-const codes = ['arity', 'default-fields', 'propagation-always-ok'];
+const codes = ['arity', 'default-fields', 'tuple-fields', 'fold-initial', 'empty-element', 'propagation-always-ok'];
 // The stages of `lucidc` that a diagnostic comes from (`origin`), and how many of each the suite
 // sees: `format`, a fault of the formatter, is never expected.
 const stages = ['cli', 'project', 'syntax', 'imports', 'names', 'lowering', 'types', 'lint', 'clarinet', 'check', 'format'];

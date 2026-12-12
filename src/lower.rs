@@ -709,6 +709,15 @@ const ALLOWANCES: &[(&str, &str, &str)] = &[
 const MAX_ALLOWANCES: usize = 128;
 // A token name as `with-ft` and `with-nft` read it: a Clarity name of at most 128
 // characters, or `*` for every token of the contract. Any other one aborts the transaction.
+// Whether Clarity `version` reserves the primitive of `row` (src/primitives.json): `removed_in`
+// is the first version without it.
+fn reserved_in(row: &Value, version: u8) -> bool {
+    let version = u64::from(version);
+    row["introduced_in"].as_u64().unwrap_or(1) <= version
+        && row["removed_in"]
+            .as_u64()
+            .is_none_or(|removed| version < removed)
+}
 fn token_name(text: &str) -> bool {
     text == "*"
         || (text.len() <= 128
@@ -852,6 +861,12 @@ struct Lower<'a> {
     renamed: BTreeMap<String, String>,
     // Methods of each trait, imported or declared, by Clarity name. `None`: not known here.
     traits: BTreeMap<String, Option<BTreeSet<String>>>,
+    // The traits that the contract implements, and the public and readonly functions that take
+    // a name reserved by Clarity to implement a method of one of them (`unlocks`).
+    implemented: Vec<&'a TraitPath>,
+    shadowing: BTreeSet<String>,
+    // Whether the declaration being checked is a public or readonly function.
+    published_fn: bool,
     // Every Clarity name a word of the source may yield: fresh names avoid them.
     spellings: BTreeSet<String>,
     // The type each type name stands for: the tuple of a struct, the type of an alias.
@@ -1181,6 +1196,14 @@ impl<'a> Lower<'a> {
             globals: BTreeMap::new(),
             renamed: BTreeMap::new(),
             traits: BTreeMap::new(),
+            implemented: (module.decls.iter())
+                .filter_map(|d| match &d.kind {
+                    DeclKind::Implements(path) => Some(path),
+                    _ => None,
+                })
+                .collect(),
+            shadowing: BTreeSet::new(),
+            published_fn: false,
             spellings,
             aliases: BTreeMap::new(),
             types: BTreeMap::new(),
@@ -1276,7 +1299,34 @@ impl<'a> Lower<'a> {
         let Some(row) = self.natives.get(clarity) else {
             return Ok(());
         };
+        if what == "declaration" && self.shadowing.contains(clarity) {
+            return Ok(());
+        }
         self.native_name(n, clarity, what, row)
+    }
+    // Whether a public or readonly function may take `clarity`, a name that Clarity reserves in
+    // the target and that an earlier version left free: to implement the method of that name of
+    // a trait that the contract implements, defined in such a version (stacks-core 4.1,
+    // `TraitChecker::run`, `is_shadowable_reserved`). The version of a trait's contract is the
+    // one its `.json` gives; a contract of the build is of the target's.
+    fn unlocks(&self, clarity: &str) -> bool {
+        let Some(row) = self.natives.get(clarity) else {
+            return false;
+        };
+        if !reserved_in(row, self.version) {
+            return false;
+        }
+        self.implemented.iter().any(|path| {
+            let Ok((_, Some(interface))) = self.contract(&path.contract, true) else {
+                return false;
+            };
+            let Ok((_, Some(methods))) = self.trait_path(path) else {
+                return false;
+            };
+            interface.clarity.is_some_and(|version| {
+                version < self.version && !reserved_in(row, version) && methods.contains(clarity)
+            })
+        })
     }
     // A name that Lucid keeps for itself: a root, a function of the standard library. Where the
     // name is published (a parameter, a function, a variable, a map, a token), `@name` keeps it
@@ -1324,7 +1374,8 @@ impl<'a> Lower<'a> {
                 format!(
                     "@name(\"{published}\"): `{published}` is a name reserved by Clarity \
                      ({kind}), which no definition can take: the deployment would fail, \
-                     and @name cannot help. Choose another published name"
+                     and @name cannot help. Choose another published name{}",
+                    self.trait_hint(row)
                 ),
             );
         }
@@ -1341,8 +1392,43 @@ impl<'a> Lower<'a> {
             &n,
             format!(
                 "{subject} name reserved by Clarity ({kind}): the deployment would fail; rename \
-                 the {what}{instead}"
+                 the {what}{instead}{}",
+                self.trait_hint(row)
             ),
+        )
+    }
+    // A function of the contract named by its Clarity name: one that implements a trait under the
+    // name of a native function (`unlocks`) is not, as Clarity applies the native there; under
+    // the name of a keyword, Clarity applies the function.
+    fn callable(&self, n: &Name, name: &str) -> Result<()> {
+        let native = self.natives.get(name).and_then(|row| row["kind"].as_str());
+        if !self.shadowing.contains(name) || native != Some("function") {
+            return Ok(());
+        }
+        fail_on(
+            &n,
+            format!(
+                "`{n}` is published as `{name}`, the name of a native function of Clarity: in \
+                 this contract, `({name} …)` applies the native, so the function is not called \
+                 here; other contracts call it, through its trait or by its name"
+            ),
+        )
+    }
+    // For a public or readonly function named as a primitive that an earlier version of Clarity
+    // left free: the one case where it may take the name (`unlocks`).
+    fn trait_hint(&self, row: &Value) -> String {
+        let since = row["introduced_in"].as_u64().unwrap_or(1);
+        if !self.published_fn || since <= 1 || !reserved_in(row, self.version) {
+            return String::new();
+        }
+        let earlier = if since == 2 {
+            "Clarity 1".to_owned()
+        } else {
+            format!("Clarity 1 to {}", since - 1)
+        };
+        format!(
+            "; a public or readonly function takes it only to implement the method of that name \
+             of a trait defined in {earlier}, which the contract implements"
         )
     }
     // The definition that holds `name`, as its published name or as the key of its Lucid
@@ -1518,7 +1604,16 @@ impl<'a> Lower<'a> {
             Map(n, ..) => self.declare(n, Role::Map, false, origin),
             Ft(n, ..) => self.declare(n, Role::Ft, false, origin),
             Nft(n, ..) => self.declare(n, Role::Nft, false, origin),
-            Fn(_, n, ..) => self.declare(n, Role::Function, false, origin),
+            Fn(visibility, n, ..) => {
+                let published = visibility != "private";
+                if published && self.unlocks(&n.clarity()) {
+                    self.shadowing.insert(n.clarity());
+                }
+                self.published_fn = published;
+                let declared = self.declare(n, Role::Function, false, origin);
+                self.published_fn = false;
+                declared
+            }
             Contract(n, contract) => {
                 // A contract of the same deployer must be known, as for a call.
                 self.contract(contract, true)?;
@@ -2628,7 +2723,10 @@ impl<'a> Lower<'a> {
                 self.flat = false;
                 self.inside = false;
                 let body = body?;
-                if self.check {
+                // A function named as a native function that it shadows (`unlocks`) is not
+                // called by its name: its declared type stays the type checker's.
+                let named = self.callable(name, n).is_ok();
+                if self.check && named {
                     let w = self.witness(at, ret)?;
                     let checker = self.fresh("returns");
                     let args = p.iter().map(|(a, _)| atom(at, a.clarity())).collect();
@@ -4468,7 +4566,10 @@ impl<'a> Lower<'a> {
         );
         match &e.kind {
             ExprKind::Name(n) => match self.resolve(n, locals)? {
-                Some(Target::Global(name, Role::Function)) => Ok(atom(e.at, name)),
+                Some(Target::Global(name, Role::Function)) => {
+                    self.callable(n, &name)?;
+                    Ok(atom(e.at, name))
+                }
                 Some(Target::Local(_)) => fail_on(
                     &e,
                     format!(
@@ -5143,7 +5244,10 @@ impl<'a> Lower<'a> {
                 "to-consensus-buff?".to_owned()
             }
             Name(n) => match self.resolve(n, locals)? {
-                Some(Target::Global(name, Role::Function)) => name,
+                Some(Target::Global(name, Role::Function)) => {
+                    self.callable(n, &name)?;
+                    name
+                }
                 // A name that names nothing, called: the function close to it (v0.15), as for a
                 // value (14b-3). A root or a word of the standard library is no such name.
                 None if !names::reserved(&n.text) => return Err(self.unknown_call(n)),

@@ -441,6 +441,10 @@ try {
   await page.click('[data-new] [type="submit"]');
   assert.equal(await page.getAttribute('#pg-new-input', 'aria-invalid'), 'true');
   assert.match(await page.locator('[data-new] [data-form-error]').textContent(), /PascalCase/);
+  // A deployment name beyond 40 bytes, in the words of lucidc.
+  await page.fill('#pg-new-input', 'ContractNameThatGoesWellBeyondFortyBytesLong');
+  await page.click('[data-new] [type="submit"]');
+  assert.match(await page.locator('[data-new] [data-form-error]').textContent(), /deploys as contract-name-that-goes-well-beyond-forty-bytes-long, an invalid deployment name: a contract name has at most 40 bytes, and this one has 52\. Shorten the name\./);
   await page.fill('#pg-new-input', 'Vault');
   assert.match(await page.locator('[data-new] [data-form-hint]').textContent(), /src\/Vault\.luc, added to lucid\.json as vault/);
   await rebuilt(page, () => page.press('#pg-new-input', 'Enter'));

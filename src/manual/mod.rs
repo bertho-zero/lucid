@@ -827,10 +827,15 @@ pub fn diagnostic_section(code: &str) -> Option<&'static str> {
     {
         return Some(id.as_str());
     }
-    use crate::diagnostics::{ARITY, DEFAULT_FIELDS, PROPAGATION_ALWAYS_OK};
+    use crate::diagnostics::{
+        ARITY, DEFAULT_FIELDS, EMPTY_ELEMENT, FOLD_INITIAL, PROPAGATION_ALWAYS_OK, TUPLE_FIELDS,
+    };
     [
         ARITY,
         DEFAULT_FIELDS,
+        TUPLE_FIELDS,
+        FOLD_INITIAL,
+        EMPTY_ELEMENT,
         PROPAGATION_ALWAYS_OK,
         "property",
         "invariant",

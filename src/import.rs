@@ -35,7 +35,10 @@
 // stand before its declaration, a comment on the line of a form after it, and a comment inside
 // a definition before the statement that holds it.
 use crate::ast::{At, Sexp};
-use crate::diagnostics::{Diagnostic, Stage, ARITY, DEFAULT_FIELDS, PROPAGATION_ALWAYS_OK};
+use crate::diagnostics::{
+    Diagnostic, Stage, ARITY, DEFAULT_FIELDS, EMPTY_ELEMENT, FOLD_INITIAL, PROPAGATION_ALWAYS_OK,
+    TUPLE_FIELDS,
+};
 use crate::lexer::Lexer;
 use crate::types::{self, Ty};
 use crate::{analysis, modules, names, Parsed};
@@ -80,6 +83,8 @@ pub struct Input<'a> {
 pub struct Dependency {
     pub name: String,
     pub source: String,
+    // Its interface, as Clarinet writes it, or its epoch and version alone (a `.json` beside a
+    // file given with `--dep`): its version lets a function take a name of a trait method.
     pub interface: Option<Value>,
 }
 // The Lucid contract, formatted, and what the import did.
@@ -459,11 +464,23 @@ fn address_at(plan: &Plan, forms: &[usize], text: &str, line: usize) -> Option<A
 
 // Whether a refusal of lucidc on a definition written in Lucid is one that the analysis of
 // Clarity 7 makes of the same Clarity, which an older version admitted (step 17h), by the code of
-// the error (v0.20): a call with another number of arguments than the function takes, `default-to`
-// whose default is a tuple that the optional's does not join (Clarity 7 asks the same fields, as
-// from epoch 4.1), `try!` on a response whose error type is undetermined.
+// the error (v0.20): a call with another number of arguments than the function takes; two values
+// joined whose tuples have other fields, one the fields of the other and more, `default-to` among
+// them (Clarity 7 asks the same fields, as from epoch 4.1); the result of `fold` used where only
+// its function's fits, which Clarity 7 types by the initial value too; `replace-at?` given an
+// empty element; `try!` on a response whose error type is undetermined.
 fn clarity7_refuses(code: Option<&str>) -> bool {
-    matches!(code, Some(ARITY | DEFAULT_FIELDS | PROPAGATION_ALWAYS_OK))
+    matches!(
+        code,
+        Some(
+            ARITY
+                | DEFAULT_FIELDS
+                | TUPLE_FIELDS
+                | FOLD_INITIAL
+                | EMPTY_ELEMENT
+                | PROPAGATION_ALWAYS_OK
+        )
+    )
 }
 // Why a word of the source is a name that Clarity reads as a uint literal, `u` and a digit (step
 // 17i): `u1x`, which no version of Clarity reads as a name, so that only a file holds one; or a
@@ -539,8 +556,16 @@ fn fall(
                 format!("lucidc refuses this Clarity: {message}"),
             ));
         }
+        // A type error that Clarity 7 makes too, which a refusal of the lowering in the same
+        // declaration hides.
+        let typed = (compiled.type_errors.iter())
+            .find(|(at, _, code)| decl.at <= *at && *at < decl.end && clarity7_refuses(*code));
+        let (coded, message) = match typed {
+            Some((_, m, _)) if !clarity7_refuses(*code) => (true, m),
+            _ => (clarity7_refuses(*code), message),
+        };
         // `init`: the code at deployment stays in blocks, all of it (step 18d).
-        let reason = if clarity7_refuses(*code) {
+        let reason = if coded {
             format!("{AS_CLARITY_7}{message}")
         } else if plan.deployment.first() == decl.forms.first() {
             format!("{IN_INIT}{message}")
@@ -548,9 +573,19 @@ fn fall(
             format!("lucidc: {message}")
         };
         for &i in &decl.forms {
-            if let std::collections::btree_map::Entry::Vacant(e) = fallen.entry(i) {
-                e.insert(reason.clone());
-                more = true;
+            match fallen.entry(i) {
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    e.insert(reason.clone());
+                    more = true;
+                }
+                // An error that Clarity 7 makes too, found after another: kept in a block, the
+                // definition would not deploy either.
+                std::collections::btree_map::Entry::Occupied(mut e)
+                    if coded && !e.get().starts_with(AS_CLARITY_7) =>
+                {
+                    e.insert(reason.clone());
+                }
+                _ => {}
             }
         }
     }
@@ -689,6 +724,20 @@ fn primitives() -> &'static BTreeMap<String, (u8, Option<u8>)> {
 }
 fn primitive(name: &str) -> bool {
     primitives().contains_key(name)
+}
+// Whether the primitive `name` is a function, not a keyword.
+fn native_function(name: &str) -> bool {
+    static FUNCTIONS: OnceLock<HashSet<String>> = OnceLock::new();
+    FUNCTIONS
+        .get_or_init(|| {
+            let registry: Value =
+                serde_json::from_str(include_str!("primitives.json")).expect("bundled registry");
+            (registry["entries"].as_array().expect("entries").iter())
+                .filter(|e| e["kind"] == "function")
+                .filter_map(|e| e["clarity_name"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .contains(name)
 }
 // Whether Clarity `version` reserves `name`: a primitive it has.
 fn reserved_in(name: &str, version: u8) -> bool {
@@ -953,6 +1002,26 @@ impl<'a> Plan<'a> {
                              tenure height to a block",
                         ))
                     }
+                    // Natives of a fixed arity whose analysis read their first arguments and
+                    // ignored the others, which Clarity 7 refuses (stacks-core 4.1,
+                    // `get_fixed_arguments`, `checks_exact_argument_count`).
+                    h @ ("var-set" | "map-get?" | "map-delete" | "map-set" | "map-insert") => {
+                        let wanted = if matches!(h, "map-set" | "map-insert") {
+                            3
+                        } else {
+                            2
+                        };
+                        let given = s.items.len() - 1;
+                        if given > wanted {
+                            found = Some(refusal(
+                                at,
+                                format!(
+                                    "Clarity 7 refuses this Clarity, which Clarity {version} \
+                                     admitted: `{h}` takes {wanted} arguments, found {given}"
+                                ),
+                            ))
+                        }
+                    }
                     "with-stacking" => {
                         found = Some(refusal(
                             at,
@@ -980,7 +1049,7 @@ impl<'a> Plan<'a> {
                 continue;
             };
             let at = Some(self.lines.line(form.at));
-            if primitive(name) {
+            if primitive(name) && !self.unlocked(h, name) {
                 return Err(refusal(
                     at,
                     format!(
@@ -1036,6 +1105,43 @@ impl<'a> Plan<'a> {
                 ));
             }
         }
+        // A function that takes a primitive's name to implement a trait (`unlocked`), applied
+        // by that name: Clarity 7 applies the primitive there, a native function.
+        for form in &self.forms {
+            let Some((h, name)) = defined(form) else {
+                continue;
+            };
+            if !primitive(name) || !self.unlocked(h, name) || !native_function(name) {
+                continue;
+            }
+            let mut applied = None;
+            for other in &self.forms {
+                // A definition's signature is not an application.
+                let body = match defined(other) {
+                    Some(_) => &other.items[2.min(other.items.len())..],
+                    None => std::slice::from_ref(other),
+                };
+                for s in body {
+                    walk(s, &mut |s| {
+                        let callback = matches!(head(s), "map" | "filter" | "fold")
+                            && s.items.get(1).is_some_and(|f| atom_is(f, name));
+                        if applied.is_none() && (head(s) == name || callback) {
+                            applied = Some(s.at);
+                        }
+                    });
+                }
+            }
+            if let Some(at) = applied {
+                return Err(refusal(
+                    Some(self.lines.line(at)),
+                    format!(
+                        "`({name} …)` applies the function `{name}` in Clarity {version}, and the \
+                         primitive `{name}` in Clarity 7: no form of Clarity 7 calls the \
+                         function from the contract"
+                    ),
+                ));
+            }
+        }
         // A method of a trait defined by the contract named like a primitive of Clarity 7,
         // `slice?` in a trait of Clarity 1: Clarity 7 refuses to define it (step 17h).
         for form in &self.forms {
@@ -1086,6 +1192,38 @@ impl<'a> Plan<'a> {
             }
         }
         Ok(())
+    }
+
+    // Whether the definition `h` of `name`, a name that Clarity 7 reserves, takes it to implement
+    // the method of that name of a trait defined in a version that left it free, which the
+    // contract implements: Clarity 7 accepts a public or read-only function so named (stacks-core
+    // 4.1, `TraitChecker::run`). The version of the trait's contract is that of its `.json`.
+    fn unlocked(&self, h: &str, name: &str) -> bool {
+        if !matches!(h, "define-public" | "define-read-only") || !reserved_in(name, 7) {
+            return false;
+        }
+        self.forms.iter().any(|form| {
+            let path = match form.items.as_slice() {
+                [k, path] if atom_is(k, "impl-trait") => path,
+                _ => return false,
+            };
+            let Some((contract, t)) = trait_path(&path.text) else {
+                return false;
+            };
+            let key = contract.trim_start_matches(['\'', '.']);
+            let Some(d) = self.input.dependencies.iter().find(|d| d.name == key) else {
+                return false;
+            };
+            let version = d.interface.as_ref().and_then(names::clarity_version);
+            let methods = Lexer::clarity_source(&d.source).ok().and_then(|read| {
+                read.forms
+                    .iter()
+                    .filter(|f| defined(f) == Some(("define-trait", t.as_str())))
+                    .find_map(trait_methods)
+            });
+            version.is_some_and(|v| v < 7 && !reserved_in(name, v))
+                && methods.is_some_and(|(_, m)| m.contains_key(name))
+        })
     }
 
     // The names of the definitions, in Lucid and in the Clarity written.
@@ -1428,11 +1566,14 @@ impl<'a> Plan<'a> {
                 continue;
             }
             let decl = written.decls.iter().find(|x| x.forms.contains(&i));
+            // An error that Clarity 7 makes too, before the others: kept in a block, the
+            // definition would not deploy.
             let error = decl.and_then(|x| {
-                compiled
-                    .type_errors
-                    .iter()
-                    .find(|(at, ..)| x.at <= *at && *at < x.end)
+                let mut within = (compiled.type_errors.iter())
+                    .filter(|(at, ..)| x.at <= *at && *at < x.end)
+                    .peekable();
+                let first = within.peek().copied();
+                within.find(|(.., code)| clarity7_refuses(*code)).or(first)
             });
             let reason = match error {
                 Some((_, m, code)) if clarity7_refuses(*code) => format!("{AS_CLARITY_7}{m}"),
@@ -4504,12 +4645,19 @@ fn compile(plan: &Plan, text: &str) -> Result<Compiled, Refusal> {
         }
         let file = PathBuf::from(format!("{ROOT}/deps/{}.clar", d.name));
         modules.sources.open(&file, d.source.as_str());
+        // A contract of the project without `.json` is deployed as those of the build; a deployed
+        // one has its version.
         let beside = file.with_extension("json");
-        let json = d
-            .interface
-            .clone()
-            .unwrap_or_else(|| json!({ "epoch": "Epoch21", "clarity_version": "Clarity2" }));
-        modules.sources.open(&beside, json.to_string());
+        let json = match &d.interface {
+            Some(json) => Some(json.clone()),
+            None if names::contract_id(&d.name) => {
+                Some(json!({ "epoch": "Epoch21", "clarity_version": "Clarity2" }))
+            }
+            None => None,
+        };
+        if let Some(json) = json {
+            modules.sources.open(&beside, json.to_string());
+        }
         deps.push((d.name.clone(), file));
     }
     let located = |d: &Diagnostic| -> (At, String, Option<&'static str>) {

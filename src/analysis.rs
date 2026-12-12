@@ -165,7 +165,7 @@ pub fn analyse(
         // step 17j), as Clarinet deploys a dependency: not one that Clarinet deploys there itself.
         let id = names::contract_id(&p.name);
         if !names::valid_name(&p.name) && !id {
-            let message = format!("invalid deployment name `{}`", p.name);
+            let message = names::invalid_deployment(&p.name);
             return Err(refused("contracts", p.entry, message));
         }
         if id && names::known_to_clarinet(&p.name) {
@@ -231,18 +231,25 @@ pub fn analyse(
             .and_then(|source| names::Interface::from_clarity(&source));
         // The `.json` beside the source types its results when it is the contract's interface,
         // which holds `functions` (v0.15); without them, it gives the epoch and the version only.
-        let typed = sources
+        let json = sources
             .read(&beside)
             .ok()
-            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        let typed = json
+            .as_ref()
             .filter(|json| json.get("functions").is_some())
-            .map(|json| names::Interface::from_contract_interface(&json));
+            .map(names::Interface::from_contract_interface);
         let interface = match (interface, typed) {
             (_, Some(Err(e))) => Err(e),
             (Some(interface), Some(Ok(typed))) => interface.typed_by(typed).map(Some),
             (interface, _) => Ok(interface),
         }
         .map_err(|e| setup.fail(format!("{}: {e}", beside.display())))?;
+        // Its version of Clarity, which the `.json` gives in both forms.
+        let interface = interface.map(|i| names::Interface {
+            clarity: json.as_ref().and_then(names::clarity_version),
+            ..i
+        });
         if known.contracts.insert(id.clone(), interface).is_some() {
             let message = if names::contract_id(id) && parsed.iter().any(|p| p.name == *id) {
                 format!(

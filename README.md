@@ -117,7 +117,7 @@ It never adds a runtime, a hidden call or a guessed default. Scenario tests in s
 
 ## Limits
 
-- One target: Clarity 7, at epoch 4.1. It is active on testnet, and on mainnet from Bitcoin block 979,500 (SIP-046). A Lucid contract can still call contracts deployed in earlier versions.
+- One target: Clarity 7, at epoch 4.1. It is active on testnet, and on mainnet since Bitcoin block 979,500 (SIP-046). A Lucid contract can still call contracts deployed in earlier versions.
 - Clarinet 4.3.0 is required: it validates every contract the compiler writes.
 - Before 1.0, the language changes in breaking ways. A removed form is refused, most often with a message that gives the new one, and the [changelog](CHANGELOG.md) records each change.
 - Lucid is young: no contract written in it runs on mainnet yet.

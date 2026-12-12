@@ -28,7 +28,8 @@ line, which says why.
 
 Every version of Clarity is read, and the Lucid compiles to Clarity 7. What has no exact
 form in Clarity 7 refuses the import, at its line: `at-block`, `get-block-info?` of
-Clarity 1 and 2, `with-stacking`, a name that Clarity 7 reserves. A definition that Lucid
+Clarity 1 and 2, `with-stacking`, a name that Clarity 7 reserves, and what Clarity 7
+refuses of the Clarity that the original's version admitted. A definition that Lucid
 cannot write is kept whole in a `clarity { }` block. The published names are kept; the
 constants take the spelling of Lucid, ERR_NOT_FOUND for err-not-found, unless --keep-names.
 

@@ -125,8 +125,8 @@ fn dependency(dir: &Path, manifest: &mut String, id: &str, path: &Path, epoch: &
             "\n[[project.requirements]]\ncontract_id = \"{id}\"\n"
         ));
     } else {
-        if !valid_name(id) {
-            return Err(format!("invalid dependency name `{id}`"));
+        if let Some(why) = crate::names::name_problem(id) {
+            return Err(format!("invalid dependency name `{id}`: {why}"));
         }
         // Without metadata, a local dependency is deployed like the contracts of the build.
         let metadata = path.with_extension("json");
@@ -518,7 +518,7 @@ pub fn validate(
     for c in contracts {
         let id = contract_id(c.name());
         if !valid_name(c.name()) && !id {
-            return Err(setup.fail(format!("invalid deployment name `{}`", c.name())));
+            return Err(setup.fail(crate::names::invalid_deployment(c.name())));
         }
         if !names.insert(c.name()) {
             return Err(setup.fail(format!("duplicate contract `{}`", c.name())));

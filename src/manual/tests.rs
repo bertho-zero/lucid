@@ -91,6 +91,9 @@ fn every_diagnostic_named_or_coded_has_its_section() {
         .chain([
             "arity",
             "default-fields",
+            "tuple-fields",
+            "fold-initial",
+            "empty-element",
             "propagation-always-ok",
             "property",
             "invariant",

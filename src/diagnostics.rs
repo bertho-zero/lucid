@@ -38,6 +38,15 @@ pub const ARITY: &str = "arity";
 pub const DEFAULT_FIELDS: &str = "default-fields";
 // `?` on a response that is always `ok(…)`: the type of its error is undetermined.
 pub const PROPAGATION_ALWAYS_OK: &str = "propagation-always-ok";
+// Two values that need a common type and have none because tuples in them have other fields,
+// one the fields of the other and more (branches, the elements of a list, `==`, `append`,
+// `concat`, an exit value): Clarity 2 joined them on the fewer fields.
+pub const TUPLE_FIELDS: &str = "tuple-fields";
+// `fold`, whose result is that of its function or its initial value, an empty sequence giving
+// the latter, used where only the function's result fits: Clarity 2 typed it by the function's.
+pub const FOLD_INITIAL: &str = "fold-initial";
+// `replace_at` on a buffer or a string given an empty element, which its type admits.
+pub const EMPTY_ELEMENT: &str = "empty-element";
 // The stage of `lucidc` that produced a diagnostic, `origin` in the JSON format: an editor tells
 // the errors of a source from those of the command line or of the manifest, a script the
 // refusals of the type checker from those of the syntax or of the lowering. A compilation stops at

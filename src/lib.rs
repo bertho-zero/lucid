@@ -362,7 +362,34 @@ impl Parsed {
             .read(&path)
             .map_err(|e| setup.fail(format!("{}: {e}", path.display())))?;
         let module = modules.contract(&path, &source)?;
-        let name = name.unwrap_or_else(|| names::label(&module.name.text));
+        // A name of the contract whose deployment name is too long, refused at the name.
+        let name = match name {
+            Some(name) => name,
+            None => {
+                let label = &module.name;
+                let name = names::label(&label.text);
+                if let Some(why) = names::name_problem(&name) {
+                    let given = match setup {
+                        Stage::Cli => "--contract-name",
+                        _ => "`name` in lucid.json",
+                    };
+                    return Err(Diagnostic::at(
+                        &path,
+                        &source,
+                        (label.at, label.at + label.text.len()),
+                        Severity::Error,
+                        Stage::Names,
+                        format!(
+                            "contract `{}` deploys as `{name}`, an invalid deployment name: \
+                             {why}; shorten its name, or give the deployment name with {given}",
+                            label.text
+                        ),
+                    )
+                    .into());
+                }
+                name
+            }
+        };
         Ok(Self {
             name,
             path,
@@ -1602,6 +1629,62 @@ mod tests {
             let (found, position) = failure(&src, None);
             assert!(found.contains(message), "{body} : {found}");
             assert!(position.starts_with(at), "{body} : {position}");
+        }
+        // A public or readonly function takes a name that Clarity 7 reserves, and Clarity 1 left
+        // free, to implement the method of that name of a trait of Clarity 1 that the contract
+        // implements (stacks-core 4.1, `TraitChecker`): not without the trait, nor for a trait
+        // of a contract of the target's version, nor private; a call to it by that name, where
+        // Clarity applies the native, is refused, and a keyword's name applied calls it.
+        let mut known = names::Externals::default();
+        let traits = "(define-trait t ((stx-account () (response bool uint)))) \
+                      (define-trait h ((stacks-block-height (uint) (response uint uint))))";
+        let old = names::Interface {
+            clarity: Some(1),
+            ..names::Interface::from_clarity(traits).unwrap()
+        };
+        known.contracts.insert("old".to_owned(), Some(old));
+        known
+            .contracts
+            .insert("new".to_owned(), names::Interface::from_clarity(traits));
+        let implementing = |from: &str, body: &str| {
+            format!(
+                "import {{ t as T, h as H }} from .{from}; contract C implements T, H {{ {body} }}"
+            )
+        };
+        let code = lower::compile_with(
+            &implementing(
+                "old",
+                "public fn stx_account(): Result<bool, uint> { return ok(true); } \
+                 @name(\"stacks-block-height\") readonly fn height_of(x: uint): Result<uint, uint> { return ok(x); } \
+                 readonly fn mine(): Result<uint, uint> { return height_of(7u); }",
+            ),
+            7,
+            Some(&known),
+        )
+        .unwrap()
+        .program
+        .text;
+        let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
+        for expected in [
+            "(define-public (stx-account) (ok true))",
+            "(define-read-only (mine) (stacks-block-height u7))",
+        ] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+        for (src, at, message) in [
+            (implementing("new", "public fn stx_account(): Result<bool, uint> { return ok(true); }"), "stx_account()",
+             "a name reserved by Clarity (native function): the deployment would fail; rename the declaration; a public or readonly function takes it only to implement the method of that name of a trait defined in Clarity 1, which the contract implements"),
+            (implementing("old", "private fn stx_account(): Result<bool, uint> { return ok(true); }"), "stx_account()",
+             "rename the declaration"),
+            (crate::ast::example("public fn stx_account(): Result<bool, uint> { return ok(true); }"), "stx_account()",
+             "a trait defined in Clarity 1"),
+            (implementing("old", "public fn stx_account(): Result<bool, uint> { return ok(true); } \
+                                  public fn g(): Result<bool, uint> { return stx_account(); }"), "stx_account(); }",
+             "`stx_account` is published as `stx-account`, the name of a native function of Clarity: in this contract, `(stx-account …)` applies the native"),
+        ] {
+            let (found, position) = failure(&src, Some(&known));
+            assert!(found.contains(message), "{src} : {found}");
+            assert!(position.starts_with(at), "{src} : {position}");
         }
         // Fields live in their tuple: any name is accepted there.
         let code = compact(
@@ -5688,8 +5771,10 @@ contract Sample {
 
     // An error has a code when something reads it, `lucidc import`: the number of arguments,
     // whichever stage counts them; the default of `??`, a tuple of other fields than the optional
-    // value's, or an optional of one; `?` on a response that is always `ok(…)`. Any other error
-    // has none. The JSON format gives it as `code`.
+    // value's, or an optional of one; two values joined whose tuples have other fields, one more
+    // than the other; `fold` whose function's result alone takes the default; `replace_at` given
+    // an empty element; `?` on a response that is always `ok(…)`. Any other error has none. The
+    // JSON format gives it as `code`.
     #[test]
     fn an_error_has_a_code_when_something_reads_it() {
         let map = "map m: Map<uint, { a: bool, b: uint }>;";
@@ -5720,6 +5805,36 @@ contract Sample {
                 "private fn g(): Result<uint, uint> { return ok(1u); } \
                  public fn f(): Result<uint, uint> { let v = g()?; return ok(v); }",
                 Some(diagnostics::PROPAGATION_ALWAYS_OK),
+            ),
+            (
+                "readonly fn f(c: bool): { a: uint } { return if c { { a: 1u } } else { { a: 1u, b: true } }; }",
+                Some(diagnostics::TUPLE_FIELDS),
+            ),
+            (
+                "readonly fn f(): bool { return { a: 1u } == { a: 1u, b: true }; }",
+                Some(diagnostics::TUPLE_FIELDS),
+            ),
+            (
+                "readonly fn f(): bool { let x = [{ a: 1u }, { a: 1u, b: true }]; return x.len() == 2u; }",
+                Some(diagnostics::TUPLE_FIELDS),
+            ),
+            (
+                "private fn keep(x: Buff<1>, acc: Ascii<5>?): Ascii<5>? { return none; } \
+                 readonly fn f(): uint { return 0x.fold(keep, some(\"hello\")) ?? 1u; }",
+                Some(diagnostics::FOLD_INITIAL),
+            ),
+            (
+                "readonly fn f(): Buff<2>? { return 0x0102.replace_at(0u, 0x); }",
+                Some(diagnostics::EMPTY_ELEMENT),
+            ),
+            (
+                "readonly fn f(): Utf8<2>? { return u\"ab\".replace_at(0u, u\"\"); }",
+                Some(diagnostics::EMPTY_ELEMENT),
+            ),
+            // Tuples of other fields, neither the fields of the other: Clarity 2 refused them too.
+            (
+                "readonly fn f(c: bool): { a: uint } { return if c { { a: 1u } } else { { b: 1u } }; }",
+                None,
             ),
             ("readonly fn f(o: uint?): uint { return o ?? -1; }", None),
             (

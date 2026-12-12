@@ -205,9 +205,13 @@ old.clar:3:1: error: the import is refused: `at-block` reads the state of a past
 | `at-block` | Clarity 5 removed it, and nothing in Clarity 7 reads the past |
 | `get-block-info?` in Clarity 1 and 2 | Its height is a tenure height since epoch 3.0, which no later form maps to a block |
 | `with-stacking` | Clarity 6 removed it |
-| A definition, or a method of a trait of the contract, named like a primitive of Clarity 7 | Clarity 7 refuses the name, which the contract publishes |
+| A definition, or a method of a trait of the contract, named like a primitive of Clarity 7 | Clarity 7 refuses the name, which the contract publishes. A public or read-only function that implements the method of that name of a trait of an earlier version, which left the name free, is converted; the import is refused if the contract calls it, where Clarity 7 calls the native function |
 | A parameter or a binding named like a definition or a primitive | Clarity 7 refuses the name, or the original aborts the call where the binding runs |
-| A `default-to` whose default lacks fields of the optional, a call with the wrong number of arguments, a contract named `.u1-token` | The original's version admitted them; Clarity 7 refuses them |
+| Two values joined whose tuples have other fields, one more than the other: the branches of an `if`, the elements of a list, `is-eq`, `append`, `concat`, an exit value, a `default-to` | The original's version admitted it; Clarity 7 refuses it |
+| A `fold` whose result is used where only its function's result fits, not its initial value | The original's version admitted it; Clarity 7 refuses it |
+| A call with the wrong number of arguments, `map-set`, `map-insert`, `map-get?`, `map-delete` and `var-set` given one too many included | The original's version admitted it; Clarity 7 refuses it |
+| `replace-at?` on a buffer or a string given an empty element, `0x` or `""` | The original's version admitted it; Clarity 7 refuses it |
+| A contract named `.u1-token` | The original's version admitted it; Clarity 7 refuses it |
 
 ## Checking the import
 

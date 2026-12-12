@@ -496,6 +496,9 @@ A compilation stops at the first stage that refuses it, in the order of the tabl
 |---|---|
 | `"arity"` | A call or a form given another number of arguments than it takes: `g(1)` for `fn g(a: uint, b: uint)`, `ok(1, 2)`, `xs.len(1)` |
 | `"default-fields"` | `x ?? d` where what `x` holds and `d` are tuples of other fields, or optionals of such tuples |
+| `"tuple-fields"` | Two values that need a common type, whose tuples have other fields, one the fields of the other and more: the branches of `if` or `match`, the elements of a list, `==`, `append`, `concat`, an exit value |
+| `"fold-initial"` | `xs.fold(f, a) ?? d` where `d` fits the result of `f` but not `a`, which an empty `xs` gives; `fold` whose `a` and result have no common type |
+| `"empty-element"` | `replace_at` on a buffer or a string given an empty element, `0x` or `""` |
 | `"propagation-always-ok"` | `?` on a response that is always `ok(…)`, whose error type is undetermined |
 | `"property"` | A property that fails on a case, in `lucidc test`; one that is never checked has `null` |
 | `"invariant"` | An invariant that fails after a sequence of calls, in `lucidc test`; one that is never checked has `null` |

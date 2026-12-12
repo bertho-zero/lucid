@@ -99,7 +99,7 @@ try {
   save({...config, dependencies: [{...raw, name: 'service'}]});
   misplaced(/^duplicate dependency `service`$/, '"service"', 1);
   save({...config, contracts: [{...client, name:'../bad'}]});
-  misplaced(/^invalid deployment name `\.\.\/bad`$/, '"../bad"');
+  misplaced(/^invalid deployment name `\.\.\/bad`: a contract name starts with a letter, a to z or A to Z$/, '"../bad"');
   save({...config, contracts: []});
   misplaced(/^the project must declare at least one contract$/, '[]');
   save({...config, typo: 'unknown field'});
