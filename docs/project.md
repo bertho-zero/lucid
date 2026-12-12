@@ -50,7 +50,7 @@ The manifest that `lucidc new` writes:
 
 ```json
 {
-  "lucidc": "0.20.0",
+  "lucidc": "0.21.0",
   "out_dir": "contracts",
   "deny_warnings": true,
   "contracts": [
@@ -94,12 +94,12 @@ It is the step of a continuous integration that keeps the committed Clarity equa
 
 ## Pinning the compiler
 
-Another version of `lucidc` may write other Clarity for the same sources, so a project names the version that builds it, and any other version refuses it before reading a source. With `"lucidc": "0.19.0"` in the manifest:
+Another version of `lucidc` may write other Clarity for the same sources, so a project names the version that builds it, and any other version refuses it before reading a source. With `"lucidc": "0.20.0"` in the manifest:
 
 ```text
 $ lucidc build
-/home/me/mytoken/lucid.json:2:13: error: this project pins lucidc 0.19.0, and this is lucidc 0.20.0: another version may produce other Clarity. Build it with lucidc 0.19.0, or change the pin and review the differences with `lucidc build --check`
- 2 |   "lucidc": "0.19.0",
+/home/me/mytoken/lucid.json:2:13: error: this project pins lucidc 0.20.0, and this is lucidc 0.21.0: another version may produce other Clarity. Build it with lucidc 0.20.0, or change the pin and review the differences with `lucidc build --check`
+ 2 |   "lucidc": "0.20.0",
    |             ^^^^^^^^
 ```
 
@@ -214,7 +214,7 @@ The [playground](https://bertho-zero.github.io/lucid/playground/) fetches the sa
 
 ```text
 $ lucidc verify SP….clarity-coin
-SP….clarity-coin: identical: the Clarity that lucidc 0.20.0 compiles from `clarity-coin` of lucid.json, byte for byte (1344 bytes), deployed in Clarity 7 at height …
+SP….clarity-coin: identical: the Clarity that lucidc 0.21.0 compiles from `clarity-coin` of lucid.json, byte for byte (1344 bytes), deployed in Clarity 7 at height …
 ```
 
 The verdict is also the exit status:
