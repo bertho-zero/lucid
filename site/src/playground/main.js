@@ -139,7 +139,7 @@ let data, lucidc, lines;
 // conversion wrote, by path, each with the hash of its text then, whose warnings are lints on the
 // original while the text is the same (step 17l). A project made by a conversion from an id holds
 // how, `convert`: `{id, deps, hash}`, the hash of its changes then, its link while they are the same.
-const state = { example: null, project: null, files: new Map(), active: null, origin: 'example', out: null, shown: [], tab: null, verdict: null, check: null, checkStatus: 'idle', plan: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, message: null, link: null, refusal: null, unsaved: null, ready: false, converted: {} };
+const state = { example: null, project: null, files: new Map(), active: null, origin: 'example', out: null, shown: [], tab: null, verdict: null, check: null, checkStatus: 'idle', plan: null, sdk: null, sdkStatus: 'idle', simnet: null, generation: 0, timings: {}, message: null, link: null, linkPending: false, refusal: null, unsaved: null, ready: false, converted: {} };
 window.__playground = state;
 
 const ms = t => (t < 10 ? t.toFixed(1) : Math.round(t)) + ' ms';
@@ -277,13 +277,16 @@ async function linkFor() {
 // is newer than it (step 17k).
 const ADDRESS = 'lucid-playground:address';
 let hashTimer, hashRun = 0;
+// `state.linkPending` holds from a change until the link that follows it is written.
 function writeHash(now = false) {
   clearTimeout(hashTimer);
   const run = ++hashRun;
+  state.linkPending = true;
   hashTimer = setTimeout(async () => {
     const link = await linkFor();
     if (run !== hashRun) return;
     state.link = link;
+    state.linkPending = false;
     // In the view of a new project, the address is the form's (`formLink`) until a project
     // opens, or *Cancel* gives back the one left.
     if (!away) {

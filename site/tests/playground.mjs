@@ -517,7 +517,7 @@ try {
   const editedCollectible = read('examples/Collectible.luc').replace(/\n$/, '\n// edited in the playground\n');
   await page.locator('.pg-input').fill(editedCollectible);
   await page.waitForFunction(() => location.hash.includes('edits='));
-  await page.waitForTimeout(400);
+  await page.waitForFunction(() => !window.__playground.linkPending);
   const project = await fresh(page.url().slice(playground.length));
   assert.deepEqual(await filesOf(project), await filesOf(page), 'the link does not give the files of the project');
   assert.equal(await project.evaluate(() => window.__playground.files.get('src/lib/Notes.luc').text), 'const NOTE = 1;\n');
@@ -1142,7 +1142,7 @@ try {
   assert.equal(await callHere(ORACLE, 'get-price'), 'ok(7)');
   // The link carries the fetched files, like any edit: another browser opens them and builds.
   await deps.waitForFunction(() => location.hash.includes('edits=') && window.__playground.link?.fits);
-  await deps.waitForTimeout(400);
+  await deps.waitForFunction(() => !window.__playground.linkPending);
   const linked = await fresh(deps.url().slice(playground.length));
   assert.deepEqual(await projectOf(linked), await projectOf(deps), 'the link does not carry the fetched files');
   assert.deepEqual((await built(linked)).contracts.map(c => c.name), ['token', 'reader']);
@@ -2383,7 +2383,7 @@ try {
   assert.ok((await saving.evaluate(id => localStorage.getItem(`lucid-playground:project:${id}`), myToken)).includes('more than fits!'), 'the project is not stored once there is room');
   assert.equal(await saving.locator('[data-status] [data-unsaved]').count(), 0);
   // Its link in another browser: a new project, the same files and name; the same link, the same.
-  await saving.waitForTimeout(400);
+  await saving.waitForFunction(() => !window.__playground.linkPending);
   const sharedLink = await saving.evaluate(() => location.hash);
   const savedFiles = await projectOf(saving);
   const other = await fresh(sharedLink);
@@ -2733,7 +2733,7 @@ try {
   for (const kind of kinds) {
     await kind.make();
     // The link of the last change written.
-    await home.waitForTimeout(400);
+    await home.waitForFunction(() => !window.__playground.linkPending);
     const now = await seen(home);
     kind.url = await home.evaluate(() => location.href);
     kind.option = await home.inputValue('#pg-example');
@@ -2865,7 +2865,7 @@ try {
   // 17l, D6).
   await choose(home, 'template=nft');
   await typeIn(home, 'a caret kept', 'src/Collectible.luc');
-  await home.waitForTimeout(400);
+  await home.waitForFunction(() => !window.__playground.linkPending);
   const caretTab = watch(await life.newPage());
   await reopened(caretTab, async () => caretTab.goto(await home.evaluate(() => location.href)));
   await caretTab.evaluate(() => document.querySelector('.pg-input').setSelectionRange(12, 15));
@@ -2882,7 +2882,7 @@ try {
   // without it, and its link, which holds it, a new project of the same name and files.
   await choose(home, 'new=empty');
   await typeIn(home, 'to delete');
-  await home.waitForTimeout(400);
+  await home.waitForFunction(() => !window.__playground.linkPending);
   const doomed = { name: 'a deleted project', ...(await seen(home)), url: await home.evaluate(() => location.href) };
   doomed.expected = { ...doomed, status: AT_REST.project };
   delete doomed.expected.name; delete doomed.expected.url;
