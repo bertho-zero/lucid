@@ -287,6 +287,8 @@ Nothing is written when:
 - a Clarity dependency names one: on chain, it names the original. Convert it first, or remove it;
 - the project does not compile, before or after.
 
+In the [playground](#in-the-playground), *Make it mine*, above the Lucid of a contract at its id, does the same; when contracts at an id name it, it lists them first, and makes them yours with it.
+
 ## In the playground
 
 The [playground](https://bertho-zero.github.io/lucid/playground/) runs the same import in the page:

@@ -56,6 +56,11 @@
 // its deployed Clarity dependencies at their ids. What the import did is in the Lucid, in comments
 // at their lines; whether the interface is still the original's, the build says (`original`).
 //
+// *Make it mine* (v0.22, step 22f), in the head of the editor on the Lucid of a contract at an id,
+// makes it the project's own as `lucidc own` makes it (`lucid_own`): deployed from the project's
+// address under its name, with those that a contract left at its id would otherwise name, which a
+// confirmation lists; *Undo* gives the project back.
+//
 // What an action gave is said on one line under the bar, which every action replaces (v0.17, step
 // 17k): one line, in the ink of the page for what was done, warn or error for what was not; a
 // contract by its name, `v0-vault-sbtc`, its id in the title of what shows it; the explanations in
@@ -102,6 +107,8 @@ const formatButton = $('[data-format]');
 const resetChainButton = $('[data-reset-chain]');
 const convertButton = $('[data-convert]');
 const convertForm = $('[data-convert-form]');
+const ownButton = $('[data-own]');
+const ownForm = $('[data-own-form]');
 const fromForm = $('[data-from-contract]');
 const convertAllButton = $('.pg-filepick [data-convert-all]');
 const startView = $('[data-start]');
@@ -1101,10 +1108,13 @@ function paintFiles() {
   $('[data-file-kind]').textContent = `${kind.text}${counts.get(state.active) ? `, ${problemsText(counts.get(state.active))}` : ''}`;
   $('[data-file-kind]').title = kind.names?.join(', ') ?? kind.name ?? '';
   // Hidden too while a form of the head is open, rename or convert.
-  $('[data-file-actions]').hidden = state.active === 'lucid.json' || !renameForm.hidden || !convertForm.hidden;
+  $('[data-file-actions]').hidden = state.active === 'lucid.json' || !renameForm.hidden || !convertForm.hidden || !ownForm.hidden;
   const fixed = readOnly(state.active, all);
   formatButton.hidden = !state.active.endsWith('.luc');
   convertButton.hidden = !state.active.endsWith('.clar');
+  // *Make it mine* (step 22f), on the Lucid of a contract at an id.
+  ownButton.hidden = !ownable(state.active);
+  ownButton.disabled = !state.ready || Boolean(converting);
   // *Convert all to Lucid* (step 17n): on the heading of the list, which `fileRows` writes, and
   // beside the select of a narrow screen, its text its name there; disabled and busy while it
   // converts, the editor read-only.
@@ -1124,6 +1134,10 @@ function paintFiles() {
 // Shows a file in the editor, with its own selection and scroll; the Clarity of a contract, as
 // soon as the build gives it (step 17k); the link on that file.
 function show(path) {
+  if (!ownForm.hidden && path !== ownForm.dataset.path) {
+    ownForm.hidden = true;
+    ownForm.closest('[data-hides]').querySelectorAll('[data-hidden-by-form]').forEach(el => (el.hidden = false));
+  }
   cancelHover();
   closeMenu();
   const leaving = state.files.get(state.active);
@@ -1223,7 +1237,7 @@ function closeForms(restore = false) {
   cancelFetch();
   if (converting?.form) cancelConvert();
   backToWorkspace();
-  for (const form of [newForm, renameForm, convertForm]) {
+  for (const form of [newForm, renameForm, convertForm, ownForm]) {
     if (form.hidden) continue;
     form.hidden = true;
     form.closest('[data-hides]')?.querySelectorAll('[data-hidden-by-form]').forEach(el => (el.hidden = false));
@@ -2175,6 +2189,145 @@ async function convertDependencies(note = '', { undo = true } = {}) {
   compile();
 }
 convertAllButton.addEventListener('click', () => convertDependencies());
+
+// *Make it mine* (step 22f), in the head of the editor on the Lucid of a contract at an id, which
+// *Convert in this project* or *Convert all to Lucid* wrote: the contract made the project's own,
+// deployed from its address under its name, as `lucidc own` makes it, by the compiler
+// (`lucid_own`). When a contract left at its id names it, which would still name the original, a
+// confirmation in the head lists those that come with it, from the set that the module's refusal
+// gives; then all are made yours at once. A refusal on the message line, in the module's words,
+// what to do in the page's; the files written and removed, the editor on the contract at its new
+// path, and *Undo*, which gives the project back.
+// The ids of the contract whose Lucid `path` holds at an id, or null.
+function ownable(path) {
+  const entry = lists().get(path);
+  if (entry?.list !== 'contracts' || !path.endsWith('.luc')) return null;
+  const ids = entry.names.filter(n => n.includes('.'));
+  return ids.length ? ids : null;
+}
+// A refusal of `lucid_own` as the page says it: the module's words, the commands of `lucidc` given
+// as what the page or its tool does (`agent`).
+function ownSaid(message, agent = false) {
+  const into = agent ? 'which the user does with Convert to Lucid, In this project, on its file' : 'with Convert to Lucid, In this project, on its file';
+  return message.replace(/^lucid\.json: (?=the project)/, '').replace(/, and nothing is made yours: `lucidc own` takes a project that compiles$/,
+    agent ? ': fix the errors that lucid_playground_read gives first' : ': fix the errors that Problems lists first')
+    .replace(/`lucidc own ([^`]+)`/g, (_, ids) => (agent ? `\`ids: ${JSON.stringify(ids.split(' '))}\`` : 'Make it mine on each'))
+    .replace(/`lucidc import \S+ --into lucid\.json`/g, into)
+    .replace(/`lucidc own`/g, agent ? 'lucid_playground_own' : 'Make it mine');
+}
+// The set that the module asks for with `ids`: every id of its refusal's command, when the
+// refusal is that a contract left at its id names one of them.
+const ownSet = (out, ids) => {
+  const asked = out.diagnostics?.length === 1 && /names `[^`]+` and stays at its id: give (?:both|them all), `lucidc own ([^`]+)`$/.exec(out.diagnostics[0].message)?.[1].split(' ');
+  return asked && ids.every(id => asked.includes(id)) ? asked : null;
+};
+// What the notes of `out` say on the message line: by file, or `it` for one contract, each
+// principal of the original's deployer still named, at its lines; the files are in the list.
+function ownNotes(out) {
+  const files = new Map();
+  for (const n of out.notes) {
+    const at = files.get(n.file) ?? files.set(n.file, new Map()).get(n.file);
+    const what = n.kind === 'address' ? 'its address' : n.principal;
+    (at.get(what) ?? at.set(what, []).get(what)).push(n.line);
+  }
+  const lines = l => (l.length === 1 ? `line ${l[0]}` : `lines ${l.slice(0, -1).join(', ')} and ${l.at(-1)}`);
+  const one = new Set(out.contracts.map(c => c.source)).size === 1;
+  return [...files].map(([file, at]) => `; ${one ? 'it' : file} still names its original's deployer: ${[...at].map(([what, l]) => `${what} at ${lines(l)}`).join(', ')}`).join('');
+}
+const listedWords = words => (words.length < 3 ? words.join(' and ') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`);
+// The contracts made yours, written in the page: `out.files`, `out.removed`, the Lucid that a
+// conversion wrote still marked as such at its new path (`converted`); the editor on the file it
+// showed, or on where it moved; the message, with *Undo*. Returns the message.
+function applyOwn(out, { agent = false } = {}) {
+  const kept = snapshot();
+  const converted = { ...state.converted };
+  for (const path of out.removed) {
+    const m = out.contracts.find(c => c.moved_from === path);
+    if (m && converted[path]) converted[m.source] = converted[path];
+    delete converted[path];
+    state.files.delete(path);
+  }
+  for (const [path, text] of out.files.filter(([path]) => allowed(path))) {
+    const file = state.files.get(path);
+    if (file) file.text = text;
+    else state.files.set(path, { text, start: 0, end: 0, scroll: 0, left: 0 });
+  }
+  state.converted = converted;
+  const moved = out.contracts.find(c => c.moved_from === kept.active)?.source;
+  const active = state.files.has(kept.active) ? kept.active : moved ?? out.contracts[0].source;
+  state.active = null;
+  show(active);
+  changed();
+  const sources = [...new Set(out.contracts.map(c => c.source))];
+  const text = `${agent ? 'An agent made' : 'Made'} ${listedWords(out.contracts.map(c => c.name))} yours, deployed from your address${ownNotes(out)}.`;
+  say(text, { undo: kept, agent });
+  invalidate();
+  compile();
+  if (agent) for (const path of sources) lit(path);
+  return text;
+}
+// *Make it mine* on the contract in the editor: made yours, or the confirmation of the others that
+// come with it, or a refusal.
+function makeMine() {
+  const ids = ownable(state.active);
+  if (!ids || converting) return;
+  const out = lucidc.own({ own: ids, files: Object.fromEntries(texts()) });
+  if (!out.diagnostics) {
+    const focus = document.activeElement === ownButton;
+    applyOwn(out);
+    if (focus) statusBox.querySelector('[data-undo]')?.focus();
+    return;
+  }
+  const all = ownSet(out, ids);
+  if (all) { openOwn(ids, all); return; }
+  refusedOwn(out);
+}
+// Why `lucid_own` refused, its last diagnostic, after the errors of a project that does not
+// compile: those of the project as it is, which Problems lists, or else the first of the project
+// made yours.
+function ownRefusal(out, agent = false) {
+  const said = out.diagnostics.at(-1), errors = out.diagnostics.slice(0, -1);
+  const listed = /^lucid\.json: the project does not compile, and nothing is made yours/.test(said.message);
+  const first = errors.length && !listed ? ` (${errors[0].message.replace(/\.$/, '')}${errors.length > 1 ? `, and ${counted(errors.length - 1, 'other error')}` : ''})` : '';
+  return `${ownSaid(said.message, agent).replace(/\.$/, '')}${first}`;
+}
+function refusedOwn(out) {
+  say(`Not made yours: ${ownRefusal(out)}.`, { tone: 'error' });
+}
+// The confirmation, in the head of the editor: the contract, and those that come with it, each by
+// its name and its file; *Make both mine* or *Make all N mine*, which Enter takes.
+function openOwn(ids, all) {
+  closeForms();
+  opener = document.activeElement;
+  ownForm.dataset.ids = JSON.stringify(all);
+  ownForm.dataset.path = state.active;
+  const title = ownForm.querySelector('[data-form-label]');
+  title.textContent = `Make ${short(ids[0])} yours`;
+  title.title = ids.join(', ');
+  const files = [...lists()];
+  ownForm.querySelector('[data-own-list]').innerHTML = all.filter(id => !ids.includes(id)).map(id => {
+    const path = files.find(([, e]) => e.list === 'contracts' && e.names.includes(id))?.[0];
+    return `<li title="${esc(id)}"><code>${esc(short(id))}</code>${path ? ` <span class="pg-own__path">${esc(path)}</span>` : ''}</li>`;
+  }).join('');
+  ownForm.querySelector('[data-own-all]').textContent = all.length === 2 ? 'Make both mine' : `Make all ${all.length} mine`;
+  ownForm.hidden = false;
+  ownForm.closest('[data-hides]').querySelectorAll('[data-hidden-by-form]').forEach(el => (el.hidden = true));
+  ownForm.querySelector('[data-own-all]').focus();
+}
+ownForm.addEventListener('submit', e => {
+  e.preventDefault();
+  const all = JSON.parse(ownForm.dataset.ids ?? '[]');
+  closeForms();
+  const out = lucidc.own({ own: all, files: Object.fromEntries(texts()) });
+  if (out.diagnostics) { refusedOwn(out); return; }
+  applyOwn(out);
+  statusBox.querySelector('[data-undo]')?.focus();
+});
+ownForm.querySelector('[data-form-cancel]').addEventListener('click', () => closeForms(true));
+ownForm.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.preventDefault(); closeForms(true); }
+});
+ownButton.addEventListener('click', makeMine);
 
 // ---------------------------------------------------------------- compiling
 function compile() {
@@ -3451,6 +3604,18 @@ async function agentImport({ id, mode }, signal) {
   if (outcome) return { error: agentFailure(outcome) };
   return { ...agentRead(), message: bare(state.message?.text ?? '') };
 }
+// *Make it mine* on the contracts given, all at once, as the confirmation makes them; a refusal
+// in the module's words, what to do in the tool's.
+function agentOwn({ ids }) {
+  if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string')) return { error: '`ids` is a list of ids, `["SP….name"]`, as lucid.json names the contracts at an id' };
+  const out = lucidc.own({ own: ids, files: Object.fromEntries(texts()) });
+  if (out.diagnostics) {
+    say(`An agent could not make ${listedWords(ids.map(short))} yours: ${ownRefusal(out)}.`, { tone: 'error', agent: true });
+    return { error: ownRefusal(out, true) };
+  }
+  const message = applyOwn(out, { agent: true });
+  return { ...agentRead(), made: out.contracts.map(({ id, name, source }) => ({ id, name, source })), notes: out.notes.map(({ file, line, principal, reason }) => ({ file, line, principal, reason })), message };
+}
 // *Reset chain* or *Advance*, once the simnet of the project shown runs.
 async function agentChain({ reset, advance }, signal) {
   if (reset !== undefined && reset !== true) return { error: '`reset` is true, to start the chain again; leave it out otherwise' };
@@ -3537,10 +3702,10 @@ async function agentCall({ contract, function: name, arguments: args = [], sende
   if (entry.changes) out.balances = entry.changes.map(c => `${holderLucid(c.owner)} ${c.delta > 0n ? '+' : '-'}${(c.delta < 0n ? -c.delta : c.delta).toString()} ${assetLucid(c.asset)}`);
   return out;
 }
-const AGENT_TOOLS = { lucid_playground_read: agentRead, lucid_playground_open: agentOpen, lucid_playground_import: agentImport, lucid_playground_write_file: agentWrite, lucid_playground_call: agentCall, lucid_playground_chain: agentChain };
+const AGENT_TOOLS = { lucid_playground_read: agentRead, lucid_playground_open: agentOpen, lucid_playground_import: agentImport, lucid_playground_own: agentOwn, lucid_playground_write_file: agentWrite, lucid_playground_call: agentCall, lucid_playground_chain: agentChain };
 // The tools that act at once are refused while the form of *From a Clarity contract…* is open or a
 // contract is fetched or converted; a call and the chain wait for the simnet, which says it.
-const AT_ONCE = new Set(['lucid_playground_read', 'lucid_playground_open', 'lucid_playground_import', 'lucid_playground_write_file']);
+const AT_ONCE = new Set(['lucid_playground_read', 'lucid_playground_open', 'lucid_playground_import', 'lucid_playground_own', 'lucid_playground_write_file']);
 registerTools(playgroundTools.tools, async (name, input, signal) => {
   const ready = await Promise.race([loaded, new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }))]);
   if (!ready) return { error: 'the compiler did not load in this page: ask the user to reload it' };

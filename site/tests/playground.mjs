@@ -75,7 +75,11 @@
 // Convert all to Lucid, its mark gone with an edit that changes the interface. Convert all to Lucid
 // (step 17n), on the heading Dependencies of any project and beside the select of a narrow screen:
 // the project of Call it from Lucid converted as `lucidc import --into` converts each in turn,
-// cancelled, cancelled by a change, undone, its count. Hover and completion (v0.21, step 21c): the
+// cancelled, cancelled by a change, undone, its count. Make it mine (step 22f), on the Lucid of a
+// contract at an id: the files that `lucidc own` writes from the same files, alone and with the
+// contract at an id that names it, which a confirmation lists; validated, called by their names,
+// undone byte for byte; refused when the project does not compile and when its name is taken,
+// with what to do; within 390 pixels. Hover and completion (v0.21, step 21c): the
 // hover of a function, an error constant and the standard library, by the pointer and by Ctrl+K
 // Ctrl+I, Ctrl+K the site's search outside the editor; a doc comment's HTML as text; the completion
 // after `.` and by Ctrl+Space, its keys, its undo; the links to the documentation in a new tab; a
@@ -2116,6 +2120,12 @@ try {
   assert.deepEqual(await rowsOf(calledBack), [['pg-files-title', 'lucid.json', 'manifest', ''], ['pg-files-title', 'src/Keeper.luc', 'contract keeper', ''], ...['approver-trait', 'keeper', 'pool', 'router'].map(at)], 'the list does not tell the keeper at its id from the visitor\'s');
   await open(calledBack, 'deps/Keeper.luc');
   assert.deepEqual([await calledBack.locator('[data-file-kind]').textContent(), await calledBack.locator('[data-file-kind]').getAttribute('title')], ['contract SP3TA….keeper', KEEPER]);
+  // Make it mine (step 22f) refused, its name taken by the visitor's keeper: what to do, and
+  // the project as it was.
+  await calledBack.click('[data-own]');
+  assert.equal(await calledBack.locator('[data-status] .pg-status__text').textContent(), 'Not made yours: keeper is a contract of lucid.json already, src/Keeper.luc: to have the contracts that name keeper call it, point the entry of keeper to src/Keeper.luc first; the two entries then merge.');
+  assert.equal(await calledBack.locator('[data-status]').getAttribute('data-tone'), 'error');
+  assert.deepEqual(await projectOf(calledBack), keeperAll, 'a refusal of Make it mine changed the project');
   // The address that deploys them among the senders, after the accounts: the router, at its id, is
   // its own, closed by it alone.
   const senders = await calledBack.locator('[data-sender] option').evaluateAll(options => options.map(o => [o.textContent, o.value]));
@@ -2694,6 +2704,82 @@ try {
   await all.click('[data-convert-here]');
   await all.waitForFunction(() => window.__playground.active === 'deps/PriceOracle.luc', null, { timeout: 60000 });
   assert.deepEqual([await allButton.innerText(), await allButton.getAttribute('aria-label')], ['Convert', 'Convert the dependency to Lucid']);
+  // Make it mine (step 22f), once the feed is converted too: on the Lucid of a contract at an id
+  // only. The feed, which the oracle names at its id, with a confirmation that lists the oracle,
+  // cancelled leaving nothing; the oracle alone, then both, each as `lucidc own` writes it from
+  // the same files, validated and called by its name, undone byte for byte; a project that does
+  // not compile refused; the confirmation within 390 pixels.
+  await allButton.click();
+  await all.waitForFunction(() => /^(Converted|Not converted)/.test(document.querySelector('[data-status]').textContent), null, { timeout: 60000 });
+  const atIds = await projectOf(all);
+  assert.ok(atIds['deps/PriceFeed.luc'] && atIds['deps/PriceOracle.luc'], JSON.stringify(Object.keys(atIds)));
+  const ownButton = all.locator('[data-own]');
+  for (const path of ['src/Main.luc', 'lucid.json']) {
+    await open(all, path);
+    assert.ok(await ownButton.isHidden(), `Make it mine on ${path}`);
+  }
+  // What `lucidc own` writes in a folder of the same files.
+  const ownedBy = (name, ids) => {
+    const folder = join(scratch, name);
+    for (const [path, text] of Object.entries(atIds)) {
+      mkdirSync(dirname(join(folder, path)), { recursive: true });
+      writeFileSync(join(folder, path), text);
+    }
+    const run = spawnSync(LUCIDC, ['own', ...ids], { cwd: folder, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    return treeOf(folder);
+  };
+  await open(all, 'deps/PriceFeed.luc');
+  assert.deepEqual([await ownButton.innerText(), await ownButton.getAttribute('title')], ['Make it mine', 'Deploy it from your address under its name, as lucidc own does']);
+  await ownButton.click();
+  const ownForm = all.locator('[data-own-form]');
+  await ownForm.waitFor();
+  assert.deepEqual([await ownForm.locator('h2').textContent(), await ownForm.locator('[data-own-list] li').allTextContents(), await ownForm.locator('[data-own-list] li').getAttribute('title')], ['Make price-feed yours', ['price-oracle deps/PriceOracle.luc'], ORACLE]);
+  assert.ok(await all.evaluate(() => document.activeElement.matches('[data-own-all]')) && await all.locator('[data-own-all]').textContent() === 'Make both mine', 'the confirmation is not on Make both mine');
+  await all.keyboard.press('Escape');
+  assert.ok(await ownForm.isHidden() && await ownButton.evaluate(b => b === document.activeElement), 'Esc does not close the confirmation, the focus back on Make it mine');
+  assert.deepEqual(await projectOf(all), atIds, 'a confirmation cancelled changed the project');
+  // The oracle alone: the feed stays at its id, the line that names it said.
+  await open(all, 'deps/PriceOracle.luc');
+  await rebuilt(all, () => ownButton.click());
+  assert.equal(await all.locator('[data-status] .pg-status__text').textContent(), "Made price-oracle yours, deployed from your address; it still names its original's deployer: price-feed at line 8.");
+  assert.deepEqual(await projectOf(all), ownedBy('own-oracle', [ORACLE]), 'Make it mine does not write what lucidc own writes, the oracle');
+  assert.equal(await all.evaluate(() => window.__playground.active), 'src/PriceOracle.luc', 'the editor is not on the oracle at its new path');
+  assert.ok(await all.evaluate(() => document.activeElement.matches('[data-status] [data-undo]')), 'the focus is not on Undo');
+  await rebuilt(all, () => all.click('[data-status] [data-undo]'));
+  assert.deepEqual(await projectOf(all), atIds, 'Undo does not give the project back');
+  // Both, by Enter on the confirmation.
+  await open(all, 'deps/PriceFeed.luc');
+  await ownButton.click();
+  await rebuilt(all, () => all.keyboard.press('Enter'));
+  assert.equal(await all.locator('[data-status] .pg-status__text').textContent(), 'Made price-feed and price-oracle yours, deployed from your address.');
+  assert.deepEqual(await projectOf(all), ownedBy('own-both', [FEED, ORACLE]), 'Make it mine does not write what lucidc own writes, the feed and the oracle');
+  assert.deepEqual(await all.locator('[data-files] [data-path]').evaluateAll(rows => rows.map(r => r.dataset.path)), ['lucid.json', 'src/Main.luc', 'src/PriceFeed.luc', 'src/PriceOracle.luc']);
+  await all.locator('[data-clarinet][data-state="ok"]').waitFor({ timeout: 120000 });
+  await all.locator('[data-call]').waitFor({ timeout: 120000 });
+  assert.deepEqual(await all.locator('[data-contract] option').allTextContents(), ['main', 'price-oracle', 'price-feed']);
+  assert.equal(await callOn(all, 'price-feed', 'set-price', ['9']), 'ok(true)');
+  assert.equal(await callOn(all, 'price-oracle', 'get-price'), 'ok(9)');
+  await rebuilt(all, () => all.click('[data-status] [data-undo]'));
+  assert.deepEqual(await projectOf(all), atIds, 'Undo does not give the project back');
+  // Refused: a project that does not compile.
+  await open(all, 'src/Main.luc');
+  await rebuilt(all, () => all.locator('.pg-input').fill('contract Main {\n'));
+  const brokenOwn = await projectOf(all);
+  await open(all, 'deps/PriceOracle.luc');
+  await ownButton.click();
+  assert.equal(await all.locator('[data-status] .pg-status__text').textContent(), 'Not made yours: the project does not compile: fix the errors that Problems lists first.');
+  assert.equal(await all.locator('[data-status]').getAttribute('data-tone'), 'error');
+  assert.deepEqual(await projectOf(all), brokenOwn, 'a refusal changed the project');
+  await open(all, 'src/Main.luc');
+  await rebuilt(all, () => all.locator('.pg-input').fill(atIds['src/Main.luc']));
+  // Within 390 pixels: the confirmation under the select of the files.
+  await all.setViewportSize({ width: 390, height: 844 });
+  await all.selectOption('#pg-file', 'deps/PriceFeed.luc');
+  await ownButton.click();
+  await ownForm.waitFor();
+  const ownFit = await all.evaluate(() => ({ page: document.documentElement.scrollWidth, right: Math.max(...[...document.querySelectorAll('[data-own-form] :is(button, a, li)')].map(e => e.getBoundingClientRect().right)) }));
+  assert.ok(ownFit.page === 390 && ownFit.right <= 390, `the confirmation overflows at 390 pixels: ${JSON.stringify(ownFit)}`);
   await all.context().close();
 
   // 21. The life of a project across visits (step 17k). Each kind of project, made once, then
@@ -3274,7 +3360,7 @@ try {
     `the run panel in Lucid, a call with an argument of each kind (uint, int, a checkbox, a principal from the list and one typed, a string, a buffer, an optional, a list, a struct), its result in Lucid then in Clarity, the switch kept after a reload, arguments refused at their field in Clarity and in Lucid, an STX transfer by wallet_1 with its cost and the balances it changed, 10 blocks advanced, a call refused, 4 calls and an advance replayed after a change, the chain reset (the project deployed again in ${t(resetTook)}) and the call made since replayed alone; ` +
     `a new empty project built with no warning and validated with no lint, its link and its download built by lucidc build; From a Clarity contract…, one form in a view of its own, one field and two ways, Convert it to Lucid first, an empty field refused by each, Cancel and Esc giving the project back as it was; a new project from a deployed contract in one step by Call it from Lucid, reached by Tab, and called at once, apart from the empty one, and from a link #deployed=…, the focus on Call it from Lucid, which asks nothing of Hiro's API before the reader fetches, that link the address of the form while the field holds an id, #deployed= for Clarity pasted, the project's link back on Cancel and Esc; ` +
     `Convert to Lucid to a new project on the deployed contract fetched, with no request more, the project of lucidc import and the original beside it at its id, validated, both called, its link and Back (${t(oracleTimings.took)}, by the module loaded with the page), the same after a reload, its contracts fetched again; Convert it to Lucid by its id, cancelled, then by Enter the same project, its interface the original's on its tab until a function is added, its dependency converted by Convert all to Lucid as lucidc import --into converts it (${t(dependenciesTook.took)}), undone, its links #convert= converting the same in another browser, once, another lucidc said; a contract that a dependency calls back converted by its link, its original kept, validated as lucidc build validates it, the dependencies deployed by their height, and called, then Convert all to Lucid converting the original at its id with the others as lucidc import --into converts them, in deps/, validated and called, the original's Lucid told apart from the visitor's in the list by its id, and an owner's function of a contract at its id called by the address that deploys it, among the senders; from Clarity pasted, Call it from Lucid unavailable and said so, Shift+Enter a new line, its version asked by Enter and given by the keyboard, its code run at deployment in init and its migrations under their comments, both called, its warnings lints on the original until it is edited, its download built by lucidc build (${t(fileTimings.took)}), a .clar opened and dropped, at-block and a contract not given refused under the field, and at its line from the head of a file, the project untouched; a trap of lucidc in the import and in a build said where each says its failures, lucidc started again from its module, not downloaded, then a build, a format and the conversion; ` +
-    `an example saved as a project, renamed, a name taken refused, deleted and undone, a storage full said and the change kept until there is room, its link a new project once in another browser; Convert in this project as lucidc import --into converts it, a Clarity file under its name, undone, and a deployed dependency at its id, refused while an older one calls it, the oracle then the feed converted at their ids, validated and called in the run panel, its download built by lucidc build; Convert all to Lucid on the project of Call it from Lucid, counted, cancelled while it fetches and by a change, then the oracle and the feed as lucidc import --into converts them in that order (${t(convertAllTook.took)}), validated, marked, called, undone, refused, its count following a conversion by hand; ` +
+    `an example saved as a project, renamed, a name taken refused, deleted and undone, a storage full said and the change kept until there is room, its link a new project once in another browser; Convert in this project as lucidc import --into converts it, a Clarity file under its name, undone, and a deployed dependency at its id, refused while an older one calls it, the oracle then the feed converted at their ids, validated and called in the run panel, its download built by lucidc build; Convert all to Lucid on the project of Call it from Lucid, counted, cancelled while it fetches and by a change, then the oracle and the feed as lucidc import --into converts them in that order (${t(convertAllTook.took)}), validated, marked, called, undone, refused, its count following a conversion by hand; Make it mine on the oracle alone, then on the feed with the oracle through a confirmation, as lucidc own writes them, validated, called by their names and undone, refused when the project does not compile and when the name is taken; ` +
     `the life of a project, ${kinds.length + 1} kinds opened again ${cellCount} times as they were, by the select, after another, reloaded, by their link, through the history, by an unknown id, in another browser, with a storage full and in two tabs, edited in each, a caret kept (${t(matrixTook)}); ` +
     `a contract formatted as lucidc fmt formats it by the button (${formatModule.toFixed(1)} ms in the module, ${t(formatTook)} for the click), the caret at its token, carried by the draft and a link, undone by Ctrl+Z and by Undo, formatted by Shift+Alt+F, a formatted file left as it is, a syntax error refused as lucidc fmt refuses it, no Format for lucid.json and a Clarity file · ` +
     `ready in ${t(ready)} (compiler and data ${t(timings.load)}, first build ${t(timings.firstCompile)} after the navigation), a build ${timings.compile.toFixed(1)} ms, a keystroke highlighted in ${strokes[strokes.length >> 1].toFixed(1)} ms (median, ${strokes.at(-1).toFixed(1)} at most, Collectible), ` +

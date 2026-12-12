@@ -1370,7 +1370,7 @@ const toolsTally = {calls: 0, refusals: 0};
   const listed = lucidc.tools();
   const mcpTools = answers.get(1).tools;
   assert.deepEqual(listed.page, ['lucid_playground_link', ...listed.playground.map(t => t.name)]);
-  assert.deepEqual(listed.playground.map(t => t.name), ['lucid_playground_read', 'lucid_playground_open', 'lucid_playground_import', 'lucid_playground_write_file', 'lucid_playground_call', 'lucid_playground_chain']);
+  assert.deepEqual(listed.playground.map(t => t.name), ['lucid_playground_read', 'lucid_playground_open', 'lucid_playground_import', 'lucid_playground_own', 'lucid_playground_write_file', 'lucid_playground_call', 'lucid_playground_chain']);
   assert.equal(listed.instructions, answers.get(0).instructions);
   for (const tool of listed.tools.filter(t => !listed.page.includes(t.name))) {
     const theirs = mcpTools.find(t => t.name === tool.name);

@@ -106,6 +106,7 @@ const label = key => data.examples.find(e => e.key === key).label;
         <span class="pg-filehead__actions" data-file-actions data-hidden-by-form>
           <button type="button" class="pg-btn pg-btn--small" data-add title="The build leaves out a contract that lucid.json does not list" hidden>Add to lucid.json</button>
           <button type="button" class="pg-btn pg-btn--small" data-convert title="Write this contract in Lucid, as lucidc import does" data-ready disabled hidden>Convert to Lucid</button>
+          <button type="button" class="pg-btn pg-btn--small" data-own title="Deploy it from your address under its name, as lucidc own does" disabled hidden>Make it mine</button>
           <button type="button" class="pg-btn pg-btn--small" data-format aria-keyshortcuts="Shift+Alt+F" title="Format, as lucidc fmt does (Shift+Alt+F)" data-ready disabled>Format</button>
           <button type="button" class="pg-btn pg-btn--small" data-rename-file data-ready disabled>Rename</button>
           <button type="button" class="pg-btn pg-btn--small" data-delete-file data-ready disabled>Delete</button>
@@ -139,6 +140,16 @@ const label = key => data.examples.find(e => e.key === key).label;
             <a class="pg-convert__docs" href={`${base}docs/import/#in-the-playground`} target="_blank" rel="noopener">How converting works<span class="pg-sr">, opens in a new tab</span></a>
           </div>
           <p class="pg-form__error" id="pg-convert-error" data-form-error role="alert" hidden></p>
+        </form>
+        <form class="pg-form pg-convert pg-own" data-own-form aria-labelledby="pg-own-title" aria-describedby="pg-own-why" hidden>
+          <h2 class="pg-convert__title" id="pg-own-title" data-form-label>Make it mine</h2>
+          <p class="pg-own__why" id="pg-own-why">With it, so that no contract left at its id still names the original:</p>
+          <ul class="pg-own__list" role="list" data-own-list></ul>
+          <div class="pg-convert__foot">
+            <button type="submit" class="pg-btn pg-btn--primary pg-btn--small" data-own-all>Make both mine</button>
+            <button type="button" class="pg-btn pg-btn--small" data-form-cancel>Cancel</button>
+            <a class="pg-own__docs" href={`${base}docs/import/#making-a-contract-yours`} target="_blank" rel="noopener">How making a contract yours works<span class="pg-sr">, opens in a new tab</span></a>
+          </div>
         </form>
       </div>
       <p class="pg-editor-hint" id="pg-editor-hint"><span data-hint>Tab indents; Ctrl+Space completes; Esc, then Tab, leaves the editor</span><span class="pg-sr">; Ctrl+K, then Ctrl+I, describes what is at the caret</span></p>
