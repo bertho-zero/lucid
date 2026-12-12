@@ -83,8 +83,9 @@
 // 21e), first: over a warning's squiggle, its `?` opening its section of Warnings in a new tab;
 // over an error on a literal, with the warning there; in a Clarity dependency; by Ctrl+K Ctrl+I;
 // within 390 pixels. The error constant of an `err` that a call returns, by its name and its doc,
-// in Lucid and in Clarity; nothing for an error that no constant holds. No request leaves the
-// test.
+// in Lucid and in Clarity; nothing for an error that no constant holds. The home's agent and
+// `lucidc mcp` (v0.22): the parts of each result that it shows, those of the server's answers to the
+// same calls now. No request leaves the test.
 // Prints what it measured: the loads, the first compilation, a keystroke, the validations, and the
 // time from the navigation to the first validation.
 //
@@ -100,6 +101,7 @@ import { dirname, extname, join, normalize, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { chromium } from 'playwright-core';
+import { callTools, calls as exchangeCalls, EXCHANGE, excerpt, excerptText, sources as exchangeSources } from '../lib/exchange.mjs';
 import { IMPORTED } from '../lib/imported.mjs';
 import { LUCIDC } from '../lib/paths.mjs';
 
@@ -625,6 +627,29 @@ try {
   assert.equal(convertCaption.includes('marked lines'), lucidPane.some(l => l.note), 'the caption of the conversion does not speak of marked lines exactly when some are');
   const clarityPane = paneLines(`Clarity ${IMPORTED.clarityVersion}, as written`);
   assert.deepEqual(clarityPane.map(l => [l.n, l.text]), originalLines.slice(clarAt, clarEnd + 1).map((l, i) => [clarAt + 1 + i, l || ' ']), 'the Clarity of Why Lucid is not the original');
+  // The home's agent and lucidc mcp, after the editor and before the examples: what `lucidc mcp`
+  // answers now to the same calls, in the parts that the page shows; the contract as written, the
+  // warning underlined, and the lines of the fix; the address of the section linked on the site;
+  // the command of docs/agents.md; the link to Agents. The editor's points leave the agent to it.
+  const homeSections = [...homePage.matchAll(/<section class="([^"]+)" aria-label(?:ledby)?="([^"]+)"/g)].map(m => m[2]);
+  assert.deepEqual(homeSections.slice(homeSections.indexOf('h-editor'), homeSections.indexOf('h-editor') + 3), ['h-editor', 'h-agents', 'h-examples'], 'the home does not show the agent between the editor and the examples');
+  const agents = homePage.match(/<section class="lx-band lx-agents"[\s\S]*?<\/section>\n\n/)?.[0];
+  assert.ok(agents, 'the home has no section of the agent');
+  const [mcpSearch, mcpFirst, mcpSecond] = callTools(exchangeCalls());
+  const shown = [...agents.matchAll(/<pre class="lx-xchg__json"><code>([\s\S]*?)<\/code><\/pre>/g)]
+    .map(m => [...m[1].matchAll(/<span class="lx-xchg__j" style="--i:(\d+)">([\s\S]*?)<\/span>(?=<span class="lx-xchg__j"|$)/g)].map(l => ' '.repeat(+l[1]) + decode(l[2])).join('\n'));
+  assert.deepEqual(shown, [excerptText(excerpt(mcpSearch, 'search')), excerptText(excerpt(mcpFirst, 'check')), excerptText(excerpt(mcpSecond, 'check'))], 'the results of the home are not what lucidc mcp answers');
+  assert.ok(shown.every(r => !/"(?:range|rendered|suggestions|markdown|snippet)"/.test(r)) && shown[1].includes(`"name": "${EXCHANGE.expect.warning}"`), 'the results of the home are not the parts that they say');
+  assert.ok(agents.includes(`<a class="j-u j-h" href="/lucid/docs/warnings/#${EXCHANGE.expect.warning}">&quot;https://bertho-zero.github.io/lucid/docs/warnings/#${EXCHANGE.expect.warning}&quot;</a>`), 'the address of the warning is not linked on the site');
+  const codeLines = cls => [...agents.matchAll(new RegExp(`<span class="line${cls}" data-ln="(\\d+)">([\\s\\S]*?)</span>(?=<span class="line|</code>)`, 'g'))].map(m => [+m[1], decode(m[2])]);
+  assert.deepEqual(codeLines(''), exchangeSources.written.replace(/\n$/, '').split('\n').map((l, i) => [i + 1, l || ' ']), 'the contract of the home is not the one checked');
+  assert.deepEqual(codeLines(' is-added'), exchangeSources.added.map(a => [a.n, a.text]), 'the fix of the home is not the one checked');
+  const { start } = mcpFirst.diagnostics[0].range;
+  assert.match(agents, new RegExp(`data-ln="${start.line}">(?:(?!</span><span class="line).)*class="lx-squiggle"`), 'the warning is not underlined at its line');
+  const addMcp = read('docs/agents.md').match(/```bash\n(npx add-mcp [^\n]+)\n```/)?.[1];
+  assert.ok(addMcp && agents.includes(`data-copy="${addMcp.replace(/"/g, '&quot;')}"`), 'the home does not give the command of docs/agents.md');
+  assert.match(agents, /<a class="lx-go" href="\/lucid\/docs\/agents\/">/, 'the section of the agent does not lead to Agents');
+  assert.ok(!/<ul class="lx-checks">(?:(?!<\/ul>)[\s\S])*lucidc mcp/.test(homePage), 'the editor of the home still speaks of lucidc mcp');
   for (const width of [390, 1280]) {
     const sized = await browser.newContext({ viewport: { width, height: 844 } });
     for (const path of ['', 'why/', 'examples/', 'editors/', 'playground/', 'licences/']) {

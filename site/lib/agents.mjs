@@ -72,7 +72,7 @@ export function writeAgents(docs, extra) {
   return { head, pages };
 }
 
-const SUMMARY = 'Lucid is a language for Stacks smart contracts that compiles to readable Clarity. It is newer than most models: write Lucid as these pages show it, not Clarity, Solidity or Rust.';
+const SUMMARY = 'Lucid is a language for Stacks smart contracts that compiles to readable Clarity. Write Lucid as these pages show it, for the version they name, not Clarity, Solidity or Rust.';
 
 // llms.txt: the groups of the documentation, each page by its Markdown, with what it holds; the
 // pages about the project last.

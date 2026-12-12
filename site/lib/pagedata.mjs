@@ -1,8 +1,9 @@
 // What the free pages show, read from the repository and highlighted at build time. Nothing here
 // is typed by hand: the code is the examples' and the guide's, the diagnostic is the one that
 // docs/warnings.md shows (and tests/docs.mjs checks against the compiler), the table of refusals is
-// PLAN.md's, the Lucid of the conversion of Why Lucid lucidc import's (lib/imported.mjs). A source
-// that no longer has what is read here fails the build.
+// PLAN.md's, the Lucid of the conversion of Why Lucid lucidc import's (lib/imported.mjs), the
+// exchange of the home lucidc mcp's (lib/exchange.mjs). A source that no longer has what is read
+// here fails the build.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { examples } from './examples.mjs';
@@ -125,8 +126,25 @@ async function build() {
     lucid: (await numbered(importedLucid, 'lucid')).map((l, i) => ({ ...l, note: isNote(importedLucid.text[i]) })),
   };
 
+  // The exchange of the home: what `lucidc mcp` answered at this build (lib/exchange.mjs, run by
+  // lib/sync.mjs). The contract as the agent wrote it, the warning's range underlined; the lines
+  // of the fix, highlighted within the contract fixed.
+  const exchangeFile = join(SITE, 'src', 'generated', 'exchange.json');
+  const ex = JSON.parse(need(existsSync(exchangeFile) && readFileSync(exchangeFile, 'utf8'), `${exchangeFile}: run node lib/sync.mjs first, which writes it`));
+  const writtenLines = await lines(ex.sources.written, 'lucid');
+  for (const d of ex.first.diagnostics) {
+    const { start, end } = d.range;
+    if (start.line === end.line) writtenLines[start.line - 1] = wrapColumns(writtenLines[start.line - 1], start.column - 1, end.column - 1, 'lx-squiggle');
+  }
+  const fixedLines = await lines(ex.sources.fixed, 'lucid');
+  const exchange = {
+    ...ex,
+    written: writtenLines.slice(0, ex.sources.written.replace(/\n$/, '').split('\n').length).map((html, i) => ({ n: i + 1, html })),
+    added: ex.sources.added.map(a => ({ n: a.n, html: fixedLines[a.n - 1] })),
+  };
+
   return {
-    hero, editor, completion, examples: exs, configs, rejected, conversion,
+    hero, editor, completion, examples: exs, configs, rejected, conversion, exchange,
     teaser: { lucid: await block(dedent(lucidFunction(token, 'mint', 'examples/Token.luc').text).join('\n'), 'lucid'), clarity: await block(clarityForm(tokenClar, '(define-public (mint', 'examples/clarity/token.clar').text.join('\n'), 'clarity') },
   };
 }

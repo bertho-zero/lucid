@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import * as rawCopy from './copy.mjs';
 import { exampleRoute, github } from './curation.mjs';
 import { fillDeep, primitives, siteFigures, warnings } from './figures.mjs';
-import { SITE } from './paths.mjs';
+import { SITE, SITE_URL } from './paths.mjs';
+import { excerpt } from './exchange.mjs';
 import { playgroundLink } from './playground.mjs';
 import { FAMILIES } from './reference.mjs';
 
@@ -69,6 +70,60 @@ function editorWindow(d, L, { completion = false } = {}) {
       </div></div>
     <figcaption>${L.inline(home.editor.note)}</figcaption>
   </figure>`;
+}
+
+// An agent and `lucidc mcp` (lib/exchange.mjs): each step, what the agent does, the Lucid it
+// writes, its call, then the part of the result that the step is about. A line of JSON keeps its
+// indent as a hanging one, so that a long string wraps under itself.
+function jsonLines(lines, L) {
+  const token = ([kind, text, hot]) => kind === 'u'
+    ? `<a class="j-u${hot ? ' j-h' : ''}" href="${esc(L.url('/' + JSON.parse(text).slice(SITE_URL.length)))}">${esc(text)}</a>`
+    : `<span class="j-${kind}${hot ? ' j-h' : ''}">${esc(text)}</span>`;
+  return lines.map(tokens => {
+    const text = tokens.map(t => t[1]).join('');
+    const indent = text.length - text.trimStart().length;
+    let cut = indent;
+    const rest = tokens.flatMap(([k, t, hot]) => { const n = Math.min(cut, t.length - t.trimStart().length); cut -= n; const s = t.slice(n); return s ? [[k, s, hot]] : []; });
+    return `<span class="lx-xchg__j" style="--i:${indent}">${rest.map(token).join('')}</span>`;
+  }).join('');
+}
+function exchangeFigure(d, L) {
+  const x = d.exchange, a = home.agents;
+  if (!x.search.version || !x.first.diagnostics.every(g => g.url?.startsWith(SITE_URL))) throw new Error('site: the exchange of the home has no version, or a url outside the site (lib/exchange.mjs)');
+  const call = (name, args) => `<p class="lx-xchg__call"><code><span class="lx-xchg__tool">${esc(name)}</span> ${jsonLines([args], L)}</code></p>`;
+  const result = (r, kind, state) => `<div class="lx-xchg__band lx-xchg__band--result">
+          <p class="lx-xchg__label"><span>lucidc mcp</span>${state ?? ''}</p>
+          <pre class="lx-xchg__json"><code>${jsonLines(excerpt(r, kind), L)}</code></pre>
+        </div>`;
+  const state = r => r.warnings
+    ? `<span class="lx-xchg__state"><span class="lx-dot lx-dot--warn"></span>${r.warnings} warning${r.warnings > 1 ? 's' : ''}</span>`
+    : `<span class="lx-xchg__state"><span class="lx-dot"></span>No warnings</span>`;
+  const code = (label, rows) => `<div class="lx-xchg__band lx-xchg__band--code">
+          <p class="lx-xchg__label"><span>${esc(x.file)}</span>${label ? `<span>${esc(label)}</span>` : ''}</p>
+          <pre class="lx-xchg__code"><code>${rows}</code></pre>
+        </div>`;
+  const filesArg = [['p', '{'], ['k', '"files"'], ['p', ': {'], ['k', JSON.stringify(x.file)], ['p', ': '], ['x', '…'], ['p', '}}']];
+  const written = x.written.map(l => `<span class="line" data-ln="${l.n}">${l.html || ' '}</span>`).join('');
+  const added = x.added.map((l, i) => `${i && l.n !== x.added[i - 1].n + 1 ? '<span class="line is-gap" data-ln="">…</span>' : ''}<span class="line is-added" data-ln="${l.n}">${l.html || ' '}</span>`).join('');
+  const say = i => `<p class="lx-xchg__say"><span>${L.inline(a.steps[i])}</span></p>`;
+  return `<figure class="lx-xchg" aria-label="${esc(a.head)}">
+      <div class="lx-xchg__frame">
+        <div class="lx-xchg__head"><strong>${esc(a.head)}</strong><span>lucidc ${esc(x.search.version)}</span></div>
+        <ol class="lx-xchg__steps" role="list">
+          <li>${say(0)}
+            ${call('lucid_docs_search', [['p', '{'], ['k', '"query"'], ['p', ': '], ['s', JSON.stringify(x.query)], ['p', '}']])}
+            ${result(x.search, 'search')}</li>
+          <li>${say(1)}
+            ${code('', written)}
+            ${call('lucid_check', filesArg)}
+            ${result(x.first, 'check', state(x.first))}</li>
+          <li>${say(2)}
+            ${code(`${x.added.length} lines added`, added)}
+            ${call('lucid_check', filesArg)}
+            ${result(x.second, 'check', state(x.second))}</li>
+        </ol>
+      </div>
+    </figure>`;
 }
 
 function card(e, L) {
@@ -133,7 +188,7 @@ export function coverageGrid() {
 
 export function homeHtml(d, base) {
   const L = linker(base);
-  const ed = home.editor, pr = home.proof, sh = home.showcase, cl = home.closing;
+  const ed = home.editor, ag = home.agents, pr = home.proof, sh = home.showcase, cl = home.closing;
   const picks = sh.pick.map(n => d.examples.find(e => e.name === n)).filter(Boolean);
   return `<div class="lx lx-home">
   <section class="lx-night lx-hero2">
@@ -155,6 +210,23 @@ export function homeHtml(d, base) {
         <a class="lx-go" href="${L.url(ed.link.href)}">${esc(ed.link.text)}</a>
       </div>
       ${editorWindow(d, L)}
+    </div>
+  </section>
+
+  <section class="lx-band lx-agents" aria-labelledby="h-agents">
+    <div class="lx-wrap">
+      <div class="lx-head2"><h2 id="h-agents" class="lx-h2">${esc(ag.title)}</h2><p class="lx-lede">${L.inline(ag.lede)}</p></div>
+      <div class="lx-agents__grid">
+        <div class="lx-agents__ways">
+          ${ag.ways.map(w => `<div class="lx-agents__way">
+            <h3>${esc(w.title)}</h3>
+            ${w.cmd ? cmd(w.cmd) : ''}
+            <p>${L.inline(w.text)}</p>
+          </div>`).join('')}
+          <a class="lx-go" href="${L.url(ag.link.href)}">${esc(ag.link.text)}</a>
+        </div>
+        ${exchangeFigure(d, L)}
+      </div>
     </div>
   </section>
 

@@ -12,6 +12,7 @@ import { siteFigures } from './figures.mjs';
 import { DOCS, EDIT_BRANCH, GITHUB, SITE, SITE_URL } from './paths.mjs';
 import { coverageGrid } from './pages.mjs';
 import { importExample } from './imported.mjs';
+import { runExchange } from './exchange.mjs';
 import { copyClarinet, copyWasm, playgroundData } from './playground.mjs';
 import { clarityPrimitives, commandLine, knownContracts, REF_CLOSE, REF_OPEN, warningsTable } from './reference.mjs';
 import { exportDocs, webTools, writeAgents } from './agents.mjs';
@@ -23,12 +24,14 @@ const figures = siteFigures();
 const content = join(SITE, 'src', 'content', 'docs');
 rmSync(content, { recursive: true, force: true });
 // What the free pages need from the compiler, which Astro does not run: the conversion of Why Lucid,
-// a contract of the corpus as `lucidc import` writes it.
+// a contract of the corpus as `lucidc import` writes it, and the exchange of the home.
 const generated = join(SITE, 'src', 'generated');
 rmSync(generated, { recursive: true, force: true });
 mkdirSync(generated, { recursive: true });
 const imported = importExample();
 writeFileSync(join(generated, 'imported.json'), JSON.stringify(imported, null, 2) + '\n');
+// The exchange of the home between an agent and `lucidc mcp`, as the server answers it.
+writeFileSync(join(generated, 'exchange.json'), JSON.stringify(runExchange(), null, 2) + '\n');
 // The playground: the compiler for WebAssembly, Clarinet's check, and its data.
 copyWasm(join(generated, 'lucidc.wasm'));
 copyClarinet(generated);

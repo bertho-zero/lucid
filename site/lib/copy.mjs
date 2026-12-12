@@ -26,10 +26,27 @@ export const home = {
       'Errors land on the faulty expression, in a millisecond or two.',
       '{Warnings} warnings flag code that compiles but often hides a defect.',
       'Clarinet’s lints come back on save, at the Lucid line.',
-      'Through `lucidc mcp`, an agent gets the same checks and the documentation of the compiler’s version: [Agents](/docs/agents/).',
     ],
     link: { text: 'Set up your editor', href: '/editors/' },
     note: 'The program and the warning of [Warnings](/docs/warnings/), as `lucidc` reports it.',
+  },
+  // An agent and `lucidc mcp` (lib/exchange.mjs): each step says what the agent does, and the
+  // build checks what it says of the results.
+  agents: {
+    title: 'Your agent learns Lucid as it writes.',
+    lede: 'Through `lucidc mcp`, an agent reads the documentation of your compiler’s version and checks each edit.',
+    head: 'An agent and lucidc mcp',
+    steps: [
+      'The agent looks up a Solidity name.',
+      'It writes a token transfer and checks it: the warning finds that anyone could move anyone’s tokens, and its `url` is the section that says why.',
+      'It requires `contract.caller`, the Lucid of `msg.sender`, to be `sender`, and checks again.',
+    ],
+    ways: [
+      { title: 'Claude Code, Codex, Cursor and the others', cmd: 'npx add-mcp "lucidc mcp" -n lucid', text: '[add-mcp](https://add-mcp.com) writes it in the format of each client, which runs `lucidc` from the `PATH` ([installing it](/docs/getting-started/#install)).' },
+      { title: 'An agent in a browser', text: 'Each page of this site gives the documentation and the checks to the agent of a browser that supports WebMCP.' },
+      { title: 'An agent without a server', text: '`lucidc docs search` and `lucidc docs read` give the same documentation on the command line, and [`llms.txt`](/llms.txt) lists its pages in Markdown.' },
+    ],
+    link: { text: 'Set up your agent', href: '/docs/agents/' },
   },
   showcase: {
     title: 'Start from an example.',
