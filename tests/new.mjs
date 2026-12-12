@@ -2,7 +2,8 @@
 // `--deny-warnings`, its Clarity that of examples/clarity/ byte for byte, so that the templates,
 // which are the examples embedded in the compiler, cannot drift from them; its sources laid out
 // as `lucidc fmt` lays them out. Clarity Coin comes with its test file (v0.20), which its entry
-// of lucid.json lists. The default template, a folder that is not empty and an unknown template.
+// of lucid.json lists, and each project with its AGENTS.md. The default template, a folder that is
+// not empty and an unknown template.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
@@ -34,7 +35,11 @@ try {
     const sources = Object.values(contracts).map(source => 'src/' + source);
     if (['nft', 'marketplace'].includes(template)) sources.push('src/types/Sale.luc');
     if (contracts['clarity-coin']) sources.push('src/ClarityCoin.test.luc');
-    assert.deepEqual(files(folder), ['.gitignore', 'README.md', 'lucid.json', ...sources].sort());
+    assert.deepEqual(files(folder), ['.gitignore', 'AGENTS.md', 'README.md', 'lucid.json', ...sources].sort());
+    // AGENTS.md, the same in each project, the instructions of `lucidc mcp` in it (src/new.rs).
+    const agents = readFileSync(join(folder, 'AGENTS.md'), 'utf8');
+    assert.ok(agents.includes(run(['mcp', '--instructions'], temporary).stdout), template);
+    if (template !== 'token') assert.equal(agents, readFileSync(join(temporary, 'token', 'AGENTS.md'), 'utf8'), template);
     const manifest = JSON.parse(readFileSync(join(folder, 'lucid.json'), 'utf8'));
     assert.deepEqual(manifest, {
       lucidc: version, out_dir: 'contracts', deny_warnings: true,
@@ -67,7 +72,7 @@ try {
   assert.deepEqual(files(join(temporary, 'full')), ['notes.txt']);
   assert.equal(run(['new', 'other', '--template', 'wallet'], temporary).stderr,
     'lucidc: error: unknown template `wallet`: token, nft, marketplace, dao\n');
-  console.log(`new: ${Object.keys(templates).length} templates built with --deny-warnings, their Clarity that of examples/clarity, their sources formatted, Clarity Coin with its test file · the default, token · a folder not empty and an unknown template refused`);
+  console.log(`new: ${Object.keys(templates).length} templates built with --deny-warnings, their Clarity that of examples/clarity, their sources formatted, Clarity Coin with its test file, each with its AGENTS.md · the default, token · a folder not empty and an unknown template refused`);
 } finally {
   rmSync(temporary, {recursive: true, force: true});
 }

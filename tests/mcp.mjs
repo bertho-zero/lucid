@@ -7,7 +7,8 @@
 // neither era, an unsupported version and `ping`, answered while a call runs; a call cancelled,
 // which gets no answer; the end of the input, after which the server answers what it read and
 // exits. `lucid_from_clarity` by id against a node copied on disk (`api`, as tests/deps.mjs) and
-// `lucid_new` give the files of `lucidc import ADDRESS.name` and of `lucidc new`, byte for byte.
+// `lucid_new` give the files of `lucidc import ADDRESS.name` and of `lucidc new` but its
+// AGENTS.md, byte for byte.
 // Every line of its standard output is a message. `lucid_check` and `lucid_test` write
 // nothing in the project but Rendezvous's regressions. With Clarinet (CLARINET, or clarinet in the
 // PATH), `lucid_check` validates; without it (CLARINET naming nothing), it says so.
@@ -249,13 +250,14 @@ const modern = new Server();
   refused(await call(modern, 'lucid_from_clarity', {id: `${deployer}.price-feed`, source: counter}), /give `id` without `source`/);
   tally.calls += 1; tally.refusals += 5;
 
-  // lucid_new: the files of `lucidc new` byte for byte, for each template; an unknown one.
+  // lucid_new: the files of `lucidc new` byte for byte, but AGENTS.md, for each template; an
+  // unknown one.
   for (const template of ['token', 'nft', 'marketplace', 'dao']) {
     const made = structured(await call(modern, 'lucid_new', {name: `new-${template}`, template}));
     assert.equal(made.template, template);
     const folder = join(temporary, `new-${template}`);
     assert.equal(spawnSync(compiler, ['new', `new-${template}`, '--template', template], {cwd: temporary}).status, 0);
-    const files = readdirSync(folder, {recursive: true, withFileTypes: true}).filter(f => f.isFile()).map(f => join(f.parentPath, f.name).slice(folder.length + 1)).sort();
+    const files = readdirSync(folder, {recursive: true, withFileTypes: true}).filter(f => f.isFile()).map(f => join(f.parentPath, f.name).slice(folder.length + 1)).filter(f => f !== 'AGENTS.md').sort();
     assert.deepEqual(Object.keys(made.files).sort(), files, template);
     for (const [path, text] of Object.entries(made.files)) assert.equal(text, readFileSync(join(folder, path), 'utf8'), `${template}: ${path}`);
   }

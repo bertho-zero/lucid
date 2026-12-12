@@ -10,7 +10,7 @@
 // project writes (step 17g), which *From a Clarity contract…* starts from (step 17l). A
 // project is its files by their path from the folder of its manifest (`lucid.json`, `src/…`),
 // what the page edits and builds, and the files that `lucidc new` adds beside them (`.gitignore`,
-// `README.md`), which only the download holds. Their manifests leave out the
+// `README.md`, `AGENTS.md`), which only the download holds. Their manifests leave out the
 // `"deny_warnings": true` that `lucidc new` writes, removed by the module of the page as it edits
 // a manifest, its layout kept: in the page, a warning is listed while the reader types, and the
 // build goes on; a reader who adds it gets it.

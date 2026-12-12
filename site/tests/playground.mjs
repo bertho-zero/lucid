@@ -684,11 +684,12 @@ try {
   assert.equal(download.suggestedFilename(), 'nft.zip');
   const zip = unzip(readFileSync(await download.path()));
   const version = JSON.parse(read('lucid.json')).lucidc;
-  assert.deepEqual([...zip.keys()].sort(), ['nft/.gitignore', 'nft/README.md', 'nft/lucid.json', 'nft/src/Collectible.luc', 'nft/src/lib/Notes.luc', 'nft/src/types/Sale.luc']);
+  assert.deepEqual([...zip.keys()].sort(), ['nft/.gitignore', 'nft/AGENTS.md', 'nft/README.md', 'nft/lucid.json', 'nft/src/Collectible.luc', 'nft/src/lib/Notes.luc', 'nft/src/types/Sale.luc']);
   assert.equal(JSON.parse(zip.get('nft/lucid.json')).lucidc, version, 'the project is not pinned to the compiler of the page');
   assert.equal(zip.get('nft/lucid.json'), manifest, 'the manifest is not that of the page');
   assert.equal(zip.get('nft/README.md'), readFileSync(join(scratch, 'nft', 'README.md'), 'utf8'));
   assert.equal(zip.get('nft/.gitignore'), readFileSync(join(scratch, 'nft', '.gitignore'), 'utf8'));
+  assert.equal(zip.get('nft/AGENTS.md'), readFileSync(join(scratch, 'nft', 'AGENTS.md'), 'utf8'));
   assert.equal(zip.get('nft/src/Collectible.luc'), editedCollectible);
   const unzipped = join(scratch, 'unzipped');
   for (const [path, text] of zip) {
@@ -1553,7 +1554,7 @@ try {
   const [emptyZip] = await Promise.all([empty.waitForEvent('download'), empty.click('[data-download]')]);
   assert.equal(emptyZip.suggestedFilename(), 'empty-project.zip');
   const emptyFiles = unzip(readFileSync(await emptyZip.path()));
-  assert.deepEqual([...emptyFiles.keys()].sort(), ['empty-project/.gitignore', 'empty-project/README.md', 'empty-project/lucid.json', 'empty-project/src/Main.luc']);
+  assert.deepEqual([...emptyFiles.keys()].sort(), ['empty-project/.gitignore', 'empty-project/AGENTS.md', 'empty-project/README.md', 'empty-project/lucid.json', 'empty-project/src/Main.luc']);
   assert.match(emptyFiles.get('empty-project/README.md'), /^# empty\n\nA Lucid project from the playground of Lucid, started from an empty project\.\n/);
   for (const [path, text] of emptyFiles) {
     mkdirSync(dirname(join(scratch, 'started', path)), { recursive: true });

@@ -5,6 +5,8 @@
 // project open there), and neutral hints, which each host turns into its annotations
 // (`definition`); a property of an input schema marked `"x-hosts"` is given to those hosts only.
 // `handler`: `lucidc` for a tool that `call` runs, `page` for one that the page runs itself.
+// `command`, for a tool of `lucidc mcp`: the command of `lucidc` that does what it does, which the
+// AGENTS.md of `lucidc new` gives an agent without the server (new.rs).
 //
 // `call` runs a tool on its arguments, JSON in and JSON out, the same on both hosts: the stages of
 // the playground's module (playground.rs) and the documentation of `lucidc docs` (manual). Natively,
@@ -61,6 +63,16 @@ pub fn instructions() -> String {
     let lines = table()["instructions"].as_array().into_iter().flatten();
     let lines: Vec<&str> = lines.filter_map(Value::as_str).collect();
     lines.join("\n")
+}
+
+// The tools of `lucidc mcp`, each with the command of `lucidc` that does what it does, for an
+// agent without the server: the AGENTS.md that `lucidc new` writes (new.rs).
+#[cfg(feature = "cli")]
+pub fn commands() -> Vec<(&'static str, &'static str)> {
+    tools()
+        .filter(|t| hosted(t, Host::Mcp))
+        .filter_map(|t| Some((t["name"].as_str()?, t["command"].as_str()?)))
+        .collect()
 }
 
 // The tools of a host, in the order of the table, each as the host lists it: MCP's `tools/list`,
@@ -992,6 +1004,18 @@ mod tests {
                     && tool["hints"]["open_world"].is_boolean(),
                 "{name}"
             );
+            // A tool of `lucidc mcp` names its command, a command of `lucidc --help`.
+            if hosts.contains(&json!("mcp")) {
+                let command = tool["command"].as_str().unwrap_or_else(|| panic!("{name}"));
+                let words: Vec<&str> = command.split(' ').take(2).collect();
+                assert!(
+                    words[0] == "lucidc"
+                        && crate::HELP.contains(&format!("       {} ", words.join(" "))),
+                    "{name}: `{command}`"
+                );
+            } else {
+                assert!(tool["command"].is_null(), "{name}");
+            }
             names.push(name);
         }
         let said = instructions();

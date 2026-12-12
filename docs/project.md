@@ -11,7 +11,7 @@ $ lucidc new mytoken
 mytoken: the template token, a SIP-010 fungible token; `lucidc build` in that folder compiles it
 ```
 
-The folder holds `lucid.json`, the source `src/ClarityCoin.luc` and its test file `src/ClarityCoin.test.luc` ([Properties and invariants](properties.md)), a README and a `.gitignore` that leaves out `build/`. `--template` chooses another example of the repository, whose Clarity is in [examples/clarity](../examples/clarity):
+The folder holds `lucid.json`, the source `src/ClarityCoin.luc` and its test file `src/ClarityCoin.test.luc` ([Properties and invariants](properties.md)), a README, a `.gitignore` that leaves out `build/`, and an `AGENTS.md` for an agent ([Agents](agents.md#in-a-project)). `--template` chooses another example of the repository, whose Clarity is in [examples/clarity](../examples/clarity):
 
 | Template | Contracts |
 |---|---|
@@ -133,7 +133,7 @@ lucidc docs read storage#maps             # a section, with its subsections
 ```
 
 - **A query** holds words, a name of Clarity or Solidity (`unwrap!`, `msg.sender`), an operator or an option (`--deny-warnings`). The search writes the Lucid of the names of Clarity and Solidity it holds, then the sections found, the first three in full: 6 by default, at most 15 with `--limit N`. A query that is an id gives that section; an empty query, or one that matches nothing, the table of contents.
-- **An id** is a page and the anchor of a section on the site: `storage#maps` is [Maps](storage.md#maps). `read` writes Markdown whose links to other pages are ids. Past about 6,000 tokens it stops, and says the `--offset N` that continues.
+- **An id** is a page and the anchor of a section on the site: `storage#maps` is [Maps](storage.md#maps). `read` also takes the address of a section, a diagnostic's `url`, and writes Markdown whose links to other pages are ids. Past about 6,000 tokens it stops, and says the `--offset N` that continues.
 - **The pages about the project**, How Lucid is verified, The mainnet imported, the tests and the migration notes, are searched with `--scope all` only.
 - **`--message-format json`** gives one JSON object, `"type": "docs-search"` with each section's `id`, `path`, `url`, `snippet` and, for the first three, its `markdown`; `"type": "docs-read"` with the `markdown` and the `next_offset` of a long page.
 

@@ -18,8 +18,9 @@ with its id, the first three in full and the others with one line, and the Lucid
 or Solidity name that QUERY holds. A QUERY that is an id gives that section; an empty QUERY,
 or one that matches nothing, the table of contents.
 `read` writes the table of contents, a page (`storage`) or a section with its subsections
-(`storage#maps`), in Markdown, its links to other pages written as ids; past about 6,000
-tokens, it stops and says the --offset that continues.
+(`storage#maps`), in Markdown, its links to other pages written as ids; ID also takes an
+address of the site, as a diagnostic's `url` gives it. Past about 6,000 tokens, it stops and
+says the --offset that continues.
 `export` writes every page and every section as one JSON object, for the site.
 
 Options:
@@ -114,7 +115,12 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
             if words.len() > 1 {
                 return Err(cli(format!("`lucidc docs read` reads one page or section; `lucidc docs search {}` searches", words.join(" "))));
             }
-            let reading = super::read(words.first().map(String::as_str), offset).map_err(cli)?;
+            // An address of the site, a diagnostic's `url`, read as the id of its section.
+            let id = words.first().map(|w| {
+                let url = w.starts_with("https://") || w.starts_with("http://");
+                url.then(|| super::id_of_url(w)).flatten().unwrap_or_else(|| w.clone())
+            });
+            let reading = super::read(id.as_deref(), offset).map_err(cli)?;
             if json {
                 println!("{}", super::reading_json(&reading));
             } else {

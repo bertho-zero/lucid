@@ -1,6 +1,6 @@
 # Editors
 
-The compiler is also the language server of Lucid, `lucidc lsp`. VS Code has an extension that starts it, Neovim and Helix start it with a few lines of configuration, and any other editor can run `lucidc check` and `lucidc fmt -`. An agent in the editor takes the compiler and the documentation as tools through `lucidc mcp` ([Agents](agents.md)).
+The compiler is also the language server of Lucid, `lucidc lsp`. VS Code has an extension that starts it, Neovim and Helix start it with a few lines of configuration, and any other editor can run `lucidc check` and `lucidc fmt -`. An agent in the editor takes the compiler and the documentation as tools through `lucidc mcp`, and Claude Code takes the language server too, with the plugin of [Agents](agents.md#claude-code).
 
 ## VS Code
 

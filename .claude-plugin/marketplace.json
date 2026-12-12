@@ -1,0 +1,12 @@
+{
+  "name": "lucid",
+  "owner": { "name": "bertho-zero", "url": "https://github.com/bertho-zero" },
+  "description": "Lucid, a language for Stacks smart contracts that compiles to Clarity, for Claude Code.",
+  "plugins": [
+    {
+      "name": "lucid",
+      "source": "./editors/claude-code",
+      "category": "development"
+    }
+  ]
+}

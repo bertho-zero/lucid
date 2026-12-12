@@ -96,7 +96,7 @@
   {"query": "format my code", "expect": ["formatting#formatting-files", "formatting"]},
   {"query": "neovim setup", "expect": ["editors#neovim-and-helix"]},
   {"query": "language server", "expect": ["editors#the-language-server"]},
-  {"query": "add the MCP server to Claude Code", "expect": ["agents#adding-it-to-a-client"]},
+  {"query": "add the MCP server to Claude Code", "expect": ["agents#adding-it-to-a-client", "agents#claude-code"]},
   {"query": "which tools does an AI agent get", "expect": ["agents#the-tools"]},
   {"query": "testnet addresses of the sip traits", "expect": ["testnet#the-sip-traits", "testnet#addresses"]},
   {"query": "get the stx balance of an account", "expect": ["stdlib#stx-and-the-context-of-a-call"]},

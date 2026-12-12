@@ -1,6 +1,6 @@
 # Agents
 
-`lucidc mcp` gives an agent the documentation and the compiler of its own version as tools, so that it writes Lucid from the pages that match the compiler, and checks each edit; the pages of the site give the same tools to an agent in a browser.
+`lucidc mcp` gives an agent the documentation and the compiler of its own version as tools, so that it writes Lucid from the pages that match the compiler, and checks each edit; the `AGENTS.md` of a project tells an agent the same, and the pages of the site give the same tools to an agent in a browser.
 
 ## The tools
 
@@ -28,6 +28,12 @@ The server tells the agent how its tools fit together, and `lucidc mcp --instruc
 
 A compile error is a result, not a failure of the tool: `ok` is false, and the diagnostics say what to change.
 
+## In a project
+
+`lucidc new` writes an `AGENTS.md` beside `lucid.json`, the file that Codex, Cursor, Claude Code and the other agents read in the folder where they start. It holds the loop above, the command of `lucidc` that does what each tool does, for an agent without the server, and the index of the documentation of the compiler: each page by its id, with the anchors of its sections, which `lucidc docs read storage#maps` reads.
+
+Claude Code reads `AGENTS.md` when the project has no `CLAUDE.md`; a `CLAUDE.md` takes it in with the line `@AGENTS.md`. `lucid_new` returns the files of a project without `AGENTS.md`, whose content an agent with the server has already.
+
 ## Adding it to a client
 
 [add-mcp](https://add-mcp.com) writes the configuration of `lucidc mcp` in the format of each client, Claude Code, Codex, Cursor, VS Code, Gemini CLI and Zed among others:
@@ -37,6 +43,21 @@ npx add-mcp "lucidc mcp" -n lucid
 ```
 
 It finds the clients that the project already configures, and asks which ones to write; `-a cursor` names one, and `-g` writes the configuration of your user rather than that of the project. A client that it does not know starts `lucidc mcp` and speaks to it on its standard input and output. Every client runs `lucidc` from the `PATH` ([installing it](getting-started.md#install)).
+
+### Claude Code
+
+The plugin of this repository gives Claude Code the server, the language server for `.luc` files ([The language server](editors.md#the-language-server)), and the skill `lucid`, which holds what `AGENTS.md` holds:
+
+```text
+/plugin marketplace add bertho-zero/lucid
+/plugin install lucid@lucid
+```
+
+From a shell, `claude plugin install lucid --marketplace bertho-zero/lucid` does both. The plugin runs the `lucidc` of the `PATH`. Its version is that of the release it comes from, and its skill indexes the documentation of that release; `lucidc docs read` gives the table of contents of the `lucidc` installed.
+
+### Claude Desktop
+
+The release of each version holds `lucid.mcpb`, an MCP Bundle of `lucidc mcp` for macOS, Apple silicon and Intel, listed in its `SHA256SUMS`. Opened with Claude Desktop, it installs the server with a `lucidc` of its own, which needs nothing else installed; `lucid_check` validates with Clarinet only where the server finds it.
 
 ## On the site
 
@@ -65,4 +86,5 @@ The built-in browser of ChatGPT's desktop app gives these tools to its agents, C
 ## Without a server
 
 - `lucidc docs search` and `lucidc docs read` give the same documentation on the command line ([Searching the documentation](project.md#searching-the-documentation)).
+- The `AGENTS.md` of a project names the command of each tool ([In a project](#in-a-project)).
 - The site serves each page in Markdown, which `llms.txt` lists, for an agent that reads the web ([the same section](project.md#searching-the-documentation)).

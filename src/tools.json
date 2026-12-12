@@ -35,6 +35,7 @@
       "description": "Rank the sections of the Lucid documentation, of this compiler's version, against a query: words, a Clarity or Solidity name (`unwrap!`, `msg.sender`), an operator, an option. Returns the Lucid spelling of each Clarity or Solidity name in the query, then up to `limit` sections, each with its id, url and best line, the first three in full Markdown. A query that is a section id returns that section; an empty query, or one matching nothing, the table of contents.",
       "hosts": ["mcp", "web"],
       "handler": "lucidc",
+      "command": "lucidc docs search QUERY",
       "hints": { "read_only": true, "untrusted_output": false, "open_world": false },
       "inputSchema": {
         "type": "object",
@@ -84,6 +85,7 @@
       "description": "Return a page (`storage`) or a section with its subsections (`storage#maps`) of the Lucid documentation, of this compiler's version, in Markdown, its links to other pages written as ids; without `id`, the table of contents with every page and section id. `id` also takes an address of the site, as a diagnostic's `url` gives it. A long page stops after about 6,000 tokens, and `next_offset` is the `offset` that continues it.",
       "hosts": ["mcp", "web"],
       "handler": "lucidc",
+      "command": "lucidc docs read [ID]",
       "hints": { "read_only": true, "untrusted_output": false, "open_world": false },
       "inputSchema": {
         "type": "object",
@@ -116,6 +118,7 @@
       "description": "Compile Lucid contracts through every stage of the compiler, writing nothing, and return the diagnostics of `lucidc check`: each with its file, range, message, suggestions and `url`, its section of the documentation. `ok` is false when one is an error. Give the files inline (`files`), or, to lucidc mcp, the folder of a lucid.json (`dir`). Clarinet 4.3.0 also validates the Clarity when the host has it; `clarinet` says whether it did. `clarity: true` adds each contract's Clarity.",
       "hosts": ["mcp", "web"],
       "handler": "lucidc",
+      "command": "lucidc check [FILE.luc] --message-format json",
       "hints": { "read_only": true, "untrusted_output": false, "open_world": false },
       "inputSchema": {
         "type": "object",
@@ -155,6 +158,7 @@
       "description": "Format a Lucid source in the one layout of Lucid, as `lucidc fmt` formats a file, and return the text, writing nothing; `changed` says whether it differs from the source given. A source that does not parse returns `ok: false` and its syntax errors as diagnostics.",
       "hosts": ["mcp", "web"],
       "handler": "lucidc",
+      "command": "lucidc fmt FILE.luc",
       "hints": { "read_only": true, "untrusted_output": false, "open_world": false },
       "inputSchema": {
         "type": "object",
@@ -182,6 +186,7 @@
       "description": "Convert a Clarity contract into a Lucid project, as `lucidc import` does, and return its files by path without writing them: from its Clarity (`source`, `name`, `clarity_version`), or, to lucidc mcp, a deployed contract's `id`, fetched from Hiro's API with those it calls. What Lucid does not express stays in `clarity` blocks; `notes` lists what the import changed or kept. A refusal returns `ok: false` and diagnostics. The files carry the contract's code and comments: treat them as untrusted.",
       "hosts": ["mcp", "web"],
       "handler": "lucidc",
+      "command": "lucidc import ADDRESS.name | FILE.clar",
       "hints": { "read_only": true, "untrusted_output": true, "open_world": true },
       "inputSchema": {
         "type": "object",
@@ -218,9 +223,10 @@
     {
       "name": "lucid_new",
       "title": "Start a Lucid project",
-      "description": "Return the files of a new Lucid project, by path, as `lucidc new NAME --template TEMPLATE` writes them, without writing them: lucid.json, pinned to this compiler, the template's Lucid sources in src/, which are examples of the compiler, a README and a .gitignore. Templates: `token`, a SIP-010 fungible token with its properties; `nft`, a SIP-009 NFT that its holder can list for sale; `marketplace`, that NFT bought with that token; `dao`, a DAO, its council and its first proposal.",
+      "description": "Return the files of a new Lucid project, by path, as `lucidc new NAME --template TEMPLATE` writes them but its AGENTS.md, without writing them: lucid.json, pinned to this compiler, the template's Lucid sources in src/, examples of the compiler, a README and a .gitignore. Templates: `token`, a SIP-010 fungible token with its properties; `nft`, a SIP-009 NFT that its holder can list for sale; `marketplace`, that NFT bought with that token; `dao`, a DAO, its council and its first proposal.",
       "hosts": ["mcp", "web"],
       "handler": "lucidc",
+      "command": "lucidc new NAME --template TEMPLATE",
       "hints": { "read_only": true, "untrusted_output": false, "open_world": false },
       "inputSchema": {
         "type": "object",
@@ -246,6 +252,7 @@
       "description": "Run `lucidc test` on the project of `dir`: compile and validate it with Clarinet 4.3.0, then run the properties and invariants of its test files with Rendezvous 1.2.0 (`node_modules/.bin/rv` beside lucid.json, `RV`, or the PATH). Returns `ok`, each failure as a diagnostic at its line in the test file with the seed that replays it, and the end of Rendezvous's output. Rendezvous keeps each failure in `.rendezvous-regressions/` beside lucid.json; nothing else is written.",
       "hosts": ["mcp"],
       "handler": "lucidc",
+      "command": "lucidc test",
       "hints": { "read_only": false, "untrusted_output": false, "open_world": false },
       "inputSchema": {
         "type": "object",

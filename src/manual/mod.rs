@@ -1201,15 +1201,47 @@ pub fn contents() -> String {
         for &p in pages {
             let page = &c.pages[p];
             out.push_str(&format!("- `{}`, {}: {}\n", page.id, page.title, page.note));
-            let anchors: Vec<String> = c
-                .sections
-                .iter()
-                .filter(|s| s.page == p && s.level == 2)
-                .filter_map(|s| s.anchor.as_ref().map(|a| format!("#{a}")))
-                .collect();
+            let anchors = anchors(c, p);
             if !anchors.is_empty() {
-                out.push_str(&format!("  {}\n", anchors.join(" ")));
+                out.push_str(&format!("  {anchors}\n"));
             }
+        }
+    }
+    out
+}
+// The anchors of the `##` sections of a page, `#maps #tokens`.
+fn anchors(c: &Corpus, p: usize) -> String {
+    let anchors: Vec<String> = c
+        .sections
+        .iter()
+        .filter(|s| s.page == p && s.level == 2)
+        .filter_map(|s| s.anchor.as_ref().map(|a| format!("#{a}")))
+        .collect();
+    anchors.join(" ")
+}
+// The index of the pages that a search covers by default, for the AGENTS.md that `lucidc new`
+// writes (new.rs): the table of contents without the notes nor the pages about the project, each
+// group a `###` heading, each page its id, its title and the anchors of its sections.
+#[cfg(feature = "cli")]
+pub fn index() -> String {
+    let c = Corpus::get();
+    let mut out = String::new();
+    for (title, pages) in &c.groups {
+        let pages: Vec<usize> = (pages.iter().copied())
+            .filter(|&p| Scope::User.covers(&c.pages[p]))
+            .collect();
+        if pages.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("\n### {title}\n\n"));
+        for p in pages {
+            let page = &c.pages[p];
+            out.push_str(&format!(
+                "- `{}` {}: {}\n",
+                page.id,
+                page.title,
+                anchors(c, p)
+            ));
         }
     }
     out
