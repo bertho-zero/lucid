@@ -96,7 +96,7 @@ Vault.luc:5:16: error: return type: `balance` is declared to return uint, but th
 It needs Linux x86-64, Rust 1.100 or later (from [rustup](https://rustup.rs)) and [Clarinet 4.2.0](https://github.com/stx-labs/clarinet/releases/tag/v4.2.0) in the `PATH`, which validates every contract the compiler writes.
 
 ```bash
-cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.19.0 lucidc
+cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.20.0 lucidc
 lucidc new my-token                # a project: lucid.json and a token in src/
 cd my-token && lucidc build        # its Clarity in contracts/, validated by Clarinet
 ```

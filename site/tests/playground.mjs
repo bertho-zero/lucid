@@ -5,7 +5,7 @@
 // underlined at its range and listed with its file, in a contract, in a module and in lucid.json;
 // a warning is listed and the build goes on, unless lucid.json denies warnings; New contract adds
 // its entry to lucid.json, a contract written by hand is offered to it, a file is renamed and
-// deleted with the manifest; links open in both directions, those of the playground before v0.16
+// deleted with the manifest, a test file in the `tests` of its contract; links open in both directions, those of the playground before v0.16
 // included; past 8,000 characters the link gives way to the download, whose .zip is the project
 // of the page laid out as `lucidc new` writes it, pinned, and built by `lucidc build` to the
 // page's Clarity; a draft is kept, the manifest that it holds included, and a link that carries
@@ -456,7 +456,7 @@ try {
   const withSafe = withVault.replace('Vault.luc" }\n', 'Vault.luc" },\n    { "name": "safe", "source": "src/Safe.luc" }\n');
   assert.equal(await page.evaluate(() => window.__playground.files.get('lucid.json').text), withSafe);
 
-  // 7. Rename and delete, the manifest with them; a deletion undone.
+  // 7. Rename and delete, the manifest with them; a deletion undone; the same for a test file.
   await page.click('[data-rename-file]');
   assert.equal(await page.inputValue('#pg-rename-input'), 'src/Safe.luc');
   await page.fill('#pg-rename-input', 'src/Strongbox.luc');
@@ -474,6 +474,28 @@ try {
   await page.click('[data-files] [data-path="src/Vault.luc"]');
   await rebuilt(page, () => page.click('[data-delete-file]'));
   assert.equal(await page.evaluate(() => window.__playground.files.get('lucid.json').text), manifest, 'the manifest is not given back');
+  // A test file, said the tests of its contract: its place in `tests` follows a rename, goes with
+  // a deletion, `tests` with it as the only one, and comes back with Undo.
+  const tested = await fresh('#template=token');
+  const testedManifest = await tested.evaluate(() => window.__playground.files.get('lucid.json').text);
+  const testRow = async path => (await tested.locator(`[data-files] [data-path="${path}"] .pg-file__kind`).textContent()).split(' · ')[0];
+  assert.equal(await testRow('src/ClarityCoin.test.luc'), 'tests of clarity-coin', 'a test file is not said the tests of its contract');
+  await open(tested, 'src/ClarityCoin.test.luc');
+  assert.match(await tested.locator('[data-file-kind]').textContent(), /^tests of clarity-coin/);
+  await tested.click('[data-rename-file]');
+  await tested.fill('#pg-rename-input', 'src/Coin.test.luc');
+  assert.equal(await tested.locator('[data-rename] [data-form-hint]').textContent(), 'Its entry in lucid.json changes with it.');
+  await rebuilt(tested, () => tested.press('#pg-rename-input', 'Enter'));
+  const renamedTests = testedManifest.replace('"tests": ["src/ClarityCoin.test.luc"]', '"tests": ["src/Coin.test.luc"]');
+  assert.notEqual(renamedTests, testedManifest, 'the manifest of the template token changed: update tests/playground.mjs');
+  assert.equal(await tested.evaluate(() => window.__playground.files.get('lucid.json').text), renamedTests, 'the test file is not renamed in lucid.json');
+  assert.equal(await testRow('src/Coin.test.luc'), 'tests of clarity-coin');
+  await rebuilt(tested, () => tested.click('[data-delete-file]'));
+  assert.equal(await tested.evaluate(() => window.__playground.files.get('lucid.json').text), testedManifest.replace(', "tests": ["src/ClarityCoin.test.luc"]', ''), 'the test file is not removed from lucid.json');
+  await rebuilt(tested, () => tested.click('[data-status] [data-undo]'));
+  assert.equal(await tested.evaluate(() => window.__playground.files.get('lucid.json').text), renamedTests, 'the deletion of the test file is not undone in lucid.json');
+  assert.equal(await testRow('src/Coin.test.luc'), 'tests of clarity-coin');
+  await tested.context().close();
 
   // 8. Links, both ways: the new link of a project with a file added, edited and deleted; the
   // links of the playground before v0.16, with the files of an example, with its main source
@@ -2878,7 +2900,7 @@ try {
   const token1 = timings.validations.find(v => v.accepted && v.contracts === 1);
   console.log(`playground: ${keys.length} entries in ${groups.length} groups (2 new projects, Empty and From a Clarity contract…, 4 templates of lucidc new, without deny_warnings, and 3 examples of one contract) built to the 9 contracts of examples/clarity/, the select within a narrow screen; errors underlined and listed with their file in a contract (src/Token.luc:${line}:${column}), a module and lucid.json, a missing dependency at its source; ` +
     `a warning listed with the Clarity built (${warningAt}), refused once lucid.json denies warnings; ` +
-    `New contract and Add to lucid.json in the manifest's layout, a rename and a deletion with it, undone; a project's link and 3 links of the old playground opened; a link of ${length.toLocaleString('en')} characters given up for a .zip built by lucidc build to the page's Clarity; a draft kept, a link of other changes opened as a project, once, the draft's link as the draft, reset and undone, and one that denies warnings kept; ` +
+    `New contract and Add to lucid.json in the manifest's layout, a rename and a deletion with it, undone, and so for a test file, said the tests of its contract; a project's link and 3 links of the old playground opened; a link of ${length.toLocaleString('en')} characters given up for a .zip built by lucidc build to the page's Clarity; a draft kept, a link of other changes opened as a project, once, the draft's link as the draft, reset and undone, and one that denies warnings kept; ` +
     `Clarinet's check loaded by itself while they compiled, then the token validated with no click and the SDK loaded, mint, balance and a refused mint called, the marketplace validated (3 contracts) and collectible called, a recursion refused by lucidc at its call (${recursionAt}); a failed load of each retried; nothing loaded under save-data until the button; ` +
     `a lint of Clarinet at its Lucid line (${lintAt}), silenced by @allow, an error of a clarity block at its line (${blockAt}), two contracts refused at once; ` +
     `Problems by file and by rule, the errors first, a count, each place with its line, selected by a click, code for the backquotes, ? to each section of Warnings, folded by the keyboard and kept so, within 390 pixels; ` +

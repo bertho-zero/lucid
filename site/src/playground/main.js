@@ -935,11 +935,12 @@ addButton.addEventListener('click', () => {
   compile();
   input.focus();
 });
-// The entries that name the file change with it, each one when two share it.
+// The entries that name the file change with it, each one when two share it, as does a test file
+// in the `tests` of its contract.
 function rename(from, to) {
   if (from === to) return;
   const file = state.files.get(from);
-  const refusal = entriesOf(readManifest(textOf('lucid.json')), from).map(e => editManifest({ set: [[e.list, e.index, 'source'], to] })).find(Boolean);
+  const refusal = entriesOf(readManifest(textOf('lucid.json')), from).map(e => editManifest({ set: [e.value, to] })).find(Boolean);
   state.files.delete(from);
   state.files.set(to, file);
   state.active = to;
@@ -955,8 +956,9 @@ function remove(path) {
   const kept = snapshot();
   const entry = lists().get(path);
   const interfaces = originals(texts(), lists());
-  // Each entry that names it, the last first, so that the indices of the others hold.
-  const refusal = entriesOf(readManifest(textOf('lucid.json')), path).reverse().map(e => editManifest({ remove: [e.list, e.index] })).find(Boolean);
+  // Each entry that names it, or its place in `tests`, the last first, so that the indices of the
+  // others hold.
+  const refusal = entriesOf(readManifest(textOf('lucid.json')), path).reverse().map(e => editManifest({ remove: e.entry })).find(Boolean);
   const order = ordered(state.files.keys()).filter(p => p === path || kindOf(p, textOf(p), lists(), interfaces).kind !== 'interface');
   const next = order[order.indexOf(path) + 1] ?? order[order.indexOf(path) - 1];
   state.files.delete(path);

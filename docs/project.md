@@ -50,7 +50,7 @@ The manifest that `lucidc new` writes:
 
 ```json
 {
-  "lucidc": "0.19.0",
+  "lucidc": "0.20.0",
   "out_dir": "contracts",
   "deny_warnings": true,
   "contracts": [
@@ -94,12 +94,12 @@ It is the step of a continuous integration that keeps the committed Clarity equa
 
 ## Pinning the compiler
 
-Another version of `lucidc` may write other Clarity for the same sources, so a project names the version that builds it, and any other version refuses it before reading a source. With `"lucidc": "0.18.0"` in the manifest:
+Another version of `lucidc` may write other Clarity for the same sources, so a project names the version that builds it, and any other version refuses it before reading a source. With `"lucidc": "0.19.0"` in the manifest:
 
 ```text
 $ lucidc build
-/home/me/mytoken/lucid.json:2:13: error: this project pins lucidc 0.18.0, and this is lucidc 0.19.0: another version may produce other Clarity. Build it with lucidc 0.18.0, or change the pin and review the differences with `lucidc build --check`
- 2 |   "lucidc": "0.18.0",
+/home/me/mytoken/lucid.json:2:13: error: this project pins lucidc 0.19.0, and this is lucidc 0.20.0: another version may produce other Clarity. Build it with lucidc 0.19.0, or change the pin and review the differences with `lucidc build --check`
+ 2 |   "lucidc": "0.19.0",
    |             ^^^^^^^^
 ```
 
@@ -210,7 +210,7 @@ The [playground](https://bertho-zero.github.io/lucid/playground/) fetches the sa
 
 ```text
 $ lucidc verify SP….clarity-coin
-SP….clarity-coin: identical: the Clarity that lucidc 0.19.0 compiles from `clarity-coin` of lucid.json, byte for byte (1344 bytes), deployed in Clarity 7 at height …
+SP….clarity-coin: identical: the Clarity that lucidc 0.20.0 compiles from `clarity-coin` of lucid.json, byte for byte (1344 bytes), deployed in Clarity 7 at height …
 ```
 
 The verdict is also the exit status:
@@ -351,7 +351,7 @@ lucidc: error: Missing.luc: No such file or directory (os error 2)
 
 ## Diagnostics as JSON
 
-`--message-format json` writes each diagnostic as one JSON object per line, for an editor or a script. It works on `lucidc FILE.luc`, `lucidc build` and `lucidc check`; the diagnostics still go to standard error, and the exit status does not change.
+`--message-format json` writes each diagnostic as one JSON object per line, for an editor or a script. It works on `lucidc FILE.luc`, `lucidc build`, `lucidc check` and `lucidc test`; the diagnostics still go to standard error, and the exit status does not change.
 
 <!-- lucid program Counter.luc
 contract Counter {
@@ -394,6 +394,7 @@ contract Counter {
 | `"check"` | `--check` of `lucidc`, `lucidc build` and `lucidc fmt`: a file that differs |
 | `"format"` | A fault of the formatter, which leaves the file as it is |
 | `"import"` | `lucidc import`: a form of the Clarity imported that Clarity 7 cannot write, at its line, and an interface that is not the original's |
+| `"test"` | `lucidc test`: a property or an invariant that fails or is never checked, and Rendezvous missing, of another version or stopped |
 
 A compilation stops at the first stage that refuses it, in the order of the table, so a program refused for its form has no error of `types`.
 
@@ -402,6 +403,8 @@ A compilation stops at the first stage that refuses it, in the order of the tabl
 | `"arity"` | A call or a form given another number of arguments than it takes: `g(1)` for `fn g(a: uint, b: uint)`, `ok(1, 2)`, `xs.len(1)` |
 | `"default-fields"` | `x ?? d` where what `x` holds and `d` are tuples of other fields, or optionals of such tuples |
 | `"propagation-always-ok"` | `?` on a response that is always `ok(…)`, whose error type is undetermined |
+| `"property"` | A property that fails on a case, in `lucidc test`; one that is never checked has `null` |
+| `"invariant"` | An invariant that fails after a sequence of calls, in `lucidc test`; one that is never checked has `null` |
 
 ## Annotations in GitHub Actions
 

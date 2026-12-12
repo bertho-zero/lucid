@@ -625,7 +625,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 // the generations of `lucidc build`.
 pub const IGNORED: &str = "build/\n";
 // The `lucidc` field of a manifest: an exact version, `MAJOR.MINOR.PATCH` with an optional
-// pre-release (`0.20.0-dev`, a build between two releases), which must be this one.
+// pre-release (`0.21.0-dev`, a build between two releases), which must be this one.
 // `format`: for `lucidc fmt`, whose layout may change between versions as the Clarity may.
 pub fn pinned(version: &str, format: bool) -> Result<(), String> {
     let (core, pre) = version.split_once('-').unwrap_or((version, ""));
@@ -1034,9 +1034,12 @@ mod tests {
             "0.18.0",
             "0.18.0-dev",
             "0.18.1",
+            "0.19.0",
             "0.19.0-dev",
             "0.19.1",
             "0.20.0-dev",
+            "0.20.1",
+            "0.21.0-dev",
             "1.0.0",
         ];
         for other in others.into_iter().filter(|v| *v != VERSION) {
@@ -1296,8 +1299,8 @@ mod tests {
                 "{\n  \"contracts\": [],\n  \"dependencies\": [\n    ENTRY\n  ]\n}\n",
             ),
             (
-                "{\n  \"lucidc\": \"0.19.0\",\n  \"contracts\": [\n    { \"name\": \"a\", \"source\": \"A.luc\" }\n  ]\n}\n",
-                "{\n  \"lucidc\": \"0.19.0\",\n  \"contracts\": [\n    { \"name\": \"a\", \"source\": \"A.luc\" }\n  ],\n  \"dependencies\": [\n    ENTRY\n  ]\n}\n",
+                "{\n  \"lucidc\": \"0.20.0\",\n  \"contracts\": [\n    { \"name\": \"a\", \"source\": \"A.luc\" }\n  ]\n}\n",
+                "{\n  \"lucidc\": \"0.20.0\",\n  \"contracts\": [\n    { \"name\": \"a\", \"source\": \"A.luc\" }\n  ],\n  \"dependencies\": [\n    ENTRY\n  ]\n}\n",
             ),
             (
                 "{\"contracts\": [{\"name\": \"a]\", \"source\": \"dependencies\"}]}",
@@ -1334,7 +1337,7 @@ mod tests {
     // the lines of the keys or inline. Each edit leaves the rest of the text as it was.
     #[test]
     fn the_edits_of_the_playground_keep_the_layout() {
-        let new = "{\n  \"lucidc\": \"0.19.0\",\n  \"out_dir\": \"contracts\",\n  \"deny_warnings\": true,\n  \"contracts\": [\n    { \"name\": \"clarity-coin\", \"source\": \"src/ClarityCoin.luc\" }\n  ]\n}\n";
+        let new = "{\n  \"lucidc\": \"0.20.0\",\n  \"out_dir\": \"contracts\",\n  \"deny_warnings\": true,\n  \"contracts\": [\n    { \"name\": \"clarity-coin\", \"source\": \"src/ClarityCoin.luc\" }\n  ]\n}\n";
         let mut entry = serde_json::Map::new();
         entry.insert("name".into(), "vault".into());
         entry.insert("source".into(), "src/Vault.luc".into());
@@ -1364,7 +1367,7 @@ mod tests {
         let none = without(new, &[key("contracts"), Step::Index(0)]).unwrap();
         assert_eq!(
             none,
-            "{\n  \"lucidc\": \"0.19.0\",\n  \"out_dir\": \"contracts\",\n  \"deny_warnings\": true,\n  \"contracts\": []\n}\n"
+            "{\n  \"lucidc\": \"0.20.0\",\n  \"out_dir\": \"contracts\",\n  \"deny_warnings\": true,\n  \"contracts\": []\n}\n"
         );
         let inline = r#"{"contracts": [{"name": "a", "source": "A.luc"}, {"name": "b", "source": "B.luc"}, {"name": "c", "source": "C.luc"}]}"#;
         let middle = without(inline, &[key("contracts"), Step::Index(1)]).unwrap();
@@ -1393,23 +1396,23 @@ mod tests {
         assert!(without(new, &[key("contracts"), key("deny_warnings")]).is_err());
         // The pin: set where it is, added before the first key where it is not.
         let pin = [key("lucidc")];
-        let version = Value::from("0.19.1");
+        let version = Value::from("0.20.1");
         assert_eq!(
             with_value(new, &pin, &version).unwrap(),
-            new.replace("0.19.0", "0.19.1")
+            new.replace("0.20.0", "0.20.1")
         );
-        let unpinned = new.replace("  \"lucidc\": \"0.19.0\",\n", "");
+        let unpinned = new.replace("  \"lucidc\": \"0.20.0\",\n", "");
         assert_eq!(
             with_value(&unpinned, &pin, &version).unwrap(),
-            new.replace("0.19.0", "0.19.1")
+            new.replace("0.20.0", "0.20.1")
         );
         assert_eq!(
             with_value(r#"{"contracts": []}"#, &pin, &version).unwrap(),
-            r#"{"lucidc": "0.19.1", "contracts": []}"#
+            r#"{"lucidc": "0.20.1", "contracts": []}"#
         );
         assert_eq!(
             with_value("{}", &pin, &version).unwrap(),
-            r#"{"lucidc": "0.19.1"}"#
+            r#"{"lucidc": "0.20.1"}"#
         );
         assert!(with_value("[]", &pin, &version).is_err());
         assert!(with_value(new, &[key("contracts"), Step::Index(4)], &version).is_err());

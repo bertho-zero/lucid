@@ -4,9 +4,10 @@
 //
 // A path is written from the folder of the manifest, plainly: `lucid.json`, `src/Token.luc`,
 // never `./`, as the module takes it. A `.luc` that `lucid.json` lists in `contracts` is a
-// contract; one that it does not list is a module, or, if it declares a contract, a contract that
-// the build leaves out until it is added. A `.clar` that it lists in `dependencies` is a Clarity
-// dependency, and the `.json` beside it its interface. A deployed contract that it lists, named
+// contract; one that the `tests` of a contract list, the tests of that contract (v0.20); one that
+// it does not list is a module, or, if it declares a contract, a contract that the build leaves
+// out until it is added. A `.clar` that it lists in `dependencies` is a Clarity dependency, and
+// the `.json` beside it its interface. A deployed contract that it lists, named
 // `ADDRESS.name`, whose source or interface the project lacks, is listed as missing, with *Fetch*
 // (v0.16, step 16b-3). A `.md` is notes, which the build does not read.
 //
@@ -92,7 +93,8 @@ export function readManifest(text) {
   }
 }
 // The files that a manifest lists, by their path: the list of their first entry, its index in it,
-// its name; `names`, the name of each entry that names the file, which two contracts may share.
+// its name; `names`, the name of each entry that names the file, which two contracts may share. A
+// test file that no entry names is listed in `tests`, with the index and the name of its contract.
 export function listed(manifest) {
   const found = new Map();
   for (const list of ['contracts', 'dependencies']) {
@@ -105,14 +107,30 @@ export function listed(manifest) {
       else found.set(plain(entry.source), { list, index, name, names: [name] });
     });
   }
+  (Array.isArray(manifest?.contracts) ? manifest.contracts : []).forEach((entry, index) => {
+    const name = typeof entry?.name === 'string' ? entry.name : '';
+    for (const test of Array.isArray(entry?.tests) ? entry.tests : []) {
+      if (typeof test === 'string' && !found.has(plain(test))) found.set(plain(test), { list: 'tests', index, name, names: [name] });
+    }
+  });
   return found;
 }
 // Whether an entry of the manifest has the name `name`.
 export const named = (manifest, name) => ['contracts', 'dependencies'].some(list => Array.isArray(manifest?.[list]) && manifest[list].some(e => e?.name === name));
-// Every entry that names `path` as its source, by its list and its index: two contracts may share
-// one, the visitor's and the same at an id, so that the dependencies call the visitor's version.
+// Every place of the manifest that names `path`, in the order of the text: the source of an entry,
+// which two contracts may share, the visitor's and the same at an id, so that the dependencies call
+// the visitor's version; a test file in the `tests` of a contract. Each by `value`, the path of
+// the string, which a rename sets, and `entry`, what a deletion removes: the entry, or the test
+// file, with its `tests` when it is the only one.
 export const entriesOf = (manifest, path) => ['contracts', 'dependencies'].flatMap(list => (Array.isArray(manifest?.[list]) ? manifest[list] : [])
-  .flatMap((entry, index) => (typeof entry?.source === 'string' && plain(entry.source) === path ? [{ list, index }] : [])));
+  .flatMap((entry, index) => {
+    const tests = list === 'contracts' && Array.isArray(entry?.tests) ? entry.tests : [];
+    return [
+      ...(typeof entry?.source === 'string' && plain(entry.source) === path ? [{ value: [list, index, 'source'], entry: [list, index] }] : []),
+      ...tests.flatMap((test, at) => (typeof test === 'string' && plain(test) === path
+        ? [{ value: [list, index, 'tests', at], entry: tests.length > 1 ? [list, index, 'tests', at] : [list, index, 'tests'] }] : [])),
+    ];
+  }));
 // The ids of the originals whose interfaces the project keeps: those that the first line of a
 // contract names, `// Imported from SP….vault.` (step 17m).
 export const originals = (files, lists) => new Set([...lists].filter(([, e]) => e.list === 'contracts')
@@ -147,6 +165,7 @@ export function kindOf(path, text, lists, kept = new Set()) {
     const all = entry.names.map(shortId);
     return { kind: 'contract', text: all.length > 1 ? `contracts ${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : `contract ${all[0]}`, name: entry.name, names: entry.names };
   }
+  if (entry?.list === 'tests') return { kind: 'test', text: `tests of ${shortId(entry.name)}`, name: entry.name };
   if (entry?.list === 'dependencies') {
     if (entry.name.includes('.')) return { kind: 'dependency', text: kept.has(entry.name) ? 'original, read-only' : 'deployed, read-only', name: entry.name };
     const file = path.slice(path.lastIndexOf('/') + 1).replace(/\.clar$/, '');
