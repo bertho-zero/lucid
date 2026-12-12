@@ -1,9 +1,15 @@
 // `lucidc new NAME [--template …]` (v0.15, step 15d-1): a project to start from, written into a
 // new or empty folder. Its sources are the examples of the repository, embedded: a suite builds
-// each template and compares its Clarity with `examples/clarity/`, so that they cannot drift.
+// each template and compares its Clarity with `examples/clarity/`, so that they cannot drift. The
+// files of a template are the library's (`files`), which the tool `lucid_new` returns on both
+// hosts (tools.rs); the command writes them.
+#[cfg(feature = "cli")]
 use crate::diagnostics::Stage;
+#[cfg(feature = "cli")]
 use crate::Failure;
+#[cfg(feature = "cli")]
 use std::fs;
+#[cfg(feature = "cli")]
 use std::path::Path;
 
 pub const HELP: &str = "Usage: lucidc new NAME [--template token|nft|marketplace|dao]
@@ -96,6 +102,7 @@ pub const TEMPLATES: &[(&str, &str, &[File])] = &[
     ),
 ];
 
+#[cfg(feature = "cli")]
 pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
     let cli = |message: String| Stage::Cli.fail(message);
     let mut folder = None;
@@ -117,22 +124,22 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
     }
     let folder = folder
         .ok_or_else(|| cli("`lucidc new` takes the folder of the project to write, NAME".into()))?;
-    let Some((_, what, files)) = TEMPLATES.iter().find(|(name, ..)| *name == template) else {
+    let Some((_, what, _)) = TEMPLATES.iter().find(|(name, ..)| *name == template) else {
         let names: Vec<&str> = TEMPLATES.iter().map(|(name, ..)| *name).collect();
         return Err(cli(format!(
             "unknown template `{template}`: {}",
             names.join(", ")
         )));
     };
-    write(Path::new(&folder), &template, what, files)
-        .map_err(|e| Stage::Cli.fail(format!("{folder}: {e}")))?;
+    write(Path::new(&folder), &template).map_err(|e| Stage::Cli.fail(format!("{folder}: {e}")))?;
     println!(
         "{folder}: the template {template}, {what}; `lucidc build` in that folder compiles it"
     );
     Ok(())
 }
 
-fn write(folder: &Path, template: &str, what: &str, files: &[File]) -> Result<(), String> {
+#[cfg(feature = "cli")]
+fn write(folder: &Path, template: &str) -> Result<(), String> {
     if folder.exists() {
         let mut entries = fs::read_dir(folder).map_err(|e| e.to_string())?;
         if entries.next().is_some() {
@@ -147,14 +154,28 @@ fn write(folder: &Path, template: &str, what: &str, files: &[File]) -> Result<()
         .or_else(|| std::path::absolute(folder).ok())
         .and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "project".into());
-    let put = |path: &str, text: &str| {
+    for (path, text) in files(&name, template)? {
         let path = folder.join(path);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+        fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+// The files of the template `template` for the project `name`, by path, lucid.json first: what
+// `lucidc new NAME` writes in the folder NAME. An unknown template is refused with the names.
+pub fn files(name: &str, template: &str) -> Result<Vec<(String, String)>, String> {
+    let Some((_, what, sources)) = TEMPLATES.iter().find(|(t, ..)| *t == template) else {
+        let names: Vec<&str> = TEMPLATES.iter().map(|(name, ..)| *name).collect();
+        return Err(format!(
+            "unknown template `{template}`: {}",
+            names.join(", ")
+        ));
     };
-    let contracts: Vec<String> = files
+    let mut out = vec![];
+    let contracts: Vec<String> = sources
         .iter()
         .filter_map(|(deployed, path, _, tests)| {
             let tests = tests.map_or(String::new(), |(test, _)| {
@@ -164,26 +185,26 @@ fn write(folder: &Path, template: &str, what: &str, files: &[File]) -> Result<()
                 .map(|d| format!("    {{ \"name\": \"{d}\", \"source\": \"src/{path}\"{tests} }}"))
         })
         .collect();
-    put(
-        "lucid.json",
-        &format!(
+    out.push((
+        "lucid.json".to_owned(),
+        format!(
             "{{\n  \"lucidc\": \"{}\",\n  \"out_dir\": \"contracts\",\n  \"deny_warnings\": true,\n  \
              \"contracts\": [\n{}\n  ]\n}}\n",
-            crate::project::VERSION,
+            crate::manifest::VERSION,
             contracts.join(",\n")
         ),
-    )?;
-    for (_, path, text, tests) in files {
-        put(&format!("src/{path}"), text)?;
+    ));
+    for (_, path, text, tests) in *sources {
+        out.push((format!("src/{path}"), (*text).to_owned()));
         if let Some((test, text)) = tests {
-            put(&format!("src/{test}"), text)?;
+            out.push((format!("src/{test}"), (*text).to_owned()));
         }
     }
-    put(".gitignore", crate::manifest::IGNORED)?;
+    out.push((".gitignore".to_owned(), crate::manifest::IGNORED.to_owned()));
     // The properties of a template that has some (v0.20), and Rendezvous that runs them.
-    let tested = files.iter().any(|f| f.3.is_some());
+    let tested = sources.iter().any(|f| f.3.is_some());
     let (test, rendezvous) = if tested {
-        let v = crate::runner::RENDEZVOUS;
+        let v = crate::lower::RENDEZVOUS;
         (
             "lucidc test      # runs the properties and the invariants of src/*.test.luc\n",
             format!(
@@ -194,9 +215,9 @@ fn write(folder: &Path, template: &str, what: &str, files: &[File]) -> Result<()
     } else {
         ("", String::new())
     };
-    put(
-        "README.md",
-        &format!(
+    out.push((
+        "README.md".to_owned(),
+        format!(
             "# {name}\n\n\
              A Lucid project from the template `{template}` of `lucidc new`: {what}.\n\n\
              ```bash\n\
@@ -209,6 +230,6 @@ fn write(folder: &Path, template: &str, what: &str, files: &[File]) -> Result<()
              `Clarinet.toml` then lists each file of `contracts/`. The guide of Lucid: \
              https://github.com/bertho-zero/lucid/tree/main/docs.\n"
         ),
-    )?;
-    Ok(())
+    ));
+    Ok(out)
 }

@@ -13,6 +13,11 @@ export const REPO = resolve(SITE, '..');
 export const DOCS = join(REPO, 'docs');
 
 export const GITHUB = 'https://github.com/bertho-zero/lucid';
+// Where the site is published, Astro's `site` and `base` (astro.config.mjs), and its address: what
+// llms.txt and the Markdown of each page link to, and what the HTML pages link to relatively.
+export const SITE_ORIGIN = 'https://bertho-zero.github.io';
+export const BASE = '/lucid/';
+export const SITE_URL = SITE_ORIGIN + BASE;
 // The ref that links into the repository point at: the tag of a release, the commit otherwise.
 // LUCID_REF overrides; in GitHub Actions, the tag that triggered the run or its commit.
 export const REF = process.env.LUCID_REF

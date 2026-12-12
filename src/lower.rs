@@ -1028,6 +1028,9 @@ impl Simnet {
         Some((file, (shifted(at), shifted(end.max(at)))))
     }
 }
+// The version of Rendezvous whose conventions the lowering follows, which `lucidc test` runs
+// (runner.rs) and whose seeds replay a run.
+pub const RENDEZVOUS: &str = "1.2.0";
 // The map and the function that Rendezvous needs in a contract with an invariant: it counts the
 // successful calls of each public function there, which `called(f)` reads. 128: the longest name
 // that Clarity allows.

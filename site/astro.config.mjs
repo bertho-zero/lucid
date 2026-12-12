@@ -10,7 +10,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLARINET_LICENCES, SDK_LICENCES } from './lib/licences.mjs';
-import { GITHUB, REPO } from './lib/paths.mjs';
+import { BASE, GITHUB, REPO, SITE_ORIGIN } from './lib/paths.mjs';
 import { AGENTS } from './lib/agents.mjs';
 
 // The licence of each package that the playground ships, copied from the package into the build
@@ -44,8 +44,8 @@ const agents = {
 };
 
 export default defineConfig({
-  site: 'https://bertho-zero.github.io',
-  base: '/lucid/',
+  site: SITE_ORIGIN,
+  base: BASE,
   // The playground imports wasm/lucidc.mjs, outside the site's folder.
   vite: { server: { fs: { allow: [REPO] } } },
   integrations: [

@@ -9,8 +9,10 @@
 // `call` runs a tool on its arguments, JSON in and JSON out, the same on both hosts: the stages of
 // the playground's module (playground.rs) and the documentation of `lucidc docs` (manual). Natively,
 // `lucid_check` also reads a project on disk (`dir`) and has Clarinet validate the Clarity when
-// Clarinet 4.3.0 is found as `lucidc check` finds it, by running `lucidc check` itself; and
-// `lucid_test` runs `lucidc test`. A result is the tool's output, a compile error included (`ok:
+// Clarinet 4.3.0 is found as `lucidc check` finds it, by running `lucidc check` itself;
+// `lucid_from_clarity` fetches a deployed contract as `lucidc import ADDRESS.name` fetches it, which
+// a page leaves to the playground's own fetch (`lucid_playground_import`); and `lucid_test` runs
+// `lucidc test`. A result is the tool's output, a compile error included (`ok:
 // false`); an error (`Err`) is an input that the tool cannot use, with what to give instead, or a
 // fault of lucidc.
 use crate::manual::{self, search, Scope};
@@ -80,6 +82,7 @@ pub fn page_tools() -> Vec<&'static str> {
 fn definition(tool: &Value, host: Host) -> Value {
     let read_only = tool["hints"]["read_only"] == true;
     let untrusted = tool["hints"]["untrusted_output"] == true;
+    let open_world = tool["hints"]["open_world"] == true;
     let output = match host {
         Host::Mcp => with_defs(&tool["outputSchema"]),
         Host::Web | Host::Playground => refusable(&tool["outputSchema"]),
@@ -93,13 +96,14 @@ fn definition(tool: &Value, host: Host) -> Value {
     });
     out["annotations"] = match host {
         // No tool deletes or overwrites anything (`lucid_test` adds Rendezvous's regressions), and
-        // each works on what it is given and on this machine.
+        // each works on what it is given and on this machine, but a deployed contract that
+        // `lucid_from_clarity` fetches.
         Host::Mcp => json!({
             "title": tool["title"],
             "readOnlyHint": read_only,
             "destructiveHint": false,
             "idempotentHint": read_only,
-            "openWorldHint": false,
+            "openWorldHint": open_world,
         }),
         // WebMCP's hints, as its specification defines them; `consequentialHint`, for an action
         // significant, real-world or non-reversible, fits no tool: a page's tools change only the
@@ -197,6 +201,15 @@ pub fn call(host: Host, name: &str, arguments: &Value) -> Option<Result<Value, S
         Value::Object(args) => args.clone(),
         _ => return Some(Err(format!("the arguments of `{name}` are a JSON object"))),
     };
+    // A page fetches a deployed contract only on the playground's, where the user sees it.
+    if name == "lucid_from_clarity" && host != Host::Mcp && args.contains_key("id") {
+        return Some(Err(
+            "this page does not fetch deployed contracts: on the playground's page, \
+             lucid_playground_import converts one by its id; here, give its Clarity in `source`, \
+             with `name` and `clarity_version`"
+                .into(),
+        ));
+    }
     let known = properties(tool, host);
     if let Some(key) = args.keys().find(|k| !known.contains(k)) {
         return Some(Err(format!(
@@ -225,6 +238,7 @@ pub fn call(host: Host, name: &str, arguments: &Value) -> Option<Result<Value, S
         "lucid_check" => check(host, args),
         "lucid_format" => format(args),
         "lucid_from_clarity" => from_clarity(args),
+        "lucid_new" => new(args),
         #[cfg(feature = "cli")]
         "lucid_test" => native::test(args),
         _ => Err(format!("`{name}` does not run here")),
@@ -344,12 +358,47 @@ fn format(args: Args) -> Result<Value, String> {
 }
 
 fn from_clarity(args: Args) -> Result<Value, String> {
-    let source = args.text("source")?.unwrap_or("");
+    let keep_names = args.flag("keep_names")?;
+    if let Some(id) = args.text("id")? {
+        let given = ["source", "name", "clarity_version", "dependencies"];
+        if let Some(key) = given.iter().find(|k| args.0.contains_key(**k)) {
+            return Err(format!(
+                "give `id` without `{key}`: the node gives the contract's source, its version \
+                 and the contracts it calls"
+            ));
+        }
+        // A page refuses `id` before (`call`).
+        #[cfg(feature = "cli")]
+        {
+            let (api, allow) = (args.text("api")?, args.flag("allow_abi_change")?);
+            return native::from_id(id.trim(), api, keep_names, allow).map(imported);
+        }
+        #[cfg(not(feature = "cli"))]
+        return Err(format!(
+            "`{id}`: this host does not fetch deployed contracts"
+        ));
+    }
+    if args.text("api")?.is_some() {
+        return Err("`api` goes with `id`, the node that serves a deployed contract".into());
+    }
+    let Some(source) = args.text("source")? else {
+        return Err(
+            "give `source`, the Clarity of the contract, with `name` and `clarity_version`, or, \
+             to lucidc mcp, `id`, a deployed contract"
+                .into(),
+        );
+    };
     let name = args.text("name")?.unwrap_or("").trim();
     if name.is_empty() || name.contains(['/', '\\']) {
         return Err("`name` is the contract's deployment name, `counter` for counter.clar".into());
     }
-    let version = args.number("clarity_version", 1, 7)?;
+    let Some(version) = args.number("clarity_version", 1, 7)? else {
+        return Err(
+            "`clarity_version` is the Clarity version the contract is written for, 1 to 7: \
+             7 for a new contract"
+                .into(),
+        );
+    };
     let mut files = Map::new();
     let mut dependencies = vec![];
     for (called, text) in args.files("dependencies")?.into_iter().flatten() {
@@ -372,17 +421,21 @@ fn from_clarity(args: Args) -> Result<Value, String> {
         "clarity_version": version,
         "dependencies": dependencies,
         "files": files,
-        "keep_names": args.flag("keep_names")?,
+        "keep_names": keep_names,
+        "allow_abi_change": args.flag("allow_abi_change")?,
     });
-    let out = parsed(&playground::import(&input.to_string()))?;
+    Ok(imported(parsed(&playground::import(&input.to_string()))?))
+}
+// The output of the playground's `import`: the project's files by path, or its refusal.
+fn imported(out: Value) -> Value {
     if out["diagnostics"].is_array() {
-        return Ok(json!({ "ok": false, "diagnostics": out["diagnostics"] }));
+        return json!({ "ok": false, "diagnostics": out["diagnostics"] });
     }
     let written = out["files"].as_array().into_iter().flatten();
     let files: Map<String, Value> = written
         .filter_map(|f| Some((f[0].as_str()?.to_owned(), f[1].clone())))
         .collect();
-    Ok(json!({
+    json!({
         "ok": true,
         "contract": out["contract"],
         "files": files,
@@ -390,7 +443,21 @@ fn from_clarity(args: Args) -> Result<Value, String> {
         "definitions": out["definitions"],
         "interface": out["interface"],
         "diagnostics": [],
-    }))
+    })
+}
+
+// `lucid_new`: the files of a template of `lucidc new` (new.rs).
+fn new(args: Args) -> Result<Value, String> {
+    let name = args.text("name")?.unwrap_or("").trim();
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+        return Err("`name` is the project's name, the name of its folder: `vault`".into());
+    }
+    let template = args.text("template")?.unwrap_or("token");
+    let files = crate::new::files(name, template)?;
+    let files: Map<String, Value> = (files.into_iter())
+        .map(|(path, text)| (path, Value::String(text)))
+        .collect();
+    Ok(json!({ "template": template, "files": files }))
 }
 
 // The JSON of an entry of the playground.
@@ -752,6 +819,83 @@ mod native {
         })
     }
 
+    // `lucid_from_clarity` on a deployed contract: the playground's `import`, given the answers of
+    // the node as `lucidc import ADDRESS.name` asks for them (deps.rs, `ask`), one contract after
+    // the other, until it has the project or its refusal.
+    pub fn from_id(
+        id: &str,
+        api: Option<&str>,
+        keep_names: bool,
+        allow_abi_change: bool,
+    ) -> Result<Value, String> {
+        if let Some(api) = api {
+            if !api.starts_with("https://") && !api.starts_with("file://") {
+                return Err(format!(
+                    "`api` is the URL of a node, `https://…`, not `{api}`"
+                ));
+            }
+        }
+        let mut answers = serde_json::Map::new();
+        loop {
+            let input = json!({
+                "import": id,
+                "api": api,
+                "keep_names": keep_names,
+                "allow_abi_change": allow_abi_change,
+                "answers": answers,
+            });
+            let out = super::parsed(&playground::import(&input.to_string()))?;
+            let Some(next) = out["next"]["id"].as_str() else {
+                return fetched(out);
+            };
+            let (base, served, body) = crate::deps::ask(next, api).map_err(|e| unanswered(&e))?;
+            let text = |bytes: Option<Vec<u8>>| match bytes {
+                None => Ok(Value::Null),
+                Some(bytes) => String::from_utf8(bytes)
+                    .map(Value::String)
+                    .map_err(|_| format!("{base} answered for `{next}` a body that is not UTF-8")),
+            };
+            let answer = json!({ "interface": text(served)?, "source": text(body)? });
+            answers.insert(next.to_owned(), answer);
+        }
+    }
+    // The project, or the refusal of the import; an id that names no contract of the node, or that
+    // the node serves wrongly, refused as an input that the tool cannot use.
+    fn fetched(out: Value) -> Result<Value, String> {
+        let diagnostics = out["diagnostics"].as_array().into_iter().flatten();
+        let fetching: Vec<&str> = diagnostics
+            .filter(|d| d["origin"] == "cli")
+            .filter_map(|d| d["message"].as_str())
+            .collect();
+        match fetching.first() {
+            Some(message) if message.contains("is not deployed") => Err(format!(
+                "{message}: check the contract's address and name, and its network, SP or SM \
+                 on mainnet, ST or SN on testnet"
+            )),
+            Some(message) if message.contains("is not the id of") => Err(format!(
+                "{message}: give `SP….name` on mainnet, `ST….name` on testnet"
+            )),
+            Some(message) => Err((*message).to_owned()),
+            None => Ok(out),
+        }
+    }
+    // A request that the node did not answer, and what to do.
+    fn unanswered(error: &str) -> String {
+        if error.contains(" 429") {
+            return format!(
+                "{error}: the node refused the request, too many requests; wait a minute, then \
+                 call again"
+            );
+        }
+        if error.contains("curl, which is not in the PATH") {
+            return error.to_owned();
+        }
+        format!(
+            "{error}: the node did not answer; check that this machine reaches it, or give \
+             another node in `api`, then call again"
+        )
+    }
+
     // The last lines of a log, at most about 4,000 bytes.
     fn tail(log: &str) -> String {
         let lines: Vec<&str> = log.lines().collect();
@@ -845,6 +989,8 @@ mod tests {
             assert!(
                 tool["hints"]["read_only"].is_boolean()
                     && tool["hints"]["untrusted_output"].is_boolean()
+                    && tool["hints"]["open_world"].is_boolean(),
+                "{name}"
             );
             names.push(name);
         }
@@ -928,6 +1074,81 @@ mod tests {
         let refused = call(Host::Web, "lucid_check", &json!({"dir": "."}));
         assert!(matches!(refused, Some(Err(m)) if m.contains("takes no `dir`")));
         assert!(call(Host::Web, "lucid_test", &json!({})).is_none());
+        // A deployed contract is fetched by `lucidc mcp`, and by the playground's own tool.
+        let from = |tools: &[Value]| {
+            (tools.iter())
+                .find(|t| t["name"] == "lucid_from_clarity")
+                .unwrap()
+                .clone()
+        };
+        assert!(from(&mcp)["inputSchema"]["properties"]["id"].is_object());
+        assert_eq!(from(&mcp)["annotations"]["openWorldHint"], true);
+        assert_eq!(check(&mcp)["annotations"]["openWorldHint"], false);
+        assert!(from(&web)["inputSchema"]["properties"]["id"].is_null());
+        assert!(from(&web)["inputSchema"]["properties"]["api"].is_null());
+        let refused = call(Host::Web, "lucid_from_clarity", &json!({"id": "SP1.x"}));
+        assert!(
+            matches!(&refused, Some(Err(m)) if m.contains("lucid_playground_import")),
+            "{refused:?}"
+        );
+    }
+
+    // `lucid_new` takes the templates of `lucidc new`, and gives the files that it writes.
+    #[test]
+    fn new_gives_the_files_of_a_template() {
+        let tool = tools().find(|t| t["name"] == "lucid_new").unwrap();
+        let names: Vec<&str> = crate::new::TEMPLATES.iter().map(|(n, ..)| *n).collect();
+        assert_eq!(
+            tool["inputSchema"]["properties"]["template"]["enum"],
+            json!(names)
+        );
+        let open = tools()
+            .find(|t| t["name"] == "lucid_playground_open")
+            .unwrap();
+        assert_eq!(
+            open["inputSchema"]["properties"]["template"]["enum"],
+            json!(names)
+        );
+        let out = call(Host::Mcp, "lucid_new", &json!({"name": "vault"}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(out["template"], "token");
+        let files = out["files"].as_object().unwrap();
+        let expected: Vec<(String, String)> = crate::new::files("vault", "token").unwrap();
+        assert_eq!(files.len(), expected.len());
+        for (path, text) in &expected {
+            assert_eq!(files[path], json!(text), "{path}");
+        }
+        assert!(files["README.md"]
+            .as_str()
+            .unwrap()
+            .starts_with("# vault\n"));
+        assert!(files["lucid.json"]
+            .as_str()
+            .unwrap()
+            .contains(crate::manifest::VERSION));
+        let dao = call(
+            Host::Web,
+            "lucid_new",
+            &json!({"name": "d", "template": "dao"}),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(dao["files"]["src/Council.luc"].is_string());
+        for (args, said) in [
+            (json!({}), "needs `name`"),
+            (json!({"name": "a/b"}), "the name of its folder"),
+            (
+                json!({"name": "x", "template": "nope"}),
+                "unknown template `nope`: token",
+            ),
+        ] {
+            let refused = call(Host::Mcp, "lucid_new", &args).unwrap();
+            assert!(
+                matches!(&refused, Err(m) if m.contains(said)),
+                "{args}: {refused:?}"
+            );
+        }
     }
 
     // The page about agents lists every tool, of `lucidc mcp` and of the site.
@@ -1104,11 +1325,35 @@ mod tests {
             matches!(&refused, Err(m) if m.contains("from 1 to 7")),
             "{refused:?}"
         );
-        let refused = call(Host::Mcp, "lucid_from_clarity", &json!({"source": counter})).unwrap();
-        assert!(
-            matches!(&refused, Err(m) if m.contains("needs `name`")),
-            "{refused:?}"
-        );
+        for (args, said) in [
+            (
+                json!({"source": counter}),
+                "`name` is the contract's deployment name",
+            ),
+            (
+                json!({"source": counter, "name": "counter"}),
+                "`clarity_version` is the Clarity version",
+            ),
+            (json!({}), "give `source`"),
+            (
+                json!({"id": "SP000000000000000000002Q6VF78.pox-4", "source": counter}),
+                "give `id` without `source`",
+            ),
+            (
+                json!({"source": counter, "name": "c", "clarity_version": 2, "api": "https://x"}),
+                "`api` goes with `id`",
+            ),
+            (
+                json!({"id": "SP000000000000000000002Q6VF78.pox-4", "api": "http://x"}),
+                "`api` is the URL of a node",
+            ),
+        ] {
+            let refused = call(Host::Mcp, "lucid_from_clarity", &args).unwrap();
+            assert!(
+                matches!(&refused, Err(m) if m.contains(said)),
+                "{args}: {refused:?}"
+            );
+        }
     }
 
     #[test]

@@ -549,7 +549,8 @@ try {
   // docs/mainnet.md, read here on their own, each with its link to where it is measured; the calls
   // that differ are said for what they read, as docs/mainnet.md explains them, never led as a count
   // of failures; the conversion of Why Lucid is what `lucidc import` writes for the original of the
-  // corpus; neither page is wider than a screen of 390 pixels.
+  // corpus. No page of the free set, the home, Why Lucid, the examples, the editors, the playground
+  // and the licences, is wider than a screen of 390 pixels or a window of 1,280.
   const homePage = readFileSync(join(dist, 'index.html'), 'utf8');
   const whyPage = readFileSync(join(dist, 'why', 'index.html'), 'utf8');
   const mainnetDoc = read('docs/mainnet.md');
@@ -620,13 +621,17 @@ try {
   assert.equal(convertCaption.includes('marked lines'), lucidPane.some(l => l.note), 'the caption of the conversion does not speak of marked lines exactly when some are');
   const clarityPane = paneLines(`Clarity ${IMPORTED.clarityVersion}, as written`);
   assert.deepEqual(clarityPane.map(l => [l.n, l.text]), originalLines.slice(clarAt, clarEnd + 1).map((l, i) => [clarAt + 1 + i, l || ' ']), 'the Clarity of Why Lucid is not the original');
-  const narrowPages = await browser.newContext({ viewport: { width: 390, height: 844 } });
-  for (const path of ['', 'why/']) {
-    const narrowPage = watch(await narrowPages.newPage());
-    await narrowPage.goto(`${origin}${BASE}${path}`);
-    assert.ok(await narrowPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `/${path} is wider than 390 pixels`);
+  for (const width of [390, 1280]) {
+    const sized = await browser.newContext({ viewport: { width, height: 844 } });
+    for (const path of ['', 'why/', 'examples/', 'editors/', 'playground/', 'licences/']) {
+      const sizedPage = watch(await sized.newPage());
+      await sizedPage.goto(`${origin}${BASE}${path}`);
+      await sizedPage.waitForLoadState('load');
+      const wider = await sizedPage.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(wider <= 0, `/${path} is ${wider} pixels wider than a window of ${width}`);
+    }
+    await sized.close();
   }
-  await narrowPages.close();
 
   // 9. Past 8,000 characters, the link holds the example alone and the page offers the download:
   // the project of the page, in a .zip laid out as `lucidc new` writes it, pinned to the page's

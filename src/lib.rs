@@ -31,7 +31,6 @@ pub mod manual;
 mod mcp;
 mod modules;
 mod names;
-#[cfg(feature = "cli")]
 mod new;
 mod parser;
 pub mod playground;

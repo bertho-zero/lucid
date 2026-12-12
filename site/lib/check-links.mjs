@@ -1,14 +1,16 @@
 // Checks the built site: every internal link and resource of every page (href and src) names a
 // file of dist/, and every #anchor an id of its page. The same for the links of the Markdown
 // pages, llms.txt and llms-full.txt, written as addresses of the site; and every section that
-// `lucidc docs` gives has its anchor on its page. External links are not fetched. Run after the
-// build; exit status 1 if anything is broken.
+// `lucidc docs` gives has its anchor on its page. A link of the content of a page names the site
+// relatively, so that a preview stays on itself: one written with the site's address is broken,
+// but in the head (`<link rel=canonical>`, `<meta property=og:url>`), which stays absolute.
+// External links are not fetched. Run after the build; exit status 1 if anything is broken.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { SITE } from './paths.mjs';
+import { BASE, SITE, SITE_URL } from './paths.mjs';
 
 const dist = join(SITE, 'dist');
-const base = '/lucid/';
+const base = BASE;
 if (!existsSync(dist)) { console.error('site: no dist/: build the site first'); process.exit(1); }
 
 const files = dir => readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]);
@@ -27,11 +29,18 @@ function target(path) {
 }
 
 const broken = [];
-let checked = 0, external = 0;
+let checked = 0, external = 0, own = 0;
 for (const page of pages) {
   const rel = relative(dist, page).replace(/index\.html$/, '');
   const url = new URL(base + rel, 'https://site.invalid');
   const html = readFileSync(page, 'utf8');
+  for (const [tag, name] of html.matchAll(/<([a-z][a-z0-9]*)\b[^>]*>/g)) {
+    if (name === 'link' || name === 'meta') continue;
+    const link = tag.match(/\s(?:href|src)="([^"]*)"/)?.[1];
+    if (link === undefined) continue;
+    own++;
+    if (link.startsWith(SITE_URL)) broken.push(`${relative(dist, page)}: ${link} is the site's own address: link to it relatively`);
+  }
   for (const m of html.matchAll(/\s(?:href|src)="([^"]*)"/g)) {
     const raw = m[1].replace(/&amp;/g, '&');
     if (/^(https?:|mailto:|data:|javascript:)/.test(raw) || raw === '') { if (/^https?:/.test(raw)) external++; continue; }
@@ -57,7 +66,6 @@ for (const page of pages) {
 }
 // The Markdown for agents: a link of the site names a file of dist/, its anchor an id of the page
 // that the Markdown stands for.
-const SITE_URL = 'https://bertho-zero.github.io/lucid/';
 const texts = files(dist).filter(f => f.endsWith('.md') || f.endsWith('.txt'));
 let markdownLinks = 0;
 for (const text of texts) {
@@ -92,5 +100,5 @@ function playgroundExamples() {
   return playgroundExamples.cache;
 }
 for (const b of broken) console.error(b);
-console.log(`site links: ${pages.length} pages, ${checked} internal links and resources checked; ${texts.length} Markdown and text files, ${markdownLinks} links of the site checked; ${sections} sections of lucidc docs at their anchors; ${broken.length} broken (${external} external, not fetched)`);
+console.log(`site links: ${pages.length} pages, ${checked} internal links and resources checked, the ${own} links of their content checked for the site's address; ${texts.length} Markdown and text files, ${markdownLinks} links of the site checked; ${sections} sections of lucidc docs at their anchors; ${broken.length} broken (${external} external, not fetched)`);
 process.exit(broken.length ? 1 : 0);

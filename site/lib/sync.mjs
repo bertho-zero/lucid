@@ -7,9 +7,9 @@
 // (lib/agents.mjs).
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { BUILT, checkCuration, mapLink, rewriteLine } from './curation.mjs';
+import { BUILT, checkCuration, mapLink, relativeUrl, rewriteLine } from './curation.mjs';
 import { siteFigures } from './figures.mjs';
-import { DOCS, EDIT_BRANCH, GITHUB, SITE } from './paths.mjs';
+import { DOCS, EDIT_BRANCH, GITHUB, SITE, SITE_URL } from './paths.mjs';
 import { coverageGrid } from './pages.mjs';
 import { importExample } from './imported.mjs';
 import { copyClarinet, copyWasm, playgroundData } from './playground.mjs';
@@ -120,7 +120,10 @@ for (const page of BUILT) {
   const h1 = lines.findIndex(l => l.startsWith('# '));
   if (h1 < 0) throw new Error(`docs/${page.file} has no title (# …)`);
   const title = lines[h1].slice(2).replace(/`/g, '').trim();
-  const map = href => mapLink(href, page.route, `docs/${page.file}`);
+  // A link to the site written absolute, so that it works on GitHub and in `lucidc docs read`, is
+  // relative in the HTML page, as the links between pages are: a preview stays on itself. The
+  // Markdown of each page and llms.txt keep it absolute (./agents.mjs).
+  const map = href => (href.startsWith(SITE_URL) ? relativeUrl(page.route, href.slice(SITE_URL.length) || '/') : mapLink(href, page.route, `docs/${page.file}`));
   let fence = null;
   const body = lines.filter((_, i) => i !== h1).map(line => {
     const marker = line.match(/^\s*(```+|~~~+)/);

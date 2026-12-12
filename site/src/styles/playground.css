@@ -32,8 +32,11 @@
 .pg-status__mark { width: 8px; height: 8px; border-radius: 2px; background: var(--lx-brand); flex: none; }
 /* What an agent did through the page's tools (step 22i): a ring where the visitor's own work has a
    filled square, and its line lit once in the brand's soft tint; the row of the file written, which
-   the editor shows and so already has that tint, marked once by an edge in the brand's colour. */
+   the editor shows and so already has that tint, marked once by an edge in the brand's colour.
+   While an agent's fetch or conversion runs (step 22k), its ring pulses as the dot of a form's
+   fetch does, and the line lights when it ends. */
 .pg-status__agent { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--lx-brand); box-sizing: border-box; flex: none; }
+.pg-status__agent--busy { animation: pg-pulse 1s ease-in-out infinite alternate; }
 .pg-status__text--agent { margin-left: -4px; padding: 3px 4px; border-radius: 4px; animation: pg-agent 2.4s var(--lx-ease) both; }
 .pg-file--agent { animation: pg-agent-row 2.4s var(--lx-ease); }
 @keyframes pg-agent { from { background-color: var(--lx-brand-soft); } to { background-color: transparent; } }
@@ -416,5 +419,5 @@ code.pg-prule__name { font: 600 0.75rem var(--lx-mono); }
 }
 @media (prefers-reduced-motion: reduce) {
   .pg-btn, .pg-file, .pg-switch button, .pg-hover:popover-open { transition: none; }
-  .pg-form.is-fetching .pg-form__progress::before, .pg-status__text--agent, .pg-file--agent { animation: none; }
+  .pg-form.is-fetching .pg-form__progress::before, .pg-status__text--agent, .pg-status__agent--busy, .pg-file--agent { animation: none; }
 }

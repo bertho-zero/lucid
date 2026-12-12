@@ -10,8 +10,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-// The version of Rendezvous whose conventions the lowering follows, and whose seeds replay a run.
-pub const RENDEZVOUS: &str = "1.2.0";
+pub use crate::lower::RENDEZVOUS;
 
 const HELP: &str =
     "Usage: lucidc test [--manifest lucid.json] [--runs N] [--seed N] [--bail] [--regr]

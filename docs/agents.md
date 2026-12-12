@@ -12,10 +12,11 @@
 | `lucid_docs_read` | A page or a section in Markdown, or the table of contents |
 | `lucid_check` | The diagnostics of `lucidc check` on a project or a contract, each with the address of the section that explains it; the Clarity, on request |
 | `lucid_format` | A source in the layout of `lucidc fmt` |
-| `lucid_from_clarity` | The files of the Lucid project that `lucidc import` writes from a Clarity contract |
+| `lucid_from_clarity` | The files of the Lucid project that `lucidc import` writes from a Clarity contract, given or deployed |
+| `lucid_new` | The files of a project that `lucidc new` writes from a template |
 | `lucid_test` | The failures of a project's properties and invariants, as `lucidc test` reports them |
 
-No tool of `lucidc mcp` writes a source file: the agent writes what they return. `lucid_check` takes the files themselves, or the folder of a `lucid.json`. Clarinet 4.3.0 validates the Clarity when the server finds it, as `lucidc check` finds it, and the result says whether it did. `lucid_test` runs Rendezvous, which keeps each failure in `.rendezvous-regressions/` beside `lucid.json`.
+No tool of `lucidc mcp` writes a source file: the agent writes what they return. `lucid_check` takes the files themselves, or the folder of a `lucid.json`. Clarinet 4.3.0 validates the Clarity when the server finds it, as `lucidc check` finds it, and the result says whether it did. `lucid_from_clarity` takes the Clarity of a contract, or the id of a deployed one, which it fetches from Hiro's API, or from the node of `api`, with the contracts it calls, as `lucidc import ADDRESS.name` does. `lucid_test` runs Rendezvous, which keeps each failure in `.rendezvous-regressions/` beside `lucid.json`.
 
 ## The loop
 
@@ -43,17 +44,21 @@ Each page of the site registers tools with WebMCP, a draft of the W3C's Web Mach
 
 | Pages | Tools |
 |---|---|
-| Every page | `lucid_docs_search`, `lucid_docs_read`, `lucid_check`, `lucid_format`, `lucid_from_clarity`, and `lucid_playground_link`, which returns the address of the playground holding the files given |
-| The playground | Those, and four tools on the project open there |
+| Every page | `lucid_docs_search`, `lucid_docs_read`, `lucid_check`, `lucid_format`, `lucid_from_clarity`, `lucid_new`, and `lucid_playground_link`, which returns the address of the playground holding the files given |
+| The playground | Those, and six tools on the project open there |
+
+On a page, `lucid_from_clarity` takes the Clarity of a contract; the playground's `lucid_playground_import` fetches a deployed one.
 
 | Playground tool | What it does |
 |---|---|
 | `lucid_playground_read` | Returns the project's files, the file in the editor, its contracts and their functions, and the diagnostics of its last build |
-| `lucid_playground_write_file` | Creates or replaces a file of the project, which the browser keeps, and builds it as an edit does |
+| `lucid_playground_open` | Opens a new project, empty or of the files given, a template of `lucidc new` or an example, as the select or a link opens it |
+| `lucid_playground_import` | Fetches a deployed contract by its id, and converts it to Lucid or calls it from Lucid in a new project, as *From a Clarity contract…* does, or adds it to the project, as *Add dependency* does |
+| `lucid_playground_write_file` | Creates, replaces or deletes a file of the project, which the browser keeps, and builds it as an edit does |
 | `lucid_playground_call` | Calls a function on the simnet, as the run panel does, and returns the result in Lucid |
-| `lucid_playground_reset` | Resets the chain, as *Reset chain* does |
+| `lucid_playground_chain` | Resets the chain, or mines empty blocks, as *Reset chain* and *Advance* do |
 
-The playground shows what the agent does: the editor opens the file written, the run panel shows the call, and the line under the bar names the action, with *Undo* after a write. The files of a project opened from a link, or converted from mainnet, are someone else's code: the tools that return them mark their output as untrusted. The tools read nothing but the page's project and the documentation, and ask the network for nothing but the site's own files.
+The playground shows what the agent does: the editor opens the file written, the run panel shows the call, and the line under the bar names the action, with *Undo* after a write, a delete or a dependency added, and *Back to* the project shown before when the agent opens another. That project stays in the browser, as when the select opens another. The files of a project opened from a link, or converted from mainnet, are someone else's code: the tools that return them mark their output as untrusted. The tools read nothing but the page's project and the documentation, and ask the network for nothing but the site's own files and the contracts that `lucid_playground_import` fetches from Hiro's API.
 
 The built-in browser of ChatGPT's desktop app gives these tools to its agents, ChatGPT Work and Codex. Chrome and Edge test WebMCP in an origin trial, which a site joins with a token of its own; this site has none, so Chrome gives its tools to an agent only once WebMCP is turned on for testing, at `chrome://flags/#enable-webmcp-testing`.
 

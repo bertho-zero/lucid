@@ -6,14 +6,16 @@
 // that does not compile (`ok: false`, a result); a malformed line, an unknown method, a request of
 // neither era, an unsupported version and `ping`, answered while a call runs; a call cancelled,
 // which gets no answer; the end of the input, after which the server answers what it read and
-// exits. Every line of its standard output is a message. `lucid_check` and `lucid_test` write
+// exits. `lucid_from_clarity` by id against a node copied on disk (`api`, as tests/deps.mjs) and
+// `lucid_new` give the files of `lucidc import ADDRESS.name` and of `lucidc new`, byte for byte.
+// Every line of its standard output is a message. `lucid_check` and `lucid_test` write
 // nothing in the project but Rendezvous's regressions. With Clarinet (CLARINET, or clarinet in the
 // PATH), `lucid_check` validates; without it (CLARINET naming nothing), it says so.
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
-import {existsSync, readdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {temporaryFolder} from './temporary.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -210,9 +212,56 @@ const modern = new Server();
   const unreadable = structured(await call(modern, 'lucid_from_clarity', {source: '(define-public (f)', name: 'f', clarity_version: 2}));
   assert.equal(unreadable.ok, false);
   refused(await call(modern, 'lucid_from_clarity', {source: counter, name: 'counter', clarity_version: 8}), /from 1 to 7/);
+  refused(await call(modern, 'lucid_from_clarity', {source: counter, name: 'counter'}), /`clarity_version` is the Clarity version/);
   const tools = (await modern.request('tools/list', {}, true)).result.tools;
   assert.equal(tools.find(t => t.name === 'lucid_from_clarity').annotations.readOnlyHint, true);
-  tally.calls += 3; tally.refusals += 1;
+  assert.equal(tools.find(t => t.name === 'lucid_from_clarity').annotations.openWorldHint, true);
+  assert.equal(tools.find(t => t.name === 'lucid_check').annotations.openWorldHint, false);
+  tally.calls += 3; tally.refusals += 2;
+
+  // lucid_from_clarity by id: the contract and those it names fetched from a node copied on disk
+  // (`api`, as tests/deps.mjs), the files those of `lucidc import ADDRESS.name` byte for byte; a
+  // contract that the node does not have, an id that is none, a node that does not answer.
+  const node = join(temporary, 'node');
+  const deployer = 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM';
+  const getPrice = {name: 'get-price', access: 'read_only', args: [], outputs: {type: {response: {ok: 'uint128', error: 'uint128'}}}};
+  const deploy = (name, text, functions, variables = []) => {
+    for (const kind of ['interface', 'source']) mkdirSync(join(node, 'v2/contracts', kind, deployer), {recursive: true});
+    writeFileSync(join(node, 'v2/contracts/interface', deployer, name), JSON.stringify({functions, variables, maps: [], fungible_tokens: [], non_fungible_tokens: [], epoch: 'Epoch33', clarity_version: 'Clarity3'}));
+    writeFileSync(join(node, 'v2/contracts/source', deployer, name), JSON.stringify({source: text, publish_height: 41, proof: ''}));
+  };
+  deploy('price-feed', '(define-data-var price uint u100)\n(define-read-only (get-price) (if (> (var-get price) u0) (ok (var-get price)) (err u1)))\n', [getPrice], [{name: 'price', type: 'uint128', access: 'variable'}]);
+  deploy('price-oracle', ';; Reads the feed of its deployer.\n(define-read-only (get-price) (contract-call? .price-feed get-price))\n', [getPrice]);
+  const api = pathToFileURL(node).href;
+  const byId = structured(await call(modern, 'lucid_from_clarity', {id: `${deployer}.price-oracle`, api}));
+  assert.equal(byId.ok, true, JSON.stringify(byId.diagnostics));
+  assert.equal(byId.interface.same, true);
+  assert.ok(Object.keys(byId.files).some(f => f.startsWith('deps/') && f.endsWith('price-feed.clar')), Object.keys(byId.files).join(' '));
+  const fetched = spawnSync(compiler, ['import', `${deployer}.price-oracle`, '--api', api, '--out', 'imported-oracle'], {cwd: temporary, encoding: 'utf8'});
+  assert.equal(fetched.status, 0, fetched.stderr);
+  const written = readdirSync(join(temporary, 'imported-oracle'), {recursive: true, withFileTypes: true}).filter(f => f.isFile()).map(f => join(f.parentPath, f.name).slice(join(temporary, 'imported-oracle').length + 1)).sort();
+  assert.deepEqual(Object.keys(byId.files).sort(), written);
+  for (const [path, text] of Object.entries(byId.files)) assert.equal(text, readFileSync(join(temporary, 'imported-oracle', path), 'utf8'), path);
+  refused(await call(modern, 'lucid_from_clarity', {id: `${deployer}.nothing`, api}), /is not deployed: .* check the contract's address and name, and its network/);
+  refused(await call(modern, 'lucid_from_clarity', {id: 'nothing', api}), /is not the id of a deployed contract.*give `SP….name`/);
+  refused(await call(modern, 'lucid_from_clarity', {id: `${deployer}.price-feed`, api: 'https://127.0.0.1:9'}), /the node did not answer; check that this machine reaches it, or give another node in `api`/);
+  refused(await call(modern, 'lucid_from_clarity', {id: `${deployer}.price-feed`, api: 'http://example.com'}), /`api` is the URL of a node/);
+  refused(await call(modern, 'lucid_from_clarity', {id: `${deployer}.price-feed`, source: counter}), /give `id` without `source`/);
+  tally.calls += 1; tally.refusals += 5;
+
+  // lucid_new: the files of `lucidc new` byte for byte, for each template; an unknown one.
+  for (const template of ['token', 'nft', 'marketplace', 'dao']) {
+    const made = structured(await call(modern, 'lucid_new', {name: `new-${template}`, template}));
+    assert.equal(made.template, template);
+    const folder = join(temporary, `new-${template}`);
+    assert.equal(spawnSync(compiler, ['new', `new-${template}`, '--template', template], {cwd: temporary}).status, 0);
+    const files = readdirSync(folder, {recursive: true, withFileTypes: true}).filter(f => f.isFile()).map(f => join(f.parentPath, f.name).slice(folder.length + 1)).sort();
+    assert.deepEqual(Object.keys(made.files).sort(), files, template);
+    for (const [path, text] of Object.entries(made.files)) assert.equal(text, readFileSync(join(folder, path), 'utf8'), `${template}: ${path}`);
+  }
+  refused(await call(modern, 'lucid_new', {name: 'x', template: 'nope'}), /unknown template `nope`: token, nft, marketplace, dao/);
+  refused(await call(modern, 'lucid_new', {template: 'dao'}), /needs `name`/);
+  tally.calls += 4; tally.refusals += 2;
 
   // lucid_test: the project's properties hold; a failure, at its line, kept by Rendezvous in
   // .rendezvous-regressions/ only; a project that does not compile; a folder without lucid.json.

@@ -10,10 +10,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { BUILT, DOCS_INDEX, mapLink, NAVIGATION, rewriteMarkdown } from './curation.mjs';
-import { DOCS, LUCID_WASM, LUCIDC, SITE } from './paths.mjs';
+import { DOCS, LUCID_WASM, LUCIDC, SITE, SITE_URL } from './paths.mjs';
 import { load } from '../../wasm/lucidc.mjs';
 
-export const SITE_URL = 'https://bertho-zero.github.io/lucid/';
 export const AGENTS = join(SITE, 'src', 'generated', 'agents');
 // The Markdown of a route: `/docs/storage/` has `/docs/storage/index.md`.
 export const markdownOf = route => `${route}index.md`;
@@ -82,7 +81,7 @@ function llms(docs, pages) {
   const out = [
     '# Lucid', '', `> ${SUMMARY}`, '', `Base URL: ${SITE_URL}`, '',
     `Each link is the Markdown of a page of the site, for Lucid ${docs.version}. [llms-full.txt](llms-full.txt) holds the pages for writing, building and auditing a contract in one file. With \`lucidc\` installed, \`lucidc docs search QUERY\` and \`lucidc docs read ID\` search and read the same pages for its version.`,
-    '', `Each HTML page of the site registers tools with WebMCP for the agent of a browser: the documentation searched and read, Lucid checked and formatted, Clarity converted, a link to the playground; the playground adds tools on its project ([Agents](${markdownOf('/docs/agents/').slice(1)}#on-the-site)).`,
+    '', `Each HTML page of the site registers tools with WebMCP for the agent of a browser: the documentation searched and read, Lucid checked and formatted, Clarity converted, the files of a template, a link to the playground; the playground adds tools that open, import, edit and run its project ([Agents](${markdownOf('/docs/agents/').slice(1)}#on-the-site)).`,
   ];
   const line = page => `- [${page.title}](${markdownOf(page.route).slice(1)})${page.note ? `: ${page.note}` : ''}`;
   for (const group of docs.groups) {
@@ -124,6 +123,12 @@ export async function webTools(generated, playground) {
   if (!empty) throw new Error('site: the playground has no example=empty, over which lucid_playground_link writes its files');
   const handled = new Set(page);
   for (const t of own) if (!handled.has(t.name)) throw new Error(`site: ${t.name}, a tool of the playground, is not run by the page`);
+  // The templates and the examples that lucid_playground_open names are those of the select.
+  const opening = own.find(t => t.name === 'lucid_playground_open')?.inputSchema.properties ?? {};
+  for (const kind of ['template', 'example']) {
+    const named = JSON.stringify(opening[kind]?.enum ?? []), listed = JSON.stringify(playground.examples.filter(e => e.kind === kind).map(e => e.slug));
+    if (named !== listed) throw new Error(`site: lucid_playground_open names the ${kind}s ${named} in src/tools.json, the playground has ${listed}`);
+  }
   writeFileSync(join(generated, 'webmcp-site.json'), JSON.stringify({ tools, page: page.filter(n => tools.some(t => t.name === n)), empty: { key: empty.key, paths: Object.keys(empty.files) } }));
   writeFileSync(join(generated, 'webmcp-playground.json'), JSON.stringify({ tools: own }));
 }

@@ -1317,7 +1317,9 @@ const toolsTally = {calls: 0, refusals: 0};
     ['lucid_check', {files: {'A.luc': coin, 'B.luc': coin}}], ['lucid_check', {files: {'A.luc': 3}}],
     ['lucid_format', {source: coin}], ['lucid_format', {source: coin.replace(/\n {4}/g, '\n')}], ['lucid_format', {source: 'contract A {'}], ['lucid_format', {source: 3}],
     ['lucid_from_clarity', {source: counter, name: 'counter', clarity_version: 2}], ['lucid_from_clarity', {source: '(define-public (f)', name: 'f', clarity_version: 2}],
-    ['lucid_from_clarity', {source: counter, name: 'counter', clarity_version: 9}],
+    ['lucid_from_clarity', {source: counter, name: 'counter', clarity_version: 9}], ['lucid_from_clarity', {source: counter, name: 'counter'}],
+    ['lucid_from_clarity', {source: counter, name: 'counter', clarity_version: 2, keep_names: true, allow_abi_change: true}],
+    ['lucid_new', {name: 'vault'}], ['lucid_new', {name: 'dao', template: 'dao'}], ['lucid_new', {name: 'x', template: 'nope'}], ['lucid_new', {}],
   ];
   const requests = [
     {jsonrpc: '2.0', id: 0, method: 'initialize', params: {protocolVersion: '2025-11-25', capabilities: {}, clientInfo: {name: 'tests/wasm.mjs', version: '1'}}},
@@ -1331,7 +1333,7 @@ const toolsTally = {calls: 0, refusals: 0};
   const listed = lucidc.tools();
   const mcpTools = answers.get(1).tools;
   assert.deepEqual(listed.page, ['lucid_playground_link', ...listed.playground.map(t => t.name)]);
-  assert.deepEqual(listed.playground.map(t => t.name), ['lucid_playground_read', 'lucid_playground_write_file', 'lucid_playground_call', 'lucid_playground_reset']);
+  assert.deepEqual(listed.playground.map(t => t.name), ['lucid_playground_read', 'lucid_playground_open', 'lucid_playground_import', 'lucid_playground_write_file', 'lucid_playground_call', 'lucid_playground_chain']);
   assert.equal(listed.instructions, answers.get(0).instructions);
   for (const tool of listed.tools.filter(t => !listed.page.includes(t.name))) {
     const theirs = mcpTools.find(t => t.name === tool.name);
@@ -1365,6 +1367,10 @@ const toolsTally = {calls: 0, refusals: 0};
   assert.match(lucidc.call({name: 'lucid_check', arguments: {dir: '.'}}).error, /takes no `dir`: its arguments are `clarity`, `file`, `files`/);
   assert.match(lucidc.call({name: 'lucid_test', arguments: {dir: '.'}}).error, /runs no tool `lucid_test`/);
   assert.match(lucidc.call({name: 'lucid_playground_link', arguments: {files: {}}}).error, /runs no tool/);
+  // A deployed contract, which `lucidc mcp` fetches, is the playground's own tool's in a page.
+  assert.match(lucidc.call({name: 'lucid_from_clarity', arguments: {id: 'SP000000000000000000002Q6VF78.pox-4'}}).error, /lucid_playground_import converts one by its id/);
+  assert.match(lucidc.call({name: 'lucid_from_clarity', arguments: {source: counter, name: 'c', clarity_version: 2, api: 'https://x'}}).error, /takes no `api`/);
+  toolsTally.refusals += 2;
   toolsTally.bytes = JSON.stringify(listed).length;
 }
 
@@ -1484,7 +1490,7 @@ console.log(`wasm: hover and completion, ${hoverTally.projects} projects (the ex
   `at those names and after each \`.\`, the same ${hoverTally.completions} completions (${hoverTally.items} items) · ` +
   `hover: median ${ms(hoverSorted[hoverSorted.length >> 1])}, max ${ms(hoverSorted.at(-1))}; complete: median ${ms(completeSorted[completeSorted.length >> 1])}, max ${ms(completeSorted.at(-1))}`);
 console.log(`wasm: the documentation, given to the module from lucidc docs export (${docsTally.bytes} bytes, ${docsTally.gzip} gzip): ${docsTally.queries} searches of the evaluation (every query in the default scope, those written by hand in all), the same JSON as lucidc docs search and the same first five sections (${docsTally.top5}); ${docsTally.reads} reads, the same JSON as lucidc docs read`);
-console.log(`wasm: the tools of an agent, ${toolsTally.calls} calls of the 5 that run in the module, the same result or error as lucidc mcp without Clarinet (${toolsTally.refusals} errors); the same names, descriptions and schemas, ${toolsTally.bytes} bytes; the hover of the last build kept`);
+console.log(`wasm: the tools of an agent, ${toolsTally.calls} calls of the 6 that run in the module, the same result or error as lucidc mcp without Clarinet (${toolsTally.refusals} errors); the same names, descriptions and schemas, ${toolsTally.bytes} bytes; the hover of the last build kept`);
 console.log(`wasm: a trap in each of the ${trapTally.entries} entries, in the instance: given as the entry gives its failures (linter and tools thrown, {} for hover and complete), the instance replaced by a new one of the module compiled once (${instances} instances), then the same call and a build as before it, hover and complete after the build`);
 if (checks) {
   const sorted = [...checks.times].sort((a, b) => a - b);
