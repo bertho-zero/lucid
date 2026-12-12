@@ -373,13 +373,10 @@ jobs:
           lipo -create -output "$RUNNER_TEMP/lucidc" "$RUNNER_TEMP/darwin-arm64/lucidc" "$RUNNER_TEMP/darwin-x64/lucidc"
           archs=$(lipo -archs "$RUNNER_TEMP/lucidc")
           echo "$archs"
-          case " $archs " in
-            *' arm64 '*' x86_64 '* | *' x86_64 '*' arm64 '*) ;;
-            *)
-              echo "::error::lucidc holds $archs, not arm64 and x86_64"
-              exit 1
-              ;;
-          esac
+          if [ "$(printf '%s\n' $archs | sort | tr '\n' ' ')" != 'arm64 x86_64 ' ]; then
+            echo "::error::lucidc holds $archs, not arm64 and x86_64"
+            exit 1
+          fi
       - name: Pack
         run: |
           node editors/mcpb/bundle.mjs stage "$RUNNER_TEMP/stage" "$RUNNER_TEMP/lucidc" "$RUNNER_TEMP/darwin-arm64"

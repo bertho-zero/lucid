@@ -86,6 +86,9 @@ test('which lucidc runs: the setting, the one held by the extension, the PATH', 
   assert.deepEqual((await run('', other)).skipped, 'no version printed');
   const foreign = file('foreign', '\x7fELF\x02\x01\x01', 0o755);
   assert.deepEqual((await run('', foreign)).origin, 'path');
+  // A program that cannot be spawned at all makes execFile throw, as macOS does for a binary of
+  // another format (ENOEXEC): an answer still, not an exception.
+  assert.deepEqual(await ask('not\0a program', scratch), {stdout: '', missing: false, reason: 'ERR_INVALID_ARG_VALUE'});
 });
 
 test('the real lucidc lsp: a diagnostic while typing, formatting, and the end of the server', async t => {

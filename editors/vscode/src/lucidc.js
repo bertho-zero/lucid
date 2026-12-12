@@ -39,8 +39,8 @@ function version(stdout) {
 
 /**
  * @typedef {{stdout: string, missing: boolean, reason: string}} Answer
- * `missing` when the program cannot be started (not found, not executable); `reason`, the error
- * of the run, if any (`EACCES`, `exit status 1`).
+ * `missing` when the program cannot be started (not found, not executable, not a program of
+ * this system); `reason`, the error of the run, if any (`EACCES`, `ENOEXEC`, `exit status 1`).
  */
 
 /**
@@ -50,12 +50,20 @@ function version(stdout) {
  * @returns {Promise<Answer>}
  */
 function ask(program, cwd) {
+  /** @param {any} error @param {string} stdout */
+  const answer = (error, stdout) => {
+    const code = error?.code;
+    const reason = !error ? '' : typeof code === 'string' ? code : code != null ? `exit status ${code}` : String(error.signal ?? error.message);
+    return {stdout, missing: code === 'ENOENT' || code === 'EACCES' || code === 'ENOTDIR' || code === 'ENOEXEC', reason};
+  };
   return new Promise(settle => {
-    execFile(program, ['--version'], {cwd, timeout: 30_000, encoding: 'utf8', windowsHide: true}, (error, stdout) => {
-      const code = /** @type {any} */ (error)?.code;
-      const reason = !error ? '' : typeof code === 'string' ? code : code != null ? `exit status ${code}` : String(error.signal ?? error.message);
-      settle({stdout, missing: code === 'ENOENT' || code === 'EACCES' || code === 'ENOTDIR', reason});
-    });
+    // A program that the system cannot run at all, such as a binary of another format on macOS,
+    // makes execFile throw (ENOEXEC) rather than call back.
+    try {
+      execFile(program, ['--version'], {cwd, timeout: 30_000, encoding: 'utf8', windowsHide: true}, (error, stdout) => settle(answer(error, stdout)));
+    } catch (error) {
+      settle(answer(error, ''));
+    }
   });
 }
 
