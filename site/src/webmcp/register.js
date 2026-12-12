@@ -28,7 +28,9 @@ function refusal(tool, input) {
 export function registerTools(definitions, run, page = []) {
   const context = modelContext();
   if (!context) return null;
-  const registered = Promise.allSettled(definitions.map(tool => context.registerTool({
+  // `registerTool` throws a definition that the browser refuses: each in a promise of its own, so
+  // that a refused one costs only itself, not the tools after it nor the page's script.
+  const registered = Promise.allSettled(definitions.map(tool => new Promise(done => done(context.registerTool({
     ...tool,
     execute: async (input, options) => {
       const signal = options?.signal;
@@ -41,7 +43,10 @@ export function registerTools(definitions, run, page = []) {
         return { error: `${tool.name} failed in this page (${e?.message ?? e}): call it again, and if it fails again, ask the user to reload the page.` };
       }
     },
-  })));
+  })))));
+  registered.then(results => results.forEach((r, i) => {
+    if (r.status === 'rejected') console.warn(`WebMCP refused ${definitions[i].name}:`, r.reason);
+  }));
   // The tools are ready once registered (Chrome 160).
   context.waitForToolsUntil?.(registered);
   return registered;
