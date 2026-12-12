@@ -168,7 +168,7 @@ Clarinet's check of the playground is built apart, by `wasm/clarinet/build.sh`, 
 
 Two suites stand outside `npm test --prefix tests`: `npm test --prefix editors/tree-sitter-lucid` for the tree-sitter grammar, and `npm test --prefix editors/vscode` for the VS Code extension, with `npm run test:e2e --prefix editors/vscode`, which starts VS Code (on Linux, under `xvfb-run -a`) ([The tree-sitter grammar](verification.md#the-tree-sitter-grammar), [The VS Code extension](verification.md#the-vs-code-extension)).
 
-[e2e/run.js](../editors/vscode/e2e/run.js) downloads the stable VS Code with @vscode/test-electron into `editors/vscode/.vscode-test/` (git-ignored), or runs the one that `VSCODE_EXECUTABLE` names (`VSCODE_VERSION` for another version). It opens a scratch workspace whose `lucid.path` is the `lucidc` of the tests and `lucid.clarinetOnSave` false, with the extension of the folder, or the one that the `.vsix` of `LUCID_VSIX` holds, unzipped. On Linux, it needs a display: `xvfb-run -a npm run test:e2e --prefix editors/vscode`.
+[e2e/run.js](../editors/vscode/e2e/run.js) downloads the stable VS Code with @vscode/test-electron into `editors/vscode/.vscode-test/` (git-ignored), or runs the one that `VSCODE_EXECUTABLE` names (`VSCODE_VERSION` for another version). It opens a scratch workspace whose `lucid.path` is the `lucidc` of the tests and `lucid.clarinetOnSave` false, with the extension of the folder, or the one that the `.vsix` of `LUCID_VSIX` holds, unzipped. When that package holds `lucidc`, the package of a platform, `lucid.path` is left unset, and the server must be the `lucidc` it holds. On Linux, it needs a display: `xvfb-run -a npm run test:e2e --prefix editors/vscode`.
 
 ## Replaying the tests
 

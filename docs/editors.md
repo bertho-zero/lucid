@@ -6,7 +6,16 @@ The compiler is also the language server of Lucid, `lucidc lsp`. VS Code has an 
 
 The extension « Lucid for Stacks », [editors/vscode](../editors/vscode/README.md), is the client of the language server. It shows the errors and warnings of Lucid as you type, those of Clarinet when you save, and gives the hover, the inlay hints, the definition, the outline, completion, signature help and formatting. It highlights Lucid, also in the ```` ```lucid ```` blocks of Markdown and with the Clarity of a `clarity` block.
 
-It is not yet on the Visual Studio Marketplace nor on Open VSX. Install the `.vsix` that each run of the [continuous integration](https://github.com/bertho-zero/lucid/actions/workflows/ci.yml) builds, in the artifact `lucid-vscode`, or build it from the repository:
+It is not yet on the Visual Studio Marketplace nor on Open VSX. Each release attaches its packages: on macOS and Linux, the one of the platform holds `lucidc`, so the extension is all that the editor needs for Lucid, Clarinet apart. Download it, check it against the `SHA256SUMS` of the release, and install it:
+
+```bash
+vsix=lucid-vscode-darwin-arm64.vsix    # or lucid-vscode-darwin-x64.vsix, lucid-vscode-linux-x64.vsix, lucid-vscode-linux-arm64.vsix
+curl -fsSLO https://github.com/bertho-zero/lucid/releases/download/v0.22.0/$vsix
+curl -fsSL https://github.com/bertho-zero/lucid/releases/download/v0.22.0/SHA256SUMS | grep $vsix | shasum -a 256 -c    # Linux: sha256sum -c
+code --install-extension $vsix
+```
+
+On Windows, with VS Code's WSL extension, the extension runs in WSL: install the package for Linux there, with `code --install-extension` in the shell of WSL. On another platform, `lucid-vscode.vsix` holds no `lucidc`; neither does the `.vsix` that each run of the [continuous integration](https://github.com/bertho-zero/lucid/actions/workflows/ci.yml) builds, in the artifact `lucid-vscode`, nor one built from the repository:
 
 ```bash
 npm ci --ignore-scripts --prefix editors/vscode
@@ -14,11 +23,17 @@ npm run package --prefix editors/vscode -- --out "$PWD/lucid-vscode.vsix"
 code --install-extension lucid-vscode.vsix
 ```
 
-The extension runs the compiler, which it does not ship ([installing it](getting-started.md#install)), and Clarinet 4.3.0 for the diagnostics of Clarinet:
+The extension runs the first of these:
+
+1. the `lucidc` that `lucid.path` names, when it is set;
+2. the `lucidc` that its package holds;
+3. `lucidc` in the `PATH` ([installing it](getting-started.md#install)).
+
+*Lucid: Show Output* says which runs, with its version, as does the status of a `.luc` file. A `lucidc` held by the package that cannot be started is said once, and the one of the `PATH` runs instead. The one it holds is of the version of the extension: a project that [pins](project.md#pinning-the-compiler) another is refused at its pin, in its `lucid.json`, so set `lucid.path` to the `lucidc` of that version. Clarinet 4.3.0 must be in the `PATH` for the diagnostics of Clarinet ([Clarinet](getting-started.md#clarinet)).
 
 | Setting | Default | |
 |---|---|---|
-| `lucid.path` | `lucidc` | The compiler: a name looked up in the `PATH`, or a path, absolute or relative to the workspace folder |
+| `lucid.path` | empty | The compiler: a name looked up in the `PATH`, or a path, absolute or relative to the workspace folder; empty, the order above |
 | `lucid.clarinetOnSave` | `true` | Run Clarinet when a source is saved |
 | `lucid.inlayHints.published` | `true` | Show the type that a function publishes after its return type, when it is another one ([below](#the-type-a-function-publishes)) |
 | `lucid.inlayHints.bindings` | `true` | Show the type of a `let` or a `const` written without one after its name |

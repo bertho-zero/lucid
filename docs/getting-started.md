@@ -32,6 +32,8 @@ To build it from source instead, with Rust 1.100 or later from [rustup](https://
 cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.22.0 lucidc
 ```
 
+For VS Code alone, the extension is enough: on macOS and Linux, and in WSL on Windows, its package holds `lucidc` ([Editors](editors.md#vs-code)). The commands of this page need the `lucidc` installed above.
+
 ## Clarinet
 
 `lucidc` has Clarinet validate every contract it writes, so Clarinet must be in the `PATH`: a build fails without it. It runs Clarinet 4.3.0 and refuses any other version, so install that release, not the latest that a package manager such as Homebrew gives. Each of these puts `clarinet` in `~/.local/bin`, which must be in the `PATH`:

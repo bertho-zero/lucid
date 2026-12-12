@@ -360,11 +360,11 @@ The tree-sitter grammar parses what `lucidc` parses. `npm test --prefix editors/
 
 The extension speaks to the real language server as VS Code does. `npm test --prefix editors/vscode`, outside `npm test --prefix tests`, runs without VS Code:
 
-- 7 tests that find the compiler that `lucid.path` names and its version, then speak to the real `lucidc lsp` as the client of the extension does: its capabilities, inlay hints among them, an error then the warning that replaces it in an unsaved document, formatting, its exit;
+- 8 tests that find the compiler that `lucid.path` names and its version, choose the `lucidc` that runs, by the order of [Editors](editors.md#vs-code) and with a `lucidc` held by the package that is not executable, fails or prints no version, then speak to the real `lucidc lsp` as the client of the extension does: its capabilities, inlay hints among them, an error then the warning that replaces it in an unsaved document, formatting, its exit;
 - 190 assertions on the TextMate grammar, each word and root of the language coloured as such, and a field in capitals as a field;
 - `tsc` on the JavaScript, against the API of VS Code 1.91, and the icon of the package.
 
-`npm run test:e2e --prefix editors/vscode` starts VS Code itself ([The editors](testing.md#the-editors)). In it, [e2e/suite.js](../editors/vscode/e2e/suite.js) waits for the error of the real server, edits the file and waits for the warning, asks the hover, the definition, a completion, a semantic token, an inlay hint and a signature, formats, restarts the server twice at once, and changes a module on disk to see its error go. Once VS Code has exited, no server of that workspace may be left running.
+`npm run test:e2e --prefix editors/vscode` starts VS Code itself ([The editors](testing.md#the-editors)). In it, [e2e/suite.js](../editors/vscode/e2e/suite.js) waits for the error of the real server, edits the file and waits for the warning, asks the hover, the definition, a completion, a semantic token, an inlay hint and a signature, formats, restarts the server twice at once, and changes a module on disk to see its error go. On Linux, the server is the `lucidc` expected: that of `lucid.path`, or the one that the package of a platform holds. Once VS Code has exited, no server of that workspace may be left running.
 
 ### The playground
 

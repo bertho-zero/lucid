@@ -6,16 +6,21 @@
 # The job `binaries` builds lucidc on the runner of each platform, puts it in an archive with its
 # licences, and runs the binary of that archive with the Clarinet of the platform. The job
 # `bundle` packs the two binaries for macOS into the MCP Bundle of `lucidc mcp`, lucid.mcpb, for
-# Claude Desktop. The job `release` attests the provenance of the archives and of the bundle and
-# creates the release of the tag as a draft, with them, their SHA256SUMS and the server.json of the
-# MCP Registry: the maintainer reads it and publishes it (CONTRIBUTING.md, Publishing a release). The job `build` builds and tests the package of the extension as the CI
-# does (ci.yml, step VS Code extension), the end-to-end test included, and keeps it as an artifact.
-# The job `publish` publishes that package under the publisher of editors/vscode/package.json, by
-# Trusted Publishing: no token is stored for the Marketplace, nor for Open VSX once its first
-# version is out (CONTRIBUTING.md, Publishing the VS Code extension). `release` and `publish`, the
-# only jobs that may ask GitHub for an OIDC token, run only on a tag `vX.Y.Z` that is the version
-# of lucidc and of the extension, which has no pre-release suffix: a run on a branch builds and
-# tests the binaries and the package, but publishes nothing.
+# Claude Desktop. The job `build` builds and tests the package of the extension as the CI does
+# (ci.yml, step VS Code extension), the end-to-end test included, and keeps it as an artifact: the
+# universal package, without lucidc. The job `platforms` packs the extension for each platform of
+# `binaries`, holding the lucidc of its archive, and runs the end-to-end test on the one for
+# linux-x64. The job `release` attests the provenance of the archives, of the bundle and of the
+# packages of the extension and creates the release of the tag as a draft, with them, their
+# SHA256SUMS and the server.json of the MCP Registry: the maintainer reads it and publishes it
+# (CONTRIBUTING.md, Publishing a release). The job `publish` publishes the five packages under the
+# publisher of editors/vscode/package.json, by Trusted Publishing: no token is stored for the
+# Marketplace, nor for Open VSX once its first version is out (CONTRIBUTING.md, Publishing the VS
+# Code extension). VS Code installs the package of its platform, and the universal one elsewhere
+# (Windows, Alpine, linux-armhf), where the lucidc of the PATH or of `lucid.path` runs. `release`
+# and `publish`, the only jobs that may ask GitHub for an OIDC token, run only on a tag `vX.Y.Z`
+# that is the version of lucidc and of the extension, which has no pre-release suffix: a run on a
+# branch builds and tests the binaries and the packages, but publishes nothing.
 name: Release
 
 on:
@@ -267,6 +272,66 @@ jobs:
           path: ${{ runner.temp }}/lucidc-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
 
+  # The extension of each platform of `binaries`, editors/vscode with the lucidc of its archive
+  # and the licences of the crates compiled in, in bin/ (git-ignored), packed by
+  # `vsce package --target`, which keeps the executable bit of lucidc. Each package is checked:
+  # its target, lucidc executable in it. The end-to-end test runs on the one for linux-x64, with
+  # `lucid.path` unset: the lucidc it holds must be the server. The README's links as in `build`.
+  platforms:
+    name: VS Code extension (platforms)
+    needs: [build, binaries]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: editors/vscode
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: lucidc-*
+          path: ${{ runner.temp }}/archives
+          merge-multiple: true
+      - name: Package
+        working-directory: editors/vscode
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then ref=$GITHUB_REF_NAME; else ref=$GITHUB_SHA; fi
+          mkdir -p "$RUNNER_TEMP/vsix"
+          for platform in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
+            rm -rf bin
+            mkdir bin
+            tar -xzf "$RUNNER_TEMP/archives/lucidc-$platform.tar.gz" -C bin lucidc licences.json licences
+            vsix="$RUNNER_TEMP/vsix/lucid-vscode-$platform.vsix"
+            npx --no vsce package --target "$platform" --out "$vsix" \
+              --baseContentUrl "https://github.com/$GITHUB_REPOSITORY/blob/$ref/editors/vscode" \
+              --baseImagesUrl "https://github.com/$GITHUB_REPOSITORY/raw/$ref/editors/vscode"
+            if ! unzip -p "$vsix" extension.vsixmanifest | grep -q "TargetPlatform=\"$platform\""; then
+              echo "::error::$vsix is not packed for $platform"
+              exit 1
+            fi
+            mode=$(zipinfo "$vsix" extension/bin/lucidc | cut -c1-10)
+            if ! [[ "$mode" =~ ^-..x..x..x$ ]]; then
+              echo "::error::lucidc in $vsix is $mode, not executable"
+              exit 1
+            fi
+          done
+          rm -rf bin
+          ls -l "$RUNNER_TEMP/vsix"
+      - name: End-to-end test (linux-x64)
+        working-directory: editors/vscode
+        run: LUCID_VSIX="$RUNNER_TEMP/vsix/lucid-vscode-linux-x64.vsix" xvfb-run -a npm run test:e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lucid-vscode-platforms-${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/vsix/lucid-vscode-*.vsix
+          if-no-files-found: error
+
   # The MCP Bundle of `lucidc mcp`, lucid.mcpb (editors/mcpb/bundle.mjs), for Claude Desktop and
   # the MCP Registry: one bundle for macOS, its lucidc the universal binary of the two archives for
   # macOS, joined by lipo, with their licences, which must be the same; staged with its manifest,
@@ -352,15 +417,15 @@ jobs:
           if-no-files-found: error
 
   # The release of the tag, as a draft, which the maintainer alone sees until they publish it:
-  # SHA256SUMS of the archives and of the bundle, their provenance attested (`gh attestation
-  # verify lucidc-<platform>.tar.gz --repo OWNER/lucid`), the server.json of the MCP Registry for
-  # the bundle at its address in the release, with its SHA-256 (editors/mcpb/bundle.mjs), and the
-  # draft with them all and a paragraph that links the section of the changelog, Getting started
-  # and Agents. Only on the tag of the version, as `publish`, once the binaries, the bundle and the
-  # package of the extension have passed.
+  # SHA256SUMS of the archives, of the bundle and of the five packages of the extension, their
+  # provenance attested (`gh attestation verify lucidc-<platform>.tar.gz --repo OWNER/lucid`), the
+  # server.json of the MCP Registry for the bundle at its address in the release, with its SHA-256
+  # (editors/mcpb/bundle.mjs), and the draft with them all and a paragraph that links the section
+  # of the changelog, Getting started, Editors and Agents. Only on the tag of the version, as
+  # `publish`, once the binaries, the bundle and the packages of the extension have passed.
   release:
     name: Draft release
-    needs: [build, binaries, bundle]
+    needs: [build, binaries, bundle, platforms]
     if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -384,13 +449,18 @@ jobs:
         with:
           name: lucid-mcpb
           path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: lucid-vscode-*${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
       - name: SHA256SUMS
         working-directory: ${{ runner.temp }}/release
         run: |
-          sha256sum lucidc-*.tar.gz lucid.mcpb > SHA256SUMS
+          sha256sum lucidc-*.tar.gz lucid.mcpb lucid-vscode*.vsix > SHA256SUMS
           cat SHA256SUMS
-          if [ "$(wc -l < SHA256SUMS)" -ne 5 ]; then
-            echo "::error::4 archives and the bundle expected"
+          if [ "$(wc -l < SHA256SUMS)" -ne 10 ]; then
+            echo "::error::4 archives, the bundle and 5 packages of the extension expected"
             exit 1
           fi
       - name: server.json
@@ -402,6 +472,7 @@ jobs:
           subject-path: |
             ${{ runner.temp }}/release/lucidc-*.tar.gz
             ${{ runner.temp }}/release/lucid.mcpb
+            ${{ runner.temp }}/release/lucid-vscode*.vsix
       # The section of the changelog by its anchor on GitHub: the heading lowercased, without
       # punctuation, each space a hyphen.
       - name: Draft release
@@ -418,15 +489,17 @@ jobs:
           changelog="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md#$anchor"
           install="https://bertho-zero.github.io/lucid/docs/getting-started/#install"
           agents="https://bertho-zero.github.io/lucid/docs/agents/#claude-desktop"
-          printf '%s\n' "Lucid $VERSION: [what it changes]($changelog). [Getting started]($install) installs \`lucidc\` from these archives, for macOS (Apple silicon, Intel) and Linux (x86-64, arm64), each checked against \`SHA256SUMS\`. \`lucid.mcpb\` adds \`lucidc mcp\` to Claude Desktop on macOS ([Agents]($agents))." > "$RUNNER_TEMP/notes.md"
+          editors="https://bertho-zero.github.io/lucid/docs/editors/#vs-code"
+          printf '%s\n' "Lucid $VERSION: [what it changes]($changelog). [Getting started]($install) installs \`lucidc\` from these archives, for macOS (Apple silicon, Intel) and Linux (x86-64, arm64), each checked against \`SHA256SUMS\`. \`lucid-vscode-<platform>.vsix\` is the VS Code extension with the \`lucidc\` of that platform, and \`lucid-vscode.vsix\` the extension without it ([Editors]($editors)). \`lucid.mcpb\` adds \`lucidc mcp\` to Claude Desktop on macOS ([Agents]($agents))." > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
           cd "$RUNNER_TEMP/release"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "Lucid $VERSION" --notes-file "$RUNNER_TEMP/notes.md" lucidc-*.tar.gz lucid.mcpb SHA256SUMS server.json
+            --title "Lucid $VERSION" --notes-file "$RUNNER_TEMP/notes.md" lucidc-*.tar.gz lucid.mcpb lucid-vscode*.vsix SHA256SUMS server.json
 
+  # The five packages, each under its target: a package of a platform, then the universal one.
   publish:
     name: Publish
-    needs: build
+    needs: [build, platforms]
     if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -447,13 +520,22 @@ jobs:
         working-directory: editors/vscode
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: lucid-vscode-${{ needs.build.outputs.version }}
-          path: ${{ runner.temp }}
+          pattern: lucid-vscode-*${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/vsix
+          merge-multiple: true
+      - name: Packages
+        working-directory: ${{ runner.temp }}/vsix
+        run: |
+          ls -l
+          if [ "$(ls lucid-vscode-*.vsix | wc -l)" -ne 4 ] || [ ! -f lucid-vscode.vsix ]; then
+            echo "::error::4 packages of a platform and the universal one expected"
+            exit 1
+          fi
 
       # Trusted Publishing: the policy of the publisher names this repository and this workflow.
       - name: Publish on the Visual Studio Marketplace
         working-directory: editors/vscode
-        run: npx --no vsce publish --oidc --skip-duplicate --packagePath "$RUNNER_TEMP/lucid-vscode.vsix"
+        run: npx --no vsce publish --oidc --skip-duplicate --packagePath "$RUNNER_TEMP"/vsix/lucid-vscode-*.vsix "$RUNNER_TEMP/vsix/lucid-vscode.vsix"
       # Open VSX, once its namespace is ready: the repository variable OPEN_VSX set to true. Its
       # ownership is claimed with the extension on the Marketplace, so the first release publishes
       # there alone, and a run by hand on the same tag then adds Open VSX (the Marketplace skips the
@@ -467,10 +549,10 @@ jobs:
         run: |
           if [ -n "$OVSX_PAT" ]; then
             echo "::notice::Open VSX: published with the token OVSX_PAT"
-            npx --no ovsx publish --skip-duplicate --packagePath "$RUNNER_TEMP/lucid-vscode.vsix"
+            npx --no ovsx publish --skip-duplicate --packagePath "$RUNNER_TEMP"/vsix/lucid-vscode-*.vsix "$RUNNER_TEMP/vsix/lucid-vscode.vsix"
           else
             unset OVSX_PAT
-            npx --no ovsx publish --trusted-publishing --skip-duplicate --packagePath "$RUNNER_TEMP/lucid-vscode.vsix"
+            npx --no ovsx publish --trusted-publishing --skip-duplicate --packagePath "$RUNNER_TEMP"/vsix/lucid-vscode-*.vsix "$RUNNER_TEMP/vsix/lucid-vscode.vsix"
           fi
       - name: Open VSX not yet
         if: vars.OPEN_VSX != 'true'
