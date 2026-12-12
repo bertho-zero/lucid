@@ -55,6 +55,9 @@ pub mod cli;
 // The project that the import writes, its check and its report, which the command and the
 // playground share (step 17g).
 pub mod project;
+// Contracts converted at an id made the project's own, `lucidc own` (step 22e), which the
+// playground shares.
+pub mod own;
 
 // What the import reads.
 pub struct Input<'a> {
@@ -159,8 +162,8 @@ impl Kind {
 // The marker of a definition kept in Clarity, and of a migration that asks for a review.
 const MARK: &str = "lucidc import";
 // The reason of a principal of the original's deployer, kept (step 22d).
-const ADDRESS_NOTE: &str = "the address of the original's deployer: a copy deployed from another \
-                            address still names it";
+pub(crate) const ADDRESS_NOTE: &str = "the address of the original's deployer: a copy deployed \
+                                       from another address still names it";
 // The return type written while the type checker infers the real one (D5).
 const UNKNOWN_RESULT: &str = "LucidImportResult";
 // What `as-contract` asks for in Clarity 7 (D9).

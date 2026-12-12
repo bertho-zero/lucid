@@ -1117,6 +1117,39 @@ function intoBoth(label, args, files, input) {
   intoTally.refused++;
   return null;
 }
+// Made yours (step 22e): `lucidc own` in a project's folder, and the module given its files
+// (`own`): the same files after, byte for byte, the same removed and the same report, or the same
+// refusal. The project where the vault and the feed were converted at their ids: the feed alone
+// refused, which the vault names; both made yours.
+const ownTally = {runs: 0, made: 0, refused: 0};
+function ownBoth(label, ids, files) {
+  ownTally.runs++;
+  const folder = join(temporary, `own-${ownTally.runs}`);
+  for (const [path, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(folder, path)), {recursive: true});
+    writeFileSync(join(folder, path), body);
+  }
+  const native = spawnSync(compiler, ['own', ...ids, '--message-format', 'json'], {cwd: folder, encoding: 'utf8'});
+  const out = lucidc.own({own: ids, files});
+  const problem = message => failures.push(`own (${label}): ${message}`);
+  if (native.status === 0) {
+    if (out.diagnostics) return problem(`refused by the module:\n${out.diagnostics.map(d => d.rendered).join('\n')}`);
+    const applied = {...files};
+    for (const path of out.removed) delete applied[path];
+    for (const [path, body] of out.files) applied[path] = body;
+    if (!isDeepStrictEqual(applied, treeOf(folder))) problem('the files differ');
+    const {files: paths, ...expected} = JSON.parse(native.stdout);
+    const {files: written, ...found} = out;
+    try { assert.deepEqual(found, expected); } catch (e) { problem(`the report differs:\n${e.message}`); }
+    if (!isDeepStrictEqual(paths, written.map(([path]) => path))) problem('the files written differ');
+    ownTally.made++;
+    return;
+  }
+  const expected = native.stderr.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+  if (!isDeepStrictEqual(out.diagnostics, expected)) problem(`the refusal differs:\n--- native:\n${expected.map(d => d.rendered).join('\n')}\n--- wasm:\n${out.diagnostics?.map(d => d.rendered).join('\n') ?? JSON.stringify(out)}`);
+  if (!isDeepStrictEqual(treeOf(folder), files)) problem('natively, a refusal wrote something');
+  ownTally.refused++;
+}
 {
   const nodeVersion = spawnSync(compiler, ['--version'], {encoding: 'utf8'}).stdout.trim().replace(/^lucidc /, '');
   const reader = join(temporary, 'into-reader');
@@ -1128,7 +1161,11 @@ function intoBoth(label, args, files, input) {
   const fetched = treeOf(reader);
   intoBoth('the feed, before the vault that calls it', [`${nodeIssuer}.feed`, '--api', nodeApi], fetched, {import: `${nodeIssuer}.feed`, api: nodeApi});
   const vaultIn = intoBoth('the vault, at its id', [`${nodeIssuer}.vault`, '--api', nodeApi], fetched, {import: `${nodeIssuer}.vault`, api: nodeApi});
-  if (vaultIn) intoBoth('then the feed', [`${nodeIssuer}.feed`, '--api', nodeApi], vaultIn, {import: `${nodeIssuer}.feed`, api: nodeApi});
+  const feedIn = vaultIn && intoBoth('then the feed', [`${nodeIssuer}.feed`, '--api', nodeApi], vaultIn, {import: `${nodeIssuer}.feed`, api: nodeApi});
+  if (feedIn) {
+    ownBoth('the feed alone, which the vault names', [`${nodeIssuer}.feed`], feedIn);
+    ownBoth('the vault and the feed', [`${nodeIssuer}.vault`, `${nodeIssuer}.feed`], feedIn);
+  }
   const counter = {
     'lucid.json': `{\n  "lucidc": "${nodeVersion}",\n  "contracts": [\n    { "name": "main", "source": "src/Main.luc" }\n  ],\n  "dependencies": [\n    { "name": "tally", "source": "clarity/counter.clar" }\n  ]\n}\n`,
     'src/Main.luc': 'contract Main {\n    readonly fn base(): uint {\n        return 40;\n    }\n}\n',
@@ -1485,6 +1522,7 @@ console.log(`wasm: format, ${toFormat.size} sources (${repository.length} .luc o
 console.log(`wasm: the import, ${importCasesTally.runs} imports of the ${caseFiles.length} cases of tests/import (with their interfaces and without) and ${importTally.runs - importCasesTally.runs} of a node on disk (${importTally.fetched} contracts given as fetched), by lucidc import and by the module: ` +
   `${importTally.written} projects written, the same ${importTally.files} files byte for byte and the same report (${importTally.notes} notes), ${importTally.refused} refusals with the same diagnostics · ` +
   `import: median ${importSorted[importSorted.length >> 1].toFixed(1)} ms, max ${importSorted.at(-1).toFixed(1)} ms`);
+console.log(`wasm: made yours, ${ownTally.runs} runs of lucidc own and of the module: ${ownTally.made} made yours, the same files after and the same report, ${ownTally.refused} refused with the same diagnostics`);
 console.log(`wasm: into a project, ${intoTally.runs} conversions by lucidc import --into and by the module: ${intoTally.converted} converted, the same files after (${intoTally.files} written or removed) and the same report, ${intoTally.refused} refused with the same diagnostics`);
 console.log(`wasm: hover and completion, ${hoverTally.projects} projects (the examples and Esbee), ${hoverTally.files} files open in lucidc lsp: at ${hoverTally.names} names, the same ${hoverTally.hovers} hovers, Markdown and range, and none elsewhere; ` +
   `at those names and after each \`.\`, the same ${hoverTally.completions} completions (${hoverTally.items} items) · ` +

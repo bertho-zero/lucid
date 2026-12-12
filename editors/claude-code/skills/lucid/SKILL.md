@@ -62,7 +62,7 @@ The pages of the documentation of this compiler, by id, each with the anchors of
 ### Using the compiler
 
 - `project` Building a project: #starting-a-project #building #the-manifest #build-outputs #checking-the-published-clarity #pinning-the-compiler #checking-without-writing #the-reference-of-a-project #searching-the-documentation #compiling-a-single-contract #dependencies #fetching-a-deployed-contract #verifying-a-deployed-contract #comparing-two-interfaces #error-messages #diagnostics-as-json #annotations-in-github-actions
-- `import` Importing a Clarity contract: #importing-a-file #importing-a-deployed-contract #what-the-lucid-keeps #code-run-at-deployment #clarity-blocks #migrations #refusals #checking-the-import #converting-into-a-project #in-the-playground #the-report-as-json
+- `import` Importing a Clarity contract: #importing-a-file #importing-a-deployed-contract #what-the-lucid-keeps #code-run-at-deployment #clarity-blocks #migrations #refusals #checking-the-import #converting-into-a-project #making-a-contract-yours #in-the-playground #the-report-as-json
 - `formatting` Formatting: #formatting-files #the-layout #checking-the-layout #blank-lines #blocks #match #lists #operators #parentheses #types #comments #clarity-blocks
 - `editors` Editors: #vs-code #the-language-server #neovim-and-helix #any-other-editor #the-tree-sitter-grammar #github
 - `agents` Agents: #the-tools #the-loop #in-a-project #adding-it-to-a-client #on-the-site #without-a-server

@@ -49,12 +49,13 @@ contracts of the manifest, in place of the Clarity that it converts, whose files
 removed. A deployed contract keeps its id, which names it in the manifest, and its Lucid
 goes in deps/, beside the other contracts that the project calls: the build deploys it at
 that id in Clarinet's simnet, so that every contract that names it is unchanged; on chain,
-only the owner of the address can deploy it there. Its interface stays in
-deps/ADDRESS.name.json, which no entry lists, to compare the Lucid's with. A file keeps the
-name that the manifest gives it, or its file name, its Lucid in src/. The project gives what
-a file calls, its version and its interface beside it, FILE.json, unless given. The
-contracts that the Lucid names and the project lacks are added as `lucidc deps add` adds
-them. The project must compile, and the import is refused as above.
+only the owner of the address can deploy it there, and `lucidc own` makes it the project's
+own. Its interface stays in deps/ADDRESS.name.json, which no entry lists, to compare the
+Lucid's with. A file keeps the name that the manifest gives it, or its file name, its Lucid
+in src/. The project gives what a file calls, its version and its interface beside it,
+FILE.json, unless given. The contracts that the Lucid names and the project lacks are added
+as `lucidc deps add` adds them. The project must compile, and the import is refused as
+above.
 
 Options:
   --out DIR              the folder to write, which must not exist (default: the name of the
@@ -506,17 +507,11 @@ fn human_report(original: &Original, decided: &project::Project, out: &Path) -> 
     );
     // The principals of the original's deployer, kept (step 22d).
     let addressed = project::addressed(imported);
-    if let Some((last, others)) = addressed.split_last() {
-        let lines = match others {
-            [] => format!("line {last}"),
-            _ => {
-                let others: Vec<String> = others.iter().map(usize::to_string).collect();
-                format!("lines {} and {last}", others.join(", "))
-            }
-        };
+    if !addressed.is_empty() {
         text.push_str(&format!(
-            "  {lucid}: the address of the original's deployer, at {lines}: a copy deployed from \
-             another address still names it\n"
+            "  {lucid}: the address of the original's deployer, at {}: a copy deployed from \
+             another address still names it\n",
+            project::at_lines(&addressed)
         ));
     }
     for line in &original.lines {
@@ -547,4 +542,101 @@ fn human_report(original: &Original, decided: &project::Project, out: &Path) -> 
         out.display()
     ));
     text
+}
+
+pub const OWN_HELP: &str = "Usage: lucidc own ADDRESS.name… [--manifest lucid.json]
+                 [--message-format human|json]
+
+Makes contracts that the project holds in Lucid at the id of a deployed contract, as
+`lucidc import ADDRESS.name --into lucid.json` converts one, the project's own, deployed
+from its deployer's address. For each one:
+  - its entry in lucid.json takes the name of the contract, `vault` for ADDRESS.vault;
+    when an entry of that name has the same source, the two merge;
+  - its source moves from deps/ to src/, where `lucidc import ADDRESS.name` writes it in
+    a new project;
+  - each 'ADDRESS.name in the Lucid sources of the project, in `clarity` blocks too, is
+    written .name; comments and strings are left as they are;
+  - the Clarity published for the id, out_dir/ADDRESS.name.clar, is removed.
+Its interface stays in deps/ADDRESS.name.json, to compare with.
+
+Refused, and nothing is written: an id that the project does not hold in Lucid; a name
+that another contract or a dependency of the project has; a contract that stays at its
+id, or a Clarity dependency, that names one of them, which would still name the original:
+the message gives the ids to make yours together. The project must compile before and
+after, each contract with the interface it had at its id.
+
+The address of the original's deployer that a contract made yours still writes, and the
+contracts of that address that it names at their ids, are listed: a copy deployed from
+another address still names them.
+
+Options:
+  --manifest PATH        the manifest of the project (default: lucid.json)
+  --message-format FORMAT
+                         human (the default), or json: what was done as one JSON object on
+                         standard output, an error as the JSON diagnostics of every command
+  -h, --help             print this help";
+
+// `lucidc own ID…` (step 22e): the contracts made the project's own (own.rs), decided, then
+// written: the files, the manifest last, then the files removed.
+pub fn own(mut args: impl Iterator<Item = String>) -> Result<(), Failure> {
+    let cli = |message: String| Stage::Cli.fail(message);
+    let mut ids = vec![];
+    let mut manifest = PathBuf::from("lucid.json");
+    let mut format = Format::Human;
+    while let Some(arg) = args.next() {
+        let mut value = || {
+            args.next()
+                .ok_or_else(|| cli(format!("expected a value for {arg}")))
+        };
+        match arg.as_str() {
+            "--manifest" => manifest = value()?.into(),
+            // Read before the other arguments too (lib.rs, `message_format`).
+            "--message-format" => format = Format::parse(&value()?).map_err(cli)?,
+            "-h" | "--help" => {
+                println!("{OWN_HELP}");
+                return Ok(());
+            }
+            _ if !arg.starts_with('-') => ids.push(arg),
+            _ => return Err(cli(format!("unknown argument for own `{arg}`"))),
+        }
+    }
+    if ids.is_empty() {
+        return Err(cli(
+            "`lucidc own` takes the id of each contract to make yours, ADDRESS.name".into(),
+        ));
+    }
+    let path = manifest
+        .canonicalize()
+        .map_err(|e| Stage::Project.fail(format!("{}: {e}", manifest.display())))?;
+    let text = fs::read_to_string(&path)
+        .map_err(|e| Stage::Project.fail(format!("{}: {e}", path.display())))?;
+    let root = path.parent().expect("a folder").to_owned();
+    let shown = manifest.display().to_string();
+    let target = project::Target {
+        manifest: path,
+        shown: shown.clone(),
+        text,
+        sources: crate::analysis::Sources::default(),
+    };
+    let owned = super::own::own(&target, &ids)?;
+    let fail = |path: &Path, e: std::io::Error| Stage::Cli.fail(format!("{}: {e}", path.display()));
+    for (path, bytes) in owned.files.iter().skip(1).chain(owned.files.first()) {
+        let file = root.join(path);
+        if let Some(parent) = file.parent() {
+            fs::create_dir_all(parent).map_err(|e| fail(parent, e))?;
+        }
+        fs::write(&file, bytes).map_err(|e| fail(&file, e))?;
+    }
+    for path in &owned.removed {
+        let file = root.join(path);
+        fs::remove_file(&file).map_err(|e| fail(&file, e))?;
+    }
+    match format {
+        Format::Json => {
+            let paths: Vec<&str> = owned.files.iter().map(|(p, _)| p.as_str()).collect();
+            println!("{}", super::own::json_report(&owned, &shown, paths.into()));
+        }
+        Format::Human => print!("{}", super::own::human_report(&owned, &shown)),
+    }
+    Ok(())
 }

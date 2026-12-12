@@ -92,6 +92,8 @@
   {"query": "edit the project config file", "expect": ["project#the-manifest"]},
   {"query": "build output directory", "expect": ["project#build-outputs"]},
   {"query": "convert a deployed clarity contract by its address", "expect": ["import#importing-a-deployed-contract"]},
+  {"query": "deploy a contract converted at its id from my own address", "expect": ["import#making-a-contract-yours", "project#a-contract-deployed-at-an-id"]},
+  {"query": "make an imported mainnet contract mine", "expect": ["import#making-a-contract-yours"]},
   {"query": "what the importer cannot convert", "expect": ["import#refusals", "import#clarity-blocks"]},
   {"query": "format my code", "expect": ["formatting#formatting-files", "formatting"]},
   {"query": "neovim setup", "expect": ["editors#neovim-and-helix"]},

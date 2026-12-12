@@ -366,11 +366,11 @@ pub struct Target {
     pub sources: Sources,
 }
 impl Target {
-    fn root(&self) -> &Path {
+    pub(crate) fn root(&self) -> &Path {
         self.manifest.parent().unwrap_or(Path::new(""))
     }
     // A file of the project, by its path from the folder of the manifest.
-    fn read(&self, path: &str) -> Option<String> {
+    pub(crate) fn read(&self, path: &str) -> Option<String> {
         self.sources.read(&self.root().join(path)).ok()
     }
 }
@@ -895,7 +895,7 @@ fn built(out: &Path, files: &[(String, Vec<u8>)], name: &str) -> Result<Value, F
 }
 // The contracts of the manifest `path` whose text is `text`, its files read through `sources`,
 // compiled as `lucidc build` compiles them, Clarinet apart; a failure ends with `note`.
-fn compiled(
+pub(crate) fn compiled(
     path: &Path,
     text: &str,
     sources: Sources,
@@ -1029,6 +1029,17 @@ pub fn addressed(imported: &Imported) -> Vec<usize> {
 }
 pub fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
+}
+// Lines in words: `line 6`, `lines 6 and 12`, `lines 6, 12 and 19`.
+pub fn at_lines(lines: &[usize]) -> String {
+    match lines.split_last() {
+        None => String::new(),
+        Some((last, [])) => format!("line {last}"),
+        Some((last, others)) => {
+            let others: Vec<String> = others.iter().map(usize::to_string).collect();
+            format!("lines {} and {last}", others.join(", "))
+        }
+    }
 }
 
 // Where the contract comes from, in a sentence: `SP….token, deployed in Clarity 2 at height 7`.

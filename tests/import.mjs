@@ -29,7 +29,11 @@
 //      file whose `.feed` is given or missing;
 //      an interface that differs, refused, then written with `--allow-abi-change`; a contract that
 //      a dependency calls back, kept among the dependencies and built offline (step 19a); the
-//      arguments refused and the help.
+//      arguments refused and the help. `lucidc own` (step 22e): a contract converted at its id
+//      made yours, what `lucidc import` writes in a new project but the lines of its address
+//      notes, which it lists, the same Clarity built by Clarinet and called from the main
+//      contract; two that name each other, refused alone with the command that gives both, then
+//      made yours together, built and called.
 //
 // Usage: node import.mjs [cases|corpus|command]: the three parts, or one.
 import assert from 'node:assert/strict';
@@ -589,13 +593,55 @@ In owned, \`lucidc build\` compiles the project and has Clarinet validate it.
   assert.equal(read(ownedVm, 'owned', 'price'), '(ok u100)');
   const ownedInto = join(here, 'owned-into');
   mkdirSync(join(ownedInto, 'src'), {recursive: true});
-  writeFileSync(join(ownedInto, 'lucid.json'), `{\n  "lucidc": "${version}",\n  "epoch": "4.1",\n  "contracts": [\n    { "name": "main", "source": "src/Main.luc" }\n  ]\n}\n`);
-  writeFileSync(join(ownedInto, 'src', 'Main.luc'), 'contract Main {\n    readonly fn base(): uint {\n        return 40;\n    }\n}\n');
+  writeFileSync(join(ownedInto, 'lucid.json'), `{\n  "lucidc": "${version}",\n  "epoch": "4.1",\n  "out_dir": "contracts",\n  "contracts": [\n    { "name": "main", "source": "src/Main.luc" }\n  ]\n}\n`);
+  writeFileSync(join(ownedInto, 'src', 'Main.luc'), `import owned from '${id('owned')};\n\ncontract Main {\n    readonly fn price(): Result<uint, uint> {\n        return owned.price();\n    }\n}\n`);
   assert.equal(run(['deps', 'add', id('owned'), '--api', api], ownedInto).status, 0);
   const ownedIn = run(['import', id('owned'), '--api', api, '--into', 'lucid.json', '--message-format', 'json'], ownedInto);
   assert.equal(ownedIn.status, 0, ownedIn.stderr);
   assert.deepEqual(JSON.parse(ownedIn.stdout).notes.map(n => n.kind), ['clarity']);
   assert.ok(!readFileSync(join(ownedInto, 'deps', 'Owned.luc'), 'utf8').includes(addressNote));
+  // Then made yours (step 22e): what `lucidc import` writes in a new project, the Lucid without
+  // the lines of its address notes, which `lucidc own` lists instead; the same dependencies, their
+  // files byte for byte; the same Clarity published by `lucidc build`, Clarinet included; the
+  // main contract calls the copy, whose interface is the original's.
+  const ownedBuild = run(['build', '--clarinet', clarinet], ownedInto);
+  assert.equal(ownedBuild.status, 0, ownedBuild.stdout + ownedBuild.stderr);
+  assert.ok(existsSync(join(ownedInto, 'contracts', `${id('owned')}.clar`)));
+  const ownedMine = run(['own', id('owned'), '--message-format', 'json'], ownedInto);
+  assert.equal(ownedMine.status, 0, ownedMine.stderr);
+  const mine = JSON.parse(ownedMine.stdout);
+  assert.deepEqual([mine.schema, mine.type, mine.compiler, mine.manifest], [1, 'own', version, 'lucid.json']);
+  assert.deepEqual(mine.contracts, [{id: id('owned'), name: 'owned', source: 'src/Owned.luc', moved_from: 'deps/Owned.luc', merged: false}]);
+  assert.deepEqual(mine.files, ['lucid.json', 'src/Owned.luc', 'src/Main.luc']);
+  assert.deepEqual(mine.removed, ['deps/Owned.luc', `contracts/${id('owned')}.clar`]);
+  assert.deepEqual(mine.rewritten, [{file: 'src/Main.luc', id: id('owned'), lines: [1]}]);
+  const mineLucid = readFileSync(join(ownedInto, 'src', 'Owned.luc'), 'utf8');
+  assert.equal(mineLucid, lines(ownedLucid).filter(l => l.trim() !== addressNote).join('\n'));
+  const mineAt = n => lines(mineLucid)[n - 1].trim();
+  assert.deepEqual(mine.notes.map(n => [n.kind, n.principal, mineAt(n.line)]), [
+    ['address', nodeDeployer, `const OWNER = '${nodeDeployer};`],
+    ['address', nodeDeployer, `require(tx.sender == '${nodeDeployer}, err(401));`],
+    ['contract', id('feed'), `return '${nodeDeployer}.feed.get_price();`],
+    ['contract', id('feed'), `return '${nodeDeployer}.feed.get_price();`],
+    ['contract', id('pool'), `return who == '${nodeDeployer}.pool;`],
+    ['address', nodeDeployer, ownedBlock],
+  ]);
+  const manifestOf = folder => JSON.parse(readFileSync(join(folder, 'lucid.json'), 'utf8'));
+  assert.deepEqual(manifestOf(ownedInto).contracts, [{name: 'main', source: 'src/Main.luc'}, ...manifestOf(join(here, 'owned')).contracts]);
+  assert.deepEqual(manifestOf(ownedInto).dependencies, manifestOf(join(here, 'owned')).dependencies);
+  for (const file of [`${id('feed')}.clar`, `${id('feed')}.json`]) {
+    assert.equal(readFileSync(join(ownedInto, 'deps', file), 'utf8'), readFileSync(join(here, 'owned', 'deps', file), 'utf8'), file);
+  }
+  assert.deepEqual(readdirSync(join(ownedInto, 'deps')).sort(), [`${id('feed')}.clar`, `${id('feed')}.json`, `${id('owned')}.json`]);
+  assert.equal(readFileSync(join(ownedInto, 'src', 'Main.luc'), 'utf8'), 'import owned from .owned;\n\ncontract Main {\n    readonly fn price(): Result<uint, uint> {\n        return owned.price();\n    }\n}\n');
+  const mineBuilt = run(['build', '--clarinet', clarinet], ownedInto);
+  assert.equal(mineBuilt.status, 0, mineBuilt.stdout + mineBuilt.stderr);
+  assert.equal(readFileSync(join(ownedInto, 'contracts', 'owned.clar'), 'utf8'), readFileSync(join(here, 'owned', 'contracts', 'owned.clar'), 'utf8'));
+  assert.deepEqual(readdirSync(join(ownedInto, 'contracts')).sort(), ['main.clar', 'owned.clar']);
+  const mineVm = await initSimnet(mineBuilt.stdout.trim(), true, {trackCosts: false, trackCoverage: false});
+  assert.equal(compared(mineVm.getContractsInterfaces().get(`${mineVm.deployer}.owned`)), compared(faces.get('owned')));
+  assert.equal(read(mineVm, 'main', 'price'), '(ok u100)');
+  assert.equal(read(mineVm, 'owned', 'price'), read(ownedVm, 'owned', 'price'));
 
   // A file: `.feed` stays a contract of the project, which must be given.
   const local = join(files, 'local');
@@ -724,6 +770,68 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
     assert.equal(result.status, 1, args.join(' '));
     assert.equal(result.stderr, `lucidc: error: ${message}\n`);
   }
+  // Made yours (step 22e): the feed alone refused, which the vault, at its id, names, nothing
+  // written; then both, their entries renamed, their sources moved to src/, each id written by its
+  // name, the Clarity published for the ids removed, the pool of the original's deployer noted.
+  // Built with Clarinet, both deployed from the simnet's deployer, and called: the results of the
+  // originals.
+  const intoTree = () => Object.fromEntries(readdirSync(into, {recursive: true, withFileTypes: true})
+    .filter(e => e.isFile() && !join(e.parentPath, e.name).startsWith(join(into, 'build')))
+    .map(e => [join(e.parentPath, e.name), readFileSync(join(e.parentPath, e.name), 'utf8')]));
+  const beforeOwn = intoTree();
+  const feedMine = inProject(['own', id('feed')]);
+  assert.equal(feedMine.status, 1);
+  assert.equal(feedMine.stderr, `lucidc: error: \`${id('vault')}\` names \`${id('feed')}\` and stays at its id: give both, \`lucidc own ${id('feed')} ${id('vault')}\`\n`);
+  assert.deepEqual(intoTree(), beforeOwn);
+  const bothMine = inProject(['own', id('vault'), id('feed')]);
+  assert.equal(bothMine.status, 0, bothMine.stderr);
+  assert.equal(bothMine.stdout, `lucid.json: ${id('vault')} and ${id('feed')} made yours
+  lucid.json: \`${id('vault')}\` renamed \`vault\`, its source src/Vault.luc
+  src/Vault.luc: moved from deps/Vault.luc
+  lucid.json: \`${id('feed')}\` renamed \`feed\`, its source src/Feed.luc
+  src/Feed.luc: moved from deps/Feed.luc
+  src/Main.luc: \`'${id('vault')}\` written \`.vault\` at line 1
+  src/Vault.luc: \`'${id('feed')}\` written \`.feed\` at line 24; \`'${id('vault')}\` written \`.vault\` at line 32
+  removed: deps/Feed.luc, deps/Vault.luc, contracts/${id('vault')}.clar, contracts/${id('feed')}.clar
+  src/Vault.luc: \`${id('pool')}\`, at line 28: a contract of the original's deployer: a copy deployed from another address still names the one deployed there
+\`lucidc build\` deploys \`vault\` and \`feed\` from the address of the project's deployer, and the contracts of the project call them; on chain, the originals stay as deployed.
+`);
+  assert.equal(readFileSync(join(into, 'lucid.json'), 'utf8'), `{
+  "lucidc": "${version}",
+  "epoch": "4.1",
+  "out_dir": "contracts",
+  "contracts": [
+    { "name": "main", "source": "src/Main.luc" },
+    { "name": "vault", "source": "src/Vault.luc" },
+    { "name": "feed", "source": "src/Feed.luc" }
+  ],
+  "dependencies": [
+    { "name": "${id('pool')}", "deployed": false }
+  ]
+}
+`);
+  assert.deepEqual(readdirSync(join(into, 'deps')).sort(), [`${id('feed')}.json`, `${id('vault')}.json`]);
+  assert.deepEqual(readdirSync(join(into, 'src')).sort(), ['Feed.luc', 'Main.luc', 'Vault.luc']);
+  assert.equal(readFileSync(join(into, 'src', 'Vault.luc'), 'utf8'), movedLucid.replaceAll(`'${id('vault')}`, '.vault').replaceAll(`'${id('feed')}`, '.feed'));
+  assert.deepEqual(readdirSync(join(into, 'contracts')).sort(), ['main.clar']);
+  const mineBoth = run(['build', '--clarinet', clarinet], into);
+  assert.equal(mineBoth.status, 0, mineBoth.stdout + mineBoth.stderr);
+  const ours = await initSimnet(mineBoth.stdout.trim(), true, {trackCosts: false, trackCoverage: false});
+  assert.equal(compared(ours.getContractsInterfaces().get(`${ours.deployer}.vault`)), compared(faces.get('vault')));
+  assert.equal(read(ours, 'vault', 'price'), '(ok u100)');
+  assert.equal(read(ours, 'vault', 'is-self', [principalCV(`${ours.deployer}.vault`)]), 'true');
+  assert.equal(read(ours, 'main', 'age'), read(ours, 'vault', 'age'));
+  // Refused: the ids of the project no longer, a Clarity dependency, and the arguments.
+  for (const [args, message] of [
+    [['own', id('vault')], `\`${id('vault')}\` is not a contract of lucid.json: \`lucidc own\` makes yours a contract that the project holds in Lucid at its id, as \`lucidc import ${id('vault')} --into lucid.json\` converts a dependency`],
+    [['own'], '`lucidc own` takes the id of each contract to make yours, ADDRESS.name'],
+    [['own', id('vault'), '--into', 'x'], 'unknown argument for own `--into`'],
+  ]) {
+    const result = inProject(args);
+    assert.equal(result.status, 1, args.join(' '));
+    assert.equal(result.stderr, `lucidc: error: ${message}\n`);
+  }
+  assert.match(inProject(['own', '--help']).stdout, /^Usage: lucidc own ADDRESS\.name… /);
   // A file of a project, a dependency under its name: converted under that name, its version from
   // the `.json` beside it, the file and its `.json` removed; it reads a contract written in Lucid.
   const fileInto = join(here, 'file-into');
@@ -798,13 +906,16 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
   assert.equal(help.status, 0);
   assert.match(help.stdout, /^Usage: lucidc import ADDRESS\.name /);
   assert.match(run(['--help']).stdout, /\n {7}lucidc import ADDRESS\.name \| FILE\.clar /);
+  assert.match(run(['--help']).stdout, /\n {7}lucidc own ADDRESS\.name… /);
   console.log('import: the command against a node on disk: a contract and the feed of its deployer, its project built with Clarinet, the interface ' +
     'and a call the same; where it comes from on its first line, its code run at deployment in `init` and its migrations under comments at their lines; the folder refused; --keep-names; refused at its line and not deployed, nothing written; ' +
     'JSON; the address of its deployer that a contract writes, noted at each line, its project built with Clarinet, and none at its id; ' +
     'a file, its `.feed` given or missing; an interface that differs, refused, then written with --allow-abi-change; ' +
     '--into: the feed refused before the vault that calls it, the vault then the feed converted at their ids, their Lucid in deps/, their interfaces kept, built with Clarinet, which requires each id once, and called, ' +
     'a file of a project converted under its name, one that it does not list from another folder, 3 refusals; ' +
-    'a contract that its dependency calls back, kept among the dependencies and built offline, and converted into a project at its id, not kept; 6 arguments refused');
+    'a contract that its dependency calls back, kept among the dependencies and built offline, and converted into a project at its id, not kept; 6 arguments refused; ' +
+    'lucidc own: the contract converted at its id made what lucidc import writes in a new project, its address notes listed, the same Clarity built with Clarinet and called; ' +
+    'the feed refused alone, nothing written, then the vault and the feed made yours together, built with Clarinet and called; 3 refusals');
 }
 
 const part = process.argv[2];

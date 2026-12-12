@@ -75,6 +75,7 @@ Usage: lucidc INPUT.luc [OPTIONS]
        lucidc abi diff OLD NEW [--manifest lucid.json] [--api URL] [--message-format human|json]
        lucidc import ADDRESS.name | FILE.clar [--out DIR | --into lucid.json] [--keep-names]
                      [--allow-abi-change] [--message-format human|json]
+       lucidc own ADDRESS.name… [--manifest lucid.json] [--message-format human|json]
        lucidc test [--manifest lucid.json] [--runs N] [--seed N] [--bail] [--regr] [--rv PATH]
                    [--clarinet PATH] [--message-format human|json]
        lucidc --help | --version
@@ -100,6 +101,8 @@ see `lucidc verify --help`.
 and says whether the changes break its callers: see `lucidc abi --help`.
 `lucidc import` writes a Lucid project from a Clarity contract, deployed or in a file, or
 converts it into a project: see `lucidc import --help`.
+`lucidc own` makes contracts that a project holds in Lucid at their ids its own, deployed
+from its address: see `lucidc own --help`.
 `lucidc test` runs the properties and the invariants of a project's test files with
 Rendezvous: see `lucidc test --help`.
 
@@ -693,6 +696,9 @@ fn run() -> std::result::Result<ExitCode, Failure> {
     }
     if args.next_if(|a| a == "import").is_some() {
         return done(import::cli::run(args));
+    }
+    if args.next_if(|a| a == "own").is_some() {
+        return done(import::cli::own(args));
     }
     if args.next_if(|a| a == "test").is_some() {
         return done(runner::run(args));

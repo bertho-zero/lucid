@@ -1,6 +1,6 @@
 # Importing a Clarity contract
 
-`lucidc import` turns a Clarity contract, in a file or deployed, into a Lucid project that behaves as the original, or converts it into a project that you have. What Lucid cannot write stays Clarity, and what Clarity 7 cannot say refuses the import.
+`lucidc import` turns a Clarity contract, in a file or deployed, into a Lucid project that behaves as the original, or converts it into a project that you have, where `lucidc own` makes it yours. What Lucid cannot write stays Clarity, and what Clarity 7 cannot say refuses the import.
 
 ## Importing a file
 
@@ -242,7 +242,7 @@ The type checker gives deps/Vault.luc the interface of SP….vault.
 ```
 
 - **A deployed contract keeps its id.** The Lucid joins the contracts under `SP….vault`, and `lucidc build` deploys it at that id in Clarinet's simnet. Its source is `deps/Vault.luc`: `deps/` holds the contracts that the project calls without owning them, in Clarity or in Lucid, and `src/` the project's own. The original leaves the simnet, and its Clarity leaves `deps/`, where its interface stays to compare with. The contracts that name `SP….vault`, in Lucid or in Clarity, are unchanged: they call the Lucid.
-- **On chain, only the owner of the address can deploy a contract at that id.** Deployed from another address, the Lucid is another contract, and the contracts that name `SP….vault` still call the original.
+- **On chain, only the owner of the address can deploy a contract at that id.** Deployed from another address, the Lucid is another contract, and the contracts that name `SP….vault` still call the original. [`lucidc own`](#making-a-contract-yours) makes it yours.
 - **A file keeps its name**: the one that `lucid.json` gives it, else the name of the file, or `--name`. Its Lucid is in `src/`, and the file and the `.json` beside it leave the project.
 - **The contracts that the Lucid names** and the project lacks are added, as `lucidc deps add` adds them.
 
@@ -256,6 +256,36 @@ lucidc: error: `SP….vault` (epoch 2.1) uses `SP….feed`: convert `SP….vault
 ```
 
 Convert `SP….vault`, then `SP….feed`.
+
+## Making a contract yours
+
+`lucidc own` makes a contract that the project holds at an id its own, deployed from your address: its entry takes the name of the contract, its source moves from `deps/` to `src/`, each `'SP….vault` of the project's Lucid becomes `.vault`, in `clarity` blocks too but not in comments or strings, and the Clarity published for the id leaves `contracts/`. In the project above, where the vault names the feed:
+
+```text
+$ lucidc own SP….feed
+lucidc: error: `SP….vault` names `SP….feed` and stays at its id: give both, `lucidc own SP….feed SP….vault`
+$ lucidc own SP….vault SP….feed
+lucid.json: SP….vault and SP….feed made yours
+  lucid.json: `SP….vault` renamed `vault`, its source src/Vault.luc
+  src/Vault.luc: moved from deps/Vault.luc
+  lucid.json: `SP….feed` renamed `feed`, its source src/Feed.luc
+  src/Feed.luc: moved from deps/Feed.luc
+  src/Main.luc: `'SP….vault` written `.vault` at line 1
+  src/Vault.luc: `'SP….feed` written `.feed` at line 24; `'SP….vault` written `.vault` at line 32
+  removed: deps/Feed.luc, deps/Vault.luc, contracts/SP….vault.clar, contracts/SP….feed.clar
+  src/Vault.luc: `SP….pool`, at line 28: a contract of the original's deployer: a copy deployed from another address still names the one deployed there
+`lucidc build` deploys `vault` and `feed` from the address of the project's deployer, and the contracts of the project call them; on chain, the originals stay as deployed.
+```
+
+Made yours alone, a contract is what `lucidc import SP….vault` writes in a new project, and publishes the same Clarity; made yours with others, it names them by their names, `.feed`. Where its code writes the address of the original's deployer, an owner for instance ([Importing a deployed contract](#importing-a-deployed-contract)), the output gives the line, where the import writes a `// lucidc import:` line above it; it gives the contracts of that address that stay at their ids too. Its interface stays in `deps/SP….vault.json`, to compare with.
+
+Nothing is written when:
+
+- the id is not a contract that the project holds in Lucid: `lucidc import SP….vault --into lucid.json` converts a Clarity dependency first;
+- another contract or a dependency has the name. An entry `vault` with the same source as `SP….vault` is not refused: the two merge;
+- a contract that stays at its id names one of those given: the message gives the command with every id to give;
+- a Clarity dependency names one: on chain, it names the original. Convert it first, or remove it;
+- the project does not compile, before or after.
 
 ## In the playground
 

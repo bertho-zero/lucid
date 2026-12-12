@@ -157,6 +157,17 @@
 // prints for the dependencies.
 // Nothing is decided before every contract is fetched and checked.
 //
+// `own`, contracts that a project holds in Lucid at the ids of deployed contracts made its own as
+// `lucidc own` makes them (v0.22, step 22e, import/own.rs). Input, JSON:
+//   {"own": ["SP….vault", …], "files": {"lucid.json": "{ … }", "deps/Vault.luc": "…", …}}
+// the files of the project by their path from the folder of its manifest, `lucid.json`, as
+// `build` takes them. Output, JSON, one of:
+//   {"diagnostics": [ … ]}                                     why not, as `--message-format json`
+//                                                              writes them
+//   {"schema": 1, "type": "own", …, "files": [["lucid.json", "{…}"], …], "removed": ["…"]}
+// The last is the report of `lucidc own --message-format json`, its `files` the path and the text
+// of each file to write, the manifest first; `removed`, the files to remove.
+//
 // `hover` and `complete`, the hover and the completion of the language server (v0.21, step 21c),
 // the same functions (ide.rs), from what the last `build` kept: the files it was given, the index
 // of each file that its analysis read, and where its contracts and dependencies are. Input, JSON:
@@ -748,6 +759,62 @@ fn converted(
         project::json_report(&original, &decided, None, serde_json::Value::Array(files));
     report["written"] = json!(original.lines);
     Ok(report)
+}
+
+// The output of `own` for an input, both JSON.
+pub fn own(input: &str) -> String {
+    match owning(input) {
+        Ok(out) => out.to_string(),
+        Err(failure) => {
+            let diagnostics: Vec<String> = failure.0.iter().map(Diagnostic::json).collect();
+            format!(r#"{{"diagnostics":[{}]}}"#, diagnostics.join(","))
+        }
+    }
+}
+// Contracts of a project made its own as `lucidc own` makes them (import/own.rs), the project given
+// as files, as `import`'s `into`.
+fn owning(input: &str) -> Result<serde_json::Value, Failure> {
+    use crate::import::{own, project};
+    use serde_json::{json, Value};
+    let wrong = |what: &str| Stage::Cli.fail(format!("the input of the playground: {what}"));
+    let input: Value = serde_json::from_str(input).map_err(|e| wrong(&e.to_string()))?;
+    let fields = input.as_object().ok_or_else(|| wrong("not an object"))?;
+    if let Some(key) = fields
+        .keys()
+        .find(|k| !["own", "files"].contains(&k.as_str()))
+    {
+        return Err(wrong(&format!("unknown field `{key}`")));
+    }
+    let ids: Vec<String> = match fields.get("own") {
+        Some(Value::Array(ids)) if ids.iter().all(Value::is_string) => (ids.iter())
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        _ => return Err(wrong("`own` is the list of the ids to make yours")),
+    };
+    let Some(Value::Object(files)) = fields.get("files") else {
+        return Err(wrong("`files` is the files of a project"));
+    };
+    let mut sources = crate::analysis::Sources::closed();
+    for (path, text) in files {
+        let text = text
+            .as_str()
+            .ok_or_else(|| wrong("`files` gives the text of each file"))?;
+        sources.open(Path::new(path), text);
+    }
+    let text = (files.get("lucid.json").and_then(Value::as_str))
+        .ok_or_else(|| wrong("`files` holds lucid.json"))?;
+    let target = project::Target {
+        manifest: PathBuf::from("lucid.json"),
+        shown: "lucid.json".into(),
+        text: text.to_owned(),
+        sources,
+    };
+    let owned = own::own(&target, &ids)?;
+    let files = (owned.files.iter())
+        .map(|(path, bytes)| json!([path, String::from_utf8_lossy(bytes)]))
+        .collect();
+    Ok(own::json_report(&owned, "lucid.json", Value::Array(files)))
 }
 
 // The input of `edit`, a manifest and one change, read and made.
@@ -1409,6 +1476,10 @@ mod exports {
     #[no_mangle]
     pub extern "C" fn lucid_import(ptr: *mut u8, len: usize) -> *mut u8 {
         reply(ptr, len, super::import)
+    }
+    #[no_mangle]
+    pub extern "C" fn lucid_own(ptr: *mut u8, len: usize) -> *mut u8 {
+        reply(ptr, len, super::own)
     }
     #[no_mangle]
     pub extern "C" fn lucid_hover(ptr: *mut u8, len: usize) -> *mut u8 {
@@ -2498,6 +2569,39 @@ mod tests {
         assert_eq!(
             ask(hover, at("src/Vault.luc", 5, 16)),
             serde_json::json!({})
+        );
+    }
+
+    // A contract at an id made the project's own as `lucidc own` makes it (step 22e): the files
+    // to write, the manifest first, and those to remove; an input that is not the playground's,
+    // and a refusal, as diagnostics.
+    #[test]
+    fn a_contract_at_an_id_is_made_yours_as_on_the_command_line() {
+        let own = |input: serde_json::Value| -> serde_json::Value {
+            serde_json::from_str(&super::own(&input.to_string())).expect("JSON")
+        };
+        let id = "SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF.vault";
+        let files = serde_json::json!({
+            "lucid.json": format!("{{\n  \"contracts\": [\n    {{ \"name\": \"main\", \"source\": \"src/Main.luc\" }},\n    {{ \"name\": \"{id}\", \"source\": \"deps/Vault.luc\" }}\n  ]\n}}\n"),
+            "src/Main.luc": format!("import vault from '{id};\n\ncontract Main {{\n    readonly fn f(): uint {{\n        return vault.f();\n    }}\n}}\n"),
+            "deps/Vault.luc": "contract Vault {\n    readonly fn f(): uint {\n        return 1;\n    }\n}\n",
+        });
+        let done = own(serde_json::json!({"own": [id], "files": files}));
+        assert_eq!(done["type"], "own", "{done}");
+        let paths: Vec<&str> = (done["files"].as_array().unwrap().iter())
+            .map(|f| f[0].as_str().unwrap())
+            .collect();
+        assert_eq!(paths, ["lucid.json", "src/Vault.luc", "src/Main.luc"]);
+        assert_eq!(done["files"][2][1], "import vault from .vault;\n\ncontract Main {\n    readonly fn f(): uint {\n        return vault.f();\n    }\n}\n");
+        assert_eq!(done["removed"], serde_json::json!(["deps/Vault.luc"]));
+        let refused = own(
+            serde_json::json!({"own": ["SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF.feed"], "files": files}),
+        );
+        assert_eq!(refused["diagnostics"][0]["origin"], "project");
+        let wrong = own(serde_json::json!({"own": id, "files": files}));
+        assert_eq!(
+            wrong["diagnostics"][0]["message"],
+            "the input of the playground: `own` is the list of the ids to make yours"
         );
     }
 }
