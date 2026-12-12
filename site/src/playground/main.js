@@ -2237,12 +2237,13 @@ const ICONS = {
   error: '<svg class="pg-sevicon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m5.7 5.7 4.6 4.6m0-4.6-4.6 4.6"/></svg>',
   warning: '<svg class="pg-sevicon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.3 14.2 13.2H1.8Z"/><path d="M8 6.5v3.2m0 1.8v.2"/></svg>',
 };
-// A warning's section of Warnings, as the language server links it (lsp.rs, `warning_anchor`).
-const anchorOf = name => (name.startsWith('clarinet:') ? 'lints-of-clarinet' : name);
+// A warning's section of Warnings, on this site: the address that its diagnostic gives, `url`,
+// read from the site's root.
+const helpHref = url => { const u = new URL(url); return '..' + u.pathname.replace(/^\/lucid/, '') + u.hash; };
 // The rule of a problem, as Problems and the hover name it: a warning by its name, as code, an
 // error by the stage that refused it; and `?`, to the warning's section of Warnings in a new tab.
 const ruleName = d => (d.name ? `<code class="pg-prule__name">${esc(d.name)}</code>` : `<span class="pg-prule__name">${esc(d.origin === 'clarinet' ? 'Clarinet' : d.origin)}</span>`);
-const helpLink = d => (d.name ? `<a class="pg-help" href="../docs/warnings/#${esc(anchorOf(d.name))}" ${NEW_TAB} title="${esc(d.name)}, in Warnings and lints (opens in a new tab)" aria-label="${esc(d.name)}, in Warnings and lints, opens in a new tab">?</a>` : '');
+const helpLink = d => (d.name && d.url ? `<a class="pg-help" href="${esc(helpHref(d.url))}" ${NEW_TAB} title="${esc(d.name)}, in Warnings and lints (opens in a new tab)" aria-label="${esc(d.name)}, in Warnings and lints, opens in a new tab">?</a>` : '');
 // The line of a file at a place, without its indentation, the range marked; from just before the
 // range when it starts far in.
 function excerpt(rows, d) {

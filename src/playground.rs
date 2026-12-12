@@ -1381,6 +1381,18 @@ mod exports {
     pub extern "C" fn lucid_complete(ptr: *mut u8, len: usize) -> *mut u8 {
         reply(ptr, len, super::complete)
     }
+    #[no_mangle]
+    pub extern "C" fn lucid_docs_load(ptr: *mut u8, len: usize) -> *mut u8 {
+        reply(ptr, len, crate::manual::load_entry)
+    }
+    #[no_mangle]
+    pub extern "C" fn lucid_docs_search(ptr: *mut u8, len: usize) -> *mut u8 {
+        reply(ptr, len, crate::manual::search_entry)
+    }
+    #[no_mangle]
+    pub extern "C" fn lucid_docs_read(ptr: *mut u8, len: usize) -> *mut u8 {
+        reply(ptr, len, crate::manual::read_entry)
+    }
     // The output of `entry` for the input at `ptr`, after its length.
     fn reply(ptr: *mut u8, len: usize, entry: fn(&str) -> String) -> *mut u8 {
         let input = unsafe { Vec::from_raw_parts(ptr, len, len) };

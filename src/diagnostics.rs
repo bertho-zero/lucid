@@ -292,6 +292,9 @@ struct Json<'a> {
     name: Option<&'static str>,
     // The name of a warning, or the code of an error that has one (v0.20).
     code: Option<&'static str>,
+    // The address of the section of the documentation that describes it, for one that has a
+    // name or a code described there (manual.rs, `diagnostic_section`).
+    url: Option<String>,
     origin: &'static str,
     message: &'a str,
     file: Option<String>,
@@ -334,6 +337,7 @@ impl Diagnostic {
             severity,
             name,
             code: name.or(self.code),
+            url: name.or(self.code).and_then(crate::manual::diagnostic_url),
             origin: self.origin.name(),
             message: &self.message,
             file: self.location.as_ref().map(|l| l.file.display().to_string()),
@@ -530,7 +534,7 @@ mod tests {
         assert!(
             line.starts_with(
                 "{\"schema\":1,\"type\":\"diagnostic\",\"severity\":\"warning\",\"name\":\"w-x\",\
-                 \"code\":\"w-x\",\"origin\":\"lint\",\"message\":"
+                 \"code\":\"w-x\",\"url\":null,\"origin\":\"lint\",\"message\":"
             ),
             "{line}"
         );
@@ -549,6 +553,20 @@ mod tests {
         assert_eq!(value["suggestions"], serde_json::json!([]));
         assert_eq!(value["related"], serde_json::json!([]));
         assert_eq!(value["rendered"], warning.human());
+        // A warning of the compiler: the address of its section.
+        let known = Diagnostic::at(
+            file,
+            src,
+            (15, 20),
+            Severity::Warning("unwrap-panic"),
+            Stage::Lint,
+            "m",
+        );
+        let known: serde_json::Value = serde_json::from_str(&known.json()).unwrap();
+        assert_eq!(
+            known["url"],
+            "https://bertho-zero.github.io/lucid/docs/warnings/#unwrap-panic"
+        );
         // An error of names (v0.14): the name to write at its range, the declaration it names.
         let src = "contract A {\n    state total: uint = 0;\n    x = totl;\n}";
         let file = Path::new("A.luc");

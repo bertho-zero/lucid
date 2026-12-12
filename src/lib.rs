@@ -26,6 +26,7 @@ mod lower;
 #[cfg(feature = "cli")]
 mod lsp;
 mod manifest;
+pub mod manual;
 mod modules;
 mod names;
 #[cfg(feature = "cli")]
@@ -62,6 +63,7 @@ Usage: lucidc INPUT.luc [OPTIONS]
                     [--message-format human|json]
        lucidc check [INPUT.luc] [OPTIONS]
        lucidc doc [INPUT.luc] [OPTIONS]
+       lucidc docs search QUERY… | lucidc docs read [ID] | lucidc docs export
        lucidc fmt [FILE.luc… | FOLDER… | -] [--check] [--exclude PATH]… [--manifest lucid.json]
        lucidc lsp
        lucidc deps add ADDRESS.name [--api URL] | lucidc deps check [--api URL]
@@ -81,6 +83,8 @@ Compiles one contract, has Clarinet validate the Clarity produced, then writes i
 `lucidc check --help`.
 `lucidc doc` writes the reference of a contract or of a project, its functions and its
 errors: see `lucidc doc --help`.
+`lucidc docs` searches and reads the documentation of Lucid itself, which the compiler holds
+for its version: see `lucidc docs --help`.
 `lucidc fmt` formats Lucid sources: see `lucidc fmt --help`.
 `lucidc lsp` runs the language server, for an editor: see `lucidc lsp --help`.
 `lucidc deps add` fetches a deployed contract into the dependencies of a project, and
@@ -159,7 +163,8 @@ signatures in Lucid and in Clarity, their parameters and the errors that each re
 catalogue of its errors by value, its constants, variables, maps and tokens, the traits it
 defines and the types its signatures name. The contracts are compiled as `lucidc check`
 compiles them, Clarinet apart, and their errors are reported as it reports them; their
-warnings are written to standard error.
+warnings are written to standard error. `lucidc docs` searches the documentation of Lucid
+itself instead.
 
 Options:
   --manifest PATH       the manifest of the project (default: lucid.json)
@@ -587,12 +592,16 @@ const VALUED: &[&str] = &[
     "--rv",
     "--runs",
     "--seed",
+    "--limit",
+    "--scope",
+    "--offset",
 ];
 // `--message-format`, read before any other argument, so that every diagnostic of the run, an
 // error of the command line included, is written in that format.
 fn message_format(args: &[String]) -> Result<(), Failure> {
     let mut i = 0;
-    while i < args.len() {
+    // `--` ends the options: what follows is a word (`lucidc docs search -- --help`).
+    while i < args.len() && args[i] != "--" {
         if args[i] == "--message-format" {
             let value = args
                 .get(i + 1)
@@ -625,6 +634,9 @@ fn run() -> std::result::Result<ExitCode, Failure> {
     }
     if args.next_if(|a| a == "doc").is_some() {
         return done(doc(args));
+    }
+    if args.next_if(|a| a == "docs").is_some() {
+        return done(manual::cli::run(args));
     }
     if args.next_if(|a| a == "fmt").is_some() {
         return done(fmt::cli::run(args));

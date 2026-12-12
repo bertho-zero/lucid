@@ -3,16 +3,18 @@
 // empties first; then the reference generated from the compiler. Starlight needs a title in the
 // frontmatter of each page and links written as routes: the H1 of a page becomes its title, and
 // each link becomes a route of the site or a link to GitHub (lib/curation.mjs). Nothing in docs/
-// is changed.
+// is changed. Then the Markdown of each page, llms.txt and llms-full.txt, from `lucidc docs export`
+// (lib/agents.mjs).
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { BUILT, checkCuration, mapLink } from './curation.mjs';
+import { BUILT, checkCuration, mapLink, rewriteLine } from './curation.mjs';
 import { siteFigures } from './figures.mjs';
 import { DOCS, EDIT_BRANCH, GITHUB, SITE } from './paths.mjs';
 import { coverageGrid } from './pages.mjs';
 import { importExample } from './imported.mjs';
 import { copyClarinet, copyWasm, playgroundData } from './playground.mjs';
 import { clarityPrimitives, commandLine, knownContracts, REF_CLOSE, REF_OPEN, warningsTable } from './reference.mjs';
+import { exportDocs, writeAgents } from './agents.mjs';
 
 checkCuration();
 // Every figure the site quotes is read here first: a sentence that changed fails the build now.
@@ -43,13 +45,6 @@ const write = (route, frontmatter, body) => {
   writeFileSync(file, `---\n${fm}\n---\n\n${body.replace(/^\n+/, '')}`);
 };
 
-// The links of one line of prose, as the site serves them; code spans are left as they are.
-function rewriteLine(line, map) {
-  return line.split(/(`+[^`]*`+)/).map(part => part.startsWith('`') ? part : part
-    .replace(/\]\(\s*<?([^)\s>]+)>?((?:\s+"[^"]*")?)\s*\)/g, (m, href, title) => `](${map(href)}${title})`)
-    .replace(/^(\s*\[[^\]]+\]:\s*)(\S+)/, (m, head, href) => head + map(href))
-    .replace(/<a\s+href="([^"]+)"/g, (m, href) => `<a href="${map(href)}"`)).join('');
-}
 // The first sentence of the first paragraph, as plain text: the page's description.
 function description(lines) {
   const para = [];
@@ -103,6 +98,20 @@ function titleFiles(body) {
   }
 }
 
+// The reference generated from the compiler, then the Markdown of every page for agents, which
+// each page names in its head.
+const reference = [['/reference/primitives/', clarityPrimitives], ['/reference/cli/', commandLine], ['/reference/contracts/', knownContracts]];
+const generatedPages = [];
+for (const [route, generate] of reference) generatedPages.push({ route, ...await generate(route) });
+const docs = exportDocs();
+const cli = generatedPages.find(p => p.route === '/reference/cli/');
+const contracts = generatedPages.find(p => p.route === '/reference/contracts/');
+const agents = writeAgents(docs, [
+  { route: cli.route, title: cli.title, note: cli.description.replace(/\.$/, ''), markdown: `# ${cli.title}\n\n${cli.body}\n`, extra: true },
+  { route: contracts.route, title: contracts.title, note: contracts.description.replace(/\.$/, ''), markdown: null, extra: true },
+]);
+const head = route => (agents.head.has(route) ? { head: agents.head.get(route) } : {});
+
 let links = 0;
 for (const page of BUILT) {
   const lines = readFileSync(join(DOCS, page.file), 'utf8').split('\n');
@@ -123,14 +132,15 @@ for (const page of BUILT) {
   titleFiles(body);
   if (page.file === 'verification.md') insertGrid(body);
   if (page.file === 'warnings.md') insertWarnings(body);
-  write(page.route, { title, description: description(lines.slice(h1 + 1)), editUrl: `${GITHUB}/edit/${EDIT_BRANCH}/docs/${page.file}` }, body.join('\n'));
+  write(page.route, { title, description: description(lines.slice(h1 + 1)), editUrl: `${GITHUB}/edit/${EDIT_BRANCH}/docs/${page.file}`, ...head(page.route) }, body.join('\n'));
 }
 
-const reference = [['/reference/primitives/', clarityPrimitives], ['/reference/cli/', commandLine], ['/reference/contracts/', knownContracts]];
-for (const [route, generate] of reference) {
-  const page = await generate(route);
-  write(route, { title: page.title, description: page.description, editUrl: false, tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 2 } }, [REF_OPEN, '', page.body, '', REF_CLOSE].join('\n'));
+for (const page of generatedPages) {
+  write(page.route, { title: page.title, description: page.description, editUrl: false, tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 2 }, ...head(page.route) }, [REF_OPEN, '', page.body, '', REF_CLOSE].join('\n'));
 }
+// What the link checker compares with the built pages: every section of the compiler at its
+// anchor.
+writeFileSync(join(generated, 'docs.json'), JSON.stringify({ sections: docs.sections.map(s => ({ id: s.id, url: s.url })) }));
 
-console.log(`site: ${BUILT.length} pages of docs/ (${links} lines with links rewritten) and ${reference.length} reference pages; ${imported.name} imported; lucidc ${figures.version}, ` +
+console.log(`site: ${BUILT.length} pages of docs/ (${links} lines with links rewritten) and ${reference.length} reference pages; ${agents.pages.filter(p => p.markdown !== null).length} pages in Markdown, llms.txt and llms-full.txt; ${imported.name} imported; lucidc ${figures.version}, ` +
   `${figures.warnings} warnings, ${figures.primitives} primitives, ${figures.knownContracts} known contracts`);

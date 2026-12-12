@@ -40,7 +40,7 @@
 
 | Page | Content |
 |---|---|
-| [Building a project](project.md) | `lucidc new`, `lucidc build`, the `lucid.json` manifest, build outputs, `--check` and the pin of the compiler, `lucidc check`, the reference of a project with `lucidc doc`, a single contract, dependencies and `lucidc deps`, a deployed contract verified with `lucidc verify`, two interfaces compared with `lucidc abi diff`, error messages and their JSON |
+| [Building a project](project.md) | `lucidc new`, `lucidc build`, the `lucid.json` manifest, build outputs, `--check` and the pin of the compiler, `lucidc check`, the reference of a project with `lucidc doc`, the documentation searched with `lucidc docs`, a single contract, dependencies and `lucidc deps`, a deployed contract verified with `lucidc verify`, two interfaces compared with `lucidc abi diff`, error messages and their JSON |
 | [Importing a Clarity contract](import.md) | `lucidc import`: a Lucid project from a deployed contract or a file, what it keeps in Clarity, migrates or refuses, said in the Lucid at its line, and how to check the import, then with `lucidc verify` |
 | [The mainnet, imported](mainnet.md) | What `lucidc import` gives on a sample of 2,000 families of mainnet contracts: how many import with no `clarity` block, what stays in blocks and why, what is refused, the behaviour against the originals, `lucidc build` offline, the time of an import |
 | [Formatting](formatting.md) | `lucidc fmt`: the one layout of Lucid, `--check` for continuous integration, and the rules: blank lines, blocks, lists, operators, parentheses, comments |

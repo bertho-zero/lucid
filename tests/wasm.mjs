@@ -12,7 +12,10 @@
 // every source of the repository and variants of them formatted as `lucidc fmt` formats them, or
 // refused as it refuses them; and through `import` (v0.17, step 17g), the cases of tests/import
 // and contracts of a node on disk imported as `lucidc import` imports them: the same files, report
-// and refusals.
+// and refusals; and through `docsSearch` and `docsRead` (v0.22, step 22g), once given the
+// documentation that `lucidc docs export` writes, every query of the evaluation of `lucidc docs
+// search` (tests/docsearch/eval.mjs) and the table of contents, a page, a section and the
+// continuation of a long page: the same JSON as `lucidc docs`, the same sections in the same order.
 //
 // The native compiler runs each program with Clarinet and `--message-format json`, and builds
 // each project, copied into a folder of its own, with `lucidc build`. The module must give, with
@@ -51,6 +54,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {gzipSync} from 'node:zlib';
 import {checkProject, deployments, epochOf, EPOCHS, prepare} from '../wasm/clarinet/clarinet.mjs';
 import {load} from '../wasm/lucidc.mjs';
+import {evaluation} from './docsearch/eval.mjs';
 import {temporaryFolder} from './temporary.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -1252,6 +1256,43 @@ for (const where of ['lucid.json', join('corpus', 'esbee-bond-staker', 'lucid.js
 }
 const hoverSorted = [...hoverTimes].sort((a, b) => a - b), completeSorted = [...completeTimes].sort((a, b) => a - b);
 
+// The documentation (v0.22, step 22g): the module does not hold it; given the JSON of `lucidc docs
+// export`, its pages and groups, as the site gives it, `docsSearch` and `docsRead` give the JSON of
+// `lucidc docs`. Before, they say so; another version is refused.
+const docsTally = {queries: 0, top5: 0, reads: 0};
+let docsIndex;
+{
+  const native = ([command, ...args]) => JSON.parse(spawnSync(compiler, ['docs', command, '--message-format', 'json', ...args], {encoding: 'utf8', maxBuffer: 1 << 26}).stdout);
+  const exportJson = JSON.parse(spawnSync(compiler, ['docs', 'export'], {encoding: 'utf8', maxBuffer: 1 << 26}).stdout);
+  docsIndex = {...exportJson, sections: undefined};
+  assert.match(lucidc.docsSearch({query: 'map'}).error, /not loaded/);
+  assert.match(lucidc.docsRead({id: 'storage'}).error, /not loaded/);
+  assert.match(lucidc.docsLoad({...docsIndex, version: '0.0.0'}).error, /the documentation of Lucid 0\.0\.0/);
+  assert.equal(lucidc.docsLoad(docsIndex).loaded, true);
+  docsTally.bytes = JSON.stringify(docsIndex).length;
+  docsTally.gzip = gzipSync(JSON.stringify(docsIndex), {level: 9}).length;
+  const {queries} = evaluation();
+  for (const scope of ['user', 'all']) {
+    for (const q of scope === 'user' ? queries : queries.filter(q => q.kind === 'written')) {
+      const theirs = native(['search', '--limit', '15', '--scope', scope, '--', q.query]);
+      const ours = lucidc.docsSearch({query: q.query, limit: 15, scope});
+      if (!isDeepStrictEqual(ours.results.slice(0, 5).map(r => r.id), theirs.results.slice(0, 5).map(r => r.id))) failures.push(`docs: "${q.query}" (${scope}): the module ranks ${ours.results.slice(0, 5).map(r => r.id)}, lucidc docs search ${theirs.results.slice(0, 5).map(r => r.id)}`);
+      else docsTally.top5++;
+      if (!isDeepStrictEqual(ours, theirs)) failures.push(`docs: "${q.query}" (${scope}): the module gives another JSON than lucidc docs search`);
+      docsTally.queries++;
+    }
+  }
+  const long = native(['read', 'testing']);
+  for (const [id, offset] of [[undefined, 0], ['storage', 0], ['storage#maps', 0], ['testing', 0], ['testing', long.next_offset]]) {
+    const ours = lucidc.docsRead({id, offset});
+    const theirs = native(['read', ...(id ? [id] : []), '--offset', String(offset)]);
+    if (!isDeepStrictEqual(ours, theirs)) failures.push(`docs: read ${id} at ${offset}: the module gives another JSON than lucidc docs read`);
+    docsTally.reads++;
+  }
+  assert.match(lucidc.docsRead({id: 'storage#nothing'}).error, /the page `storage` has no section `#nothing`/);
+  assert.match(lucidc.docsSearch({query: 'x', scope: 'some'}).error, /unknown scope/);
+}
+
 // A trap (v0.17): a fault of the compiler that traps in a call leaves its instance in no known
 // state; the call gives the fault as its entry gives its failures, `linter` throws it, and the
 // next call runs in a new instance of the module that `load` compiled (wasm/lucidc.mjs). The trap
@@ -1274,6 +1315,7 @@ Object.defineProperty(WebAssembly.Instance.prototype, 'exports', {...exportsDesc
 const trapTally = {entries: 0};
 try {
   const recovering = await load(bytes);
+  recovering.docsLoad(docsIndex);
   const echoBuild = {files: {'lucid.json': '{"contracts": [{"name": "echo", "source": "Echo.luc"}]}', 'Echo.luc': echoes}};
   const built = recovering.build(echoBuild);
   assert.equal(built.contracts.length, 1, 'the project of the trap does not build');
@@ -1286,14 +1328,16 @@ try {
     ['edit', {manifest: echoBuild.files['lucid.json'], add: ['contracts', {name: 'vault', source: 'Vault.luc'}]}, out => out.error],
     ['deps', {add: `${nodeIssuer}.feed`, manifest: echoBuild.files['lucid.json'], answers: {}, api: nodeApi}, out => out.error],
     ['value', {lucid: '100', type: 'uint128', deployer: DEPLOYER}, out => out.error],
+    ['docsSearch', {query: 'unwrap!'}, out => out.error],
+    ['docsRead', {id: 'storage#maps'}, out => out.error],
     ['linter', undefined, null],
   ]) {
     const before = recovering[entry](input);
     const made = instances;
-    trapping = `lucid_${entry}`;
+    trapping = `lucid_${entry.replace(/[A-Z]/g, c => '_' + c.toLowerCase())}`;
     if (failure) {
       const out = recovering[entry](input);
-      assert.match(failure(out) ?? JSON.stringify(out), new RegExp(`^lucidc ${entry} failed: memory access out of bounds`), `a trap in ${entry} is not given as its failure`);
+      assert.match(failure(out) ?? JSON.stringify(out), new RegExp(`^lucidc ${entry.replace(/[A-Z]/g, c => '_' + c.toLowerCase())} failed: memory access out of bounds`), `a trap in ${entry} is not given as its failure`);
       if (out.diagnostics) assert.deepEqual(out.contracts ?? [], [], `a trap in ${entry} gives contracts`);
     } else {
       assert.throws(() => recovering[entry](input), WebAssembly.RuntimeError, `a trap in ${entry} is not thrown`);
@@ -1362,6 +1406,7 @@ console.log(`wasm: into a project, ${intoTally.runs} conversions by lucidc impor
 console.log(`wasm: hover and completion, ${hoverTally.projects} projects (the examples and Esbee), ${hoverTally.files} files open in lucidc lsp: at ${hoverTally.names} names, the same ${hoverTally.hovers} hovers, Markdown and range, and none elsewhere; ` +
   `at those names and after each \`.\`, the same ${hoverTally.completions} completions (${hoverTally.items} items) · ` +
   `hover: median ${ms(hoverSorted[hoverSorted.length >> 1])}, max ${ms(hoverSorted.at(-1))}; complete: median ${ms(completeSorted[completeSorted.length >> 1])}, max ${ms(completeSorted.at(-1))}`);
+console.log(`wasm: the documentation, given to the module from lucidc docs export (${docsTally.bytes} bytes, ${docsTally.gzip} gzip): ${docsTally.queries} searches of the evaluation (every query in the default scope, those written by hand in all), the same JSON as lucidc docs search and the same first five sections (${docsTally.top5}); ${docsTally.reads} reads, the same JSON as lucidc docs read`);
 console.log(`wasm: a trap in each of the ${trapTally.entries} entries, in the instance: given as the entry gives its failures (linter thrown, {} for hover and complete), the instance replaced by a new one of the module compiled once (${instances} instances), then the same call and a build as before it, hover and complete after the build`);
 if (checks) {
   const sorted = [...checks.times].sort((a, b) => a - b);

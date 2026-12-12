@@ -898,14 +898,18 @@ impl Walker<'_> {
     }
 }
 
+// The registry of Clarity, src/primitives.json, read once.
+pub fn registry() -> &'static Value {
+    static REGISTRY: OnceLock<Value> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        serde_json::from_str(include_str!("primitives.json")).expect("bundled registry")
+    })
+}
 // The entries of the registry of Clarity (src/primitives.json) that `key` names (`Target::Std`):
 // a member of a root (`stx.transfer`), a method (`.sha256`), a function (`ok`), or a Clarity
 // name after `clarity::`. Those removed from Clarity are left out.
 pub fn stdlib(key: &str) -> Vec<&'static Value> {
-    static REGISTRY: OnceLock<Value> = OnceLock::new();
-    let registry = REGISTRY.get_or_init(|| {
-        serde_json::from_str(include_str!("primitives.json")).expect("bundled registry")
-    });
+    let registry = registry();
     let after = |text: &str, at: usize| {
         text[at..]
             .chars()

@@ -24,17 +24,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::str::FromStr;
 
-// The page of the warnings, whose sections a warning links to (a Rust test checks them).
-const WARNINGS: &str = "https://github.com/bertho-zero/lucid/blob/main/docs/warnings.md";
-
-// The section of a warning: its own, `### \`name\``, whose anchor is its name; a lint of Clarinet,
-// the section of the relayed lints.
-fn warning_anchor(name: &str) -> &str {
-    if name.starts_with("clarinet:") {
-        "lints-of-clarinet"
-    } else {
-        name
-    }
+// The documentation on GitHub, whose section of a warning a warning links to: the section that
+// its JSON diagnostic gives on the site (manual.rs, `diagnostic_section`).
+const DOCS: &str = "https://github.com/bertho-zero/lucid/blob/main/docs";
+fn warning_link(name: &str) -> Option<String> {
+    let (page, anchor) = crate::manual::diagnostic_section(name)?.split_once('#')?;
+    Some(format!("{DOCS}/{page}.md#{anchor}"))
 }
 
 pub const HELP: &str = "Usage: lucidc lsp
@@ -775,12 +770,12 @@ impl Server {
             };
             let unnecessary = code.starts_with("unused-");
             // A warning, with the section that describes it.
-            let documented = matches!(d.severity, Severity::Warning(_)).then(|| {
-                let href = format!("{WARNINGS}#{}", warning_anchor(&code));
-                lsp::CodeDescription {
+            let documented = matches!(d.severity, Severity::Warning(_))
+                .then(|| warning_link(&code))
+                .flatten()
+                .map(|href| lsp::CodeDescription {
                     href: lsp::Uri::from_str(&href).expect("a link"),
-                }
-            });
+                });
             let related: Vec<lsp::DiagnosticRelatedInformation> = d
                 .related
                 .iter()
@@ -1996,7 +1991,7 @@ mod tests {
         );
         assert_eq!(found[0].tags, Some(vec![lsp::DiagnosticTag::UNNECESSARY]));
         let link = found[0].code_description.as_ref().map(|d| d.href.as_str());
-        assert_eq!(link, Some(&*format!("{WARNINGS}#unused-binding")));
+        assert_eq!(link, Some(&*format!("{DOCS}/warnings.md#unused-binding")));
         let fixed = "contract Typed {\n    readonly fn f(): uint { return 1; }\n}\n";
         client.notify("textDocument/didChange", changed(&file, 4, fixed));
         assert!(client.diagnostics(&file, |_| true).is_empty());
@@ -2238,30 +2233,17 @@ mod tests {
     // computes it: the text of the heading, code spans unwrapped, in lower case, without the
     // punctuation but `-` and `_`, each space a `-`.
     #[test]
-    fn the_warnings_link_to_their_page() {
-        let page = include_str!("../docs/warnings.md");
-        let anchors: Vec<String> = page
-            .lines()
-            .filter(|l| l.starts_with('#'))
-            .map(|l| {
-                l.trim_start_matches('#')
-                    .trim()
-                    .to_lowercase()
-                    .chars()
-                    .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' '))
-                    .map(|c| if c == ' ' { '-' } else { c })
-                    .collect()
-            })
-            .collect();
-        let names = crate::lint::WARNINGS.iter().map(|(name, _)| *name);
-        for name in names.chain(["clarinet:unused_const"]) {
-            let anchor = warning_anchor(name);
-            assert_eq!(
-                anchors.iter().filter(|a| *a == anchor).count(),
-                1,
-                "{name}: #{anchor}"
-            );
-        }
+    fn the_warnings_link_to_their_section() {
+        assert_eq!(
+            warning_link("unused-binding").as_deref(),
+            Some("https://github.com/bertho-zero/lucid/blob/main/docs/warnings.md#unused-binding")
+        );
+        assert_eq!(
+            warning_link("clarinet:unused_const").as_deref(),
+            Some(
+                "https://github.com/bertho-zero/lucid/blob/main/docs/warnings.md#lints-of-clarinet"
+            )
+        );
     }
 
     #[test]

@@ -570,6 +570,7 @@ Lint.luc:5:16: warning[clarinet:noop]: `x + 0`: adding zero has no effect; write
 | `noop` | An operation without effect: `x + 0`, `c && true` |
 | `unnecessary_as_max_len` | `xs.as_max_len(n)` with a bound that the list already has |
 | `unnecessary_tuple` | A tuple of one field, or a struct of one field |
+| `at_block`, `renamed_builtin` | `at-block`, and `with-stacking`, which Clarity 6 renamed `with-staking`: Clarity 7 has neither, and refuses them first |
 
 The other lints are not relayed: `panic`, `unused_binding` and `unused_private_fn` repeat warnings of Lucid, and `flatten_variadic`, `unnecessary_public` and the `case_*` lints flag the Clarity or the names that Lucid writes on purpose.
 

@@ -1,6 +1,6 @@
 # Building a project
 
-A project is a manifest, `lucid.json`, that lists the contracts written in Lucid and the Clarity contracts they call. This page starts a project, builds and checks it, compiles a contract alone, adds dependencies, verifies a deployed contract, compares two interfaces of a contract, and reads the diagnostics.
+A project is a manifest, `lucid.json`, that lists the contracts written in Lucid and the Clarity contracts they call. This page starts a project, builds and checks it, searches the documentation, compiles a contract alone, adds dependencies, verifies a deployed contract, compares two interfaces of a contract, and reads the diagnostics.
 
 ## Starting a project
 
@@ -119,6 +119,25 @@ lucidc check src/ClarityCoin.luc   # one contract, as lucidc FILE.luc compiles i
 ## The reference of a project
 
 `lucidc doc` writes the reference of the contracts of `lucid.json` in Markdown, from their doc comments: their functions with their signatures and the errors they return, the catalogue of their errors by value, their storage. `lucidc doc FILE.luc` writes that of one contract, `-o FILE` writes it to a file, and `--message-format json` gives it as JSON ([The reference of a contract](documentation.md#the-reference-of-a-contract)).
+
+## Searching the documentation
+
+`lucidc docs` searches and reads these pages, in the version of the compiler that runs it, without a network: for an agent writing Lucid, or for you offline. `lucidc doc` is another command, which writes the reference of your own contracts.
+
+```bash
+lucidc docs search "unwrap!"              # the sections about it, and how Lucid writes it
+lucidc docs search deny warnings in CI    # words need no quotes
+lucidc docs read                          # the table of contents
+lucidc docs read storage                  # a page
+lucidc docs read storage#maps             # a section, with its subsections
+```
+
+- **A query** holds words, a name of Clarity or Solidity (`unwrap!`, `msg.sender`), an operator or an option (`--deny-warnings`). The search writes the Lucid of the names of Clarity and Solidity it holds, then the sections found, the first three in full: 6 by default, at most 15 with `--limit N`. A query that is an id gives that section; an empty query, or one that matches nothing, the table of contents.
+- **An id** is a page and the anchor of a section on the site: `storage#maps` is [Maps](storage.md#maps). `read` writes Markdown whose links to other pages are ids. Past about 6,000 tokens it stops, and says the `--offset N` that continues.
+- **The pages about the project**, How Lucid is verified, The mainnet imported, the tests and the migration notes, are searched with `--scope all` only.
+- **`--message-format json`** gives one JSON object, `"type": "docs-search"` with each section's `id`, `path`, `url`, `snippet` and, for the first three, its `markdown`; `"type": "docs-read"` with the `markdown` and the `next_offset` of a long page.
+
+The site serves each page in Markdown too, at its address followed by `index.md`, `…/docs/storage/index.md`, which the page names in its head (`<link rel="alternate" type="text/markdown">`). [llms.txt](https://bertho-zero.github.io/lucid/llms.txt) lists those files, and [llms-full.txt](https://bertho-zero.github.io/lucid/llms-full.txt) holds the pages about the language, the guides, the compiler and the reference in one file.
 
 ## Compiling a single contract
 
@@ -438,7 +457,7 @@ contract Counter {
 }
 -->
 ```json
-{"schema":1,"type":"diagnostic","severity":"error","name":null,"code":null,"origin":"names","message":"unknown value `totl`; close name: state variable `total` (line 2)","file":"Counter.luc","range":{"start":{"line":5,"column":17,"offset":117},"end":{"line":5,"column":21,"offset":121}},"suggestions":[{"message":"write `total`","range":{"start":{"line":5,"column":17,"offset":117},"end":{"line":5,"column":21,"offset":121}},"replacement":"total"}],"related":[{"message":"the state variable `total` is declared here","file":"Counter.luc","range":{"start":{"line":2,"column":11,"offset":29},"end":{"line":2,"column":16,"offset":34}}}],"rendered":"Counter.luc:5:17: error: unknown value `totl`; close name: state variable `total` (line 2)\n 5 |         total = totl + amount;\n   |                 ^^^^"}
+{"schema":1,"type":"diagnostic","severity":"error","name":null,"code":null,"url":null,"origin":"names","message":"unknown value `totl`; close name: state variable `total` (line 2)","file":"Counter.luc","range":{"start":{"line":5,"column":17,"offset":117},"end":{"line":5,"column":21,"offset":121}},"suggestions":[{"message":"write `total`","range":{"start":{"line":5,"column":17,"offset":117},"end":{"line":5,"column":21,"offset":121}},"replacement":"total"}],"related":[{"message":"the state variable `total` is declared here","file":"Counter.luc","range":{"start":{"line":2,"column":11,"offset":29},"end":{"line":2,"column":16,"offset":34}}}],"rendered":"Counter.luc:5:17: error: unknown value `totl`; close name: state variable `total` (line 2)\n 5 |         total = totl + amount;\n   |                 ^^^^"}
 ```
 
 | Field | Content |
@@ -447,6 +466,7 @@ contract Counter {
 | `severity` | `"error"` or `"warning"` |
 | `name` | The name of a warning, the one that `@allow` takes; `null` for an error |
 | `code` | What the diagnostic is, under a name that does not change when its message is reworded: the name of a warning, the code of an error that has one (below), `null` for any other error |
+| `url` | The address of the section of the documentation that describes the diagnostic, for a warning and an error with a code: `https://bertho-zero.github.io/lucid/docs/warnings/#unused-binding`; `null` for any other error |
 | `origin` | The stage that produced the diagnostic (below) |
 | `message` | The message, as the human format writes it |
 | `file`, `range` | The file, and the `start` and `end` of what the diagnostic is about: `line` and `column` from 1, the column in characters, and `offset` in bytes from 0, `end` excluded; `null` without a position |
