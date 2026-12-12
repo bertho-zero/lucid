@@ -3,10 +3,13 @@
 // deployed in the version of Clarity that the compiler writes; *equivalent*, the same tokens of
 // Clarity, comments, whitespace and the commas of tuples aside, a contract that behaves the same
 // and costs otherwise at each call that loads it; *different*, from the first definition that
-// differs, with whether the interface differs too. Out of the feature `cli`, as fetch.rs is, so
-// that the playground can give the same verdict: the network and the compilation are the
-// caller's (deps.rs).
-use crate::{docs, fetch::Fetched, manifest::VERSION};
+// differs, with whether the interface differs too; *converted* (v0.21), a conversion of the
+// deployed contract by `lucidc import`, compared by its interface. And what `lucidc abi diff`
+// decides (v0.21): each change from one interface to another, breaking or compatible
+// (`changes`), which the import's check and the playground's *same interface* read too. Out of
+// the feature `cli`, as fetch.rs is, so that the playground can give the same verdict: the
+// network and the compilation are the caller's (deps.rs).
+use crate::{docs, fetch::Fetched, manifest::VERSION, types};
 use serde::Serialize;
 use serde_json::Value;
 use std::iter::Peekable;
@@ -217,92 +220,16 @@ pub fn compare(deployed: &str, compiled: &str) -> Texts {
 
 // The first item of the interface `compiled`, as the type checker infers it, that the interface
 // `deployed`, as a node serves it, does not have as it is: `the function `transfer``; `None` when
-// they agree. Both are in Clarinet's format; the epoch and the version are not compared. A type
-// that the checker leaves to Clarinet, `{"unknown": bound}`, agrees with every type that its bound
-// admits, as tests/oracle.mjs reads it.
+// they agree (`changes`, private functions included, constants by their name).
 pub fn interface_difference(compiled: &Value, deployed: &Value) -> Option<String> {
-    let first = interface_differences(compiled, deployed)
-        .into_iter()
-        .next()?;
-    Some(format!("the {} `{}`", first.noun, first.name))
-}
-
-// An item that one interface does not have as the other has it: its noun (`function`, `constant`…)
-// and its name, and the item in each interface, `None` in the one that lacks it.
-pub struct Item {
-    pub noun: &'static str,
-    pub name: String,
-    pub compiled: Option<Value>,
-    pub deployed: Option<Value>,
-}
-// Every item that the interfaces do not have alike (`lucidc import`, step 17e), list by list:
-// the functions, the variables and constants, the maps, the tokens; in each, the items that one
-// of them lacks by their name, then those that differ, by their name.
-pub fn interface_differences(compiled: &Value, deployed: &Value) -> Vec<Item> {
-    let lists: [(&str, &str); 5] = [
-        ("functions", "function"),
-        ("variables", "variable"),
-        ("maps", "map"),
-        ("fungible_tokens", "token"),
-        ("non_fungible_tokens", "token"),
-    ];
-    let mut found = vec![];
-    for (list, noun) in lists {
-        let items = |interface: &Value| -> Vec<Value> {
-            let mut items = interface[list].as_array().cloned().unwrap_or_default();
-            items.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-            items
-        };
-        let (mine, real) = (items(compiled), items(deployed));
-        let name = |item: &Value| item["name"].as_str().unwrap_or_default().to_owned();
-        let find = |items: &[Value], n: &str| items.iter().find(|i| name(i) == n).cloned();
-        let mut lacking: Vec<String> = (mine.iter().map(name))
-            .filter(|n| find(&real, n).is_none())
-            .chain(real.iter().map(name).filter(|n| find(&mine, n).is_none()))
-            .collect();
-        lacking.sort();
-        for n in lacking {
-            found.push(Item {
-                noun,
-                compiled: find(&mine, &n),
-                deployed: find(&real, &n),
-                name: n,
-            });
-        }
-        for a in &mine {
-            let Some(b) = find(&real, &name(a)) else {
-                continue;
-            };
-            let same = match list {
-                "functions" => {
-                    let (x, y) = (as_list(&a["args"]), as_list(&b["args"]));
-                    a["access"] == b["access"]
-                        && x.len() == y.len()
-                        && x.iter()
-                            .zip(y)
-                            .all(|(p, q)| p["name"] == q["name"] && agree(&p["type"], &q["type"]))
-                        && agree(&a["outputs"]["type"], &b["outputs"]["type"])
-                }
-                "variables" => a["access"] == b["access"] && agree(&a["type"], &b["type"]),
-                "maps" => agree(&a["key"], &b["key"]) && agree(&a["value"], &b["value"]),
-                "non_fungible_tokens" => agree(&a["type"], &b["type"]),
-                _ => true,
-            };
-            if !same {
-                let noun = match (list, a["access"].as_str()) {
-                    ("variables", Some("constant")) => "constant",
-                    _ => noun,
-                };
-                found.push(Item {
-                    noun,
-                    name: name(a),
-                    compiled: Some(a.clone()),
-                    deployed: Some(b),
-                });
-            }
-        }
-    }
-    found
+    let options = Options {
+        private_functions: true,
+        renamed: Some(&[]),
+        traits: None,
+        sides: ("deployed contract", "compiled Clarity"),
+    };
+    let first = changes(deployed, compiled, &options).into_iter().next()?;
+    Some(format!("the {} `{}`", first.item, first.name))
 }
 fn as_list(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
@@ -348,13 +275,17 @@ fn agree(mine: &Value, real: &Value) -> bool {
     }
 }
 // Whether the type `real` is admitted by `bound`: the same shapes, lengths at most equal, a side
-// left undetermined (`none`) admitted anywhere.
+// left undetermined (`none`) admitted anywhere. A type that the checker leaves to Clarinet is
+// admitted when its own bound is.
 fn within(real: &Value, bound: &Value) -> bool {
     if bound.is_null() || real == "none" {
         return true;
     }
     if let Some(inner) = bound.get("unknown") {
         return within(real, inner);
+    }
+    if let Some(inner) = real.get("unknown") {
+        return within(inner, bound);
     }
     let principal = |t: &Value| t == "principal" || t == "trait_reference";
     if bound.is_string() || real.is_string() {
@@ -383,14 +314,483 @@ fn within(real: &Value, bound: &Value) -> bool {
     }
 }
 
+// ---- The interface comparison (v0.21): `lucidc abi diff`, `verify` on a conversion, the
+// import's check and the playground's *same interface* ----
+
+// Whether a change keeps every caller of the old working: the rule of trait conformance in
+// Clarity 7, parameters contravariant and results covariant (`within`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Class {
+    Breaking,
+    Compatible,
+}
+impl Class {
+    fn of(compatible: bool) -> Self {
+        match compatible {
+            true => Class::Compatible,
+            false => Class::Breaking,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Class::Breaking => "breaking",
+            Class::Compatible => "compatible",
+        }
+    }
+}
+
+// An item that the new interface does not have as the old: its kind (`function`, `map`,
+// `variable`, `constant`, `token`, `trait`), its name in the old, what changed (`removed`,
+// `added`, `access`, `parameters`, `parameter`, `result`, `type`, `renamed`), its class, the
+// change in words, and the item on each side, in Clarinet's format.
+#[derive(Clone, Debug, Serialize)]
+pub struct Change {
+    pub item: &'static str,
+    pub name: String,
+    pub change: &'static str,
+    pub class: Class,
+    pub text: String,
+    pub old: Option<Value>,
+    pub new: Option<Value>,
+}
+
+// How two interfaces are compared.
+pub struct Options<'a> {
+    // The private functions too: a conversion is compared with its original whole.
+    pub private_functions: bool,
+    // `Some`: the constants of the old renamed in the new (the import's spelling), compared
+    // under their new name. `None`: by their name, a constant that the new has under the
+    // spelling of Lucid that the import would give it reported as renamed.
+    pub renamed: Option<&'a [(String, String)]>,
+    // The traits that each side implements, when both are known (`implemented`).
+    pub traits: Option<(&'a [String], &'a [String])>,
+    // What the words call each side: "old" and "new", "deployed contract" and "Lucid".
+    pub sides: (&'a str, &'a str),
+}
+
+// Every item that `new` does not have as `old` has it, both in Clarinet's format, list by list:
+// the functions, the variables and constants, the maps, the tokens, then the traits; in each, the
+// items that one of them lacks by their name, then those that differ, by their name. The epoch,
+// the Clarity version and the values of the constants are not compared: no interface holds them.
+// A change is breaking when a caller of the old may fail on the new:
+//   - a public or read-only function removed, its access changed, another number of
+//     parameters, a parameter whose new type does not admit the old, a result that the old
+//     does not admit (a result that the type checker leaves to Clarinet, by its bound);
+//   - a map, a variable or a token removed, the type of a map, a variable or a non-fungible
+//     token changed, a variable become a constant or the reverse.
+// The rest is compatible: an item added, a parameter renamed or widened, a result narrowed; a
+// private function, which no caller calls; a constant, which no other contract nor transaction
+// reads; a trait no longer declared, since Clarity 7 admits a contract where a trait is expected
+// by the signatures of its functions alone, which their own changes class.
+pub fn changes(old: &Value, new: &Value, options: &Options) -> Vec<Change> {
+    let (was, now) = options.sides;
+    let mut old = old.clone();
+    if let Some(renamed) = options.renamed {
+        for v in old["variables"].as_array_mut().into_iter().flatten() {
+            let name = v["name"].as_str().unwrap_or_default();
+            let published = renamed.iter().find(|(clarity, _)| clarity == name);
+            if let Some((_, published)) = published.filter(|_| v["access"] == "constant") {
+                v["name"] = published.as_str().into();
+            }
+        }
+    }
+    let lists: [(&str, &str); 5] = [
+        ("functions", "function"),
+        ("variables", "variable"),
+        ("maps", "map"),
+        ("fungible_tokens", "token"),
+        ("non_fungible_tokens", "token"),
+    ];
+    let shown = |ty: &Value| format!("`{}`", types::from_written(ty));
+    let name = |item: &Value| item["name"].as_str().unwrap_or_default().to_owned();
+    let mut out = vec![];
+    for (list, noun) in lists {
+        let items = |interface: &Value| -> Vec<Value> {
+            let mut items = interface[list].as_array().cloned().unwrap_or_default();
+            items.retain(|i| options.private_functions || i["access"] != "private");
+            items.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+            items
+        };
+        let (before, after) = (items(&old), items(new));
+        let find = |items: &[Value], n: &str| items.iter().find(|i| name(i) == n).cloned();
+        let noun_of = |item: &Value| match (list, item["access"].as_str()) {
+            ("variables", Some("constant")) => "constant",
+            _ => noun,
+        };
+        let mut lacking: Vec<String> = (before.iter().map(name))
+            .filter(|n| find(&after, n).is_none())
+            .chain(
+                after
+                    .iter()
+                    .map(name)
+                    .filter(|n| find(&before, n).is_none()),
+            )
+            .collect();
+        lacking.sort();
+        // A constant renamed to the spelling that the import gives it: one change, when the
+        // renames are not given.
+        let constant =
+            |items: &[Value], n: &str| find(items, n).filter(|c| c["access"] == "constant");
+        let mut spelled: Vec<(String, String)> = vec![];
+        if options.renamed.is_none() {
+            for n in &lacking {
+                let spelling = crate::import::constant_of(n);
+                if let (Some(a), Some(b)) = (constant(&before, n), constant(&after, &spelling)) {
+                    let free = find(&before, &spelling).is_none()
+                        && !spelled.iter().any(|(_, s)| *s == spelling);
+                    if spelling != *n && free && agree(&b["type"], &a["type"]) {
+                        spelled.push((n.clone(), spelling));
+                    }
+                }
+            }
+        }
+        for n in lacking {
+            if spelled.iter().any(|(_, s)| *s == n) {
+                continue;
+            }
+            let (a, b) = (find(&before, &n), find(&after, &n));
+            let private = |i: &Option<Value>| i.as_ref().is_some_and(|i| i["access"] == "private");
+            let present = a.as_ref().or(b.as_ref()).expect("on a side");
+            let item = noun_of(present);
+            let change = match spelled.iter().find(|(o, _)| *o == n) {
+                Some((_, spelling)) => Change {
+                    item,
+                    change: "renamed",
+                    class: Class::Compatible,
+                    text: format!(
+                        "the constant `{n}`, `{spelling}` in the {now}: write `@name(\"{n}\")` \
+                         before it to keep the old name"
+                    ),
+                    old: a,
+                    new: find(&after, spelling),
+                    name: n,
+                },
+                None if b.is_none() => Change {
+                    item,
+                    change: "removed",
+                    class: Class::of(item == "constant" || private(&a)),
+                    text: format!("the {item} `{n}`, which the {now} has not"),
+                    old: a,
+                    new: None,
+                    name: n,
+                },
+                None => Change {
+                    item,
+                    change: "added",
+                    class: Class::Compatible,
+                    text: format!("the {item} `{n}`, which the {was} has not"),
+                    old: None,
+                    new: b,
+                    name: n,
+                },
+            };
+            out.push(change);
+        }
+        for a in &before {
+            let Some(b) = find(&after, &name(a)) else {
+                continue;
+            };
+            let n = name(a);
+            let item = match list == "variables" && a["access"] != b["access"] {
+                true => "variable",
+                false => noun_of(a),
+            };
+            let change = |change, class, text: String| Change {
+                item,
+                name: n.clone(),
+                change,
+                class,
+                text: format!("the {item} `{n}`: {text}"),
+                old: Some(a.clone()),
+                new: Some(b.clone()),
+            };
+            let both = |x: String, y: String| format!("{x} in the {was}, {y} in the {now}");
+            let same = |x: &Value, y: &Value| agree(x, y) || agree(y, x);
+            match list {
+                "functions" => {
+                    // A private function: no caller calls it, nor can call the new one but
+                    // through a change of access.
+                    let private = a["access"] == "private";
+                    let class = |c| if private { Class::Compatible } else { c };
+                    let access =
+                        |f: &Value| f["access"].as_str().unwrap_or_default().replace('_', "-");
+                    if a["access"] != b["access"] {
+                        out.push(change(
+                            "access",
+                            class(Class::Breaking),
+                            both(access(a), access(&b)),
+                        ));
+                        continue;
+                    }
+                    let (x, y) = (as_list(&a["args"]), as_list(&b["args"]));
+                    let parameter = |p: &Value| {
+                        format!(
+                            "{}: {}",
+                            p["name"].as_str().unwrap_or_default(),
+                            types::from_written(&p["type"])
+                        )
+                    };
+                    if x.len() != y.len() {
+                        let all = |ps: &[Value]| {
+                            let all: Vec<String> = ps.iter().map(parameter).collect();
+                            format!("`({})`", all.join(", "))
+                        };
+                        out.push(change(
+                            "parameters",
+                            class(Class::Breaking),
+                            both(all(x), all(y)),
+                        ));
+                    } else {
+                        for (i, (p, q)) in x.iter().zip(y).enumerate() {
+                            let kept = same(&p["type"], &q["type"]);
+                            if kept && p["name"] == q["name"] {
+                                continue;
+                            }
+                            // A call passes its arguments by position: a parameter renamed or
+                            // widened takes what it took.
+                            let c = Class::of(kept || within(&p["type"], &q["type"]));
+                            let text =
+                                both(format!("`{}`", parameter(p)), format!("`{}`", parameter(q)));
+                            out.push(change(
+                                "parameter",
+                                class(c),
+                                format!("the parameter {}, {text}", i + 1),
+                            ));
+                        }
+                    }
+                    let (r, s) = (&a["outputs"]["type"], &b["outputs"]["type"]);
+                    if !same(r, s) {
+                        let narrowed = within(s, r);
+                        let mut text = format!("the result, {}", both(shown(r), shown(s)));
+                        if let (false, Some(bound)) = (narrowed, left(s)) {
+                            text.push_str("; the type checker leaves it to Clarinet");
+                            if !bound.is_null() {
+                                text.push_str(&format!(", within {}", shown(bound)));
+                            }
+                        }
+                        out.push(change("result", class(Class::of(narrowed)), text));
+                    }
+                }
+                "variables" if a["access"] != b["access"] => {
+                    let what = |v: &Value| match v["access"] == "constant" {
+                        true => "a constant".to_owned(),
+                        false => "a variable".to_owned(),
+                    };
+                    out.push(change("access", Class::Breaking, both(what(a), what(&b))));
+                }
+                "variables" | "non_fungible_tokens" if !same(&a["type"], &b["type"]) => {
+                    let c = Class::of(item == "constant");
+                    out.push(change(
+                        "type",
+                        c,
+                        both(shown(&a["type"]), shown(&b["type"])),
+                    ));
+                }
+                "maps" if !(same(&a["key"], &b["key"]) && same(&a["value"], &b["value"])) => {
+                    let map = |m: &Value| {
+                        format!(
+                            "`Map<{}, {}>`",
+                            types::from_written(&m["key"]),
+                            types::from_written(&m["value"])
+                        )
+                    };
+                    out.push(change("type", Class::Breaking, both(map(a), map(&b))));
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some((before, after)) = options.traits {
+        let has = |all: &[String], t: &str| all.iter().any(|u| same_trait(t, u));
+        for t in before.iter().filter(|t| !has(after, t)) {
+            out.push(Change {
+                item: "trait",
+                name: t.clone(),
+                change: "removed",
+                class: Class::Compatible,
+                text: format!(
+                    "the trait `{t}`, which the {now} does not declare: Clarity 7 admits a \
+                     contract where a trait is expected by the signatures of its functions alone"
+                ),
+                old: Some(Value::from(t.as_str())),
+                new: None,
+            });
+        }
+        for t in after.iter().filter(|t| !has(before, t)) {
+            out.push(Change {
+                item: "trait",
+                name: t.clone(),
+                change: "added",
+                class: Class::Compatible,
+                text: format!("the trait `{t}`, which the {was} does not declare"),
+                old: None,
+                new: Some(Value::from(t.as_str())),
+            });
+        }
+    }
+    out
+}
+// The first type that the checker leaves to Clarinet in `ty`: its bound, `null` for none.
+fn left(ty: &Value) -> Option<&Value> {
+    if let Some(bound) = ty.get("unknown") {
+        return Some(bound);
+    }
+    let (k, body) = kind(ty)?;
+    match k {
+        "list" => left(&body["type"]),
+        "optional" => left(body),
+        "response" => left(&body["ok"]).or_else(|| left(&body["error"])),
+        "tuple" => as_list(body).iter().find_map(|f| left(&f["type"])),
+        _ => None,
+    }
+}
+
+// The traits that a Clarity source implements, `(impl-trait …)`, each by its id: a trait of the
+// same deployer, `.traits.sip-010`, under `deployer` when it is known.
+pub fn implemented(source: &str, deployer: Option<&str>) -> Vec<String> {
+    let all = tokens(source);
+    let mut out = vec![];
+    for form in forms(&all) {
+        if let [(_, Token::Delimiter('(')), (_, Token::Atom(head)), (_, Token::Atom(t)), (_, Token::Delimiter(')'))] =
+            &all[form]
+        {
+            if head == "impl-trait" {
+                let t = t.trim_start_matches('\'');
+                out.push(match (t.starts_with('.'), deployer) {
+                    (true, Some(deployer)) => format!("{deployer}{t}"),
+                    _ => t.to_owned(),
+                });
+            }
+        }
+    }
+    out
+}
+// Whether two ids name the same trait: the same, or one of the same deployer, `.traits.t`, whose
+// deployer is not known, and the other ending with it.
+fn same_trait(a: &str, b: &str) -> bool {
+    a == b || (a.starts_with('.') && b.ends_with(a)) || (b.starts_with('.') && a.ends_with(b))
+}
+
+// The verdict of `lucidc abi diff`, and its exit status, as `verify`'s: 0 the same interface, 3
+// compatible changes only, 2 a breaking one.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AbiVerdict {
+    Same,
+    Compatible,
+    Breaking,
+}
+impl AbiVerdict {
+    pub fn of(changes: &[Change]) -> Self {
+        if changes.iter().any(|c| c.class == Class::Breaking) {
+            AbiVerdict::Breaking
+        } else if changes.is_empty() {
+            AbiVerdict::Same
+        } else {
+            AbiVerdict::Compatible
+        }
+    }
+    pub fn status(self) -> u8 {
+        match self {
+            AbiVerdict::Same => 0,
+            AbiVerdict::Compatible => 3,
+            AbiVerdict::Breaking => 2,
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            AbiVerdict::Same => "same",
+            AbiVerdict::Compatible => "compatible",
+            AbiVerdict::Breaking => "breaking",
+        }
+    }
+}
+// A side of `lucidc abi diff`: what was given, its kind (`deployed`, `interface`, `lucid`), and
+// the contract: the id deployed, or the contract of a Lucid source.
+#[derive(Debug, Serialize)]
+pub struct Side {
+    pub input: String,
+    pub kind: &'static str,
+    pub contract: Option<String>,
+}
+#[derive(Debug, Serialize)]
+pub struct Traits {
+    pub compared: bool,
+}
+// The report of `lucidc abi diff`, as one JSON object under `--message-format json`.
+#[derive(Debug, Serialize)]
+pub struct AbiReport {
+    schema: u32,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    compiler: &'static str,
+    pub old: Side,
+    pub new: Side,
+    pub verdict: AbiVerdict,
+    pub changes: Vec<Change>,
+    pub traits: Traits,
+}
+impl AbiReport {
+    // `old` and `new` compared, each with its interface, and its traits when it says them.
+    pub fn new(
+        old: (Side, &Value, Option<Vec<String>>),
+        new: (Side, &Value, Option<Vec<String>>),
+    ) -> Self {
+        let traits = match (&old.2, &new.2) {
+            (Some(a), Some(b)) => Some((a.as_slice(), b.as_slice())),
+            _ => None,
+        };
+        let options = Options {
+            private_functions: false,
+            renamed: None,
+            traits,
+            sides: ("old", "new"),
+        };
+        let changes = changes(old.1, new.1, &options);
+        AbiReport {
+            schema: crate::diagnostics::SCHEMA,
+            kind: "abi-diff",
+            compiler: VERSION,
+            verdict: AbiVerdict::of(&changes),
+            traits: Traits {
+                compared: traits.is_some(),
+            },
+            changes,
+            old: old.0,
+            new: new.0,
+        }
+    }
+    pub fn json(&self) -> String {
+        serde_json::to_string(self).expect("a report is serialisable")
+    }
+    // The verdict, then a line per change, with its class.
+    pub fn text(&self) -> String {
+        let (old, new) = (&self.old.input, &self.new.input);
+        let mut lines = vec![format!("{old} → {new}: {}", self.verdict.name())];
+        for c in &self.changes {
+            lines.push(format!("{}: {}", c.class.name(), c.text));
+        }
+        if !self.traits.compared {
+            lines.push(
+                "the traits implemented are not compared: an interface file does not say them"
+                    .into(),
+            );
+        }
+        lines.join("\n")
+    }
+}
+
 // The verdict, and the exit status of `lucidc verify`: 0 is the only success; a script tells the
-// weaker verdict apart by its status.
+// weaker verdict apart by its status. `converted`: a conversion of the deployed contract by
+// `lucidc import`, with its interface, whose bytes are not compared.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Verdict {
     Identical,
     Equivalent,
     Different,
+    Converted,
 }
 impl Verdict {
     pub fn status(self) -> u8 {
@@ -398,6 +798,7 @@ impl Verdict {
             Verdict::Identical => 0,
             Verdict::Equivalent => 3,
             Verdict::Different => 2,
+            Verdict::Converted => 4,
         }
     }
 }
@@ -440,6 +841,10 @@ pub struct Report {
     pub deployed: Deployed,
     pub first_difference: Option<Difference>,
     pub interface_differs: bool,
+    // A conversion of the deployed contract, whose first line names it: its interface compared
+    // with the deployed one, each change with its class; `null` when the bytes are compared.
+    pub converted: bool,
+    pub interface_changes: Option<Vec<Change>>,
     // What the text says beyond the JSON: whether the tokens are the same, the version that the
     // compiler writes, the item of the interface that differs.
     #[serde(skip)]
@@ -512,9 +917,63 @@ impl Report {
                 _ => None,
             },
             interface_differs: interface.is_some(),
+            converted: false,
+            interface_changes: None,
             same_tokens,
             version: written,
             interface,
+        }
+    }
+
+    // The contract `contract` of the project, a conversion of the contract `deployed` as `id`
+    // (its first line, `// Imported from ID.`): the changes of its interface from the deployed
+    // one (import::project, `interface_changes`); its Clarity `compiled`, whose bytes are not
+    // compared, written by lucidc and never the original's.
+    pub fn converted(
+        id: &str,
+        contract: &str,
+        deployed: &Fetched,
+        compiled: &str,
+        changes: Vec<Change>,
+        mode: docs::Mode,
+    ) -> Self {
+        let field = |key: &str| {
+            deployed.interface[key]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        Report {
+            schema: crate::diagnostics::SCHEMA,
+            kind: "verify",
+            id: id.to_owned(),
+            contract: contract.to_owned(),
+            verdict: match changes.is_empty() {
+                true => Verdict::Converted,
+                false => Verdict::Different,
+            },
+            compiler: VERSION,
+            doc_comments: DocComments {
+                manifest: mode.name(),
+                identical_with: None,
+                all: vec![],
+            },
+            bytes: Bytes {
+                deployed: deployed.source.len(),
+                compiled: compiled.len(),
+            },
+            deployed: Deployed {
+                clarity_version: field("clarity_version"),
+                epoch: field("epoch"),
+                publish_height: deployed.publish_height,
+            },
+            first_difference: None,
+            interface_differs: !changes.is_empty(),
+            converted: true,
+            interface_changes: Some(changes),
+            same_tokens: false,
+            version: String::new(),
+            interface: None,
         }
     }
 
@@ -539,6 +998,27 @@ impl Report {
         );
         let version = spaced(&self.deployed.clarity_version);
         let mut lines = vec![];
+        if let Some(changes) = &self.interface_changes {
+            let contract = format!("`{}` of {manifest}, imported from it,", self.contract);
+            let not_compared =
+                "a conversion is Clarity written by lucidc, not the bytes deployed, \
+                                which are not compared";
+            if changes.is_empty() {
+                lines.push(format!(
+                    "{id}: converted: {contract} has its interface, each constant under the name \
+                     that the import gave it; {not_compared}: compare their behaviour by running \
+                     the same calls on both"
+                ));
+            } else {
+                lines.push(format!(
+                    "{id}: different: {contract} does not have its interface; {not_compared}"
+                ));
+                for c in changes {
+                    lines.push(format!("{}: {}", c.class.name(), c.text));
+                }
+            }
+            return lines.join("\n");
+        }
         match self.verdict {
             Verdict::Identical => lines.push(format!(
                 "{id}: identical: {compiled}, byte for byte ({} bytes), deployed in {version} at \
@@ -574,6 +1054,8 @@ impl Report {
                     ));
                 }
             }
+            // Said above, with the changes of the interface.
+            Verdict::Converted => {}
             Verdict::Different => {
                 let mut line = match &self.first_difference {
                     Some(d) => {
@@ -862,7 +1344,7 @@ mod tests {
         constant["variables"] = json!([{"name": "total", "type": "uint128", "access": "constant"}]);
         assert_eq!(
             interface_difference(&constant, &real).as_deref(),
-            Some("the constant `total`")
+            Some("the variable `total`")
         );
         // A bound too narrow for the real type.
         let mut narrow = bounded.clone();
@@ -872,24 +1354,595 @@ mod tests {
             interface_difference(&with(narrow), &real).as_deref(),
             Some("the function `get-name`")
         );
-        // Every difference (`lucidc import`, step 17e), list by list: the items that one lacks,
-        // then those that differ, each with the item in each interface.
+        // Every difference, list by list: the items that one lacks, then those that differ, each
+        // with the item on each side.
         let mut several = interface(
             json!([add]),
             json!([{"name": "m", "key": "uint128", "value": "bool"}]),
         );
         several["variables"] = json!([{"name": "total", "type": "uint128", "access": "constant"}]);
-        let all: Vec<(&str, String, bool, bool)> = interface_differences(&several, &real)
-            .into_iter()
-            .map(|i| (i.noun, i.name, i.compiled.is_some(), i.deployed.is_some()))
+        let all: Vec<(&str, &str, bool, bool)> = changes(&real, &several, &options(None))
+            .iter()
+            .map(|c| (c.item, c.change, c.old.is_some(), c.new.is_some()))
             .collect();
         assert_eq!(
             all,
             [
-                ("function", "get-name".to_owned(), false, true),
-                ("constant", "total".to_owned(), true, true),
-                ("map", "m".to_owned(), true, true),
+                ("function", "removed", true, false),
+                ("variable", "access", true, true),
+                ("map", "type", true, true),
             ]
+        );
+    }
+
+    fn options(traits: Option<(&'static [String], &'static [String])>) -> Options<'static> {
+        Options {
+            private_functions: false,
+            renamed: None,
+            traits,
+            sides: ("old", "new"),
+        }
+    }
+    fn function(name: &str, access: &str, args: Value, result: Value) -> Value {
+        json!({"name": name, "access": access, "args": args, "outputs": {"type": result}})
+    }
+    fn faces(functions: Value, variables: Value, maps: Value) -> Value {
+        json!({"functions": functions, "variables": variables, "maps": maps,
+            "fungible_tokens": [{"name": "gold"}], "non_fungible_tokens": [{"name": "ape", "type": "uint128"}]})
+    }
+    // The changes from `old` to `new`, by abi diff's rules: each as (kind, name, change, class),
+    // and their texts.
+    fn classed(old: &Value, new: &Value, o: &Options) -> Vec<(String, String)> {
+        changes(old, new, o)
+            .into_iter()
+            .map(|c| {
+                let row = format!("{} {} {} {}", c.item, c.name, c.change, c.class.name());
+                (row, c.text)
+            })
+            .collect()
+    }
+    fn buff(n: u64) -> Value {
+        json!({"buffer": {"length": n}})
+    }
+    fn response(ok: Value, error: Value) -> Value {
+        json!({"response": {"ok": ok, "error": error}})
+    }
+
+    // Each rule of compatibility for functions: removed and added; the access either way; the
+    // number of parameters; a parameter renamed, widened (a buffer, a string, a list) or
+    // narrowed; a result narrowed or widened, a response with a side `none`, a tuple with other
+    // fields; a result that the type checker leaves to Clarinet, within the old or beyond it.
+    #[test]
+    fn the_rules_for_functions() {
+        let p = |name: &str, ty: Value| json!({"name": name, "type": ty});
+        let ascii = |n: u64| json!({"string-ascii": {"length": n}});
+        let list = |n: u64| json!({"list": {"type": "uint128", "length": n}});
+        let ok = |ty: Value| response(ty, json!("uint128"));
+        let old = faces(
+            json!([
+                function("gone", "public", json!([]), ok(json!("bool"))),
+                function(
+                    "pay",
+                    "public",
+                    json!([p("amount", json!("uint128"))]),
+                    ok(json!("bool"))
+                ),
+                function("look", "read_only", json!([]), ok(json!("bool"))),
+                function(
+                    "hash",
+                    "public",
+                    json!([p("data", buff(32)), p("memo", ascii(10)), p("ids", list(5))]),
+                    ok(buff(64))
+                ),
+                function(
+                    "narrow",
+                    "public",
+                    json!([p("data", buff(32))]),
+                    ok(buff(32))
+                ),
+                function(
+                    "info",
+                    "read_only",
+                    json!([]),
+                    response(json!("bool"), json!("none"))
+                ),
+                function(
+                    "pair",
+                    "read_only",
+                    json!([]),
+                    ok(json!({"tuple": [{"name": "a", "type": "bool"}]}))
+                ),
+                function(
+                    "left",
+                    "read_only",
+                    json!([]),
+                    ok(json!({"string-ascii": {"length": 32}}))
+                ),
+                function(
+                    "bound",
+                    "read_only",
+                    json!([]),
+                    ok(json!({"string-ascii": {"length": 5}}))
+                ),
+                function("open", "read_only", json!([]), ok(json!("uint128"))),
+                function(
+                    "beyond",
+                    "read_only",
+                    json!([]),
+                    ok(json!({"string-ascii": {"length": 5}}))
+                ),
+                function("helper", "private", json!([]), json!("bool")),
+            ]),
+            json!([]),
+            json!([]),
+        );
+        let new = faces(
+            json!([
+                function(
+                    "pay",
+                    "read_only",
+                    json!([p("amount", json!("uint128"))]),
+                    ok(json!("bool"))
+                ),
+                function("look", "public", json!([]), ok(json!("bool"))),
+                function(
+                    "hash",
+                    "public",
+                    json!([
+                        p("bytes", buff(64)),
+                        p("memo", ascii(20)),
+                        p("ids", list(10))
+                    ]),
+                    ok(buff(32))
+                ),
+                function(
+                    "narrow",
+                    "public",
+                    json!([p("data", buff(16)), p("more", json!("bool"))]),
+                    ok(buff(64))
+                ),
+                function(
+                    "info",
+                    "read_only",
+                    json!([]),
+                    response(json!("bool"), json!("uint128"))
+                ),
+                function(
+                    "pair",
+                    "read_only",
+                    json!([]),
+                    ok(json!({"tuple": [{"name": "b", "type": "bool"}]}))
+                ),
+                function(
+                    "left",
+                    "read_only",
+                    json!([]),
+                    ok(json!({"unknown": {"string-ascii": {"length": 10}}}))
+                ),
+                function(
+                    "bound",
+                    "read_only",
+                    json!([]),
+                    ok(json!({"unknown": {"string-ascii": {"length": 40}}}))
+                ),
+                function("open", "read_only", json!([]), ok(json!({"unknown": null}))),
+                function(
+                    "beyond",
+                    "read_only",
+                    json!([]),
+                    ok(json!({"unknown": buff(9)}))
+                ),
+                function("burn", "public", json!([]), ok(json!("bool"))),
+                function(
+                    "helper",
+                    "private",
+                    json!([p("x", json!("int128"))]),
+                    json!("int128")
+                ),
+            ]),
+            json!([]),
+            json!([]),
+        );
+        let found = classed(&old, &new, &options(None));
+        let rows: Vec<&str> = found.iter().map(|(row, _)| row.as_str()).collect();
+        assert_eq!(
+            rows,
+            [
+                "function burn added compatible",
+                "function gone removed breaking",
+                "function beyond result breaking",
+                "function hash parameter compatible",
+                "function hash parameter compatible",
+                "function hash parameter compatible",
+                "function hash result compatible",
+                "function info result breaking",
+                "function left result compatible",
+                "function look access breaking",
+                "function narrow parameters breaking",
+                "function narrow result breaking",
+                "function pair result breaking",
+                "function pay access breaking",
+            ]
+        );
+        let text = |row: &str| &found.iter().find(|(r, _)| r == row).unwrap().1;
+        assert_eq!(
+            text("function burn added compatible"),
+            "the function `burn`, which the old has not"
+        );
+        assert_eq!(
+            text("function gone removed breaking"),
+            "the function `gone`, which the new has not"
+        );
+        assert_eq!(
+            text("function pay access breaking"),
+            "the function `pay`: public in the old, read-only in the new"
+        );
+        assert_eq!(found[3].1, "the function `hash`: the parameter 1, `data: Buff<32>` in the old, `bytes: Buff<64>` in the new");
+        assert_eq!(
+            text("function narrow parameters breaking"),
+            "the function `narrow`: `(data: Buff<32>)` in the old, `(data: Buff<16>, more: bool)` in the new"
+        );
+        assert_eq!(text("function hash result compatible"), "the function `hash`: the result, `Result<Buff<64>, uint>` in the old, `Result<Buff<32>, uint>` in the new");
+        assert_eq!(
+            text("function beyond result breaking"),
+            "the function `beyond`: the result, `Result<Ascii<5>, uint>` in the old, `Result<Buff<9>, uint>` in the new; the type checker leaves it to Clarinet, within `Buff<9>`"
+        );
+        // A parameter narrowed, one at a time; a response whose error side was `none`, narrowed.
+        let mut narrowed = new.clone();
+        narrowed["functions"][3]["args"] = json!([p("data", buff(16))]);
+        narrowed["functions"][4]["outputs"]["type"] = response(json!("bool"), json!("none"));
+        let mut widened = old.clone();
+        widened["functions"][5]["outputs"]["type"] = response(json!("bool"), json!("uint128"));
+        let rows: Vec<String> = classed(&widened, &narrowed, &options(None))
+            .into_iter()
+            .map(|(row, _)| row)
+            .filter(|row| row.contains("narrow ") || row.contains("info "))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "function info result compatible",
+                "function narrow parameter breaking",
+                "function narrow result breaking"
+            ]
+        );
+        // The private functions, compared for a conversion: no caller calls them.
+        let whole = Options {
+            private_functions: true,
+            ..options(None)
+        };
+        let private: Vec<(String, String)> = classed(&old, &new, &whole)
+            .into_iter()
+            .filter(|(row, _)| row.contains("helper"))
+            .collect();
+        assert_eq!(
+            private
+                .iter()
+                .map(|(row, _)| row.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "function helper parameters compatible",
+                "function helper result compatible"
+            ]
+        );
+        let mut public = old.clone();
+        public["functions"][11]["access"] = json!("public");
+        let access: Vec<String> = classed(&old, &public, &whole)
+            .into_iter()
+            .map(|(row, _)| row)
+            .collect();
+        assert_eq!(access, ["function helper access compatible"]);
+        let access: Vec<String> = classed(&public, &old, &whole)
+            .into_iter()
+            .map(|(row, _)| row)
+            .collect();
+        assert_eq!(access, ["function helper access breaking"]);
+    }
+
+    // Maps, variables, constants and tokens: removed, added, of another type; a variable become
+    // a constant; a constant renamed to the spelling of Lucid, with the advice of `@name`, or
+    // compared under the name that a conversion gave it.
+    #[test]
+    fn the_rules_for_storage_constants_and_tokens() {
+        let var = |name: &str, ty: &str, access: &str| json!({"name": name, "type": ty, "access": access});
+        let map = |name: &str, key: Value, value: Value| json!({"name": name, "key": key, "value": value});
+        let old = faces(
+            json!([]),
+            json!([
+                var("total", "uint128", "variable"),
+                var("owner", "principal", "variable"),
+                var("gone", "bool", "variable"),
+                var("err-x", "uint128", "constant"),
+                var("LIMIT", "uint128", "constant"),
+                var("CAP", "uint128", "constant")
+            ]),
+            json!([
+                map("balances", json!("principal"), json!("uint128")),
+                map("keys", json!("uint128"), json!("bool")),
+                map("old", json!("uint128"), json!("bool"))
+            ]),
+        );
+        let mut new = faces(
+            json!([]),
+            json!([
+                var("total", "int128", "variable"),
+                var("owner", "principal", "constant"),
+                var("fresh", "bool", "variable"),
+                var("ERR_X", "uint128", "constant"),
+                var("LIMIT", "int128", "constant")
+            ]),
+            json!([
+                map(
+                    "balances",
+                    json!("principal"),
+                    json!({"tuple": [{"name": "amount", "type": "uint128"}]})
+                ),
+                map("keys", json!("int128"), json!("bool")),
+                map("added", json!("uint128"), json!("bool"))
+            ]),
+        );
+        new["fungible_tokens"] = json!([{"name": "silver"}]);
+        new["non_fungible_tokens"] = json!([{"name": "ape", "type": "int128"}]);
+        let found = classed(&old, &new, &options(None));
+        let rows: Vec<&str> = found.iter().map(|(row, _)| row.as_str()).collect();
+        assert_eq!(
+            rows,
+            [
+                "constant CAP removed compatible",
+                "constant err-x renamed compatible",
+                "variable fresh added compatible",
+                "variable gone removed breaking",
+                "constant LIMIT type compatible",
+                "variable owner access breaking",
+                "variable total type breaking",
+                "map added added compatible",
+                "map old removed breaking",
+                "map balances type breaking",
+                "map keys type breaking",
+                "token gold removed breaking",
+                "token silver added compatible",
+                "token ape type breaking",
+            ]
+        );
+        let text = |row: &str| &found.iter().find(|(r, _)| r == row).unwrap().1;
+        assert_eq!(
+            text("constant err-x renamed compatible"),
+            "the constant `err-x`, `ERR_X` in the new: write `@name(\"err-x\")` before it to keep the old name"
+        );
+        assert_eq!(
+            text("variable owner access breaking"),
+            "the variable `owner`: a variable in the old, a constant in the new"
+        );
+        assert_eq!(
+            text("map balances type breaking"),
+            "the map `balances`: `Map<principal, uint>` in the old, `Map<principal, { amount: uint }>` in the new"
+        );
+        assert_eq!(
+            text("token ape type breaking"),
+            "the token `ape`: `uint` in the old, `int` in the new"
+        );
+        // A conversion: the constant under the name that the import gave it is the same.
+        let renamed = [("err-x".to_owned(), "ERR_X".to_owned())];
+        let conversion = Options {
+            renamed: Some(&renamed),
+            ..options(None)
+        };
+        assert!(!classed(&old, &new, &conversion)
+            .iter()
+            .any(|(row, _)| row.contains("err-x") || row.contains("ERR_X")));
+    }
+
+    // The traits that each side implements, when both are known: one removed or added is
+    // compatible, the functions classing what a caller sees; a trait of the same deployer matches
+    // its id.
+    #[test]
+    fn the_rules_for_traits() {
+        let source =
+            "(impl-trait 'SP000000000000000000002Q6VF78.sip-010.ft)\n(impl-trait .traits.owned)\n\
+                      (define-public (f) (ok true))\n;; (impl-trait .no.comment)\n";
+        let address = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM";
+        assert_eq!(
+            implemented(source, Some(address)),
+            [
+                "SP000000000000000000002Q6VF78.sip-010.ft".to_owned(),
+                format!("{address}.traits.owned")
+            ]
+        );
+        assert_eq!(
+            implemented(source, None),
+            ["SP000000000000000000002Q6VF78.sip-010.ft", ".traits.owned"]
+        );
+        let empty = faces(json!([]), json!([]), json!([]));
+        let old: &'static [String] = Vec::leak(implemented(source, Some(address)));
+        let new: &'static [String] =
+            Vec::leak(vec![".traits.owned".into(), ".traits.burnable".into()]);
+        let rows: Vec<String> = classed(&empty, &empty, &options(Some((old, new))))
+            .into_iter()
+            .map(|(row, _)| row)
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "trait SP000000000000000000002Q6VF78.sip-010.ft removed compatible",
+                "trait .traits.burnable added compatible"
+            ]
+        );
+        assert!(classed(&empty, &empty, &options(None)).is_empty());
+    }
+
+    // A conversion of the deployed contract: its interface compared, not its bytes; `converted`
+    // (4) with no change, `different` (2) with each change classed; its text and its JSON.
+    #[test]
+    fn a_conversion_is_verified_by_its_interface() {
+        let id = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.token";
+        let deployed = fetched("(define-constant err-x (err u1))\n", "Clarity2");
+        let compiled = "(define-constant ERR_X (err u1))\n";
+        let converted =
+            Report::converted(id, "token", &deployed, compiled, vec![], docs::Mode::None);
+        assert_eq!(
+            (converted.verdict, converted.verdict.status()),
+            (Verdict::Converted, 4)
+        );
+        assert_eq!(
+            converted.text("lucid.json", false),
+            format!(
+                "{id}: converted: `token` of lucid.json, imported from it, has its interface, each \
+                 constant under the name that the import gave it; a conversion is Clarity written by \
+                 lucidc, not the bytes deployed, which are not compared: compare their behaviour by \
+                 running the same calls on both"
+            )
+        );
+        let json: Value = serde_json::from_str(&converted.json()).unwrap();
+        assert_eq!(
+            [
+                &json["verdict"],
+                &json["first_difference"],
+                &json["interface_differs"],
+                &json["converted"],
+                &json["interface_changes"],
+                &json["bytes"]
+            ],
+            [
+                &json!("converted"),
+                &Value::Null,
+                &json!(false),
+                &json!(true),
+                &json!([]),
+                &json!({"deployed": 33, "compiled": 33})
+            ]
+        );
+        let pay = |ty: &str| {
+            function(
+                "pay",
+                "public",
+                json!([{"name": "amount", "type": ty}]),
+                response(json!("bool"), json!("uint128")),
+            )
+        };
+        let old = faces(json!([pay("uint128")]), json!([]), json!([]));
+        let new = faces(
+            json!([
+                pay("int128"),
+                function(
+                    "burn",
+                    "public",
+                    json!([]),
+                    response(json!("bool"), json!("uint128"))
+                )
+            ]),
+            json!([]),
+            json!([]),
+        );
+        let options = Options {
+            private_functions: true,
+            renamed: Some(&[]),
+            traits: None,
+            sides: ("deployed contract", "Lucid"),
+        };
+        let found = changes(&old, &new, &options);
+        let different =
+            Report::converted(id, "token", &deployed, compiled, found, docs::Mode::None);
+        assert_eq!(
+            (different.verdict, different.verdict.status()),
+            (Verdict::Different, 2)
+        );
+        assert_eq!(
+            different.text("lucid.json", false),
+            format!(
+                "{id}: different: `token` of lucid.json, imported from it, does not have its \
+                 interface; a conversion is Clarity written by lucidc, not the bytes deployed, which \
+                 are not compared\ncompatible: the function `burn`, which the deployed contract has \
+                 not\nbreaking: the function `pay`: the parameter 1, `amount: uint` in the deployed \
+                 contract, `amount: int` in the Lucid"
+            )
+        );
+        let json: Value = serde_json::from_str(&different.json()).unwrap();
+        let classes: Vec<(&Value, &Value)> = (json["interface_changes"].as_array().unwrap().iter())
+            .map(|c| (&c["name"], &c["class"]))
+            .collect();
+        assert_eq!(
+            classes,
+            [
+                (&json!("burn"), &json!("compatible")),
+                (&json!("pay"), &json!("breaking"))
+            ]
+        );
+        assert_eq!(
+            [&json["verdict"], &json["interface_differs"]],
+            [&json!("different"), &json!(true)]
+        );
+    }
+
+    // The report of `lucidc abi diff`: the verdict, its status, the JSON and the text.
+    #[test]
+    fn an_abi_report_gives_the_verdict() {
+        let side = |input: &str, kind| Side {
+            input: input.into(),
+            kind,
+            contract: None,
+        };
+        let old = faces(
+            json!([function(
+                "pay",
+                "public",
+                json!([]),
+                response(json!("bool"), json!("uint128"))
+            )]),
+            json!([]),
+            json!([]),
+        );
+        let same = AbiReport::new(
+            (side("old.json", "interface"), &old, None),
+            (side("new.json", "interface"), &old, None),
+        );
+        assert_eq!((same.verdict, same.verdict.status()), (AbiVerdict::Same, 0));
+        assert_eq!(same.text(), "old.json → new.json: same\nthe traits implemented are not compared: an interface file does not say them");
+        let mut added = old.clone();
+        let burn = function(
+            "burn",
+            "public",
+            json!([]),
+            response(json!("bool"), json!("uint128")),
+        );
+        added["functions"].as_array_mut().unwrap().push(burn);
+        let traits = Some(vec![]);
+        let compatible = AbiReport::new(
+            (
+                side(
+                    "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.token",
+                    "deployed",
+                ),
+                &old,
+                traits.clone(),
+            ),
+            (side("src/Token.luc", "lucid"), &added, traits.clone()),
+        );
+        assert_eq!(
+            (compatible.verdict, compatible.verdict.status()),
+            (AbiVerdict::Compatible, 3)
+        );
+        assert_eq!(
+            compatible.text(),
+            "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.token → src/Token.luc: compatible\ncompatible: the function `burn`, which the old has not"
+        );
+        let breaking = AbiReport::new(
+            (side("a.json", "interface"), &added, None),
+            (side("b.json", "interface"), &old, None),
+        );
+        assert_eq!(
+            (breaking.verdict, breaking.verdict.status()),
+            (AbiVerdict::Breaking, 2)
+        );
+        let json: Value = serde_json::from_str(&breaking.json()).unwrap();
+        assert_eq!(
+            json,
+            json!({"schema": 1, "type": "abi-diff", "compiler": VERSION,
+                "old": {"input": "a.json", "kind": "interface", "contract": null},
+                "new": {"input": "b.json", "kind": "interface", "contract": null},
+                "verdict": "breaking",
+                "changes": [{"item": "function", "name": "burn", "change": "removed", "class": "breaking",
+                    "text": "the function `burn`, which the new has not", "old": added["functions"][1], "new": null}],
+                "traits": {"compared": false}})
         );
     }
 
@@ -934,7 +1987,7 @@ mod tests {
                  {{\"manifest\":\"none\",\"identical_with\":null}},\"bytes\":{{\"deployed\":23,\
                  \"compiled\":23}},\"deployed\":{{\"clarity_version\":\"Clarity7\",\"epoch\":\
                  \"Epoch41\",\"publish_height\":12}},\"first_difference\":null,\
-                 \"interface_differs\":false}}"
+                 \"interface_differs\":false,\"converted\":false,\"interface_changes\":null}}"
             )
         );
         assert_eq!(

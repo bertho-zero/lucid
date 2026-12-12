@@ -507,12 +507,19 @@ impl Scope {
         let mut values = BTreeMap::new();
         let mut constants = BTreeMap::new();
         let mut codes = BTreeSet::new();
+        // The constants copied with an imported one, which no doc names: only the chain of names
+        // goes through them (`const ERR_X = ERR_BASE;`, `ERR_BASE` hidden).
+        let mut hidden = BTreeSet::new();
         let mut add = |n: &Name| names.push((n.text.clone(), n.clarity()));
         if !module.library {
             add(&module.name);
         }
         for d in &module.decls {
             if matches!(d.origin, Origin::Hidden { .. }) {
+                if let DeclKind::Const(n, _, value) = &d.kind {
+                    hidden.insert(n.text.clone());
+                    values.insert(n.text.clone(), value);
+                }
                 continue;
             }
             match &d.kind {
@@ -585,7 +592,7 @@ impl Scope {
         }
         // A constant whose value is `err(…)`, or the name of such a constant; one whose value is
         // an integer, or the name of such a constant.
-        for name in values.keys() {
+        for name in values.keys().filter(|n| !hidden.contains(*n)) {
             let mut current = name;
             let mut error = false;
             for _ in 0..values.len() {

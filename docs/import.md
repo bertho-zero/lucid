@@ -214,7 +214,8 @@ Before it writes anything, the import compiles the project as `lucidc build` doe
 Then, in the folder:
 
 - `lucidc build` has Clarinet validate the project, and writes the Clarity to `contracts/`. Expect warnings on the code that the import kept as the original wrote it: a migrated `as-contract`, for instance, reports `all-assets-unsafe` ([Warnings](warnings.md)).
-- That Clarity is Clarity 7 written by lucidc, not the original's text. Compare their behaviour: run the tests of the original against both, or the same calls in a simnet. `lucidc verify` does not do this: it compares a deployed contract with the project that built it.
+- That Clarity is Clarity 7 written by lucidc, not the original's text. Compare their behaviour: run the tests of the original against both, or the same calls in a simnet.
+- `lucidc verify SP….vault` checks the interface again at any later commit: `converted` while it is the original's, `different` with each change once an edit changes it ([Verifying a deployed contract](project.md#verifying-a-deployed-contract)). It does not compare behaviour.
 - Read each `// lucidc import:` comment against the line of the original that it stands for; `notes`, in the [report as JSON](#the-report-as-json), gives both lines.
 - `lucidc deps check` compares `deps/` with the node.
 

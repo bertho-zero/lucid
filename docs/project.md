@@ -1,6 +1,6 @@
 # Building a project
 
-A project is a manifest, `lucid.json`, that lists the contracts written in Lucid and the Clarity contracts they call. This page starts a project, builds and checks it, compiles a contract alone, adds dependencies, verifies a deployed contract, and reads the diagnostics.
+A project is a manifest, `lucid.json`, that lists the contracts written in Lucid and the Clarity contracts they call. This page starts a project, builds and checks it, compiles a contract alone, adds dependencies, verifies a deployed contract, compares two interfaces of a contract, and reads the diagnostics.
 
 ## Starting a project
 
@@ -204,7 +204,7 @@ $ lucidc deps check
 1 dependency of lucid.json, as deployed
 ```
 
-`lucidc deps add`, `lucidc deps check`, `lucidc verify` and `lucidc import` are the only commands that use the network, through `curl`. A build reads the files, and names the command that fetches a missing one.
+`lucidc deps add`, `lucidc deps check`, `lucidc verify`, `lucidc import` and `lucidc abi diff` are the only commands that use the network, through `curl`. A build reads the files, and names the command that fetches a missing one.
 
 The [playground](https://bertho-zero.github.io/lucid/playground/) fetches the same way, from your browser: *Add dependency* writes what `lucidc deps add` writes, and *Call it from Lucid*, in *New project*, fetches a contract into a new project for the run panel to call. Its simnet starts empty, not from the state of the contract on chain.
 
@@ -224,6 +224,7 @@ The verdict is also the exit status:
 | `identical` | 0 | The deployed source is the compiled Clarity, byte for byte, deployed in Clarity 7 |
 | `equivalent` | 3 | The same code, comments, whitespace and the commas of tuples aside. It behaves the same, but each call that loads the contract pays for its length: the command says how many bytes more or fewer it costs |
 | `different` | 2 | Another program, or the same text deployed in another version of Clarity. The command names the first definition that differs, and says whether the interface differs too |
+| `converted` | 4 | A conversion of the deployed contract, which its first line names: its interface is the deployed one, and its bytes are not compared |
 
 Only `identical` is a success; an error exits with 1. The verdict is that of the compiler that runs, so run the one that the manifest pins: any other refuses the project ([Pinning the compiler](#pinning-the-compiler)).
 
@@ -237,6 +238,15 @@ identical with "doc_comments": "full"; the manifest says "none"
 
 Set that mode in `lucid.json` to get `identical`.
 
+A contract converted by `lucidc import` starts with `// Imported from SP….vault.`. Verified against that id, its bytes are not compared: they are Clarity that lucidc wrote, never the original's. Its interface is compared with the deployed one, as the import compared them, each constant under the name that the import gave it ([Importing a Clarity contract](import.md#checking-the-import)):
+
+```text
+$ lucidc verify SP….vault
+SP….vault: converted: `vault` of lucid.json, imported from it, has its interface, each constant under the name that the import gave it; a conversion is Clarity written by lucidc, not the bytes deployed, which are not compared: compare their behaviour by running the same calls on both
+```
+
+Once an edit changes its interface, the verdict is `different`, and each change is listed with its class, `breaking` or `compatible`, as `lucidc abi diff` classes it ([Comparing two interfaces](#comparing-two-interfaces)). Neither verdict says that the two contracts behave the same: run the same calls on both.
+
 `--message-format json` writes the verdict as one JSON object on standard output, `{"schema":1,"type":"verify",…}`:
 
 | Key | Content |
@@ -248,8 +258,68 @@ Set that mode in `lucid.json` to get `identical`.
 | `deployed` | What the node gave: `clarity_version`, `epoch`, `publish_height` |
 | `first_difference` | `definition`, `deployed_line`, `compiled_line`, or `null` |
 | `interface_differs` | Whether the interface differs |
+| `converted` | Whether the contract is a conversion of the deployed one, verified by its interface |
+| `interface_changes` | For a conversion, each change of its interface, as `lucidc abi diff` gives it; `null` otherwise |
 
 An error is written as the JSON diagnostics of every command, on standard error ([Diagnostics as JSON](#diagnostics-as-json)).
+
+## Comparing two interfaces
+
+`lucidc abi diff OLD NEW` says whether NEW can stand wherever OLD stood: whether the contracts and the transactions that call OLD still work with NEW. Run it before deploying a new version of a contract:
+
+```text
+$ lucidc abi diff SP….token src/Token.luc
+SP….token → src/Token.luc: compatible
+compatible: the function `mint`, which the old has not
+compatible: the function `deposit`: the parameter 1, `memo: Buff<32>` in the old, `memo: Buff<64>` in the new
+compatible: the function `tag`: the result, `Result<Ascii<10>, uint>` in the old, `Result<Ascii<3>, uint>` in the new
+```
+
+Each side is one of:
+
+| Side | What is compared |
+|---|---|
+| `ADDRESS.name` | The deployed contract: the interface that the node serves, and the traits that its source implements. The node is found as for `lucidc verify`, or given by `--api URL` |
+| `FILE.json` | An interface in Clarinet's format, such as the one that `lucidc deps add` writes beside a dependency. It does not say the traits, which are then not compared |
+| `FILE.luc` | The contract of the project of `--manifest` (default `lucid.json`) whose source is that file, compiled as `lucidc build` compiles it, Clarinet apart; a file that the manifest does not list is compiled alone |
+
+A Clarity source is refused: it does not give the result types of its functions, so give its interface.
+
+A change is breaking when a caller of OLD may fail on NEW. The rule is the one by which Clarity 7 checks that a contract conforms to a trait: a parameter may take more, a result may give less.
+
+| Change | Class |
+|---|---|
+| A public or read-only function removed, or its access changed, either way | breaking |
+| Another number of parameters, or a parameter that no longer takes what it took | breaking |
+| A result that the old type does not admit | breaking |
+| A map, a variable or a token removed; the type of a map, a variable or a non-fungible token changed; a variable become a constant, or the reverse | breaking |
+| An item added; a parameter renamed or widened; a result narrowed | compatible |
+| A constant removed, renamed or of another type | compatible |
+| A trait that the contract no longer declares | compatible |
+
+- **An access changed breaks callers either way.** A transaction cannot call a read-only function, and a read-only function cannot call a public one.
+- **No caller reaches a private function or a constant.** No other contract and no transaction can call a private function or read a constant. A constant renamed to its Lucid spelling, `err-no-interest` to `ERR_NO_INTEREST`, is reported with the way to keep its name: `@name("err-no-interest")` before it ([Naming](naming.md)).
+- **A trait declared is a claim.** Clarity 7 admits a contract where a trait is expected by the signatures of its functions, whether it declares the trait or not. A trait no longer declared is reported; whether its functions still conform is what their own changes say.
+- **The values of the constants are not compared**: no interface holds them. An error renumbered is invisible here; the reference of `lucidc doc` shows it ([The reference of a project](#the-reference-of-a-project)).
+
+The verdict is also the exit status:
+
+| Verdict | Exit status | What it means |
+|---|---|---|
+| `same` | 0 | The same interface |
+| `compatible` | 3 | Only compatible changes |
+| `breaking` | 2 | At least one breaking change |
+
+An error exits with 1. A step of continuous integration that refuses only a breaking change tests for 2.
+
+`--message-format json` writes one object on standard output, `{"schema":1,"type":"abi-diff",…}`:
+
+| Key | Content |
+|---|---|
+| `old`, `new` | Each side: `input`, as given; `kind`, `deployed`, `interface` or `lucid`; `contract`, the id deployed or the contract of the Lucid source, or `null` |
+| `verdict`, `compiler` | The verdict, and the version of lucidc |
+| `changes` | Each change: `item` (`function`, `map`, `variable`, `constant`, `token` or `trait`), `name`, `change` (`removed`, `added`, `access`, `parameters`, `parameter`, `result`, `type` or `renamed`), `class`, `text`, and the item on each side, `old` and `new`, in Clarinet's format |
+| `traits` | `compared`: whether both sides say the traits that they implement |
 
 ## Error messages
 

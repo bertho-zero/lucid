@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 344 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 351 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,397 names that the compiler resolves designates the same declaration in the index of the language server.
@@ -146,6 +146,17 @@ The project commands do what [Building a project](project.md) says. The suite ch
 - A body changed is `different`, 2, at the line of its definition in each text, the interface the same; a parameter added, in a project built for it, gives an interface that differs too; the same text in Clarity 3 is `different`.
 - A contract that the node does not have, a manifest that pins another compiler, a project that does not compile and four arguments refused exit with 1.
 - Under `--message-format json`, a verdict is one object on standard output, and an error the JSON diagnostic of every command.
+- A contract in Clarity 2, its constants in kebab-case, imported by its id with `lucidc import`, is `converted`, 4, its interface compared and not its bytes. A function added to its Lucid makes it `different`, 2, with one compatible change, and a parameter narrowed with one breaking change. Without its first line, or converted from its file, it is compared by its bytes; converted into a project at its id, it is `converted`.
+
+### Interfaces compared
+
+`lucidc abi diff` is tested against a node copied on disk too: `tests/abidiff.mjs` builds a token that implements a trait, with Clarinet, deploys it with the interface that the simnet gives, and compares it with versions of its Lucid.
+
+- A version with a function added, a parameter widened and a result narrowed is `compatible`, exit status 3, each change listed. Clarinet agrees: a contract that calls the old version through a trait of its functions accepts the new one (`clarinet check`).
+- A version with a function removed, an access changed, the value of a map changed and a token removed is `breaking`, 2, with its four changes, and the trait that it no longer declares listed as compatible. Alone, a function removed, a parameter narrowed and a result widened are each refused by `clarinet check` where the trait of the old version is expected (`invalid signature for method`). A public function become read-only is accepted there, and refused as a transaction by the simnet. The trait no longer declared, the functions kept, is `compatible`, 3, and a contract that calls through that trait accepts it: Clarity 7 checks the signatures, not the declaration.
+- The old version given as its interface file gives the same changes, but for the trait, which an interface file does not say; two deployed versions compared the other way round give the reverse changes, each breaking.
+- The 14 ports of the corpus against the interfaces of their originals, which the simnet gives: 7 `same`, and 7 `compatible` by 37 constants renamed to their Lucid spelling and nothing else.
+- Eight errors exit with 1: a contract that the node does not have, a Clarity source, a side missing, a side that is neither an id, an interface nor a Lucid source, a Lucid source missing or that does not compile, a file that is no interface, a command that is none. Under `--message-format json`, the verdict is one object, and an error a JSON diagnostic.
 
 ### The reference of a contract
 
@@ -384,7 +395,7 @@ The suite also refuses the 8 lines that cannot be published, at their position, 
 
 The output shown in the guide is the output of the compiler. `tests/docs.mjs` compiles every Lucid program of README.md, SPEC.md and docs/, and compares it with the Clarity, the diagnostics or the reference shown next to it; a program shown without diagnostics must compile without a warning ([Documentation snippets](testing.md#documentation-snippets)). In this edition, the 32 pages hold 118 programs compiled, two of them a test file built with its contract, 8 refused as shown, 57 programs not shown whose diagnostics are, and 2 files that others import; 172 forms of Clarity, 68 blocks of diagnostics, two of them as JSON, and 1 reference written by `lucidc doc` are compared exactly; 10 examples of [Formatting](formatting.md) are formatted as shown; 1 fragment is not compiled.
 
-Not checked, and counted with their reason: 1 block of errors of the command line, the 2 Clarity contracts that [Importing a Clarity contract](import.md) imports, the failure that [Properties and invariants](properties.md) shows, which `tests/properties.mjs` checks, and 65 blocks of commands, transcripts, grammar, JSON, YAML, TOML, Lua and TypeScript. Among them are the outputs of `lucidc build` and `lucidc build --check`, whose paths are absolute; those of `lucidc deps add`, `lucidc deps check` and `lucidc verify`, which read the network; the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks; and the TypeScript and the JSON of [Testing a project](guide-testing.md), which `tests/vitest.mjs` runs ([Testing a project](#testing-a-project)).
+Not checked, and counted with their reason: 1 block of errors of the command line, the 2 Clarity contracts that [Importing a Clarity contract](import.md) imports, the failure that [Properties and invariants](properties.md) shows, which `tests/properties.mjs` checks, and 67 blocks of commands, transcripts, grammar, JSON, YAML, TOML, Lua and TypeScript. Among them are the outputs of `lucidc build` and `lucidc build --check`, whose paths are absolute; those of `lucidc deps add`, `lucidc deps check`, `lucidc verify` and `lucidc abi diff`, which read the network; the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks; and the TypeScript and the JSON of [Testing a project](guide-testing.md), which `tests/vitest.mjs` runs ([Testing a project](#testing-a-project)).
 
 ## Coverage matrix
 

@@ -546,14 +546,6 @@ pub fn functions(module: &Module, interface: &Json) -> Vec<Function> {
     out
 }
 
-// The first line of a contract converted by `lucidc import` names the deployed contract it comes
-// from, `// Imported from SP….vault.`: that id. A conversion of a file names no id.
-pub fn converted_from(source: &str) -> Option<String> {
-    let line = source.lines().next()?;
-    let id = line.strip_prefix("// Imported from ")?.strip_suffix('.')?;
-    names::contract_id(id).then(|| id.to_owned())
-}
-
 impl Reference {
     // The reference of a contract analysed; `root`, the folder that its file is written from
     // (that of the manifest).
@@ -567,7 +559,7 @@ impl Reference {
             name: a.name.clone(),
             contract: module.name.to_string(),
             file: file.display().to_string(),
-            converted_from: converted_from(&a.source),
+            converted_from: crate::import::project::provenance_id(&a.source),
             doc: module.doc.as_ref().map(Text::read),
             implements: program.implements.clone(),
             init: (module.decls.iter())
@@ -1624,6 +1616,10 @@ mod tests {
     // The reference of the first file of `files`, a contract, the others files it imports, read
     // from the texts given; with its analysis, for the hover.
     fn reference(files: &[(&str, &str)]) -> Reference {
+        let (analysed, root) = analysed(files);
+        Reference::of(&analysed, &root)
+    }
+    fn analysed(files: &[(&str, &str)]) -> (Analysed, std::path::PathBuf) {
         let root = std::path::absolute("lucid-reference-test").unwrap();
         let mut modules = Modules::default();
         for (name, text) in files {
@@ -1631,10 +1627,40 @@ mod tests {
         }
         let path = root.join(files[0].0);
         let parsed = crate::Parsed::load(path, None, &mut modules, Stage::Cli).unwrap();
-        let analysed = crate::analysis::analyse(vec![parsed], &[], &[], 7, None, &modules.sources)
-            .unwrap_or_else(|e| panic!("{:?}", e.0));
+        let mut analysed =
+            crate::analysis::analyse(vec![parsed], &[], &[], 7, None, &modules.sources)
+                .unwrap_or_else(|e| panic!("{:?}", e.0));
         assert!(analysed[0].errors.is_empty(), "{:?}", analysed[0].errors);
-        Reference::of(&analysed[0], &root)
+        (analysed.remove(0), root)
+    }
+
+    // An imported error constant that names a constant copied with it (`ERR_X = ERR_BASE`, only
+    // `ERR_X` imported) is an error constant: the chain goes through the copy. `@error ERR_X` is
+    // no warning, and the function returns it.
+    #[test]
+    fn an_error_constant_named_through_a_copy() {
+        let errors = "const ERR_BASE = err(1u);\nconst ERR_X = ERR_BASE;\n";
+        let contract = "import { ERR_X } from \"./Errors.luc\";\ncontract E {\n    /// @error ERR_X\n    \
+                        public fn f(n: uint): Result<bool, uint> {\n        require(n > 0, ERR_X);\n        \
+                        return ok(true);\n    }\n}\n";
+        let (a, root) = analysed(&[("E.luc", contract), ("Errors.luc", errors)]);
+        let warnings: Vec<&str> = a.warnings.iter().map(|w| w.message.as_str()).collect();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let r = Reference::of(&a, &root);
+        let f = r.functions[0].errors.as_ref().unwrap();
+        assert_eq!(
+            (f.constants.as_slice(), f.complete),
+            (&["ERR_X".to_owned()][..], true)
+        );
+        let rows: Vec<(&str, Vec<&str>)> = (r.errors.iter())
+            .map(|e| {
+                (
+                    e.name.as_str(),
+                    e.returned_by.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(rows, [("ERR_BASE", vec![]), ("ERR_X", vec!["f"])]);
     }
 
     const ERRORS: &str = "const BASE = 400u;\n/// A shared error.\nconst ERR_SHARED = err(BASE);\n";

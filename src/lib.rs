@@ -1,9 +1,9 @@
 // The compiler of Lucid. The feature `cli`, on by default, adds the command line (`main`), Clarinet
 // (`validate`), the build of a project on disk, the language server and the network; without it,
-// the library is the stages of Lucid, the manifest of a project (`manifest`), what `deps add` and
-// `verify` decide (`fetch`, `verify`), the core of `import` (v0.17), what Clarinet reports, read
-// and placed (`clarinet`), the formatter (`fmt`, but its command), the hover and the completion
-// (`ide`): the playground's WebAssembly.
+// the library is the stages of Lucid, the manifest of a project (`manifest`), what `deps add`,
+// `verify` and `abi diff` decide (`fetch`, `verify`), the core of `import` (v0.17), what Clarinet
+// reports, read and placed (`clarinet`), the formatter (`fmt`, but its command), the hover and the
+// completion (`ide`): the playground's WebAssembly.
 #![cfg_attr(not(feature = "cli"), allow(dead_code, unused_imports))]
 mod analysis;
 mod ast;
@@ -67,6 +67,7 @@ Usage: lucidc INPUT.luc [OPTIONS]
        lucidc deps add ADDRESS.name [--api URL] | lucidc deps check [--api URL]
        lucidc verify ADDRESS.name [--contract NAME] [--api URL] [--manifest lucid.json]
                      [--message-format human|json]
+       lucidc abi diff OLD NEW [--manifest lucid.json] [--api URL] [--message-format human|json]
        lucidc import ADDRESS.name | FILE.clar [--out DIR | --into lucid.json] [--keep-names]
                      [--allow-abi-change] [--message-format human|json]
        lucidc test [--manifest lucid.json] [--runs N] [--seed N] [--bail] [--regr] [--rv PATH]
@@ -86,6 +87,8 @@ errors: see `lucidc doc --help`.
 `lucidc deps check` compares them with the network: see `lucidc deps --help`.
 `lucidc verify` compares a deployed contract with the Clarity that the project compiles:
 see `lucidc verify --help`.
+`lucidc abi diff` compares two interfaces of a contract, deployed, in a file or in Lucid,
+and says whether the changes break its callers: see `lucidc abi --help`.
 `lucidc import` writes a Lucid project from a Clarity contract, deployed or in a file, or
 converts it into a project: see `lucidc import --help`.
 `lucidc test` runs the properties and the invariants of a project's test files with
@@ -606,8 +609,8 @@ fn message_format(args: &[String]) -> Result<(), Failure> {
     }
     Ok(())
 }
-// The exit status of a command that succeeds: 0, but for `lucidc verify` (v0.17), whose verdict
-// is its status.
+// The exit status of a command that succeeds: 0, but for `lucidc verify` (v0.17) and `lucidc abi
+// diff` (v0.21), whose verdict is their status.
 #[cfg(feature = "cli")]
 fn run() -> std::result::Result<ExitCode, Failure> {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -634,6 +637,9 @@ fn run() -> std::result::Result<ExitCode, Failure> {
     }
     if args.next_if(|a| a == "verify").is_some() {
         return deps::verify(args).map(ExitCode::from);
+    }
+    if args.next_if(|a| a == "abi").is_some() {
+        return deps::abi(args).map(ExitCode::from);
     }
     if args.next_if(|a| a == "new").is_some() {
         return done(new::run(args));

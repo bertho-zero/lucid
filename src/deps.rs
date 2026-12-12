@@ -1,12 +1,12 @@
 // `lucidc deps add` and `lucidc deps check` (v0.15, step 15c-1): the Clarity dependencies of a
 // project, fetched from a Stacks node. They are the only commands of the compiler that use the
-// network, with `lucidc verify` and `lucidc import` (v0.17), through curl, which `lucidc` runs as
-// it runs Clarinet; `build`, `check` and `lsp` read the files that they write. What they decide,
-// the node, the checks of its answers, what remains to fetch and what is written, is fetch.rs,
-// which the playground shares (v0.16, step 16b-3), and the verdict of `verify` is verify.rs; here
-// are the network and the disk.
+// network, with `lucidc verify` and `lucidc import` (v0.17) and `lucidc abi diff` (v0.21), through
+// curl, which `lucidc` runs as it runs Clarinet; `build`, `check` and `lsp` read the files that
+// they write. What they decide, the node, the checks of its answers, what remains to fetch and
+// what is written, is fetch.rs, which the playground shares (v0.16, step 16b-3), and the verdicts
+// of `verify` and `abi diff` are verify.rs; here are the network and the disk.
 use crate::diagnostics::{Diagnostic, Format, Stage};
-use crate::{docs, fetch, manifest, names, verify, Failure};
+use crate::{docs, fetch, import, manifest, names, verify, Failure};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,9 +31,9 @@ their files: the source byte for byte, the interface or the epoch and version, t
 a contract recorded as not deployed, it checks that the node still does not have. It
 writes nothing, and fails on a difference.
 
-These commands, `lucidc verify` and `lucidc import` are the only ones that use the
-network: they run curl, which must be in the PATH. The other commands read the files that
-they write.
+These commands, `lucidc verify`, `lucidc import` and `lucidc abi diff` are the only ones
+that use the network: they run curl, which must be in the PATH. The other commands read the
+files that they write.
 
 Options:
   --api URL        the node: https://… (default: https://api.hiro.so for an SP or SM
@@ -335,7 +335,13 @@ The verdict, on standard output, and the exit status:
                  runtime. When another mode of `doc_comments` gives the bytes deployed,
                  it says so
   different   2  the first definition that differs, and whether the interface differs
-                 too; the same text deployed in another version of Clarity is different
+                 too; the same text deployed in another version of Clarity is different.
+                 For a conversion, each change of its interface, breaking or compatible
+                 as `lucidc abi diff` classes it
+  converted   4  a conversion of the deployed contract by `lucidc import`, whose first
+                 line, `// Imported from ADDRESS.name.`, names it: its interface is the
+                 deployed one, each constant under the name that the import gave it. Its
+                 bytes are not compared: lucidc wrote them, not the deployer
 An error exits with 1: a contract that the node does not have, the network, a project that
 does not compile, the pin.
 
@@ -354,8 +360,10 @@ Options:
   -h, --help       print this help";
 
 // `lucidc verify ADDRESS.name` (v0.17, step 17b): the contract of the project compiled, the
-// deployed one fetched, and the verdict printed; its exit status, 0, 3 or 2 (verify.rs, `Verdict`).
-// The project compiles before anything is asked of the node: its errors and the pin cost no request.
+// deployed one fetched, and the verdict printed; its exit status, 0, 3, 2 or 4 (verify.rs,
+// `Verdict`). The project compiles before anything is asked of the node: its errors and the pin
+// cost no request. A conversion of the deployed contract (v0.21), whose first line names it, is
+// compared by its interface, as the import's check compares it.
 pub fn verify(mut args: impl Iterator<Item = String>) -> Result<u8, Failure> {
     let cli = |message: String| Stage::Cli.fail(message);
     let mut id = None;
@@ -428,9 +436,22 @@ pub fn verify(mut args: impl Iterator<Item = String>) -> Result<u8, Failure> {
         )));
     }
     let manifest_mode = setup.emission;
-    let (clarity, interface) = compiled(&setup, &name)?;
+    let contract = compiled(&setup, &name)?;
+    let (clarity, interface) = (contract.built.program.text, contract.interface);
     let (base, served, body) = ask(&id, api.as_deref()).map_err(cli)?;
     let deployed = fetch::read(&id, &base, served, body.as_deref()).map_err(cli)?;
+    let shown = path.display().to_string();
+    if import::project::provenance_id(&contract.source).as_deref() == Some(id.as_str()) {
+        let sides = ("deployed contract", "Lucid");
+        let changes = import::project::interface_changes(&interface, &deployed.interface, sides);
+        let report =
+            verify::Report::converted(&id, &name, &deployed, &clarity, changes, manifest_mode);
+        match format {
+            Format::Json => println!("{}", report.json()),
+            Format::Human => println!("{}", report.text(&shown, setup.pinned)),
+        }
+        return Ok(report.verdict.status());
+    }
     let mut report = verify::Report::new(
         &id,
         &name,
@@ -448,21 +469,21 @@ pub fn verify(mut args: impl Iterator<Item = String>) -> Result<u8, Failure> {
                 continue;
             }
             setup.emission = mode;
-            if compiled(&setup, &name).is_ok_and(|(other, _)| other == deployed.source) {
+            if compiled(&setup, &name).is_ok_and(|c| c.built.program.text == deployed.source) {
                 report.identical_with(mode);
             }
         }
     }
     match format {
         Format::Json => println!("{}", report.json()),
-        Format::Human => println!("{}", report.text(&path.display().to_string(), setup.pinned)),
+        Format::Human => println!("{}", report.text(&shown, setup.pinned)),
     }
     Ok(report.verdict.status())
 }
 
 // The contract `name` of the project of `setup`, compiled as `lucidc build` compiles it, Clarinet
-// apart: its Clarity, and its interface as the type checker infers it.
-fn compiled(setup: &manifest::Setup, name: &str) -> Result<(String, Value), Failure> {
+// apart: its source, its Clarity, and its interface as the type checker infers it.
+fn compiled(setup: &manifest::Setup, name: &str) -> Result<crate::Contract, Failure> {
     let mut modules = crate::modules::Modules::default();
     let parsed = crate::gathered(manifest::read(setup, &mut modules))?;
     let contracts = crate::compile(
@@ -477,5 +498,222 @@ fn compiled(setup: &manifest::Setup, name: &str) -> Result<(String, Value), Fail
         .into_iter()
         .find(|c| c.name == name)
         .expect("a contract of the manifest");
-    Ok((contract.built.program.text, contract.interface))
+    Ok(contract)
+}
+
+pub const ABI_HELP: &str = "Usage: lucidc abi diff OLD NEW [--manifest lucid.json] [--api URL]
+                       [--message-format human|json]
+
+Compares two interfaces of a contract, to tell whether NEW can stand wherever OLD stood.
+Each side is one of:
+  ADDRESS.name  a deployed contract: the interface that the node serves, and the traits
+                that its source implements
+  FILE.json     an interface in Clarinet's format, as a node serves it or as `lucidc deps
+                add` writes it beside a dependency; it does not say the traits
+  FILE.luc      the contract of the project of the manifest whose source is that file,
+                compiled as `lucidc build` compiles it, Clarinet apart, or the file alone
+                when the manifest does not list it: the interface that the type checker
+                infers, and the traits that it implements
+A Clarity source does not give the result types of its functions: give its interface.
+
+A change is breaking when a caller of OLD may fail on NEW: a public or read-only function
+removed, its access changed, another number of parameters, a parameter whose new type does
+not take what the old took, a result that the old type does not admit; a map, a variable or
+a token removed or of another type. An item added, a parameter renamed or widened and a
+result narrowed are compatible, and so is every change of a constant, which no other
+contract nor transaction reads, and a trait no longer declared, since Clarity 7 admits a
+contract where a trait is expected by the signatures of its functions alone. Private
+functions are not compared.
+
+The verdict, on standard output, then each change with its class, and the exit status:
+  same        0  the same interface
+  compatible  3  compatible changes only
+  breaking    2  a breaking change
+An error exits with 1.
+
+`lucidc abi diff` uses the network for a deployed contract, as `lucidc deps` does, through
+curl.
+
+Options:
+  --manifest PATH  the manifest of the project of a FILE.luc (default: lucid.json)
+  --api URL        the node: https://… (default: https://api.hiro.so for an SP or SM
+                   address, https://api.testnet.hiro.so for ST or SN), or file://… for a
+                   copy of its answers on disk
+  --message-format FORMAT
+                   human (the default), or json: the verdict as one JSON object on
+                   standard output, an error as the JSON diagnostics of every command
+  -h, --help       print this help";
+
+// A side of `lucidc abi diff`, as given.
+enum Given {
+    Deployed(String),
+    Interface(PathBuf),
+    Lucid(PathBuf),
+}
+// Its interface, and its traits when it says them.
+type Read = (verify::Side, Value, Option<Vec<String>>);
+
+// `lucidc abi diff OLD NEW` (v0.21): both sides read, the sources of Lucid compiled before
+// anything is asked of the node, and the verdict printed; its exit status, 0, 3 or 2 (verify.rs,
+// `AbiVerdict`).
+pub fn abi(mut args: impl Iterator<Item = String>) -> Result<u8, Failure> {
+    let cli = |message: String| Stage::Cli.fail(message);
+    let command = args.next().unwrap_or_default();
+    match command.as_str() {
+        "" | "-h" | "--help" => {
+            println!("{ABI_HELP}");
+            return Ok(0);
+        }
+        "diff" => {}
+        _ => {
+            return Err(cli(format!(
+                "unknown command `abi {command}`: `lucidc abi diff OLD NEW`"
+            )))
+        }
+    }
+    let mut sides = vec![];
+    let mut api = None;
+    let mut manifest = None;
+    let mut format = Format::Human;
+    while let Some(arg) = args.next() {
+        let mut value = || {
+            args.next()
+                .ok_or_else(|| cli(format!("expected a value for {arg}")))
+        };
+        match arg.as_str() {
+            "--api" => api = Some(value()?),
+            "--manifest" => manifest = Some(PathBuf::from(value()?)),
+            // Read before the other arguments too (main.rs, `message_format`).
+            "--message-format" => format = Format::parse(&value()?).map_err(cli)?,
+            "-h" | "--help" => {
+                println!("{ABI_HELP}");
+                return Ok(0);
+            }
+            _ if sides.len() < 2 && !arg.starts_with('-') => sides.push(arg),
+            _ => return Err(cli(format!("unknown argument for abi diff `{arg}`"))),
+        }
+    }
+    if let Some(api) = &api {
+        if !api.starts_with("https://") && !api.starts_with("file://") {
+            return Err(cli(format!(
+                "--api takes the URL of a node, https://…, not `{api}`"
+            )));
+        }
+    }
+    let [old, new] = <[String; 2]>::try_from(sides).map_err(|_| {
+        cli(
+            "`lucidc abi diff` takes two sides, OLD and NEW: each a deployed contract, \
+             ADDRESS.name, an interface, FILE.json, or a Lucid source, FILE.luc"
+                .into(),
+        )
+    })?;
+    let given = |arg: &str| -> Result<Given, Failure> {
+        if names::contract_id(arg) {
+            return Ok(Given::Deployed(arg.to_owned()));
+        }
+        match Path::new(arg).extension().and_then(|e| e.to_str()) {
+            Some("luc") => Ok(Given::Lucid(arg.into())),
+            Some("json") => Ok(Given::Interface(arg.into())),
+            Some("clar") => Err(cli(format!(
+                "{arg}: a Clarity source does not give the result types of its functions: give \
+                 its interface, FILE.json"
+            ))),
+            _ => Err(cli(format!(
+                "`{arg}` is neither the id of a deployed contract, ADDRESS.name, nor an \
+                 interface, FILE.json, nor a Lucid source, FILE.luc"
+            ))),
+        }
+    };
+    let (old, new) = ((given(&old)?, old), (given(&new)?, new));
+    // The sources of Lucid first, then the files, then the node.
+    let mut read: [Option<Read>; 2] = [None, None];
+    for pass in 0..3 {
+        for (i, (side, input)) in [&old, &new].into_iter().enumerate() {
+            let done = match (pass, side) {
+                (0, Given::Lucid(file)) => lucid(input, file, manifest.as_deref())?,
+                (1, Given::Interface(file)) => interface(input, file)?,
+                (2, Given::Deployed(id)) => deployed(id, api.as_deref()).map_err(cli)?,
+                _ => continue,
+            };
+            read[i] = Some(done);
+        }
+    }
+    let [Some(old), Some(new)] = read else {
+        unreachable!("each side read")
+    };
+    let report = verify::AbiReport::new((old.0, &old.1, old.2), (new.0, &new.1, new.2));
+    match format {
+        Format::Json => println!("{}", report.json()),
+        Format::Human => println!("{}", report.text()),
+    }
+    Ok(report.verdict.status())
+}
+// A deployed contract: the interface that the node serves, and the traits of its source.
+fn deployed(id: &str, api: Option<&str>) -> Result<Read, String> {
+    let contract = fetch(id, api)?;
+    let deployer = id.split_once('.').map(|(address, _)| address);
+    let traits = verify::implemented(&contract.source, deployer);
+    let side = verify::Side {
+        input: id.to_owned(),
+        kind: "deployed",
+        contract: Some(id.to_owned()),
+    };
+    Ok((side, contract.interface, Some(traits)))
+}
+// An interface in Clarinet's format; it does not say the traits.
+fn interface(input: &str, file: &Path) -> Result<Read, Failure> {
+    let text = read(file)?;
+    let value = serde_json::from_str::<Value>(&text)
+        .ok()
+        .filter(|v| v["functions"].is_array())
+        .ok_or_else(|| {
+            Stage::Project.fail(format!(
+                "{input}: not an interface in Clarinet's format, which lists the `functions` of \
+                 the contract"
+            ))
+        })?;
+    let side = verify::Side {
+        input: input.to_owned(),
+        kind: "interface",
+        contract: None,
+    };
+    Ok((side, value, None))
+}
+// A Lucid source: the contract of the manifest whose source it is, compiled in its project, or
+// the file alone when no manifest lists it; the interface that the type checker infers, and the
+// traits that its Clarity implements. A contract deployed at its id implements those of its
+// deployer under it.
+fn lucid(input: &str, file: &Path, manifest: Option<&Path>) -> Result<Read, Failure> {
+    let canonical = |p: &Path| fs::canonicalize(p).ok();
+    let wanted = fs::canonicalize(file).map_err(|e| Stage::Cli.fail(format!("{input}: {e}")))?;
+    let path = manifest.map_or_else(|| PathBuf::from("lucid.json"), Path::to_owned);
+    let mut found = None;
+    if manifest.is_some() || path.exists() {
+        let text = read(&path)?;
+        let setup = manifest::setup(&path, &text, None, false)?;
+        let named = (setup.contracts.iter())
+            .find(|(_, source)| canonical(source).as_ref() == Some(&wanted))
+            .map(|(name, _)| name.clone());
+        if let Some(name) = named {
+            found = Some(compiled(&setup, &name)?);
+        }
+    }
+    let contract = match found {
+        Some(contract) => contract,
+        None => {
+            let mut modules = crate::modules::Modules::default();
+            let version = crate::clarity_version(crate::EPOCH).expect("the target");
+            let (contracts, ..) =
+                crate::compile_input(file, None, vec![], version, docs::Mode::None, &mut modules)?;
+            contracts.into_iter().next().expect("the input")
+        }
+    };
+    let deployer = contract.name.split_once('.').map(|(address, _)| address);
+    let traits = verify::implemented(&contract.built.program.text, deployer);
+    let side = verify::Side {
+        input: input.to_owned(),
+        kind: "lucid",
+        contract: Some(contract.name.clone()),
+    };
+    Ok((side, contract.interface, Some(traits)))
 }

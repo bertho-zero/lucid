@@ -1091,7 +1091,9 @@ fn originals(
 ) -> Vec<serde_json::Value> {
     for (out, c) in built.iter_mut().zip(contracts) {
         let first = modules.sources.read(&c.path).ok();
-        let id = first.as_deref().and_then(reference::converted_from);
+        let id = first
+            .as_deref()
+            .and_then(crate::import::project::provenance_id);
         let Some(id) = id else { continue };
         let path = match setup.deps.iter().find(|(name, _)| *name == id) {
             Some((_, source)) => source.with_extension("json"),

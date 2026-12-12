@@ -29,6 +29,7 @@
 use super::{import, Constant, Dependency, Imported, Input, Kind, Refusal};
 use crate::analysis::Sources;
 use crate::diagnostics::{Diagnostic, Severity, Stage};
+use crate::verify::Change;
 use crate::{fetch, manifest, names, types, verify, Failure};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -801,30 +802,45 @@ fn provenance(original: &Original, mut imported: Imported) -> Imported {
     imported
 }
 
+// The deployed contract that a Lucid source was converted from, which its first line names:
+// `// Imported from SP….vault.`; `None` for a conversion of a file, or another first line.
+pub fn provenance_id(source: &str) -> Option<String> {
+    let line = source.lines().next()?;
+    let id = line.strip_prefix("// Imported from ")?.strip_suffix('.')?;
+    names::contract_id(id).then(|| id.to_owned())
+}
+
 // Whether the interface `lucid` that the type checker gives of a contract converted by the import
 // is still the interface `original` of the contract it was converted from (step 17l), as the
-// import's check compares them (D12): each constant of the original under its own name, or under
-// the spelling of Lucid that the import gives it, `ERR_TOO_BIG` for `err-too-big`. The playground
-// computes it at each build, so that it says it only while it is true.
+// import's check compares them (D12). The playground computes it at each build, so that it says
+// it only while it is true.
 pub fn same_interface(lucid: &Value, original: &Value) -> bool {
+    interface_changes(lucid, original, ("original", "Lucid")).is_empty()
+}
+// The changes of the interface `lucid` from the interface `original` of the contract it was
+// converted from, private functions included, each constant of the original under its own name,
+// or under the spelling of Lucid that the import gives it, `ERR_TOO_BIG` for `err-too-big`;
+// `sides`, what the words call each one (verify.rs, `changes`).
+pub fn interface_changes(lucid: &Value, original: &Value, sides: (&str, &str)) -> Vec<Change> {
     let published = |name: &str| {
         (lucid["variables"].as_array().into_iter().flatten())
             .any(|v| v["name"] == name && v["access"] == "constant")
     };
-    let renamed: Vec<Constant> = (original["variables"].as_array().into_iter().flatten())
+    let renamed: Vec<(String, String)> = (original["variables"].as_array().into_iter().flatten())
         .filter(|v| v["access"] == "constant")
         .filter_map(|v| {
             let name = v["name"].as_str()?;
             let spelling = super::constant_of(name);
-            (!published(name) && published(&spelling)).then(|| Constant {
-                clarity: name.to_owned(),
-                lucid: spelling.clone(),
-                published: spelling,
-                taken: None,
-            })
+            (!published(name) && published(&spelling)).then(|| (name.to_owned(), spelling))
         })
         .collect();
-    differences(lucid, original, &renamed).is_empty()
+    let options = verify::Options {
+        private_functions: true,
+        renamed: Some(&renamed),
+        traits: None,
+        sides,
+    };
+    verify::changes(original, lucid, &options)
 }
 
 // The manifest, as `lucidc new` lays one out: the pin, the target, `out_dir`, the contract, and
@@ -909,14 +925,18 @@ fn compiled(
 // own, or the spelling of Lucid it renamed it to (`err-not-found`, `ERR_NOT_FOUND`), so that a
 // constant renamed matches its original and nothing else.
 fn differences(lucid: &Value, original: &Value, renamed: &[Constant]) -> Vec<String> {
-    let mut theirs = original.clone();
-    for v in theirs["variables"].as_array_mut().into_iter().flatten() {
-        let name = v["name"].as_str().unwrap_or_default();
-        let published = renamed.iter().find(|c| c.clarity == name);
-        if let Some(c) = published.filter(|_| v["access"] == "constant") {
-            v["name"] = c.published.as_str().into();
-        }
-    }
+    let renamed: Vec<(String, String)> = (renamed.iter())
+        .map(|c| (c.clarity.clone(), c.published.clone()))
+        .collect();
+    let options = verify::Options {
+        private_functions: true,
+        renamed: Some(&renamed),
+        traits: None,
+        sides: ("original", "Lucid"),
+    };
+    let mut changes = verify::changes(original, lucid, &options);
+    // One difference by item: a function whose parameters and result changed is one.
+    changes.dedup_by(|a, b| (a.item, &a.name) == (b.item, &b.name));
     let shown = |ty: &Value| format!("`{}`", types::from_written(ty));
     let access = |a: &Value| a.as_str().unwrap_or_default().replace('_', "-");
     let parameters = |f: &Value| {
@@ -928,17 +948,22 @@ fn differences(lucid: &Value, original: &Value, renamed: &[Constant]) -> Vec<Str
             .collect();
         format!("`({})`", all.join(", "))
     };
-    let items = verify::interface_differences(lucid, &theirs);
-    items
+    changes
         .into_iter()
-        .map(|item| {
-            let what = format!("the {} `{}`", item.noun, item.name);
-            let (ours, theirs) = match (&item.compiled, &item.deployed) {
+        .map(|change| {
+            // A variable of the original that the Lucid declares a constant is a constant here.
+            let declared = change.new.as_ref().and_then(|n| n["access"].as_str());
+            let noun = match (change.item, declared) {
+                ("variable", Some("constant")) => "constant",
+                (item, _) => item,
+            };
+            let what = format!("the {noun} `{}`", change.name);
+            let (ours, theirs) = match (&change.new, &change.old) {
                 (None, _) => return format!("{what}, which the original has and the Lucid not"),
                 (_, None) => return format!("{what}, which the Lucid has and the original not"),
                 (Some(a), Some(b)) => (a, b),
             };
-            let (a, b) = match item.noun {
+            let (a, b) = match change.item {
                 "function" if ours["access"] != theirs["access"] => {
                     (access(&ours["access"]), access(&theirs["access"]))
                 }
@@ -1425,15 +1450,15 @@ mod tests {
                 &renamed
             ),
             [
-                "the variable `ZUSDC`, which the original has and the Lucid not",
-                "the variable `Z_USDC`, which the Lucid has and the original not",
+                "the constant `ZUSDC`, which the original has and the Lucid not",
+                "the constant `Z_USDC`, which the Lucid has and the original not",
             ]
         );
         assert_eq!(
             differences(&interface(&["ZUSDC", "ERR_X", "SBTC"]), &original, &renamed),
             [
-                "the variable `SBTC`, which the Lucid has and the original not",
-                "the variable `sBTC`, which the original has and the Lucid not",
+                "the constant `SBTC`, which the Lucid has and the original not",
+                "the constant `sBTC`, which the original has and the Lucid not",
             ]
         );
         // Computed again after the import (step 17l), by the same rule: each constant under its
@@ -1447,5 +1472,24 @@ mod tests {
             &original
         ));
         assert!(!same_interface(&interface(&["ZUSDC", "sBTC"]), &original));
+    }
+
+    // The deployed contract that a source was converted from, which its first line names; a
+    // conversion of a file, a source without the line, or a line that names no id, none.
+    #[test]
+    fn the_first_line_names_the_contract_converted() {
+        let id = "SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF.vault";
+        assert_eq!(
+            provenance_id(&format!("// Imported from {id}.\n\ncontract Vault {{}}\n")).as_deref(),
+            Some(id)
+        );
+        assert_eq!(provenance_id("// Imported from vault.clar.\n"), None);
+        assert_eq!(provenance_id("contract Vault {}\n"), None);
+        assert_eq!(provenance_id(&format!("\n// Imported from {id}.\n")), None);
+        assert_eq!(
+            provenance_id("// Imported from SP3TAX4GA66VA6NJDYKC67TS1E5GZ66V2ZQDQVAHF.\n"),
+            None
+        );
+        assert_eq!(provenance_id(&format!("// Imported from {id}\n")), None);
     }
 }

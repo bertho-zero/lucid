@@ -14,7 +14,13 @@
 //   - errors (exit 1): a contract that the node does not have, a manifest that pins another
 //     compiler, a project that does not compile, an id that is none;
 //   - `--message-format json`: one object on standard output for a verdict, the JSON diagnostics
-//     on standard error for an error.
+//     on standard error for an error;
+//   - a conversion (v0.21): a contract of Clarity 2 with constants in kebab-case, deployed with
+//     the interface that the simnet gives and imported by its id, is `converted` (exit 4), its
+//     interface compared and not its bytes; a function added to the Lucid, `different` with one
+//     compatible change; a parameter narrowed, one breaking change; the first line removed, or a
+//     conversion of the file, the bytes compared; the conversion into a project at its id
+//     (`--into`), `converted`.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
@@ -191,7 +197,8 @@ try {
   assert.equal(same.status, 0);
   assert.deepEqual(same.out, {schema: 1, type: 'verify', id: id('token'), contract: 'token', verdict: 'identical', compiler: version,
     doc_comments: {manifest: 'none', identical_with: null}, bytes: {deployed: text.none.length, compiled: text.none.length},
-    deployed: {clarity_version: 'Clarity7', epoch: iface.epoch, publish_height: 50}, first_difference: null, interface_differs: false});
+    deployed: {clarity_version: 'Clarity7', epoch: iface.epoch, publish_height: 50}, first_difference: null, interface_differs: false,
+    converted: false, interface_changes: null});
   assert.equal(same.err, '');
   const full = json(['token-full', '--contract', 'token']);
   assert.equal(full.status, 3);
@@ -209,13 +216,102 @@ try {
   assert.deepEqual([diagnostic.type, diagnostic.severity, diagnostic.origin, diagnostic.message],
     ['diagnostic', 'error', 'cli', `\`${id('nowhere')}\` is not deployed: ${url} does not have it`]);
 
+  // A conversion: a contract of Clarity 2, deployed with the interface that the simnet gives,
+  // imported by its id; verified by its interface, each constant under the name that the import
+  // gave it.
+  const original = `;; A vault, in Clarity 2.
+(define-constant err-zero (err u100))
+(define-constant err-big (err u101))
+
+(define-data-var total uint u0)
+(define-map deposits principal uint)
+
+(define-private (twice (x uint)) (* x u2))
+
+(define-public (deposit (amount uint))
+  (begin
+    (asserts! (> amount u0) err-zero)
+    (asserts! (< amount u1000) err-big)
+    (map-set deposits tx-sender (twice amount))
+    (var-set total (+ (var-get total) amount))
+    (ok (var-get total))))
+
+(define-read-only (echo (memo (buff 32)))
+  (ok (len memo)))
+`;
+  const clarinetProject = join(temporary, 'original');
+  mkdirSync(join(clarinetProject, 'contracts'), {recursive: true});
+  mkdirSync(join(clarinetProject, 'settings'), {recursive: true});
+  writeFileSync(join(clarinetProject, 'settings', 'Devnet.toml'), readFileSync(join(root, 'corpus', 'Devnet.toml'), 'utf8'));
+  writeFileSync(join(clarinetProject, 'contracts', 'vault.clar'), original);
+  writeFileSync(join(clarinetProject, 'Clarinet.toml'), '[project]\nname = "original"\n\n[contracts.vault]\npath = "contracts/vault.clar"\nclarity_version = 2\nepoch = "3.0"\n');
+  const vaultFace = (await initSimnet(join(clarinetProject, 'Clarinet.toml'), true)).getContractsInterfaces().get(id('vault'));
+  assert.equal(vaultFace.clarity_version, 'Clarity2');
+  deploy('vault', original, vaultFace, 41);
+  const imported = run(['import', id('vault'), '--api', url, '--out', 'converted'], temporary);
+  assert.equal(imported.status, 0, imported.stderr);
+  const conversion = join(temporary, 'converted');
+  const lucid = readFileSync(join(conversion, 'src/Vault.luc'), 'utf8');
+  assert.ok(lucid.startsWith(`// Imported from ${id('vault')}.\n`) && lucid.includes('const ERR_ZERO = err(100);'), lucid);
+  const converted = verify(conversion, 'vault');
+  assert.equal(converted.status, 4, converted.stdout + converted.stderr);
+  assert.equal(converted.stdout, `${id('vault')}: converted: \`vault\` of lucid.json, imported from it, has its interface, each constant under the name that the import gave it; ` +
+    'a conversion is Clarity written by lucidc, not the bytes deployed, which are not compared: compare their behaviour by running the same calls on both\n');
+  const convertedJson = JSON.parse(verify(conversion, 'vault', '--message-format', 'json').stdout);
+  assert.deepEqual([convertedJson.verdict, convertedJson.converted, convertedJson.interface_changes, convertedJson.first_difference, convertedJson.interface_differs],
+    ['converted', true, [], null, false]);
+  assert.deepEqual(convertedJson.deployed, {clarity_version: 'Clarity2', epoch: 'Epoch30', publish_height: 41});
+  // Edited: a function added, compatible; a parameter narrowed, breaking.
+  const editLucid = text => writeFileSync(join(conversion, 'src/Vault.luc'), text);
+  const said = `${id('vault')}: different: \`vault\` of lucid.json, imported from it, does not have its interface; ` +
+    'a conversion is Clarity written by lucidc, not the bytes deployed, which are not compared\n';
+  const lastBrace = lucid.lastIndexOf('}');
+  editLucid(lucid.slice(0, lastBrace) + '\n    readonly fn extra(): uint {\n        return 1;\n    }\n}\n');
+  const extended = verify(conversion, 'vault');
+  assert.equal(extended.status, 2, extended.stderr);
+  assert.equal(extended.stdout, said + 'compatible: the function `extra`, which the deployed contract has not\n');
+  assert.ok(lucid.includes('echo(memo: Buff<32>)'), lucid);
+  editLucid(lucid.replace('echo(memo: Buff<32>)', 'echo(memo: Buff<16>)'));
+  const narrowed = verify(conversion, 'vault');
+  assert.equal(narrowed.status, 2, narrowed.stderr);
+  assert.equal(narrowed.stdout, said + 'breaking: the function `echo`: the parameter 1, `memo: Buff<32>` in the deployed contract, `memo: Buff<16>` in the Lucid\n');
+  const narrowedJson = JSON.parse(verify(conversion, 'vault', '--message-format', 'json').stdout);
+  assert.deepEqual([narrowedJson.verdict, narrowedJson.converted, narrowedJson.interface_differs, narrowedJson.first_difference], ['different', true, true, null]);
+  assert.deepEqual(narrowedJson.interface_changes.map(c => [c.item, c.name, c.change, c.class]), [['function', 'echo', 'parameter', 'breaking']]);
+  // Without its first line, the bytes are compared.
+  editLucid(lucid.slice(lucid.indexOf('\n\n') + 2));
+  const unmarked = verify(conversion, 'vault');
+  assert.equal(unmarked.status, 2, unmarked.stderr);
+  assert.match(unmarked.stdout, new RegExp(`^${id('vault')}: different from the Clarity that lucidc .* from \`define-constant err-zero\`: .*, and deployed in Clarity 2; the interface differs too, at the constant \`ERR_BIG\`\n`));
+  assert.equal(JSON.parse(verify(conversion, 'vault', '--message-format', 'json').stdout).converted, false);
+  // A conversion of the file: its first line names no id, and the bytes are compared.
+  writeFileSync(join(temporary, 'vault.clar'), original);
+  const fromFile = run(['import', 'vault.clar', '--clarity-version', '2', '--out', 'from-file'], temporary);
+  assert.equal(fromFile.status, 0, fromFile.stderr);
+  assert.ok(readFileSync(join(temporary, 'from-file/src/Vault.luc'), 'utf8').startsWith('// Imported from vault.clar.\n'));
+  const fileVerified = verify(join(temporary, 'from-file'), 'vault');
+  assert.equal(fileVerified.status, 2, fileVerified.stderr);
+  assert.match(fileVerified.stdout, /: different from the Clarity that lucidc /);
+  // Converted into a project at its id.
+  const into = join(temporary, 'into');
+  mkdirSync(join(into, 'src'), {recursive: true});
+  writeFileSync(join(into, 'lucid.json'), `{\n  "lucidc": "${version}",\n  "out_dir": "contracts",\n  "contracts": [\n    { "name": "main", "source": "src/Main.luc" }\n  ]\n}\n`);
+  writeFileSync(join(into, 'src/Main.luc'), `import vault from '${id('vault')};\n\ncontract Main {\n    public fn put(amount: uint): Result<uint, uint> {\n        return vault.deposit(amount);\n    }\n}\n`);
+  assert.equal(run(['deps', 'add', id('vault'), '--api', url], into).status, 0);
+  const moved = run(['import', id('vault'), '--api', url, '--into', 'lucid.json'], into);
+  assert.equal(moved.status, 0, moved.stderr);
+  const atId = verify(into, 'vault');
+  assert.equal(atId.status, 4, atId.stdout + atId.stderr);
+  assert.match(atId.stdout, new RegExp(`^${id('vault')}: converted: \`${id('vault')}\` of lucid\.json, imported from it, has its interface`));
+
   // The help, which the site and the top-level help list.
   const help = run(['verify', '--help']);
   assert.equal(help.status, 0);
   assert.match(help.stdout, /^Usage: lucidc verify ADDRESS\.name /);
   assert.match(run(['--help']).stdout, /\n {7}lucidc verify ADDRESS\.name /);
   console.log(`verify: identical, and under another name with --contract · equivalent from each mode of doc_comments, identical with another, and laid out by hand · ` +
-    'different: a body (the interface the same), a parameter (the interface too), the same text in Clarity 3 · not deployed, the pin, a compile error, 4 arguments refused · JSON');
+    'different: a body (the interface the same), a parameter (the interface too), the same text in Clarity 3 · not deployed, the pin, a compile error, 4 arguments refused · JSON · ' +
+    'a conversion of Clarity 2: converted, a function added (compatible), a parameter narrowed (breaking), its first line removed and a conversion of the file (the bytes compared), converted into a project at its id');
 } finally {
   rmSync(temporary, {recursive: true, force: true});
 }
