@@ -1,0 +1,6 @@
+// A token declared with `fungible` or `nonfungible`: refused with the declaration to write.
+// expected 5:5: error: a token is declared with `token`, its kind as its type: write `token gold: Fungible<1_000_000>`
+
+contract Invalid {
+    fungible gold: Token(max_supply: 1_000_000);
+}

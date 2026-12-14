@@ -275,8 +275,13 @@ fn members(
         if let Some(Target::Contract(contract)) = &d.goes {
             return functions(ws, path, contract);
         }
-        if matches!(d.kind, "map" | "fungible" | "nonfungible") {
-            return complete::storage_members(d.kind);
+        if d.kind == "map" {
+            return complete::storage_members("map");
+        }
+        // A token: fungible when its declaration says `Fungible`, which the index always gives.
+        if d.kind == "token" {
+            let fungible = d.ty.as_deref().is_some_and(|t| t.starts_with("Fungible"));
+            return complete::storage_members(if fungible { "fungible" } else { "nonfungible" });
         }
     }
     // The result of a function of a contract, `pox_5.get_pox_info().` (v0.15).

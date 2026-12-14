@@ -133,7 +133,7 @@ In a message, `_` stands for a side that Clarity cannot determine: `none` is a `
 
 `match` takes both cases of an optional, `some(v)` and `none`, or of a response, `ok(v)` and `err(e)`, and gives the value of the branch taken. The memo of a SIP-010 transfer is printed only when there is one:
 
-<!-- lucid context: const ERR_NOT_TOKEN_OWNER = err(4); fungible clarity_coin: Token; public fn mint(amount: uint): Result<bool, uint> { return clarity_coin.mint(amount, tx.sender); } -->
+<!-- lucid context: const ERR_NOT_TOKEN_OWNER = err(4); token clarity_coin: Fungible; public fn mint(amount: uint): Result<bool, uint> { return clarity_coin.mint(amount, tx.sender); } -->
 ```lucid
 public fn transfer(
     amount: uint,
@@ -204,7 +204,7 @@ The compiler checks the types of the whole contract before Clarinet sees it, and
 <!-- lucid program Vault.luc
 contract Vault {
     map balances: Map<principal, uint>;
-    fungible coin: Token;
+    token coin: Fungible;
     state total: uint = 0;
 
     readonly fn f(b: uint): Result<uint, uint> {

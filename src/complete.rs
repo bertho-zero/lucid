@@ -92,19 +92,8 @@ const BODY: &[&str] = &[
 ];
 // The words that start a declaration of a contract.
 const CONTRACT: &[&str] = &[
-    "public",
-    "readonly",
-    "private",
-    "fn",
-    "const",
-    "state",
-    "map",
-    "fungible",
-    "nonfungible",
-    "struct",
-    "type",
-    "trait",
-    "clarity",
+    "public", "readonly", "private", "fn", "const", "state", "map", "token", "struct", "type",
+    "trait", "clarity",
 ];
 // The words that start a file or a declaration of a module.
 const FILE: &[&str] = &["import", "contract", "const", "struct", "type"];
@@ -400,7 +389,10 @@ pub fn field(ty: &Ty, name: &str) -> Option<Ty> {
 pub fn storage_members(kind: &str) -> Vec<Item> {
     lower::storage_methods(kind)
         .into_iter()
-        .map(|name| Item::new(name, Kind::Method, Some(format!("{kind} method"))))
+        .map(|name| {
+            let of = if kind == "map" { "map" } else { "token" };
+            Item::new(name, Kind::Method, Some(format!("{of} method")))
+        })
         .collect()
 }
 // The keywords of a place, and in a function the roots. `init`: the contract has no `init { … }`
@@ -555,7 +547,7 @@ mod tests {
         for w in BODY.iter().chain(CONTRACT).chain(FILE) {
             assert!(
                 crate::names::RESERVED.contains(w)
-                    || ["state", "type", "import", "contract"].contains(w),
+                    || ["state", "type", "token", "import", "contract"].contains(w),
                 "{w}"
             );
         }

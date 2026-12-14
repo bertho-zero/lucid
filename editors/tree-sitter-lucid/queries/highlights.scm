@@ -21,7 +21,8 @@
   "Result"
   "Trait"
   "Map"
-  "Token"
+  "Fungible"
+  "NonFungible"
 ] @type.builtin
 (trait_type
   trait: (identifier) @type)
@@ -49,7 +50,6 @@
   name: (identifier) @constant)
 (pattern
   binding: (identifier) @variable)
-"max_supply" @property
 
 ; The context roots before a member: `tx.sender`, `block.height`, `stx.transfer(…)`,
 ; `contract.caller`, `chain.id`; since v0.14, `secp256k1.verify(…)`, `bitcoin.tx_output(…)`,
@@ -123,8 +123,7 @@
   "const"
   "state"
   "map"
-  "fungible"
-  "nonfungible"
+  "token"
   "let"
   "restrict"
   "assets"

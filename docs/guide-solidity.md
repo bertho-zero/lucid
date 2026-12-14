@@ -42,7 +42,7 @@ A `public fn` is an external function that may write; a `readonly fn` is a `view
 ```lucid
 const OWNER = tx.sender;
 
-fungible share: Token;
+token share: Fungible;
 
 init {
     share.mint(1_000_000, OWNER)?;

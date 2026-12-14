@@ -11,7 +11,7 @@ contract Aliases {
     state last: uint = 0;
     state base_uri: Ascii<256> = "ipfs://";
     map receipts: Map<principal, Receipt>;
-    nonfungible badge: Token<{ owner: principal, memo: Buff<34>? }>;
+    token badge: NonFungible<{ owner: principal, memo: Buff<34>? }>;
 
     trait notary {
         fn stamp(entry: { owner: principal, memo: Buff<34>? }): Result<uint, uint>;

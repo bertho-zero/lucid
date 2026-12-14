@@ -20,7 +20,7 @@ contract Collectible implements NftTrait {
     const BUYER_MISMATCH = err(405);
 
     /// The NFTs, identified from 1.
-    nonfungible artwork: Token<uint>;
+    token artwork: NonFungible<uint>;
     /// The identifier of the last NFT minted; 0 before the first.
     state last_id: uint = 0;
 

@@ -1454,9 +1454,9 @@ mod tests {
             /// A map.\n\
             map m: Map<uint, uint>;\n\
             /// A token.\n\
-            fungible coin: Token;\n\
+            token coin: Fungible;\n\
             /// An NFT.\n\
-            nonfungible art: Token<uint>;\n\
+            token art: NonFungible<uint>;\n\
             /// A struct.\n\
             struct S {\n\
             /// Field a.\n\

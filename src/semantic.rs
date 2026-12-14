@@ -49,7 +49,7 @@ fn classify(index: &Index, text: &str, u: &Use) -> Option<(u32, u32)> {
             let (t, modifiers) = match d.kind {
                 "parameter" => (kind("parameter"), 0),
                 "const" => (kind("variable"), READONLY),
-                "binding" | "state" | "map" | "fungible" | "nonfungible" => (kind("variable"), 0),
+                "binding" | "state" | "map" | "token" => (kind("variable"), 0),
                 "public fn" | "readonly fn" | "private fn" | "property" | "invariant" => {
                     (kind("function"), 0)
                 }

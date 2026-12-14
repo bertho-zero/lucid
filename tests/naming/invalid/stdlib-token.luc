@@ -2,7 +2,7 @@
 // expected 7:21: error: `coin.balanceOf`: write `coin.balance_of` (the standard library is written one way only, in snake_case)
 
 contract Invalid {
-    fungible coin: Token;
+    token coin: Fungible;
     readonly fn f(who: principal): uint {
         return coin.balanceOf(who);
     }

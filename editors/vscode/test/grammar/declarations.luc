@@ -37,12 +37,21 @@ contract Token implements Sip010, .traits::reader {
 //  ^^^ keyword.declaration.lucid
 //                ^^^ support.type.lucid
 //                    ^^^^^^^^^ support.type.primitive.lucid
-    fungible coin: Token(max_supply: 1_000u);
-//  ^^^^^^^^ keyword.declaration.lucid
-//                 ^^^^^ support.type.lucid
-//                       ^^^^^^^^^^ variable.other.property.lucid
-    nonfungible art: Token<uint>;
-//  ^^^^^^^^^^^ keyword.declaration.lucid
+    token coin: Fungible<1_000>;
+//  ^^^^^ keyword.declaration.lucid
+//        ^^^^ variable.other.definition.lucid
+//              ^^^^^^^^ support.type.lucid
+//                       ^^^^^ constant.numeric.integer.lucid
+    @name("Capped-Coin") token capped: Fungible<MAX_SUPPLY>;
+//                       ^^^^^ keyword.declaration.lucid
+//                             ^^^^^^ variable.other.definition.lucid
+//                                     ^^^^^^^^ support.type.lucid
+//                                              ^^^^^^^^^^ variable.other.constant.lucid
+    token art: NonFungible<uint>;
+//  ^^^^^ keyword.declaration.lucid
+//        ^^^ variable.other.definition.lucid
+//             ^^^^^^^^^^^ support.type.lucid
+//                         ^^^^ support.type.primitive.lucid
     struct Entry { owner: principal, `Raw_Field`: uint }
 //  ^^^^^^ keyword.declaration.struct.lucid
 //         ^^^^^ entity.name.type.lucid
@@ -94,6 +103,11 @@ contract Token implements Sip010, .traits::reader {
     }
     private fn init(): Result<bool, uint> {
 //             ^^^^ entity.name.function.lucid
+        let token: NonFungible = token.mint(Fungible);
+//          ^^^^^ variable.other.lucid
+//                 ^^^^^^^^^^^ entity.name.type.lucid
+//                               ^^^^^ variable.other.lucid
+//                                          ^^^^^^^^ entity.name.type.lucid
         return ok(true);
     }
 }

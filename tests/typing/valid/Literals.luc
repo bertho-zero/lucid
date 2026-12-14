@@ -20,8 +20,8 @@ contract Literals {
     state history: List<uint, 3> = [1, 2];
     map balances: Map<principal, uint>;
     map slots: Map<uint, Slot>;
-    fungible coin: Token(max_supply: 1_000_000);
-    nonfungible badge: Token<uint>;
+    token coin: Fungible<1_000_000>;
+    token badge: NonFungible<uint>;
 
     // Operators: the literal takes the type of the other operand.
     readonly fn operators(amount: uint, shift: int): uint {

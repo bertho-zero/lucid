@@ -1121,7 +1121,7 @@ impl Server {
                 "contract" => lsp::SymbolKind::CLASS,
                 "const" => lsp::SymbolKind::CONSTANT,
                 "state" => lsp::SymbolKind::VARIABLE,
-                "map" | "fungible" | "nonfungible" => lsp::SymbolKind::OBJECT,
+                "map" | "token" => lsp::SymbolKind::OBJECT,
                 "fn" => lsp::SymbolKind::FUNCTION,
                 "method" => lsp::SymbolKind::METHOD,
                 "trait" => lsp::SymbolKind::INTERFACE,
@@ -2415,6 +2415,91 @@ mod tests {
             "```lucid\nconst LIMIT: uint\n```\n\n`err(LIMIT)` is `(err u7)`, returned by `take`."
         );
         client.stop();
+    }
+
+    #[test]
+    fn a_token_shows_its_declaration_its_cap_and_its_methods() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "contract Mint {\n    /// The most units.\n    const MAX_SUPPLY = 1_000_000u;\n\n    \
+                    /// The coin.\n    token gold: Fungible<MAX_SUPPLY>;\n    token silver: Fungible<5_000>;\n    \
+                    token art: NonFungible<{ id: uint }>;\n\n    \
+                    readonly fn f(): uint {\n        return gold.total_supply() + silver.total_supply();\n    }\n}\n";
+        let mint = dir.path().join("Mint.luc");
+        fs::write(&mint, text).unwrap();
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
+        client.notify("textDocument/didOpen", opened(&mint, text));
+        client.diagnostics(&mint, |_| true);
+        let hover = |client: &mut Client, needle: &str, nth: usize| -> String {
+            let found = client.request("textDocument/hover", at(&mint, text, needle, nth, 0));
+            found["contents"]["value"].as_str().unwrap_or("").to_owned()
+        };
+        assert_eq!(
+            hover(&mut client, "gold", 1),
+            "```lucid\ntoken gold: Fungible<MAX_SUPPLY>\n```\n\nThe coin.\n\nSupply cap: \
+             `MAX_SUPPLY`, `1000000`."
+        );
+        assert_eq!(
+            hover(&mut client, "silver", 0),
+            "```lucid\ntoken silver: Fungible<5_000>\n```"
+        );
+        assert_eq!(
+            hover(&mut client, "art", 0),
+            "```lucid\ntoken art: NonFungible<{ id: uint }>\n```"
+        );
+        // The methods of each kind, after its name.
+        let methods = |client: &mut Client, edited: &str, version: i32| -> Vec<String> {
+            let source = text.replace("return gold.total_supply()", edited);
+            client.notify("textDocument/didChange", changed(&mint, version, &source));
+            let found = client.request(
+                "textDocument/completion",
+                at(&mint, &source, &edited[edited.len() - 4..], 0, 4),
+            );
+            (found.as_array().cloned().unwrap_or_default().iter())
+                .map(|i| {
+                    format!(
+                        "{} {}",
+                        i["label"].as_str().unwrap(),
+                        i["detail"].as_str().unwrap()
+                    )
+                })
+                .collect()
+        };
+        let fungible = methods(&mut client, "return gold.", 2);
+        assert!(
+            fungible.contains(&"total_supply token method".to_owned()),
+            "{fungible:?}"
+        );
+        let nonfungible = methods(&mut client, "return art.", 3);
+        assert!(
+            nonfungible.contains(&"owner_of token method".to_owned()),
+            "{nonfungible:?}"
+        );
+        assert!(
+            !nonfungible.iter().any(|m| m.starts_with("total_supply")),
+            "{nonfungible:?}"
+        );
+        // The outline.
+        client.notify("textDocument/didChange", changed(&mint, 4, text));
+        let symbols = client.request("textDocument/documentSymbol", document(&mint));
+        let children: Vec<String> = (symbols[0]["children"].as_array().unwrap().iter())
+            .map(|s| {
+                format!(
+                    "{} {}",
+                    s["detail"].as_str().unwrap(),
+                    s["name"].as_str().unwrap()
+                )
+            })
+            .collect();
+        assert_eq!(
+            children,
+            [
+                "const MAX_SUPPLY",
+                "token gold",
+                "token silver",
+                "token art",
+                "readonly f"
+            ]
+        );
     }
 
     #[test]

@@ -157,8 +157,7 @@ impl Index {
                 "const"
                     | "state"
                     | "map"
-                    | "fungible"
-                    | "nonfungible"
+                    | "token"
                     | "public fn"
                     | "readonly fn"
                     | "private fn"
@@ -168,10 +167,11 @@ impl Index {
             )
         })
     }
-    // What the hover shows below the functions and the constants of a contract, from its
-    // reference (v0.21): their docs, the errors of a function, the value of an error constant.
+    // What the hover shows below the functions, the constants and the tokens of a contract, from
+    // its reference (v0.21): their docs, the errors of a function, the value of an error
+    // constant, the constant that caps a token and its value.
     pub fn refer(&mut self, reference: &crate::reference::Reference) {
-        let named = ["const", "public fn", "readonly fn", "private fn"];
+        let named = ["const", "public fn", "readonly fn", "private fn", "token"];
         for d in self.declared.values_mut() {
             if let Some(text) = reference.hover(&d.name).filter(|_| named.contains(&d.kind)) {
                 d.doc = (!text.is_empty()).then(|| text.to_owned());
@@ -347,10 +347,15 @@ impl Walker<'_> {
             _ => None,
         };
         let ty = match (&d.kind, self.typed) {
+            // A fungible token as its declaration writes it, typed or not: `Fungible`,
+            // `Fungible<1_000_000>`, `Fungible<MAX_SUPPLY>`.
+            (DeclKind::Ft(_, cap), _) => Some(match cap {
+                Some(cap) => format!("Fungible<{}>", self.src.get(cap.at..cap.end).unwrap_or("…")),
+                None => "Fungible".to_owned(),
+            }),
             (DeclKind::Const(n, ..), Some(typed))
             | (DeclKind::State(n, ..), Some(typed))
             | (DeclKind::Map(n, ..), Some(typed))
-            | (DeclKind::Ft(n, _), Some(typed))
             | (DeclKind::Nft(n, _), Some(typed))
             | (DeclKind::Fn(_, n, ..), Some(typed)) => typed.declared.get(&n.clarity()).cloned(),
             _ => None,
@@ -433,8 +438,7 @@ impl Walker<'_> {
                     Const(..) => "const",
                     State(..) => "state",
                     Map(..) => "map",
-                    Ft(..) => "fungible",
-                    Nft(..) => "nonfungible",
+                    Ft(..) | Nft(..) => "token",
                     Fn(visibility, ..) => match visibility.as_str() {
                         "public" => "public fn",
                         "readonly" => "readonly fn",
@@ -979,8 +983,7 @@ pub fn symbols(module: &Module) -> Vec<Symbol> {
             Const(n, ..) => symbol(n, "const", d, vec![]),
             State(n, ..) => symbol(n, "state", d, vec![]),
             Map(n, ..) => symbol(n, "map", d, vec![]),
-            Ft(n, _) => symbol(n, "fungible", d, vec![]),
-            Nft(n, _) => symbol(n, "nonfungible", d, vec![]),
+            Ft(n, _) | Nft(n, _) => symbol(n, "token", d, vec![]),
             Fn(visibility, n, ..) => Symbol {
                 detail: Some(visibility.clone()),
                 ..symbol(n, "fn", d, vec![])

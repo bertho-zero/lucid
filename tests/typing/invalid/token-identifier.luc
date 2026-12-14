@@ -2,7 +2,7 @@
 // expected 7:29: error: argument `id` of `art.owner_of`: expected uint, found Ascii<3>
 
 contract Invalid {
-    nonfungible art: Token<uint>;
+    token art: NonFungible<uint>;
     readonly fn f(): principal? {
         return art.owner_of("one");
     }

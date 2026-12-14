@@ -317,7 +317,7 @@ const rejections = [
   ['readonly fn f(n: uint): uint? { return n[0]; }', 'n[0]', 'brackets read a map (`m[key]`) or an element of a list, a buffer or a string (`xs[i]`), but this value is of type uint'],
   ['readonly fn f(xs: List<uint, 3>, i: int): uint? { return xs[i]; }', 'i]; }', 'index of `xs[i]`: expected uint, found int'],
   ['readonly fn f(xs: List<uint, 3>): uint { return xs[0]; }', 'xs[0]', 'return type: `f` is declared to return uint, but this value is of type uint?; the value is optional'],
-  ['fungible coin: Token; readonly fn f(): uint? { return coin[0]; }', 'coin[0]', '`coin` is a token, not a value'],
+  ['token coin: Fungible; readonly fn f(): uint? { return coin[0]; }', 'coin[0]', '`coin` is a token, not a value'],
   // Effects: a function that writes is not applied from a readonly function (refused by
   // Clarinet until v0.12, by the type checker since step 12c).
   ['state n: uint = 0; private fn bump(x: uint): uint { n = n + x; return n; } readonly fn f(xs: List<uint, 3>): List<uint, 3> { return xs.map(bump); }', 'xs.map(bump)',

@@ -15,7 +15,7 @@ contract IouBondStx {
     /// Only caller of [mint] and [burn].
     const CONTROLLER = pool;
 
-    fungible bond_stx: Token;
+    token bond_stx: Fungible;
 
     // SIP-010
 

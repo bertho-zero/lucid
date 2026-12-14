@@ -525,11 +525,7 @@
         },
         {
           "type": "SYMBOL",
-          "name": "fungible_token_declaration"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "nonfungible_token_declaration"
+          "name": "token_declaration"
         },
         {
           "type": "SYMBOL",
@@ -1199,7 +1195,7 @@
         }
       ]
     },
-    "fungible_token_declaration": {
+    "token_declaration": {
       "type": "SEQ",
       "members": [
         {
@@ -1211,7 +1207,7 @@
         },
         {
           "type": "STRING",
-          "value": "fungible"
+          "value": "token"
         },
         {
           "type": "FIELD",
@@ -1224,10 +1220,6 @@
         {
           "type": "STRING",
           "value": ":"
-        },
-        {
-          "type": "STRING",
-          "value": "Token"
         },
         {
           "type": "CHOICE",
@@ -1237,98 +1229,79 @@
               "members": [
                 {
                   "type": "STRING",
-                  "value": "("
-                },
-                {
-                  "type": "STRING",
-                  "value": "max_supply"
-                },
-                {
-                  "type": "STRING",
-                  "value": ":"
-                },
-                {
-                  "type": "FIELD",
-                  "name": "max_supply",
-                  "content": {
-                    "type": "SYMBOL",
-                    "name": "_expression"
-                  }
+                  "value": "Fungible"
                 },
                 {
                   "type": "CHOICE",
                   "members": [
                     {
-                      "type": "STRING",
-                      "value": ","
+                      "type": "SEQ",
+                      "members": [
+                        {
+                          "type": "STRING",
+                          "value": "<"
+                        },
+                        {
+                          "type": "FIELD",
+                          "name": "supply_cap",
+                          "content": {
+                            "type": "CHOICE",
+                            "members": [
+                              {
+                                "type": "ALIAS",
+                                "content": {
+                                  "type": "PATTERN",
+                                  "value": "[0-9][0-9_]*"
+                                },
+                                "named": true,
+                                "value": "integer"
+                              },
+                              {
+                                "type": "SYMBOL",
+                                "name": "_name"
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "type": "STRING",
+                          "value": ">"
+                        }
+                      ]
                     },
                     {
                       "type": "BLANK"
                     }
                   ]
-                },
-                {
-                  "type": "STRING",
-                  "value": ")"
                 }
               ]
             },
             {
-              "type": "BLANK"
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "NonFungible"
+                },
+                {
+                  "type": "STRING",
+                  "value": "<"
+                },
+                {
+                  "type": "FIELD",
+                  "name": "identifier_type",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "_type"
+                  }
+                },
+                {
+                  "type": "STRING",
+                  "value": ">"
+                }
+              ]
             }
           ]
-        },
-        {
-          "type": "STRING",
-          "value": ";"
-        }
-      ]
-    },
-    "nonfungible_token_declaration": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "REPEAT",
-          "content": {
-            "type": "SYMBOL",
-            "name": "attribute"
-          }
-        },
-        {
-          "type": "STRING",
-          "value": "nonfungible"
-        },
-        {
-          "type": "FIELD",
-          "name": "name",
-          "content": {
-            "type": "SYMBOL",
-            "name": "_name"
-          }
-        },
-        {
-          "type": "STRING",
-          "value": ":"
-        },
-        {
-          "type": "STRING",
-          "value": "Token"
-        },
-        {
-          "type": "STRING",
-          "value": "<"
-        },
-        {
-          "type": "FIELD",
-          "name": "identifier_type",
-          "content": {
-            "type": "SYMBOL",
-            "name": "_type"
-          }
-        },
-        {
-          "type": "STRING",
-          "value": ">"
         },
         {
           "type": "STRING",

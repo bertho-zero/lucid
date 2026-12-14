@@ -1,8 +1,9 @@
 ;; clarity: 2
 ;; expect: lucid
-;; lucid: fungible coin: Token(max_supply: 1000000);
-;; lucid: fungible points: Token;
-;; lucid: nonfungible badge: Token<uint>;
+;; lucid: token coin: Fungible<1000000>;
+;; lucid: token points: Fungible;
+;; lucid: token badge: NonFungible<uint>;
+;; lucid: token capped: Fungible<MAX_SUPPLY>;
 ;; lucid: coin.mint(100, tx.sender)?;
 ;; lucid: badge.mint(1, tx.sender)
 ;; lucid: coin.transfer(10, tx.sender, 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5)?;
@@ -15,6 +16,8 @@
 (define-fungible-token coin u1000000)
 (define-fungible-token points)
 (define-non-fungible-token badge uint)
+(define-constant max-supply u500)
+(define-fungible-token capped max-supply)
 (define-public (mint)
   (begin
     (try! (ft-mint? coin u100 tx-sender))

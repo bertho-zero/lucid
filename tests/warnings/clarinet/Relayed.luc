@@ -12,7 +12,7 @@
 // warning 31:11 [clarinet:unused_data_var] state variable `never` is never used
 // warning 32:11 [clarinet:unused_data_var] state variable `fixed` is never assigned: a `const` would do
 // warning 33:9 [clarinet:unused_map] map `unread` is never used
-// warning 34:14 [clarinet:unused_token] fungible token `idle` is never minted
+// warning 34:11 [clarinet:unused_token] fungible token `idle` is never minted
 // warning 40:16 [clarinet:noop] `x + 0`: adding zero has no effect; write `x`
 // warning 43:16 [clarinet:unnecessary_as_max_len] `xs.as_max_len(5)` is unnecessary: `xs` already has a maximum length of 3, within 5; use it directly
 // warning 46:16 [clarinet:unnecessary_tuple] `{ a: 1u }` is a tuple of a single field: use its value directly
@@ -31,7 +31,7 @@ contract Relayed {
     state never: uint = 0;
     state fixed: uint = 3;
     map unread: Map<uint, uint>;
-    fungible idle: Token;
+    token idle: Fungible;
 
     readonly fn limit(): uint {
         return LIMIT + fixed;

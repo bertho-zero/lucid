@@ -51,7 +51,7 @@ contract Raffle {
 | `const X = e;` | `define-constant` |
 | `state x: T = e;` | `define-data-var` |
 | `map m: Map<K, V>;` | `define-map` |
-| `fungible n: Token;`, `nonfungible n: Token<ID>;` | `define-fungible-token`, `define-non-fungible-token` ([Tokens](storage.md#tokens)) |
+| `token n: Fungible;`, `token n: Fungible<CAP>;`, `token n: NonFungible<ID>;` | `define-fungible-token`, `define-non-fungible-token` ([Tokens](storage.md#tokens)) |
 | `public fn`, `readonly fn`, `private fn` | `define-public`, `define-read-only`, `define-private` |
 | `struct S { … }`, `type T = …;` | Nothing: the type is written out wherever it stands |
 | `trait t { … }` | `define-trait` ([Traits](imports.md#traits)) |
@@ -112,7 +112,7 @@ contract Shares {
     const OWNER = tx.sender;
     const ERR_ADMIN_ONLY = err(100);
 
-    fungible share: Token(max_supply: 1_000_000);
+    token share: Fungible<1_000_000>;
     map admins: Map<principal, bool>;
 
     init {

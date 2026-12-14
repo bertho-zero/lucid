@@ -27,9 +27,7 @@
   name: (identifier) @local.definition.var)
 (map_declaration
   name: (identifier) @local.definition.var)
-(fungible_token_declaration
-  name: (identifier) @local.definition.var)
-(nonfungible_token_declaration
+(token_declaration
   name: (identifier) @local.definition.var)
 
 (identifier) @local.reference

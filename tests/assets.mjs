@@ -352,7 +352,7 @@ function checkBehaviour(sim) {
 
 function checkRejections() {
   const file = join(temporary, 'Rejected.luc');
-  const head = 'fungible coin: Token; nonfungible art: Token<uint>; ';
+  const head = 'token coin: Fungible; token art: NonFungible<uint>; ';
   // Contract body, text the diagnostic must point at (null: position left free), message.
   const cases = [
     // The body is a block whose value is read: return is not its end (v0.11, a guard before

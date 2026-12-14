@@ -630,25 +630,17 @@ impl<'a> Reader<'a> {
                 parts.extend([self.sym(",")?, text(" "), self.ty()?, self.close_type()?]);
                 parts.push(self.sym(";")?);
             }
-            "fungible" => {
+            // `token gold: Fungible<1_000_000>;`, `token badge: NonFungible<uint>;` (v0.23).
+            "token" => {
                 parts.extend([text(" "), self.word()?, self.sym(":")?, text(" ")]);
-                parts.push(self.sym("Token")?);
-                if self.is("(") {
-                    let open = self.bump()?;
-                    let list = self.list(open, ")", |r| {
-                        let name = r.word()?;
-                        let colon = r.sym(":")?;
-                        let e = r.expr(0)?.doc();
-                        Ok(E::Leaf(concat(vec![name, colon, text(" "), e]), false))
-                    })?;
-                    parts.push(self.layout(list, Doc::SoftLine, false));
+                let kind = self.t.text.clone();
+                parts.push(self.word()?);
+                if kind == "NonFungible" {
+                    parts.extend([self.sym("<")?, self.ty()?, self.close_type()?]);
+                } else if self.is("<") {
+                    parts.extend([self.sym("<")?, self.word()?, self.close_type()?]);
                 }
                 parts.push(self.sym(";")?);
-            }
-            "nonfungible" => {
-                parts.extend([text(" "), self.word()?, self.sym(":")?, text(" ")]);
-                parts.extend([self.sym("Token")?, self.sym("<")?, self.ty()?]);
-                parts.extend([self.close_type()?, self.sym(";")?]);
             }
             _ => return fail(self.t.at, format!("unknown declaration `{tag}`")),
         }

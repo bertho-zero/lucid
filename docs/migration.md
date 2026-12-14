@@ -2,6 +2,19 @@
 
 How to move a project to a newer version of Lucid. Since v0.11, the compiler refuses an abandoned form at each place to change, and its message gives the new one, but for `interface` in v0.16; these notes collect the rules. What each version changed, and why, is in [CHANGELOG.md](../CHANGELOG.md).
 
+## From v0.22 to v0.23
+
+The published Clarity does not change, but for a supply cap computed in its declaration: a program written in the spelling of 0.23 compiles to the bytes that 0.22 wrote for it in the old one. A token is declared with `token`, its kind as its type; the old declaration is refused at its keyword, with the declaration to write.
+
+| v0.22 | v0.23 | See |
+|---|---|---|
+| `fungible gold: Token(max_supply: 1_000_000);` | `token gold: Fungible<1_000_000>;`, the cap a number or a constant, `Fungible<MAX_SUPPLY>` | [Tokens](storage.md#tokens) |
+| `fungible silver: Token;` | `token silver: Fungible;` | [Tokens](storage.md#tokens) |
+| `nonfungible badge: Token<uint>;` | `token badge: NonFungible<uint>;` | [Tokens](storage.md#tokens) |
+| A supply cap computed in the declaration, `Token(max_supply: 1_000 * DECIMALS)` | A constant, `const MAX_SUPPLY = 1_000 * DECIMALS;` then `Fungible<MAX_SUPPLY>`, which publishes the constant; or the declaration in a `clarity` block, which keeps the bytes | [Tokens](storage.md#tokens) |
+| `fungible`, `nonfungible` and `Token`: words of the language | Names; `token` is a word only at the start of a declaration | [Naming](naming.md) |
+| `lucidc import` of a token whose supply cap is an expression: written in Lucid | Kept in a `clarity` block, its Clarity the same | [Clarity blocks](import.md#clarity-blocks) |
+
 ## From v0.21 to v0.22
 
 The published Clarity does not change, so that a contract deployed from 0.21 recompiles byte for byte with 0.22, and no program that 0.21 built is refused: an empty element given to `replace_at`, which 0.22 refuses, was refused by Clarinet. `lucidc` runs Clarinet 4.3.0 and no other version. The rows accept what 0.21 refused, add to what the commands write, or change what `lucidc import` writes and refuses. What 0.22 adds, `lucidc own`, `lucidc docs` and `lucidc mcp` among it, is in the [CHANGELOG](../CHANGELOG.md#0220--installing-lucid-and-a-contract-made-yours).

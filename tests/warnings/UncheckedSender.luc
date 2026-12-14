@@ -24,8 +24,8 @@ contract UncheckedSender {
     const ERR_NOT_OWNER = err(401);
     const ERR_NOT_ALLOWED = err(402);
 
-    fungible coin: Token;
-    nonfungible art: Token<uint>;
+    token coin: Fungible;
+    token art: NonFungible<uint>;
     map allowances: Map<{ owner: principal, spender: principal }, uint>;
     map listings: Map<uint, { seller: principal, price: uint }>;
     map admins: Map<principal, bool>;

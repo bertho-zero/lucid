@@ -16,10 +16,6 @@
         "named": true
       },
       {
-        "type": "fungible_token_declaration",
-        "named": true
-      },
-      {
         "type": "init_declaration",
         "named": true
       },
@@ -28,15 +24,15 @@
         "named": true
       },
       {
-        "type": "nonfungible_token_declaration",
-        "named": true
-      },
-      {
         "type": "state_declaration",
         "named": true
       },
       {
         "type": "struct_declaration",
+        "named": true
+      },
+      {
+        "type": "token_declaration",
         "named": true
       },
       {
@@ -1256,46 +1252,6 @@
     }
   },
   {
-    "type": "fungible_token_declaration",
-    "named": true,
-    "fields": {
-      "max_supply": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "_expression",
-            "named": true
-          }
-        ]
-      },
-      "name": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          },
-          {
-            "type": "quoted_identifier",
-            "named": true
-          }
-        ]
-      }
-    },
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "attribute",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
     "type": "if_expression",
     "named": true,
     "fields": {
@@ -1854,46 +1810,6 @@
     "fields": {}
   },
   {
-    "type": "nonfungible_token_declaration",
-    "named": true,
-    "fields": {
-      "identifier_type": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "_type",
-            "named": true
-          }
-        ]
-      },
-      "name": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          },
-          {
-            "type": "quoted_identifier",
-            "named": true
-          }
-        ]
-      }
-    },
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "attribute",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
     "type": "optional_type",
     "named": true,
     "fields": {
@@ -2377,6 +2293,64 @@
     }
   },
   {
+    "type": "token_declaration",
+    "named": true,
+    "fields": {
+      "identifier_type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "_type",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "quoted_identifier",
+            "named": true
+          }
+        ]
+      },
+      "supply_cap": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "quoted_identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "attribute",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "trait_declaration",
     "named": true,
     "fields": {
@@ -2732,6 +2706,10 @@
     "named": false
   },
   {
+    "type": "Fungible",
+    "named": false
+  },
+  {
     "type": "List",
     "named": false
   },
@@ -2740,11 +2718,11 @@
     "named": false
   },
   {
-    "type": "Result",
+    "type": "NonFungible",
     "named": false
   },
   {
-    "type": "Token",
+    "type": "Result",
     "named": false
   },
   {
@@ -2866,10 +2844,6 @@
     "named": false
   },
   {
-    "type": "fungible",
-    "named": false
-  },
-  {
     "type": "identifier",
     "named": true
   },
@@ -2927,19 +2901,11 @@
     "named": false
   },
   {
-    "type": "max_supply",
-    "named": false
-  },
-  {
     "type": "name",
     "named": false
   },
   {
     "type": "none",
-    "named": false
-  },
-  {
-    "type": "nonfungible",
     "named": false
   },
   {
@@ -3008,6 +2974,10 @@
   },
   {
     "type": "test",
+    "named": false
+  },
+  {
+    "type": "token",
     "named": false
   },
   {

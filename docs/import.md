@@ -167,7 +167,7 @@ contract Snapshot {
 
 What Lucid cannot write is kept whole in a `clarity { }` block, under a `// lucidc import:` line that says why:
 
-- a definition with a form that Lucid has no form for, such as a `let` inside an operation;
+- a definition with a form that Lucid has no form for, such as a `let` inside an operation, or a token whose supply cap is an expression, which `Fungible<…>` does not hold;
 - a definition that lucidc refuses, with its message;
 - a function whose return type nothing gives, or only what never runs ([What the Lucid keeps](#what-the-lucid-keeps));
 - code run at deployment that `init` cannot hold ([Code run at deployment](#code-run-at-deployment)).

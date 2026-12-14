@@ -15,7 +15,7 @@ export const EXCHANGE = {
   fixed: [
     'contract Coin {',
     '+    const ERR_NOT_OWNER = err(4);',
-    '    fungible coin: Token;',
+    '    token coin: Fungible;',
     '',
     '    init {',
     '        coin.mint(1_000_000, tx.sender)?;',

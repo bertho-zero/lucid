@@ -66,7 +66,7 @@ pub struct Typed {
     pub missing: Vec<String>,
     // The type of each definition of the contract, by its Clarity name, as Lucid writes it, for
     // the hover of the language server (v0.14, step 14b-7): `uint`, `Map<principal, uint>`,
-    // `Token<uint>`, `(amount: uint): Result<bool, uint>` for a function.
+    // `NonFungible<uint>`, `(amount: uint): Result<bool, uint>` for a function.
     pub declared: BTreeMap<String, String>,
     // The type of each constant and state variable, and the result of each function, by its
     // Clarity name: the members that the completion of the language server proposes after it
@@ -1092,6 +1092,22 @@ impl<'a> Checker<'a> {
                 }
             }
             Ft(n, Some(cap)) => {
+                // `Fungible<MAX_SUPPLY>`: a constant, of the contract or of a `clarity` block; the
+                // parser reads nothing else than a number or a name there.
+                if let ExprKind::Name(c) = &cap.kind {
+                    let global = self.global(c, &scope).map(|(_, g)| g);
+                    if global.is_some_and(|g| !matches!(g, Global::Const(..) | Global::NativeValue))
+                    {
+                        self.error(
+                            cap,
+                            format!(
+                                "supply cap of token `{n}`: `{c}` is not a constant; the cap is a \
+                                 decimal number or a constant, fixed at deployment"
+                            ),
+                        );
+                        return;
+                    }
+                }
                 let found = self.expr(cap, &scope);
                 if !self.admitted(cap, &Ty::Uint, &found) {
                     let hint = self.hint(&Ty::Uint, &found, Some(cap));
@@ -4986,9 +5002,9 @@ impl<'a> Checker<'a> {
                 Global::NativeState(t) => Some(t.to_string()),
                 Global::Map(k, v) => Some(format!("Map<{}, {}>", self.ty(k), self.ty(v))),
                 Global::NativeMap(k, v) => Some(format!("Map<{k}, {v}>")),
-                Global::Ft => Some("Token".to_owned()),
-                Global::Nft(t) => Some(format!("Token<{}>", self.ty(t))),
-                Global::NativeNft(t) => Some(format!("Token<{t}>")),
+                Global::Ft => Some("Fungible".to_owned()),
+                Global::Nft(t) => Some(format!("NonFungible<{}>", self.ty(t))),
+                Global::NativeNft(t) => Some(format!("NonFungible<{t}>")),
                 Global::Fn(_, _, params, ret, _) => {
                     let params: Vec<(String, Ty)> = params
                         .iter()
@@ -5495,7 +5511,7 @@ mod tests {
         // Each case: the declarations, and the literals read as uint. Every other
         // unsuffixed literal stays an int.
         let d = "state n: uint = 10; state i: int = 20; map m: Map<uint, uint>; \
-                 fungible coin: Token(max_supply: 30); private fn g(a: uint, b: int): uint { return a; }";
+                 token coin: Fungible<30>; private fn g(a: uint, b: int): uint { return a; }";
         assert_eq!(inferred_uints(d), ["10", "30"]);
         for (body, uints) in [
             // The other operand, the other side of a comparison, of `==`, of `??`.
@@ -5680,7 +5696,8 @@ mod tests {
             "state s: uint? = none; state l: List<uint, 4> = []; state t: { a: Buff<4> } = { a: 0x01 };",
             "readonly fn f(): uint { let x: uint? = none; let y: Buff<4> = 0x01; return 1u; }",
             "state s: List<uint, 4> = []; public fn f(): Result<bool, uint> { s = [1u]; s = []; return ok(true); }",
-            "fungible coin: Token(max_supply: 100u); nonfungible art: Token<uint>;",
+            "token coin: Fungible<100>; token art: NonFungible<uint>;",
+            "const CAP = 100; token coin: Fungible<CAP>; clarity { (define-constant RAW u5) } token raw: Fungible<RAW>;",
         ]);
         refused(&[
             ("const A: uint = true;", "true", "constant `A` is annotated uint, but its value is of type bool"),
@@ -5689,7 +5706,8 @@ mod tests {
             ("readonly fn f(): uint { let x: bool = 1u; return 2u; }", "1u", "`x` is annotated bool, but this value is of type uint"),
             ("state s: uint = 0u; public fn f(): Result<bool, uint> { s = true; return ok(true); }", "true", "assignment of `s`: the state variable is declared uint, but this value is of type bool"),
             ("state s: List<principal, 2> = []; public fn f(): Result<bool, uint> { s = s.append(tx.sender); return ok(true); }", "s.append(tx.sender)", "the maximum length of the value (3) exceeds the declared bound (2)"),
-            ("fungible coin: Token(max_supply: -100);", "-100", "supply cap of token `coin`: expected uint, found int"),
+            ("const CAP = -100; token coin: Fungible<CAP>;", "CAP", "supply cap of token `coin`: expected uint, found int"),
+            ("state cap: uint = 1u; token coin: Fungible<cap>;", "cap", "supply cap of token `coin`: `cap` is not a constant"),
         ]);
         // A wrong annotation is reported once: the binding is not typed any further.
         assert_eq!(
@@ -5776,10 +5794,10 @@ mod tests {
     #[test]
     fn an_unchecked_response_is_refused_where_it_is_left() {
         accepted(&[
-            "fungible coin: Token; public fn f(to: principal): Result<bool, uint> { coin.mint(1u, to)?; let r = coin.mint(2u, to); print(1u); return r; }",
+            "token coin: Fungible; public fn f(to: principal): Result<bool, uint> { coin.mint(1u, to)?; let r = coin.mint(2u, to); print(1u); return r; }",
         ]);
         refused(&[
-            ("fungible coin: Token; public fn f(to: principal): Result<bool, uint> { coin.mint(1u, to); return ok(true); }", "coin.mint(1u, to)", "ignored response: this statement returns a Result<bool, uint> that nothing handles"),
+            ("token coin: Fungible; public fn f(to: principal): Result<bool, uint> { coin.mint(1u, to); return ok(true); }", "coin.mint(1u, to)", "ignored response: this statement returns a Result<bool, uint> that nothing handles"),
             ("public fn f(c: bool): Result<bool, uint> { if c { err(1u); } return ok(true); }", "err(1u)", "ignored response: this statement returns a Result<_, uint>"),
             ("public fn f(o: uint?): Result<bool, uint> { if let some(v) = o { print(ok(v)); } return ok(true); }", "print(ok(v))", "ignored response"),
             ("public fn f(a: uint): Result<bool, uint> { return as contract { stx.transfer(a, tx.sender, tx.sender); true }; }", "stx.transfer(a, tx.sender, tx.sender)", "ignored response"),
@@ -5817,7 +5835,7 @@ mod tests {
     fn storage_and_tokens_are_typed_by_their_declaration() {
         let d = "struct Entry { owner: principal, amount: uint }
                  map entries: Map<uint, Entry>; map flags: Map<{ who: principal, id: uint }, bool>;
-                 fungible coin: Token; nonfungible art: Token<Buff<4>>; state total: uint = 0u;
+                 token coin: Fungible; token art: NonFungible<Buff<4>>; state total: uint = 0u;
                  clarity { (define-map raw { id: uint } (optional uint)) (define-data-var raw-total int 0)
                            (define-non-fungible-token raw-art (string-ascii 8)) }";
         for (expr, expected) in [
@@ -6405,7 +6423,7 @@ mod tests {
     }
     #[test]
     fn asset_scopes_give_a_result_the_response_of_their_body_included() {
-        let d = "fungible coin: Token; nonfungible art: Token<uint>;";
+        let d = "token coin: Fungible; token art: NonFungible<uint>;";
         for (expr, expected) in [
             ("as contract { true }", "Result<bool, uint>"),
             ("as contract with stx(1u) { stx.transfer(1u, contract.self, tx.sender)!; 2u }", "Result<uint, uint>"),
@@ -6677,7 +6695,7 @@ mod tests {
     #[test]
     fn a_readonly_function_does_nothing_clarity_counts_as_a_write() {
         let storage = "map seen: Map<principal, uint>; state total: uint = 0; \
-                       fungible coin: Token; nonfungible art: Token<uint>; \
+                       token coin: Fungible; token art: NonFungible<uint>; \
                        trait feed { fn price(a: uint): Result<uint, uint>; }";
         let cases: Vec<(String, &str, &str)> = [
             ("readonly fn f(w: principal): bool { return seen.set(w, 1u); }", "seen.set(w, 1u)", "writes to map `seen`, but `f` is declared readonly"),
@@ -6850,7 +6868,7 @@ mod tests {
     fn the_interface_lists_what_clarinet_lists() {
         let (_, module) = module(
             "const LIMIT = 10u; state total: uint = 0u; map m: Map<principal, { a: uint }>;
-             fungible coin: Token; nonfungible art: Token<Buff<4>>;
+             token coin: Fungible; token art: NonFungible<Buff<4>>;
              public fn pay(amount_paid: uint): Result<bool, uint> { return ok(amount_paid > LIMIT); }
              readonly fn read(): Ascii<8> { return \"abc\"; }
              private fn helper(): uint? { return none; }",

@@ -24,7 +24,7 @@ contract DocErrors {
 
     state paused: bool = false;
     map balances: Map<principal, uint>;
-    fungible coin: Token;
+    token coin: Fungible;
 
     /// Pauses or resumes the vault.
     ///

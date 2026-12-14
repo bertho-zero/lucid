@@ -208,7 +208,7 @@ Dao.luc:9:40: error: `executd` is not a field of the values of map `proposals` (
 
 ## Tokens
 
-`fungible` declares a fungible token, and `max_supply` caps its supply. `nonfungible` declares an NFT, with the type of its identifiers. The operations of a token are its methods.
+`token` declares a token, and its type says its kind: `Fungible`, with an optional supply cap between the chevrons, or `NonFungible<T>`, an NFT whose identifiers are of type `T`. The operations of a token are its methods.
 
 ```lucid
 contract Gold {
@@ -216,8 +216,8 @@ contract Gold {
     const ERR_OWNER_ONLY = err(100);
     const ERR_NOT_SENDER = err(101);
 
-    fungible gold: Token(max_supply: 1_000_000);
-    nonfungible badge: Token<uint>;
+    token gold: Fungible<1_000_000>;
+    token badge: NonFungible<uint>;
 
     public fn mint(amount: uint, to: principal): Result<bool, uint> {
         require(contract.caller == OWNER, ERR_OWNER_ONLY);
@@ -247,7 +247,7 @@ contract Gold {
     (ft-transfer? gold amount sender recipient)))
 ```
 
-The cap is not an initial supply. The supply starts at 0, `gold.mint` creates units up to the cap, and a mint beyond it aborts the transaction instead of returning an error. The cap is a `uint`: a literal, a constant or another expression. Without `(max_supply: …)`, the supply has no cap.
+The cap is a maximum, like the number of `Buff<34>`, not an initial supply: the supply starts at 0, `gold.mint` creates units up to the cap, and a mint beyond it aborts the transaction instead of returning an error. The cap is a number or a constant of the contract, `Fungible<MAX_SUPPLY>`; a cap that is computed is declared as a constant, `const MAX_SUPPLY = 1_000_000 * DECIMALS;`. `Fungible` alone has no cap.
 
 | Method | Clarity | Result |
 |---|---|---|

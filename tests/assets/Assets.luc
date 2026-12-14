@@ -4,9 +4,9 @@ contract Assets {
     const ERR_LIMIT = err(900u);
     const ERR_BODY = err(55u);
 
-    fungible coin: Token;
-    fungible gold_bar: Token;
-    nonfungible art: Token<uint>;
+    token coin: Fungible;
+    token gold_bar: Fungible;
+    token art: NonFungible<uint>;
     state log: uint = 0u;
 
     readonly fn get_log(): uint {

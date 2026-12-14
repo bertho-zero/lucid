@@ -100,7 +100,7 @@ lucidc build
 
 Each function becomes the Clarity function you would write by hand. `mint`, in `src/ClarityCoin.luc`:
 
-<!-- lucid context: fungible clarity_coin: Token; const ERR_OWNER_ONLY = err(100); const CONTRACT_OWNER = tx.sender; -->
+<!-- lucid context: token clarity_coin: Fungible; const ERR_OWNER_ONLY = err(100); const CONTRACT_OWNER = tx.sender; -->
 ```lucid
 public fn mint(amount: uint, recipient: principal): Result<bool, uint> {
     require(tx.sender == CONTRACT_OWNER, ERR_OWNER_ONLY);

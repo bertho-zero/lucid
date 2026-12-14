@@ -22,8 +22,8 @@ contract Name {
     @name("ERR-NOT-FOUND") const ERR_NOT_FOUND = err(404);
     @name("lastId") state last_id: uint = 0;
     @name("Ledger_V2") map ledger: Map<uint, { `ownerId`: principal }>;
-    @name("Wrapped-Coin") fungible wrapped_coin: Token;
-    @name("Megapont-Ape-Club") nonfungible megapont_ape_club: Token<uint>;
+    @name("Wrapped-Coin") token wrapped_coin: Fungible;
+    @name("Megapont-Ape-Club") token megapont_ape_club: NonFungible<uint>;
 
     // A parameter named with a Lucid keyword: `principal`, as in corpus/stx-defi.
     private fn calculate_accrued_interest(

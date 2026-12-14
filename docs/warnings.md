@@ -164,7 +164,7 @@ The identifiers of an allowance `nft(token, ids)` of another type than those of 
 contract Gallery {
     const OWNER = tx.sender;
 
-    nonfungible art: Token<uint>;
+    token art: NonFungible<uint>;
 
     public fn mint(id: uint): Result<bool, uint> {
         require(contract.caller == OWNER, err(100));
@@ -178,7 +178,7 @@ contract Gallery {
 }
 -->
 ```text
-Gallery.luc:13:42: warning[allocation-id-type]: the identifiers of this allocation are of type int, but the token `art` is a Token<uint>: no identifier can match, the allocation lets no token out. A literal without suffix is an int here, as Clarity accepts identifiers of any type: write `[1u, 2u]`
+Gallery.luc:13:42: warning[allocation-id-type]: the identifiers of this allocation are of type int, but the token `art` is a NonFungible<uint>: no identifier can match, the allocation lets no token out. A literal without suffix is an int here, as Clarity accepts identifiers of any type: write `[1u, 2u]`
  13 |         return as contract with nft(art, [1, 2]) { art.transfer(1, contract.self, to)? };
     |                                          ^^^^^^
 ```
@@ -338,7 +338,7 @@ A public function that moves or burns tokens of the contract from a principal gi
 
 ```lucid
 contract Token {
-    fungible coin: Token;
+    token coin: Fungible;
 
     public fn mint(amount: uint): Result<bool, uint> {
         return coin.mint(amount, tx.sender);

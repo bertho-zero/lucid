@@ -147,11 +147,11 @@ The function given to `fold` takes the element first, then the running value. Mo
 
 ## Tokens
 
-`fungible` declares a token, with an optional supply cap, and `nonfungible` an NFT. Their methods are the native operations of Clarity: `gold.mint` is `ft-mint?`, `gold.transfer` is `ft-transfer?`.
+`token` declares a token: `Fungible`, with an optional supply cap, or `NonFungible<T>`, an NFT. Their methods are the native operations of Clarity: `gold.mint` is `ft-mint?`, `gold.transfer` is `ft-transfer?`.
 
 <!-- lucid context: const OWNER = tx.sender; const ERR_OWNER_ONLY = err(100); -->
 ```lucid
-fungible gold: Token(max_supply: 1_000_000);
+token gold: Fungible<1_000_000>;
 
 public fn mint(amount: uint, to: principal): Result<bool, uint> {
     require(contract.caller == OWNER, ERR_OWNER_ONLY);

@@ -61,7 +61,7 @@ Vitest runs every `*.test.ts` file of the project, each test on a new simnet: th
 
 The token of `lucidc new` lets only its deployer mint:
 
-<!-- lucid context: fungible clarity_coin: Token; const ERR_OWNER_ONLY = err(100); const CONTRACT_OWNER = tx.sender; -->
+<!-- lucid context: token clarity_coin: Fungible; const ERR_OWNER_ONLY = err(100); const CONTRACT_OWNER = tx.sender; -->
 ```lucid
 public fn mint(amount: uint, recipient: principal): Result<bool, uint> {
     require(tx.sender == CONTRACT_OWNER, ERR_OWNER_ONLY);

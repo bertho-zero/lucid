@@ -1123,8 +1123,8 @@ mod tests {
             const MAX_SUPPLY = 5u;
             state last_id: uint = 0u;
             map user_balances: Map<principal, { last_seen: uint, total_amount: uint }>;
-            fungible clarity_coin: Token;
-            nonfungible art_work: Token<uint>;
+            token clarity_coin: Fungible;
+            token art_work: NonFungible<uint>;
             struct Entry { owner_id: uint }
             trait price_feed { fn get_price(asset_id: uint): Result<uint, uint>; }
             readonly fn get_nft_by_id(token_id: uint): uint { return private_helper(token_id) + MAX_SUPPLY; }
@@ -1255,7 +1255,7 @@ mod tests {
         let code = compact(
             "@name(\"lastId\") state last_id: uint = 0u;
              @name(\"Ledger_V2\") map ledger: Map<uint, { `ownerId`: uint }>;
-             @name(\"Megapont-Ape-Club\") nonfungible megapont_ape_club: Token<uint>;
+             @name(\"Megapont-Ape-Club\") token megapont_ape_club: NonFungible<uint>;
              @name(\"ERR-AUTH\") const ERR_AUTH = err(1u);
              @name(\"legacyName\") readonly fn legacy_name(@name(\"someArg\") some_arg: uint): uint {
                  let tmp_value = ledger[some_arg] ?? { `ownerId`: last_id };
@@ -1555,8 +1555,8 @@ mod tests {
             ("readonly fn u2x(): uint { return 1u; }", "u2x()", format!("`u2x` is {read}; rename the declaration")),
             ("state u3: uint = 0u;", "u3:", format!("`u3` is {read}; rename the declaration")),
             ("map u4_m: Map<uint, uint>;", "u4_m:", format!("`u4_m` becomes `u4-m`, which is {read}")),
-            ("fungible u5t: Token;", "u5t:", format!("`u5t` is {read}")),
-            ("nonfungible u5n: Token<uint>;", "u5n:", format!("`u5n` is {read}")),
+            ("token u5t: Fungible;", "u5t:", format!("`u5t` is {read}")),
+            ("token u5n: NonFungible<uint>;", "u5n:", format!("`u5n` is {read}")),
             ("trait u6t { fn f(): Result<uint, uint>; }", "u6t {", format!("`u6t` is {read}; rename the trait")),
             ("trait t { fn u7f(): Result<uint, uint>; }", "u7f()", format!("`u7f` is {read}; rename the method")),
             ("struct S { u9: uint }", "u9:", format!("`u9` is {read}; rename the field, for example `u_9`")),
@@ -1594,7 +1594,7 @@ mod tests {
             ("state get: uint = 0u;", "get: uint", "`get` is a name reserved by Clarity (native function): the deployment would fail; rename the declaration, for example `value`"),
             ("map fold: Map<uint, uint>;", "fold:", "`fold` is a name reserved"),
             ("@name(\"list\") const LIST = 1u;", "\"list\")", "@name(\"list\"): `list` is a name reserved by Clarity (native function)"),
-            ("fungible stx_liquid_supply: Token;", "stx_liquid_supply", "`stx_liquid_supply` becomes `stx-liquid-supply`, a name reserved by Clarity (keyword)"),
+            ("token stx_liquid_supply: Fungible;", "stx_liquid_supply", "`stx_liquid_supply` becomes `stx-liquid-supply`, a name reserved by Clarity (keyword)"),
             ("@name(\"is-ok\") readonly fn okay(): bool { return true; }", "\"is-ok\")", "`is-ok` is a name reserved by Clarity (native function), which no definition can take"),
             ("readonly fn f(len: uint): uint { return len; }", "len: uint)", "`len` is a name reserved by Clarity (native function): the deployment would fail; rename the parameter, for example `length`"),
             ("readonly fn f(list: uint): uint { return 1u; }", "list: uint)", "rename the parameter, for example `items`"),
@@ -2378,7 +2378,7 @@ mod tests {
     #[test]
     fn ignored_bindings_get_a_clarity_name_of_their_own() {
         let code = compact(
-            "fungible coin: Token;
+            "token coin: Fungible;
              private fn g(_memo: Buff<4>): bool { return true; }
              public fn f(o: uint?, r: Result<uint, uint>, memo: Buff<4>): Result<bool, uint> {
                  let _ = coin.mint(1, tx.sender);
@@ -3117,8 +3117,8 @@ mod tests {
             ("state tx: uint = 0u;", "tx: uint", "`tx` is a reserved root of Lucid (tx.sender, tx.sponsor)"),
             ("state contract: uint = 1u;", "contract: uint", "`contract` is a reserved root"),
             ("map block: Map<uint, uint>;", "block:", "reserved root"),
-            ("fungible stx: Token;", "stx:", "reserved root"),
-            ("nonfungible chain: Token<uint>;", "chain:", "reserved root"),
+            ("token stx: Fungible;", "stx:", "reserved root"),
+            ("token chain: NonFungible<uint>;", "chain:", "reserved root"),
             ("readonly fn f(o: uint?): uint { return match o { some(block) => block, none => 0u }; }", "block) =>", "rename the binding"),
             ("readonly fn f(o: uint?): uint { if let some(chain) = o { print(chain); } return 0u; }", "chain) =", "reserved root"),
             ("trait i { fn stx(): Result<bool, uint>; }", "stx()", "rename the method"),
@@ -3439,10 +3439,10 @@ mod tests {
             ("readonly fn f(xs: List<uint, 3>): List<uint, 3>? { return xs.asMaxLen(3); }", "asMaxLen(", "write `x.as_max_len`"),
             ("readonly fn f(xs: List<uint, 3>): uint? { return xs.elementAt(1u); }", "elementAt(", "write `x.element_at`"),
             ("readonly fn f(o: uint?): bool { return o.isSome(); }", "isSome()", "`x.isSome`: write `x.is_some`"),
-            ("fungible coin: Token; readonly fn f(who: principal): uint { return coin.balanceOf(who); }", "balanceOf(",
+            ("token coin: Fungible; readonly fn f(who: principal): uint { return coin.balanceOf(who); }", "balanceOf(",
              "`coin.balanceOf`: write `coin.balance_of`"),
-            ("fungible coin: Token; readonly fn f(): uint { return coin.totalSupply(); }", "totalSupply(", "`coin.totalSupply`: write `coin.total_supply`"),
-            ("nonfungible art: Token<uint>; readonly fn f(): principal? { return art.ownerOf(1u); }", "ownerOf(", "`art.ownerOf`: write `art.owner_of`"),
+            ("token coin: Fungible; readonly fn f(): uint { return coin.totalSupply(); }", "totalSupply(", "`coin.totalSupply`: write `coin.total_supply`"),
+            ("token art: NonFungible<uint>; readonly fn f(): principal? { return art.ownerOf(1u); }", "ownerOf(", "`art.ownerOf`: write `art.owner_of`"),
             ("map m: Map<uint, uint>; public fn f(): Result<bool, uint> { m.Set(1u, 2u); return ok(true); }", "Set(", "`m.Set`: write `m.set`"),
             ("public fn f(): Result<bool, uint> { return as contract with allAssetsUnsafe { true }; }", "allAssetsUnsafe",
              "`allAssetsUnsafe`: write `all_assets_unsafe`"),
@@ -3478,7 +3478,7 @@ mod tests {
             ("readonly fn f(): uint { return unknown.len(); }", "unknown.len()", "unknown value `unknown`"),
             // The methods of assets and maps keep their own vocabulary.
             ("map m: Map<uint, uint>; readonly fn f(): uint { return m.len(); }", "m.len()", "unknown method `len`"),
-            ("fungible coin: Token; readonly fn f(): bool { return coin.is_some(); }", "coin.is_some()", "unknown method `is_some`"),
+            ("token coin: Fungible; readonly fn f(): bool { return coin.is_some(); }", "coin.is_some()", "unknown method `is_some`"),
         ]);
     }
     #[test]
@@ -3487,7 +3487,7 @@ mod tests {
         let src = "import { sip_010_trait as Sip } from .traits;
             contract Example {
             const COIN = .clarity_coin;
-            fungible coin: Token;
+            token coin: Fungible;
             map ledger: Map<uint, uint>;
             public fn f(token: Trait<Sip>, who: principal): Result<uint, uint> {
                 let same = token;
@@ -3603,7 +3603,7 @@ mod tests {
             assert!(code.contains(expected), "{expected}\n{code}");
         }
         refused(&[
-            ("fungible coin: Token; readonly fn f(): uint? { return coin[0u]; }", "coin[0u]",
+            ("token coin: Fungible; readonly fn f(): uint? { return coin[0u]; }", "coin[0u]",
              "`coin` is a token, not a value: brackets read a map (`m[key]`) or an element of a list"),
             ("private fn g(): uint { return 1u; } readonly fn f(): uint? { return g[0u]; }", "g[0u]", "`g` is a function, not a value"),
             ("readonly fn f(): uint? { return unknown[0u]; }", "unknown[0u]", "unknown value `unknown`"),
@@ -3631,9 +3631,9 @@ mod tests {
     fn storage_assignments_lower_to_map_set_and_var_set() {
         let code = compact(&format!(
             "{STORAGE}
-             fungible gold: Token(max_supply: CAP);
-             fungible silver: Token(max_supply: 1_000);
-             fungible copper: Token;
+             token gold: Fungible<CAP>;
+             token silver: Fungible<1_000>;
+             token copper: Fungible;
              private fn key_of(who: principal): principal {{ print(1); return who; }}
              public fn f(who: principal, amount: uint, id: uint): Result<bool, uint> {{
                  balances[who] = amount;
@@ -3735,19 +3735,30 @@ mod tests {
         ]);
     }
     #[test]
-    fn the_cap_of_a_token_is_named_and_is_not_an_initial_supply() {
+    fn the_cap_of_a_token_is_a_number_or_a_constant_and_not_an_initial_supply() {
+        let cap = "the supply cap of a fungible token is a decimal number or a constant: \
+                   `Fungible<1_000_000>`, `Fungible<MAX_SUPPLY>`; declare another expression as a \
+                   constant";
+        let kind = "a token is `Fungible`, with an optional supply cap, or `NonFungible<T>`";
+        let former = "a token is declared with `token`, its kind as its type: write";
         for (body, at, message) in [
-            ("fungible gold: Token = 1_000;", "= 1_000", "the supply cap is not an initial supply: the supply starts at 0 and a mint beyond it aborts the transaction; write `Token(max_supply: 1_000)`"),
-            ("fungible gold: Token(1_000);", "1_000)", "name the supply cap: `Token(max_supply: 1_000)`"),
-            ("fungible gold: Token(supply: 5);", "supply", "unknown parameter `supply`: only max_supply exists, the supply cap of the token: `Token(max_supply: 5)`"),
-            ("fungible gold: Token(maxSupply: 5);", "maxSupply", "`maxSupply`: write `max_supply` (the parameter has a single spelling, in snake_case): `Token(max_supply: 5)`"),
-            ("fungible gold: Token();", ")", "expected a supply cap: `Token(max_supply: …)`, or `Token` without a cap"),
-            ("fungible gold: Token(max_supply: 5, burnable: true);", "burnable", "unknown parameter `burnable`: only max_supply exists, the supply cap of the token"),
-            ("fungible gold: Token<uint>;", "<uint>", "a fungible token has no identifier type; `Token<…>` is used with `nonfungible`"),
-            ("nonfungible art: Token;", ";", "`nonfungible` requires the type of its identifiers: `Token<uint>`"),
-            ("nonfungible art: Token(max_supply: 5);", "(max_supply", "a non-fungible token has no supply cap: `max_supply` is written with `fungible`; `nonfungible` requires"),
-            ("nonfungible art: Token<uint>(max_supply: 5);", "(max_supply", "a non-fungible token has no supply cap"),
-            ("fungible gold: Token(max_supply: true);", "true", "supply cap of token `gold`: expected uint, found bool"),
+            ("token gold: Fungible = 1_000;", "= 1_000", "the supply cap is not an initial supply: the supply starts at 0 and a mint beyond it aborts the transaction; write `Fungible<1_000>`"),
+            ("token gold: Fungible<1_000u>;", "1_000u", cap),
+            ("token gold: Fungible<-5>;", "-5", cap),
+            ("const A = 5u; token gold: Fungible<A * 2>;", "A * 2", cap),
+            ("token gold: Fungible<(5)>;", "(5)", cap),
+            ("token gold: Fungible<5, 6>;", "5, 6", cap),
+            ("token gold: Fungible<uint>;", "uint", "a fungible token has no identifier type: `NonFungible<…>` declares a non-fungible token"),
+            ("token gold: Fungible(max_supply: 5);", "(max_supply", "expected `;`"),
+            ("token gold: Token;", "Token", kind),
+            ("token art: NonFungible;", ";", "`NonFungible` requires the type of its identifiers: `NonFungible<uint>`"),
+            ("token art: NonFungible<uint, 5>;", ", 5", "a non-fungible token has no supply cap"),
+            ("state total: uint = 0; token gold: Fungible<total>;", "total>", "supply cap of token `gold`: `total` is not a constant"),
+            ("const C = true; token gold: Fungible<C>;", "C>", "supply cap of token `gold`: expected uint, found bool"),
+            ("fungible gold: Token(max_supply: 1_000u);", "fungible", &*format!("{former} `token gold: Fungible<1_000>`")),
+            ("fungible gold: Token;", "fungible", &*format!("{former} `token gold: Fungible`")),
+            ("nonfungible art: Token<{ id: uint }>;", "nonfungible", &*format!("{former} `token art: NonFungible<{{ id: uint }}>`")),
+            ("fungible gold;", "fungible", "a token is declared with `token`, its kind as its type: `token gold: Fungible<1_000_000>;`"),
         ] {
             refused(&[(body, at, message)]);
         }
@@ -3791,7 +3802,7 @@ mod tests {
     }
     #[test]
     fn the_function_of_map_filter_and_fold_is_a_name() {
-        let d = "const LIMIT = 3u; state total: uint = 0u; map m: Map<uint, uint>; fungible coin: Token; \
+        let d = "const LIMIT = 3u; state total: uint = 0u; map m: Map<uint, uint>; token coin: Fungible; \
                  private fn double(n: uint): uint { return n * 2u; } private fn double_all(n: uint): uint { return n * 4u; }";
         let advice = "`map` expects the name of a function of the contract (private, readonly or public), or `clarity::name` for a simple native function";
         let cases: Vec<(String, &str, &str)> = [
@@ -3943,14 +3954,14 @@ mod tests {
             ("readonly fn f(h: uint): uint? { return clarity::`get-stacks-block-info?`(h, h); }", "clarity::`get-stacks", special),
             ("readonly fn f(h: uint): uint? { return clarity::`get-burn-block-info?`(h, h); }", "clarity::`get-burn", special),
             ("readonly fn f(h: uint): uint? { return clarity::`get-tenure-info?`(h, h); }", "clarity::`get-tenure", special),
-            ("fungible coin: Token; public fn f(): Result<bool, uint> { return clarity::`ft-burn?`(coin, 1u, tx.sender); }", "clarity::`ft-burn?`",
+            ("token coin: Fungible; public fn f(): Result<bool, uint> { return clarity::`ft-burn?`(coin, 1u, tx.sender); }", "clarity::`ft-burn?`",
              "use the Lucid form `asset.burn(amount, owner)` or a clarity<T> { (ft-burn? …) } block"),
             // A special form that has a Lucid spelling names it.
             ("import { reader as R } from .traits; readonly fn f(t: Trait<R>): principal { return clarity::contract_of(t); }", "clarity::contract_of",
              "use the Lucid form `contract.of(target)` or a clarity<T> { (contract-of …) } block"),
             ("map m: Map<uint, uint>; public fn f(): Result<bool, uint> { return ok(clarity::map_set(m, 1u, 2u)); }", "clarity::map_set", "use the Lucid form `m[key] = value, m.set(key, value)`"),
             ("map m: Map<uint, uint>; readonly fn f(): uint? { return clarity::`map-get?`(m, 1u); }", "clarity::`map-get?`", "use the Lucid form `m[key]`"),
-            ("fungible coin: Token; readonly fn f(): uint { return clarity::ft_get_supply(coin); }", "clarity::ft_get_supply", "use the Lucid form `asset.total_supply()`"),
+            ("token coin: Fungible; readonly fn f(): uint { return clarity::ft_get_supply(coin); }", "clarity::ft_get_supply", "use the Lucid form `asset.total_supply()`"),
             ("readonly fn f(): uint { return clarity::if(true, 1u, 2u); }", "clarity::if", "use the Lucid form `if cond { … } else { … }`"),
             ("readonly fn f(): bool { return clarity::and(true, false); }", "clarity::and", "use the Lucid form `a && b`"),
             ("readonly fn f(): bool { return clarity::or(true, false); }", "clarity::or", "use the Lucid form `a || b`"),
@@ -4558,7 +4569,7 @@ mod tests {
         let with = compact(
             "type Memo = Buff<34>?; type Owner = principal; type Entry = { owner: Owner, memo: Memo };
              type Entries = List<Entry, 2>; struct Pay { entry: Entry, note: Memo }
-             map pays: Map<Owner, Pay>; state last: Memo = none; nonfungible badge: Token<Entry>;
+             map pays: Map<Owner, Pay>; state last: Memo = none; token badge: NonFungible<Entry>;
              public fn pay(memo: Memo, entries: Entries): Result<Memo, uint> {
                  let first: Entry? = entries[0];
                  last = memo;
@@ -4569,7 +4580,7 @@ mod tests {
         let without = compact(
             "struct Pay { entry: { owner: principal, memo: Buff<34>? }, note: Buff<34>? }
              map pays: Map<principal, Pay>; state last: Buff<34>? = none;
-             nonfungible badge: Token<{ owner: principal, memo: Buff<34>? }>;
+             token badge: NonFungible<{ owner: principal, memo: Buff<34>? }>;
              public fn pay(memo: Buff<34>?, entries: List<{ owner: principal, memo: Buff<34>? }, 2>): Result<Buff<34>?, uint> {
                  let first: { owner: principal, memo: Buff<34>? }? = entries[0];
                  last = memo;
@@ -4645,7 +4656,7 @@ mod tests {
             assert!(compile(body).is_err(), "{body}");
         }
     }
-    const ASSETS: &str = "fungible vault_share: Token; nonfungible art: Token<uint>; \
+    const ASSETS: &str = "token vault_share: Fungible; token art: NonFungible<uint>; \
         state log: uint = 0u; const ERR_LIMIT = err(900u); \
         import { ft as Ft } from .traits; ";
     #[test]
@@ -4858,20 +4869,20 @@ mod tests {
             ("public fn f(a: uint): Result<bool, uint> { return as contract with all_assets_unsafe(a) { true }; }", "all_assets_unsafe(a)", "without parentheses"),
             ("public fn f(a: uint): Result<bool, uint> { return as contract with stacking(a) { true }; }", "stacking(a)",
              "`stacking(amount)` (`with-stacking`) is unavailable in Clarity 7; since Clarity 6 the allocation is written `staking(amount)`"),
-            ("fungible coin: Token; public fn f(a: uint): Result<bool, uint> { return as contract with ft(coin, \"coin\", a) { true }; }",
+            ("token coin: Fungible; public fn f(a: uint): Result<bool, uint> { return as contract with ft(coin, \"coin\", a) { true }; }",
              "ft(coin,", "`ft` on the token `coin` of this contract expects 2 arguments (coin, amount), found 3"),
-            ("nonfungible art: Token<uint>; public fn f(a: uint): Result<bool, uint> { return as contract with ft(art, a) { true }; }",
+            ("token art: NonFungible<uint>; public fn f(a: uint): Result<bool, uint> { return as contract with ft(art, a) { true }; }",
              "art, a)", "`art` is a non-fungible token: write `nft(art, …)`"),
-            ("fungible coin: Token; public fn f(a: uint): Result<bool, uint> { return as contract with nft(coin, [a]) { true }; }",
+            ("token coin: Fungible; public fn f(a: uint): Result<bool, uint> { return as contract with nft(coin, [a]) { true }; }",
              "coin, [a])", "`coin` is a fungible token: write `ft(coin, …)`"),
             ("public fn f(a: uint): Result<bool, uint> { return as contract with ft(a) { true }; }", "ft(a)",
              "`ft` expects 3 arguments (contract, name, amount) or, for a token declared in this contract, 2 arguments (token, amount), found 1"),
             ("public fn f(a: uint): Result<bool, uint> { return as contract with ft(.x, \"bad name\", a) { true }; }", "\"bad name\"", "invalid token name"),
             ("public fn f(a: uint): Result<bool, uint> { return as contract with nft(.x, \"\", [a]) { true }; }", "\"\"", "invalid token name"),
             ("public fn f(a: uint): Result<bool, uint> { return as contract with stx(missing) { true }; }", "missing)", "unknown value `missing`"),
-            ("fungible vault_share: Token; public fn f(a: uint): Result<bool, uint> { return as contract with ft(contract.self, \"vaultShare\", a) { true }; }",
+            ("token vault_share: Fungible; public fn f(a: uint): Result<bool, uint> { return as contract with ft(contract.self, \"vaultShare\", a) { true }; }",
              "\"vaultShare\"", "\"vaultShare\" is not a fungible token of this contract (declared: vault-share). Write `ft(token, amount)`"),
-            ("fungible coin: Token; public fn f(a: uint): Result<bool, uint> { return as contract with nft(contract.self, \"coin\", [a]) { true }; }",
+            ("token coin: Fungible; public fn f(a: uint): Result<bool, uint> { return as contract with nft(contract.self, \"coin\", [a]) { true }; }",
              "\"coin\"", "is not a non-fungible token of this contract (none is declared)"),
         ]);
         let many = vec!["stx(1u)"; 129].join(", ");
@@ -4886,7 +4897,7 @@ mod tests {
         );
         assert_eq!(src[..error.at].matches("stx(1u)").count(), 128);
         assert!(compact(
-            "fungible vault_share: Token; readonly fn f(a: uint): Result<bool, uint> {
+            "token vault_share: Fungible; readonly fn f(a: uint): Result<bool, uint> {
                  return as contract with ft(contract.self, \"vault-share\", a), ft(contract.self, \"*\", a) { true }; }"
         )
         .contains("((with-ft current-contract \"vault-share\" a) (with-ft current-contract \"*\" a))"));
@@ -4911,13 +4922,13 @@ mod tests {
             assert!(src[error.at..].starts_with(at), "{body} : {}", &src[error.at..]);
         }
         let old =
-            "contract Example { fungible coin: Token; readonly fn f(a: uint): Result<bool, uint> {
+            "contract Example { token coin: Fungible; readonly fn f(a: uint): Result<bool, uint> {
             return as contract with stx(a), ft(coin, a), stacking(a) { true }; } }";
         for version in [4, 5] {
             let code = lower::compile(old, version).unwrap().program.text;
             assert!(code.contains("(with-stacking a)"), "{code}");
         }
-        let burn = "contract Example { fungible coin: Token; public fn f(a: uint): Result<bool, uint> { return coin.burn(a, tx.sender); } }";
+        let burn = "contract Example { token coin: Fungible; public fn f(a: uint): Result<bool, uint> { return coin.burn(a, tx.sender); } }";
         assert!(lower::compile(burn, 1).is_ok());
     }
     // ---- The code run at deployment (v0.18) ----
@@ -4930,7 +4941,7 @@ mod tests {
         // function. The final `true` of the block is dropped.
         let src = crate::ast::example(
             "const OWNER = tx.sender;
-             fungible share: Token(max_supply: 1_000u);
+             token share: Fungible<1_000>;
              map admins: Map<principal, bool>;
              state count: uint = 0u;
              init {
@@ -5047,12 +5058,12 @@ mod tests {
             ("init;", ";", "expected `{`: `init { … }` holds the code run at deployment"),
             ("@name(\"x\") init { }", "@name", "`@name(\"…\")` is written before a published declaration"),
             ("state n: uint = 0u; init { n = 1u; n }", "n }", "the block of `init` has no value: end `n` with `;`"),
-            ("fungible t: Token; init { let a = 1u; t.mint(a, tx.sender) }", "t.mint(a",
+            ("token t: Fungible; init { let a = 1u; t.mint(a, tx.sender) }", "t.mint(a",
              "the block of `init` has no value: handle `t.mint(a, tx.sender)` with `?`, which stops \
               the deployment on an error, or ignore it with `let _ = …;`"),
             // A response left in `init` is refused, as in a function (D4 of v0.18), although
             // Clarity checks none at the top level.
-            ("fungible t: Token; init { t.mint(1u, tx.sender); }", "t.mint(1u", "ignored response"),
+            ("token t: Fungible; init { t.mint(1u, tx.sender); }", "t.mint(1u", "ignored response"),
             ("init { as contract { true }; }", "as contract", "ignored result"),
         ]);
         // A file without `contract` is not deployed.

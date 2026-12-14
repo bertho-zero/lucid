@@ -386,7 +386,24 @@
           }
         },
         {
-          "match": "(?<![.\\w])(state|map|fungible|nonfungible)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*:)",
+          "match": "(?:^|(?<=\\)))\\s*(token)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*(?:(Fungible|NonFungible)\\b)?",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.lucid"
+            },
+            "2": {
+              "name": "variable.other.definition.lucid"
+            },
+            "3": {
+              "name": "punctuation.separator.lucid"
+            },
+            "4": {
+              "name": "support.type.lucid"
+            }
+          }
+        },
+        {
+          "match": "(?<![.\\w])(state|map)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*:)",
           "captures": {
             "1": {
               "name": "keyword.declaration.lucid"
@@ -576,19 +593,11 @@
         },
         {
           "name": "keyword.declaration.lucid",
-          "match": "(?<![.\\w`])\\b(?:contract|struct|trait|const|map|fungible|nonfungible|let|fn)\\b"
+          "match": "(?<![.\\w`])\\b(?:contract|struct|trait|const|map|let|fn)\\b"
         },
         {
           "name": "storage.modifier.lucid",
           "match": "(?<![.\\w`])\\b(?:public|private|readonly)\\b"
-        },
-        {
-          "match": "(?<![.\\w])(max_supply)\\s*(?=:)",
-          "captures": {
-            "1": {
-              "name": "variable.other.property.lucid"
-            }
-          }
         },
         {
           "name": "support.function.constructor.lucid",
@@ -608,7 +617,7 @@
         },
         {
           "name": "support.type.lucid",
-          "match": "(?<![.\\w`])\\b(?:Buff|Ascii|Utf8|List|Result|Trait|Map|Token)\\b"
+          "match": "(?<![.\\w`])\\b(?:Buff|Ascii|Utf8|List|Result|Trait|Map)\\b"
         },
         {
           "match": "(?<![.\\w`])\\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)\\s*(?=:(?!:))",

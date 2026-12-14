@@ -2,7 +2,7 @@
 // expected 7:16: error: `` `Megapont-Ape-Club` ``: the token `megapont_ape_club` (line 5) publishes this name, but a reference repeats its Lucid name: write `megapont_ape_club`
 
 contract Invalid {
-    @name("Megapont-Ape-Club") nonfungible megapont_ape_club: Token<uint>;
+    @name("Megapont-Ape-Club") token megapont_ape_club: NonFungible<uint>;
     readonly fn f(id: uint): principal? {
         return `Megapont-Ape-Club`.owner_of(id);
     }

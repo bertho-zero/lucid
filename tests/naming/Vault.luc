@@ -7,7 +7,7 @@ contract NamingVault {
 
     state last_deposit_id: uint = 0u;
     map account_records: Map<principal, { total_deposited: uint, last_deposit_id: uint }>;
-    fungible vault_share: Token;
+    token vault_share: Fungible;
 
     trait price_source {
         fn get_price(asset_id: uint): Result<uint, uint>;

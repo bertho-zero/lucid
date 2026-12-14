@@ -200,8 +200,8 @@ MUT = [
  (r'(\w+): ([^,{}]+), \.\.\.', lambda m: f'{m.group(1)}: -{m.group(2)}, ...'),
  (r'(\w+): ([^,{}]+), \.\.\.', lambda m: f'{m.group(1)}: true, ...'),
  (r'(\w+): ([^,{}]+), \.\.\.', lambda m: f'{m.group(1)}x: {m.group(2)}, ...'),
- (r'max_supply: ([^)]+)\)', lambda m: 'max_supply: -1)'), (r'max_supply: ([^)]+)\)', lambda m: 'max_supply: true)'),
- (r'max_supply: ([^)]+)\)', lambda m: f'max_supply: {m.group(1)}u)'),
+ (r'Fungible<([^>]+)>', lambda m: 'Fungible<-1>'), (r'Fungible<([^>]+)>', lambda m: 'Fungible<true>'),
+ (r'Fungible<([^>]+)>', lambda m: f'Fungible<{m.group(1)}u>'),
  (r'\bpublic fn (\w+)\(', lambda m: f'readonly fn {m.group(1)}('),
  # Effects (v0.12, 12c): a private function made readonly, which may write or call one that does.
  (r'\bprivate fn (\w+)\(', lambda m: f'readonly fn {m.group(1)}('),

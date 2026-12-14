@@ -18,7 +18,7 @@ contract Conversion {
     const WALLET_1 = 'ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5;
     state last_id: uint = 0;
     map account_records: Map<principal, { total_deposited: uint, last_seen: uint }>;
-    fungible vault_share: Token;
+    token vault_share: Fungible;
 
     // An acronym is written like a word, in lowercase.
     readonly fn get_nft_by_id(token_id: uint): uint {

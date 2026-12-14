@@ -6,7 +6,7 @@ import { sip_010_trait as Sip010 } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SV
 /// [clarity_coin]; [mint] is the only way to create tokens.
 contract ClarityCoin implements Sip010 {
     /// The token, 6 decimals.
-    fungible clarity_coin: Token;
+    token clarity_coin: Fungible;
 
     /// The caller is not the deployer.
     const ERR_OWNER_ONLY = err(100);

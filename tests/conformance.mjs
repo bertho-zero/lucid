@@ -154,7 +154,7 @@ const rejections = [
   ['match-kind','private fn f(x:uint?): uint { return match x { ok(a) => a, err(e) => e }; }',/:2:44: error: `match` ok \/ err expects a Result, found uint\?; an optional value is handled by the branches `some\(v\)` and `none`/],
   ['match-types','private fn f(x:uint?): uint { return match x { some(a) => a, none => true }; }',/:2:38: error: the branches of `match` return different types: uint and bool/],
   ['print-arity','private fn f(): uint { return print(); }',/argument/i],
-  ['transfer-arity','fungible coin: Token; public fn f(): Result<bool,uint> { return coin.transfer(5u); }',/argument/i],
+  ['transfer-arity','token coin: Fungible; public fn f(): Result<bool,uint> { return coin.transfer(5u); }',/argument/i],
   ['duplicate','private fn f(x:uint,x:uint):uint { return x; }',/duplicate/],
   ['if-let-kind','private fn f(n:uint): uint { if let some(v) = n { print(v); } return n; }',/:2:47: error: `if let some\(…\)` expects an optional value \(T\?\), found uint/],
   ['if-let-unchecked','private fn f(n:uint?): uint { if let some(v) = n { err(v); } return 0u; }',/:2:52: error: ignored response/],
@@ -194,7 +194,7 @@ function checkInterop(epoch) {
   build('native',[
     'clarity { ;; braces } { in comment\n (define-data-var raw-count uint u0) (define-constant label "}") }',
     'struct Entry { amount: uint, owner: principal }',
-    'nonfungible receipt: Token<uint>;',
+    'token receipt: NonFungible<uint>;',
     'map values: Map<principal,Entry>;',
     'readonly fn digest(data:Buff<32>): Buff<32> { return clarity::`sha512/256`(data); }',
     'readonly fn decode(data:Buff<17>): uint? { return clarity<uint?> { (from-consensus-buff? uint data) }; }',

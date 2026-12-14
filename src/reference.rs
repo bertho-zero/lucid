@@ -944,7 +944,8 @@ fn named_types(module: &Module, functions: &[Function]) -> Vec<TypeEntry> {
 // What the hover shows below the declaration of each function written in Lucid, private ones
 // included, and of each constant: the doc read, each link as code; for a function, its errors,
 // each with its value and its text, the `@error` text or else the summary of the constant; for an
-// error constant, its value and the public and read-only functions that return it.
+// error constant, its value and the public and read-only functions that return it; for a token
+// whose supply cap is a constant, that constant and its value.
 fn hovers(r: &Reference, a: &Analysed) -> BTreeMap<String, String> {
     let entries: BTreeMap<&str, &ErrorEntry> =
         r.errors.iter().map(|e| (e.name.as_str(), e)).collect();
@@ -966,6 +967,25 @@ fn hovers(r: &Reference, a: &Analysed) -> BTreeMap<String, String> {
                 let mut shown = described(&text, &[], &as_code);
                 if let Some(e) = entries.get(n.text.as_str()) {
                     shown.push(returned(e, &as_code));
+                }
+                out.insert(n.text.clone(), shown.join("\n\n"));
+            }
+            DeclKind::Ft(n, Some(cap)) if d.origin == Origin::Source => {
+                let crate::ast::ExprKind::Name(c) = &cap.kind else {
+                    continue;
+                };
+                let text = d.doc.as_ref().map(Text::read).unwrap_or_default();
+                let mut shown = described(&text, &[], &as_code);
+                let constant = r.constants.iter().find(|k| k.name == c.text);
+                if let Some(value) = constant.and_then(|k| k.value.as_ref()) {
+                    let read = value::read(value, None).ok();
+                    let value =
+                        read.map_or_else(|| value.clone(), |v| value::lucid(&v, &Ty::Uint, None));
+                    shown.push(format!(
+                        "Supply cap: {}, {}.",
+                        names::code(&c.text),
+                        names::code(&value)
+                    ));
                 }
                 out.insert(n.text.clone(), shown.join("\n\n"));
             }

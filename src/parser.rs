@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use crate::names::{self, RESERVED};
 // Where `@name("…")` is accepted.
 const NAME_PLACE: &str = "`@name(\"…\")` is written before a published declaration (fn, state, \
-    map, fungible, nonfungible, const) or before a function parameter";
+    map, token, const) or before a function parameter";
 // Clarity has neither closures nor loops: both are refused with what to write instead.
 const NO_ANONYMOUS_FUNCTION: &str = "Lucid has no anonymous functions: Clarity has neither \
     closures nor functions as values, and a function cannot read the bindings of the one that \
@@ -17,8 +17,18 @@ const NO_LOOP: &str = "Lucid has no loops: Clarity has none. Walk a sequence wit
     `xs.map(f)`, `xs.filter(f)` or `xs.fold(f, initial)`, where f is the name of a function \
     of the contract; fold carries a state from one element to the next";
 const NO_NFT_SUPPLY: &str =
-    "a non-fungible token has no supply cap: `max_supply` is written with `fungible`";
-const NFT_ID: &str = "`nonfungible` requires the type of its identifiers: `Token<uint>`";
+    "a non-fungible token has no supply cap: `NonFungible<T>` takes the type of its identifiers \
+     alone, and a cap is written with `Fungible<N>`";
+const NFT_ID: &str = "`NonFungible` requires the type of its identifiers: `NonFungible<uint>`";
+// What the supply cap of a fungible token can be.
+const SUPPLY_CAP: &str = "the supply cap of a fungible token is a decimal number or a constant: \
+    `Fungible<1_000_000>`, `Fungible<MAX_SUPPLY>`; declare another expression as a constant";
+// The kind of a token, after its name.
+const TOKEN_KIND: &str = "a token is `Fungible`, with an optional supply cap, or \
+    `NonFungible<T>`, with the type of its identifiers: `token gold: Fungible<1_000_000>;`, \
+    `token badge: NonFungible<uint>;`";
+const TOKEN_EXAMPLES: &str =
+    "`token gold: Fungible<1_000_000>;`, `token badge: NonFungible<uint>;`";
 const DECODE_ARGUMENT: &str =
     "`from_consensus_buff<T>(buffer)` takes one argument, the buffer to decode";
 pub const ALLOWANCES: &str = "stx(amount), ft(contract, name, amount), ft(token, amount), \
@@ -178,20 +188,12 @@ pub struct Parser<'a> {
     in_property: bool,
 }
 // The words that start a declaration and nothing else: a line that starts with one of them is
-// where the parser resumes after an error (`recover`). `state`, `map` and `type` are also names:
-// they count when a name and `:` or `=` follow them.
+// where the parser resumes after an error (`recover`). `state`, `map`, `type` and `token` are
+// also names: they count when a name and `:` or `=` follow them.
 const DECLARATION_WORDS: &[&str] = &[
-    "public",
-    "readonly",
-    "private",
-    "struct",
-    "trait",
-    "fungible",
-    "nonfungible",
-    "clarity",
-    "const",
+    "public", "readonly", "private", "struct", "trait", "clarity", "const",
 ];
-const DECLARATION_NAMES: &[&str] = &["state", "map", "type"];
+const DECLARATION_NAMES: &[&str] = &["state", "map", "type", "token"];
 impl<'a> Parser<'a> {
     // A source file (v0.12): its imports, at the top, then a `contract`, or the structs and
     // constants of a library. Stops at the first error.
@@ -468,7 +470,7 @@ impl<'a> Parser<'a> {
             }
             "struct" | "type" => Some("a type"),
             "state" | "map" => Some("a state variable or a map"),
-            "fungible" | "nonfungible" => Some("a token"),
+            "token" => Some("a token"),
             "trait" => Some("a trait"),
             "clarity" => Some("a `clarity` block"),
             "init" => Some("`init`"),
@@ -1196,7 +1198,7 @@ impl<'a> Parser<'a> {
                 "public" | "private" | "readonly" | "fn" => "a function",
                 "state" => "a state variable",
                 "map" => "a map",
-                "fungible" | "nonfungible" => "a token",
+                "token" => "a token",
                 "trait" => "a trait",
                 "use" | "implements" => "a trait import",
                 "clarity" => "a `clarity` block",
@@ -1909,32 +1911,39 @@ impl<'a> Parser<'a> {
                 self.expect(";")?;
                 Map(n, k, v)
             }
-            "fungible" => {
+            // `token gold: Fungible<1_000_000>;`, `token badge: NonFungible<uint>;` (v0.23): a
+            // keyword only at the start of a declaration; a name everywhere else.
+            "token" => {
                 let n = self.declared(Place::Definition)?;
                 self.expect(":")?;
-                self.expect("Token")?;
-                let cap = self.max_supply()?;
-                self.expect(";")?;
-                Ft(n, cap)
+                let kind = self.t.text.clone();
+                match kind.as_str() {
+                    "Fungible" if self.t.kind == Kind::Word => {
+                        self.bump()?;
+                        let cap = self.supply_cap()?;
+                        self.expect(";")?;
+                        Ft(n, cap)
+                    }
+                    "NonFungible" if self.t.kind == Kind::Word => {
+                        self.bump()?;
+                        if !self.is("<") {
+                            return fail(self.t.at, NFT_ID);
+                        }
+                        self.expect("<")?;
+                        let t = self.ty()?;
+                        if self.is(",") {
+                            return fail(self.t.at, NO_NFT_SUPPLY);
+                        }
+                        self.close_type()?;
+                        self.expect(";")?;
+                        Nft(n, t)
+                    }
+                    _ => return fail(self.t.at, TOKEN_KIND),
+                }
             }
-            "nonfungible" => {
-                let n = self.declared(Place::Definition)?;
-                self.expect(":")?;
-                self.expect("Token")?;
-                if self.is("(") {
-                    return fail(self.t.at, format!("{NO_NFT_SUPPLY}; {NFT_ID}"));
-                }
-                if !self.is("<") {
-                    return fail(self.t.at, NFT_ID);
-                }
-                self.expect("<")?;
-                let t = self.ty()?;
-                self.close_type()?;
-                if self.is("(") {
-                    return fail(self.t.at, NO_NFT_SUPPLY);
-                }
-                self.expect(";")?;
-                Nft(n, t)
+            // The declaration of a token before v0.23, refused with the one to write.
+            "fungible" | "nonfungible" if self.t.kind == Kind::Word => {
+                return fail_span(at, at + tag.len(), self.former_token(&tag)?);
             }
             _ => return fail(at, format!("unknown declaration `{tag}`")),
         };
@@ -1942,17 +1951,12 @@ impl<'a> Parser<'a> {
         decl.members = members;
         Ok(decl)
     }
-    // The supply cap of a fungible token, after `Token`: `Token(max_supply: 1_000_000)`, or nothing.
-    // The cap is not an initial supply: the supply starts at 0, and a mint beyond the cap aborts
-    // the transaction (`SupplyOverflow`). The `= cap` of the v0.10 said otherwise: it is refused.
-    fn max_supply(&mut self) -> Result<Option<Expr>> {
-        if self.is("<") {
-            return fail(
-                self.t.at,
-                "a fungible token has no identifier type; `Token<…>` is used with \
-                 `nonfungible`",
-            );
-        }
+    // The supply cap of a fungible token, after `Fungible`: `Fungible<1_000_000>`,
+    // `Fungible<MAX_SUPPLY>`, or nothing. As everywhere in Lucid, a number between chevrons is a
+    // maximum: the supply starts at 0, and a mint beyond the cap aborts the transaction
+    // (`SupplyOverflow`). The cap is a decimal number without suffix or the name of a constant,
+    // which the type checker checks; `= cap`, as an initial supply, is refused.
+    fn supply_cap(&mut self) -> Result<Option<Expr>> {
         if self.is("=") {
             let at = self.t.at;
             self.bump()?;
@@ -1961,76 +1965,109 @@ impl<'a> Parser<'a> {
                 at,
                 format!(
                     "the supply cap is not an initial supply: the supply starts at 0 and a mint \
-                     beyond it aborts the transaction; write `Token(max_supply: {})`",
+                     beyond it aborts the transaction; write `Fungible<{}>`",
                     self.text(&cap)
                 ),
             );
         }
-        if !self.take("(")? {
+        if !self.take("<")? {
             return Ok(None);
         }
         let at = self.t.at;
-        let named = matches!(self.t.kind, Kind::Word | Kind::Quoted)
-            && self.lex.clone().next()?.text == ":";
-        if !named {
-            if self.is(")") {
+        let cap = match self.t.kind {
+            Kind::Number => {
+                let token = self.bump()?;
+                let Ok(digits) = decimal(&token.text, at) else {
+                    return fail_span(at, self.end, SUPPLY_CAP);
+                };
+                if digits.parse::<u128>().is_err() {
+                    return fail_span(at, self.end, "supply cap out of range");
+                }
+                Expr {
+                    at,
+                    end: self.end,
+                    kind: ExprKind::Literal(digits),
+                }
+            }
+            // A type: `Fungible<uint>`, `Fungible<Entry>`.
+            Kind::Word
+                if matches!(self.t.text.as_str(), "int" | "uint" | "bool" | "principal")
+                    || (self.t.text.starts_with(char::is_uppercase)
+                        && !names::is_constant(&self.t.text)) =>
+            {
                 return fail(
                     at,
-                    "expected a supply cap: `Token(max_supply: …)`, or `Token` without a cap",
+                    "a fungible token has no identifier type: `NonFungible<…>` declares a \
+                     non-fungible token, and `Fungible<…>` takes a supply cap",
                 );
             }
-            let cap = self.expr(0)?;
-            return fail_on(
-                &cap,
-                format!(
-                    "name the supply cap: `Token(max_supply: {})`",
-                    self.text(&cap)
-                ),
-            );
+            Kind::Word | Kind::Quoted => {
+                let n = self.reference()?;
+                Expr {
+                    at,
+                    end: self.end,
+                    kind: ExprKind::Name(n),
+                }
+            }
+            _ => return fail(at, SUPPLY_CAP),
+        };
+        if !matches!(self.t.text.as_str(), ">" | ">=" | ">>" | ">>=") || self.t.kind != Kind::Symbol
+        {
+            return fail(at, SUPPLY_CAP);
         }
-        let parameter = self.bump()?;
-        if parameter.kind == Kind::Quoted || parameter.text != "max_supply" {
-            self.bump()?;
-            let cap = self.expr(0)?;
-            let rewrite = format!("Token(max_supply: {})", self.text(&cap));
-            return fail(
-                at,
-                if parameter.kind == Kind::Word
-                    && names::key(&parameter.text) == names::key("max_supply")
-                {
-                    format!(
-                        "`{}`: write `max_supply` (the parameter has a single spelling, in \
-                         snake_case): `{rewrite}`",
-                        parameter.text
-                    )
-                } else {
-                    format!(
-                        "unknown parameter `{}`: only max_supply exists, the supply cap of the \
-                         token: `{rewrite}`",
-                        parameter.text
-                    )
-                },
-            );
-        }
-        self.expect(":")?;
-        let cap = self.expr(0)?;
-        self.take(",")?;
-        if !self.is(")") {
-            return fail(
-                self.t.at,
-                if self.t.kind == Kind::Word {
-                    format!(
-                        "unknown parameter `{}`: only max_supply exists, the supply cap of the \
-                         token",
-                        self.t.text
-                    )
-                } else {
-                    format!("expected `)`, found `{}`", self.t.text)
-                },
-            );
-        }
-        self.bump()?;
+        self.close_type()?;
         Ok(Some(cap))
+    }
+    // The message that refuses a token declared as before v0.23, `fungible gold: Token(max_supply:
+    // 1_000_000);` or `nonfungible badge: Token<uint>;`, with the declaration to write when the
+    // rest reads so, up to its `;`.
+    fn former_token(&mut self, tag: &str) -> Result<String> {
+        Ok(match self.former_rewrite(tag == "fungible") {
+            Ok(Some(rewrite)) => {
+                format!("a token is declared with `token`, its kind as its type: write `{rewrite}`")
+            }
+            _ => {
+                format!("a token is declared with `token`, its kind as its type: {TOKEN_EXAMPLES}")
+            }
+        })
+    }
+    fn former_rewrite(&mut self, fungible: bool) -> Result<Option<String>> {
+        if !matches!(self.t.kind, Kind::Word | Kind::Quoted) {
+            return Ok(None);
+        }
+        let name = self.lex.src[self.t.at..self.lex.pos].to_owned();
+        self.bump()?;
+        if !self.take(":")? || !self.take("Token")? {
+            return Ok(None);
+        }
+        let kind = if fungible {
+            if !self.take("(")? {
+                "Fungible".to_owned()
+            } else {
+                if !self.take("max_supply")? || !self.take(":")? {
+                    return Ok(None);
+                }
+                let cap = self.expr(0)?;
+                self.take(",")?;
+                if !self.is(")") {
+                    return Ok(None);
+                }
+                self.bump()?;
+                let cap = self.text(&cap);
+                let digits = cap.strip_suffix('u').filter(|d| decimal(d, 0).is_ok());
+                format!("Fungible<{}>", digits.unwrap_or(&cap))
+            }
+        } else {
+            if !self.is("<") {
+                return Ok(None);
+            }
+            let from = self.t.at;
+            self.bump()?;
+            self.ty()?;
+            self.close_type()?;
+            format!("NonFungible{}", &self.lex.src[from..self.end])
+        };
+        Ok(self.is(";").then(|| format!("token {name}: {kind}")))
     }
     fn annotation(&mut self) -> Result<Option<Type>> {
         if self.take(":")? {
@@ -2248,8 +2285,7 @@ impl<'a> Parser<'a> {
                 return fail(
                     at,
                     "`@name(\"…\")` is written before a published declaration (fn, state, \
-                     map, fungible, nonfungible, const) or before a parameter, not before a \
-                     statement",
+                     map, token, const) or before a parameter, not before a statement",
                 );
             }
             let at = self.t.at;

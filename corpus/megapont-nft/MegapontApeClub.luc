@@ -7,7 +7,7 @@ import { commission as CommissionTrait } from .commission-trait;
 @allow(clarinet:unused_const, clarinet:unused_data_var)
 contract MegapontApeClub implements .nft-trait::nft-trait {
     // Published name with capitals: @name sets it once, the source uses the Lucid name.
-    @name("Megapont-Ape-Club") nonfungible megapont_ape_club: Token<uint>;
+    @name("Megapont-Ape-Club") token megapont_ape_club: NonFungible<uint>;
 
     struct Listing { price: uint, commission: principal }
 

@@ -16,7 +16,7 @@ contract Token {
     const OWNER_ONLY = err(100);
     const ZERO_AMOUNT = err(101);
 
-    fungible token: Token(max_supply: 1_000_000);
+    token token: Fungible<1_000_000>;
     map mints: Map<principal, uint>;
 
     public fn mint(to: principal, amount: uint): Result<bool, uint> {

@@ -6,9 +6,11 @@ contract Store {
     @name("Total-Supply")
     state total_supply: uint = 0u;
     map balances: Map<principal, { amount: uint, since: uint }>;
-    fungible coin: Token;
-    fungible capped: Token(max_supply: 1_000_000u,);
-    nonfungible art: Token<uint>;
+    token coin: Fungible;
+    token capped: Fungible<1_000_000>;
+    token bounded: Fungible<MAX_SUPPLY>;
+    @name("Art-Work") token art: NonFungible<uint>;
+    token ticket: NonFungible<{ event: uint, seat: uint }>;
 }
 
 ---
@@ -34,14 +36,29 @@ contract Store {
           (field_declaration
             name: (identifier)
             type: (primitive_type))))
-      (fungible_token_declaration
+      (token_declaration
         name: (identifier))
-      (fungible_token_declaration
+      (token_declaration
         name: (identifier)
-        max_supply: (integer))
-      (nonfungible_token_declaration
+        supply_cap: (integer))
+      (token_declaration
         name: (identifier)
-        identifier_type: (primitive_type)))))
+        supply_cap: (identifier))
+      (token_declaration
+        (attribute
+          published: (string
+            (string_content)))
+        name: (identifier)
+        identifier_type: (primitive_type))
+      (token_declaration
+        name: (identifier)
+        identifier_type: (tuple_type
+          (field_declaration
+            name: (identifier)
+            type: (primitive_type))
+          (field_declaration
+            name: (identifier)
+            type: (primitive_type)))))))
 
 ====================================
 Functions, parameters and attributes
@@ -254,3 +271,73 @@ contract Deployed {
                 (binary_expression
                   left: (identifier)
                   right: (integer))))))))))
+
+=================================================================
+The words of a token declaration as names everywhere else (v0.23)
+=================================================================
+
+import { sip_010_trait as Fungible } from .traits;
+
+contract Tokens {
+    token token: Fungible;
+    struct NonFungible { token: uint }
+    public fn mint(token: uint, asset: Trait<Fungible>): Result<bool, uint> {
+        let fungible: NonFungible = { token: token };
+        token.mint(fungible.token, tx.sender)
+    }
+}
+
+---
+
+(source_file
+  (import_declaration
+    (import_list
+      (import_item
+        name: (identifier)
+        alias: (identifier)))
+    source: (contract_path
+      name: (identifier)))
+  (contract_declaration
+    name: (type_identifier)
+    body: (declaration_list
+      (token_declaration
+        name: (identifier))
+      (struct_declaration
+        name: (type_identifier)
+        body: (field_declaration_list
+          (field_declaration
+            name: (identifier)
+            type: (primitive_type))))
+      (function_declaration
+        visibility: (visibility)
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (primitive_type))
+          (parameter
+            name: (identifier)
+            type: (trait_type
+              trait: (identifier))))
+        return_type: (result_type
+          ok: (primitive_type)
+          err: (primitive_type))
+        body: (block
+          (let_declaration
+            name: (identifier)
+            type: (type_identifier)
+            value: (tuple_expression
+              (field_initializer
+                name: (identifier)
+                value: (identifier))))
+          value: (call_expression
+            function: (member_expression
+              object: (identifier)
+              member: (identifier))
+            arguments: (arguments
+              (member_expression
+                object: (identifier)
+                member: (identifier))
+              (member_expression
+                object: (identifier)
+                member: (identifier)))))))))

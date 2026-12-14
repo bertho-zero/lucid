@@ -97,7 +97,7 @@ The tags of other conventions are reported, with the form that Lucid reads (`doc
 
 ```lucid
 contract Coin {
-    fungible coin: Token;
+    token coin: Fungible;
 
     /// @notice Mints `amount` for the caller.
     /// @param amount: The amount to mint.

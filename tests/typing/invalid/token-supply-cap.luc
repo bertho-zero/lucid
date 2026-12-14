@@ -1,7 +1,8 @@
 // Invalid program: the type checker answers before Clarinet, on the faulty expression.
-// expected 5:38: error: supply cap of token `coin`: expected uint, found int; a negative literal cannot be a uint
+// expected 6:26: error: supply cap of token `coin`: expected uint, found int
 
 contract Invalid {
-    fungible coin: Token(max_supply: -1000);
+    const CAP = -1000;
+    token coin: Fungible<CAP>;
     readonly fn f(): uint { return coin.total_supply(); }
 }

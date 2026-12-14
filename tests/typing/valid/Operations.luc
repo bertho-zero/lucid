@@ -7,8 +7,8 @@ contract Operations {
     const START = block.height;
     const OWNER = tx.sender;
 
-    fungible coin: Token(max_supply: 1_000u);
-    nonfungible badge: Token<{ series: uint, rank: Buff<2> }>;
+    token coin: Fungible<1_000>;
+    token badge: NonFungible<{ series: uint, rank: Buff<2> }>;
     map entries: Map<uint, Entry>;
     map flags: Map<{ who: principal, id: uint }, bool>;
     state counter: uint = 0u;

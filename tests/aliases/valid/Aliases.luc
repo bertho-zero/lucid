@@ -20,7 +20,7 @@ contract Aliases {
     state last: Units = 0;
     state base_uri: Uri = "ipfs://";
     map receipts: Map<Owner, Receipt>;
-    nonfungible badge: Token<Entry>;
+    token badge: NonFungible<Entry>;
 
     trait notary {
         fn stamp(entry: Entry): Result<Units, uint>;

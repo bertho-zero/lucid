@@ -10,7 +10,7 @@ Functions, parameters, variables, maps, tokens, fields and bindings are written 
 contract Vault {
     state last_deposit_id: uint = 0;
     map deposit_totals: Map<principal, uint>;
-    fungible vault_share: Token;
+    token vault_share: Fungible;
 
     public fn deposit_for(account_owner: principal, deposit_amount: uint): Result<uint, uint> {
         stx.transfer(deposit_amount, tx.sender, contract.self)?;
@@ -84,7 +84,7 @@ contract Vault {
 <!-- lucid program Vault.luc
 contract Vault {
     readonly fn f(who: principal): uint { return coin.balanceOf(who); }
-    fungible coin: Token;
+    token coin: Fungible;
 }
 -->
 ```text
@@ -170,7 +170,7 @@ Vault.luc:8:13: error: `TOTAL`: all capitals are reserved for constants; write `
 
 <!-- lucid context: public fn mint(id: uint): Result<bool, uint> { return megapont_ape_club.mint(id, contract.self); } -->
 ```lucid
-@name("Megapont-Ape-Club") nonfungible megapont_ape_club: Token<uint>;
+@name("Megapont-Ape-Club") token megapont_ape_club: NonFungible<uint>;
 @name("ERR-NOT-AUTHORIZED") const ERR_NOT_AUTHORIZED = err(401);
 
 readonly fn accrued_interest(@name("principal") loan_principal: uint, rate: uint): uint {

@@ -63,7 +63,7 @@ contract Token implements Owned {
 
     state total: uint = 0;
     map balances: Map<principal, uint>;
-    fungible gold: Token;
+    token gold: Fungible;
 
     public fn deposit(memo: Buff<32>): Result<uint, uint> {
         require(memo.len() > 0, EMPTY);
@@ -193,7 +193,7 @@ try {
   //    `implements` dropped, compatible.
   const readonlyTag = ['readonly fn tag()', 'public fn tag()'];
   const breakingSource = edited([burn, ''], readonlyTag, ['Map<principal, uint>', 'Map<principal, bool>'],
-    ['    fungible gold: Token;\n', ''], [' implements Owned', ''], ['import { owned_trait as Owned } from .owned;\n\n', '']);
+    ['    token gold: Fungible;\n', ''], [' implements Owned', ''], ['import { owned_trait as Owned } from .owned;\n\n', '']);
   const breakingProject = project(breakingSource);
   const breaking = diff(breakingProject, id('token'), 'src/Token.luc');
   assert.equal(breaking.status, 2, breaking.stdout + breaking.stderr);

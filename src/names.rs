@@ -173,15 +173,15 @@ pub fn label(name: &str) -> String {
     }
     out
 }
-// Words of the language, never names (parser.rs). `type`, `state` and `from` are contextual:
-// words where a declaration or an import expects them, names anywhere else (`state` and `from`
-// since v0.14), as `as`, `restrict`, `assets`, `of` and `with` are outside an asset block.
+// Words of the language, never names (parser.rs). `type`, `state`, `token` and `from` are
+// contextual: words where a declaration or an import expects them, names anywhere else (`state`
+// and `from` since v0.14, `token` since v0.23), as `as`, `restrict`, `assets`, `of` and `with`
+// are outside an asset block; so are `Fungible` and `NonFungible`, the kinds of a token, after
+// its name, and type names elsewhere (`import { sip_010_trait as Fungible }`).
 pub const RESERVED: &[&str] = &[
     "const",
     "map",
     "struct",
-    "fungible",
-    "nonfungible",
     "trait",
     "fn",
     "public",
@@ -209,7 +209,6 @@ pub const RESERVED: &[&str] = &[
     "Ascii",
     "Utf8",
     "Map",
-    "Token",
     "Trait",
     "some",
     "ok",

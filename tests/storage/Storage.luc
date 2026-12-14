@@ -20,8 +20,8 @@ contract Storage {
         inner: { low: 1, high: 2 },
     };
     state journal: List<uint, 4> = [0, 0, 0, 0];
-    fungible gold: Token(max_supply: CAP);
-    fungible copper: Token;
+    token gold: Fungible<CAP>;
+    token copper: Fungible;
 
     // m[k] = v: the key is new or already present, the value is always written.
     public fn credit(who: principal, amount: uint): Result<uint, uint> {

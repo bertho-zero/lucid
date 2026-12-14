@@ -14,8 +14,8 @@ contract Registry {
 
     state count: uint = 0;
     map entries: Map<uint, Entry>;
-    fungible credit: Token;
-    nonfungible badge: Token<uint>;
+    token credit: Fungible;
+    token badge: NonFungible<uint>;
 
     public fn register(id: uint, price: uint): Result<uint, uint> {
         let owner = contract.caller;
@@ -99,7 +99,7 @@ contract Registry {
 | Clarity | Lucid |
 |---|---|
 | `define-constant`, `define-data-var`, `define-map` | `const`, `state`, `map` |
-| `define-fungible-token`, `define-non-fungible-token` | `fungible t: Token;`, `nonfungible t: Token<T>;` |
+| `define-fungible-token`, `define-non-fungible-token` | `token t: Fungible;` or `token t: Fungible<CAP>;`, `token t: NonFungible<T>;` |
 | `define-public`, `define-read-only`, `define-private` | `public fn`, `readonly fn`, `private fn`, with the types of their parameters and result |
 | `var-get`, `var-set` | the name of the variable, `=`, `+=` |
 | `map-get?`, `map-set`, `map-insert`, `map-delete` | `m[k]`, `m[k] = v`, `m.insert(k, v)`, `m.delete(k)` |

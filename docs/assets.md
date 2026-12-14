@@ -8,7 +8,7 @@ A contract pays from its own balance inside `as contract`, and caps what a call 
 
 ```lucid
 contract Vault {
-    fungible share: Token;
+    token share: Fungible;
 
     public fn deposit(amount: uint): Result<bool, uint> {
         stx.transfer(amount, tx.sender, contract.self)?;
@@ -50,7 +50,7 @@ Vault.luc:4:83: warning[sender-in-as-contract]: in the body of `as contract`, tx
 
 Each allowance after `with` caps one asset: µSTX, the units of a fungible token, a list of NFTs. A token of the contract is named by its Lucid name, and the compiler writes its Clarity name.
 
-<!-- lucid context: const OWNER = tx.sender; const ERR_OWNER_ONLY = err(100); const ERR_LIMIT = err(101); fungible gold: Token; nonfungible badge: Token<uint>; public fn stock(amount: uint, id: uint): Result<bool, uint> { gold.mint(amount, contract.self)?; return badge.mint(id, contract.self); } -->
+<!-- lucid context: const OWNER = tx.sender; const ERR_OWNER_ONLY = err(100); const ERR_LIMIT = err(101); token gold: Fungible; token badge: NonFungible<uint>; public fn stock(amount: uint, id: uint): Result<bool, uint> { gold.mint(amount, contract.self)?; return badge.mint(id, contract.self); } -->
 ```lucid
 public fn award(to: principal, ustx: uint, amount: uint, id: uint): Result<bool, uint> {
     require(contract.caller == OWNER, ERR_OWNER_ONLY);
@@ -78,9 +78,9 @@ public fn award(to: principal, ustx: uint, amount: uint, id: uint): Result<bool,
 | Allowance | Clarity | What may leave |
 |---|---|---|
 | `stx(amount)` | `(with-stx amount)` | At most `amount` µSTX, transfers and burns together |
-| `ft(token, amount)` | `(with-ft current-contract "token" amount)` | At most `amount` units of a `fungible` token of this contract |
+| `ft(token, amount)` | `(with-ft current-contract "token" amount)` | At most `amount` units of a fungible token of this contract |
 | `ft(contract, name, amount)` | `(with-ft contract name amount)` | The same for the token `name` of another contract; `"*"` caps each of its tokens |
-| `nft(token, ids)` | `(with-nft current-contract "token" ids)` | The NFTs of a `nonfungible` token of this contract whose identifiers are in the list `ids` |
+| `nft(token, ids)` | `(with-nft current-contract "token" ids)` | The NFTs of a non-fungible token of this contract whose identifiers are in the list `ids` |
 | `nft(contract, name, ids)` | `(with-nft contract name ids)` | The same for the collection `name` of another contract; `"*"` covers all of them |
 | `staking(amount)` | `(with-staking amount)` | At most `amount` µSTX staked through PoX |
 | `pox` | `(with-pox)` | The PoX actions that change a position |
@@ -175,7 +175,7 @@ The body is ordinary Lucid, but its value is the value of the block, not the res
 
 <!-- lucid program Vault.luc
 contract Vault {
-    fungible vault_share: Token;
+    token vault_share: Fungible;
     const ERR_LIMIT = err(101);
 
     public fn pay(amount: uint, to: principal): Result<bool, uint> {

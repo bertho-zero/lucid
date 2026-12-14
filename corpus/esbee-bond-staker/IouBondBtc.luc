@@ -16,9 +16,9 @@ contract IouBondBtc {
     const CONTROLLER = pool;
 
     /// Principal claim on the pool, in sats.
-    fungible bond_btc: Token;
+    token bond_btc: Fungible;
     /// Principal in an sBTC withdrawal request, until the signers rule on it.
-    fungible bond_btc_locked: Token;
+    token bond_btc_locked: Fungible;
 
     // SIP-010
 

@@ -673,7 +673,7 @@
       "unbounded_type_rule": "clarity/src/vm/analysis/type_checker/v2_1/mod.rs#L2077",
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/mod.rs#L2060",
       "args": "special",
-      "lucid_name": "fungible",
+      "lucid_name": "token name: Fungible<N>",
       "lowering": "define-exact"
     },
     {
@@ -703,7 +703,7 @@
       "effects": "declaration",
       "type_rule": "clarity/src/vm/analysis/type_checker/v2_1/mod.rs#L2094",
       "args": "special",
-      "lucid_name": "nonfungible",
+      "lucid_name": "token name: NonFungible<T>",
       "lowering": "define-exact"
     },
     {

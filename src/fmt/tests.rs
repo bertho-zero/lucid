@@ -626,6 +626,20 @@ fn a_parenthesis_that_spans_lines_holds_its_content_one_level_deeper() {
 }
 
 #[test]
+fn token_declarations() {
+    // `token` and its kind (v0.23): one space after the keyword and the colon, none inside the
+    // chevrons; the type of the identifiers of a non-fungible token laid out as any type.
+    check(
+        "contract T {\n    token  silver:Fungible ;\n    token gold : Fungible<MAX_SUPPLY>;\n    \
+         @name(\"Art\")   token art:NonFungible< {id:uint,  serial :Buff<4>} >;\n    \
+         const MAX_SUPPLY = 5u;\n}\n",
+        "contract T {\n    token silver: Fungible;\n    token gold: Fungible<MAX_SUPPLY>;\n    \
+         @name(\"Art\") token art: NonFungible<{ id: uint, serial: Buff<4> }>;\n    \
+         const MAX_SUPPLY = 5u;\n}\n",
+    );
+}
+
+#[test]
 fn imports_attributes_and_lists() {
     // An import of several items and a long `@allow` break like a list; an import of one item
     // stays on its line; a long list breaks one item per line; an operator after a `match`
@@ -635,7 +649,7 @@ fn imports_attributes_and_lists() {
 import { sip_010_trait as Sip010 } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;
 @allow(clarinet:unused_data_var, clarinet:unused_map, clarinet:unused_token, clarinet:unnecessary_tuple)
 contract Lists implements Sip010 {
-    fungible coin: Token(max_supply: 1_000_000,);
+    token   coin :Fungible< 1_000_000 >;
     public fn f(o: uint?, who: principal): Result<uint, uint> {
         let v = match o { some(a) => some(a), none => none } ?? return err(1);
         let w = [1,2,3,];
@@ -663,7 +677,7 @@ import { sip_010_trait as Sip010 } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SV
     clarinet:unnecessary_tuple,
 )
 contract Lists implements Sip010 {
-    fungible coin: Token(max_supply: 1_000_000);
+    token coin: Fungible<1_000_000>;
     public fn f(o: uint?, who: principal): Result<uint, uint> {
         let v = match o {
             some(a) => some(a),

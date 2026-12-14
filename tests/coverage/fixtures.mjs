@@ -8,8 +8,8 @@ export const declarations = [
   ['define-constant','probe','const ONE = 1u;','(define-constant ONE u1)'],
   ['define-data-var','probe','state counter: uint = 0u;','(define-data-var counter uint u0)'],
   ['define-map','probe','map ledger: Map<uint,uint>;','(define-map ledger uint uint)'],
-  ['define-fungible-token','probe','fungible coin: Token(max_supply: 1_000_000);','(define-fungible-token coin u1000000)'],
-  ['define-non-fungible-token','probe','nonfungible art: Token<uint>;','(define-non-fungible-token art uint)'],
+  ['define-fungible-token','probe','token coin: Fungible<1_000_000>;','(define-fungible-token coin u1000000)'],
+  ['define-non-fungible-token','probe','token art: NonFungible<uint>;','(define-non-fungible-token art uint)'],
   ['define-private','probe','private fn inc(n: uint): uint { return n + ONE; }','(define-private (inc (n uint)) (+ n ONE))'],
   ['define-read-only','probe','readonly fn keep(n: uint): bool { return n > ONE; }','(define-read-only (keep (n uint)) (> n ONE))'],
 ];

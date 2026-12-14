@@ -9,7 +9,7 @@
 // clarity: (match (some total) lucid-unused-
 // clarity: (match r value_ true code (is-eq code u0))
 contract Ignored {
-    fungible coin: Token;
+    token coin: Fungible;
 
     private fn record(_memo: Buff<4>, amount: uint): uint {
         return amount;

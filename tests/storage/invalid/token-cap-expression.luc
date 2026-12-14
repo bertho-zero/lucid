@@ -1,0 +1,7 @@
+// Supply cap that is an expression: a number or a constant is written between the chevrons.
+// expected 6:26: error: the supply cap of a fungible token is a decimal number or a constant: `Fungible<1_000_000>`, `Fungible<MAX_SUPPLY>`; declare another expression as a constant
+
+contract Invalid {
+    const SUPPLY = 1_000u;
+    token gold: Fungible<SUPPLY * 1_000>;
+}

@@ -33,12 +33,19 @@ contract Token implements Sip010 {
     // <- keyword
     //            ^ type.builtin
     //                ^ type.builtin
-    fungible coin: Token(max_supply: 1_000u);
+    token coin: Fungible<1_000>;
     // <- keyword
-    //             ^ type.builtin
-    //                   ^ property
-    nonfungible art: Token<uint>;
+    //    ^ variable
+    //          ^ type.builtin
+    //                   ^ number
+    token capped: Fungible<MAX_SUPPLY>;
     // <- keyword
+    //            ^ type.builtin
+    //                     ^ constant
+    token art: NonFungible<uint>;
+    // <- keyword
+    //         ^ type.builtin
+    //                     ^ type.builtin
     struct Entry { owner: principal }
     // <- keyword
     //     ^ type

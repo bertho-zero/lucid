@@ -8,7 +8,7 @@
 @allow(clarinet:unused_map)
 contract UnusedBinding {
     map balances: Map<principal, uint>;
-    fungible coin: Token;
+    token coin: Fungible;
 
     // Positives: let, ok / err binders, if let, some.
     readonly fn computed(amount: uint): uint {

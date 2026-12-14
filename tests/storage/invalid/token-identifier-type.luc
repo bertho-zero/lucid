@@ -1,6 +1,6 @@
 // A fungible token has no identifier type.
-// expected 5:25: error: a fungible token has no identifier type; `Token<…>` is used with `nonfungible`
+// expected 5:26: error: a fungible token has no identifier type: `NonFungible<…>` declares a non-fungible token, and `Fungible<…>` takes a supply cap
 
 contract Invalid {
-    fungible gold: Token<uint>;
+    token gold: Fungible<uint>;
 }

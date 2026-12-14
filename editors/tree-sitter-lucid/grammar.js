@@ -136,8 +136,7 @@ module.exports = grammar({
         $.map_declaration,
         $.struct_declaration,
         $.type_alias_declaration,
-        $.fungible_token_declaration,
-        $.nonfungible_token_declaration,
+        $.token_declaration,
         $.trait_declaration,
         $.clarity_declaration,
         $.init_declaration,
@@ -227,30 +226,26 @@ module.exports = grammar({
         field('type', $._type),
         ';',
       ),
-    // `fungible coin: Token(max_supply: 1_000_000);`
-    fungible_token_declaration: ($) =>
+    // `token gold: Fungible<1_000_000>;`, `token gold: Fungible<MAX_SUPPLY>;`, `token silver:
+    // Fungible;`, `token badge: NonFungible<uint>;` (v0.23). `token` is a keyword at the start of a
+    // declaration only, `Fungible` and `NonFungible` after `token name:` only: names everywhere
+    // else (`word`). The supply cap is a decimal number without suffix, or a name, the constant
+    // that lucidc checks.
+    token_declaration: ($) =>
       seq(
         repeat($.attribute),
-        'fungible',
+        'token',
         field('name', $._name),
         ':',
-        'Token',
-        optional(
-          seq('(', 'max_supply', ':', field('max_supply', $._expression), optional(','), ')'),
+        choice(
+          seq(
+            'Fungible',
+            optional(
+              seq('<', field('supply_cap', choice(alias(/[0-9][0-9_]*/, $.integer), $._name)), '>'),
+            ),
+          ),
+          seq('NonFungible', '<', field('identifier_type', $._type), '>'),
         ),
-        ';',
-      ),
-    // `nonfungible art: Token<uint>;`
-    nonfungible_token_declaration: ($) =>
-      seq(
-        repeat($.attribute),
-        'nonfungible',
-        field('name', $._name),
-        ':',
-        'Token',
-        '<',
-        field('identifier_type', $._type),
-        '>',
         ';',
       ),
     trait_declaration: ($) =>

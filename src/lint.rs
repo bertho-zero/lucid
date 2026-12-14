@@ -1286,8 +1286,8 @@ impl<'a> Lint<'a> {
             ),
         );
     }
-    // `nft(token, [1, 2])` on a `Token<uint>`: Clarity accepts identifiers of any type, and
-    // an allowance whose identifiers have another type than the token covers nothing.
+    // `nft(token, [1, 2])` on a `NonFungible<uint>`: Clarity accepts identifiers of any type,
+    // and an allowance whose identifiers have another type than the token covers nothing.
     fn allocation_ids(&mut self, ids: &Expr) {
         let Some((token, wanted)) = self.typed.token_ids(ids) else {
             return;
@@ -1320,7 +1320,7 @@ impl<'a> Lint<'a> {
         };
         let message = format!(
             "the identifiers of this allocation are of type {item}, but the token `{token}` \
-             is a Token<{wanted}>: no identifier can match, the allocation \
+             is a NonFungible<{wanted}>: no identifier can match, the allocation \
              lets no token out{advice}"
         );
         self.warn(ALLOCATION_ID_TYPE, ids.at, ids.end, message);
@@ -2917,7 +2917,7 @@ mod tests {
             &[
                 ("readonly fn f(o: uint?): uint { return o!; }", &["o!"]),
                 ("map m: Map<uint, uint>; readonly fn f(): uint { return m[1]! + m[2]!; }", &["m[1]!", "m[2]!"]),
-                ("fungible coin: Token; public fn f(): Result<bool, uint> { return ok(coin.mint(1, tx.sender)!); }", &["coin.mint(1, tx.sender)!"]),
+                ("token coin: Fungible; public fn f(): Result<bool, uint> { return ok(coin.mint(1, tx.sender)!); }", &["coin.mint(1, tx.sender)!"]),
                 // `r.err()!` (v0.14) aborts on `ok(…)`.
                 ("readonly fn f(r: Result<uint, uint>): uint { return r.err()!; }", &["r.err()!"]),
             ],
@@ -3138,7 +3138,7 @@ mod tests {
     }
     #[test]
     fn allowance_identifiers_of_another_type_than_the_token_are_reported() {
-        let d = "nonfungible art: Token<uint>; nonfungible deed: Token<{ serial: uint }>; \
+        let d = "token art: NonFungible<uint>; token deed: NonFungible<{ serial: uint }>; \
                  clarity { (define-non-fungible-token raw (buff 4)) }";
         for (body, places) in [
             ("public fn f(): Result<bool, uint> { return as contract with nft(art, [1, 2]) { true }; }", vec!["[1, 2]"]),
@@ -3425,8 +3425,8 @@ mod tests {
     }
     #[test]
     fn a_token_moved_from_an_unchecked_parameter_is_reported() {
-        let d = "const OWNER = tx.sender; const E = err(1); fungible coin: Token; \
-                 nonfungible art: Token<uint>; map allowed: Map<{ owner: principal, spender: principal }, uint>; \
+        let d = "const OWNER = tx.sender; const E = err(1); token coin: Fungible; \
+                 token art: NonFungible<uint>; map allowed: Map<{ owner: principal, spender: principal }, uint>; \
                  state controller: principal = tx.sender; map admins: Map<principal, bool>; \
                  map owners: Map<uint, principal>; clarity { (define-fungible-token raw) }";
         let f = |body: &str| format!("{d} {body}");

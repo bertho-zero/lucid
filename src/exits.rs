@@ -354,7 +354,7 @@ mod tests {
     }
     const ERRORS: &str = "const ERR_A = err(1); const ERR_B = err(2); const ERR_C = err(3); \
         const ERR_D = err(4); const ERR_SAME = ERR_A; const LIMIT = 10u; \
-        state paused: bool = false; map m: Map<uint, uint>; fungible coin: Token;";
+        state paused: bool = false; map m: Map<uint, uint>; token coin: Fungible;";
     fn with(body: &str) -> String {
         format!("{ERRORS} {body}")
     }

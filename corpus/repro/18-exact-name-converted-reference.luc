@@ -1,5 +1,5 @@
 contract Repro {
-    nonfungible `Megapont-Ape-Club`: Token<uint>;
+    token `Megapont-Ape-Club`: NonFungible<uint>;
     readonly fn f(a: uint): principal? {
         return megapont_ape_club.owner_of(a);
     }

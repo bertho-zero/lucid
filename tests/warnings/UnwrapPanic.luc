@@ -7,7 +7,7 @@
 @allow(clarinet:unused_map)
 contract UnwrapPanic {
     map balances: Map<principal, uint>;
-    fungible coin: Token;
+    token coin: Fungible;
 
     // Positives: on an optional value, on a response.
     readonly fn forced(who: principal): uint {

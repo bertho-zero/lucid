@@ -9,7 +9,7 @@ contract Effects {
     map seen: Map<principal, uint>;
     state total: uint = 0;
     state ready: bool = prepare();
-    fungible coin: Token;
+    token coin: Fungible;
     const MARKED = seen.set(contract.self, 1);
 
     private fn prepare(): bool {

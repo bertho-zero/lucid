@@ -2425,11 +2425,24 @@ impl<'p> Pass<'p> {
                     self.ctype(v)?
                 )
             }
+            // The cap of `Fungible<N>` is a decimal number or a constant; another expression
+            // keeps the definition in Clarity, whose published text stays the same.
             DefKind::Ft => match it.as_slice() {
-                [_, _] => format!("{attribute}fungible {lucid}: Token;"),
+                [_, _] => format!("{attribute}token {lucid}: Fungible;"),
                 [_, _, cap] => {
-                    let cap = self.expr(cap)?.0;
-                    format!("{attribute}fungible {lucid}: Token(max_supply: {cap});")
+                    let digits = (is_atom(cap))
+                        .then(|| cap.text.strip_prefix('u'))
+                        .flatten()
+                        .filter(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()));
+                    let cap = match digits {
+                        Some(digits) => digits.to_owned(),
+                        None => self.global(cap, &[DefKind::Const], "constant").map_err(|_| {
+                            "the supply cap is an expression, and `Fungible<N>` takes a decimal \
+                             number or a constant"
+                                .to_owned()
+                        })?,
+                    };
+                    format!("{attribute}token {lucid}: Fungible<{cap}>;")
                 }
                 _ => return Err("a fungible token takes a name and a supply cap".into()),
             },
@@ -2438,7 +2451,7 @@ impl<'p> Pass<'p> {
                     return Err("a non-fungible token takes a name and a type".into());
                 };
                 format!(
-                    "{attribute}nonfungible {lucid}: Token<{}>;",
+                    "{attribute}token {lucid}: NonFungible<{}>;",
                     self.ctype(ty)?
                 )
             }
@@ -5694,7 +5707,7 @@ mod tests {
         for text in [
             "trait flash_callback {".to_owned(),
             "fn flashloan(arg1: uint, arg2: Trait<flash_callback>): Result<bool, uint>;".to_owned(),
-            "@name(\"TOKEN\") fungible token: Token;".to_owned(),
+            "@name(\"TOKEN\") token token: Fungible;".to_owned(),
             "@name(\"TOTAL\") state total: uint = 0;".to_owned(),
             format!("return '{d}.zvstBTC.getBalance();"),
             format!("return ok('{d}.zvstBTC.getBalance()!);"),

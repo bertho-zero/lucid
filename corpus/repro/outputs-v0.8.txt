@@ -111,9 +111,9 @@ compiles:
             true))
         (ok a)))
 ## 18-exact-name-converted-reference.luc
-18-exact-name-converted-reference.luc:2:17: error: `` `Megapont-Ape-Club` ``: a declared name is written without backticks. To publish `Megapont-Ape-Club`, write @name("Megapont-Ape-Club") before the declaration, which takes a Lucid name: for example `@name("Megapont-Ape-Club") megapont_ape_club`
- 2 |     nonfungible `Megapont-Ape-Club`: Token<uint>;
-   |                 ^^^^^^^^^^^^^^^^^^^
+18-exact-name-converted-reference.luc:2:11: error: `` `Megapont-Ape-Club` ``: a declared name is written without backticks. To publish `Megapont-Ape-Club`, write @name("Megapont-Ape-Club") before the declaration, which takes a Lucid name: for example `@name("Megapont-Ape-Club") megapont_ape_club`
+ 2 |     token `Megapont-Ape-Club`: NonFungible<uint>;
+   |           ^^^^^^^^^^^^^^^^^^^
 ## 19-principal-parameter.luc
 19-principal-parameter.luc:2:25: error: `principal` is a Lucid keyword, not a name. To publish `principal`, write @name("principal") before the parameter, which takes a Lucid name: for example `@name("principal") principal_value`
  2 |     private fn interest(principal: uint, rate: uint): uint {
@@ -240,10 +240,10 @@ compiles:
    |         ^^^
 ## 41-allocation-identifiers.luc
 compiles:
-    41-allocation-identifiers.luc:2:17: warning[clarinet:unused_token]: non-fungible token `art` is never minted
-     2 |     nonfungible art: Token<uint>;
-       |                 ^^^
-    41-allocation-identifiers.luc:4:42: warning[allocation-id-type]: the identifiers of this allocation are of type int, but the token `art` is a Token<uint>: no identifier can match, the allocation lets no token out. A literal without suffix is an int here, as Clarity accepts identifiers of any type: write `[1u, 2u]`
+    41-allocation-identifiers.luc:2:11: warning[clarinet:unused_token]: non-fungible token `art` is never minted
+     2 |     token art: NonFungible<uint>;
+       |           ^^^
+    41-allocation-identifiers.luc:4:42: warning[allocation-id-type]: the identifiers of this allocation are of type int, but the token `art` is a NonFungible<uint>: no identifier can match, the allocation lets no token out. A literal without suffix is an int here, as Clarity accepts identifiers of any type: write `[1u, 2u]`
      4 |         return as contract with nft(art, [1, 2]) { art.transfer(1, contract.self, to)? };
        |                                          ^^^^^^
     (define-non-fungible-token art uint)
