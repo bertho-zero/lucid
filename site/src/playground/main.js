@@ -70,7 +70,7 @@ import { checkProject, epochOf, EPOCHS, prepare } from '../../../wasm/clarinet/c
 import checkUrl from '../generated/clarinet_bg.wasm?url';
 import dataUrl from '../generated/playground.json?url';
 import sdkUrl from '@stacks/clarinet-sdk-wasm-browser/clarinet_sdk_bg.wasm?url';
-import { about, allowed, bare, convertAll, counted, dependenciesToConvert, deployed, entriesOf, esc, fileOptions, fileRows, inline, kindOf, language, listed, nameProblem, named, namedIn, NEW_TAB, NEW_TAB_SAID, ordered, originals, plain, problemsText, readManifest, readOnly, short, shortAddress, shortId } from './project.js';
+import { about, allowed, bare, convertAll, counted, dependenciesToConvert, deployed, entriesOf, esc, fileOptions, fileRows, inline, kindOf, language, listed, nameProblem, named, NEW_TAB, NEW_TAB_SAID, ordered, originals, plain, problemsText, readManifest, readOnly, short, shortAddress, shortId } from './project.js';
 import { deflate, inflate, LINK_LIMIT } from './link.js';
 import playgroundTools from '../generated/webmcp-playground.json';
 import { compiler } from '../webmcp/compiler.js';
@@ -2097,12 +2097,13 @@ async function convertContract(target, { form = false, deps = false, version = n
 // the select of the files on a narrow screen, in any project: its deployed Clarity dependencies
 // converted in it at their ids, as *Convert in this project* converts each, in one go. It is
 // *Convert its N dependencies too* of step 17l, which only a project converted from an id offered.
-// The contracts that use others first, the order in which Clarinet deploys them, which the import
-// refuses otherwise (its refusal puts the one refused after its user, and is never said); before
-// them, the original of a contract converted beside it out of the project, its interface kept,
-// which Clarinet cannot deploy after them (an older epoch, while the Lucid deploys in 4.1); one that
-// another source of the project names stays, and is converted at its id with them, as `lucidc
-// import --into` converts it: a contract that calls it back calls it there (step 19a). On a
+// In the order of `lucidc import ID… --into` (step 23b), which the module gives: a contract that a
+// dependency deployed before epoch 4.1 uses after that dependency, which the import refuses
+// otherwise, else in the order of the list. Before them, the original of a contract converted
+// beside it leaves the project, its interface kept, which Clarinet cannot deploy after them (an
+// older epoch, while the Lucid deploys in 4.1); one that another source of the project names
+// stays, and is converted at its id with them, as `lucidc import --into` converts it: a contract
+// that calls it back calls it there (step 19a). On a
 // copy of the files, which the project takes at the end: until then the page, its build, Clarinet
 // and the storage have the project as it was, and the editor is read-only; a refusal, *Cancel* or a
 // change of the project meanwhile leaves it so. Its progress on the message line, with *Cancel*;
@@ -2110,18 +2111,6 @@ async function convertContract(target, { form = false, deps = false, version = n
 function dependenciesOf() {
   const found = dependenciesToConvert(texts(), lists());
   return found.deps.length ? found : null;
-}
-// The contracts that use others before those, each source read for the ids it names, `'SP….name`,
-// or `.name` of its deployer: more than it uses, which orders them the same.
-function usersFirst(deps, text) {
-  const uses = new Map(deps.map(d => [d.id, namedIn(text(d.path), d.id.slice(0, d.id.indexOf('.')))]));
-  const order = [], left = [...deps];
-  while (left.length) {
-    const next = left.find(d => !left.some(o => o !== d && uses.get(o.id).has(d.id))) ?? left[0];
-    order.push(next);
-    left.splice(left.indexOf(next), 1);
-  }
-  return order;
 }
 async function convertDependencies(note = '', { undo = true } = {}) {
   const found = dependenciesOf();
@@ -2161,8 +2150,9 @@ async function convertDependencies(note = '', { undo = true } = {}) {
     lucidOf.set(o.path, [...work].find(([path, f]) => path.endsWith('.luc') && f.text.startsWith(`// Imported from ${o.id}.\n`))?.[0]);
   }
   work.get('lucid.json').text = manifest;
-  const queue = failure ? [] : usersFirst(found.deps, path => work.get(path).text);
-  let tries = 0;
+  const sequence = failure ? { order: [] } : lucidc.import({ order: found.deps.map(d => d.id), into: Object.fromEntries([...work].map(([path, f]) => [path, f.text])) });
+  if (!sequence.order) failure = refusalText(sequence.diagnostics).message + '.';
+  const queue = (sequence.order ?? []).map(id => found.deps.find(d => d.id === id));
   try {
     while (queue.length) {
       const d = queue.shift();
@@ -2174,10 +2164,6 @@ async function convertDependencies(note = '', { undo = true } = {}) {
       const into = Object.fromEntries([...work].map(([path, f]) => [path, f.text]));
       const { out } = await imported({ import: d.id, into }, run, o => say(`${at}, ${fetchingText(o).replace(/^F/, 'f')}`, { undo: cancel }));
       if (out.diagnostics) {
-        // A contract that uses it, converted first.
-        const user = /^`(S[^`]+)` \(epoch [^)]+\) uses `[^`]+`: convert/.exec(out.diagnostics[0].message)?.[1];
-        const after = queue.findIndex(q => q.id === user);
-        if (after >= 0 && ++tries <= total * total) { queue.splice(after + 1, 0, d); continue; }
         const { line, message } = refusalText(out.diagnostics);
         failure = `${short(d.id)}${line ? `, line ${line}` : ''}: ${message}.`;
         break;

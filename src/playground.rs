@@ -143,7 +143,11 @@
 //    "interface": { … },                                        optional, as `--interface`
 //    "dependencies": [{"name": "feed", "file": "deps/feed.clar"}],   as `--dep NAME=FILE`
 //    "files": {"deps/feed.clar": "…", "deps/feed.json": "…"}}  their texts, a `.json` beside
-// and with either, `"keep_names": true` and `"allow_abi_change": true`, as the options.
+// and with either, `"keep_names": true` and `"allow_abi_change": true`, as the options. With
+// `into`, the files of a project as `build` takes them, the contract is converted into it as
+// `lucidc import … --into lucid.json` converts it; and `{"order": ["SP….name", …], "into": {…}}`
+// gives `{"order": [ … ]}`, the order in which `lucidc import ID… --into` converts these ids
+// (step 23b), each into the project that the one before it left, as *Convert all to Lucid* does.
 // Output, JSON, one of:
 //   {"next": {"id": "…", "caller": "…" | null, "interface": URL, "source": URL},
 //    "done": 1, "known": 2}                                    the contract to fetch next
@@ -572,6 +576,7 @@ fn importing(input: &str) -> Result<serde_json::Value, Failure> {
         "keep_names",
         "allow_abi_change",
         "into",
+        "order",
     ];
     if let Some(key) = fields.keys().find(|k| !keys.contains(&k.as_str())) {
         return Err(wrong(&format!("unknown field `{key}`")));
@@ -611,6 +616,21 @@ fn importing(input: &str) -> Result<serde_json::Value, Failure> {
         }
         Some(_) => return Err(wrong("`into` is the files of a project")),
     };
+    // The order in which deployed contracts convert into the project (step 23b), as `lucidc import
+    // ID… --into` converts them.
+    if let Some(order) = fields.get("order") {
+        let ids: Option<Vec<String>> = (order.as_array()).and_then(|ids| {
+            ids.iter()
+                .map(|id| id.as_str().map(str::to_owned))
+                .collect()
+        });
+        let (Some(ids), Some((target, _))) = (ids, &into) else {
+            return Err(wrong(
+                "`order` is the ids of deployed contracts, with `into`",
+            ));
+        };
+        return Ok(json!({"order": project::order(target, &ids)}));
+    }
     let text = |key: &str| fields.get(key).and_then(Value::as_str);
     let flag = |key: &str| match fields.get(key) {
         None | Some(Value::Null) => Ok(false),
@@ -2401,6 +2421,14 @@ mod tests {
         files.insert("src/Vault.luc".into(), done["files"][1][1].clone());
         files.insert("lucid.json".into(), done["files"][0][1].clone());
         files.remove(&format!("deps/{vault}.clar"));
+        // The order of several ids (step 23b), each once; with the files of a project only.
+        let order = import(serde_json::json!({"order": [feed, feed], "into": files}));
+        assert_eq!(order, serde_json::json!({"order": [feed]}));
+        let order = import(serde_json::json!({"order": [feed]}));
+        assert_eq!(
+            order["diagnostics"][0]["message"],
+            "the input of the playground: `order` is the ids of deployed contracts, with `into`"
+        );
         let into = import(serde_json::json!({"import": feed, "answers": answers, "into": files}));
         let removed = into["removed"].as_array().expect("removed");
         assert_eq!(removed, &[serde_json::json!(deps.0)], "{into}");

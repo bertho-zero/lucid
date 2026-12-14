@@ -1070,12 +1070,58 @@ for (const [label, id, extra] of [
 // module given its files (`into`), the same files after, byte for byte, the same removed and the
 // same report, or the same refusal. A project that reads the vault, which `lucidc deps add` fetched
 // with the feed: the feed refused, which the vault deployed in epoch 2.1 calls; the vault converted
-// at its id; then the feed, the vault in Lucid; a file of a project converted under its name, which
+// at its id; then the feed, the vault in Lucid; the two given together, the feed first (step 23b),
+// the same files as the vault then the feed; a file of a project converted under its name, which
 // reads a contract written in Lucid; a file whose version nothing gives, refused.
 const intoTally = {runs: 0, converted: 0, files: 0, refused: 0};
 // The files of a folder, by their path from it, `/` whatever the system.
 const treeOf = folder => Object.fromEntries(readdirSync(folder, {recursive: true, withFileTypes: true}).filter(e => e.isFile())
   .map(e => [relative(folder, join(e.parentPath, e.name)).split(sep).join('/'), text(join(e.parentPath, e.name))]));
+// The module's conversion into a project, each contract that it asks for answered from the node
+// on disk.
+function intoModule(label, input) {
+  for (let step = 0; ; step++) {
+    const out = lucidc.import(input);
+    if (!out.next) return out;
+    const [address, name] = out.next.id.split('.');
+    const body = kind => (existsSync(join(importNode, 'v2/contracts', kind, address, name)) ? text(join(importNode, 'v2/contracts', kind, address, name)) : null);
+    input = {...input, answers: {...input.answers, [out.next.id]: {interface: body('interface'), source: body('source')}}};
+    if (step > 20) throw new Error(`into (${label}): the module asks too many contracts`);
+  }
+}
+// Several ids (step 23b): `lucidc import ID… --into lucid.json`, and the module as *Convert all to
+// Lucid* calls it, the order that it gives (`order`), then each id into the files that the one
+// before it left: the same files after, byte for byte, and the same report for each.
+function intoAllBoth(label, ids, files) {
+  intoTally.runs++;
+  const folder = join(temporary, `into-${intoTally.runs}`);
+  for (const [path, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(folder, path)), {recursive: true});
+    writeFileSync(join(folder, path), body);
+  }
+  const native = spawnSync(compiler, ['import', ...ids, '--api', nodeApi, '--into', 'lucid.json', '--message-format', 'json'], {cwd: folder, encoding: 'utf8'});
+  const problem = message => failures.push(`into (${label}): ${message}`);
+  if (native.status !== 0) { problem(`refused natively:\n${native.stderr}`); return null; }
+  const report = JSON.parse(native.stdout);
+  const {order} = lucidc.import({order: ids, into: files});
+  if (!isDeepStrictEqual(order, report.imports.map(i => i.contract))) problem(`the order differs: ${order} against ${report.imports.map(i => i.contract)}`);
+  const applied = {...files};
+  for (const [i, id] of (order ?? []).entries()) {
+    const out = intoModule(label, {import: id, api: nodeApi, into: {...applied}});
+    if (out.diagnostics) { problem(`${id} refused by the module:\n${out.diagnostics.map(d => d.rendered).join('\n')}`); return null; }
+    for (const path of out.removed) delete applied[path];
+    for (const [path, body] of out.files) applied[path] = body;
+    const {files: _, written: __, schema: ___, type: ____, compiler: _____, ...found} = out;
+    const {files: paths, ...expected} = report.imports[i];
+    try { assert.deepEqual(found, expected); } catch (e) { problem(`the report of ${id} differs:\n${e.message}`); }
+    if (!isDeepStrictEqual(paths, out.files.map(([path]) => path))) problem(`the files written for ${id} differ`);
+  }
+  const after = treeOf(folder);
+  if (!isDeepStrictEqual(applied, after)) problem(`the files differ:\n--- native: ${Object.keys(after).sort()}\n--- wasm: ${Object.keys(applied).sort()}`);
+  intoTally.converted++;
+  intoTally.files += report.files.length + report.removed.length;
+  return after;
+}
 function intoBoth(label, args, files, input) {
   intoTally.runs++;
   const folder = join(temporary, `into-${intoTally.runs}`);
@@ -1084,16 +1130,7 @@ function intoBoth(label, args, files, input) {
     writeFileSync(join(folder, path), body);
   }
   const native = spawnSync(compiler, ['import', ...args, '--into', 'lucid.json', '--message-format', 'json'], {cwd: folder, encoding: 'utf8'});
-  let out;
-  input = {...input, into: files};
-  for (let step = 0; ; step++) {
-    out = lucidc.import(input);
-    if (!out.next) break;
-    const [address, name] = out.next.id.split('.');
-    const body = kind => (existsSync(join(importNode, 'v2/contracts', kind, address, name)) ? text(join(importNode, 'v2/contracts', kind, address, name)) : null);
-    input = {...input, answers: {...input.answers, [out.next.id]: {interface: body('interface'), source: body('source')}}};
-    if (step > 20) throw new Error(`into (${label}): the module asks too many contracts`);
-  }
+  const out = intoModule(label, {...input, into: files});
   const problem = message => failures.push(`into (${label}): ${message}`);
   if (native.status === 0) {
     if (out.diagnostics) { problem(`refused by the module:\n${out.diagnostics.map(d => d.rendered).join('\n')}`); return null; }
@@ -1168,6 +1205,8 @@ function ownBoth(label, ids, files) {
   intoBoth('the feed, before the vault that calls it', [`${nodeIssuer}.feed`, '--api', nodeApi], fetched, {import: `${nodeIssuer}.feed`, api: nodeApi});
   const vaultIn = intoBoth('the vault, at its id', [`${nodeIssuer}.vault`, '--api', nodeApi], fetched, {import: `${nodeIssuer}.vault`, api: nodeApi});
   const feedIn = vaultIn && intoBoth('then the feed', [`${nodeIssuer}.feed`, '--api', nodeApi], vaultIn, {import: `${nodeIssuer}.feed`, api: nodeApi});
+  const together = intoAllBoth('the feed and the vault together, the vault first', [`${nodeIssuer}.feed`, `${nodeIssuer}.vault`], fetched);
+  if (together && feedIn && !isDeepStrictEqual(together, feedIn)) failures.push('into (the feed and the vault together): not the files of the vault then the feed');
   if (feedIn) {
     const feedMine = ownBoth('the feed alone, which the vault names', [`${nodeIssuer}.feed`], feedIn);
     ownBoth('the vault and the feed', [`${nodeIssuer}.vault`, `${nodeIssuer}.feed`], feedIn);

@@ -255,7 +255,20 @@ $ lucidc import SP….feed --into lucid.json
 lucidc: error: `SP….vault` (epoch 2.1) uses `SP….feed`: convert `SP….vault` first
 ```
 
-Convert `SP….vault`, then `SP….feed`.
+Convert `SP….vault`, then `SP….feed`, or both in one command.
+
+Given several ids, `--into` converts them together, each after the Clarity contracts of an earlier epoch that use it, whatever their order on the command line:
+
+```text
+$ lucidc import SP….feed SP….vault --into lucid.json
+lucid.json: SP….vault, deployed in Clarity 2 at height 41, converted into the project at its id
+  …
+lucid.json: SP….feed, deployed in Clarity 2 at height 40, converted into the project at its id
+  …
+`lucidc build` deploys each at its id in Clarinet's simnet, in place of the original: the contracts that name them are unchanged. On chain, only the owner of SP… can deploy a contract there.
+```
+
+The contracts are all converted, or none: when one is refused, the error names it and nothing is written. In a project that `lucidc import` wrote from an id, the original kept among the dependencies because one of them calls it back ([Importing a deployed contract](#importing-a-deployed-contract)) converts at its id with them: give its id among theirs.
 
 ## Making a contract yours
 
@@ -304,7 +317,7 @@ The [playground](https://bertho-zero.github.io/lucid/playground/) runs the same 
 | *New project*, *From a Clarity contract…*, *Convert it to Lucid* | `lucidc import`, the original kept beside the Lucid so that the run panel calls both |
 | *Convert to Lucid* above a Clarity file, *In this project* | `lucidc import … --into lucid.json` |
 | *Convert to Lucid*, *In a new project* | `lucidc import` |
-| *Convert all to Lucid* | `--into` for each deployed dependency, the contracts that use others first |
+| *Convert all to Lucid* | `lucidc import ID… --into lucid.json`, given the ids of the deployed dependencies |
 
 *Convert all to Lucid* removes from the project the original kept beside the Lucid, unless another contract of the project names it, as a dependency that calls it back does: that dependency calls the original at its id, where *Convert all to Lucid* converts it too, `deps/Vault.luc` beside your `src/Vault.luc`. To see the dependencies call your version instead, which cannot happen on chain, where a deployed contract never changes, point the entry of the id in `lucid.json` to your source, which both entries then share: `{ "name": "SP….vault", "source": "src/Vault.luc" }`.
 
@@ -330,5 +343,7 @@ The tab of the Clarity of a converted contract says *same interface* while the b
 | `comments` | `kept` and `total` |
 | `constants` | Each constant renamed, or kept through `@name`: `name`, `lucid`, `published`, and `taken`, the spelling another name took |
 | `interface` | The check: `compared`, `same`, `differences` |
+
+Given several ids, `--into` writes one object for them all: `into`, `files` and `removed` for the whole conversion, and `imports`, the report of each contract in the order converted, without `schema`, `type` and `compiler`.
 
 An error is written as the JSON diagnostics of every command, on standard error, a refusal at its line with the origin `"import"` ([Diagnostics as JSON](project.md#diagnostics-as-json)).

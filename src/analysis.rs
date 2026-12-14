@@ -26,6 +26,8 @@ pub struct Sources {
     // The texts given and nothing else, the disk never read (v0.22, step 22h): the files of the
     // playground's module and of an agent's tool, which a native process reads as the module does.
     closed: bool,
+    // The files removed (`remove`).
+    removed: BTreeSet<PathBuf>,
 }
 impl Sources {
     // Only the texts given: a file that is not one is missing, as in WebAssembly.
@@ -37,7 +39,17 @@ impl Sources {
     }
     // The text of a file, read in place of the disk.
     pub fn open(&mut self, path: &Path, text: impl Into<String>) {
-        self.open.insert(key(path), text.into());
+        let key = key(path);
+        self.removed.remove(&key);
+        self.open.insert(key, text.into());
+    }
+    // A file removed, missing whatever the disk holds: a conversion of several contracts into a
+    // project (import/project.rs, `into_all`) removes the files that each one replaces before the
+    // next one reads the project.
+    pub fn remove(&mut self, path: &Path) {
+        let key = key(path);
+        self.open.remove(&key);
+        self.removed.insert(key);
     }
     // The text of a file: the one given, or the one on disk.
     pub fn read(&self, path: &Path) -> io::Result<String> {
@@ -45,7 +57,7 @@ impl Sources {
         self.asked.borrow_mut().insert(key.clone());
         match self.open.get(&key) {
             Some(text) => Ok(text.clone()),
-            None if self.closed => Err(missing()),
+            None if self.closed || self.removed.contains(&key) => Err(missing()),
             None => Self::disk(std::fs::read_to_string(path)),
         }
     }
@@ -54,7 +66,7 @@ impl Sources {
     pub fn canonical(&self, path: &Path) -> io::Result<PathBuf> {
         let key = key(path);
         self.asked.borrow_mut().insert(key.clone());
-        if self.closed {
+        if self.closed || self.removed.contains(&key) {
             return match self.open.contains_key(&key) {
                 true => Ok(key),
                 false => Err(missing()),

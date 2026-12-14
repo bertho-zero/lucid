@@ -451,17 +451,7 @@ pub fn into(
         Converting::Deployed(original) => {
             let mut original = *original;
             let id = original.id.clone().expect("a deployed contract");
-            if names::known_to_clarinet(&id) {
-                return Err(fail(format!(
-                    "`{id}` is deployed by Clarinet at its id, where its Lucid cannot stand: \
-                     convert it to a new project, without --into"
-                )));
-            }
-            if is_contract(&id) {
-                return Err(fail(format!(
-                    "`{id}` is a contract of {shown} already, written in Lucid"
-                )));
-            }
+            convertible(target, &id)?;
             let replaced = deps.iter().position(|d| d["name"] == id.as_str());
             // Named by its id, `.name` written by its id too (import.rs, `of_deployer`).
             original.name = id.clone();
@@ -556,32 +546,12 @@ pub fn into(
     // in epoch 4.1, which takes Clarity 7 only (step 17k: "Clarity 2 can not be used with 4.1",
     // in `clarinet check`, the playground's check and the SDK), so that dependency cannot follow
     // it there.
-    for (i, d) in deps.iter().enumerate() {
-        let (Some(source), false) = (source_of(d), Some(i) == replaced) else {
-            continue;
-        };
-        let meta = target
-            .read(&beside(&source))
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-        let epoch = meta
-            .as_ref()
-            .and_then(|m| m["epoch"].as_str())
-            .unwrap_or("Epoch41");
-        let (Some(text), true) = (target.read(&source), epoch != "Epoch41") else {
-            continue;
-        };
-        let caller = name_of(d);
-        let deployer = caller.split_once('.').map(|(address, _)| address);
-        if fetch::needed(&text, deployer).contains(&name) {
-            // `Epoch30` as 3.0, `Epoch2_05` as 2.05.
-            let digits = epoch.trim_start_matches("Epoch");
-            let shown = match digits.split_once('_') {
-                Some((major, minor)) => format!("{major}.{minor}"),
-                None if digits.len() == 2 => format!("{}.{}", &digits[..1], &digits[1..]),
-                None => digits.to_owned(),
-            };
+    for older in older(target, &deps) {
+        if Some(older.index) != replaced && older.needed.contains(&name) {
+            let caller = &older.name;
             return Err(fail(format!(
-                "`{caller}` (epoch {shown}) uses `{name}`: convert `{caller}` first"
+                "`{caller}` (epoch {}) uses `{name}`: convert `{caller}` first",
+                older.epoch
             )));
         }
     }
@@ -754,6 +724,180 @@ pub fn into(
             removed: Some(removed),
         },
     ))
+}
+
+// Whether the deployed contract `id` converts into the project `target` at its id: not one that
+// Clarinet deploys itself, nor one that the project has in Lucid already.
+pub fn convertible(target: &Target, id: &str) -> Result<(), Failure> {
+    let fail = |message: String| Stage::Import.fail(message);
+    if names::known_to_clarinet(id) {
+        return Err(fail(format!(
+            "`{id}` is deployed by Clarinet at its id, where its Lucid cannot stand: convert it \
+             to a new project, without --into"
+        )));
+    }
+    if fetch::contracts(&target.text)
+        .iter()
+        .any(|c| c["name"] == id)
+    {
+        return Err(fail(format!(
+            "`{id}` is a contract of {} already, written in Lucid",
+            target.shown
+        )));
+    }
+    Ok(())
+}
+
+// A Clarity dependency of a project deployed before epoch 4.1: its place among the dependencies,
+// its name, its epoch as the messages write it (2.05), and the contracts that it needs deployed
+// before it (`fetch::needed`), which Clarinet cannot deploy after it once they are in Lucid.
+struct Older {
+    index: usize,
+    name: String,
+    epoch: String,
+    needed: BTreeSet<String>,
+}
+// The Clarity dependencies `deps` of `target` deployed before epoch 4.1, by the epoch of the
+// `.json` beside each source (4.1 without one).
+fn older(target: &Target, deps: &[Value]) -> Vec<Older> {
+    let mut found = vec![];
+    for (index, d) in deps.iter().enumerate() {
+        let Some(source) = d["source"].as_str().map(plain) else {
+            continue;
+        };
+        let meta = target
+            .read(&beside(&source))
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        let epoch = meta
+            .as_ref()
+            .and_then(|m| m["epoch"].as_str())
+            .unwrap_or("Epoch41");
+        let (Some(text), true) = (target.read(&source), epoch != "Epoch41") else {
+            continue;
+        };
+        let name = d["name"].as_str().unwrap_or_default().to_owned();
+        let deployer = name.split_once('.').map(|(address, _)| address);
+        // `Epoch30` as 3.0, `Epoch2_05` as 2.05.
+        let digits = epoch.trim_start_matches("Epoch");
+        let epoch = match digits.split_once('_') {
+            Some((major, minor)) => format!("{major}.{minor}"),
+            None if digits.len() == 2 => format!("{}.{}", &digits[..1], &digits[1..]),
+            None => digits.to_owned(),
+        };
+        let needed = fetch::needed(&text, deployer);
+        found.push(Older {
+            index,
+            name,
+            epoch,
+            needed,
+        });
+    }
+    found
+}
+
+// The order in which deployed contracts convert into the project `target` at their ids
+// (`lucidc import ID… --into`, the playground's *Convert all to Lucid*): each id once, those
+// that a dependency deployed before epoch 4.1 needs after it (`into` refuses them before), and
+// otherwise in the order given. A cycle, which the chain does not allow, leaves the first
+// remaining one next, which `into` then refuses.
+pub fn order(target: &Target, ids: &[String]) -> Vec<String> {
+    let mut left: Vec<String> = vec![];
+    for id in ids {
+        if !left.contains(id) {
+            left.push(id.clone());
+        }
+    }
+    let older = fetch::dependencies(&target.text)
+        .map(|deps| older(target, &deps))
+        .unwrap_or_default();
+    let needs =
+        |user: &str, id: &str| (older.iter()).any(|o| o.name == user && o.needed.contains(id));
+    let mut order = vec![];
+    while !left.is_empty() {
+        let next = (left.iter())
+            .position(|id| !left.iter().any(|o| o != id && needs(o, id)))
+            .unwrap_or(0);
+        order.push(left.remove(next));
+    }
+    order
+}
+
+// Several deployed contracts converted into the project `target` at their ids, each as `into`
+// converts one, in their `order`, each into the project that the one before it left; decided
+// before anything is written, and all of them or none: the first refusal refuses the whole.
+pub struct Converted {
+    // Each contract, its original and its conversion, in the order converted.
+    pub each: Vec<(Original, Project)>,
+    // The files to write, the manifest first, each once, as the last conversion that wrote it
+    // left it; the files of the project to remove.
+    pub files: Vec<(String, Vec<u8>)>,
+    pub removed: Vec<String>,
+}
+pub fn into_all(
+    target: &Target,
+    originals: Vec<Original>,
+    keep_names: bool,
+    allow_abi_change: bool,
+) -> Result<Converted, Failure> {
+    let ids: Vec<String> = (originals.iter())
+        .map(|o| o.id.clone().expect("a deployed contract"))
+        .collect();
+    let mut originals: Vec<Option<Original>> = originals.into_iter().map(Some).collect();
+    let mut step = Target {
+        manifest: target.manifest.clone(),
+        shown: target.shown.clone(),
+        text: target.text.clone(),
+        sources: target.sources.clone(),
+    };
+    let root = target.root().to_owned();
+    // Each path written or removed, in the order first touched: its bytes, or `None` once removed.
+    let mut touched: Vec<(String, Option<Vec<u8>>)> = vec![];
+    let mut each = vec![];
+    for id in order(target, &ids) {
+        let i = ids.iter().position(|o| *o == id).expect("an id given");
+        let original = originals[i].take().expect("each id once");
+        let (original, project) = into(
+            &step,
+            Converting::Deployed(Box::new(original)),
+            keep_names,
+            allow_abi_change,
+        )?;
+        let mut touch = |path: &str, bytes: Option<Vec<u8>>| match touched
+            .iter_mut()
+            .find(|(p, _)| p == path)
+        {
+            Some(found) => found.1 = bytes,
+            None => touched.push((path.to_owned(), bytes)),
+        };
+        for (path, bytes) in &project.files {
+            step.sources
+                .open(&root.join(path), String::from_utf8_lossy(bytes));
+            touch(path, Some(bytes.clone()));
+        }
+        for path in project.removed.iter().flatten() {
+            step.sources.remove(&root.join(path));
+            touch(path, None);
+        }
+        step.text = String::from_utf8_lossy(&project.files[0].1).into_owned();
+        each.push((original, project));
+    }
+    let manifest = each.first().map(|(_, p)| p.files[0].0.clone());
+    let mut files: Vec<(String, Vec<u8>)> = vec![];
+    let mut removed = vec![];
+    for (path, bytes) in touched {
+        match bytes {
+            Some(bytes) if Some(&path) == manifest.as_ref() => files.insert(0, (path, bytes)),
+            Some(bytes) => files.push((path, bytes)),
+            // A file of the project before, not one that a conversion wrote then removed.
+            None if target.read(&path).is_some() => removed.push(path),
+            None => {}
+        }
+    }
+    Ok(Converted {
+        each,
+        files,
+        removed,
+    })
 }
 
 // A refusal of the core, at its line of the original when it has one.
@@ -1338,6 +1482,141 @@ mod tests {
         let Err(Failure(found)) = into(
             &target(&after),
             Converting::Deployed(Box::new(fetched(&oracle, &node))),
+            false,
+            false,
+        ) else {
+            panic!("a contract converted twice");
+        };
+        assert_eq!(
+            found[0].message,
+            format!("`{oracle}` is a contract of lucid.json already, written in Lucid")
+        );
+    }
+
+    // Several deployed dependencies converted together (step 23b): the feed, which names the
+    // oracle as a value, and the oracle deployed in epoch 3.0, which calls the feed, a cycle of
+    // names; given the feed first, the oracle converts first, then the feed, the same files as one
+    // `into` after the other in that order, each once, the manifest first, the two sources
+    // removed. All or nothing: with a reader deployed in epoch 3.0 that calls the feed and is not
+    // converted, the oracle converts and the feed is refused, which refuses the whole. A cycle of
+    // calls, which the chain does not allow, keeps the order given; an id given twice converts
+    // once; one that the project holds in Lucid is refused.
+    #[test]
+    fn several_deployed_dependencies_convert_together_in_their_order() {
+        let oracle = format!("{DEPLOYER}.price-oracle");
+        let feed = format!("{DEPLOYER}.price-feed");
+        let reader = format!("{DEPLOYER}.reader");
+        let feed_back = format!("{FEED}(define-read-only (oracle) (ok .price-oracle))\n");
+        let reader_source = ";; Reads the feed.\n(define-read-only (price) (contract-call? .price-feed get-price))\n";
+        let mut fed = served(&["get-price"]);
+        fed["functions"].as_array_mut().unwrap().push(json!({"name": "oracle", "access": "read_only", "args": [], "outputs": {"type": {"response": {"ok": "principal", "error": "none"}}}}));
+        let node = [
+            (oracle.as_str(), ORACLE, served(&["get-price", "is-me"])),
+            (feed.as_str(), feed_back.as_str(), fed),
+        ];
+        let entry = |id: &str| {
+            format!("    {{ \"name\": \"{id}\", \"source\": \"deps/{id}.clar\", \"publish_height\": 41 }}")
+        };
+        let manifest = |ids: &[&str]| {
+            let entries: Vec<String> = ids.iter().map(|id| entry(id)).collect();
+            format!(
+                "{{\n  \"contracts\": [\n    {{ \"name\": \"main\", \"source\": \"src/Main.luc\" }}\n  ],\n  \"dependencies\": [\n{}\n  ]\n}}\n",
+                entries.join(",\n")
+            )
+        };
+        let main = format!("import oracle from '{oracle};\n\ncontract Main {{\n    readonly fn price(): Result<uint, uint> {{\n        return oracle.get_price();\n    }}\n}}\n");
+        let metadata = "{\"clarity_version\":\"Clarity3\",\"epoch\":\"Epoch30\"}\n";
+        let two = manifest(&[&oracle, &feed]);
+        let mut files: Vec<(String, String)> = vec![
+            ("lucid.json".into(), two.clone()),
+            ("src/Main.luc".into(), main.clone()),
+            (format!("deps/{oracle}.clar"), ORACLE.into()),
+            (format!("deps/{oracle}.json"), metadata.into()),
+            (format!("deps/{feed}.clar"), feed_back.clone()),
+            (format!("deps/{feed}.json"), metadata.into()),
+        ];
+        let project_of = |files: &[(String, String)]| {
+            let pairs: Vec<(&str, &str)> = files
+                .iter()
+                .map(|(p, t)| (p.as_str(), t.as_str()))
+                .collect();
+            target(&pairs)
+        };
+        let project = project_of(&files);
+        let ids = [feed.clone(), oracle.clone(), feed.clone()];
+        assert_eq!(order(&project, &ids), [oracle.clone(), feed.clone()]);
+        let all = into_all(
+            &project,
+            vec![fetched(&feed, &node), fetched(&oracle, &node)],
+            false,
+            false,
+        )
+        .unwrap();
+        let converted: Vec<&str> = (all.each.iter())
+            .map(|(o, _)| o.id.as_deref().unwrap())
+            .collect();
+        assert_eq!(converted, [oracle.as_str(), feed.as_str()]);
+        // One after the other, applied to the files.
+        let mut after = files.clone();
+        for id in [&oracle, &feed] {
+            let (_, decided) = into(
+                &project_of(&after),
+                Converting::Deployed(Box::new(fetched(id, &node))),
+                false,
+                false,
+            )
+            .unwrap();
+            after.retain(|(p, _)| !decided.removed.as_ref().unwrap().contains(p));
+            for (path, bytes) in &decided.files {
+                after.retain(|(p, _)| p != path);
+                after.push((path.clone(), String::from_utf8_lossy(bytes).into_owned()));
+            }
+        }
+        let mut applied = files.clone();
+        applied.retain(|(p, _)| !all.removed.contains(p));
+        for (path, bytes) in &all.files {
+            applied.retain(|(p, _)| p != path);
+            applied.push((path.clone(), String::from_utf8_lossy(bytes).into_owned()));
+        }
+        after.sort();
+        applied.sort();
+        assert_eq!(applied, after);
+        assert_eq!(all.files[0].0, "lucid.json");
+        let mut paths: Vec<&str> = all.files.iter().map(|(p, _)| p.as_str()).collect();
+        paths.dedup();
+        assert_eq!(paths.len(), all.files.len());
+        assert_eq!(
+            all.removed,
+            [format!("deps/{oracle}.clar"), format!("deps/{feed}.clar")]
+        );
+        // A reader that calls the feed, not converted: the whole refused.
+        files[0].1 = manifest(&[&oracle, &feed, &reader]);
+        files.push((format!("deps/{reader}.clar"), reader_source.into()));
+        files.push((format!("deps/{reader}.json"), metadata.into()));
+        let Err(Failure(refused)) = into_all(
+            &project_of(&files),
+            vec![fetched(&feed, &node), fetched(&oracle, &node)],
+            false,
+            false,
+        ) else {
+            panic!("the feed converted while the reader calls it");
+        };
+        assert_eq!(
+            refused[0].message,
+            format!("`{reader}` (epoch 3.0) uses `{feed}`: convert `{reader}` first")
+        );
+        // A cycle of calls keeps the order given.
+        let caller =
+            format!("{FEED}(define-read-only (back) (contract-call? .price-oracle get-price))\n");
+        files[4].1 = caller;
+        assert_eq!(
+            order(&project_of(&files), &[feed.clone(), oracle.clone()]),
+            [feed.clone(), oracle.clone()]
+        );
+        // One that the project holds in Lucid.
+        let Err(Failure(found)) = into_all(
+            &project_of(&after),
+            vec![fetched(&oracle, &node)],
             false,
             false,
         ) else {

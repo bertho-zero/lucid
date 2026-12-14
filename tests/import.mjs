@@ -28,8 +28,11 @@
 //      contract writes, noted at each place and in the report, and not at its id (step 22d); a
 //      file whose `.feed` is given or missing;
 //      an interface that differs, refused, then written with `--allow-abi-change`; a contract that
-//      a dependency calls back, kept among the dependencies and built offline (step 19a); the
-//      arguments refused and the help. `lucidc own` (step 22e): a contract converted at its id
+//      a dependency calls back, kept among the dependencies and built offline (step 19a); several
+//      ids converted together with --into (step 23b), each after the contract deployed before
+//      epoch 4.1 that uses it, the same files as one command after the other, nothing written
+//      when one is refused, and the market and the launcher that calls it back, built with
+//      Clarinet and called; the arguments refused and the help. `lucidc own` (step 22e): a contract converted at its id
 //      made yours, what `lucidc import` writes in a new project but the lines of its address
 //      notes, which it lists, the same Clarity built by Clarinet and called from the main
 //      contract; the feed alone, a copy, its original kept for the vault at its id, which still
@@ -44,7 +47,7 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {cpSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync} from 'node:fs';
-import {dirname, join, resolve} from 'node:path';
+import {dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {initSimnet} from '@stacks/clarinet-sdk';
 import {cvToString, principalCV} from '@stacks/transactions';
@@ -60,6 +63,9 @@ const corpus = join(root, 'corpus');
 const EPOCHS = {1: '2.0', 2: '2.1', 3: '3.0', 4: '3.3', 5: '3.4', 6: '4.0', 7: '4.1'};
 
 const run = (args, cwd) => spawnSync(compiler, args, {cwd, encoding: 'utf8'});
+// The files of a folder, by their path from it.
+const treeOf = dir => Object.fromEntries(readdirSync(dir, {recursive: true, withFileTypes: true}).filter(e => e.isFile())
+  .map(e => [relative(dir, join(e.parentPath, e.name)), readFileSync(join(e.parentPath, e.name), 'utf8')]));
 // The import of `file` by `lucidc import`, into a folder of its own: its Lucid, its report (the
 // JSON object of `--message-format json`), and the error of a refusal, which writes nothing.
 let imports = 0;
@@ -702,6 +708,11 @@ In owned, \`lucidc build\` compiles the project and has Clarinet validate it.
   const inProject = args => run(args, into);
   assert.equal(inProject(['deps', 'add', id('vault'), '--api', api]).status, 0);
   const fetchedManifest = readFileSync(join(into, 'lucid.json'), 'utf8');
+  const intoAll = join(here, 'into-all');
+  cpSync(into, intoAll, {recursive: true});
+  const intoRefused = join(here, 'into-refused');
+  cpSync(into, intoRefused, {recursive: true});
+  const fetchedTree = treeOf(into);
   const early = inProject(['import', id('feed'), '--api', api, '--into', 'lucid.json']);
   assert.equal(early.status, 1);
   assert.equal(early.stderr, `lucidc: error: \`${id('vault')}\` (epoch 2.1) uses \`${id('feed')}\`: convert \`${id('vault')}\` first\n`);
@@ -751,6 +762,21 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
   assert.deepEqual(JSON.parse(readFileSync(join(into, 'lucid.json'), 'utf8')).dependencies, [{name: id('pool'), deployed: false}]);
   assert.deepEqual(readdirSync(join(into, 'deps')).sort(), ['Feed.luc', `${id('feed')}.json`, `${id('vault')}.json`, 'Vault.luc']);
   assert.deepEqual(readdirSync(join(into, 'src')), ['Main.luc']);
+  // Several ids (step 23b), the feed given first: the vault, which calls it from epoch 2.1,
+  // converts first, then the feed, in one command; the same files as the two commands above. With
+  // a contract that the import refuses, the vault converted before it: nothing written.
+  const all = run(['import', id('feed'), id('vault'), id('feed'), '--api', api, '--into', 'lucid.json'], intoAll);
+  assert.equal(all.status, 0, all.stderr);
+  assert.deepEqual(lines(all.stdout).filter(l => l.startsWith('lucid.json: ')), [
+    `lucid.json: ${id('vault')}, deployed in Clarity 2 at height 41, converted into the project at its id`,
+    `lucid.json: ${id('feed')}, deployed in Clarity 2 at height 40, converted into the project at its id`,
+  ]);
+  assert.ok(all.stdout.endsWith(`\n\`lucidc build\` deploys each at its id in Clarinet's simnet, in place of the original: the contracts that name them are unchanged. On chain, only the owner of ${nodeDeployer} can deploy a contract there.\n`), all.stdout);
+  assert.deepEqual(treeOf(intoAll), treeOf(into));
+  const refusedAll = run(['import', id('vault'), id('old'), '--api', api, '--into', 'lucid.json'], intoRefused);
+  assert.equal(refusedAll.status, 1);
+  assert.match(refusedAll.stderr, new RegExp(`^${id('old')}:3:1: error: the import is refused: \`at-block\``));
+  assert.deepEqual(treeOf(intoRefused), fetchedTree);
   const intoBuilt = run(['build', '--clarinet', clarinet], into);
   assert.equal(intoBuilt.status, 0, intoBuilt.stdout + intoBuilt.stderr);
   // The interfaces kept are no dependency: Clarinet requires each id once, the Lucid's, in epoch
@@ -768,6 +794,7 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
   // A contract of the project already, the options of a new project, a project that does not compile.
   for (const [args, message] of [
     [['import', id('vault'), '--api', api, '--into', 'lucid.json'], `\`${id('vault')}\` is a contract of lucid.json already, written in Lucid`],
+    [['import', id('old'), id('feed'), '--api', api, '--into', 'lucid.json'], `\`${id('feed')}\` is a contract of lucid.json already, written in Lucid`],
     [['import', id('vault'), '--api', api, '--into', 'lucid.json', '--out', 'x'], '--out writes a new project; --into converts into one: give one of them'],
     [['import', 'feed.clar', '--into', 'lucid.json', '--dep', 'x=y.clar'], '--dep is for a new project: with --into, the project gives the contracts that the file calls'],
   ]) {
@@ -922,6 +949,33 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
     const converted = run(['import', id(name), '--api', api, '--into', 'lucid.json'], marketOwn);
     assert.equal(converted.status, 0, converted.stderr);
   }
+  // The same cycle in one command (step 23b): the market and the launcher given together, each
+  // converted at its id, the same files as one command after the other in that order, the JSON
+  // report of each in the order converted; built with Clarinet, each Lucid at its id, no
+  // dependency left, and called: the launcher reads the market's reserve through it.
+  const marketAll = join(here, 'market-all'), marketSeq = join(here, 'market-seq');
+  cpSync(join(here, 'market'), marketAll, {recursive: true});
+  cpSync(join(here, 'market'), marketSeq, {recursive: true});
+  for (const name of ['market', 'launcher']) {
+    const converted = run(['import', id(name), '--api', api, '--into', 'lucid.json'], marketSeq);
+    assert.equal(converted.status, 0, converted.stderr);
+  }
+  const cycle = run(['import', id('market'), id('launcher'), '--api', api, '--into', 'lucid.json', '--message-format', 'json'], marketAll);
+  assert.equal(cycle.status, 0, cycle.stderr);
+  const cycleReport = JSON.parse(cycle.stdout);
+  assert.deepEqual([cycleReport.type, cycleReport.into, cycleReport.imports.map(i => [i.contract, i.files[1], i.interface.same])],
+    ['import', 'lucid.json', [[id('market'), 'deps/Market.luc', true], [id('launcher'), 'deps/Launcher.luc', true]]]);
+  assert.deepEqual([cycleReport.files, cycleReport.removed], [
+    ['lucid.json', 'deps/Market.luc', `deps/${id('market')}.json`, 'deps/Launcher.luc', `deps/${id('launcher')}.json`],
+    [`deps/${id('market')}.clar`, `deps/${id('launcher')}.clar`],
+  ]);
+  assert.deepEqual(treeOf(marketAll), treeOf(marketSeq));
+  assert.deepEqual([manifestOf(marketAll).contracts.map(c => c.name), manifestOf(marketAll).dependencies], [['market', id('market'), id('launcher')], undefined]);
+  const cycleBuilt = run(['build', '--clarinet', clarinet], marketAll);
+  assert.equal(cycleBuilt.status, 0, cycleBuilt.stdout + cycleBuilt.stderr);
+  const cycleVm = await initSimnet(cycleBuilt.stdout.trim(), true, {trackCosts: false, trackCoverage: false});
+  assert.equal(read(cycleVm, id('launcher'), 'reserve'), read(originals, 'launcher', 'reserve'));
+  assert.equal(read(cycleVm, id('market'), 'is-launcher', [principalCV(id('launcher'))]), 'true');
   const atTheirIds = Object.fromEntries(['deps/Launcher.luc', 'deps/Market.luc', 'src/Market.luc'].map(p => [p, readFileSync(join(marketOwn, p), 'utf8')]));
   const launcherMine = run(['own', id('launcher'), '--message-format', 'json'], marketOwn);
   assert.equal(launcherMine.status, 0, launcherMine.stderr);
@@ -947,6 +1001,8 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
     [['import', id('vault'), '--name', 'x'], `--name is for a Clarity file: the node gives the source of \`${id('vault')}\`, its interface, its version and the contracts that it names`],
     [['import', join(local, 'vault.clar'), '--api', api], `--api is for a deployed contract, ADDRESS.name; \`${join(local, 'vault.clar')}\` is a file`],
     [['import', id('vault'), '--api', 'http://node'], '--api takes the URL of a node, https://…, not `http://node`'],
+    [['import', id('vault'), id('feed'), '--api', api], `\`lucidc import\` writes one contract into a new project; --into lucid.json converts several deployed contracts into a project: \`${id('feed')}\` is one too many`],
+    [['import', id('vault'), join(local, 'vault.clar'), '--into', 'lucid.json'], `--into converts one Clarity file, or deployed contracts by their ids, ADDRESS.name: \`${join(local, 'vault.clar')}\` is not an id`],
     [['import', join(local, 'vault.clar'), '--clarity-version', '8'], '--clarity-version takes 1 to 7, not `8`'],
     [['import', join(local, 'vault.clar'), '--clarity-version', '2', '--out', 'no-json', '--dep', `${id('feed')}=${join(files, 'feed.clar')}`],
       `--dep ${id('feed')}: ${join(files, 'feed.json')} is missing, which gives a deployed contract its Clarity version: its interface, or {"epoch":…,"clarity_version":…}`],
@@ -965,8 +1021,10 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
     'JSON; the address of its deployer that a contract writes, noted at each line, its project built with Clarinet, and none at its id; ' +
     'a file, its `.feed` given or missing; an interface that differs, refused, then written with --allow-abi-change; ' +
     '--into: the feed refused before the vault that calls it, the vault then the feed converted at their ids, their Lucid in deps/, their interfaces kept, built with Clarinet, which requires each id once, and called, ' +
-    'a file of a project converted under its name, one that it does not list from another folder, 3 refusals; ' +
-    'a contract that its dependency calls back, kept among the dependencies and built offline, and converted into a project at its id, not kept; 6 arguments refused; ' +
+    'the same given together, the feed first, in one command, the same files, and nothing written when one is refused, ' +
+    'a file of a project converted under its name, one that it does not list from another folder, 4 refusals; ' +
+    'a contract that its dependency calls back, kept among the dependencies and built offline, and converted into a project at its id, not kept; ' +
+    'the market and the launcher that calls it back converted together at their ids, the same files as one after the other, built with Clarinet and called; 8 arguments refused; ' +
     'lucidc own: the contract converted at its id made what lucidc import writes in a new project, its address notes listed, the same Clarity built with Clarinet and called; ' +
     'the feed alone, a copy, its original kept for the vault at its id, built with Clarinet and both called; then the vault, its copy calling the feed\'s, both originals removed, built with Clarinet and called; ' +
     'the launcher that calls back the market of a new project made yours, a copy calling the visitor\'s market, the two originals removed, built with Clarinet and called; 4 refusals');
