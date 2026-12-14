@@ -16,6 +16,8 @@ mod diagnostics;
 mod docs;
 mod exits;
 mod fetch;
+#[cfg(feature = "cli")]
+mod fix;
 mod fmt;
 mod ide;
 mod import;
@@ -84,8 +86,8 @@ Usage: lucidc INPUT.luc [OPTIONS]
 Compiles one contract, has Clarinet validate the Clarity produced, then writes it.
 `lucidc new` writes a project to start from: see `lucidc new --help`.
 `lucidc build` compiles the contracts of a project: see `lucidc build --help`.
-`lucidc check` compiles and validates a contract or a project, and writes nothing: see
-`lucidc check --help`.
+`lucidc check` compiles and validates a contract or a project, and writes nothing, but the
+exact fixes of its diagnostics with --fix: see `lucidc check --help`.
 `lucidc doc` writes the reference of a contract or of a project, its functions and its
 errors: see `lucidc doc --help`.
 `lucidc docs` searches and reads the documentation of Lucid itself, which the compiler holds
@@ -147,17 +149,27 @@ they have no position in a source; `--message-format json` gives each one with i
 its severity and the name of a warning.";
 const CHECK_HELP: &str =
     "Usage: lucidc check [--manifest lucid.json] [--epoch 4.1] [--clarinet PATH]
-                    [--deny-warnings] [--message-format human|json]
+                    [--deny-warnings] [--fix] [--message-format human|json]
        lucidc check INPUT.luc [--contract-name NAME] [--dep NAME=PATH]… [--doc-comments MODE]
-                    [--epoch 4.1] [--clarinet PATH] [--deny-warnings]
+                    [--epoch 4.1] [--clarinet PATH] [--deny-warnings] [--fix]
                     [--message-format human|json]
 
-Compiles and validates, Clarinet included, and writes nothing: no Clarity, no generation in
-build/, no file of `out_dir`, nothing on standard output. It reports the same errors and
-warnings, with the same exit status, as the command that would write: without INPUT.luc,
-`lucidc build` on the project of lucid.json (its pin, `allow`, `deny_warnings`,
-`doc_comments` and dependencies); with INPUT.luc, `lucidc INPUT.luc` with the same options.
-For an editor, on each save; `lucidc build --check` compares the published Clarity instead.
+Compiles and validates, Clarinet included, and, without --fix, writes nothing: no Clarity,
+no generation in build/, no file of `out_dir`, nothing on standard output. It reports the
+same errors and warnings, with the same exit status, as the command that would write:
+without INPUT.luc, `lucidc build` on the project of lucid.json (its pin, `allow`,
+`deny_warnings`, `doc_comments` and dependencies); with INPUT.luc, `lucidc INPUT.luc` with
+the same options. For an editor, on each save; `lucidc build --check` compares the
+published Clarity instead.
+
+--fix first writes in the sources the suggestions of the diagnostics that are exact: a
+reference written under the Clarity name of a declaration takes its Lucid name, `total`
+becoming `amount` for `@name(\"total\") state amount`. A name that is only close to one
+declared is left to you, and no declaration is renamed: what a contract publishes keeps its
+name. Only the Lucid sources of the project are edited, out of deps/, or INPUT.luc alone;
+never a file that does not parse, nor edits that overlap. Each file edited is listed on
+standard output, as one JSON object with --message-format json; then the check reports
+what remains, with its exit status.
 
 Options: those of `lucidc build`, but --check; with INPUT.luc, those of `lucidc INPUT.luc`,
 but -o and --check (see `lucidc --help` and `lucidc build --help`).";
@@ -262,6 +274,7 @@ fn failure(stage: Stage, path: &Path, src: &str, e: &ast::Error) -> Failure {
     d.code = e.code();
     if let Some(names) = e.names() {
         d.replacement = names.replacement.clone();
+        d.exact = names.exact;
         if let Some((at, end, what)) = &names.related {
             d.related.push((
                 diagnostics::Location::new(path, src, *at, *end),
@@ -727,9 +740,13 @@ enum Output {
 }
 // `lucidc check` (v0.14): the project of lucid.json, or the contract given, compiled and
 // validated as `lucidc build` and `lucidc INPUT.luc` do it, nothing written.
+// With `--fix` (v0.23, step 23e), the exact edits that its diagnostics carry are written in the
+// sources first (fix.rs), then the check reports what remains.
 #[cfg(feature = "cli")]
 fn check(args: Vec<String>) -> std::result::Result<(), Failure> {
     let mut input = false;
+    let mut fix = false;
+    let mut rest = vec![];
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
@@ -737,14 +754,58 @@ fn check(args: Vec<String>) -> std::result::Result<(), Failure> {
             println!("{CHECK_HELP}");
             return Ok(());
         }
-        input |= !arg.starts_with('-');
-        i += if VALUED.contains(&arg) { 2 } else { 1 };
+        let step = if VALUED.contains(&arg) { 2 } else { 1 };
+        if arg == "--fix" {
+            fix = true;
+        } else {
+            input |= !arg.starts_with('-');
+            rest.extend(args[i..(i + step).min(args.len())].iter().cloned());
+        }
+        i += step;
     }
     if input {
-        compile_file(args.into_iter(), Output::Nothing)
+        let Some(options) = file_options(rest.into_iter(), Output::Nothing)? else {
+            return Ok(());
+        };
+        if fix {
+            fix::report(&fix_input(&options)?);
+        }
+        compile_options(options, Output::Nothing)
     } else {
-        project::build(args.into_iter(), project::Command::Check)
+        let Some(options) = project::options(rest.into_iter(), project::Command::Check)? else {
+            return Ok(());
+        };
+        if fix {
+            fix::report(&project::fix(&options)?);
+        }
+        project::run(options, project::Command::Check)
     }
+}
+// `lucidc check INPUT.luc --fix`: the stages of Lucid on the input and its `--dep`, Clarinet
+// apart, run again after each round of edits; only the input is edited.
+#[cfg(feature = "cli")]
+fn fix_input(options: &FileOptions) -> std::result::Result<fix::Fixed, Failure> {
+    let (Ok(version), Ok(input)) = (
+        clarity_version(&options.epoch),
+        options.input.canonicalize(),
+    ) else {
+        // The check reports it.
+        return Ok(fix::Fixed::default());
+    };
+    let stages = || {
+        let mut modules = modules::Modules::default();
+        let (name, deps) = (options.name.clone(), options.deps.clone());
+        compile_input(
+            &options.input,
+            name,
+            deps,
+            version,
+            options.emission,
+            &mut modules,
+        )
+        .map(|_| ())
+    };
+    fix::fix(stages, |file| file.canonicalize().is_ok_and(|f| f == input))
 }
 // `lucidc doc` (v0.21): the reference of the contracts of the project of lucid.json, or of the
 // contract given, compiled as `lucidc check` compiles it, Clarinet apart (reference.rs).
@@ -928,11 +989,26 @@ fn read_input(
     }
     Ok((parsed, deps, lucid))
 }
+// The options of `lucidc INPUT.luc`, and of `lucidc check INPUT.luc` (`Output::Nothing`).
 #[cfg(feature = "cli")]
-fn compile_file(
+struct FileOptions {
+    input: PathBuf,
+    output: Option<PathBuf>,
+    name: Option<String>,
+    epoch: String,
+    deps: Dependencies,
+    clarinet: PathBuf,
+    deny: bool,
+    check: bool,
+    emission: docs::Mode,
+}
+// The options read from the command line; `None` when it asks for the help or the version,
+// printed.
+#[cfg(feature = "cli")]
+fn file_options(
     mut args: impl Iterator<Item = String>,
     out: Output,
-) -> std::result::Result<(), Failure> {
+) -> std::result::Result<Option<FileOptions>, Failure> {
     let mut input = None;
     let mut output = None;
     let mut name = None;
@@ -950,11 +1026,11 @@ fn compile_file(
         match arg.as_str() {
             "-h" | "--help" => {
                 println!("{HELP}");
-                return Ok(());
+                return Ok(None);
             }
             "--version" | "-V" => {
                 println!("lucidc {}", env!("CARGO_PKG_VERSION"));
-                return Ok(());
+                return Ok(None);
             }
             "-o" | "--output" if out == Output::Nothing => {
                 return Err(Stage::Cli.fail(format!(
@@ -1008,6 +1084,41 @@ fn compile_file(
         return Err(Stage::Cli
             .fail("`--check` compares the Clarity with the file of `-o OUTPUT.clar`: give it"));
     }
+    Ok(Some(FileOptions {
+        input,
+        output,
+        name,
+        epoch,
+        deps,
+        clarinet,
+        deny,
+        check,
+        emission,
+    }))
+}
+#[cfg(feature = "cli")]
+fn compile_file(
+    args: impl Iterator<Item = String>,
+    out: Output,
+) -> std::result::Result<(), Failure> {
+    match file_options(args, out)? {
+        Some(options) => compile_options(options, out),
+        None => Ok(()),
+    }
+}
+#[cfg(feature = "cli")]
+fn compile_options(options: FileOptions, out: Output) -> std::result::Result<(), Failure> {
+    let FileOptions {
+        input,
+        output,
+        name,
+        epoch,
+        deps,
+        clarinet,
+        deny,
+        check,
+        emission,
+    } = options;
     let mut modules = modules::Modules::default();
     let version = clarity_version(&epoch).map_err(|e| Stage::Cli.fail(e))?;
     let (mut contracts, deps, lucid) =
@@ -6100,6 +6211,8 @@ contract Sample {
             match suggested {
                 Some((name, line)) => {
                     assert_eq!(error.replacement.as_deref(), Some(*name), "{body}");
+                    // Close, not exact: `lucidc check --fix` leaves it (fix.rs).
+                    assert!(!error.exact, "{body}");
                     let (place, what) = &error.related[0];
                     assert_eq!(
                         (place.start.line, &src[place.start.offset..place.end.offset]),

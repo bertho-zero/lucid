@@ -44,6 +44,10 @@ impl Error {
 pub struct Names {
     // The text to write in place of what the error points at, when one name is close to it.
     pub replacement: Option<String>,
+    // The replacement writes the declaration that the reference already names by its Clarity
+    // name, under its Lucid name: the spelling changes, not the Clarity (`lucidc check --fix`
+    // applies it). Otherwise the name is chosen as close, by case or by letters.
+    pub exact: bool,
     // The declaration that the message names, in the same source: its range and what it is.
     pub related: Option<(At, At, String)>,
 }

@@ -2040,7 +2040,13 @@ impl<'a> Lower<'a> {
              repeats its Lucid name: write {spelled}",
             self.line(at)
         );
-        self.naming(Self::names_error(n, message), label, lucid, at, true)
+        Self::exact(self.naming(Self::names_error(n, message), label, lucid, at, true))
+    }
+    // An error whose replacement writes the declaration that the reference names by its Clarity
+    // name (`Names::exact`).
+    fn exact(mut e: Error) -> Error {
+        e.names_mut().exact = true;
+        e
     }
     // A reference whose spelling is not the declared one, though both give the same key.
     fn misspelled(&self, n: &Name, label: &str, lucid: &str, at: At) -> Error {
@@ -2051,7 +2057,7 @@ impl<'a> Lower<'a> {
             self.line(at),
             n.key()
         );
-        self.naming(Self::names_error(n, message), label, lucid, at, true)
+        Self::exact(self.naming(Self::names_error(n, message), label, lucid, at, true))
     }
     // A declaration close to an undeclared reference, by case and separators, or under its
     // published name: what to write instead.
@@ -2074,21 +2080,23 @@ impl<'a> Lower<'a> {
         }
         let folded = names::key(&n.text);
         let key = n.key();
-        // Label, Lucid spelling and position of each declaration close to `n`.
-        let mut close: Vec<(&str, String, At)> = locals
+        // Label, Lucid spelling and position of each declaration close to `n`, and whether
+        // it publishes the Clarity name of the reference.
+        let mut close: Vec<(&str, String, At, bool)> = locals
             .values()
             .filter(|l| names::key(&l.source) == folded || l.published == key)
-            .map(|l| (l.label(), l.source.clone(), l.at))
+            .map(|l| (l.label(), l.source.clone(), l.at, l.published == key))
             .collect();
         close.extend(self.globals.iter().filter_map(|(published, s)| {
             let writing = s.lucid.clone().unwrap_or_else(|| names::writing(published));
             let near = names::key(&writing) == folded || names::key(published) == folded;
-            (near && writing != n.text).then(|| (s.role.label(), writing, s.at))
+            (near && writing != n.text).then(|| (s.role.label(), writing, s.at, *published == key))
         }));
-        // The declaration whose spelling is the snake_case of the reference comes first.
+        // The declaration that the reference names by its Clarity name comes first, then the one
+        // whose spelling is the snake_case of the reference.
         let snake = names::snake_case(&n.text);
-        close.sort_by_key(|(_, lucid, _)| *lucid != snake);
-        let (label, lucid, at) = close.into_iter().next()?;
+        close.sort_by_key(|(_, lucid, _, same)| (!same, *lucid != snake));
+        let (label, lucid, at, same) = close.into_iter().next()?;
         let line = self.line(at);
         let (shown, spelled) = (names::code(&n.to_string()), names::code(&lucid));
         if lucid.strip_prefix('_') == Some(n.text.as_str()) {
@@ -2102,7 +2110,8 @@ impl<'a> Lower<'a> {
             "{shown} is not declared; close name: {label} {spelled} (line {line}); write \
              {spelled}"
         );
-        Some(self.naming(Self::names_error(n, message), label, &lucid, at, true))
+        let e = self.naming(Self::names_error(n, message), label, &lucid, at, true);
+        Some(if same { Self::exact(e) } else { e })
     }
     fn global(&self, n: &Name, locals: &Locals, role: Role) -> Result<Option<String>> {
         Ok(match self.resolve(n, locals)? {

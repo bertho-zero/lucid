@@ -218,7 +218,7 @@ fn difference(path: &Path, src: &str, out: &str) -> Diagnostic {
 }
 // The text replaces the file, all at once: written beside it with its permissions, then moved
 // over it. A link is followed: the file it names is rewritten, the link stays.
-fn rewrite(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn rewrite(path: &Path, text: &str) -> io::Result<()> {
     let target = fs::canonicalize(path)?;
     let permissions = fs::metadata(&target)?.permissions();
     let folder = target.parent().unwrap_or(Path::new("."));

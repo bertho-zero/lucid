@@ -101,7 +101,7 @@ function compare(label, human, json, base = here) {
     // A suggestion (v0.14, an error of names): the name to write in place of the range of the
     // diagnostic; a related place: a range of a file, with what is there.
     for (const s of d.suggestions) {
-      assert.deepEqual(Object.keys(s), ['message', 'range', 'replacement'], label);
+      assert.deepEqual(Object.keys(s), ['message', 'range', 'replacement', 'exact'], label);
       assert.deepEqual(s.range, d.range, label);
       assert.equal(s.message, `write \`${s.replacement}\``, label);
       assert.match(d.message, new RegExp(`\`${s.replacement}\``), label);

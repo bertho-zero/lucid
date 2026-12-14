@@ -116,6 +116,30 @@ lucidc check src/ClarityCoin.luc   # one contract, as lucidc FILE.luc compiles i
 
 `lucidc check` is what an editor runs on a save ([Editors](editors.md)); `lucidc build --check` is what a continuous integration runs, as it compares the published files too. `lucidc test` checks the project likewise, then runs the properties and the invariants of its test files ([Running them](properties.md#running-them)).
 
+### Fixing what is exact
+
+`lucidc check --fix` first writes in the sources the suggestions of the diagnostics that are exact, then checks the project, or the contract given, and reports what remains, with the exit status of the check. A suggestion is exact when a reference names a declaration by its Clarity name: it is written under the Lucid name of that declaration, and the Clarity does not change. Here `total` is the name that `amount` publishes:
+
+```lucid error
+contract Counter {
+    @name("total") state amount: uint = 0;
+
+    public fn add(n: uint): Result<bool, uint> {
+        amount = total + n;
+        return ok(true);
+    }
+}
+```
+
+```text
+$ lucidc check Counter.luc --fix
+fixed Counter.luc: 1 name written as declared (lucid-name)
+```
+
+`total` becomes `amount`, and the check that follows finds nothing. A name that is only close to a declaration, `totl` for `total`, may stand for another one than the one meant: it stays for you to write. No declaration is renamed, since the name of a function, a parameter, a map, a variable, a token, a constant or a trait is published.
+
+`--fix` edits the Lucid sources in the folder of the project, those of its contracts and the files they import, but those in `deps/` and the source of a contract deployed at an id; given a contract, `--fix` edits that file alone. A file that does not parse is left as it is, and so are two suggestions that overlap. The compiler stops a contract at its first error of names, so a suggestion that is not exact hides those after it: write it, then run `--fix` again. With `--message-format json`, what was fixed is one JSON object on standard output, `{"compiler":"…","files":[{"file":"Counter.luc","fixes":1,"kinds":{"lucid-name":1}}],"schema":1,"type":"fix"}`, and the diagnostics follow on standard error.
+
 ## The reference of a project
 
 `lucidc doc` writes the reference of the contracts of `lucid.json` in Markdown, from their doc comments: their functions with their signatures and the errors they return, the catalogue of their errors by value, their storage. `lucidc doc FILE.luc` writes that of one contract, `-o FILE` writes it to a file, and `--message-format json` gives it as JSON ([The reference of a contract](documentation.md#the-reference-of-a-contract)).
@@ -457,7 +481,7 @@ contract Counter {
 }
 -->
 ```json
-{"schema":1,"type":"diagnostic","severity":"error","name":null,"code":null,"url":null,"origin":"names","message":"unknown value `totl`; close name: state variable `total` (line 2)","file":"Counter.luc","range":{"start":{"line":5,"column":17,"offset":117},"end":{"line":5,"column":21,"offset":121}},"suggestions":[{"message":"write `total`","range":{"start":{"line":5,"column":17,"offset":117},"end":{"line":5,"column":21,"offset":121}},"replacement":"total"}],"related":[{"message":"the state variable `total` is declared here","file":"Counter.luc","range":{"start":{"line":2,"column":11,"offset":29},"end":{"line":2,"column":16,"offset":34}}}],"rendered":"Counter.luc:5:17: error: unknown value `totl`; close name: state variable `total` (line 2)\n 5 |         total = totl + amount;\n   |                 ^^^^"}
+{"schema":1,"type":"diagnostic","severity":"error","name":null,"code":null,"url":null,"origin":"names","message":"unknown value `totl`; close name: state variable `total` (line 2)","file":"Counter.luc","range":{"start":{"line":5,"column":17,"offset":117},"end":{"line":5,"column":21,"offset":121}},"suggestions":[{"message":"write `total`","range":{"start":{"line":5,"column":17,"offset":117},"end":{"line":5,"column":21,"offset":121}},"replacement":"total","exact":false}],"related":[{"message":"the state variable `total` is declared here","file":"Counter.luc","range":{"start":{"line":2,"column":11,"offset":29},"end":{"line":2,"column":16,"offset":34}}}],"rendered":"Counter.luc:5:17: error: unknown value `totl`; close name: state variable `total` (line 2)\n 5 |         total = totl + amount;\n   |                 ^^^^"}
 ```
 
 | Field | Content |
@@ -470,7 +494,7 @@ contract Counter {
 | `origin` | The stage that produced the diagnostic (below) |
 | `message` | The message, as the human format writes it |
 | `file`, `range` | The file, and the `start` and `end` of what the diagnostic is about: `line` and `column` from 1, the column in characters, and `offset` in bytes from 0, `end` excluded; `null` without a position |
-| `suggestions` | Edits that fix the diagnostic: the name to write, for a name close to one declared |
+| `suggestions` | Edits that fix the diagnostic: the name to write in place of the `range`, its `replacement`, and whether it is `exact`, the edit that [`lucidc check --fix`](#fixing-what-is-exact) writes |
 | `related` | Other places that the diagnostic names, such as that declaration |
 | `rendered` | The diagnostic in the human format |
 

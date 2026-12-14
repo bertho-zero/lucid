@@ -235,6 +235,7 @@ pub fn errors(
                     code: None,
                     location: Some(location),
                     replacement: None,
+                    exact: false,
                     related: vec![],
                 }
             };

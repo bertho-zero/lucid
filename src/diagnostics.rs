@@ -223,6 +223,9 @@ pub struct Diagnostic {
     // The text that fixes the diagnostic, written in place of its range (v0.14, step 14b-3):
     // `suggestions` in the JSON format. The human format says it in the message.
     pub replacement: Option<String>,
+    // The replacement writes the declaration that the reference names by its Clarity name, the
+    // Clarity unchanged (ast.rs, `Names::exact`): `lucidc check --fix` applies it (fix.rs).
+    pub exact: bool,
     // The places that the message names, each with what it is: `related` in the JSON format.
     pub related: Vec<(Location, String)>,
 }
@@ -236,6 +239,7 @@ impl Diagnostic {
             code: None,
             location: None,
             replacement: None,
+            exact: false,
             related: vec![],
         }
     }
@@ -255,6 +259,7 @@ impl Diagnostic {
             code: None,
             location: Some(Location::new(file, src, at, end)),
             replacement: None,
+            exact: false,
             related: vec![],
         }
     }
@@ -314,12 +319,14 @@ struct Json<'a> {
     related: Vec<Related<'a>>,
     rendered: String,
 }
-// An edit that fixes a diagnostic: the text to write in place of a range of its file.
+// An edit that fixes a diagnostic: the text to write in place of a range of its file, and
+// whether it is exact, the edit that `lucidc check --fix` applies.
 #[derive(Serialize)]
 struct Suggestion<'a> {
     message: String,
     range: Range,
     replacement: &'a str,
+    exact: bool,
 }
 // Another place that a diagnostic names, and what it is.
 #[derive(Serialize)]
@@ -365,6 +372,7 @@ impl Diagnostic {
                         end: l.end,
                     },
                     replacement,
+                    exact: self.exact,
                 })
                 .collect(),
             related: self
@@ -595,7 +603,7 @@ mod tests {
         };
         assert_eq!(
             value["suggestions"],
-            serde_json::json!([{"message": "write `total`", "range": range(3, 9, 48, 4), "replacement": "total"}])
+            serde_json::json!([{"message": "write `total`", "range": range(3, 9, 48, 4), "replacement": "total", "exact": false}])
         );
         assert_eq!(
             value["related"],

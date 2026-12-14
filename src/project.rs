@@ -59,7 +59,25 @@ impl Command {
     }
 }
 
-pub fn build(mut args: impl Iterator<Item = String>, command: Command) -> Result<(), Failure> {
+// The options of `lucidc build` and `lucidc check` on a project.
+pub struct Options {
+    pub manifest: PathBuf,
+    pub epoch: Option<String>,
+    pub tool: PathBuf,
+    pub deny: bool,
+    pub check: bool,
+}
+pub fn build(args: impl Iterator<Item = String>, command: Command) -> Result<(), Failure> {
+    match options(args, command)? {
+        Some(options) => run(options, command),
+        None => Ok(()),
+    }
+}
+// The options read from the command line; `None` when it asks for the help, printed.
+pub fn options(
+    mut args: impl Iterator<Item = String>,
+    command: Command,
+) -> Result<Option<Options>, Failure> {
     let mut manifest = PathBuf::from("lucid.json");
     let mut epoch = None;
     let mut tool = clarinet_tool();
@@ -97,7 +115,7 @@ pub fn build(mut args: impl Iterator<Item = String>, command: Command) -> Result
             }
             "-h" | "--help" => {
                 println!("{HELP}");
-                return Ok(());
+                return Ok(None);
             }
             _ => {
                 return Err(
@@ -106,10 +124,70 @@ pub fn build(mut args: impl Iterator<Item = String>, command: Command) -> Result
             }
         }
     }
+    Ok(Some(Options {
+        manifest,
+        epoch,
+        tool,
+        deny,
+        check,
+    }))
+}
+pub fn run(options: Options, command: Command) -> Result<(), Failure> {
+    let Options {
+        manifest,
+        epoch,
+        tool,
+        deny,
+        check,
+    } = options;
     if let Some(path) = compile_project(&manifest, epoch, &tool, deny, check, command)? {
         println!("{}", path.display());
     }
     Ok(())
+}
+
+// `lucidc check --fix` on a project (v0.23, step 23e): the stages of Lucid, Clarinet apart, run
+// again after each round of edits (fix.rs). Only the Lucid sources of the project are edited:
+// in the folder of the manifest, out of deps/, never the source of a contract deployed at an id.
+pub fn fix(options: &Options) -> Result<crate::fix::Fixed, Failure> {
+    let opened = || -> Option<(PathBuf, crate::manifest::Setup)> {
+        let path = options.manifest.canonicalize().ok()?;
+        let text = fs::read_to_string(&path).ok()?;
+        let setup = setup(&path, &text, options.epoch.clone(), false).ok()?;
+        Some((path, setup))
+    };
+    // The check reports what keeps the project from being read.
+    let Some((path, setup)) = opened() else {
+        return Ok(crate::fix::Fixed::default());
+    };
+    let root = path.parent().expect("a folder").to_owned();
+    let deps = root.join("deps");
+    let at_ids: Vec<PathBuf> = (setup.contracts.iter())
+        .filter(|(name, _)| crate::names::contract_id(name))
+        .filter_map(|(_, source)| source.canonicalize().ok())
+        .collect();
+    let editable = |file: &Path| {
+        file.canonicalize().is_ok_and(|f| {
+            f.starts_with(&root)
+                && !f.starts_with(&deps)
+                && f.extension().is_some_and(|e| e == "luc")
+                && !at_ids.contains(&f)
+        })
+    };
+    let stages = || {
+        let mut modules = crate::modules::Modules::default();
+        let parsed = crate::gathered(read(&setup, &mut modules))?;
+        compile(
+            parsed,
+            &setup.deps,
+            setup.version,
+            Some(&setup),
+            &modules,
+            usize::MAX,
+        )
+        .map(|_| ())
+    };
+    crate::fix::fix(stages, editable)
 }
 
 // The Lucid sources of the contracts of a project, for `lucidc fmt`, relative to the folder of
