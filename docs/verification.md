@@ -171,10 +171,10 @@ The project commands do what [Building a project](project.md) says. The suite ch
 | 148 primitives | 90.5 % | 99.3 % | 100 % | 0.951 |
 | 31 warnings | 100 % | 100 % | 100 % | 1.000 |
 | 30 options | 96.7 % | 100 % | 100 % | 0.983 |
-| 107 written | 67.3 % | 87.9 % | 94.4 % | 0.786 |
-| All 316 | 84.2 % | 95.6 % | 98.1 % | 0.903 |
+| 107 written | 68.2 % | 87.9 % | 94.4 % | 0.791 |
+| All 316 | 84.5 % | 95.6 % | 98.1 % | 0.905 |
 
-The suite fails when a generated query has no answer among the first five, or when fewer than 90 % of the written ones do. The six written queries without one ask in words that their section does not use, or that many sections hold. Three options are named by no page: `--epoch`, `--fail-on-unchecked` and `--output`. A search writes 1,551 tokens on average and 2,733 at most, and takes 23 ms, the process included.
+The suite fails when a generated query has no answer among the first five, or when fewer than 90 % of the written ones do. The six written queries without one ask in words that their section does not use, or that many sections hold. Three options are named by no page: `--epoch`, `--fail-on-unchecked` and `--output`. A search writes 1,565 tokens on average and 2,733 at most, and takes 23 ms, the process included.
 
 ### The agent tools
 
@@ -420,9 +420,9 @@ The suite also refuses the 8 lines that cannot be published, at their position, 
 
 ## Documentation
 
-The output shown in the guide is the output of the compiler. `tests/docs.mjs` compiles every Lucid program of README.md, SPEC.md and docs/, and compares it with the Clarity, the diagnostics or the reference shown next to it; a program shown without diagnostics must compile without a warning ([Documentation snippets](testing.md#documentation-snippets)). In this edition, the 33 pages hold 118 programs compiled, two of them a test file built with its contract, 8 refused as shown, 57 programs not shown whose diagnostics are, and 2 files that others import; 172 forms of Clarity, 68 blocks of diagnostics, two of them as JSON, and 1 reference written by `lucidc doc` are compared exactly; 10 examples of [Formatting](formatting.md) are formatted as shown; 1 fragment is not compiled.
+The output shown in the guide is the output of the compiler. `tests/docs.mjs` compiles every Lucid program of README.md, SPEC.md and docs/, and compares it with the Clarity, the diagnostics or the reference shown next to it; a program shown without diagnostics must compile without a warning ([Documentation snippets](testing.md#documentation-snippets)). In this edition, the 33 pages hold 119 programs compiled, two of them a test file built with its contract, 8 refused as shown, 57 programs not shown whose diagnostics are, and 2 files that others import; 174 forms of Clarity, 68 blocks of diagnostics, two of them as JSON, and 1 reference written by `lucidc doc` are compared exactly; 10 examples of [Formatting](formatting.md) are formatted as shown; 1 fragment is not compiled.
 
-Not checked, and counted with their reason: 1 block of errors of the command line, the 2 Clarity contracts that [Importing a Clarity contract](import.md) imports, the failure that [Properties and invariants](properties.md) shows, which `tests/properties.mjs` checks, and 78 blocks of commands, transcripts, grammar, JSON, YAML, TOML, Lua and TypeScript. Among them are the outputs of `lucidc build` and `lucidc build --check`, whose paths are absolute; those of `lucidc deps add`, `lucidc deps check`, `lucidc verify` and `lucidc abi diff`, which read the network; the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks; and the TypeScript and the JSON of [Testing a project](guide-testing.md), which `tests/vitest.mjs` runs ([Testing a project](#testing-a-project)).
+Not checked, and counted with their reason: 1 block of errors of the command line, the 2 Clarity contracts that [Importing a Clarity contract](import.md) imports, the failure that [Properties and invariants](properties.md) shows, which `tests/properties.mjs` checks, and 80 blocks of commands, transcripts, grammar, JSON, YAML, TOML, Lua and TypeScript. Among them are the outputs of `lucidc build` and `lucidc build --check`, whose paths are absolute; those of `lucidc deps add`, `lucidc deps check`, `lucidc verify` and `lucidc abi diff`, which read the network; the TOML and the YAML of [Deploying on testnet](testnet.md), which `tests/testnet.mjs` checks; and the TypeScript and the JSON of [Testing a project](guide-testing.md), which `tests/vitest.mjs` runs ([Testing a project](#testing-a-project)).
 
 ## Coverage matrix
 
