@@ -4,7 +4,7 @@ How to move a project to a newer version of Lucid. Since v0.11, the compiler ref
 
 ## From v0.22 to v0.23
 
-The published Clarity does not change, but for a supply cap computed in its declaration: a program written in the spelling of 0.23 compiles to the bytes that 0.22 wrote for it in the old one. A token is declared with `token`, its kind as its type; the old declaration is refused at its keyword, with the declaration to write.
+A program written in the spelling of 0.23 compiles to the bytes that 0.22 wrote for it in the old one. Only a supply cap computed in its declaration changes the published Clarity: it becomes a constant. A token is declared with `token`, its kind as its type; the old declaration is refused at its keyword, with the declaration to write.
 
 | v0.22 | v0.23 | See |
 |---|---|---|
@@ -12,7 +12,7 @@ The published Clarity does not change, but for a supply cap computed in its decl
 | `fungible silver: Token;` | `token silver: Fungible;` | [Tokens](storage.md#tokens) |
 | `nonfungible badge: Token<uint>;` | `token badge: NonFungible<uint>;` | [Tokens](storage.md#tokens) |
 | A supply cap computed in the declaration, `Token(max_supply: 1_000 * DECIMALS)` | A constant, `const MAX_SUPPLY = 1_000 * DECIMALS;` then `Fungible<MAX_SUPPLY>`, which publishes the constant; or the declaration in a `clarity` block, which keeps the bytes | [Tokens](storage.md#tokens) |
-| `fungible`, `nonfungible` and `Token`: words of the language | Names; `token` is a word only at the start of a declaration | [Naming](naming.md) |
+| `fungible`, `nonfungible` and `Token`: words of the language | Names; `token` is a word only at the start of a declaration | [Collisions](naming.md#collisions) |
 | `lucidc import` of a token whose supply cap is an expression: written in Lucid | Kept in a `clarity` block, its Clarity the same | [Clarity blocks](import.md#clarity-blocks) |
 
 ## From v0.21 to v0.22

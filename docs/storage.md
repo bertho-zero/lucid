@@ -247,7 +247,21 @@ contract Gold {
     (ft-transfer? gold amount sender recipient)))
 ```
 
-The cap is a maximum, like the number of `Buff<34>`, not an initial supply: the supply starts at 0, `gold.mint` creates units up to the cap, and a mint beyond it aborts the transaction instead of returning an error. The cap is a number or a constant of the contract, `Fungible<MAX_SUPPLY>`; a cap that is computed is declared as a constant, `const MAX_SUPPLY = 1_000_000 * DECIMALS;`. `Fungible` alone has no cap.
+The cap is not an initial supply: the supply starts at 0, `gold.mint` creates units up to the cap, and a mint beyond it aborts the transaction instead of returning an error. `Fungible` alone has no cap. The cap is a number or a constant of the contract; a cap that is computed is declared as a constant, which the token names:
+
+<!-- lucid context: public fn mint(amount: uint): Result<bool, uint> { return gold.mint(amount, tx.sender); } -->
+```lucid
+const DECIMALS = 1_000_000;
+const MAX_SUPPLY = 21_000_000 * DECIMALS;
+
+token gold: Fungible<MAX_SUPPLY>;
+```
+
+```clarity
+(define-constant MAX_SUPPLY (* u21000000 DECIMALS))
+
+(define-fungible-token gold MAX_SUPPLY)
+```
 
 | Method | Clarity | Result |
 |---|---|---|

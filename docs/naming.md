@@ -299,7 +299,7 @@ Vault.luc:4:23: error: `list` is a name reserved by Clarity (native function): t
    |                       ^^^^
 ```
 
-The roots of the standard library, `tx`, `contract`, `stx`, `block`, `chain`, `secp256k1`, `secp256r1`, `ed25519` and `bitcoin`, are reserved in the same way, and so are the keywords of Lucid, such as `principal`. When an interface needs one of these names on a parameter, `@name("tx") tx_value` publishes it.
+The roots of the standard library, `tx`, `contract`, `stx`, `block`, `chain`, `secp256k1`, `secp256r1`, `ed25519` and `bitcoin`, are reserved in the same way, and so are the keywords of Lucid, such as `principal`. When an interface needs one of these names on a parameter, `@name("tx") tx_value` publishes it. A few words are keywords only in their place, and names elsewhere: `state`, `type` and `token` at the start of a declaration, `Fungible` and `NonFungible` after `token name:`.
 
 One exception comes from Clarity 7: a public or readonly function may take a name that an earlier version of Clarity left free, such as `stx_account`, to implement the method of that name of a trait defined in that version, which the contract implements. The version of the trait's contract is the one of the `.json` beside it, which `lucidc deps add` writes. The contract cannot call that function, since Clarity reads `stx-account` there as the native function; other contracts call it through the trait.
 
