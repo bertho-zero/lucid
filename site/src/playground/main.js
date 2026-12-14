@@ -1754,7 +1754,7 @@ async function convertToLucid(target, where) {
 function refusalText(diagnostics) {
   const [first, ...others] = diagnostics;
   const more = others.length ? ` (and ${counted(others.length, 'other error')})` : '';
-  const message = first.message.replace(/^the import is refused: /, '').replace(/, or give another name with --name$/, '')
+  const message = first.message.replace(/^the import is refused: /, '').replace(/, or give another name with --name$/, '').replace(/, without --into$/, '')
     .replace(/; give the source of each one with --dep .*$/, ': convert the contract by its id if it is deployed, which fetches what it calls, or in a project that holds them');
   return { line: first.range?.start.line, message: `${message}${more}` };
 }
@@ -2108,14 +2108,20 @@ async function convertContract(target, { form = false, deps = false, version = n
 // and the storage have the project as it was, and the editor is read-only; a refusal, *Cancel* or a
 // change of the project meanwhile leaves it so. Its progress on the message line, with *Cancel*;
 // one message, one *Undo*. Not the default: a contract may have hundreds of dependencies.
+// `ids`: an agent's (`lucid_playground_import`, `mode: "into"`, step 23c), the contracts given
+// converted as `lucidc import ID… --into` converts them, a Clarity dependency of the project or
+// another, said as the agent's, the focus left where it is; no original leaves the project. What
+// it gave: null once done, `{cancelled}`, or `{error, kind}`.
 function dependenciesOf() {
   const found = dependenciesToConvert(texts(), lists());
   return found.deps.length ? found : null;
 }
-async function convertDependencies(note = '', { undo = true } = {}) {
-  const found = dependenciesOf();
-  if (!found || converting) return;
-  const run = converting = { controller: new AbortController(), all: true };
+async function convertDependencies(note = '', { undo = true, ids = null } = {}) {
+  if (converting) return { error: 'a conversion is in progress' };
+  const agent = Boolean(ids);
+  const found = agent ? { deps: ids.map(id => ({ id, path: [...lists()].find(([, e]) => e.list === 'dependencies' && e.name === id)?.[0] })), left: [] } : dependenciesOf();
+  if (!found) return null;
+  const run = converting = { controller: new AbortController(), all: true, ids };
   const kept = snapshot();
   const started = performance.now();
   const total = found.deps.length;
@@ -2128,10 +2134,17 @@ async function convertDependencies(note = '', { undo = true } = {}) {
     paintFiles();
     if (!said) return;
     say('Conversion cancelled: nothing changed.');
-    [...root.querySelectorAll('[data-convert-all]')].find(b => b.offsetParent)?.focus();
+    if (!agent) [...root.querySelectorAll('[data-convert-all]')].find(b => b.offsetParent)?.focus();
   };
   const cancel = { label: 'Cancel', run: () => cancelConvert(true) };
-  let failure = null, definitions = 0, same = 0, done = 0;
+  // Its progress, the contract converted and how far its fetch went, as the agent's or not.
+  const progress = (d, out) => {
+    const fetching = out && fetchingText(out).replace(/^F/, 'f');
+    const at = !agent ? `Converting the dependencies: ${done + 1} of ${total}` : total > 1 ? `An agent is converting into the project: ${done + 1} of ${total}` : null;
+    const text = at ? `${at}, ${fetching ?? `${agent ? d.id : short(d.id)}…`}` : `An agent is converting ${d.id} into the project${fetching ? `: ${fetching}` : '…'}`;
+    say(text, { undo: cancel, agent: agent && 'progress' });
+  };
+  let failure = null, kind, definitions = 0, same = 0, done = 0;
   // The file that each one converted or gone leaves in its place: its Lucid.
   const lucidOf = new Map();
   // The originals out first, the last entry first; each interface kept, `deps/ID.json` (step 17m).
@@ -2153,39 +2166,41 @@ async function convertDependencies(note = '', { undo = true } = {}) {
   const sequence = failure ? { order: [] } : lucidc.import({ order: found.deps.map(d => d.id), into: Object.fromEntries([...work].map(([path, f]) => [path, f.text])) });
   if (!sequence.order) failure = refusalText(sequence.diagnostics).message + '.';
   const queue = (sequence.order ?? []).map(id => found.deps.find(d => d.id === id));
+  const order = queue.map(d => d.id);
   try {
     while (queue.length) {
       const d = queue.shift();
-      const at = `Converting the dependencies: ${done + 1} of ${total}`;
-      say(`${at}, ${short(d.id)}…`, { undo: cancel });
+      progress(d);
       // The page paints, and *Cancel* answers, between two conversions.
       await new Promise(go => setTimeout(go));
-      if (converting !== run) return;
+      if (converting !== run) return { cancelled: true };
       const into = Object.fromEntries([...work].map(([path, f]) => [path, f.text]));
-      const { out } = await imported({ import: d.id, into }, run, o => say(`${at}, ${fetchingText(o).replace(/^F/, 'f')}`, { undo: cancel }));
+      const { out } = await imported({ import: d.id, into }, run, o => progress(d, o));
       if (out.diagnostics) {
         const { line, message } = refusalText(out.diagnostics);
-        failure = `${short(d.id)}${line ? `, line ${line}` : ''}: ${message}.`;
+        failure = `${agent ? d.id : short(d.id)}${line ? `, line ${line}` : ''}: ${message}.`;
         break;
       }
-      lucidOf.set(d.path, applyConversion(out, work, converted));
+      const lucid = applyConversion(out, work, converted);
+      if (d.path) lucidOf.set(d.path, lucid);
       definitions += out.definitions.lucid + out.definitions.clarity;
       if (out.interface.same === true) same++;
       done++;
     }
   } catch (e) {
-    if (e === CANCEL) return;
+    if (e === CANCEL) return { cancelled: true };
     failure = e instanceof Unanswered ? e.message : `lucidc import failed: ${String(e?.message ?? e)}.`;
+    kind = e?.kind;
   }
-  if (converting !== run) return;
+  if (converting !== run) return { cancelled: true };
   converting = null;
   convertButton.disabled = false;
   // Changed meanwhile by an action that does not cancel it: not written over.
   if (!failure && (state.files.size !== kept.files.size || [...state.files].some(([path, f]) => kept.files.get(path)?.text !== f.text))) failure = 'the project changed meanwhile.';
   if (failure) {
     paintFiles();
-    say(`Not converted: ${failure}`, { tone: 'error' });
-    return;
+    say(`Not converted: ${failure}`, { tone: 'error', agent });
+    return { error: failure, kind };
   }
   // The link of a conversion from an id, `&deps`, while it was the link of the project (step 17l):
   // its original among the dependencies taken, left or converted.
@@ -2201,13 +2216,14 @@ async function convertDependencies(note = '', { undo = true } = {}) {
   state.active = null;
   show(active);
   changed();
-  const what = total === 1 ? `${short(found.deps[0].id)} at its id` : `the ${total} dependencies at their ids`;
+  const what = agent ? `${listedWords(order)} at ${total === 1 ? 'its id' : 'their ids'}` : total === 1 ? `${short(found.deps[0].id)} at its id` : `the ${total} dependencies at their ids`;
   const iface = same === total ? `same interface${total === 1 ? '' : 's'}` : total === 1 ? 'another interface' : `${total - same} of ${total} with another interface`;
   const gone = found.left.length ? `; the original${found.left.length === 1 ? '' : 's'} ${found.left.map(o => short(o.id)).join(', ')} left the project` : '';
-  say(`Converted ${what}: ${counted(definitions, 'definition')}, ${iface}${gone}${note}`, { undo: undo ? kept : null, lints: true });
-  if (focus) statusBox.querySelector('[data-undo]')?.focus();
+  say(`${agent ? 'An agent converted' : 'Converted'} ${what}: ${counted(definitions, 'definition')}, ${iface}${gone}${note}`, { undo: undo ? kept : null, lints: true, agent });
+  if (focus && !agent) statusBox.querySelector('[data-undo]')?.focus();
   invalidate();
   compile();
+  return null;
 }
 convertAllButton.addEventListener('click', () => convertDependencies());
 
@@ -3460,8 +3476,9 @@ addEventListener('storage', e => {
 // The tools that the playground's page gives an agent that reads WebMCP (step 22i), beside those
 // of every page (../webmcp/site.js): read the project open, write or delete one of its files, call
 // a function on its simnet, and (step 22k) open a project as the select or a link opens one, import
-// a deployed contract as *From a Clarity contract…* and *Add dependency* do, reset or advance the
-// chain as the run panel does; as their definitions say (src/tools.json, host `playground`,
+// a deployed contract as *From a Clarity contract…* and *Add dependency* do, or (step 23c)
+// deployed contracts into the project as *Convert all to Lucid* does, reset or advance the chain
+// as the run panel does; as their definitions say (src/tools.json, host `playground`,
 // written at the build from the compiler's). Each acts as the visitor's own action does, on the
 // project shown when it runs, and the page shows it: the editor on the file written, the run panel
 // on the call, and the message line, which names what the agent did, marked as its own, with Undo
@@ -3590,25 +3607,44 @@ function agentFailure({ error, kind }) {
   if (/is not deployed/.test(reason)) return `${reason}: check the contract's address and name, and its network, SP or SM on mainnet, ST or SN on testnet`;
   if (/is known to the compiler/.test(reason)) return `${reason}; lucid_docs_search finds how, or \`mode: "convert"\` converts it to Lucid`;
   if (/is already a dependency/.test(reason)) return `${reason}: lucid_playground_read lists it among the contracts`;
+  if (/where its Lucid cannot stand: convert it to a new project$/.test(reason)) return `${reason}, with \`mode: "convert"\``;
+  if (/is a contract of lucid\.json already, written in Lucid$/.test(reason)) return `${reason}: lucid_playground_read gives its source`;
   return reason;
 }
-async function agentImport({ id, mode }, signal) {
-  const given = typeof id === 'string' ? idOf(id) : null;
-  if (!given) return { error: `\`${id}\` is not the id of a deployed contract: give \`SP….name\` or \`SM….name\` on mainnet, \`ST….name\` or \`SN….name\` on testnet` };
-  if (!['convert', 'call', 'dependency'].includes(mode)) return { error: '`mode` is `convert`, to convert it to Lucid in a new project, `call`, to call it from Lucid in a new project, or `dependency`, to add it to the project open' };
-  // The refusals of the module before the network, as the forms check them.
-  if (mode !== 'convert') {
-    const out = check(mode === 'call' ? 'deployed' : 'dependency', given);
-    if (out.problem) return { error: agentFailure({ error: out.problem.replace(/^lucid\.json: /, '') }) };
+const NOT_AN_ID = id => `\`${id}\` is not the id of a deployed contract: give \`SP….name\` or \`SM….name\` on mainnet, \`ST….name\` or \`SN….name\` on testnet`;
+// `into` (step 23c): the contracts of `ids` converted into the project open, at their ids, as
+// *Convert all to Lucid* converts the dependencies, each once; one id or several, all or none.
+async function agentImport({ id, ids, mode }, signal) {
+  if (!['convert', 'call', 'dependency', 'into'].includes(mode)) return { error: '`mode` is `convert`, to convert `id` to Lucid in a new project, `call`, to call it from Lucid in a new project, `dependency`, to add it to the project open, or `into`, to convert `ids` to Lucid in the project open at their ids' };
+  let given, run, stop;
+  if (mode === 'into') {
+    if (id !== undefined) return { error: '`mode: "into"` takes `ids`, a list, `["SP….name"]`, for one contract as for several; `id` goes with `convert`, `call` and `dependency`' };
+    if (ids === undefined) return { error: '`mode: "into"` needs `ids`, the ids of the deployed contracts to convert into the project open, `["SP….name"]`' };
+    if (!Array.isArray(ids) || !ids.length || ids.some(i => typeof i !== 'string')) return { error: '`ids` is a list of ids, `["SP….name"]`, each a deployed contract to convert into the project open' };
+    const wrong = ids.find(i => !idOf(i));
+    if (wrong !== undefined) return { error: NOT_AN_ID(wrong) };
+    given = [...new Set(ids.map(idOf))];
+    run = convertDependencies('', { ids: given });
+    stop = () => (converting?.ids === given ? cancelConvert(true) : null);
+  } else {
+    if (ids !== undefined) return { error: `\`ids\` goes with \`mode: "into"\`; \`${mode}\` takes one \`id\`` };
+    if (id === undefined) return { error: `\`mode: "${mode}"\` needs \`id\`, the id of a deployed contract: \`SP….name\` or \`SM….name\` on mainnet, \`ST….name\` or \`SN….name\` on testnet` };
+    given = typeof id === 'string' ? idOf(id) : null;
+    if (!given) return { error: NOT_AN_ID(id) };
+    // The refusals of the module before the network, as the forms check them.
+    if (mode !== 'convert') {
+      const out = check(mode === 'call' ? 'deployed' : 'dependency', given);
+      if (out.problem) return { error: agentFailure({ error: out.problem.replace(/^lucid\.json: /, '') }) };
+    }
+    run = mode === 'convert' ? convertContract({ id: given }, { agent: true }) : fetchDependency(null, mode === 'call' ? 'deployed' : 'dependency', given, { agent: true });
+    stop = () => (fetching?.id === given ? cancelFetch(true) : converting?.target?.id === given ? cancelConvert(true) : null);
   }
-  const run = mode === 'convert' ? convertContract({ id: given }, { agent: true }) : fetchDependency(null, mode === 'call' ? 'deployed' : 'dependency', given, { agent: true });
   // The agent's cancel is the visitor's *Cancel*.
-  const stop = () => (fetching?.id === given ? cancelFetch(true) : converting?.target?.id === given ? cancelConvert(true) : null);
   signal?.addEventListener('abort', stop, { once: true });
   const outcome = await run;
   signal?.removeEventListener('abort', stop);
   if (signal?.aborted) throw signal.reason;
-  if (outcome?.cancelled) return { error: 'the import stopped, and nothing changed: the user cancelled it, or opened another project; ask them before importing it again' };
+  if (outcome?.cancelled) return { error: mode === 'into' ? 'the conversion stopped, and nothing changed: the user cancelled it, or changed the project or opened another; ask them before converting again' : 'the import stopped, and nothing changed: the user cancelled it, or opened another project; ask them before importing it again' };
   if (outcome) return { error: agentFailure(outcome) };
   return { ...agentRead(), message: bare(state.message?.text ?? '') };
 }

@@ -147,7 +147,8 @@
 // `into`, the files of a project as `build` takes them, the contract is converted into it as
 // `lucidc import … --into lucid.json` converts it; and `{"order": ["SP….name", …], "into": {…}}`
 // gives `{"order": [ … ]}`, the order in which `lucidc import ID… --into` converts these ids
-// (step 23b), each into the project that the one before it left, as *Convert all to Lucid* does.
+// (step 23b), each into the project that the one before it left, as *Convert all to Lucid* does,
+// or the refusal of the first id that the command refuses before anything is fetched (step 23c).
 // Output, JSON, one of:
 //   {"next": {"id": "…", "caller": "…" | null, "interface": URL, "source": URL},
 //    "done": 1, "known": 2}                                    the contract to fetch next
@@ -617,7 +618,7 @@ fn importing(input: &str) -> Result<serde_json::Value, Failure> {
         Some(_) => return Err(wrong("`into` is the files of a project")),
     };
     // The order in which deployed contracts convert into the project (step 23b), as `lucidc import
-    // ID… --into` converts them.
+    // ID… --into` converts them; an id that it refuses before anything is fetched, refused.
     if let Some(order) = fields.get("order") {
         let ids: Option<Vec<String>> = (order.as_array()).and_then(|ids| {
             ids.iter()
@@ -629,6 +630,9 @@ fn importing(input: &str) -> Result<serde_json::Value, Failure> {
                 "`order` is the ids of deployed contracts, with `into`",
             ));
         };
+        for id in &ids {
+            project::convertible(target, id)?;
+        }
         return Ok(json!({"order": project::order(target, &ids)}));
     }
     let text = |key: &str| fields.get(key).and_then(Value::as_str);
@@ -2424,6 +2428,14 @@ mod tests {
         // The order of several ids (step 23b), each once; with the files of a project only.
         let order = import(serde_json::json!({"order": [feed, feed], "into": files}));
         assert_eq!(order, serde_json::json!({"order": [feed]}));
+        // An id that `--into` refuses before anything is fetched, refused for the whole (23c).
+        let pox = "SP000000000000000000002Q6VF78.pox-4";
+        let order = import(serde_json::json!({"order": [feed, pox], "into": files}));
+        assert_eq!(
+            order["diagnostics"][0]["message"],
+            format!("`{pox}` is deployed by Clarinet at its id, where its Lucid cannot stand: convert it to a new project, without --into"),
+            "{order}"
+        );
         let order = import(serde_json::json!({"order": [feed]}));
         assert_eq!(
             order["diagnostics"][0]["message"],

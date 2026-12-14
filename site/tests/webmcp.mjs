@@ -19,8 +19,10 @@
 // and given back by *Back to*. A deployed contract imported from Hiro's API, answered by routes as
 // in tests/playground.mjs: converted, called from Lucid, added as a dependency, with Undo; its
 // progress said as the agent's, with Cancel; a 404, the network gone, a 429, a contract that the
-// compiler knows and one already there refused with what to do. Contracts converted at their ids
-// made yours, with Undo, refused with what to do. Each refusal says what to give.
+// compiler knows and one already there refused with what to do. Deployed contracts converted into
+// the project at their ids, as Convert all to Lucid converts them, with Undo, refused with what to
+// give (step 23c). Contracts converted at their ids made yours, with Undo, refused with what to
+// do. Each refusal says what to give.
 // No request leaves the site but those to Hiro's API, which the routes answer, and the page throws
 // no error.
 //
@@ -360,7 +362,8 @@ try {
   const importing = input => call(page, 'lucid_playground_import', input);
   for (const [input, said] of [
     [{ id: 'nothing', mode: 'convert' }, /`nothing` is not the id of a deployed contract: give `SP….name`/],
-    [{ id: FEED, mode: 'copy' }, /`mode` is `convert`, to convert it to Lucid in a new project, `call`/],
+    [{ id: FEED, mode: 'copy' }, /`mode` is `convert`, to convert `id` to Lucid in a new project, `call`, .*, or `into`, to convert `ids` to Lucid in the project open at their ids$/],
+    [{ mode: 'convert' }, /^`mode: "convert"` needs `id`, the id of a deployed contract/],
     [{ id: FEED }, /needs `mode`/],
     [{ id: 'SP000000000000000000002Q6VF78.pox-4', mode: 'dependency' }, /is known to the compiler, and Clarinet provides it: a source imports it with no dependency; lucid_docs_search finds how, or `mode: "convert"` converts it to Lucid/],
   ]) assert.match((await importing(input)).error, said, JSON.stringify(input));
@@ -413,9 +416,34 @@ try {
     [{ ids: [FEED], all: true }, /`lucid_playground_own` takes no `all`/],
   ]) assert.match((await owning(input)).error, said, JSON.stringify(input));
   assert.equal(await notice.textContent(), 'An agent could not make price-feeds yours: price-feeds is not a contract of lucid.json: Make it mine makes yours a contract that the project holds in Lucid at its id; Convert to Lucid, In this project, on its file converts a dependency there.');
+  // Converted into the project open at their ids (step 23c), as Convert all to Lucid converts
+  // them: refused before the network with what to give; then the feed and the oracle, the oracle,
+  // which uses the feed, converted first, as the agent's with Undo, which gives the project back;
+  // the files those that Convert all to Lucid writes, below.
+  const calledFiles = (await call(page, 'lucid_playground_read', {})).files;
+  const fetchedBefore = toHiro.length;
+  for (const [input, said] of [
+    [{ mode: 'into', id: FEED }, /^`mode: "into"` takes `ids`, a list, `\["SP….name"\]`, for one contract as for several; `id` goes with `convert`, `call` and `dependency`$/],
+    [{ mode: 'into' }, /^`mode: "into"` needs `ids`, the ids of the deployed contracts to convert into the project open/],
+    [{ mode: 'call', ids: [FEED] }, /^`ids` goes with `mode: "into"`; `call` takes one `id`$/],
+    [{ mode: 'into', ids: [] }, /^`ids` is a list of ids/],
+    [{ mode: 'into', ids: [FEED, 'nothing'] }, /^`nothing` is not the id of a deployed contract/],
+    [{ mode: 'into', ids: [FEED, 'SP000000000000000000002Q6VF78.pox-4'] }, /^`SP000000000000000000002Q6VF78\.pox-4` is deployed by Clarinet at its id, where its Lucid cannot stand: convert it to a new project, with `mode: "convert"`$/],
+  ]) assert.match((await importing(input)).error, said, JSON.stringify(input));
+  assert.equal(toHiro.length, fetchedBefore, 'a refusal before the network asks Hiro\'s API');
+  assert.deepEqual((await call(page, 'lucid_playground_read', {})).files, calledFiles, 'a refused conversion changed the project');
+  const into = await importing({ mode: 'into', ids: [FEED, ORACLE, FEED] });
+  assert.match(into.message ?? '', new RegExp(`^An agent converted ${ORACLE.replace('.', '\\.')} and ${FEED.replace('.', '\\.')} at their ids: \\d+ definitions, same interfaces$`), JSON.stringify(into).slice(0, 400));
+  assert.ok(['PriceFeed', 'PriceOracle'].every(n => Object.entries(into.files).some(([path, text]) => path.endsWith(`/${n}.luc`) && text.startsWith(`// Imported from ${ADDRESS}.`))), JSON.stringify(Object.keys(into.files)));
+  assert.ok(!into.files[`deps/${FEED}.clar`] && !into.files[`deps/${ORACLE}.clar`], JSON.stringify(Object.keys(into.files)));
+  assert.match(await notice.textContent(), /^An agent converted price-oracle and price-feed at their ids: \d+ definitions, same interfaces/);
+  assert.equal(await page.locator('[data-status] [data-undo]').textContent(), 'Undo');
+  await page.click('[data-status] [data-undo]');
+  assert.deepEqual((await call(page, 'lucid_playground_read', {})).files, calledFiles, 'Undo does not give the project back');
   await page.click('[data-files] [data-convert-all]');
   await page.waitForFunction(() => /^(Converted|Not converted)/.test(document.querySelector('[data-status]').textContent), null, { timeout: 60000 });
   const atIds = (await call(page, 'lucid_playground_read', {})).files;
+  assert.deepEqual(into.files, atIds, 'the agent\'s conversion is not that of Convert all to Lucid');
   const owned = await owning({ ids: [FEED, ORACLE] });
   assert.deepEqual(owned.made, [{ id: FEED, name: 'price-feed', source: 'src/PriceFeed.luc', already: false }, { id: ORACLE, name: 'price-oracle', source: 'src/PriceOracle.luc', already: false }]);
   assert.deepEqual([owned.kept, owned.notes], [[], []]);
@@ -445,7 +473,7 @@ try {
 
   assert.deepEqual(errors, [], 'errors in the page');
   assert.deepEqual(outside, [], 'requests outside the site and Hiro\'s API');
-  console.log(`webmcp: ${defined.tools.length} tools on a page of the documentation, as the module defines them, nothing loaded to register them, the module and the documentation loaded once at the first call; a search, a section, a check with and without an error, a format and a conversion as the module gives them, refusals that say what to give; the playground's link of the files converted (${linked.length.toLocaleString('en')} characters) opened as a project with those files, a link past 8,000 characters refused; nothing registered in a frame nor without WebMCP · on the playground, ${defined.playground.length} more, the module shared: the project read, a file written, shown and named with Undo, undone, one created, one deleted and undone, a compile error given back, mint and balance called once Clarinet validated the project, an err by its constant, the chain advanced and reset; a template, an example, an empty project and one of files given opened, the project before given back by Back to; a deployed contract added, called and converted through routes (${toHiro.length} requests to Hiro's API answered), cancelled, refused by a 404, the network, a 429 and the compiler, each refusal saying what to do; two contracts at their ids made yours, with Undo, refused while Clarity and when not in the project, one alone, its original kept, then the copy already`);
+  console.log(`webmcp: ${defined.tools.length} tools on a page of the documentation, as the module defines them, nothing loaded to register them, the module and the documentation loaded once at the first call; a search, a section, a check with and without an error, a format and a conversion as the module gives them, refusals that say what to give; the playground's link of the files converted (${linked.length.toLocaleString('en')} characters) opened as a project with those files, a link past 8,000 characters refused; nothing registered in a frame nor without WebMCP · on the playground, ${defined.playground.length} more, the module shared: the project read, a file written, shown and named with Undo, undone, one created, one deleted and undone, a compile error given back, mint and balance called once Clarinet validated the project, an err by its constant, the chain advanced and reset; a template, an example, an empty project and one of files given opened, the project before given back by Back to; a deployed contract added, called and converted through routes (${toHiro.length} requests to Hiro's API answered), cancelled, refused by a 404, the network, a 429 and the compiler, each refusal saying what to do; two converted into the project at their ids as Convert all to Lucid converts them, with Undo, and refused with what to give; two contracts at their ids made yours, with Undo, refused while Clarity and when not in the project, one alone, its original kept, then the copy already`);
 } finally {
   await browser.close();
   server.close();
