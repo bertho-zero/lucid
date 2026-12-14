@@ -1023,6 +1023,17 @@ mod tests {
         );
         fs::write(&tool, script).unwrap();
         fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        // A process that another test forks while the script is being written holds it open for
+        // writing until it runs its program, and the script cannot run meanwhile (ETXTBSY): wait
+        // until it runs once, after which no process can hold it so.
+        for _ in 0..1000 {
+            match std::process::Command::new(&tool).arg("--version").output() {
+                Err(e) if e.raw_os_error() == Some(26) => {
+                    std::thread::sleep(std::time::Duration::from_millis(5))
+                }
+                _ => break,
+            }
+        }
         tool
     }
     fn args(list: &[&Path]) -> impl Iterator<Item = String> {
