@@ -391,6 +391,15 @@ Not ranked: the 56 projects that the check cannot validate need the chain of mai
 
 A trait that the contract defines, usable in its own signatures, ranked by the first drafts of 17f (2.4 % of the families), is written in Lucid since 17h: no family keeps a block for it. Not a priority: `mul_div_down` and `mul_div_up`, which 0.6 % of the distinct sources of mainnet define for themselves, mostly fixed-point helpers; a multiplication then a division, in 27.5 % of the families, imports as it is written. Then `ensures` as a property for Rendezvous, which v0.20 leaves until the verification annotations of vNEXT (D8).
 
+## To explore — not decided
+
+Ideas for DeFi projects of several contracts, raised by an agent writing a protocol of the kind of Pendle in Lucid; none is a candidate yet.
+
+- *Pure functions shared by a module.* A module shares structs, aliases and constants, never functions ([Modules](docs/imports.md#modules-sharing-structs-and-constants)). A function that reads no state, no caller and calls no contract could be copied into each contract that uses it as a `define-private`, the Clarity written by hand: to study, what pure means exactly, names that collide, the cost.
+- *Constants per instance.* Two entries of `lucid.json` may share a source; a value of a constant given per entry, `"constants": { "FEE_BPS": 30 }`, would write another Clarity for each, the only parameters that Clarity allows, having no arguments at deployment. Deployment itself stays Clarinet's.
+- *The hash of a contract of the project, known at the build.* `contract.hash(p)` compiles to `contract-hash?`, so an allow-list of implementations is written already; a constant holding the hash of a contract of the project, from its published Clarity, would give its value, if it is proven equal, byte for byte, to the hash that the chain computes of the deployed code.
+- *Composition of contracts at compile time*, beyond traits and calls: too vague to judge; the first two cover what it would serve.
+
 ## Horizon — a chain that runs WebAssembly
 
 The draft vision of Clarity vNEXT describes a Stacks chain that runs WebAssembly under a fuel budget, with an ABI shared by every source language ("Clarity is its first consumer, not its owner"), and a new, decidable Clarity compiled to it. A draft: no SIP, no date. Lucid keeps this horizon open, without a step yet:
