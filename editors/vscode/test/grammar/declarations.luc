@@ -52,6 +52,10 @@ contract Token implements Sip010, .traits::reader {
 //        ^^^ variable.other.definition.lucid
 //             ^^^^^^^^^^^ support.type.lucid
 //                         ^^^^ support.type.primitive.lucid
+    token silver: Fungible; token gem: NonFungible<uint>;
+//                          ^^^^^ keyword.declaration.lucid
+//                                ^^^ variable.other.definition.lucid
+//                                     ^^^^^^^^^^^ support.type.lucid
     struct Entry { owner: principal, `Raw_Field`: uint }
 //  ^^^^^^ keyword.declaration.struct.lucid
 //         ^^^^^ entity.name.type.lucid

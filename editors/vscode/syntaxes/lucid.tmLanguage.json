@@ -386,7 +386,7 @@
           }
         },
         {
-          "match": "(?:^|(?<=\\)))\\s*(token)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*(?:(Fungible|NonFungible)\\b)?",
+          "match": "(?<![.\\w])(token)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*(Fungible|NonFungible)\\b",
           "captures": {
             "1": {
               "name": "keyword.declaration.lucid"
