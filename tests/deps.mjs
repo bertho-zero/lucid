@@ -31,6 +31,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {initSimnet} from '@stacks/clarinet-sdk';
 import {Cl} from '@stacks/transactions';
 import {temporaryFolder} from './temporary.mjs';
+import {dependency, outputs} from './jsonschema.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const bin = v => (v.includes('/') ? resolve(v) : v);
@@ -103,7 +104,7 @@ try {
     `deps/${deployer}.price-feed.clar: ${deployer}.price-feed, published at height 41, called by ${deployer}.price-oracle\n`);
   assert.deepEqual(files(join(closure.folder, 'deps')), [`${deployer}.price-feed.clar`, `${deployer}.price-feed.json`, `${deployer}.price-oracle.clar`, `${deployer}.price-oracle.json`]);
   assert.equal(readFileSync(join(closure.folder, `deps/${deployer}.price-oracle.json`), 'utf8'), oracleInterface);
-  assert.deepEqual(JSON.parse(readFileSync(join(closure.folder, `deps/${deployer}.price-feed.json`), 'utf8')), {epoch: 'Epoch33', clarity_version: 'Clarity3'});
+  assert.deepEqual(dependency(JSON.parse(readFileSync(join(closure.folder, `deps/${deployer}.price-feed.json`), 'utf8')), 'price-feed'), {epoch: 'Epoch33', clarity_version: 'Clarity3'});
   const manifest = readFileSync(join(closure.folder, 'lucid.json'), 'utf8');
   assert.equal(manifest, closure.manifest.replace('  ]\n}', `  ],\n  "dependencies": [\n${entry('price-oracle', 42)},\n${entry('price-feed', 41)}\n  ]\n}`));
   // Built with the files alone: the result of the oracle typed by its interface.
@@ -153,7 +154,7 @@ try {
   deploy('price-feed', feedSource, [uint], 44);
   const moved = run(['deps', 'check', '--api', url, '--message-format', 'json'], closure.folder);
   assert.equal(moved.status, 1);
-  const heights = moved.stderr.trim().split('\n').map(l => JSON.parse(l));
+  const heights = outputs(moved.stderr, 'moved');
   assert.deepEqual(heights.map(d => [d.origin, d.file, d.message]), [['project', 'lucid.json', `\`${deployer}.price-feed\` was published at height 44, not 41`]]);
   const height = heights[0].range;
   assert.equal(manifest.slice(height.start.offset, height.end.offset), '41');
@@ -186,7 +187,7 @@ try {
   deploy('token-pool', '(define-read-only (fee) u3)\n', [{name: 'fee', access: 'read_only', args: [], outputs: {type: 'uint128'}}], 52);
   const since = run(['deps', 'check', '--api', url, '--message-format', 'json'], pool.folder);
   assert.equal(since.status, 1);
-  const deployedSince = since.stderr.trim().split('\n').map(l => JSON.parse(l));
+  const deployedSince = outputs(since.stderr, 'since');
   assert.deepEqual(deployedSince.map(d => [d.file, d.message]), [['lucid.json',
     `\`${deployer}.token-pool\` is recorded as not deployed, and the node has it, published at height 52: remove its entry, then \`lucidc deps add ${deployer}.token-pool\` fetches it`]]);
   assert.equal(poolManifest.slice(deployedSince[0].range.start.offset, deployedSince[0].range.end.offset), 'false');

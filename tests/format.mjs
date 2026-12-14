@@ -25,6 +25,7 @@ import {chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, 
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {temporaryFolder} from './temporary.mjs';
+import {outputs} from './jsonschema.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -86,7 +87,7 @@ try {
     ' 4 |         count=count + by;\n   | ^^^^^^^^^^^^^^^^^^^^^^^^^\n'), r.stderr);
   r = fmt(['--check', '--message-format', 'json', 'Unformatted.luc', 'Later.luc']);
   check(r, 1, 'fmt --check, JSON');
-  const objects = r.stderr.trim().split('\n').map(line => JSON.parse(line));
+  const objects = outputs(r.stderr, 'fmt');
   assert.deepEqual(objects.map(o => [o.schema, o.severity, o.file, o.range?.start.line ?? null]),
     [[1, 'error', 'Unformatted.luc', 1], [1, 'error', 'Later.luc', 4], [1, 'error', null, null]]);
   assert.equal(objects[2].message, '2 files are not formatted: `lucidc fmt` rewrites them');

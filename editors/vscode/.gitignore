@@ -1,5 +1,6 @@
-# Written by `vscode:prepublish` (scripts/licence.mjs) before `vsce package`.
+# Written by `vscode:prepublish` (scripts/licence.mjs, scripts/schema.mjs) before `vsce package`.
 /LICENSE
+/schemas/
 # The VS Code that `npm run test:e2e` downloads.
 /.vscode-test/
 # The lucidc of a platform and its licences, which the workflow Release extracts before

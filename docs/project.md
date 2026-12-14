@@ -69,8 +69,11 @@ The manifest that `lucidc new` writes:
 | `allow` | Warnings silenced in every contract, `["unused-private"]` ([Silencing a warning](warnings.md#silencing-a-warning)) |
 | `doc_comments` | What the published Clarity keeps of the `///` doc comments: `"none"`, the default, `"summary"` or `"full"` ([Doc comments in the published Clarity](documentation.md#doc-comments-in-the-published-clarity)) |
 | `epoch` | `"4.1"`, the only target and the default |
+| `$schema` | The address of the JSON Schema of the manifest, for an editor; the build ignores it |
 
 Paths are relative to the manifest, and the contracts may come in any order. A key is written in snake_case, and an unknown one is an error.
+
+The JSON Schema of the manifest, [schemas/lucid.schema.json](../schemas/lucid.schema.json), is published at `https://bertho-zero.github.io/lucid/schemas/lucid.schema.json`. An editor that reads JSON Schemas completes and checks `lucid.json` with it, given that address in `"$schema"` or in its own settings; the VS Code extension applies it to every `lucid.json` ([Editors](editors.md#vs-code)).
 
 ## Build outputs
 
@@ -188,7 +191,7 @@ A contract written in Clarity that a source calls is a dependency, given by its 
 ]
 ```
 
-The file `name.json` beside the `.clar` gives the epoch and the Clarity version of the contract: a published contract keeps its version forever, and Lucid calls one deployed in Clarity 2 as it is. The file is required for `ADDRESS.name`. It may be the interface of the contract, as a Stacks node or the Clarinet SDK gives it: a Clarity source does not declare what its functions return, and the interface gives those types to the type checker.
+The file `name.json` beside the `.clar` gives the epoch and the Clarity version of the contract: a published contract keeps its version forever, and Lucid calls one deployed in Clarity 2 as it is. The file is required for `ADDRESS.name`. It may be the interface of the contract, as a Stacks node or the Clarinet SDK gives it: a Clarity source does not declare what its functions return, and the interface gives those types to the type checker. Its JSON Schema is [schemas/dependency.schema.json](../schemas/dependency.schema.json).
 
 A contract written in Lucid is given by its source, `--dep NAME=File.luc`: it is compiled with the input and validated with it, and only the input is written. In a project, it belongs to `contracts`.
 
@@ -454,7 +457,7 @@ An error of the manifest stands at its place in `lucid.json`, like an error of a
 
 ```text
 $ lucidc build
-/home/me/mytoken/lucid.json:4:3: error: unknown field `deny_warning`, expected one of `epoch`, `contracts`, `dependencies`, `deny_warnings`, `allow`, `out_dir`, `lucidc`, `doc_comments`
+/home/me/mytoken/lucid.json:4:3: error: unknown field `deny_warning`, expected one of `$schema`, `epoch`, `contracts`, `dependencies`, `deny_warnings`, `allow`, `out_dir`, `lucidc`, `doc_comments`
  4 |   "deny_warning": true,
    |   ^^^^^^^^^^^^^^
 ```
@@ -469,6 +472,8 @@ lucidc: error: Missing.luc: No such file or directory (os error 2)
 ## Diagnostics as JSON
 
 `--message-format json` writes each diagnostic as one JSON object per line, for an editor or a script. It works on `lucidc FILE.luc`, `lucidc build`, `lucidc check`, `lucidc test` and `lucidc doc`, which also writes the reference as JSON; the diagnostics still go to standard error, and the exit status does not change.
+
+Every object that `--message-format json` writes, a diagnostic or the report of a command on standard output, has its JSON Schema in [schemas/output.schema.json](../schemas/output.schema.json), published at `https://bertho-zero.github.io/lucid/schemas/output.schema.json`: one definition for each `type`, with the fields that lucidc writes. It is open, as the `schema` field below says: an object may hold a field that it does not name, which a reader ignores.
 
 <!-- lucid program Counter.luc
 contract Counter {

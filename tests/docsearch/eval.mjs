@@ -13,6 +13,7 @@ import {spawnSync} from 'node:child_process';
 import {readdirSync, readFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {output} from '../jsonschema.mjs';
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const bin = v => (v.includes('/') ? resolve(v) : v);
@@ -96,9 +97,10 @@ export function evaluation(exportedDocs = exported()) {
   return {queries, undocumented};
 }
 
-// The ids that `lucidc docs search` gives a query, the first 15.
+// The ids that `lucidc docs search` gives a query, the first 15; its JSON valid against
+// schemas/output.schema.json.
 export function nativeSearch(query) {
-  const out = JSON.parse(run(['docs', 'search', '--limit', '15', '--message-format', 'json', '--', query]));
+  const out = output(JSON.parse(run(['docs', 'search', '--limit', '15', '--message-format', 'json', '--', query])), query);
   return out.results.map(r => r.id);
 }
 

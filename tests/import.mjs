@@ -43,6 +43,8 @@
 //      the market of a new project, both converted at their ids, made yours: a copy that calls
 //      the visitor's market, the two originals, which name each other only, gone, built and
 //      called.
+// Each report and diagnostic as JSON, each manifest written and each interface beside a
+// dependency read is valid against its schema of schemas/ (step 23f).
 //
 // Usage: node import.mjs [cases|corpus|command]: the three parts, or one.
 import assert from 'node:assert/strict';
@@ -53,6 +55,13 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {initSimnet} from '@stacks/clarinet-sdk';
 import {cvToString, principalCV} from '@stacks/transactions';
 import {temporaryFolder} from './temporary.mjs';
+import {dependency, manifest, output, outputs} from './jsonschema.mjs';
+
+// What lucidc writes, valid against the schemas of schemas/ (step 23f): a report or a diagnostic,
+// a manifest, the interface beside a dependency.
+const outputOf = (text, label = 'lucidc import') => output(JSON.parse(text), label);
+const manifestAt = path => manifest(JSON.parse(readFileSync(path, 'utf8')), path);
+const dependencyAt = path => dependency(JSON.parse(readFileSync(path, 'utf8')), path);
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const bin = v => (v.includes('/') ? resolve(v) : v);
@@ -83,10 +92,11 @@ function imported(file, version, name, {iface, deps = [], keep = false} = {}) {
   const r = run(args);
   if (r.status !== 0) {
     if (existsSync(out)) fail(name, `a refused import wrote ${out}`);
-    const diagnostics = r.stderr.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+    const diagnostics = outputs(r.stderr, name);
     return {status: r.status, lucid: '', error: diagnostics.map(d => d.message).join('\n'), report: {}, diagnostics};
   }
-  const report = JSON.parse(r.stdout);
+  const report = outputOf(r.stdout, name);
+  manifestAt(join(out, 'lucid.json'));
   return {status: 0, lucid: readFileSync(join(out, 'src', `${report.label}.luc`), 'utf8'), error: r.stderr, report, out};
 }
 let failures = 0;
@@ -477,7 +487,7 @@ async function theCommand() {
   assert.deepEqual(readdirSync(join(here, 'vault')).sort(), ['.gitignore', 'deps', 'lucid.json', 'src']);
   assert.deepEqual(readdirSync(join(here, 'vault', 'deps')).sort(), [`${id('feed')}.clar`, `${id('feed')}.json`]);
   assert.equal(readFileSync(join(here, 'vault', 'deps', `${id('feed')}.clar`), 'utf8'), FEED);
-  assert.deepEqual(JSON.parse(readFileSync(join(here, 'vault', 'deps', `${id('feed')}.json`), 'utf8')), faces.get('feed'));
+  assert.deepEqual(dependencyAt(join(here, 'vault', 'deps', `${id('feed')}.json`)), faces.get('feed'));
   const version = run(['--version']).stdout.trim().replace(/^lucidc /, '');
   assert.equal(readFileSync(join(here, 'vault', 'lucid.json'), 'utf8'), `{
   "lucidc": "${version}",
@@ -551,7 +561,7 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   // JSON: the report as one object on standard output; an error as the JSON diagnostics.
   const json = lucidc(['import', id('vault'), '--api', api, '--out', 'json', '--message-format', 'json']);
   assert.equal(json.status, 0, json.stderr);
-  const report = JSON.parse(json.stdout);
+  const report = outputOf(json.stdout);
   assert.deepEqual([report.schema, report.type, report.compiler, report.contract, report.label, report.out], [1, 'import', version, 'vault', 'Vault', 'json']);
   assert.deepEqual(report.original, {id: id('vault'), file: null, api, clarity_version: 2, publish_height: 41});
   assert.deepEqual(report.files, ['lucid.json', 'src/Vault.luc', `deps/${id('feed')}.clar`, `deps/${id('feed')}.json`, '.gitignore']);
@@ -567,7 +577,7 @@ In vault, \`lucidc build\` compiles the project and has Clarinet validate it.
   const refusal = lucidc(['import', id('old'), '--api', api, '--message-format', 'json']);
   assert.equal(refusal.status, 1);
   assert.equal(refusal.stdout, '');
-  const diagnostic = JSON.parse(refusal.stderr);
+  const diagnostic = outputOf(refusal.stderr);
   assert.deepEqual([diagnostic.type, diagnostic.origin, diagnostic.file, diagnostic.range.start.line], ['diagnostic', 'import', id('old'), 3]);
 
   // The address of its deployer, which the original writes (step 22d): each place under a comment,
@@ -590,7 +600,7 @@ In owned, \`lucidc build\` compiles the project and has Clarinet validate it.
   const ownedJson = lucidc(['import', id('owned'), '--api', api, '--out', 'owned-json', '--message-format', 'json']);
   assert.equal(ownedJson.status, 0, ownedJson.stderr);
   const ownedBlock = `(define-read-only (owners) (list (let ((o '${nodeDeployer})) o) OWNER))`;
-  assert.deepEqual(JSON.parse(ownedJson.stdout).notes.map(n => [n.kind, n.line, ownedAt(n.lucid_line), n.definition]), [
+  assert.deepEqual(outputOf(ownedJson.stdout).notes.map(n => [n.kind, n.line, ownedAt(n.lucid_line), n.definition]), [
     ['address', 2, `const OWNER = '${nodeDeployer};`, 'owner'],
     ['address', 7, `require(tx.sender == '${nodeDeployer}, err(401));`, 'set-fee'],
     ['address', 10, `return '${nodeDeployer}.feed.get_price();`, 'price'],
@@ -616,7 +626,7 @@ In owned, \`lucidc build\` compiles the project and has Clarinet validate it.
   assert.equal(run(['deps', 'add', id('owned'), '--api', api], ownedInto).status, 0);
   const ownedIn = run(['import', id('owned'), '--api', api, '--into', 'lucid.json', '--message-format', 'json'], ownedInto);
   assert.equal(ownedIn.status, 0, ownedIn.stderr);
-  assert.deepEqual(JSON.parse(ownedIn.stdout).notes.map(n => n.kind), ['clarity']);
+  assert.deepEqual(outputOf(ownedIn.stdout).notes.map(n => n.kind), ['clarity']);
   assert.ok(!readFileSync(join(ownedInto, 'deps', 'Owned.luc'), 'utf8').includes(addressNote));
   // Then made yours (step 22e): what `lucidc import` writes in a new project, the Lucid without
   // the lines of its address notes, which `lucidc own` lists instead; the same dependencies, their
@@ -627,7 +637,7 @@ In owned, \`lucidc build\` compiles the project and has Clarinet validate it.
   assert.ok(existsSync(join(ownedInto, 'contracts', `${id('owned')}.clar`)));
   const ownedMine = run(['own', id('owned'), '--message-format', 'json'], ownedInto);
   assert.equal(ownedMine.status, 0, ownedMine.stderr);
-  const mine = JSON.parse(ownedMine.stdout);
+  const mine = outputOf(ownedMine.stdout);
   assert.deepEqual([mine.schema, mine.type, mine.compiler, mine.manifest], [1, 'own', version, 'lucid.json']);
   assert.deepEqual(mine.contracts, [{id: id('owned'), name: 'owned', source: 'src/Owned.luc', copied_from: 'deps/Owned.luc', already: false, kept_for: []}]);
   assert.deepEqual(mine.files, ['lucid.json', 'src/Owned.luc', 'src/Main.luc']);
@@ -644,7 +654,7 @@ In owned, \`lucidc build\` compiles the project and has Clarinet validate it.
     ['contract', id('pool'), `return who == '${nodeDeployer}.pool;`],
     ['address', nodeDeployer, ownedBlock],
   ]);
-  const manifestOf = folder => JSON.parse(readFileSync(join(folder, 'lucid.json'), 'utf8'));
+  const manifestOf = folder => manifestAt(join(folder, 'lucid.json'));
   assert.deepEqual(manifestOf(ownedInto).contracts, [{name: 'main', source: 'src/Main.luc'}, ...manifestOf(join(here, 'owned')).contracts]);
   assert.deepEqual(manifestOf(ownedInto).dependencies, manifestOf(join(here, 'owned')).dependencies);
   for (const file of [`${id('feed')}.clar`, `${id('feed')}.json`]) {
@@ -677,7 +687,7 @@ In owned, \`lucidc build\` compiles the project and has Clarinet validate it.
   assert.equal(given.status, 0, given.stderr);
   const localLucid = readFileSync(join(here, 'local', 'src', 'Vault.luc'), 'utf8');
   assert.ok(localLucid.includes('.feed.get_price()') && localLucid.includes('who == .pool'), localLucid);
-  assert.ok(JSON.parse(readFileSync(join(here, 'local', 'lucid.json'), 'utf8')).dependencies.some(d => d.name === 'feed' && d.source === 'deps/feed.clar'));
+  assert.ok(manifestAt(join(here, 'local', 'lucid.json')).dependencies.some(d => d.name === 'feed' && d.source === 'deps/feed.clar'));
   assert.ok(localLucid.startsWith('// Imported from vault.clar.\n\n'), localLucid);
   const localBuilt = run(['build', '--clarinet', clarinet], join(here, 'local'));
   assert.equal(localBuilt.status, 0, localBuilt.stdout + localBuilt.stderr);
@@ -698,7 +708,7 @@ In owned, \`lucidc build\` compiles the project and has Clarinet validate it.
   assert.ok(!existsSync(join(here, 'changed')));
   const allowed = lucidc([...withOther, '--allow-abi-change', '--message-format', 'json']);
   assert.equal(allowed.status, 0, allowed.stderr);
-  assert.deepEqual(JSON.parse(allowed.stdout).interface, {compared: true, same: false, differences: ['the variable `total`: `uint` in the Lucid, `int` in the original']});
+  assert.deepEqual(outputOf(allowed.stdout).interface, {compared: true, same: false, differences: ['the variable `total`: `uint` in the Lucid, `int` in the original']});
   assert.ok(!existsSync(join(here, 'changed', 'IMPORT.md')));
 
   // --into (step 17j): a project that reads the vault, fetched by `lucidc deps add` with the feed
@@ -726,7 +736,7 @@ In owned, \`lucidc build\` compiles the project and has Clarinet validate it.
   assert.equal(readFileSync(join(into, 'lucid.json'), 'utf8'), fetchedManifest);
   const moved = inProject(['import', id('vault'), '--api', api, '--into', 'lucid.json', '--message-format', 'json']);
   assert.equal(moved.status, 0, moved.stderr);
-  const movedReport = JSON.parse(moved.stdout);
+  const movedReport = outputOf(moved.stdout);
   assert.deepEqual([movedReport.contract, movedReport.into, movedReport.out], [id('vault'), 'lucid.json', undefined]);
   assert.deepEqual(movedReport.files, ['lucid.json', 'deps/Vault.luc', `deps/${id('feed')}.json`, `deps/${id('vault')}.json`]);
   assert.deepEqual(movedReport.removed, [`deps/${id('vault')}.clar`]);
@@ -747,8 +757,8 @@ In owned, \`lucidc build\` compiles the project and has Clarinet validate it.
 }
 `);
   assert.deepEqual(readdirSync(join(into, 'deps')).sort(), [`${id('feed')}.clar`, `${id('feed')}.json`, `${id('vault')}.json`, 'Vault.luc']);
-  assert.deepEqual(JSON.parse(readFileSync(join(into, 'deps', `${id('feed')}.json`), 'utf8')), faces.get('feed'));
-  assert.deepEqual(JSON.parse(readFileSync(join(into, 'deps', `${id('vault')}.json`), 'utf8')), faces.get('vault'));
+  assert.deepEqual(dependencyAt(join(into, 'deps', `${id('feed')}.json`)), faces.get('feed'));
+  assert.deepEqual(dependencyAt(join(into, 'deps', `${id('vault')}.json`)), faces.get('vault'));
   const movedLucid = readFileSync(join(into, 'deps', 'Vault.luc'), 'utf8');
   for (const text of [`'${id('feed')}.get_price()`, `who == '${id('pool')}`, `who == '${id('vault')}`]) {
     assert.ok(movedLucid.includes(text), `the Lucid holds \`${text}\`:\n${movedLucid}`);
@@ -766,7 +776,7 @@ In owned, \`lucidc build\` compiles the project and has Clarinet validate it.
 The type checker gives deps/Feed.luc the interface of ${id('feed')}.
 \`lucidc build\` deploys it at ${id('feed')} in Clarinet's simnet, in place of the original: the contracts that name it are unchanged. On chain, only the owner of ${nodeDeployer} can deploy a contract there.
 `);
-  assert.deepEqual(JSON.parse(readFileSync(join(into, 'lucid.json'), 'utf8')).dependencies, [{name: id('pool'), deployed: false}]);
+  assert.deepEqual(manifestAt(join(into, 'lucid.json')).dependencies, [{name: id('pool'), deployed: false}]);
   assert.deepEqual(readdirSync(join(into, 'deps')).sort(), ['Feed.luc', `${id('feed')}.json`, `${id('vault')}.json`, 'Vault.luc']);
   assert.deepEqual(readdirSync(join(into, 'src')), ['Main.luc']);
   // Several ids (step 23b), the feed given first: the vault, which calls it from epoch 2.1,
@@ -834,7 +844,7 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
     if (path !== join(into, 'lucid.json')) assert.equal(afterFeed[path], text, path);
   }
   assert.equal(afterFeed[join(into, 'src', 'Feed.luc')], beforeOwn[join(into, 'deps', 'Feed.luc')]);
-  assert.deepEqual(JSON.parse(afterFeed[join(into, 'lucid.json')]).contracts.map(c => c.name), ['main', id('vault'), id('feed'), 'feed']);
+  assert.deepEqual(manifest(JSON.parse(afterFeed[join(into, 'lucid.json')]), 'after feed').contracts.map(c => c.name), ['main', id('vault'), id('feed'), 'feed']);
   const feedBuilt = run(['build', '--clarinet', clarinet], into);
   assert.equal(feedBuilt.status, 0, feedBuilt.stdout + feedBuilt.stderr);
   const withFeed = await initSimnet(feedBuilt.stdout.trim(), true, {trackCosts: false, trackCoverage: false});
@@ -924,7 +934,7 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
   const market = lucidc(['import', id('market'), '--api', api]);
   assert.equal(market.status, 0, market.stderr);
   assert.ok(market.stdout.includes(`\n  deps/${id('market')}.clar: ${id('market')}, published at height 43, called by ${id('launcher')}\n`), market.stdout);
-  assert.deepEqual(JSON.parse(readFileSync(join(here, 'market', 'lucid.json'), 'utf8')).dependencies, [
+  assert.deepEqual(manifestAt(join(here, 'market', 'lucid.json')).dependencies, [
     {name: id('market'), source: `deps/${id('market')}.clar`, publish_height: 43},
     {name: id('launcher'), source: `deps/${id('launcher')}.clar`, publish_height: 44},
   ]);
@@ -941,7 +951,7 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
   writeFileSync(join(callBack, 'src', 'Main.luc'), 'contract Main {\n    readonly fn base(): uint {\n        return 40;\n    }\n}\n');
   const marketIn = run(['import', id('market'), '--api', api, '--into', 'lucid.json'], callBack);
   assert.equal(marketIn.status, 0, marketIn.stderr);
-  const callBackManifest = JSON.parse(readFileSync(join(callBack, 'lucid.json'), 'utf8'));
+  const callBackManifest = manifestAt(join(callBack, 'lucid.json'));
   assert.deepEqual([callBackManifest.contracts.map(c => c.name), callBackManifest.dependencies.map(d => d.name)], [['main', id('market')], [id('launcher')]]);
   assert.deepEqual(readdirSync(join(callBack, 'deps')).sort(), ['Market.luc', `${id('launcher')}.clar`, `${id('launcher')}.json`, `${id('market')}.json`]);
   // Made yours where its dependency calls the original back (step 22e): the project of the
@@ -969,7 +979,7 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
   }
   const cycle = run(['import', id('market'), id('launcher'), '--api', api, '--into', 'lucid.json', '--message-format', 'json'], marketAll);
   assert.equal(cycle.status, 0, cycle.stderr);
-  const cycleReport = JSON.parse(cycle.stdout);
+  const cycleReport = outputOf(cycle.stdout);
   assert.deepEqual([cycleReport.type, cycleReport.into, cycleReport.imports.map(i => [i.contract, i.files[1], i.interface.same])],
     ['import', 'lucid.json', [[id('market'), 'deps/Market.luc', true], [id('launcher'), 'deps/Launcher.luc', true]]]);
   assert.deepEqual([cycleReport.files, cycleReport.removed], [
@@ -986,7 +996,7 @@ The type checker gives deps/Feed.luc the interface of ${id('feed')}.
   const atTheirIds = Object.fromEntries(['deps/Launcher.luc', 'deps/Market.luc', 'src/Market.luc'].map(p => [p, readFileSync(join(marketOwn, p), 'utf8')]));
   const launcherMine = run(['own', id('launcher'), '--message-format', 'json'], marketOwn);
   assert.equal(launcherMine.status, 0, launcherMine.stderr);
-  const launcherReport = JSON.parse(launcherMine.stdout);
+  const launcherReport = outputOf(launcherMine.stdout);
   assert.deepEqual(launcherReport.contracts, [{id: id('launcher'), name: 'launcher', source: 'src/Launcher.luc', copied_from: 'deps/Launcher.luc', already: false, kept_for: []}]);
   assert.deepEqual(launcherReport.originals_removed, [id('launcher'), id('market')]);
   assert.deepEqual([launcherReport.files, launcherReport.removed], [['lucid.json', 'src/Launcher.luc', 'src/Market.luc'], ['deps/Launcher.luc', 'deps/Market.luc']]);

@@ -22,6 +22,7 @@ import {chmodSync, copyFileSync, mkdirSync, readFileSync, readdirSync, writeFile
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {temporaryFolder} from './temporary.mjs';
+import {outputs} from './jsonschema.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -87,7 +88,7 @@ for (const [body, file, line, column, message] of refusals) {
   const folder = project([{name: 'vault', source: 'Vault.luc', text: vault, tests: [{file: 'Vault.test.luc', text: `test Vault {\n    ${body}\n}\n`}]}]);
   const checked = run(['check', '--clarinet', '/nonexistent/clarinet', '--message-format', 'json'], folder);
   assert.equal(checked.status, 1, body);
-  const first = JSON.parse(checked.stderr.split('\n')[0]);
+  const first = outputs(checked.stderr, body)[0];
   assert.equal(first.file, join(folder, 'src', file), body);
   assert.deepEqual([first.range.start.line, first.range.start.column], [line, column], `${body}: ${first.message}`);
   assert.ok(first.message.startsWith(message), `${body}: ${first.message}`);
@@ -117,7 +118,7 @@ const matched = errors(first.stderr)[0].match(new RegExp(matcher.regexp));
 assert.deepEqual([matched[matcher.file], matched[matcher.line], matched[matcher.column], matched[matcher.severity]], [file, '16', '9', 'error']);
 const second = test(stx, ['--seed', '2', '--runs', '1000', '--message-format', 'json']);
 assert.equal(second.status, 1);
-const found = second.stderr.split('\n').filter(Boolean).map(l => JSON.parse(l));
+const found = outputs(second.stderr, 'second');
 assert.deepEqual(found.map(d => [d.code, d.origin, d.range.start.line, d.range.start.column, d.range.end.column]), [['property', 'test', 16, 9, 61], ['invariant', 'test', 20, 15, 41]]);
 assert.equal(found[1].message, 'the invariant `half_of_the_deposits_stays` is false after borrow(u0) by wallet_8; `lucidc test --seed 2` replays it');
 // The failures that Rendezvous kept in the folder of the project, replayed.

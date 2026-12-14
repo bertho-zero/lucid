@@ -43,6 +43,17 @@ const agents = {
   },
 };
 
+// The JSON Schemas of the repository (schemas/), at the address that each `$id` gives:
+// https://bertho-zero.github.io/lucid/schemas/lucid.schema.json and the others.
+const schemas = {
+  name: 'lucid-schemas',
+  hooks: {
+    'astro:build:done': ({ dir }) => {
+      cpSync(join(REPO, 'schemas'), join(fileURLToPath(dir), 'schemas'), { recursive: true });
+    },
+  },
+};
+
 export default defineConfig({
   site: SITE_ORIGIN,
   base: BASE,
@@ -51,6 +62,7 @@ export default defineConfig({
   integrations: [
     licences,
     agents,
+    schemas,
     starlight({
       title: 'Lucid',
       description: 'A language for Stacks smart contracts that compiles to readable Clarity.',

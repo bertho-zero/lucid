@@ -26,6 +26,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {initSimnet} from '@stacks/clarinet-sdk';
 import {Cl} from '@stacks/transactions';
 import {temporaryFolder} from './temporary.mjs';
+import {output} from './jsonschema.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const bin = v => (v.includes('/') ? resolve(v) : v);
@@ -280,7 +281,7 @@ try {
   let renamed = 0;
   for (const port of ports()) {
     const result = run(['abi', 'diff', join(interfaces, `${port.name}.json`), port.source, '--manifest', port.manifest, '--message-format', 'json'], root);
-    const report = JSON.parse(result.stdout);
+    const report = output(JSON.parse(result.stdout), port.name);
     assert.ok(['same', 'compatible'].includes(report.verdict), `${port.name}: ${result.stdout}`);
     assert.equal(result.status, report.verdict === 'same' ? 0 : 3);
     for (const change of report.changes) assert.deepEqual([change.item, change.change, change.class], ['constant', 'renamed', 'compatible'], `${port.name}: ${change.text}`);
@@ -317,7 +318,7 @@ try {
   // 6. JSON.
   const json = diff(compatibleProject, id('token'), 'src/Token.luc', '--message-format', 'json');
   assert.equal(json.status, 3);
-  const report = JSON.parse(json.stdout);
+  const report = output(JSON.parse(json.stdout), 'json');
   assert.deepEqual(Object.keys(report), ['schema', 'type', 'compiler', 'old', 'new', 'verdict', 'changes', 'traits']);
   assert.deepEqual([report.schema, report.type, report.compiler, report.verdict, report.traits], [1, 'abi-diff', version, 'compatible', {compared: true}]);
   assert.deepEqual(report.old, {input: id('token'), kind: 'deployed', contract: id('token')});
@@ -328,7 +329,7 @@ try {
   const absent = diff(compatibleProject, id('nowhere'), 'src/Token.luc', '--message-format', 'json');
   assert.equal(absent.status, 1);
   assert.equal(absent.stdout, '');
-  const diagnostic = JSON.parse(absent.stderr);
+  const diagnostic = output(JSON.parse(absent.stderr), 'absent');
   assert.deepEqual([diagnostic.type, diagnostic.severity, diagnostic.origin], ['diagnostic', 'error', 'cli']);
 
   // The help, which the top-level help lists.

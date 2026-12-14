@@ -20,6 +20,7 @@ On macOS (Apple silicon, Intel) and Linux (x86-64, arm64), the extension holds *
 - **Formatting**, the one layout of Lucid, as `lucidc fmt`: *Format Document*, and on save if you ask for it (below).
 - **Highlighting**, also in the ```` ```lucid ```` blocks of Markdown files and in a `clarity { … }` block, with each name coloured by what it is.
 - **Editing**: comments, brackets, indentation, and `///` doc comments continued when you press Enter.
+- **The manifest**: in `lucid.json`, the keys and the names of the warnings of `allow` completed, what each key does on hover, and an unknown key or a value of the wrong form marked, by the [JSON Schema of the manifest](https://bertho-zero.github.io/lucid/docs/project/#the-manifest).
 
 ![A warning of Lucid while typing: a token moved from a sender that nothing checks](screenshots/diagnostic.png)
 

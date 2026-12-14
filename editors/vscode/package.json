@@ -86,6 +86,12 @@
         }
       }
     ],
+    "jsonValidation": [
+      {
+        "fileMatch": "lucid.json",
+        "url": "./schemas/lucid.schema.json"
+      }
+    ],
     "commands": [
       {
         "command": "lucid.restart",
@@ -135,7 +141,7 @@
     "test": "node scripts/icon.mjs --check && node --test \"test/*.test.js\" && npm run test:grammar && tsc -p jsconfig.json",
     "test:grammar": "vscode-tmgrammar-test --grammar syntaxes/lucid.tmLanguage.json \"test/grammar/*.luc\"",
     "test:e2e": "node e2e/run.js",
-    "vscode:prepublish": "node scripts/licence.mjs",
+    "vscode:prepublish": "node scripts/licence.mjs && node scripts/schema.mjs",
     "package": "vsce package --baseContentUrl https://github.com/bertho-zero/lucid/blob/HEAD/editors/vscode --baseImagesUrl https://github.com/bertho-zero/lucid/raw/HEAD/editors/vscode"
   },
   "dependencies": {

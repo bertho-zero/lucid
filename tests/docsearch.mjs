@@ -6,12 +6,14 @@
 // among its first five for every generated query and for 90 % of the written ones. Each expected section
 // exists; a search writes at most about 6,000 tokens. Then `read` and the command line: the
 // table of contents, a page read in parts that make it whole, an unknown id refused, the options
-// of another command refused, an option as a query after `--`.
+// of another command refused, an option as a query after `--`. Each JSON that lucidc writes here
+// is valid against schemas/output.schema.json.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {compiler, evaluation, exported, measure, nativeSearch, root} from './docsearch/eval.mjs';
+import {output} from './jsonschema.mjs';
 
-const docs = exported();
+const docs = output(exported(), 'lucidc docs export');
 const ids = new Set(docs.sections.map(s => s.id));
 const {queries, undocumented} = evaluation(docs);
 for (const q of queries) {
@@ -44,7 +46,7 @@ assert.equal(contents.status, 0, contents.stderr);
 for (const group of docs.groups) assert.ok(contents.stdout.includes(`## ${group.title}`), group.title);
 let offset = 0, parts = 0;
 for (;;) {
-  const part = JSON.parse(run(['docs', 'read', 'testing', '--offset', String(offset), '--message-format', 'json']).stdout);
+  const part = output(JSON.parse(run(['docs', 'read', 'testing', '--offset', String(offset), '--message-format', 'json']).stdout), `testing at ${offset}`);
   assert.equal(part.type, 'docs-read');
   assert.ok(part.markdown.length <= 24_200, `a part of ${part.markdown.length} bytes`);
   parts++;
@@ -58,8 +60,8 @@ assert.equal(unknown.status, 1);
 assert.match(unknown.stderr, /lucidc: error: the page `storage` has no section `#nothing`; its sections: #state-variables/);
 const wrong = run(['docs', 'read', 'storage', '--limit', '3', '--message-format', 'json']);
 assert.equal(wrong.status, 1);
-assert.equal(JSON.parse(wrong.stderr).message, '--limit is an option of another command than `lucidc docs read`');
-const flag = JSON.parse(run(['docs', 'search', '--message-format', 'json', '--', '--help']).stdout);
+assert.equal(output(JSON.parse(wrong.stderr), 'wrong').message, '--limit is an option of another command than `lucidc docs read`');
+const flag = output(JSON.parse(run(['docs', 'search', '--message-format', 'json', '--', '--help']).stdout), '--help');
 assert.equal(flag.query, '--help');
 assert.ok(flag.results.length);
 const help = run(['docs', '--help']).stdout;

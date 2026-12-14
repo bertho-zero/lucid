@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bertho-zero.github.io/lucid/schemas/lucid.schema.json",
+  "title": "lucid.json",
+  "description": "The manifest of a Lucid project, which `lucidc build`, `lucidc check`, `lucidc test` and the language server read. Paths are relative to the manifest. https://bertho-zero.github.io/lucid/docs/project/#the-manifest",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "The address of this schema, for an editor; the build ignores it.",
+      "type": ["string", "null"]
+    },
+    "epoch": {
+      "description": "The target: \"4.1\", Clarity 7, the only one and the default.",
+      "const": "4.1"
+    },
+    "contracts": {
+      "description": "The contracts written in Lucid, in any order: at least one.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/contract" }
+    },
+    "dependencies": {
+      "description": "The contracts written in Clarity that the contracts call, and those that `lucidc deps add` records as not deployed.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/dependency" }
+    },
+    "deny_warnings": {
+      "description": "`true` refuses a build that has a warning, as `--deny-warnings` does.",
+      "type": "boolean"
+    },
+    "allow": {
+      "description": "Warnings silenced in every contract, as `@allow(…)` before each one; `deny_warnings` does not refuse the build on them.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/warning" }
+    },
+    "out_dir": {
+      "description": "The folder where `lucidc build` writes the Clarity to publish, one `<name>.clar` per contract, and that `lucidc build --check` compares.",
+      "type": ["string", "null"]
+    },
+    "lucidc": {
+      "description": "The exact version of the compiler that builds the project: any other one refuses the manifest.",
+      "type": ["string", "null"],
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$"
+    },
+    "doc_comments": {
+      "description": "What the published Clarity keeps of the `///` doc comments: \"none\", the default, \"summary\" or \"full\".",
+      "enum": ["none", "summary", "full", null]
+    }
+  },
+  "required": ["contracts"],
+  "additionalProperties": false,
+  "$defs": {
+    "contract": {
+      "description": "A contract written in Lucid.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The name it is deployed under, by which other contracts call it; or the id of a deployed contract that the Lucid replaces, ADDRESS.name. Each contract and dependency has its own.",
+          "anyOf": [{ "$ref": "#/$defs/name" }, { "$ref": "#/$defs/id" }]
+        },
+        "source": {
+          "description": "Its Lucid source.",
+          "type": "string"
+        },
+        "tests": {
+          "description": "Its test files, which hold its properties and invariants; each belongs to one contract and is no contract.",
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "required": ["name", "source"],
+      "additionalProperties": false
+    },
+    "dependency": {
+      "description": "A contract written in Clarity: its `name` and its `source`; or a contract that a dependency names and that is not deployed, `{ \"name\": \"ADDRESS.name\", \"deployed\": false }`.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The name it is deployed under, or the id of a deployed contract, ADDRESS.name.",
+          "anyOf": [{ "$ref": "#/$defs/name" }, { "$ref": "#/$defs/id" }]
+        },
+        "source": {
+          "description": "Its Clarity source; a contract written in Lucid is declared in `contracts`.",
+          "type": ["string", "null"]
+        },
+        "publish_height": {
+          "description": "The block that published it, which `lucidc deps add` writes: the order of the deployments in the build's check.",
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "deployed": {
+          "description": "Written only `false`, by `lucidc deps add`, for a contract that a dependency names and that the node did not have.",
+          "enum": [false, null]
+        }
+      },
+      "required": ["name"],
+      "additionalProperties": false,
+      "if": {
+        "type": "object",
+        "properties": { "deployed": { "const": false } },
+        "required": ["deployed"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "name": { "$ref": "#/$defs/id" },
+          "source": { "type": "null" },
+          "publish_height": { "type": "null" }
+        }
+      },
+      "else": {
+        "type": "object",
+        "properties": {
+          "source": { "type": "string", "not": { "pattern": "[^/]\\.luc$" } }
+        },
+        "required": ["source"]
+      }
+    },
+    "name": {
+      "description": "The name of a contract: an ASCII letter, then ASCII letters, digits, `-` and `_`, at most 40 bytes.",
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}$"
+    },
+    "id": {
+      "description": "The id of a deployed contract, ADDRESS.name.",
+      "type": "string",
+      "pattern": "^S[PTMN][0-9A-HJKMNP-TV-Z]{1,39}\\.[A-Za-z][A-Za-z0-9_-]{0,39}$"
+    },
+    "warning": {
+      "description": "The name of a warning of Lucid, or of a lint of Clarinet that Lucid relays. https://bertho-zero.github.io/lucid/docs/warnings/",
+      "enum": [
+        "unwrap-panic",
+        "sender-in-as-contract",
+        "all-assets-unsafe",
+        "unused-binding",
+        "unused-private",
+        "allocation-id-type",
+        "unchecked-responses",
+        "unchecked-insert",
+        "fold-order",
+        "unreadable-height",
+        "height-domain",
+        "deep-nesting",
+        "unused-import",
+        "unchecked-sender",
+        "unused-doc",
+        "doc-tag",
+        "doc-reference",
+        "doc-errors",
+        "xor-power",
+        "unused-allow",
+        "clarinet:at_block",
+        "clarinet:error_const",
+        "clarinet:noop",
+        "clarinet:renamed_builtin",
+        "clarinet:unnecessary_as_max_len",
+        "clarinet:unnecessary_tuple",
+        "clarinet:unused_const",
+        "clarinet:unused_data_var",
+        "clarinet:unused_map",
+        "clarinet:unused_token",
+        "clarinet:unused_trait"
+      ]
+    }
+  }
+}

@@ -458,6 +458,84 @@ pub fn print(diagnostics: &[Diagnostic]) {
 mod tests {
     use super::*;
 
+    // The JSON Schema of a diagnostic (schemas/output.schema.json): the fields that `json` writes,
+    // each stage as its `origin`, and the codes of the errors.
+    #[test]
+    fn the_schema_of_a_diagnostic_has_its_fields_its_origins_and_its_codes() {
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../schemas/output.schema.json")).unwrap();
+        let defs = &schema["$defs"];
+        let diagnostic = Diagnostic::error(Stage::Cli, "x");
+        let written: serde_json::Value = serde_json::from_str(&diagnostic.json()).unwrap();
+        let mut fields: Vec<&str> = written
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let mut required: Vec<&str> = (defs["diagnostic"]["required"].as_array().unwrap().iter())
+            .map(|k| k.as_str().unwrap())
+            .collect();
+        fields.sort();
+        required.sort();
+        assert_eq!(fields, required);
+        // Every stage: a new one fails to compile here until it is listed.
+        let stage = |s: Stage| match s {
+            Stage::Cli
+            | Stage::Project
+            | Stage::Syntax
+            | Stage::Imports
+            | Stage::Names
+            | Stage::Lowering
+            | Stage::Types
+            | Stage::Lint
+            | Stage::Clarinet
+            | Stage::Check
+            | Stage::Format
+            | Stage::Import
+            | Stage::Test => s.name(),
+        };
+        let stages: Vec<&str> = [
+            Stage::Cli,
+            Stage::Project,
+            Stage::Syntax,
+            Stage::Imports,
+            Stage::Names,
+            Stage::Lowering,
+            Stage::Types,
+            Stage::Lint,
+            Stage::Clarinet,
+            Stage::Check,
+            Stage::Format,
+            Stage::Import,
+            Stage::Test,
+        ]
+        .into_iter()
+        .map(stage)
+        .collect();
+        let listed = |value: &serde_json::Value| -> Vec<String> {
+            (value.as_array().unwrap().iter())
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(
+            listed(&defs["diagnostic"]["properties"]["origin"]["enum"]),
+            stages
+        );
+        let codes = [
+            ARITY,
+            DEFAULT_FIELDS,
+            TUPLE_FIELDS,
+            FOLD_INITIAL,
+            EMPTY_ELEMENT,
+            PROPAGATION_ALWAYS_OK,
+            "property",
+            "invariant",
+        ];
+        assert_eq!(listed(&defs["error-code"]["enum"]), codes);
+        assert_eq!(defs["schema"]["const"], SCHEMA);
+    }
+
     #[test]
     fn positions_count_lines_and_characters_from_1_and_bytes_from_0() {
         let src = "ab\ncé\td\n";

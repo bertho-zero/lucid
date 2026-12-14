@@ -1,0 +1,918 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bertho-zero.github.io/lucid/schemas/output.schema.json",
+  "title": "The JSON that lucidc writes",
+  "description": "One object of `--message-format json`, told apart by its `type`: a diagnostic, one per line on standard error; the report of a command, on standard output: `doc`, `fix`, `import`, `own`, `verify`, `abi-diff`, `docs-search`, `docs-read`, `docs-contents`, and `docs-export` of `lucidc docs export`. `schema` changes only if a field changes its meaning or goes; a new field may be added, so an object may hold fields that this schema does not name, which a reader ignores. https://bertho-zero.github.io/lucid/docs/project/#diagnostics-as-json",
+  "oneOf": [
+    { "$ref": "#/$defs/diagnostic" },
+    { "$ref": "#/$defs/doc" },
+    { "$ref": "#/$defs/fix" },
+    { "$ref": "#/$defs/import" },
+    { "$ref": "#/$defs/own" },
+    { "$ref": "#/$defs/verify" },
+    { "$ref": "#/$defs/abi-diff" },
+    { "$ref": "#/$defs/docs-search" },
+    { "$ref": "#/$defs/docs-read" },
+    { "$ref": "#/$defs/docs-contents" },
+    { "$ref": "#/$defs/docs-export" }
+  ],
+  "$defs": {
+    "schema": { "description": "The version of this format.", "const": 1 },
+    "version": {
+      "description": "A version of lucidc.",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$"
+    },
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "count": { "type": "integer", "minimum": 0 },
+
+    "diagnostic": {
+      "description": "A diagnostic, one JSON object per line on standard error.",
+      "type": "object",
+      "properties": {
+        "schema": { "$ref": "#/$defs/schema" },
+        "type": { "const": "diagnostic" },
+        "severity": { "enum": ["error", "warning"] },
+        "name": {
+          "description": "The name of a warning, the one that `@allow` takes; null for an error.",
+          "anyOf": [{ "$ref": "lucid.schema.json#/$defs/warning" }, { "type": "null" }]
+        },
+        "code": {
+          "description": "The name of a warning, the code of an error that has one, null for any other error.",
+          "anyOf": [
+            { "$ref": "lucid.schema.json#/$defs/warning" },
+            { "$ref": "#/$defs/error-code" },
+            { "type": "null" }
+          ]
+        },
+        "url": {
+          "description": "The section of the documentation that describes a warning or an error with a code; null for any other error.",
+          "type": ["string", "null"]
+        },
+        "origin": {
+          "description": "The stage that produced the diagnostic.",
+          "enum": ["cli", "project", "syntax", "imports", "names", "lowering", "types", "lint", "clarinet", "check", "format", "import", "test"]
+        },
+        "message": { "type": "string" },
+        "file": { "type": ["string", "null"] },
+        "range": {
+          "anyOf": [{ "$ref": "#/$defs/range" }, { "type": "null" }]
+        },
+        "suggestions": {
+          "description": "Edits that fix the diagnostic: `replacement` in place of `range`, and whether it is `exact`, the edit that `lucidc check --fix` writes.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "message": { "type": "string" },
+              "range": { "$ref": "#/$defs/range" },
+              "replacement": { "type": "string" },
+              "exact": { "type": "boolean" }
+            },
+            "required": ["message", "range", "replacement", "exact"]
+          }
+        },
+        "related": {
+          "description": "Other places that the diagnostic names.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "message": { "type": "string" },
+              "file": { "type": "string" },
+              "range": { "$ref": "#/$defs/range" }
+            },
+            "required": ["message", "file", "range"]
+          }
+        },
+        "rendered": { "description": "The diagnostic in the human format.", "type": "string" }
+      },
+      "required": ["schema", "type", "severity", "name", "code", "url", "origin", "message", "file", "range", "suggestions", "related", "rendered"],
+      "if": { "properties": { "severity": { "const": "warning" } } },
+      "then": {
+        "properties": {
+          "name": { "$ref": "lucid.schema.json#/$defs/warning" },
+          "code": { "$ref": "lucid.schema.json#/$defs/warning" },
+          "url": { "type": "string" }
+        }
+      },
+      "else": {
+        "properties": {
+          "name": { "type": "null" },
+          "code": { "anyOf": [{ "$ref": "#/$defs/error-code" }, { "type": "null" }] }
+        }
+      }
+    },
+    "error-code": {
+      "description": "The code of an error that has one.",
+      "enum": ["arity", "default-fields", "tuple-fields", "fold-initial", "empty-element", "propagation-always-ok", "property", "invariant"]
+    },
+    "range": {
+      "description": "From `start` to `end`, excluded.",
+      "type": "object",
+      "properties": {
+        "start": { "$ref": "#/$defs/position" },
+        "end": { "$ref": "#/$defs/position" }
+      },
+      "required": ["start", "end"]
+    },
+    "position": {
+      "description": "`line` and `column` from 1, the column in characters; `offset` in bytes from 0.",
+      "type": "object",
+      "properties": {
+        "line": { "type": "integer", "minimum": 1 },
+        "column": { "type": "integer", "minimum": 1 },
+        "offset": { "$ref": "#/$defs/count" }
+      },
+      "required": ["line", "column", "offset"]
+    },
+
+    "fix": {
+      "description": "What `lucidc check --fix` wrote.",
+      "type": "object",
+      "properties": {
+        "schema": { "$ref": "#/$defs/schema" },
+        "type": { "const": "fix" },
+        "compiler": { "$ref": "#/$defs/version" },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file": { "type": "string" },
+              "fixes": { "type": "integer", "minimum": 1 },
+              "kinds": {
+                "description": "The count of each kind of edit.",
+                "type": "object",
+                "properties": {
+                  "lucid-name": { "description": "A name written as declared.", "type": "integer", "minimum": 1 }
+                }
+              }
+            },
+            "required": ["file", "fixes", "kinds"]
+          }
+        }
+      },
+      "required": ["schema", "type", "compiler", "files"]
+    },
+
+    "doc": {
+      "description": "The reference of the contracts of a project, `lucidc doc`.",
+      "type": "object",
+      "properties": {
+        "schema": { "$ref": "#/$defs/schema" },
+        "type": { "const": "doc" },
+        "compiler": { "$ref": "#/$defs/version" },
+        "contracts": { "type": "array", "items": { "$ref": "#/$defs/reference" } }
+      },
+      "required": ["schema", "type", "compiler", "contracts"]
+    },
+    "reference": {
+      "description": "The reference of a contract.",
+      "type": "object",
+      "properties": {
+        "name": { "description": "Its deployment name.", "type": "string" },
+        "contract": { "description": "Its name in Lucid.", "type": "string" },
+        "file": { "type": "string" },
+        "converted_from": { "description": "The deployed contract that `lucidc import` converted it from.", "type": ["string", "null"] },
+        "doc": { "$ref": "#/$defs/text-or-null" },
+        "implements": { "$ref": "#/$defs/strings" },
+        "init": { "type": "boolean" },
+        "functions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "clarity": { "type": "string" },
+              "access": { "enum": ["public", "read_only"] },
+              "signature": { "type": ["string", "null"] },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": { "type": "string" },
+                    "clarity": { "type": "string" },
+                    "type": { "$ref": "#/$defs/type-text" }
+                  },
+                  "required": ["name", "clarity", "type"]
+                }
+              },
+              "result": { "$ref": "#/$defs/type-text" },
+              "published": {
+                "description": "The type that it publishes when it is not the one it declares.",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": { "type": { "type": "string" }, "why": { "type": "string" } },
+                    "required": ["type", "why"]
+                  },
+                  { "type": "null" }
+                ]
+              },
+              "doc": { "$ref": "#/$defs/text-or-null" },
+              "errors": {
+                "description": "The error constants and codes that it returns, and whether they are all its errors; null for a function of a `clarity` block.",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": { "constants": { "$ref": "#/$defs/strings" }, "complete": { "type": "boolean" } },
+                    "required": ["constants", "complete"]
+                  },
+                  { "type": "null" }
+                ]
+              },
+              "clarity_block": { "type": "boolean" }
+            },
+            "required": ["name", "clarity", "access", "signature", "args", "result", "published", "doc", "errors", "clarity_block"]
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "clarity": { "type": "string" },
+              "value": {
+                "type": "object",
+                "properties": { "lucid": { "type": ["string", "null"] }, "clarity": { "type": "string" } },
+                "required": ["lucid", "clarity"]
+              },
+              "code": { "type": "boolean" },
+              "doc": { "$ref": "#/$defs/text-or-null" },
+              "from": { "type": ["string", "null"] },
+              "copied_with": { "type": ["string", "null"] },
+              "returned_by": { "$ref": "#/$defs/strings" }
+            },
+            "required": ["name", "clarity", "value", "code", "doc", "from", "copied_with", "returned_by"]
+          }
+        },
+        "constants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "clarity": { "type": "string" },
+              "type": { "$ref": "#/$defs/type-text" },
+              "value": { "type": ["string", "null"] },
+              "doc": { "$ref": "#/$defs/text-or-null" },
+              "from": { "type": ["string", "null"] },
+              "copied_with": { "type": ["string", "null"] }
+            },
+            "required": ["name", "clarity", "type", "value", "doc", "from", "copied_with"]
+          }
+        },
+        "variables": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "clarity": { "type": "string" },
+              "type": { "$ref": "#/$defs/type-text" },
+              "doc": { "$ref": "#/$defs/text-or-null" }
+            },
+            "required": ["name", "clarity", "type", "doc"]
+          }
+        },
+        "maps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "clarity": { "type": "string" },
+              "key": { "$ref": "#/$defs/type-text" },
+              "value": { "$ref": "#/$defs/type-text" },
+              "doc": { "$ref": "#/$defs/text-or-null" }
+            },
+            "required": ["name", "clarity", "key", "value", "doc"]
+          }
+        },
+        "tokens": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "clarity": { "type": "string" },
+              "kind": { "enum": ["fungible", "nonfungible"] },
+              "supply": { "description": "The supply cap of a fungible token, in the Clarity.", "type": ["string", "null"] },
+              "asset": { "description": "The type that identifies the assets of a nonfungible token.", "anyOf": [{ "$ref": "#/$defs/type-text" }, { "type": "null" }] },
+              "doc": { "$ref": "#/$defs/text-or-null" }
+            },
+            "required": ["name", "clarity", "kind", "supply", "asset", "doc"]
+          }
+        },
+        "traits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "clarity": { "type": "string" },
+              "doc": { "$ref": "#/$defs/text-or-null" },
+              "methods": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": { "type": "string" },
+                    "signature": { "type": "string" },
+                    "doc": { "$ref": "#/$defs/text-or-null" }
+                  },
+                  "required": ["name", "signature", "doc"]
+                }
+              }
+            },
+            "required": ["name", "clarity", "doc", "methods"]
+          }
+        },
+        "types": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "kind": { "enum": ["struct", "alias"] },
+              "written": { "description": "The type that an alias stands for.", "type": ["string", "null"] },
+              "fields": {
+                "description": "The fields of a struct.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": { "type": "string" },
+                    "type": { "type": "string" },
+                    "doc": { "$ref": "#/$defs/text-or-null" }
+                  },
+                  "required": ["name", "type", "doc"]
+                }
+              },
+              "doc": { "$ref": "#/$defs/text-or-null" },
+              "from": { "type": ["string", "null"] }
+            },
+            "required": ["name", "kind", "written", "fields", "doc", "from"]
+          }
+        }
+      },
+      "required": ["name", "contract", "file", "converted_from", "doc", "implements", "init", "functions", "errors", "constants", "variables", "maps", "tokens", "traits", "types"]
+    },
+    "text-or-null": {
+      "description": "A doc comment: its `summary`, its `details`, the text of each `@param` and of each `@error`, in Markdown; null without one.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "summary": { "type": "string" },
+            "details": { "type": ["string", "null"] },
+            "params": { "type": "object", "additionalProperties": { "type": "string" } },
+            "errors": { "type": "object", "additionalProperties": { "type": "string" } }
+          },
+          "required": ["summary", "details", "params", "errors"]
+        },
+        { "type": "null" }
+      ]
+    },
+    "type-text": {
+      "description": "A type: as the interface of the contract writes it, in Lucid and in Clarity.",
+      "type": "object",
+      "properties": {
+        "abi": { "$ref": "#/$defs/abi-type" },
+        "lucid": { "type": "string" },
+        "clarity": { "type": "string" }
+      },
+      "required": ["abi", "lucid", "clarity"]
+    },
+    "abi-type": {
+      "description": "A type as the interface of a contract writes it.",
+      "anyOf": [
+        { "enum": ["int128", "uint128", "bool", "principal", "trait_reference", "none"] },
+        {
+          "type": "object",
+          "properties": { "buffer": { "$ref": "#/$defs/abi-length" } },
+          "required": ["buffer"]
+        },
+        {
+          "type": "object",
+          "properties": { "string-ascii": { "$ref": "#/$defs/abi-length" } },
+          "required": ["string-ascii"]
+        },
+        {
+          "type": "object",
+          "properties": { "string-utf8": { "$ref": "#/$defs/abi-length" } },
+          "required": ["string-utf8"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "object",
+              "properties": { "type": { "$ref": "#/$defs/abi-type" }, "length": { "$ref": "#/$defs/count" } },
+              "required": ["type", "length"]
+            }
+          },
+          "required": ["list"]
+        },
+        {
+          "type": "object",
+          "properties": { "optional": { "$ref": "#/$defs/abi-type" } },
+          "required": ["optional"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "response": {
+              "type": "object",
+              "properties": { "ok": { "$ref": "#/$defs/abi-type" }, "error": { "$ref": "#/$defs/abi-type" } },
+              "required": ["ok", "error"]
+            }
+          },
+          "required": ["response"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tuple": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": { "name": { "type": "string" }, "type": { "$ref": "#/$defs/abi-type" } },
+                "required": ["name", "type"]
+              }
+            }
+          },
+          "required": ["tuple"]
+        },
+        {
+          "description": "A type that the type checker leaves to Clarinet: its bound, null for none.",
+          "type": "object",
+          "properties": { "unknown": { "anyOf": [{ "$ref": "#/$defs/abi-type" }, { "type": "null" }] } },
+          "required": ["unknown"]
+        }
+      ]
+    },
+    "abi-length": {
+      "type": "object",
+      "properties": { "length": { "$ref": "#/$defs/count" } },
+      "required": ["length"]
+    },
+
+    "import": {
+      "description": "The report of `lucidc import`: a new project (`out`), a contract converted into a project (`into`), or several (`into` and `imports`).",
+      "oneOf": [
+        {
+          "type": "object",
+          "$ref": "#/$defs/import-contract",
+          "properties": {
+            "schema": { "$ref": "#/$defs/schema" },
+            "type": { "const": "import" },
+            "compiler": { "$ref": "#/$defs/version" },
+            "out": { "description": "The folder written.", "type": "string" },
+            "into": false,
+            "removed": false
+          },
+          "required": ["schema", "type", "compiler", "out"]
+        },
+        {
+          "type": "object",
+          "$ref": "#/$defs/import-contract",
+          "properties": {
+            "schema": { "$ref": "#/$defs/schema" },
+            "type": { "const": "import" },
+            "compiler": { "$ref": "#/$defs/version" },
+            "into": { "description": "The manifest converted into.", "type": "string" },
+            "removed": { "$ref": "#/$defs/strings" }
+          },
+          "required": ["schema", "type", "compiler", "into", "removed"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": { "$ref": "#/$defs/schema" },
+            "type": { "const": "import" },
+            "compiler": { "$ref": "#/$defs/version" },
+            "into": { "description": "The manifest converted into.", "type": "string" },
+            "files": { "description": "The paths written by the whole conversion.", "$ref": "#/$defs/strings" },
+            "removed": { "description": "The files removed by the whole conversion.", "$ref": "#/$defs/strings" },
+            "imports": {
+              "description": "The report of each contract, in the order converted.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "$ref": "#/$defs/import-contract",
+                "properties": { "removed": { "$ref": "#/$defs/strings" } },
+                "required": ["removed"]
+              }
+            }
+          },
+          "required": ["schema", "type", "compiler", "into", "files", "removed", "imports"]
+        }
+      ]
+    },
+    "import-contract": {
+      "description": "What the import of one contract did.",
+      "type": "object",
+      "properties": {
+        "original": {
+          "type": "object",
+          "properties": {
+            "id": { "description": "A deployed contract.", "type": ["string", "null"] },
+            "file": { "description": "A file.", "type": ["string", "null"] },
+            "api": { "description": "The node that served it.", "type": ["string", "null"] },
+            "clarity_version": { "type": "integer", "minimum": 1, "maximum": 7 },
+            "publish_height": { "type": ["integer", "null"], "minimum": 0 }
+          },
+          "required": ["id", "file", "api", "clarity_version", "publish_height"]
+        },
+        "contract": { "description": "The deployment name.", "type": "string" },
+        "label": { "description": "The label of the Lucid contract.", "type": "string" },
+        "files": { "description": "The paths written.", "$ref": "#/$defs/strings" },
+        "removed": { "description": "The files removed from the project converted into.", "$ref": "#/$defs/strings" },
+        "dependencies": {
+          "description": "As `lucid.json` lists them.",
+          "type": "array",
+          "items": { "$ref": "lucid.schema.json#/$defs/dependency" }
+        },
+        "definitions": {
+          "description": "The counts: `lucid`, `clarity` (in blocks), `init` (forms run at deployment written in `init`), `deployment` (forms run at deployment kept in blocks).",
+          "type": "object",
+          "properties": {
+            "lucid": { "$ref": "#/$defs/count" },
+            "clarity": { "$ref": "#/$defs/count" },
+            "deployment": { "$ref": "#/$defs/count" },
+            "init": { "$ref": "#/$defs/count" }
+          },
+          "required": ["lucid", "clarity", "deployment", "init"]
+        },
+        "migrations": { "$ref": "#/$defs/count" },
+        "notes": {
+          "description": "Each block, migration and place that names the address of the original's deployer.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": { "enum": ["clarity", "migration", "address"] },
+              "line": { "type": "integer", "minimum": 1 },
+              "lucid_line": { "type": "integer", "minimum": 1 },
+              "definition": { "type": ["string", "null"] },
+              "reason": { "type": "string" }
+            },
+            "required": ["kind", "line", "lucid_line", "definition", "reason"]
+          }
+        },
+        "comments": {
+          "type": "object",
+          "properties": { "kept": { "$ref": "#/$defs/count" }, "total": { "$ref": "#/$defs/count" } },
+          "required": ["kept", "total"]
+        },
+        "constants": {
+          "description": "Each constant renamed, or kept through `@name`.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "lucid": { "type": "string" },
+              "published": { "type": "string" },
+              "taken": { "description": "The spelling that another name took.", "type": ["string", "null"] }
+            },
+            "required": ["name", "lucid", "published", "taken"]
+          }
+        },
+        "interface": {
+          "description": "The interface of the Lucid compared with the original's.",
+          "type": "object",
+          "properties": {
+            "compared": { "type": "boolean" },
+            "same": { "type": ["boolean", "null"] },
+            "differences": { "$ref": "#/$defs/strings" }
+          },
+          "required": ["compared", "same", "differences"]
+        }
+      },
+      "required": ["original", "contract", "label", "files", "dependencies", "definitions", "migrations", "notes", "comments", "constants", "interface"]
+    },
+
+    "own": {
+      "description": "The report of `lucidc own`.",
+      "type": "object",
+      "properties": {
+        "schema": { "$ref": "#/$defs/schema" },
+        "type": { "const": "own" },
+        "compiler": { "$ref": "#/$defs/version" },
+        "manifest": { "type": "string" },
+        "contracts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "source": { "type": "string" },
+              "copied_from": { "type": ["string", "null"] },
+              "already": { "type": "boolean" },
+              "kept_for": { "$ref": "#/$defs/strings" }
+            },
+            "required": ["id", "name", "source", "copied_from", "already", "kept_for"]
+          }
+        },
+        "originals_removed": { "$ref": "#/$defs/strings" },
+        "files": { "$ref": "#/$defs/strings" },
+        "removed": { "$ref": "#/$defs/strings" },
+        "rewritten": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file": { "type": "string" },
+              "id": { "type": "string" },
+              "lines": { "type": "array", "items": { "type": "integer", "minimum": 1 } }
+            },
+            "required": ["file", "id", "lines"]
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": { "enum": ["contract", "address"] },
+              "file": { "type": "string" },
+              "line": { "type": "integer", "minimum": 1 },
+              "principal": { "type": "string" },
+              "reason": { "type": "string" }
+            },
+            "required": ["kind", "file", "line", "principal", "reason"]
+          }
+        }
+      },
+      "required": ["schema", "type", "compiler", "manifest", "contracts", "originals_removed", "files", "removed", "rewritten", "notes"]
+    },
+
+    "verify": {
+      "description": "The verdict of `lucidc verify`.",
+      "type": "object",
+      "properties": {
+        "schema": { "$ref": "#/$defs/schema" },
+        "type": { "const": "verify" },
+        "id": { "type": "string" },
+        "contract": { "type": "string" },
+        "verdict": { "enum": ["identical", "equivalent", "different", "converted"] },
+        "compiler": { "$ref": "#/$defs/version" },
+        "doc_comments": {
+          "type": "object",
+          "properties": {
+            "manifest": { "enum": ["none", "summary", "full"] },
+            "identical_with": { "enum": ["none", "summary", "full", null] }
+          },
+          "required": ["manifest", "identical_with"]
+        },
+        "bytes": {
+          "type": "object",
+          "properties": { "deployed": { "$ref": "#/$defs/count" }, "compiled": { "$ref": "#/$defs/count" } },
+          "required": ["deployed", "compiled"]
+        },
+        "deployed": {
+          "type": "object",
+          "properties": {
+            "clarity_version": { "type": "string" },
+            "epoch": { "type": "string" },
+            "publish_height": { "$ref": "#/$defs/count" }
+          },
+          "required": ["clarity_version", "epoch", "publish_height"]
+        },
+        "first_difference": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "definition": { "type": "string" },
+                "deployed_line": { "type": ["integer", "null"], "minimum": 1 },
+                "compiled_line": { "type": ["integer", "null"], "minimum": 1 }
+              },
+              "required": ["definition", "deployed_line", "compiled_line"]
+            },
+            { "type": "null" }
+          ]
+        },
+        "interface_differs": { "type": "boolean" },
+        "converted": { "type": "boolean" },
+        "interface_changes": {
+          "anyOf": [{ "type": "array", "items": { "$ref": "#/$defs/change" } }, { "type": "null" }]
+        }
+      },
+      "required": ["schema", "type", "id", "contract", "verdict", "compiler", "doc_comments", "bytes", "deployed", "first_difference", "interface_differs", "converted", "interface_changes"]
+    },
+    "change": {
+      "description": "An item that the new interface does not have as the old, and whether every caller of the old still works.",
+      "type": "object",
+      "properties": {
+        "item": { "enum": ["function", "variable", "constant", "map", "token", "trait"] },
+        "name": { "type": "string" },
+        "change": { "enum": ["removed", "added", "renamed", "access", "parameters", "parameter", "result", "type"] },
+        "class": { "enum": ["breaking", "compatible"] },
+        "text": { "type": "string" },
+        "old": { "description": "The item in the old interface, as Clarinet writes it.", "type": ["object", "string", "null"] },
+        "new": { "description": "The item in the new interface, as Clarinet writes it.", "type": ["object", "string", "null"] }
+      },
+      "required": ["item", "name", "change", "class", "text", "old", "new"]
+    },
+
+    "abi-diff": {
+      "description": "The comparison of two interfaces, `lucidc abi diff`.",
+      "type": "object",
+      "properties": {
+        "schema": { "$ref": "#/$defs/schema" },
+        "type": { "const": "abi-diff" },
+        "compiler": { "$ref": "#/$defs/version" },
+        "old": { "$ref": "#/$defs/side" },
+        "new": { "$ref": "#/$defs/side" },
+        "verdict": { "enum": ["same", "compatible", "breaking"] },
+        "changes": { "type": "array", "items": { "$ref": "#/$defs/change" } },
+        "traits": {
+          "type": "object",
+          "properties": { "compared": { "type": "boolean" } },
+          "required": ["compared"]
+        }
+      },
+      "required": ["schema", "type", "compiler", "old", "new", "verdict", "changes", "traits"]
+    },
+    "side": {
+      "type": "object",
+      "properties": {
+        "input": { "type": "string" },
+        "kind": { "enum": ["deployed", "interface", "lucid"] },
+        "contract": { "type": ["string", "null"] }
+      },
+      "required": ["input", "kind", "contract"]
+    },
+
+    "docs-search": {
+      "description": "The sections that `lucidc docs search` finds; the table of contents when none.",
+      "type": "object",
+      "properties": {
+        "schema": { "$ref": "#/$defs/schema" },
+        "type": { "const": "docs-search" },
+        "version": { "$ref": "#/$defs/version" },
+        "query": { "type": "string" },
+        "scope": { "enum": ["user", "all"] },
+        "total": { "$ref": "#/$defs/count" },
+        "synonyms": {
+          "description": "The Lucid of a Clarity or Solidity name that the query holds.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "language": { "enum": ["Clarity", "Solidity"] },
+              "name": { "type": "string" },
+              "lucid": { "type": "string" }
+            },
+            "required": ["language", "name", "lucid"]
+          }
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "path": { "$ref": "#/$defs/strings" },
+              "url": { "type": "string" },
+              "tokens": { "$ref": "#/$defs/count" },
+              "score": { "type": "number" },
+              "snippet": { "type": "string" },
+              "markdown": { "description": "The section, for the first three.", "type": "string" },
+              "truncated": { "type": "boolean" }
+            },
+            "required": ["id", "path", "url", "tokens", "score", "snippet"],
+            "dependentRequired": { "markdown": ["truncated"], "truncated": ["markdown"] }
+          }
+        },
+        "contents": { "$ref": "#/$defs/contents" }
+      },
+      "required": ["schema", "type", "version", "query", "scope", "total", "synonyms", "results"],
+      "if": { "type": "object", "properties": { "results": { "type": "array", "maxItems": 0 } } },
+      "then": { "type": "object", "properties": { "contents": { "$ref": "#/$defs/contents" } }, "required": ["contents"] },
+      "else": { "type": "object", "properties": { "contents": false } }
+    },
+    "docs-read": {
+      "description": "A page or a section that `lucidc docs read` gives.",
+      "type": "object",
+      "properties": {
+        "schema": { "$ref": "#/$defs/schema" },
+        "type": { "const": "docs-read" },
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "type": "string" },
+        "path": { "$ref": "#/$defs/strings" },
+        "url": { "type": "string" },
+        "tokens": { "$ref": "#/$defs/count" },
+        "offset": { "$ref": "#/$defs/count" },
+        "next_offset": { "description": "Where the next `lucidc docs read --offset` continues a long page.", "type": ["integer", "null"], "minimum": 0 },
+        "previous": { "type": ["string", "null"] },
+        "next": { "type": ["string", "null"] },
+        "markdown": { "type": "string" }
+      },
+      "required": ["schema", "type", "version", "id", "path", "url", "tokens", "offset", "next_offset", "previous", "next", "markdown"]
+    },
+    "docs-contents": {
+      "description": "The table of contents, `lucidc docs read` without an id.",
+      "type": "object",
+      "properties": {
+        "schema": { "$ref": "#/$defs/schema" },
+        "type": { "const": "docs-contents" },
+        "version": { "$ref": "#/$defs/version" },
+        "groups": { "$ref": "#/$defs/contents/properties/groups" }
+      },
+      "required": ["schema", "type", "version", "groups"]
+    },
+    "contents": {
+      "description": "The table of contents: each group, each page with the ids of its sections.",
+      "type": "object",
+      "properties": {
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": { "type": "string" },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "string" },
+                    "title": { "type": "string" },
+                    "note": { "type": "string" },
+                    "url": { "type": "string" },
+                    "sections": { "$ref": "#/$defs/strings" }
+                  },
+                  "required": ["id", "title", "note", "url", "sections"]
+                }
+              }
+            },
+            "required": ["title", "pages"]
+          }
+        }
+      },
+      "required": ["groups"]
+    },
+    "docs-export": {
+      "description": "Every page and every section of the documentation, `lucidc docs export`.",
+      "type": "object",
+      "properties": {
+        "schema": { "$ref": "#/$defs/schema" },
+        "type": { "const": "docs-export" },
+        "version": { "$ref": "#/$defs/version" },
+        "site": { "type": "string" },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "title": { "type": "string" }, "pages": { "$ref": "#/$defs/strings" } },
+            "required": ["title", "pages"]
+          }
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "title": { "type": "string" },
+              "group": { "type": "string" },
+              "note": { "type": "string" },
+              "scope": { "enum": ["user", "all"] },
+              "route": { "type": ["string", "null"] },
+              "url": { "type": "string" },
+              "markdown": { "type": "string" },
+              "tokens": { "$ref": "#/$defs/count" }
+            },
+            "required": ["id", "title", "group", "note", "scope", "route", "url", "markdown", "tokens"]
+          }
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "page": { "type": "string" },
+              "level": { "type": "integer", "minimum": 1 },
+              "anchor": { "type": ["string", "null"] },
+              "path": { "$ref": "#/$defs/strings" },
+              "url": { "type": "string" },
+              "markdown": { "type": "string" },
+              "tokens": { "$ref": "#/$defs/count" }
+            },
+            "required": ["id", "page", "level", "anchor", "path", "url", "markdown", "tokens"]
+          }
+        }
+      },
+      "required": ["schema", "type", "version", "site", "groups", "pages", "sections"]
+    }
+  }
+}

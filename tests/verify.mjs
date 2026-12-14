@@ -28,6 +28,7 @@ import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {initSimnet} from '@stacks/clarinet-sdk';
 import {temporaryFolder} from './temporary.mjs';
+import {output} from './jsonschema.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const bin = v => (v.includes('/') ? resolve(v) : v);
@@ -191,7 +192,7 @@ try {
   // JSON: the verdict as one object on standard output, an error as a diagnostic.
   const json = args => {
     const result = verify(plain, ...args, '--message-format', 'json');
-    return {status: result.status, out: result.stdout ? JSON.parse(result.stdout) : null, err: result.stderr};
+    return {status: result.status, out: result.stdout ? output(JSON.parse(result.stdout), args.join(' ')) : null, err: result.stderr};
   };
   const same = json(['token']);
   assert.equal(same.status, 0);
@@ -212,7 +213,7 @@ try {
   const absent = json(['nowhere', '--contract', 'token']);
   assert.equal(absent.status, 1);
   assert.equal(absent.out, null);
-  const diagnostic = JSON.parse(absent.err);
+  const diagnostic = output(JSON.parse(absent.err), 'absent');
   assert.deepEqual([diagnostic.type, diagnostic.severity, diagnostic.origin, diagnostic.message],
     ['diagnostic', 'error', 'cli', `\`${id('nowhere')}\` is not deployed: ${url} does not have it`]);
 
@@ -257,7 +258,7 @@ try {
   assert.equal(converted.status, 4, converted.stdout + converted.stderr);
   assert.equal(converted.stdout, `${id('vault')}: converted: \`vault\` of lucid.json, imported from it, has its interface, each constant under the name that the import gave it; ` +
     'a conversion is Clarity written by lucidc, not the bytes deployed, which are not compared: compare their behaviour by running the same calls on both\n');
-  const convertedJson = JSON.parse(verify(conversion, 'vault', '--message-format', 'json').stdout);
+  const convertedJson = output(JSON.parse(verify(conversion, 'vault', '--message-format', 'json').stdout), 'converted');
   assert.deepEqual([convertedJson.verdict, convertedJson.converted, convertedJson.interface_changes, convertedJson.first_difference, convertedJson.interface_differs],
     ['converted', true, [], null, false]);
   assert.deepEqual(convertedJson.deployed, {clarity_version: 'Clarity2', epoch: 'Epoch30', publish_height: 41});
@@ -275,7 +276,7 @@ try {
   const narrowed = verify(conversion, 'vault');
   assert.equal(narrowed.status, 2, narrowed.stderr);
   assert.equal(narrowed.stdout, said + 'breaking: the function `echo`: the parameter 1, `memo: Buff<32>` in the deployed contract, `memo: Buff<16>` in the Lucid\n');
-  const narrowedJson = JSON.parse(verify(conversion, 'vault', '--message-format', 'json').stdout);
+  const narrowedJson = output(JSON.parse(verify(conversion, 'vault', '--message-format', 'json').stdout), 'narrowed');
   assert.deepEqual([narrowedJson.verdict, narrowedJson.converted, narrowedJson.interface_differs, narrowedJson.first_difference], ['different', true, true, null]);
   assert.deepEqual(narrowedJson.interface_changes.map(c => [c.item, c.name, c.change, c.class]), [['function', 'echo', 'parameter', 'breaking']]);
   // Without its first line, the bytes are compared.
@@ -283,7 +284,7 @@ try {
   const unmarked = verify(conversion, 'vault');
   assert.equal(unmarked.status, 2, unmarked.stderr);
   assert.match(unmarked.stdout, new RegExp(`^${id('vault')}: different from the Clarity that lucidc .* from \`define-constant err-zero\`: .*, and deployed in Clarity 2; the interface differs too, at the constant \`ERR_BIG\`\n`));
-  assert.equal(JSON.parse(verify(conversion, 'vault', '--message-format', 'json').stdout).converted, false);
+  assert.equal(output(JSON.parse(verify(conversion, 'vault', '--message-format', 'json').stdout), 'not converted').converted, false);
   // A conversion of the file: its first line names no id, and the bytes are compared.
   writeFileSync(join(temporary, 'vault.clar'), original);
   const fromFile = run(['import', 'vault.clar', '--clarity-version', '2', '--out', 'from-file'], temporary);

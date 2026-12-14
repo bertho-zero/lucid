@@ -42,6 +42,8 @@ A change of one of them restarts the server. VS Code's own `editor.inlayHints.en
 
 A warning links to its section of [Warnings](warnings.md), and an unused name is faded. *Format Document* formats; to format on save, set `"[lucid]": { "editor.formatOnSave": true }`. *Lucid: Restart Server* restarts the server, after a new `lucidc` is built for example. In an untrusted folder, the extension highlights and runs nothing.
 
+In `lucid.json`, the extension completes the keys and the names of the warnings of `allow`, shows what each key does, and marks an unknown key and a value of the wrong form, with the [JSON Schema of the manifest](project.md#the-manifest) that its package holds.
+
 ## The language server
 
 `lucidc lsp` speaks the Language Server Protocol on its standard input and output. An editor starts it as a program, and it is the compiler itself, of the version that the editor finds. It:
@@ -125,6 +127,8 @@ Two commands serve an editor without a language client, and write nothing next t
 
 - `lucidc check --message-format json` checks the project of the current folder, and `lucidc check FILE.luc` one contract, Clarinet included: one JSON object per diagnostic, with its file and its range ([Diagnostics as JSON](project.md#diagnostics-as-json)). It takes about a quarter of a second, so run it on save. Without `--message-format json`, each diagnostic starts with `file:line:column: error:`, the form that error parsers read.
 - `lucidc fmt -` reads a source on standard input and writes it formatted on standard output; a source that does not parse gives its errors, and nothing on standard output ([Formatting](formatting.md)).
+
+An editor that reads JSON Schemas completes and checks `lucid.json` with the [JSON Schema of the manifest](project.md#the-manifest), `https://bertho-zero.github.io/lucid/schemas/lucid.schema.json`, named in its `"$schema"` or in the editor's settings.
 
 ## The tree-sitter grammar
 

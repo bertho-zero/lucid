@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { initSimnet } from '@stacks/clarinet-sdk';
 import { Cl } from '@stacks/transactions';
 import { temporaryFolder } from './temporary.mjs';
+import { outputs } from './jsonschema.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const compiler = resolve(process.env.LUCIDC || join(root, 'target/release/lucidc'));
@@ -38,7 +39,7 @@ function placed(command, path, expected, underlined, nth = 0) {
   const json = spawnSync(compiler, [...command, '--message-format', 'json'], opts);
   assert.equal(json.status, 1, json.stderr);
   assert.equal(json.stdout, '');
-  const d = JSON.parse(json.stderr.split('\n')[0]);
+  const d = outputs(json.stderr, command.join(' '))[0];
   assert.deepEqual([d.origin, d.file], ['project', path], json.stderr);
   assert.match(d.message, expected);
   assert.deepEqual([d.range.start.offset, d.range.end.offset], [at, at + underlined.length], json.stderr);
@@ -333,7 +334,7 @@ contract Reader {
   assert.equal(checked.status, 1);
   assert.match(checked.stderr, new RegExp(`/out/service\\.clar:${differsLine}:${differsColumn}: error: differs from the Clarity compiled from .*/service\\.luc\\n`));
   assert.match(checked.stderr, /\nlucidc: error: 1 published file is not the Clarity compiled now: `lucidc build` rewrites it; the manifest pins no compiler/);
-  const json = pubRun('--check', '--message-format', 'json').stderr.trim().split('\n').map(l => JSON.parse(l));
+  const json = outputs(pubRun('--check', '--message-format', 'json').stderr, '--check');
   assert.ok(json[0].file.endsWith('/out/service.clar'), json[0].file);
   assert.equal(json[0].range.start.offset, differs);
   assert.equal(json.at(-1).file, null);

@@ -3,10 +3,12 @@
 // - its keywords: each reserved word of lucidc (RESERVED, src/names.rs) and each word of the
 //   tree-sitter grammar is coloured as a word of the language by the TextMate grammar, in a line
 //   where the language uses it;
-// - its roots: each root of lucidc (ROOTS, src/ast.rs) is coloured as a root before a member.
+// - its roots: each root of lucidc (ROOTS, src/ast.rs) is coloured as a root before a member;
+// - the schema of lucid.json that it contributes, the repository's, which its package holds.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const {execFileSync} = require('node:child_process');
 const {readFileSync} = require('node:fs');
 const {join, resolve} = require('node:path');
 const textmate = require('vscode-textmate');
@@ -21,6 +23,14 @@ test('the version of lucidc', () => {
   assert.equal(JSON.parse(read(join(here, 'package.json'))).version, cargo, 'package.json');
   const lock = JSON.parse(read(join(here, 'package-lock.json')));
   assert.deepEqual([lock.version, lock.packages[''].version], [cargo, cargo], 'package-lock.json');
+});
+
+test('the schema of lucid.json', () => {
+  const manifest = JSON.parse(read(join(here, 'package.json')));
+  assert.deepEqual(manifest.contributes.jsonValidation, [{fileMatch: 'lucid.json', url: './schemas/lucid.schema.json'}]);
+  assert.match(manifest.scripts['vscode:prepublish'], /node scripts\/schema\.mjs/);
+  execFileSync(process.execPath, [join(here, 'scripts', 'schema.mjs')]);
+  assert.equal(read(join(here, 'schemas', 'lucid.schema.json')), read(join(root, 'schemas', 'lucid.schema.json')));
 });
 
 // A line where the language uses each word.

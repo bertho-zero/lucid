@@ -1,5 +1,5 @@
 # The package holds the manifest, the sources, the grammars, the language configuration, the
-# README, the CHANGELOG, the LICENSE, the icon, and the runtime dependency that vsce adds from node_modules
+# schema of lucid.json, the README, the CHANGELOG, the LICENSE, the icon, and the runtime dependency that vsce adds from node_modules
 # (vscode-languageclient and what it needs, their licences included), as Node requires it: not
 # their type declarations, TypeScript sources, source maps, minified copies, ES module and
 # browser builds. The package of a platform also holds bin/, lucidc and the licences of its

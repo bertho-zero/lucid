@@ -3,7 +3,8 @@
 //
 //   1. Every refused program of tests/*/invalid (no Clarinet: they are refused before it) is
 //      compiled in both formats: the same exit status and standard output; each JSON line
-//      parses, has the fields of schema 1, and its `rendered` texts, one after the other, are
+//      parses, has the fields of schema 1, is valid against schemas/output.schema.json (v0.23,
+//      step 23f), and its `rendered` texts, one after the other, are
 //      the human output; the first line of each is rebuilt from `file`, `range.start`,
 //      `severity`, `name` and `message`; each range lies in its file, its lines and columns agree
 //      with its byte offsets, it is empty only at the end of the file and never starts with a
@@ -31,6 +32,7 @@ import {existsSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node
 import {availableParallelism} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {output} from './jsonschema.mjs';
 import {temporaryFolder} from './temporary.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -80,6 +82,7 @@ function compare(label, human, json, base = here) {
   assert.equal(generation(json.stdout), generation(human.stdout), label + ': standard output');
   const lines = json.stderr.split('\n').filter(l => l !== '');
   const all = lines.map(l => { try { return JSON.parse(l); } catch { assert.fail(`${label}: not JSON: ${l}`); } });
+  all.forEach(d => output(d, label));
   assert.equal(all.map(d => d.rendered).join('\n') + (all.length ? '\n' : ''), human.stderr, label + ': rendered texts');
   for (const d of all) {
     counts.diagnostics++;

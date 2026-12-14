@@ -15,6 +15,10 @@ use std::path::{Path, PathBuf};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
+    // The address of the JSON Schema of the manifest (schemas/lucid.schema.json), which an editor
+    // reads to complete and check it; the build ignores it.
+    #[serde(default, rename = "$schema")]
+    _schema: Option<String>,
     #[serde(default = "default_epoch")]
     epoch: String,
     pub contracts: Vec<Entry>,
@@ -1109,6 +1113,57 @@ mod tests {
             .unwrap()
             .message;
         assert_eq!(broken, "expected `,` or `}`");
+    }
+
+    // The JSON Schema of the manifest (schemas/lucid.schema.json) has the keys that the parser
+    // takes, those of serde's message for an unknown key, refused alike, and the warnings that
+    // `allow` takes; `$schema`, its address, is read and ignored.
+    #[test]
+    fn the_schema_of_the_manifest_has_its_keys() {
+        let schema: Value =
+            serde_json::from_str(include_str!("../schemas/lucid.schema.json")).unwrap();
+        let keys = |at: &Value| -> Vec<String> {
+            let mut keys: Vec<String> = at["properties"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect();
+            keys.sort();
+            keys
+        };
+        let expected = |text: &str| -> Vec<String> {
+            let message = parse_manifest(text).err().unwrap().message;
+            let (_, list) = message.split_once("expected one of ").unwrap();
+            let mut keys: Vec<String> = list
+                .split(", ")
+                .map(|k| k.trim_matches('`').into())
+                .collect();
+            keys.sort();
+            keys
+        };
+        let defs = &schema["$defs"];
+        for (at, text) in [
+            (&schema, r#"{"contracts": [], "x": 1}"#),
+            (&defs["contract"], r#"{"contracts": [{"x": 1}]}"#),
+            (
+                &defs["dependency"],
+                r#"{"contracts": [], "dependencies": [{"x": 1}]}"#,
+            ),
+        ] {
+            assert_eq!(keys(at), expected(text), "{text}");
+            assert_eq!(at["additionalProperties"], false, "{text}");
+        }
+        let warnings: Vec<&str> = (defs["warning"]["enum"].as_array().unwrap().iter())
+            .map(|w| w.as_str().unwrap())
+            .collect();
+        let known: Vec<&str> = (crate::lint::WARNINGS.iter().map(|w| w.0))
+            .chain(crate::lint::RELAYED.iter().copied())
+            .collect();
+        assert_eq!(warnings, known);
+        assert_eq!(schema["properties"]["epoch"]["const"], crate::EPOCH);
+        let address = r#"{"$schema": "https://bertho-zero.github.io/lucid/schemas/lucid.schema.json", "contracts": []}"#;
+        assert!(parse_manifest(address).is_ok());
     }
 
     // The first error of the project of the manifest `text`, built as the playground builds it

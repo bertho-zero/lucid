@@ -2,7 +2,8 @@
 // `--deny-warnings`, its Clarity that of examples/clarity/ byte for byte, so that the templates,
 // which are the examples embedded in the compiler, cannot drift from them; its sources laid out
 // as `lucidc fmt` lays them out. Clarity Coin comes with its test file (v0.20), which its entry
-// of lucid.json lists, and each project with its AGENTS.md. The default template, a folder that is
+// of lucid.json lists, and each project with its AGENTS.md, its lucid.json valid against
+// schemas/lucid.schema.json. The default template, a folder that is
 // not empty and an unknown template.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -10,6 +11,7 @@ import {mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:
 import {dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {temporaryFolder} from './temporary.mjs';
+import {manifest as valid} from './jsonschema.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const bin = v => (v.includes('/') ? resolve(v) : v);
@@ -40,7 +42,7 @@ try {
     const agents = readFileSync(join(folder, 'AGENTS.md'), 'utf8');
     assert.ok(agents.includes(run(['mcp', '--instructions'], temporary).stdout), template);
     if (template !== 'token') assert.equal(agents, readFileSync(join(temporary, 'token', 'AGENTS.md'), 'utf8'), template);
-    const manifest = JSON.parse(readFileSync(join(folder, 'lucid.json'), 'utf8'));
+    const manifest = valid(JSON.parse(readFileSync(join(folder, 'lucid.json'), 'utf8')), template);
     assert.deepEqual(manifest, {
       lucidc: version, out_dir: 'contracts', deny_warnings: true,
       contracts: Object.entries(contracts).map(([name, source]) => ({name, source: 'src/' + source,

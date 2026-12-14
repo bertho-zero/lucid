@@ -10,6 +10,7 @@ import {readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {temporaryFolder} from './temporary.mjs';
+import {output, outputs} from './jsonschema.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const bin = v => (v.includes('/') ? resolve(v) : v);
@@ -20,7 +21,7 @@ const reference = (args, cwd) => {
   const done = run([...args, '--message-format', 'json'], cwd);
   assert.equal(done.status, 0, done.stderr);
   assert.equal(done.stderr, '');
-  const json = JSON.parse(done.stdout);
+  const json = output(JSON.parse(done.stdout), args.join(' ') || 'doc');
   assert.deepEqual([json.schema, json.type], [1, 'doc']);
   return json.contracts;
 };
@@ -130,7 +131,7 @@ writeFileSync(join(temporary, 'Broken.luc'), 'contract Broken {\n    readonly fn
 const broken = run(['--message-format', 'json'], temporary);
 assert.equal(broken.status, 1);
 assert.equal(broken.stdout, '');
-const found = broken.stderr.trim().split('\n').map(line => JSON.parse(line));
+const found = outputs(broken.stderr, 'broken');
 assert.deepEqual(found.map(d => [d.severity, d.file, d.range.start.line]), [['error', 'Broken.luc', 3]]);
 // `--manifest` with a contract given is refused.
 assert.equal(run(['Bare.luc', '--manifest', 'lucid.json'], temporary).status, 1);

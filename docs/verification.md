@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 403 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 405 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,397 names that the compiler resolves designates the same declaration in the index of the language server.
@@ -171,10 +171,10 @@ The project commands do what [Building a project](project.md) says. The suite ch
 | 148 primitives | 90.5 % | 99.3 % | 100 % | 0.951 |
 | 31 warnings | 100 % | 100 % | 100 % | 1.000 |
 | 31 options | 96.8 % | 100 % | 100 % | 0.984 |
-| 107 written | 68.2 % | 87.9 % | 94.4 % | 0.791 |
-| All 317 | 84.5 % | 95.6 % | 98.1 % | 0.905 |
+| 107 written | 69.2 % | 87.9 % | 95.3 % | 0.798 |
+| All 317 | 84.9 % | 95.6 % | 98.4 % | 0.907 |
 
-The suite fails when a generated query has no answer among the first five, or when fewer than 90 % of the written ones do. The six written queries without one ask in words that their section does not use, or that many sections hold. Three options are named by no page: `--epoch`, `--fail-on-unchecked` and `--output`. A search writes 1,567 tokens on average and 2,733 at most, and takes 23 ms, the process included.
+The suite fails when a generated query has no answer among the first five, or when fewer than 90 % of the written ones do. The five written queries without one ask in words that their section does not use, or that many sections hold. Three options are named by no page: `--epoch`, `--fail-on-unchecked` and `--output`. A search writes 1,577 tokens on average and 2,733 at most, and takes 23 ms, the process included.
 
 ### The agent tools
 
@@ -318,7 +318,7 @@ For the lints of Clarinet, [Placed.luc](../tests/warnings/clarinet/Placed.luc) c
 
 The JSON format says exactly what the human format says. `tests/messages.mjs` compiles in both formats each refused program of the suites, 405, and each file of [tests/warnings](../tests/warnings), 22, and checks:
 
-- the same exit status and standard output, each JSON line a complete object of schema 1, its `rendered` texts the human output;
+- the same exit status and standard output, each JSON line a complete object of schema 1, valid against its [JSON Schema](#json-schemas), its `rendered` texts the human output;
 - each range within its file, its lines and columns in agreement with its offsets;
 - the `origin` of each diagnostic: a warning from `lint` or `clarinet`, a type error from `types`, the other refusals from the syntax, the imports, the names or the lowering;
 - the `code` of each diagnostic: the name of a warning; for an error, one of the codes of [Diagnostics as JSON](project.md#diagnostics-as-json), or none;
@@ -327,6 +327,16 @@ The JSON format says exactly what the human format says. `tests/messages.mjs` co
 - the problem matcher of the continuous integration, which reads each human first line as its JSON says.
 
 In this edition, 591 diagnostics, 583 of them with a range, and 9 errors with a code.
+
+### JSON Schemas
+
+The JSON Schemas of [schemas/](../schemas) describe what lucidc reads and writes, as far as a schema can say it: the manifest, the JSON of `--message-format json`, and the interface beside a dependency. `tests/schemas.mjs` compiles them in the strict mode of Ajv, a validator of JSON Schemas, where a keyword that it does not know fails, and checks:
+
+- the 10 `lucid.json` and the 5 interfaces beside a dependency of the repository, and the 9 blocks of JSON of the documentation, valid;
+- what `lucidc check --fix` writes, with a fix and without, and the tables of contents of `lucidc docs`, valid; the same with a field more, another `type` or `schema`, an error named as a warning, or a warning without its name, refused. The suites read the schema of the output closed, each object refusing the fields that it does not name, where the one published is open to a field that a later lucidc adds: a field more is taken by it;
+- 31 manifests given to `lucidc check`, Clarinet apart, 6 accepted and 25 refused: the schema of the manifest gives the verdict of lucidc on each. What a schema cannot tell is valid for it and refused by lucidc: a source missing, a name given twice, a pin of another version than the compiler's.
+
+The suites that read a JSON of lucidc check it against its schema: each diagnostic of `tests/messages.mjs`, `tests/project.mjs`, `tests/properties.mjs`, `tests/format.mjs`, `tests/deps.mjs` and `tests/doc.mjs`; each report of `lucidc import` and `lucidc own` (`tests/import.mjs`, the cases and the corpus included), `lucidc verify`, `lucidc abi diff`, `lucidc doc`, and of `lucidc docs`, the 317 searches of its evaluation among them; each manifest that `lucidc new`, `lucidc import` and `lucidc own` write, and the interfaces that `lucidc import` and `lucidc deps add` write beside a dependency, where the suites read them. Two Rust tests hold the schemas to the code: the keys of the manifest, of a contract and of a dependency are those of its parser, and the warnings of `allow` those of the compiler; the fields of a diagnostic are those it writes, its origins the stages of lucidc, and its codes those of the errors.
 
 ### Recovery after a syntax error
 
@@ -360,7 +370,7 @@ The tree-sitter grammar parses what `lucidc` parses. `npm test --prefix editors/
 
 The extension speaks to the real language server as VS Code does. `npm test --prefix editors/vscode`, outside `npm test --prefix tests`, runs without VS Code:
 
-- 8 tests that find the compiler that `lucid.path` names and its version, choose the `lucidc` that runs, by the order of [Editors](editors.md#vs-code) and with a `lucidc` held by the package that is not executable, fails or prints no version, then speak to the real `lucidc lsp` as the client of the extension does: its capabilities, inlay hints among them, an error then the warning that replaces it in an unsaved document, formatting, its exit;
+- 9 tests that find the compiler that `lucid.path` names and its version, choose the `lucidc` that runs, by the order of [Editors](editors.md#vs-code) and with a `lucidc` held by the package that is not executable, fails or prints no version, then speak to the real `lucidc lsp` as the client of the extension does: its capabilities, inlay hints among them, an error then the warning that replaces it in an unsaved document, formatting, its exit; and that the schema of `lucid.json` that the extension contributes is the repository's, which its package holds;
 - 190 assertions on the TextMate grammar, each word and root of the language coloured as such, and a field in capitals as a field;
 - `tsc` on the JavaScript, against the API of VS Code 1.91, and the icon of the package.
 
