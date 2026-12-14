@@ -1,8 +1,9 @@
 // An error on the `@` that starts a declaration: the parser goes past it to the next one.
-// expected 5:5: error: `@allow(…)` is written before a function, before a statement, before an import, or before `contract` for the whole contract
-// expected 9:22: error: expected an expression, found `;`
+// expected 5:5: error: `@allow(…)` is written before a function, a constant, a state variable, a map or a token, before a statement, before an import, or before `contract` for the whole contract
+// expected 10:22: error: expected an expression, found `;`
 contract Attribute {
     @allow(unused-binding)
+    struct Pair { a: uint, b: uint }
     const FEE: uint = 5;
 
     readonly fn fee(): uint {

@@ -1436,7 +1436,7 @@ mod tests {
             ("state total: uint = 0u; @name(\"total\") state amount: uint = 0u;", "\"total\")",
              "@name(\"total\"): `total` is already the name of the state variable `total` (line 1)"),
             ("@name(\"x\") state last_id: uint = 0u; @name(\"y\") state last_id: uint = 0u;", "last_id",
-             "duplicate contract name `last_id`"),
+             "duplicate contract name `last_id`: the state variable `last_id` (line 1) already has it; rename the state variable"),
             ("@name(\"last-id\") state last: uint = 0u; state last_id: uint = 0u;", "last_id",
              "`last` (line 1) and `last_id` give the same Clarity name `last-id`"),
             ("readonly fn f(@name(\"b\") a: uint, b: uint): uint { return 1u; }", "b: uint)",
@@ -1646,7 +1646,9 @@ mod tests {
         assert_eq!(message, "`balance` (line 2) and `get_balance` give the same Clarity name `get-balance`; rename one of the two declarations");
         assert!(at.starts_with("get_balance()"));
         for (body, at, message) in [
-            ("readonly fn get_total(): uint { return 1u; } state get_total: uint = 2u;", "get_total: uint", "duplicate contract name `get_total`"),
+            ("readonly fn get_total(): uint { return 1u; } state get_total: uint = 2u;", "get_total: uint", "duplicate contract name `get_total`: the function `get_total` (line 1) already has it; rename the state variable"),
+            ("readonly fn position(): uint { return 1u; }\n readonly fn position(): uint { return 2u; }", "position(): uint { return 2u", "duplicate contract name `position`: the function `position` (line 1) already has it; rename the function"),
+            ("const FEE = 1u; map fee: Map<uint, uint>; const FEE = 2u;", "FEE = 2u", "duplicate contract name `FEE`: the constant `FEE` (line 1) already has it; rename the constant"),
             ("readonly fn f(last_id: uint, last_id: uint): uint { return 1u; }", "last_id: uint)", "duplicate field or parameter `last_id`"),
             ("struct S { owner_id: uint, owner_id: uint }", "owner_id: uint }", "duplicate field or parameter `owner_id`"),
             ("readonly fn f(): uint { return { a_b: 1u, a_b: 2u }.a_b; }", "a_b: 2u", "`a_b`"),
@@ -4731,6 +4733,7 @@ mod tests {
             ("type A = Missing;", "unknown type `Missing`"),
             ("struct A { x: uint } type A = uint;", "duplicate type name `A`: the struct `A` (line 1) already has it; rename the type alias"),
             ("type A = uint; type A = int;", "duplicate type name `A`: the type alias `A` (line 1) already has it; rename the type alias"),
+            ("struct A { x: uint } struct A { y: uint }", "duplicate type name `A`: the struct `A` (line 1) already has it; rename the struct"),
             // A type name names a struct, an alias or a trait imported under an alias, not two.
             ("import { reader as Reader } from .traits; type Reader = uint;", "`Reader` is already the name of the imported trait `Reader` (line 1), which `Trait<Reader>` names; rename the type alias"),
             ("import { reader as Reader } from .traits; struct Reader { x: uint }", "`Reader` is already the name of the imported trait `Reader` (line 1), which `Trait<Reader>` names; rename the struct"),
@@ -5517,6 +5520,8 @@ contract Sample {
             ("struct Quote { a: uint } contract Example {}", "contract Example",
              "`contract` after declarations"),
             ("state total: uint = 0u;", "state", "a file without `contract` declares structs and constants, for other files to import; a state variable belongs to a contract"),
+            ("struct Quote { a: uint }\n@allow(xor-power) const X: uint = 10 ^ 2u;", "@allow",
+             "`@allow(…)` is written before an import in a file without `contract`: the `allow` of lucid.json silences a warning of its declarations"),
             ("import coin from \"./a.luc\"; contract Example {}", "coin from",
              "a file is imported by the names it declares"),
             ("import { sip-010-trait } from .traits; contract Example {}", "sip-010-trait }",

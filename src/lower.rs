@@ -1494,7 +1494,11 @@ impl<'a> Lower<'a> {
                 return fail(at, format!("{taken}; {advice}"));
             }
             let message = if first.source == source {
-                format!("duplicate contract name `{source}`")
+                format!(
+                    "duplicate contract name `{source}`: {} already has it; rename the {}",
+                    first.described(self.line(first.at)),
+                    role.label()
+                )
             } else if let (false, Some((at, _))) = (renamed, n.and_then(|n| n.published.as_ref())) {
                 return fail(
                     *at,
@@ -1567,13 +1571,11 @@ impl<'a> Lower<'a> {
                         "`{n}` is already the name of the imported {earlier} `{n}` (line \
                          {line}); rename the {what}, or import it under another name with `as`"
                     )
-                } else if what == "type alias" || earlier == "type alias" {
+                } else {
                     format!(
                         "duplicate type name `{n}`: the {earlier} `{n}` (line {line}) already \
                          has it; rename the {what}"
                     )
-                } else {
-                    format!("duplicate contract name `{n}`")
                 },
             );
         }

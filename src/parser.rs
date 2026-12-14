@@ -8,6 +8,10 @@ use crate::names::{self, RESERVED};
 // Where `@name("…")` is accepted.
 const NAME_PLACE: &str = "`@name(\"…\")` is written before a published declaration (fn, state, \
     map, token, const) or before a function parameter";
+const ALLOW_PLACE: &str =
+    "`@allow(…)` is written before a function, a constant, a state variable, \
+    a map or a token, before a statement, before an import, or before `contract` for the whole \
+    contract";
 // Clarity has neither closures nor loops: both are refused with what to write instead.
 const NO_ANONYMOUS_FUNCTION: &str = "Lucid has no anonymous functions: Clarity has neither \
     closures nor functions as values, and a function cannot read the bindings of the one that \
@@ -574,6 +578,15 @@ impl<'a> Parser<'a> {
             self.attribute(&mut attributes)?;
         }
         self.library_misplaced()?;
+        // In a file without `contract`, the `allow` of the manifest silences the warnings of the
+        // declarations, as no `contract` holds them.
+        if !attributes.allow.is_empty() {
+            return fail(
+                at,
+                "`@allow(…)` is written before an import in a file without `contract`: the \
+                 `allow` of lucid.json silences a warning of its declarations",
+            );
+        }
         self.declaration(at, from, attributes)
     }
     // Keeps an error of `parse_all`, unless one is already kept at its position.
@@ -792,13 +805,14 @@ impl<'a> Parser<'a> {
                     | DeclKind::Init(_)
                     | DeclKind::Property(..)
                     | DeclKind::Invariant(..)
+                    | DeclKind::Const(..)
+                    | DeclKind::State(..)
+                    | DeclKind::Map(..)
+                    | DeclKind::Ft(..)
+                    | DeclKind::Nft(..)
             )
         {
-            return fail(
-                at,
-                "`@allow(…)` is written before a function, before a statement, before an \
-                 import, or before `contract` for the whole contract",
-            );
+            return fail(at, ALLOW_PLACE);
         }
         if let Some(name) = attributes.name {
             let declared = match &mut decl.kind {
@@ -1370,7 +1384,8 @@ impl<'a> Parser<'a> {
     }
     // A lint of Clarinet is found in the Clarity produced. Before an import, no `@allow` of one
     // applies. Before a statement (since v0.13), only the lints that Lucid places at an
-    // expression: a lint on a declaration (`unused_const`…) is silenced before `contract`.
+    // expression: a lint on a declaration (`unused_const`…) is silenced before that declaration
+    // or before `contract`.
     fn relayed_on_declaration(allow: &[Allow], place: &str) -> Result<()> {
         let statement = place == "a statement";
         let misplaced = allow.iter().find(|a| {
@@ -1383,9 +1398,9 @@ impl<'a> Parser<'a> {
                 a.at.map_or(0, |(at, _)| at),
                 a.at.map_or(0, |(_, end)| end),
                 format!(
-                    "`@allow({})` is written before `contract`, or before a function, not \
-                     before a statement: Lucid reports this lint of Clarinet at the declaration \
-                     it names",
+                    "`@allow({})` is written before the declaration that the lint names, or \
+                     before `contract`, not before a statement: Lucid reports this lint of \
+                     Clarinet at the declaration it names",
                     a.name
                 ),
             ),
@@ -1393,8 +1408,9 @@ impl<'a> Parser<'a> {
                 a.at.map_or(0, |(at, _)| at),
                 a.at.map_or(0, |(_, end)| end),
                 format!(
-                    "`@allow({})` is written before a function, a statement or `contract`, not \
-                     before {place}: Lucid reports a lint of Clarinet in the code of the contract",
+                    "`@allow({})` is written before a declaration of the contract, a statement \
+                     or `contract`, not before {place}: Lucid reports a lint of Clarinet in the \
+                     code of the contract",
                     a.name
                 ),
             ),
@@ -2116,11 +2132,7 @@ impl<'a> Parser<'a> {
                 );
             }
             if !attributes.allow.is_empty() {
-                return fail(
-                    self.t.at,
-                    "`@allow(…)` is written before a function, before a statement, before an \
-                     import, or before `contract` for the whole contract",
-                );
+                return fail(self.t.at, ALLOW_PLACE);
             }
             match docs.as_deref_mut() {
                 Some(docs) => docs.push(self.take_doc(from)),
@@ -3983,7 +3995,7 @@ mod tests {
             // The error is on the `@` that starts the declaration: the parser goes past it.
             (
                 "contract A {\n    @allow(unused-import)\n    type Fee = uint;\n    readonly fn f(): uint { return ; }\n}\n",
-                &["2:5: `@allow(…)` is written before a function, before a statement, before an import, or before `contract` for the whole contract", "4:36: return expects a value: `return e;`. A function always returns a value, for example ok(true) or true"],
+                &["2:5: `@allow(…)` is written before a function, a constant, a state variable, a map or a token, before a statement, before an import, or before `contract` for the whole contract", "4:36: return expects a value: `return e;`. A function always returns a value, for example ok(true) or true"],
             ),
             // `init {` starts a declaration (v0.18); a second one is refused, and `return` in it.
             (

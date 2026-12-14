@@ -179,7 +179,7 @@ try {
     // inexact-reference is no longer a warning: a reference repeats the declared spelling.
     ['@allow(inexact-reference)\ncontract Sample { readonly fn f(): uint { return 1; } }', /unknown warning `inexact-reference`/],
     ['contract Sample { @allow(all) readonly fn f(): uint { return 1; } }', /unknown warning `all`/],
-    ['contract Sample { @allow(unwrap-panic) state s: uint = 0; }', /:1:19: error: `@allow\(…\)` is written before a function, before a statement, before an import, or before `contract` for the whole contract/],
+    ['contract Sample { @allow(unwrap-panic) struct Pair { a: uint, b: uint } }', /:1:19: error: `@allow\(…\)` is written before a function, a constant, a state variable, a map or a token, before a statement, before an import, or before `contract` for the whole contract/],
     ['contract Sample { readonly fn f(): uint { @allow(unwrap-panic) } }', /:1:64: error: expected a statement after `@allow\(…\)`/],
     ['contract Sample { readonly fn f(): uint { @name("x") let y = 1; return y; } }', /`@name\("…"\)` is written before a published declaration .* not before a statement/],
     ['contract Sample { @deny(unwrap-panic) readonly fn f(): uint { return 1; } }', /unknown attribute `@deny`: only `@allow\(…\)` and `@name\("…"\)` exist/],
@@ -217,6 +217,16 @@ try {
   const mixed = run([several]);
   assert.equal(mixed.status, 0, mixed.stderr);
   assert.deepEqual(warnings(mixed.stderr, several).map(w => `${w.line}:${w.column} [${w.name}]`), ['5:28 [unused-allow]', '7:44 [unwrap-panic]']);
+  // Before a constant, a state variable, a map or a token, `@allow` covers that declaration, its
+  // value included, and a lint of Clarinet on it; one that silences nothing is reported.
+  const declarations = join(temporary, 'declarations.luc');
+  writeFileSync(declarations, 'contract Sample {\n    const SOME: uint? = some(1);\n    @allow(unwrap-panic)\n    const X = SOME!;\n    const Y = SOME!;\n' +
+    '    @allow(unwrap-panic, clarinet:unused_data_var)\n    state s: uint = SOME!;\n    @allow(clarinet:unused_const)\n    const UNUSED = 1;\n' +
+    '    @allow(unwrap-panic)\n    map m: Map<uint, uint>;\n    readonly fn f(): uint { return X + Y + s + (m[1] ?? 0); }\n}\n');
+  const declared = run([declarations]);
+  assert.equal(declared.status, 0, declared.stderr);
+  assert.deepEqual(warnings(declared.stderr, declarations).map(w => `${w.line}:${w.column} [${w.name}]`), ['5:15 [unwrap-panic]', '10:12 [unused-allow]']);
+  assert.deepEqual([...declared.stderr.matchAll(/^\S+:(\d+:\d+): warning\[(clarinet:\w+)\]/gm)].map(m => `${m[1]} [${m[2]}]`), ['11:9 [clarinet:unused_map]']);
 
   // Lints of Clarinet relayed (step 12e): warnings/clarinet/Relayed.luc gives each relayed lint
   // that Clarity 7 can trigger, at its line, and each warning once.
@@ -271,9 +281,9 @@ try {
   // or an unknown one, is refused, in `@allow` as in `allow`.
   for (const [text, refusal] of [
     ['contract Sample { readonly fn f(): uint { @allow(clarinet:unused_const) let x = 1; return x; } }',
-      /:1:50: error: `@allow\(clarinet:unused_const\)` is written before `contract`, or before a function, not before a statement: Lucid reports this lint of Clarinet at the declaration it names$/m],
+      /:1:50: error: `@allow\(clarinet:unused_const\)` is written before the declaration that the lint names, or before `contract`, not before a statement: Lucid reports this lint of Clarinet at the declaration it names$/m],
     ['@allow(clarinet:noop) import { LIMIT } from "./Shared.luc";\ncontract Sample { readonly fn f(): uint { return LIMIT; } }',
-      /:1:8: error: `@allow\(clarinet:noop\)` is written before a function, a statement or `contract`, not before an import: Lucid reports a lint of Clarinet in the code of the contract$/m],
+      /:1:8: error: `@allow\(clarinet:noop\)` is written before a declaration of the contract, a statement or `contract`, not before an import: Lucid reports a lint of Clarinet in the code of the contract$/m],
     ['@allow(clarinet:panic)\ncontract Sample { }', /:1:8: error: the Clarinet lint `panic` in `@allow\(…\)` is not relayed by Lucid: Lucid reports `x!` as `unwrap-panic`$/m],
     ['@allow(clarinet:unused_cons)\ncontract Sample { }', /:1:8: error: unknown Clarinet lint `unused_cons` in `@allow\(…\)`; relayed lints: clarinet:at_block, clarinet:error_const, /m],
   ]) {
@@ -309,7 +319,7 @@ try {
   assert.equal(examples.stderr, '', 'examples/: no warning expected');
 
   console.log(`warnings: ${files.length} warnings (${NAMES.join(', ')}) · ${total} positive cases at the exact position, ` +
-    `negative cases silent · --deny-warnings and deny_warnings blocking · @allow on the contract, a function and a statement · manifest allow · ` +
+    `negative cases silent · --deny-warnings and deny_warnings blocking · @allow on the contract, a function, a declaration and a statement · manifest allow · ` +
     `${relayedNames.size} lints of Clarinet relayed, each warning once, ${expectedPlaced.length} placed at the Lucid source · examples without warnings`);
 } finally {
   rmSync(temporary, {recursive: true, force: true});

@@ -2350,10 +2350,10 @@ pub const ON_DECLARATIONS: &[&str] = &[
 // text of a `clarity` block. Its message is said in Lucid terms; a message that Lucid does not
 // know is relayed as Clarinet writes it, with the place in the generated contract, and so is a
 // lint whose Clarity has no Lucid range. The closest `@allow(clarinet:<lint>)` silences it:
-// before the statements that hold it, the function, `contract`; one that silences nothing is
-// `unused-allow`, as for the warnings of Lucid. Not relayed: `unused_const` for an imported
-// constant, which `unused-import` reports, and the claim of `noop` that `(- x)` has no effect (it
-// is the opposite of `x`, which `-x` writes).
+// before the statements that hold it, the declaration (a function, a constant…), `contract`;
+// one that silences nothing is `unused-allow`, as for the warnings of Lucid. Not relayed:
+// `unused_const` for an imported constant, which `unused-import` reports, and the claim of `noop`
+// that `(- x)` has no effect (it is the opposite of `x`, which `-x` writes).
 pub fn relay(
     module: &Module,
     program: &crate::clarity::Document,
@@ -2471,8 +2471,8 @@ pub fn relay(
                     statement_allows(body, (at, end), &mut scope);
                 }
                 scope.reverse();
-                scope.extend(&d.allow);
             }
+            scope.extend(&d.allow);
         }
         scope.extend(&module.allow);
         if let Some(allow) = scope.into_iter().find(|a| a.name == name) {
@@ -2504,8 +2504,8 @@ pub fn relay(
     let mut idle = vec![];
     let mut scopes: Vec<(Vec<&Allow>, Vec<&Allow>)> = vec![(module.allow.iter().collect(), vec![])];
     for d in &module.decls {
+        scopes.push((d.allow.iter().collect(), module.allow.iter().collect()));
         if let DeclKind::Fn(.., body) | DeclKind::Init(body) = &d.kind {
-            scopes.push((d.allow.iter().collect(), module.allow.iter().collect()));
             let around: Vec<&Allow> = d.allow.iter().chain(&module.allow).collect();
             every_statement_allow(body, &around, &mut scopes);
         }
@@ -3272,8 +3272,9 @@ mod tests {
                 "unknown warning `unused`",
             ),
             (
-                "contract Sample { @allow(unwrap-panic) const X = 1u; }",
-                "`@allow(…)` is written before a function",
+                "contract Sample { @allow(unwrap-panic) struct Pair { a: uint, b: uint } }",
+                "`@allow(…)` is written before a function, a constant, a state variable, a map or \
+                 a token",
             ),
             (
                 "contract Sample { @allow(unwrap - panic) private fn f(): uint { return 1u; } }",
@@ -3287,6 +3288,25 @@ mod tests {
             let error = Parser::parse(src).err().unwrap_or_else(|| panic!("{src}"));
             assert!(error.message.contains(message), "{src}: {}", error.message);
         }
+        // On a constant, a state variable, a map or a token: the warnings of its declaration,
+        // its value included, and no other.
+        let some = "const SOME: uint? = some(1u);";
+        assert_eq!(
+            warnings(&format!(
+                "{some} @allow(unwrap-panic) const X = SOME!; const Y = SOME!; \
+                 @allow(unwrap-panic) state s: uint = SOME!; \
+                 readonly fn f(): uint {{ return X + Y + s; }}"
+            )),
+            [(UNWRAP_PANIC, "SOME!".to_owned())]
+        );
+        assert_eq!(
+            names(warnings(&format!(
+                "{some} @allow(unwrap-panic) @name(\"x-value\") const X = SOME!; \
+                 @allow(unwrap-panic) map m: Map<uint, uint>; \
+                 readonly fn f(): uint {{ return X + (m[1u] ?? 0u); }}"
+            ))),
+            [UNUSED_ALLOW]
+        );
         // The obsolete `@abi(kebab)` is still read, alone or with `@allow`.
         assert!(Parser::parse("@abi(kebab) @allow(unwrap-panic) contract Sample { }").is_ok());
     }

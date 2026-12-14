@@ -1,5 +1,5 @@
 // `@allow(…)` does not stand before a type alias.
-// expected 4:5: error: `@allow(…)` is written before a function, before a statement, before an import, or before `contract` for the whole contract
+// expected 4:5: error: `@allow(…)` is written before a function, a constant, a state variable, a map or a token, before a statement, before an import, or before `contract` for the whole contract
 contract MisplacedAllow {
     @allow(unused-import)
     type Fee = uint;

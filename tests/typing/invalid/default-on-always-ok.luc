@@ -1,0 +1,11 @@
+// Invalid program: the type checker answers before Clarinet, on the faulty expression.
+// A response that is always `ok(…)` has no absence to replace: `!` extracts its value.
+// expected 9:16: error: `??` expects an optional value (T?) on the left, found Result<uint, _>: it is always `ok(…)`, there is no absence to replace; extract the value with `!`
+
+contract Invalid {
+    readonly fn supply(): Result<uint, uint> { return ok(1u); }
+
+    readonly fn f(): uint {
+        return supply() ?? 0u;
+    }
+}

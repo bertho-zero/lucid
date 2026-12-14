@@ -101,7 +101,7 @@ Bad.luc:8:17: error: assignment of `count`: the state variable is declared uint,
    |                 ^^
 ```
 
-Since the type of an unannotated constant follows its uses, it can change when the code around it does. `const FEE = 10;` used only in `print(FEE)` is an `int`, and becomes a `uint` the day it is added to a `uint`, which changes the event that `print` emits. To fix the type, annotate the constant, `const FEE: uint = 10;`, or write the suffix, `10u`. The suffix is also needed where the compiler cannot see the type: next to the result of a Clarity dependency given without its interface, or in a `clarity` block.
+Since the type of an unannotated constant follows its uses, it can change when the code around it does. `const FEE = 10;` used only in `print(FEE)` is an `int`, and becomes a `uint` the day it is added to a `uint`, which changes the event that `print` emits. To fix the type, annotate the constant, `const FEE: uint = 10;`, or write the suffix, `10u`. The suffix is also needed where the compiler cannot see the type: in a `clarity` block, and next to the result of a Clarity dependency given without its interface, since nothing says whether it is an `int` or a `uint`: Clarinet refuses the generated contract otherwise.
 
 ## Optionals and responses
 

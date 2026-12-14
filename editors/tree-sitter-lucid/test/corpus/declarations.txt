@@ -5,6 +5,7 @@ Storage and tokens
 contract Store {
     @name("Total-Supply")
     state total_supply: uint = 0u;
+    @allow(clarinet:unused_map)
     map balances: Map<principal, { amount: uint, since: uint }>;
     token coin: Fungible;
     token capped: Fungible<1_000_000>;
@@ -27,6 +28,8 @@ contract Store {
         type: (primitive_type)
         value: (integer))
       (map_declaration
+        (attribute
+          (lint_name))
         name: (identifier)
         key: (primitive_type)
         value: (tuple_type

@@ -191,7 +191,7 @@ A contract written in Clarity that a source calls is a dependency, given by its 
 ]
 ```
 
-The file `name.json` beside the `.clar` gives the epoch and the Clarity version of the contract: a published contract keeps its version forever, and Lucid calls one deployed in Clarity 2 as it is. The file is required for `ADDRESS.name`. It may be the interface of the contract, as a Stacks node or the Clarinet SDK gives it: a Clarity source does not declare what its functions return, and the interface gives those types to the type checker. Its JSON Schema is [schemas/dependency.schema.json](../schemas/dependency.schema.json).
+The file `name.json` beside the `.clar` gives the epoch and the Clarity version of the contract: a published contract keeps its version forever, and Lucid calls one deployed in Clarity 2 as it is. The file is required for `ADDRESS.name`. It may be the interface of the contract, as a Stacks node or the Clarinet SDK gives it, and as `lucidc deps add` writes it. A Clarity source does not declare what its functions return: with only `clarity_version` and `epoch`, their results have no type for the type checker, and a literal without suffix next to one is left to Clarinet ([Integer literals](types.md#integer-literals)); the interface gives them their types. Its JSON Schema is [schemas/dependency.schema.json](../schemas/dependency.schema.json).
 
 A contract written in Lucid is given by its source, `--dep NAME=File.luc`: it is compiled with the input and validated with it, and only the input is written. In a project, it belongs to `contracts`.
 

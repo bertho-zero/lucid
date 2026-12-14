@@ -69,11 +69,11 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 405 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 406 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
-- **The editor agrees with the compiler.** On every contract of the repository, each of the 5,397 names that the compiler resolves designates the same declaration in the index of the language server.
-- **The editor shows what a contract publishes.** On every contract of the repository, the type that an inlay hint shows after a return type is the one of the interface that the type checker infers, which [the oracle](#concordance-oracle) keeps equal to Clarinet's: 156 of the 1,147 public and read-only functions publish another type than the one they declare, 140 by a side that no value constructs, 20 by a bound narrower than declared (6 by both), 2 by a list always empty.
+- **The editor agrees with the compiler.** On every contract of the repository, each of the 5,399 names that the compiler resolves designates the same declaration in the index of the language server.
+- **The editor shows what a contract publishes.** On every contract of the repository, the type that an inlay hint shows after a return type is the one of the interface that the type checker infers, which [the oracle](#concordance-oracle) keeps equal to Clarinet's: 157 of the 1,149 public and read-only functions publish another type than the one they declare, 141 by a side that no value constructs, 20 by a bound narrower than declared (6 by both), 2 by a list always empty.
 - **The playground answers as the editor.** The language server and the playground's module run the same hover and completion. On the 15,470 names of nine projects of the repository, the module, after its build, gives the hover of the server, its text and its range, and after each `.` its completion.
 - **Warnings do not depend on errors.** Each function of the 76 sources that compile alone is given in turn a type error or a name that names nothing, 1,320 cases: the compiler gives that error alone, then the warnings of the source without it.
 - **A syntax error hides nothing.** On every source of the repository and on four seeded mutations of each, the first error is the one of the parser without recovery, and no two errors stand at one position.
@@ -174,7 +174,7 @@ The project commands do what [Building a project](project.md) says. The suite ch
 | 107 written | 69.2 % | 87.9 % | 95.3 % | 0.798 |
 | All 317 | 84.9 % | 95.6 % | 98.4 % | 0.907 |
 
-The suite fails when a generated query has no answer among the first five, or when fewer than 90 % of the written ones do. The five written queries without one ask in words that their section does not use, or that many sections hold. Three options are named by no page: `--epoch`, `--fail-on-unchecked` and `--output`. A search writes 1,577 tokens on average and 2,733 at most, and takes 23 ms, the process included.
+The suite fails when a generated query has no answer among the first five, or when fewer than 90 % of the written ones do. The five written queries without one ask in words that their section does not use, or that many sections hold. Three options are named by no page: `--epoch`, `--fail-on-unchecked` and `--output`. A search writes 1,575 tokens on average and 2,733 at most, and takes 22 ms, the process included.
 
 ### The agent tools
 
@@ -302,21 +302,21 @@ Twenty-five refusals are checked, each at its position.
 
 ### Naming
 
-Names are published as [Naming](naming.md) says, and called by those names. The suite builds [Vault.luc](../tests/naming/Vault.luc), [Client.luc](../tests/naming/Client.luc) and a Clarity dependency, then calls their functions in simnet under their kebab-case names and under the names that `@name` publishes, and makes three calls between contracts: to a Lucid contract, to the Clarity dependency, and through a trait. [naming/invalid](../tests/naming/invalid) holds 51 refused programs, and [naming/valid](../tests/naming/valid) six accepted ones, compiled with `--deny-warnings`, of which 44 fragments of Clarity are checked; among them, fields in capitals declared and read as written, from a struct and from a Clarity dependency, the names of other contracts in mixed case as they publish them, a contract, a function and a trait, and functions named like the keywords of Clarity's types, `optional`, `buff`, `uint` through `@name`, each reading a value annotated with its type, which Clarinet's check of the annotations accepts.
+Names are published as [Naming](naming.md) says, and called by those names. The suite builds [Vault.luc](../tests/naming/Vault.luc), [Client.luc](../tests/naming/Client.luc) and a Clarity dependency, then calls their functions in simnet under their kebab-case names and under the names that `@name` publishes, and makes three calls between contracts: to a Lucid contract, to the Clarity dependency, and through a trait. [naming/invalid](../tests/naming/invalid) holds 52 refused programs, and [naming/valid](../tests/naming/valid) six accepted ones, compiled with `--deny-warnings`, of which 44 fragments of Clarity are checked; among them, fields in capitals declared and read as written, from a struct and from a Clarity dependency, the names of other contracts in mixed case as they publish them, a contract, a function and a trait, and functions named like the keywords of Clarity's types, `optional`, `buff`, `uint` through `@name`, each reading a value annotated with its type, which Clarinet's check of the annotations accepts.
 
 ### Type errors
 
-Each type error that the type checker reports, Clarinet reports too. [tests/typing/invalid](../tests/typing/invalid) holds 206 programs, one type error each, with its message and position in a comment (`// expected LINE:COLUMN: error: message`). The suite checks that the type checker refuses each one, then, with the type checker silent (`LUCID_TYPER=off`), that Clarinet refuses it too. Ten of them are recursions, which Clarinet refuses without a position: a function that calls itself, cycles through two and three functions, through `map`, `filter` and `fold` and through a private function, a constant that reads itself through a function, and the two names that Clarity reads as a function, a property and a type ([Recursion](contracts.md#recursion)); [NotRecursive.luc](../tests/typing/valid/NotRecursive.luc), among the valid programs, holds names that look like a recursion and are none.
+Each type error that the type checker reports, Clarinet reports too. [tests/typing/invalid](../tests/typing/invalid) holds 207 programs, one type error each, with its message and position in a comment (`// expected LINE:COLUMN: error: message`). The suite checks that the type checker refuses each one, then, with the type checker silent (`LUCID_TYPER=off`), that Clarinet refuses it too. Ten of them are recursions, which Clarinet refuses without a position: a function that calls itself, cycles through two and three functions, through `map`, `filter` and `fold` and through a private function, a constant that reads itself through a function, and the two names that Clarity reads as a function, a property and a type ([Recursion](contracts.md#recursion)); [NotRecursive.luc](../tests/typing/valid/NotRecursive.luc), among the valid programs, holds names that look like a recursion and are none.
 
 ### Warnings
 
-Each warning fires where [Warnings](warnings.md) says, and only there. [tests/warnings](../tests/warnings) holds one file per warning, with its positive cases at their exact position, its negative cases, and an `@allow` before a function and before a statement. For each warning, the suite checks the name, the message, the position and the excerpt; the failure under `--deny-warnings`, which writes nothing; and the silence, with the same Clarity, once `@allow` stands before `contract`. It also checks the `deny_warnings` and `allow` fields of the manifest, the errors of `@allow`, no warning on a program that the parser refuses, and no warning on the examples.
+Each warning fires where [Warnings](warnings.md) says, and only there. [tests/warnings](../tests/warnings) holds one file per warning, with its positive cases at their exact position, its negative cases, and an `@allow` before a function, before a declaration and before a statement. For each warning, the suite checks the name, the message, the position and the excerpt; the failure under `--deny-warnings`, which writes nothing; and the silence, with the same Clarity, once `@allow` stands before `contract`. It also checks the `deny_warnings` and `allow` fields of the manifest, the errors of `@allow`, no warning on a program that the parser refuses, and no warning on the examples.
 
 For the lints of Clarinet, [Placed.luc](../tests/warnings/clarinet/Placed.luc) checks where and how a relayed lint is placed and worded, and [Relayed.luc](../tests/warnings/clarinet/Relayed.luc) triggers each lint that Lucid relays, nine, and those it does not. Without the `[linter]` section of the project, Clarinet alone reports the lints that Lucid holds back.
 
 ### Diagnostics as JSON
 
-The JSON format says exactly what the human format says. `tests/messages.mjs` compiles in both formats each refused program of the suites, 405, and each file of [tests/warnings](../tests/warnings), 22, and checks:
+The JSON format says exactly what the human format says. `tests/messages.mjs` compiles in both formats each refused program of the suites, 407, and each file of [tests/warnings](../tests/warnings), 22, and checks:
 
 - the same exit status and standard output, each JSON line a complete object of schema 1, valid against its [JSON Schema](#json-schemas), its `rendered` texts the human output;
 - each range within its file, its lines and columns in agreement with its offsets;
@@ -326,7 +326,7 @@ The JSON format says exactly what the human format says. `tests/messages.mjs` co
 - `suggestions` and `related`, errors without a position, the errors of a manifest at their place in it, a project, and one diagnostic of each stage but `format`, which no source is known to cause;
 - the problem matcher of the continuous integration, which reads each human first line as its JSON says.
 
-In this edition, 591 diagnostics, 583 of them with a range, and 9 errors with a code.
+In this edition, 593 diagnostics, 585 of them with a range, and 9 errors with a code.
 
 ### JSON Schemas
 
@@ -342,7 +342,7 @@ The suites that read a JSON of lucidc check it against its schema: each diagnost
 
 One syntax error does not hide the others ([Error messages](project.md#error-messages)). Each program of [tests/recovery/invalid](../tests/recovery/invalid) holds several errors, which `lucidc check` reports in their order and nothing else; a project of three contracts gives the error of a module that two of them import, once.
 
-The parser also ends on any input. Every `.luc` of the repository gets four seeded mutations, and one `lucidc fmt --check` reads them all, under a memory limit and a timeout: in this edition, 2,224 mutations of 556 sources, read in 0.1 s, of which 1,209 are refused, 60 with several errors, never two at one position.
+The parser also ends on any input. Every `.luc` of the repository gets four seeded mutations, and one `lucidc fmt --check` reads them all, under a memory limit and a timeout: in this edition, 2,232 mutations of 558 sources, read in 0.1 s, of which 1,163 are refused, 60 with several errors, never two at one position.
 
 ### Formatter
 

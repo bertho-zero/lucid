@@ -83,7 +83,7 @@ testFile   = [ doc ] "test" name "{" { testDecl } "}" EOF ;
 testDecl   = [ doc ] ( { allow } "property" name "(" [ params ] ")" block
                      | { allow } "invariant" name block
                      | { attribute } "private" "fn" name "(" [ params ] ")" ":" type block
-                     | [ published ] "const" name [ ":" type ] "=" expr ";" ) ;
+                     | { attribute } "const" name [ ":" type ] "=" expr ";" ) ;
 import     = { allow } "import" ( "{" items "}" "from" string
                                 | name [ "," "{" items "}" ] "from" contractPath
                                 | "{" items "}" "from" contractPath ) ";" ;
@@ -96,12 +96,12 @@ shared     = [ doc ] ( "struct" name "{" members "}" | alias
                      | [ published ] "const" name [ ":" type ] "=" expr ";" ) ;
 alias      = "type" name "=" type ";" ;
 decl       = [ doc ] ( { attribute } visibility "fn" name "(" [ params ] ")" ":" type block
-                     | [ published ] "const" name [ ":" type ] "=" expr ";"
-                     | [ published ] "state" name ":" type "=" expr ";"
-                     | [ published ] "map" name ":" "Map" "<" type "," type ">" ";"
+                     | { attribute } "const" name [ ":" type ] "=" expr ";"
+                     | { attribute } "state" name ":" type "=" expr ";"
+                     | { attribute } "map" name ":" "Map" "<" type "," type ">" ";"
                      | "struct" name "{" members "}"
                      | alias
-                     | [ published ] "token" name ":"
+                     | { attribute } "token" name ":"
                        ( "Fungible" [ "<" ( bound | name ) ">" ] | "NonFungible" "<" type ">" ) ";"
                      | "trait" name "{" { [ doc ] "fn" name "(" [ fields ] ")" ":" type ";" } "}" )
            | "clarity" nativeForms
@@ -264,7 +264,7 @@ A name whose reference set is not known at compile time receives the conversion,
 
 | Collision | Diagnostic |
 |---|---|
-| Two definitions of the contract with the same Clarity name | `` `balance` (line 2) and `get_balance` give the same Clarity name `get-balance`; rename one of the two declarations ``; a repeated name: `` duplicate contract name `get_balance` `` |
+| Two definitions of the contract with the same Clarity name | `` `balance` (line 2) and `get_balance` give the same Clarity name `get-balance`; rename one of the two declarations ``; a repeated name: `` duplicate contract name `get_balance`: the function `get_balance` (line 2) already has it; rename the state variable `` |
 | Name published by `@name` already taken | `` @name("total"): `total` is already the name of the state variable `total` (line 2) `` |
 | Two fields or two parameters | `` duplicate field or parameter `last_id` ``; with `@name`: `` duplicate field or parameter: `a` and `b` give the same Clarity name `b`; rename one of them `` |
 | Two methods of a `trait` | `` duplicate method `get_it` `` |
@@ -407,9 +407,9 @@ lint      = "at_block" | "error_const" | "noop" | "renamed_builtin"
           | "unused_data_var" | "unused_map" | "unused_token" | "unused_trait" ;
 ```
 
-**Lints of Clarinet.** The Clarinet project that validates a build lints the contracts written in Lucid with the lints above, and disables `panic`, `unused_binding` and `unused_private_fn` (reported by Lucid), `flatten_variadic` (it flags the Clarity of `a + b + c`), `unnecessary_public` (it flags print-only and trait-mandated public functions) and the `case_*` lints (Lucid sets the names). Each lint that Clarinet reports on a Lucid contract is a warning named `clarinet:<lint>`, at the name of the declaration that the message names, otherwise at the Lucid source of the flagged Clarity, which the source map of the generated contract gives: an expression, a tuple type at its braces, the text of a `clarity` block. Its message is said in Lucid terms (Lucid names and operators); a message that Lucid does not know is relayed as Clarinet writes it, with the line, column and text in the generated contract. Not relayed: `unused_const` for an imported constant (`unused-import`), and the message of `noop` that calls `(- x)` without effect (it negates `x`). `@allow(clarinet:<lint>)` stands before `contract` or a function, and before a statement for a lint placed at an expression; never before an import; `allow` of the manifest accepts the same names; `--deny-warnings` counts the relayed lints; an idle `@allow(clarinet:…)` is `unused-allow`. See [docs/warnings.md](docs/warnings.md#lints-of-clarinet).
+**Lints of Clarinet.** The Clarinet project that validates a build lints the contracts written in Lucid with the lints above, and disables `panic`, `unused_binding` and `unused_private_fn` (reported by Lucid), `flatten_variadic` (it flags the Clarity of `a + b + c`), `unnecessary_public` (it flags print-only and trait-mandated public functions) and the `case_*` lints (Lucid sets the names). Each lint that Clarinet reports on a Lucid contract is a warning named `clarinet:<lint>`, at the name of the declaration that the message names, otherwise at the Lucid source of the flagged Clarity, which the source map of the generated contract gives: an expression, a tuple type at its braces, the text of a `clarity` block. Its message is said in Lucid terms (Lucid names and operators); a message that Lucid does not know is relayed as Clarinet writes it, with the line, column and text in the generated contract. Not relayed: `unused_const` for an imported constant (`unused-import`), and the message of `noop` that calls `(- x)` without effect (it negates `x`). `@allow(clarinet:<lint>)` stands before `contract` or a declaration that takes `@allow`, and before a statement for a lint placed at an expression; never before an import; `allow` of the manifest accepts the same names; `--deny-warnings` counts the relayed lints; an idle `@allow(clarinet:…)` is `unused-allow`. See [docs/warnings.md](docs/warnings.md#lints-of-clarinet).
 
-One or more `@allow` attributes precede `contract` (scope: the contract and its imports), a function declaration (scope: the function), mixed or not with its `@name` ([Naming](#naming-lucid-names-and-clarity-names)), `init` (scope: its block), a statement of a block, `return e;` and the final value included (scope: the statement and its blocks; `allow` in the core grammar), or an import (scope: the import). The closest one silences the warning. Any other place and any other name are errors. `unused-private` is silenced on the reported function. The `"allow": [warning, …]` field of the manifest is equivalent to an `@allow` before each `contract` of the project; `"deny_warnings": true` does not block on a warning allowed this way; an unknown name is a manifest error. A reference that does not repeat the declared spelling is an error. `non-camel-case` is not a warning: a name is written in snake_case and a capital is an error; its name, in `@allow` as in `allow`, is refused with this reason.
+One or more `@allow` attributes precede `contract` (scope: the contract and its imports), a function declaration (scope: the function), a `const`, a `state`, a `map` or a `token` of a contract or of a test file (scope: the declaration, its value included), mixed or not with their `@name` ([Naming](#naming-lucid-names-and-clarity-names)), `init` (scope: its block), a statement of a block, `return e;` and the final value included (scope: the statement and its blocks; `allow` in the core grammar), or an import (scope: the import). The closest one silences the warning. Any other place and any other name are errors. `unused-private` is silenced on the reported function. The `"allow": [warning, …]` field of the manifest is equivalent to an `@allow` before each `contract` of the project; `"deny_warnings": true` does not block on a warning allowed this way; an unknown name is a manifest error. A reference that does not repeat the declared spelling is an error. `non-camel-case` is not a warning: a name is written in snake_case and a capital is an error; its name, in `@allow` as in `allow`, is refused with this reason.
 
 **Ignored bindings.** The name of a `let`, of a binder or of a parameter of a function can start with `_`: the value is ignored on purpose, and the binding is published under the converted name followed by `_` (`_memo` → `memo_`). It is not read. `_` alone binds nothing, is not read, and receives a reserved name `lucid-unused-N` in the Clarity produced. A leading `_` is refused for any other declaration and for a field ([Naming](#naming-lucid-names-and-clarity-names)).
 

@@ -398,7 +398,8 @@ pub struct Decl {
     // Offset just after its last token, for a declaration of the source; `at` otherwise.
     pub end: At,
     pub kind: DeclKind,
-    // `@allow(name, …)` before a function: warnings silenced in this function.
+    // `@allow(name, …)` before a function, `init`, a constant, a state variable, a map or a
+    // token: warnings silenced in this declaration.
     pub allow: Vec<Allow>,
     pub origin: Origin,
     // Its doc comment (v0.13, docs.rs), and those of its members: the fields of a struct, the

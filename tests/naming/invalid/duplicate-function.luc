@@ -1,0 +1,7 @@
+// Rule 7: a name is declared once; the second declaration is refused with the line of the first.
+// expected 6:17: error: duplicate contract name `position`: the function `position` (line 5) already has it; rename the function
+
+contract Invalid {
+    readonly fn position(): uint { return 1; }
+    readonly fn position(): uint { return 2; }
+}

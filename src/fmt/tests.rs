@@ -626,6 +626,18 @@ fn a_parenthesis_that_spans_lines_holds_its_content_one_level_deeper() {
 }
 
 #[test]
+fn an_allow_before_a_declaration_stands_on_its_own_line() {
+    // Before a constant, a map or a token as before a function; `@name` stays before the name.
+    check(
+        "contract E{\n  @allow(unwrap-panic)   @name(\"max-x\") const MAX=some(1u)!;\n\
+         @allow(clarinet:unused_map) map m:Map<uint,uint>;\n  @allow(clarinet:unused_token)token t:Fungible;\n}\n",
+        "contract E {\n    @allow(unwrap-panic)\n    @name(\"max-x\") const MAX = some(1u)!;\n    \
+         @allow(clarinet:unused_map)\n    map m: Map<uint, uint>;\n    @allow(clarinet:unused_token)\n    \
+         token t: Fungible;\n}\n",
+    );
+}
+
+#[test]
 fn token_declarations() {
     // `token` and its kind (v0.23): one space after the keyword and the colon, none inside the
     // chevrons; the type of the identifiers of a non-fungible token laid out as any type.

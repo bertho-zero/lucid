@@ -590,7 +590,7 @@ A project that `lucidc new` writes sets `"deny_warnings": true`.
 
 ## Silencing a warning
 
-`@allow(name)` silences a warning where it is written: before a statement, a function, `init`, an import or `contract`. A comment says why, for the reviewer:
+`@allow(name)` silences a warning where it is written: before a statement, a function, `init`, a constant, a state variable, a map, a token, an import or `contract`. A comment says why, for the reviewer:
 
 <!-- lucid context: const ERR_NOT_APPROVED = err(403); trait proposal { fn execute(): Result<bool, uint>; } map approved: Map<principal, bool>; public fn approve(target: principal): Result<bool, uint> { approved[target] = true; return ok(true); } -->
 ```lucid
@@ -602,7 +602,7 @@ public fn execute(target: Trait<proposal>): Result<bool, uint> {
 }
 ```
 
-The closest `@allow` silences the warning, and one that silences nothing is flagged by [`unused-allow`](#unused-allow). A warning on a declaration outside a function, a variable or a map, is silenced before `contract`. `@allow` takes several names, and a name that is no warning is an error. A lint of Clarinet is silenced the same way, `@allow(clarinet:noop)`.
+The closest `@allow` silences the warning, and one that silences nothing is flagged by [`unused-allow`](#unused-allow). Before a constant, a state variable, a map or a token, it covers that declaration and its value: `@allow(unwrap-panic)` before `const PRODUCT = source.profile(contract.self)!;` silences that `!` alone, not those of the contract. `@allow` takes several names, and a name that is no warning is an error. A lint of Clarinet is silenced the same way, `@allow(clarinet:noop)`, and a lint on a declaration, `@allow(clarinet:unused_const)`, before that declaration or `contract`. In a file without `contract`, `@allow` stands only before an import, and the `allow` of `lucid.json` silences the warnings of its declarations.
 
 For a whole project, the `allow` field of `lucid.json` silences a warning in every contract, and `deny_warnings` does not block on it:
 

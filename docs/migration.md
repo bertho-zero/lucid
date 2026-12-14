@@ -15,6 +15,7 @@ A program written in the spelling of 0.23 compiles to the bytes that 0.22 wrote 
 | `fungible`, `nonfungible` and `Token`: words of the language | Names; `token` is a word only at the start of a declaration | [Collisions](naming.md#collisions) |
 | `lucidc import` of a token whose supply cap is an expression: written in Lucid | Kept in a `clarity` block, its Clarity the same | [Clarity blocks](import.md#clarity-blocks) |
 | `lucidc import` of a contract whose Lucid Clarinet refuses: written, then refused by the first `lucidc build` | Refused before anything is written where the import finds Clarinet 4.3.0, at the line of the original in a `clarity` block, at the line of the Lucid elsewhere; without Clarinet, written | [Checking the import](import.md#checking-the-import) |
+| `@allow(…)` before a `const`, a `state`, a `map` or a token: refused | Accepted: it silences the warnings of that declaration, its value included | [Silencing a warning](warnings.md#silencing-a-warning) |
 
 ## From v0.21 to v0.22
 

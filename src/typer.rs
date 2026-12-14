@@ -3049,8 +3049,14 @@ impl<'a> Checker<'a> {
                         }
                         left.part((**inner).clone())
                     }
-                    (other, _) if definite(other) => {
+                    (other, loose) if definite(other) => {
                         let hint = match other {
+                            // Always `ok(…)`: `?` and `match` are refused, `?? return e` would
+                            // never leave.
+                            Ty::Response(_, error) if matches!(**error, Ty::No) && !loose => {
+                                ": it is always `ok(…)`, there is no absence to replace; extract \
+                                 the value with `!`"
+                            }
                             Ty::Response(..) => "; for a Result: `?? return e`, `?` or `match`",
                             _ => "; remove `??`: there is no absence to replace",
                         };
@@ -5616,6 +5622,7 @@ mod tests {
             ("readonly fn f(a: { x: uint }, b: { x: uint, y: uint }): bool { return a == b; }", "a == b", "{ x: uint } and { x: uint, y: uint }"),
             ("readonly fn f(a: uint): uint { return a ?? 0u; }", "a", "`??` expects an optional value (T?) on the left, found uint"),
             ("readonly fn f(a: Result<uint, uint>): uint { return a ?? 0u; }", "a", "for a Result: `?? return e`, `?` or `match`"),
+            ("private fn g(): Result<uint, uint> { return ok(1u); } readonly fn f(): uint { return g() ?? 0u; }", "g()", "`??` expects an optional value (T?) on the left, found Result<uint, _>: it is always `ok(…)`, there is no absence to replace; extract the value with `!`"),
             ("readonly fn f(a: uint?): uint { return a ?? -1; }", "-1", "default value of `??`: expected uint, the type of the optional value, found int; a negative literal cannot be a uint"),
             ("readonly fn f(): uint { return none ?? 0u; }", "none", "`??` on a value that is always none"),
         ]);
