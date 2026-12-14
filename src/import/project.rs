@@ -8,8 +8,10 @@
 // The check (D12): the project is compiled as `lucidc build` compiles it, Clarinet apart, from the
 // very files to write, given to the stages of Lucid in place of the disk; the interface that the
 // type checker gives of the contract is compared with the original's, the node's or the one given
-// (`--interface`). Clarinet is left to `lucidc build` in the folder written, or to Clarinet's check
-// in the page: the import depends on neither.
+// (`--interface`). Clarinet is left to the command, which has it check the project when it finds
+// it (import/cli.rs, step 23d), to `lucidc build` in the folder written, or to Clarinet's check in
+// the page: what is decided here depends on none of them. Each `clarity` block that keeps the
+// lines of the original says where they stand (`Imported::blocks`), for the errors of Clarinet.
 //
 // Into a project (step 17j, `--into lucid.json`, the page's *Convert in this project*): the same
 // import, its Lucid added to the contracts of an existing project, in place of the Clarity it
@@ -906,6 +908,11 @@ fn refused(original: &Original, refusal: Refusal) -> Failure {
     let Some(line) = refusal.line else {
         return Stage::Import.fail(format!("{}: {message}", original.shown));
     };
+    at_line(original, line, message).into()
+}
+// A refusal of the import at the line `line` of the original, from its first character to its
+// last: of its core, or of Clarinet's check of the import (import/cli.rs, step 23d).
+pub(crate) fn at_line(original: &Original, line: usize, message: String) -> Diagnostic {
     let src = &original.source;
     let start: usize = src
         .split_inclusive('\n')
@@ -923,7 +930,6 @@ fn refused(original: &Original, refusal: Refusal) -> Failure {
         Stage::Import,
         message,
     )
-    .into()
 }
 
 // The Lucid of `original` with its provenance as its first line (step 17l), `// Imported from
@@ -942,6 +948,9 @@ fn provenance(original: &Original, mut imported: Imported) -> Imported {
     imported.lucid = format!("// Imported from {whence}.\n\n{}", imported.lucid);
     for note in &mut imported.notes {
         note.lucid_line += 2;
+    }
+    for block in &mut imported.blocks {
+        block.lucid_line += 2;
     }
     imported
 }
@@ -1045,6 +1054,16 @@ pub(crate) fn compiled(
     sources: Sources,
     note: &str,
 ) -> Result<Vec<crate::Contract>, Failure> {
+    compiled_with_setup(path, text, sources, note).map(|(_, contracts)| contracts)
+}
+// The same, with the setup of the manifest, which Clarinet's check of the import reads too
+// (import/cli.rs, step 23d).
+pub(crate) fn compiled_with_setup(
+    path: &Path,
+    text: &str,
+    sources: Sources,
+    note: &str,
+) -> Result<(manifest::Setup, Vec<crate::Contract>), Failure> {
     let unbuilt = |Failure(mut found): Failure| {
         found.push(Diagnostic::error(Stage::Import, note.to_owned()));
         Failure(found)
@@ -1053,7 +1072,7 @@ pub(crate) fn compiled(
     modules.sources = sources;
     let setup = manifest::setup(path, text, None, false).map_err(unbuilt)?;
     let parsed = crate::gathered(manifest::read(&setup, &mut modules)).map_err(unbuilt)?;
-    crate::compile(
+    let contracts = crate::compile(
         parsed,
         &setup.deps,
         setup.version,
@@ -1061,7 +1080,8 @@ pub(crate) fn compiled(
         &modules,
         usize::MAX,
     )
-    .map_err(unbuilt)
+    .map_err(unbuilt)?;
+    Ok((setup, contracts))
 }
 
 // The differences of the interface of the Lucid from the original's, in words. Each constant of

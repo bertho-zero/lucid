@@ -219,6 +219,18 @@ fn clarinet_tool() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| "clarinet".into())
 }
+// Whether `tool` is Clarinet 4.3.0, which runs: what the commands that use Clarinet when they find
+// it ask (`lucidc import`, the server of the Model Context Protocol).
+#[cfg(feature = "cli")]
+fn clarinet_found(tool: &Path) -> bool {
+    std::process::Command::new(tool)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|o| {
+            o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "clarinet 4.3.0"
+        })
+}
 // An error of a stage at a position of a source: `file:line:column: error: message`. Its range
 // is the token at that position.
 fn diagnostic(stage: Stage, path: &Path, src: &str, at: usize, message: &str) -> Failure {

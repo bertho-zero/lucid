@@ -931,6 +931,9 @@ const formatTimes = Object.fromEntries(['examples/Collectible.luc', 'corpus/esbe
 // same diagnostics.
 const importCases = join(root, 'tests', 'import');
 const importNode = join(temporary, 'import-node');
+// The command without Clarinet, which the module does not have: Clarinet's check of the import
+// (step 23d) is tests/import.mjs's.
+const noClarinet = {...process.env, CLARINET: join(temporary, 'no-clarinet')};
 const importTally = {runs: 0, written: 0, files: 0, refused: 0, fetched: 0, notes: 0};
 const importTimes = [];
 // The command in a folder of its own, `--out` the name that the module gives its project, and the
@@ -941,7 +944,7 @@ function importBoth(label, args, input, setup = () => {}) {
   const folder = join(temporary, `import-${++importRuns}`);
   mkdirSync(folder, {recursive: true});
   setup(folder);
-  const native = spawnSync(compiler, ['import', ...args, '--message-format', 'json'], {cwd: folder, encoding: 'utf8'});
+  const native = spawnSync(compiler, ['import', ...args, '--message-format', 'json'], {cwd: folder, encoding: 'utf8', env: noClarinet});
   const startedAt = performance.now();
   let out;
   for (let step = 0; ; step++) {
@@ -1099,7 +1102,7 @@ function intoAllBoth(label, ids, files) {
     mkdirSync(dirname(join(folder, path)), {recursive: true});
     writeFileSync(join(folder, path), body);
   }
-  const native = spawnSync(compiler, ['import', ...ids, '--api', nodeApi, '--into', 'lucid.json', '--message-format', 'json'], {cwd: folder, encoding: 'utf8'});
+  const native = spawnSync(compiler, ['import', ...ids, '--api', nodeApi, '--into', 'lucid.json', '--message-format', 'json'], {cwd: folder, encoding: 'utf8', env: noClarinet});
   const problem = message => failures.push(`into (${label}): ${message}`);
   if (native.status !== 0) { problem(`refused natively:\n${native.stderr}`); return null; }
   const report = JSON.parse(native.stdout);
@@ -1129,7 +1132,7 @@ function intoBoth(label, args, files, input) {
     mkdirSync(dirname(join(folder, path)), {recursive: true});
     writeFileSync(join(folder, path), body);
   }
-  const native = spawnSync(compiler, ['import', ...args, '--into', 'lucid.json', '--message-format', 'json'], {cwd: folder, encoding: 'utf8'});
+  const native = spawnSync(compiler, ['import', ...args, '--into', 'lucid.json', '--message-format', 'json'], {cwd: folder, encoding: 'utf8', env: noClarinet});
   const out = intoModule(label, {...input, into: files});
   const problem = message => failures.push(`into (${label}): ${message}`);
   if (native.status === 0) {

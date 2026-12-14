@@ -4,8 +4,9 @@
 //   1. the hand-written cases of import/: each original deployed in a simnet, in the version of
 //      Clarity its first line gives, and its interface given to the import; the Lucid checked
 //      against what the case expects (`;; expect:`: converted with no `clarity` block, with one
-//      and its reason, or refused and why, nothing written; `;; lucid:`, a text the Lucid holds;
-//      `;; migration:`, a migration reported), each note at its line in the Lucid, the interface
+//      and its reason, or refused and why, nothing written, Clarinet's check of the import
+//      included (step 23d); `;; at:`, the line of the original where the refusal stands;
+//      `;; lucid:`, a text the Lucid holds; `;; migration:`, a migration reported), each note at its line in the Lucid, the interface
 //      found the same by the import; then imported again without the interface, the return types
 //      inferred by the type checker (D5): the same Lucid; every case built by `lucidc build` with
 //      Clarinet in one project, and deployed in a second simnet in Clarity 7: the interfaces
@@ -120,12 +121,13 @@ function checked(what, got, source, iface) {
 
 // The header of a case: the `;; key: value` lines at its top.
 function header(text) {
-  const out = {version: null, expect: null, lucid: [], migration: [], deps: [], keep: false};
+  const out = {version: null, expect: null, lucid: [], migration: [], deps: [], keep: false, at: null};
   for (const line of text.split('\n')) {
-    const m = /^;; (clarity|expect|lucid|migration|dep|keep-names)(?:: (.*))?$/.exec(line);
+    const m = /^;; (clarity|expect|lucid|migration|dep|keep-names|at)(?:: (.*))?$/.exec(line);
     if (!m) break;
     const [, key, value] = m;
     if (key === 'clarity') out.version = Number(value);
+    else if (key === 'at') out.at = Number(value);
     else if (key === 'expect') {
       const [kind, ...reason] = value.split(' ');
       out.expect = {kind, reason: reason.join(' ')};
@@ -235,6 +237,11 @@ async function theCases() {
       continue;
     }
     if (!reasons.includes(c.expect.reason)) fail(c.file, `the reason \`${c.expect.reason}\` is not in: ${reasons}`);
+    // `;; at: N`: the refusal stands at that line of the original.
+    const where = got.diagnostics?.[0];
+    if (c.at && !(where?.file === join(folder, c.file) && where.range?.start.line === c.at)) {
+      fail(c.file, `the refusal is not at line ${c.at} of the original: ${JSON.stringify(where)}`);
+    }
     if (kind === 'refused') continue;
     checked(c.file, got, c.text, true);
     // The Lucid without the lines of the header, which it keeps as comments, and its layout.

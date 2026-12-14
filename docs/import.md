@@ -217,6 +217,18 @@ old.clar:3:1: error: the import is refused: `at-block` reads the state of a past
 
 Before it writes anything, the import compiles the project as `lucidc build` does, Clarinet apart, and compares the interface that the type checker gives with the original's: the node's, or the one of `--interface`, each constant under the name that the import gave it. A difference refuses the import; `--allow-abi-change` writes the project anyway and lists the differences. Without an interface, nothing is compared, and the output says so.
 
+Where it finds Clarinet 4.3.0, as `lucidc build` finds it (`--clarinet`, the `CLARINET` variable, then `clarinet` in the `PATH`), the import then has Clarinet check the project as the build does, still before writing anything. When the errors that Clarinet finds are all in the Lucid that the import wrote, they refuse the import. lucidc does not check the types of the Clarity of a `clarity` block, which keeps the lines of the original, so an error there stands at its line of the original, here what Clarity 2 admitted and Clarity 7 refuses:
+
+```text
+$ lucidc import pool.clar --clarity-version 2
+pool.clar:3:6: error: the import is refused: Clarinet refuses this Clarity in Clarity 7: expression types returned by the arms of 'if' must match (got '(tuple (a uint))' and '(tuple (a uint) (b bool))')
+ 3 |      (get a (if c {a: u1} {a: u1, b: true}))))
+   |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+lucidc: error: Clarinet refuses the project imported, and nothing is written in pool
+```
+
+An error in the Lucid, or in a block where a migration wrote two lines of the original as one, stands at its line of the Lucid, `generated contract:` before Clarinet's message. Clarinet's lints refuse nothing, and neither does its check when it fails otherwise too: in another contract, in a dependency that does not deploy, or where the chain of its check stops a deployment ([Building](project.md#building)). The import then writes the project, and the build reports them. Without Clarinet, the import writes the project, and `lucidc build` is the first to have Clarinet check it.
+
 Then, in the folder:
 
 - `lucidc build` has Clarinet validate the project, and writes the Clarity to `contracts/`. Expect warnings on the code that the import kept as the original wrote it: a migrated `as-contract`, for instance, reports `all-assets-unsafe` ([Warnings](warnings.md)).
@@ -319,6 +331,8 @@ The [playground](https://bertho-zero.github.io/lucid/playground/) runs the same 
 | *Convert to Lucid*, *In a new project* | `lucidc import` |
 | *Convert all to Lucid* | `lucidc import ID… --into lucid.json`, given the ids of the deployed dependencies |
 
+The page does not have Clarinet check a conversion before it takes it: Clarinet checks the project converted as after each build, and what it refuses stands at the line of the Lucid ([Checking the import](#checking-the-import)).
+
 *Convert all to Lucid* removes from the project the original kept beside the Lucid, unless another contract of the project names it, as a dependency that calls it back does: that dependency calls the original at its id, where *Convert all to Lucid* converts it too, `deps/Vault.luc` beside your `src/Vault.luc`. To see the dependencies call your version instead, which cannot happen on chain, where a deployed contract never changes, point the entry of the id in `lucid.json` to your source, which both entries then share: `{ "name": "SP….vault", "source": "src/Vault.luc" }`.
 
 The run panel sends its calls from the accounts of Clarinet's devnet, and from each address that deploys a contract of the project: a function that only the deployer of a contract at its id may call is called from that address.
@@ -346,4 +360,4 @@ The tab of the Clarity of a converted contract says *same interface* while the b
 
 Given several ids, `--into` writes one object for them all: `into`, `files` and `removed` for the whole conversion, and `imports`, the report of each contract in the order converted, without `schema`, `type` and `compiler`.
 
-An error is written as the JSON diagnostics of every command, on standard error, a refusal at its line with the origin `"import"` ([Diagnostics as JSON](project.md#diagnostics-as-json)).
+An error is written as the JSON diagnostics of every command, on standard error, a refusal at its line with the origin `"import"`; an error that Clarinet's check finds in the Lucid has the origin `"clarinet"`, and the line that refuses the import follows it ([Diagnostics as JSON](project.md#diagnostics-as-json)).

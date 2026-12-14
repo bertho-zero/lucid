@@ -109,6 +109,27 @@ pub struct Imported {
     // The constants that the Lucid publishes under another name, and those that keep their name
     // through `@name` because their spelling is taken (step 17h), in the order of the source.
     pub constants: Vec<Constant>,
+    // The `clarity` blocks that keep the lines of the original, line for line (step 23d): where
+    // an error that Clarinet finds in one stands in the original.
+    pub blocks: Vec<Block>,
+}
+// A `clarity` block whose lines are those of the original: its first line in the Lucid, the
+// line after `clarity {`, the line of the original that it holds, and how many lines it has.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block {
+    pub line: usize,
+    pub lucid_line: usize,
+    pub lines: usize,
+}
+impl Imported {
+    // The line of the original that the line `lucid_line` of the Lucid holds, in a block that
+    // keeps the original's lines; `None` elsewhere.
+    pub fn original_line(&self, lucid_line: usize) -> Option<usize> {
+        self.blocks
+            .iter()
+            .find(|b| b.lucid_line <= lucid_line && lucid_line < b.lucid_line + b.lines)
+            .map(|b| b.line + (lucid_line - b.lucid_line))
+    }
 }
 // A constant renamed by the import (`err-owner-only`, `ERR_OWNER_ONLY`), or kept under its name
 // (`@name("sBTC") const SBTC_2`) because the spelling of Lucid it would take is taken by another
@@ -296,7 +317,7 @@ pub fn import(input: &Input) -> Result<Imported, Refusal> {
     let mut notes = written.notes;
     notes.sort_by_key(|n| (n.line, n.kind));
     notes.dedup();
-    lucid_lines(&plan, &written.decls, &lucid, &mut notes);
+    let blocks = lucid_lines(&plan, &written.decls, &lucid, &mut notes);
     Ok(Imported {
         lucid,
         label: plan.label.clone(),
@@ -305,6 +326,7 @@ pub fn import(input: &Input) -> Result<Imported, Refusal> {
         definitions: plan.forms.iter().filter(|f| defined(f).is_some()).count(),
         init: written.init,
         constants: plan.constants.clone(),
+        blocks,
     })
 }
 
@@ -361,8 +383,12 @@ fn of_deployer(source: &str, deployer: &str, own: &str) -> (String, Vec<At>) {
 // declarations of the text written in their order, so the declaration that holds a form is found
 // among those of the Lucid parsed; a `clarity` block keeps its lines, so a line in it is the line
 // of the original counted from its first form; in Lucid, a migration stands where the text it
-// wrote (`written `…``) first appears in its declaration, or at the declaration.
-fn lucid_lines(plan: &Plan, decls: &[Decl], lucid: &str, notes: &mut [Note]) {
+// wrote (`written `…``) first appears in its declaration, or at the declaration. Gives the blocks
+// that keep the lines of the original, line for line: those that hold as many lines as the forms
+// that they keep span in the original. A migration may join lines, never split one (`text_of`
+// keeps the lines of what it rewrites, and the forms it writes around them hold none), so that a
+// block with all its lines lost none.
+fn lucid_lines(plan: &Plan, decls: &[Decl], lucid: &str, notes: &mut [Note]) -> Vec<Block> {
     let parsed = crate::parser::Parser::parse(lucid).ok();
     let found: Vec<&crate::ast::Decl> = parsed.as_ref().map_or(vec![], |m| {
         let source = m.decls.iter();
@@ -430,6 +456,30 @@ fn lucid_lines(plan: &Plan, decls: &[Decl], lucid: &str, notes: &mut [Note]) {
             *n += 1;
         }
     }
+    let mut blocks = vec![];
+    for (k, written) in decls.iter().enumerate() {
+        if !usable || !written.clarity {
+            continue;
+        }
+        let decl = found[k];
+        // From the line after `clarity {` to the line before its `}`.
+        let open = lucid[decl.at..].find('\n').map_or(decl.at, |n| decl.at + n);
+        let Some(close) = lucid[..decl.end.min(lucid.len())].rfind('}') else {
+            continue;
+        };
+        let lucid_line = lines.line(open) + 1;
+        let held = lines.line(close).saturating_sub(lucid_line);
+        let (first, last) = (written.forms[0], written.forms[written.forms.len() - 1]);
+        let line = src.line(plan.forms[first].at);
+        if held == src.line(end(&plan.forms[last])) + 1 - line {
+            blocks.push(Block {
+                line,
+                lucid_line,
+                lines: held,
+            });
+        }
+    }
+    blocks
 }
 
 // Where, in the Lucid `text` of a declaration written from `forms`, stands the first principal of
@@ -4890,6 +4940,39 @@ mod tests {
         assert_eq!(words, ["a:u1,b:", "u2"]);
         // An unclosed form is an error at its start.
         assert!(Lexer::clarity_source("(define-data-var x uint u0").is_err());
+    }
+
+    // A `clarity` block that keeps the lines of the original gives the line of the original of
+    // each of its lines (step 23d); one whose migration joins two lines gives none.
+    #[test]
+    fn a_block_gives_the_lines_of_the_original_while_it_keeps_them() {
+        let src = "(define-data-var n uint u0)\n;; Kept.\n(define-read-only (h)\n  \
+                   (+ (let ((a u1)) a)\n     u1))\n(define-public (g) (ok (var-get n)))\n";
+        let found = imported(src, 2, false).expect("imported");
+        let lines: Vec<&str> = found.lucid.lines().collect();
+        let open = lines
+            .iter()
+            .position(|l| l.trim() == "clarity {")
+            .expect("a block")
+            + 1;
+        assert_eq!(found.blocks.len(), 1, "{}", found.lucid);
+        // Line `open + 1` of the Lucid is the first of the block, `(define-read-only (h)`.
+        for (k, line) in [(1, 3), (2, 4), (3, 5)] {
+            assert_eq!(found.original_line(open + k), Some(line), "{}", found.lucid);
+            let original = src.lines().nth(line - 1).unwrap();
+            assert_eq!(lines[open + k - 1].trim(), original.trim());
+        }
+        // `clarity {`, its `}` and the Lucid around them are no line of the original.
+        for lucid in [1, open, open + 4, lines.len()] {
+            assert_eq!(found.original_line(lucid), None, "line {lucid}");
+        }
+        // `(try! (as-contract` and the line after it are written on one line.
+        let joined = "(define-data-var n uint u0)\n(define-public (pay)\n  (begin\n    \
+                      (var-set n (+ (let ((a u1)) a) u1))\n    (try! (as-contract\n      \
+                      (stx-transfer? u1 tx-sender tx-sender)))\n    (ok (var-get n))))\n";
+        let found = imported(joined, 2, false).expect("imported");
+        assert!(found.lucid.contains("clarity {"), "{}", found.lucid);
+        assert_eq!(found.blocks, []);
     }
 
     #[test]

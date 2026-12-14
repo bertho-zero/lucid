@@ -267,9 +267,17 @@ fn stopped(message: &str, name: &str) -> Option<String> {
         ),
         None => format!("exits: {error}"),
     };
-    Some(format!(
-        "the deployment stops in the chain of the check: `init`, run by {deployer}, {exits}"
-    ))
+    Some(format!("{STOPS}: `init`, run by {deployer}, {exits}"))
+}
+const STOPS: &str = "the deployment stops in the chain of the check";
+// Whether an error that Clarinet reports is a deployment that the chain of its check stops, which
+// Clarinet finds by running the code at deployment rather than by reading the contract: an exit
+// of `init`, or an error of Clarity's runtime. `lucidc import` leaves them to the build (step 23d).
+#[cfg(feature = "cli")]
+pub fn at_deployment(message: &str) -> bool {
+    message.starts_with(STOPS)
+        || message.contains("Runtime Error: ")
+        || message.contains("Runtime error while interpreting ")
 }
 // The value of an exit at the top level in Clarinet's words, `EarlyReturn(AssertionFailed(VALUE))`
 // or `EarlyReturn(UnwrapFailed(VALUE))`: `Some(None)` when it is not a plain one.

@@ -676,17 +676,7 @@ mod native {
     // the unit tests, whose program is not lucidc.
     pub fn clarinet() -> bool {
         static FOUND: OnceLock<bool> = OnceLock::new();
-        *FOUND.get_or_init(|| {
-            !cfg!(test)
-                && Command::new(crate::clarinet_tool())
-                    .arg("--version")
-                    .stdin(Stdio::null())
-                    .output()
-                    .is_ok_and(|o| {
-                        o.status.success()
-                            && String::from_utf8_lossy(&o.stdout).trim() == "clarinet 4.3.0"
-                    })
-        })
+        *FOUND.get_or_init(|| !cfg!(test) && crate::clarinet_found(&crate::clarinet_tool()))
     }
 
     // The diagnostics that `lucidc ARGS --message-format json` writes, and whether it succeeded.
