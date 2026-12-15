@@ -126,16 +126,18 @@ export const EXAMPLE_GROUPS = [
   ['Tokens', ['Token', 'ClarityCoin']],
   ['NFTs and sales', ['Collectible', 'Marketplace', 'AssetReader']],
   ['A DAO', ['Dao', 'Council', 'Bootstrap']],
+  ['A vault', ['Vault']],
   ['Patterns', ['Fallback']],
 ];
 export const EXAMPLE_PREVIEW = {
   Token: 'mint', ClarityCoin: 'transfer', Collectible: 'list_for_sale', Marketplace: 'buy', AssetReader: 'inspect',
-  Dao: 'execute', Council: 'submit', Bootstrap: 'execute', Fallback: ['fallback', 'pick'],
+  Dao: 'execute', Council: 'submit', Bootstrap: 'execute', Vault: 'withdraw', Fallback: ['fallback', 'pick'],
 };
 export const EXAMPLE_TAGS = {
   Token: ['Fungible token', 'Supply cap'], ClarityCoin: ['SIP-010', 'Template token'], Collectible: ['SIP-009', 'Template nft'],
   Marketplace: ['Template marketplace', 'Calls two contracts'], AssetReader: ['Traits as parameters'], Fallback: ['`??`', 'Rollback'],
   Dao: ['Template dao', 'Proposals'], Council: ['DAO extension'], Bootstrap: ['First proposal'],
+  Vault: ['Functions of a module', 'Rounding'],
 };
 export const kebab = s => s.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
 export const exampleRoute = name => `/examples/${kebab(name)}/`;

@@ -126,9 +126,9 @@
           "files": {
             "type": "object",
             "additionalProperties": { "type": "string" },
-            "description": "Texts by path: a lucid.json and the files its project reads, or one contract's .luc and the files it imports."
+            "description": "Texts by path: a lucid.json and the files its project reads, or one contract's .luc, or a module's, and the files it imports."
           },
-          "file": { "type": "string", "description": "Without a lucid.json in `files`: the .luc that holds the contract, when `files` holds several." },
+          "file": { "type": "string", "description": "Without a lucid.json in `files`: the .luc that holds the contract, or the module to check, when `files` holds several." },
           "dir": { "type": "string", "x-hosts": ["mcp"], "description": "The folder of a project's lucid.json, on disk, absolute or from the server's folder." },
           "clarity": { "type": "boolean", "default": false, "description": "Also return the Clarity of each contract." }
         },
@@ -351,7 +351,7 @@
         "type": "object",
         "properties": {
           "template": { "enum": ["token", "nft", "marketplace", "dao"], "description": "A template of `lucidc new`, as lucid_new describes them." },
-          "example": { "enum": ["token", "asset-reader", "fallback"], "description": "An example of one contract: `token`, a capped token; `asset-reader`, traits as parameters; `fallback`, `??` and rollback." },
+          "example": { "enum": ["token", "asset-reader", "fallback", "vault"], "description": "An example of one contract: `token`, a capped token; `asset-reader`, traits as parameters; `fallback`, `??` and rollback; `vault`, a module." },
           "files": { "type": "object", "additionalProperties": { "type": "string" }, "description": "A new project of these files, by path from the folder of lucid.json, which they hold: each a .luc, .clar, .json or .md." },
           "file": { "type": "string", "description": "With `files`, the one that the editor opens first." },
           "name": { "type": "string", "description": "The name of a new project, empty or of `files`." }

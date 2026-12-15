@@ -1,0 +1,66 @@
+import { mul_div_down, mul_div_up, min } from "./lib/Math.luc";
+
+/// A vault of STX that issues shares, each worth an equal part of the STX that it holds. Its
+/// rounding favours the vault: a deposit gets its shares rounded down, a withdrawal its STX rounded
+/// down, and the STX that a number of shares costs is rounded up.
+contract Vault {
+    const ERR_ZERO = err(1);
+
+    token share: Fungible;
+
+    /// The STX that the vault holds, in µSTX.
+    readonly fn assets(): uint {
+        return stx.balance_of(contract.self);
+    }
+
+    /// The shares that a deposit of `amount` µSTX gets, rounded down: one per µSTX while there are
+    /// none.
+    readonly fn shares_for(amount: uint): uint {
+        let supply = share.total_supply();
+        if supply == 0 {
+            return amount;
+        }
+        return mul_div_down(amount, supply, assets());
+    }
+
+    /// The µSTX that `count` shares are worth, rounded down.
+    readonly fn value_of(count: uint): uint {
+        let supply = share.total_supply();
+        if supply == 0 {
+            return 0;
+        }
+        return mul_div_down(count, assets(), supply);
+    }
+
+    /// The µSTX to deposit for `count` shares, rounded up.
+    readonly fn cost_of(count: uint): uint {
+        let supply = share.total_supply();
+        if supply == 0 {
+            return count;
+        }
+        return mul_div_up(count, assets(), supply);
+    }
+
+    /// Deposits `amount` µSTX for the shares that it gets, which it returns.
+    /// @error ERR_ZERO
+    public fn deposit(amount: uint): Result<uint, uint> {
+        let count = shares_for(amount);
+        require(count > 0, ERR_ZERO);
+        stx.transfer(amount, tx.sender, contract.self)?;
+        share.mint(count, tx.sender)?;
+        return ok(count);
+    }
+
+    /// Withdraws `count` shares, or all those of the caller if it holds fewer, for the µSTX that
+    /// they are worth, which it returns.
+    /// @error ERR_ZERO
+    public fn withdraw(count: uint): Result<uint, uint> {
+        let owner = tx.sender;
+        let burned = min(count, share.balance_of(owner));
+        let paid = value_of(burned);
+        require(paid > 0, ERR_ZERO);
+        share.burn(burned, owner)?;
+        as contract with stx(paid) { stx.transfer(paid, contract.self, owner)? }?;
+        return ok(paid);
+    }
+}

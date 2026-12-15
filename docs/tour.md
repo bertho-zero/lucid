@@ -262,4 +262,4 @@ Claims.luc:5:9: warning[unchecked-insert]: `owners.insert(id, tx.sender)` writes
 
 ## What the tour leaves out
 
-The [standard library](stdlib.md) gives the context of a call (`tx.sender`, `contract.caller`, `block.height`), STX transfers, hashes, conversions and signatures. A file without `contract` shares structs, type aliases, constants and functions with the files that import it ([Modules](imports.md#modules-sharing-structs-and-constants)). A `clarity { … }` block holds Clarity written as is.
+The [standard library](stdlib.md) gives the context of a call (`tx.sender`, `contract.caller`, `block.height`), STX transfers, hashes, conversions and signatures. A file without `contract` shares structs, type aliases, constants and functions with the files that import it ([Modules](imports.md#modules)). A `clarity { … }` block holds Clarity written as is.

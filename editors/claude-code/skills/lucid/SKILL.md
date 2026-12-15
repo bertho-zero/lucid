@@ -54,7 +54,7 @@ The pages of the documentation of this compiler, by id, each with the anchors of
 - `control-flow` Control flow: #if-and-else #guards #statements-in-branches #if-let #where-return-can-end-a-block #guards-in-as-contract #exits-in-init #depth-of-the-produced-clarity
 - `lists` Lists: #map #filter #fold #the-function-is-a-name #a-list-of-responses #bounding-a-list-as_max_len #reading-an-element
 - `assets` Asset outflows: #paying-from-the-contract-as-contract #allowances #allowing-everything-all_assets_unsafe #limiting-what-a-call-takes-restrict-assets #the-value-of-the-block #the-end-of-the-body
-- `imports` Imports and traits: #imports #calling-another-contract #the-contracts-that-clarinet-provides #traits #a-trait-as-a-parameter #modules-sharing-structs-and-constants
+- `imports` Imports and traits: #imports #calling-another-contract #the-contracts-that-clarinet-provides #traits #a-trait-as-a-parameter #modules
 - `naming` Naming: #names-in-snake_case #constants-and-type-names #name-publishing-another-name #the-_-prefix-a-binding-ignored-on-purpose #names-of-other-contracts #collisions #deployment-name
 - `documentation` Documenting a contract: #doc-comments #tags-param-and-error #links #the-errors-a-function-returns #doc-comments-in-the-published-clarity #the-reference-of-a-contract
 - `properties` Properties and invariants: #a-test-file #properties #invariants #running-them #a-project-with-dependencies #names-that-rendezvous-reads

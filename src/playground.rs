@@ -256,6 +256,14 @@ pub fn compile(input: &str) -> String {
         None,
     )
 }
+// The output for a file without `contract`, checked alone as `lucidc check Math.luc` checks it,
+// Clarinet apart: its diagnostics, and no contract. `lucid_check` given a module (tools.rs).
+pub fn check_module(input: &str) -> String {
+    output(
+        serde_json::from_str::<Input>(input).map(|input| (run_module(input), false)),
+        None,
+    )
+}
 // The output of `build` for an input, both JSON.
 pub fn build(input: &str) -> String {
     build_as(input, Reading::Page)
@@ -1138,6 +1146,22 @@ fn run(input: Input) -> (Vec<serde_json::Value>, Vec<Diagnostic>) {
             let warnings = warnings_of(&contracts[..1], &modules.warnings);
             (contracts_of(&contracts, &Catalogues::new()), warnings)
         }
+        Err(failure) => (vec![], failure.0),
+    }
+}
+
+// A module given with the files it imports, checked alone (lib.rs, `module_warnings`): its errors,
+// or its warnings and those of the files it reads.
+fn run_module(input: Input) -> (Vec<serde_json::Value>, Vec<Diagnostic>) {
+    let mut modules = modules::Modules::default();
+    modules.sources = analysis::Sources::closed();
+    for (file, text) in &input.files {
+        modules.sources.open(Path::new(file), text.as_str());
+    }
+    let file = PathBuf::from(&input.file);
+    modules.sources.open(&file, input.source);
+    match crate::module_warnings(&file, &mut modules) {
+        Ok(warnings) => (vec![], warnings),
         Err(failure) => (vec![], failure.0),
     }
 }

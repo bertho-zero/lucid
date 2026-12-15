@@ -33,7 +33,7 @@ contract Counter {
     (ok (var-get count))))
 ```
 
-A `public fn` is an external function that may write; a `readonly fn` is a `view`; a `private fn` is internal. `print` is the event. A `trait` is an `interface`, which a contract `implements` and a parameter of type `Trait<I>` receives ([Traits](imports.md#traits)). Tests keep their language: the Clarinet SDK runs the published Clarity from TypeScript ([Testing a project](guide-testing.md)).
+A `public fn` is an external function that may write; a `readonly fn` is a `view`; a `private fn` is internal. `print` is the event. A `trait` is an `interface`, which a contract `implements` and a parameter of type `Trait<I>` receives ([Traits](imports.md#traits)). A `library` of internal functions is a module: each contract that imports one of its functions holds a copy of it, as Solidity inlines an internal library function ([Functions of a module](imports.md#functions-of-a-module)). Tests keep their language: the Clarinet SDK runs the published Clarity from TypeScript ([Testing a project](guide-testing.md)).
 
 ## The constructor is `init`
 
@@ -218,7 +218,7 @@ contract Shop {
 
 ## Integers: `uint` and `int`, no decimals
 
-Numbers are 128-bit integers, `uint` or `int`. An overflow, an underflow or a division by zero aborts the transaction; nothing wraps, so no SafeMath. There are no fractional numbers: amounts are counted in the smallest unit, microstacks for STX (1 STX = 1,000,000), and rates as numerators over a constant. A literal takes the type that its place asks for, `1` being a `uint` next to a `uint` ([Integer literals](types.md#integer-literals)).
+Numbers are 128-bit integers, `uint` or `int`. An overflow, an underflow or a division by zero aborts the transaction; nothing wraps, so no SafeMath. There are no fractional numbers: amounts are counted in the smallest unit, microstacks for STX (1 STX = 1,000,000), and rates as numerators over a constant. A literal takes the type that its place asks for, `1` being a `uint` next to a `uint` ([Integer literals](types.md#integer-literals)). `a * b / c` aborts when `a * b` exceeds the largest `uint`, even if the quotient would not: the library of the examples, [lib/Math.luc](../examples/lib/Math.luc), gives it rounded down and rounded up, with the bound of each function.
 
 ## Principals
 

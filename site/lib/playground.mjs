@@ -103,18 +103,21 @@ export async function playgroundData() {
     const what = `${t.what[0].toUpperCase()}${t.what.slice(1)}, the template \`${t.name}\` of \`lucidc new\`.`;
     return { kind: 'template', slug: t.name, label, what, files: project, extras, open: opened(project, t.name) };
   });
-  // Token, Asset Reader and Fallback: the project of the template token, its contract replaced.
-  // Its entry as `lucidc new` writes it, its test file included (v0.20), which a single contract
-  // does not take.
+  // Token, Asset Reader, Fallback and Vault: the project of the template token, its contract
+  // replaced. Its entry as `lucidc new` writes it, its test file included (v0.20), replaced by the
+  // contract's own; the contract's test files and the modules it imports beside it, under src/.
   const [coin] = JSON.parse(token.files['lucid.json']).contracts;
   const coinTests = coin.tests ? `, "tests": [${coin.tests.map(t => `"${t}"`).join(', ')}]` : '';
   const coinEntry = `{ "name": "${coin.name}", "source": "${coin.source}"${coinTests} }`;
-  const singles = ['Token', 'AssetReader', 'Fallback'];
+  const singles = ['Token', 'AssetReader', 'Fallback', 'Vault'];
   for (const name of singles) {
     const contract = manifest.contracts.find(c => c.source === `examples/${name}.luc`);
     if (!contract) throw new Error(`site: examples/${name}.luc is not in lucid.json`);
     const source = `src/${name}.luc`;
-    const lucidJson = token.files['lucid.json'].replace(coinEntry, `{ "name": "${contract.name}", "source": "${source}" }`);
+    const inSrc = path => `src/${path.slice('examples/'.length)}`;
+    const tests = (contract.tests ?? []).map(t => `"${inSrc(t)}"`);
+    const entry = `{ "name": "${contract.name}", "source": "${source}"${tests.length ? `, "tests": [${tests.join(', ')}]` : ''} }`;
+    const lucidJson = token.files['lucid.json'].replace(coinEntry, entry);
     if (lucidJson === token.files['lucid.json']) throw new Error('site: the manifest of the template token changed: update lib/playground.mjs');
     const label = name.replace(/([a-z])([A-Z])/g, '$1 $2');
     const slug = kebab(name);
@@ -126,9 +129,12 @@ export async function playgroundData() {
     const doc = text.match(/((?:^\/\/\/.*\n)+)contract /m)?.[1].replace(/^\/\/\/ ?/gm, '').replace(/\s+/g, ' ').trim();
     const what = doc?.match(/^.*?\.(?=\s|$)/)?.[0];
     if (!what) throw new Error(`site: examples/${name}.luc has no doc comment before its contract`);
+    const files = { 'lucid.json': lucidJson, [source]: text };
+    for (const t of contract.tests ?? []) files[inSrc(t)] = read(t);
+    for (const [, imported] of text.matchAll(/\bfrom\s+"\.\/([^"]+)"/g)) files[`src/${imported}`] = read(`examples/${imported}`);
     examples.push({
       kind: 'example', slug, label, what,
-      files: { 'lucid.json': lucidJson, [source]: text },
+      files,
       extras: { ...split(token.files).extras, 'README.md': readme },
       open: source,
     });

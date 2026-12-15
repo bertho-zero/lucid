@@ -127,10 +127,16 @@ const replayed = test(stx, ['--regr']);
 assert.equal(replayed.status, 1);
 assert.ok(errors(replayed.stderr).length >= 3, replayed.stderr);
 
-// The properties and the invariant of Clarity Coin, the example and the template: they hold.
+// The properties and the invariant of Clarity Coin, the example and the template, and those of the
+// vault of the examples and of the arithmetic that it copies from examples/lib/Math.luc: they hold.
 const coin = test(root, ['--seed', '1', '--runs', '300']);
 assert.equal(coin.status, 0, coin.stderr);
-assert.match(coin.stdout, /OK, properties passed after 300 runs\.[\s\S]*OK, invariants passed after 300 runs\./);
+for (const contract of ['clarity-coin', 'vault']) {
+  const run = coin.stdout.split(/^Target contract: /m).find(part => part.startsWith(contract + '\n'));
+  assert.match(run ?? '', /OK, (properties|invariants) passed after 300 runs\./, contract);
+}
+assert.equal(coin.stdout.match(/OK, properties passed after 300 runs\./g)?.length, 2, coin.stdout);
+assert.equal(coin.stdout.match(/OK, invariants passed after 300 runs\./g)?.length, 2, coin.stdout);
 assert.ok(!readdirSync(root).includes('.rendezvous-regressions'));
 
 // A property never checked; `?` that fails on `none`. A run stops at its first failure.

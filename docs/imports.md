@@ -163,9 +163,9 @@ contract Consumer {
 
 The caller chooses the contract, and any contract that implements the trait will do, one written to lie included. Before trusting what it returns, or letting it move assets, check which contract it is, as `read_trusted` does. The alias stays as written in the Clarity, `<Reader>`. The parameter takes a contract, literal or imported, not a `principal`, and is not one either: where a `principal` is expected, `contract.of(target)` gives it. A call through a trait counts as a write for Clarity, so a `readonly` function cannot make one.
 
-## Modules: sharing structs and constants
+## Modules
 
-A file shares its structs, type aliases and constants with the files that import them. A file without `contract` holds only these and [functions](#functions-of-a-module): it is a module. Structs and aliases are replaced by their type; each constant is copied into each contract that imports it, with the constants its value names.
+A file without `contract` is a module: it holds structs, type aliases, constants and [functions](#functions-of-a-module), which the contracts of a project import. Nothing of it is deployed on its own. A struct or an alias is replaced by its type; a constant is copied into each contract that imports it, with the constants its value names. A file with a `contract` shares its structs, aliases and constants the same way.
 
 ```lucid file=types/Errors.luc
 // types/Errors.luc: error codes and limits shared by the contracts of a project.
@@ -235,20 +235,18 @@ A constant is shared only when its value is the same wherever it is evaluated: l
 
 ### Functions of a module
 
-A module declares functions without a visibility, `fn name(…): T { … }`. A contract imports one as it imports a constant, under its name or another with `as`, and holds a private copy of it, with the functions and the constants that it uses, each copied once:
+A module declares functions without a visibility, `fn name(…): T { … }`. A contract imports one as it imports a constant, under its name or another with `as`, and holds a private copy of it, `define-private`, with the functions and the constants that it uses, each copied once:
 
 ```lucid file=lib/Math.luc
 // lib/Math.luc: arithmetic shared by the contracts of a project.
 
-/// `a / b`, rounded up.
+/// `a / b` rounded up. Aborts when `b` is 0.
 fn div_up(a: uint, b: uint): uint {
-    if a == 0u {
-        return 0u;
-    }
-    return (a - 1u) / b + 1u;
+    let q = a / b;
+    return if a % b == 0 { q } else { q + 1 };
 }
 
-/// `a * b / c`, rounded up.
+/// `a * b / c` rounded up. Aborts when `c` is 0, and when `a * b` exceeds the largest uint.
 fn mul_div_up(a: uint, b: uint, c: uint): uint {
     return div_up(a * b, c);
 }
@@ -266,14 +264,79 @@ contract Vault {
 
 ```clarity
 (define-private (div-up (a uint) (b uint))
-  (begin
-    (asserts! (not (is-eq a u0)) u0)
-    (+ (/ (- a u1) b) u1)))
+  (let ((q (/ a b)))
+    (if (is-eq (mod a b) u0)
+      q
+      (+ q u1))))
 
 (define-private (mul-div-up (a uint) (b uint) (c uint))
   (div-up (* a b) c))
 ```
 
-A function of a module reads only its parameters and bindings, the constants, structs, type aliases and functions of its module and of the modules that it imports, and the standard library: a name of the contract that imports it is unknown there, and the contract gives it as an argument. A `clarity` block, a call of a contract and a `Trait<…>` are refused in it, as a module imports no contract.
+A copy costs what the same function written in the contract costs, and a contract that imports none of the functions of a module holds no copy. `div_up`, copied because `mul_div_up` calls it, is not in the scope of `Vault`: to call it, `Vault` imports it. A function imported and never called is copied all the same, and gets the warning `unused-import`.
 
-A module is checked on its own whenever a build reads it, and by `lucidc check lib/Math.luc`: its functions against the types they declare, recursion refused, each error once at its line in the module ([Checking without writing](project.md#checking-without-writing)). Each copy is checked in the contract as if written there: a function that transfers STX is refused from a `readonly` function, and the warnings apply; a diagnostic of the copy stands at its line in the module. `div_up`, copied because `mul_div_up` calls it, is not in the scope of `Vault`: to call it, `Vault` imports it. A parameter or a binding of the copy named like a declaration of the contract takes another Clarity name in the copy, its name followed by `-1`, or the first number free: with `state amount`, a parameter `amount` is `amount-1` there.
+The examples hold such a library, [lib/Math.luc](../examples/lib/Math.luc): `min`, `max`, `div_up`, `mul_div_down` and `mul_div_up`, each documented with what it returns and when it aborts. [Vault.luc](../examples/Vault.luc) imports it to round its shares in its own favour.
+
+### What a function of a module reads
+
+A function of a module reads its parameters and bindings, the constants, structs, type aliases and functions of its module and of the modules that it imports, and the standard library, `tx.sender`, `block.height` or `stx.transfer` included; in a copy, `contract.self` is the contract that holds it. Any contract may import the function, so the state of the contract is not among its names: the contract gives it as an argument, as `Exchange` gives `bps`.
+
+```lucid file=lib/Fees.luc
+import { mul_div_up } from "./Math.luc";
+
+/// The fee of `amount` at `bps` basis points, rounded up.
+fn fee(amount: uint, bps: uint): uint {
+    return mul_div_up(amount, bps, 10_000);
+}
+```
+
+```lucid file=Exchange.luc
+import { fee } from "./lib/Fees.luc";
+
+contract Exchange {
+    const OWNER = tx.sender;
+    const ERR_OWNER_ONLY = err(100);
+
+    state bps: uint = 30;
+
+    public fn set_bps(value: uint): Result<bool, uint> {
+        require(contract.caller == OWNER, ERR_OWNER_ONLY);
+        bps = value;
+        return ok(true);
+    }
+
+    readonly fn fee_of(amount: uint): uint {
+        return fee(amount, bps);
+    }
+}
+```
+
+```clarity
+(define-private (fee (amount uint) (bps-1 uint))
+  (mul-div-up amount bps-1 u10000))
+
+(define-read-only (fee-of (amount uint))
+  (fee amount (var-get bps)))
+```
+
+A parameter or a binding of the copy named like a declaration of the contract takes another name in its Clarity, its name followed by `-1`, or the first number free: the parameter `bps` of `fee` is `bps-1` in `Exchange`, which declares `bps`. The source keeps its names.
+
+What a module cannot know is refused in its functions:
+
+| Written in a function of a module | Refused, because |
+|---|---|
+| A name of the contract: a `state` variable, a map, a token, a function | The module does not know which contract imports it: the contract gives the value as an argument |
+| A call of a contract, `oracle.price(id)` | A module imports no contract: the contract makes the call and gives its result |
+| A type `Trait<I>` | A module imports no trait, for the same reason |
+| A `clarity { }` block | The compiler cannot check that its names are those of the module, not of the contract |
+
+### Checked alone, and in each copy
+
+A module is checked on its own whenever a build reads it, and by `lucidc check lib/Math.luc`; each copy is checked again in the contract that imports it, as if written there ([Checking without writing](project.md#checking-without-writing)):
+
+| Checked once, in the module | Checked in each copy |
+|---|---|
+| Its names, each body against the types that it declares, recursion, the `@error` list of each function | A call from a `readonly` function: a function that transfers STX is refused there |
+| Each error once per build, at its line in the module | Its names against the contract's, the warnings, which `@allow` before `contract` silences, and Clarinet's validation |
+
+A diagnostic of a copy stands at its line in the module, once, whatever the number of contracts that copy it.

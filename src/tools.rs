@@ -18,6 +18,7 @@
 // false`); an error (`Err`) is an input that the tool cannot use, with what to give instead, or a
 // fault of lucidc.
 use crate::manual::{self, search, Scope};
+use crate::parser::Parser;
 use crate::playground;
 use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
@@ -646,9 +647,13 @@ impl<'a> Given<'a> {
             Target::Contract(file) => {
                 let mut files = self.files.clone();
                 let source = files.remove(file).unwrap_or_default();
-                parsed(&playground::compile(
-                    &json!({ "file": file, "source": source, "files": files }).to_string(),
-                ))
+                let input = json!({ "file": file, "source": source, "files": files }).to_string();
+                // A file without `contract`, a module, checked alone as `lucidc check` checks it.
+                let module = source.as_str().and_then(|s| Parser::parse_partial(s).0);
+                match module.is_some_and(|m| m.library) {
+                    true => parsed(&playground::check_module(&input)),
+                    false => parsed(&playground::compile(&input)),
+                }
             }
         }
     }
@@ -1247,6 +1252,31 @@ mod tests {
                 "{args}: {refused:?}"
             );
         }
+    }
+
+    // A module, a file without `contract`, checked alone as `lucidc check lib/Math.luc` checks it:
+    // with the module that it imports, its error at its line, and no contract.
+    #[test]
+    fn check_takes_a_module() {
+        let math = "fn half(a: uint): uint {\n    return a / 2;\n}\n";
+        let fees = "import { half } from \"./Math.luc\";\n\nfn fee(a: uint): uint {\n    \
+                    return half(a) + 1;\n}\n";
+        let out = checked(json!({"files": {"lib/Math.luc": math}, "clarity": true}));
+        assert_eq!(
+            (out["ok"].clone(), out["errors"].clone()),
+            (json!(true), json!(0)),
+            "{out}"
+        );
+        assert_eq!(out["contracts"], json!([]), "{out}");
+        let files = json!({"lib/Math.luc": math, "lib/Fees.luc": fees});
+        let out = checked(json!({"files": files, "file": "lib/Fees.luc"}));
+        assert_eq!(out["ok"], true, "{out}");
+        let wrong = math.replace("a / 2", "a > 2");
+        let files = json!({"lib/Math.luc": wrong, "lib/Fees.luc": fees});
+        let out = checked(json!({"files": files, "file": "lib/Fees.luc"}));
+        assert_eq!(out["ok"], false, "{out}");
+        assert_eq!(out["diagnostics"][0]["file"], "lib/Math.luc", "{out}");
+        assert_eq!(out["diagnostics"][0]["range"]["start"]["line"], 2, "{out}");
     }
 
     #[test]

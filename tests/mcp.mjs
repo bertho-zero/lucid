@@ -314,18 +314,40 @@ const modern = new Server();
   await modern.close();
 }
 
-// Without Clarinet, lucid_check says that Clarinet did not run, and checks with Lucid's stages.
+// Without Clarinet, lucid_check says that Clarinet did not run, and checks with Lucid's stages; a
+// module, a file without `contract`, checked alone as `lucidc check` checks it, with or without.
 {
+  const math = 'fn half(a: uint): uint {\n    return a / 2;\n}\n';
+  const fees = 'import { half } from "./Math.luc";\n\nfn fee(a: uint): uint {\n    return half(a) + 1;\n}\n';
+  const modules = (server, text) => call(server, 'lucid_check', {files: {'lib/Math.luc': text, 'lib/Fees.luc': fees}, file: 'lib/Fees.luc'});
+  const native = text => {
+    const folder = join(temporary, 'module');
+    mkdirSync(join(folder, 'lib'), {recursive: true});
+    writeFileSync(join(folder, 'lib/Math.luc'), text);
+    writeFileSync(join(folder, 'lib/Fees.luc'), fees);
+    const run = spawnSync(compiler, ['check', 'lib/Fees.luc', '--message-format', 'json'], {cwd: folder, encoding: 'utf8'});
+    return run.stderr.trim().split('\n').filter(Boolean).map(l => JSON.parse(l)).map(d => d.rendered.replaceAll(folder + '/', ''));
+  };
   const bare = new Server({CLARINET: join(temporary, 'no-clarinet')});
   const out = structured(await call(bare, 'lucid_check', {files: {'Coin.luc': source}}));
   assert.equal(out.clarinet, false);
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  const wrong = math.replace('a / 2', 'a > 2');
+  const good = structured(await modules(bare, math));
+  assert.equal(good.ok, true, JSON.stringify(good.diagnostics));
+  const bad = structured(await modules(bare, wrong));
+  assert.equal(bad.ok, false);
+  assert.equal(bad.diagnostics[0].file, 'lib/Math.luc');
+  assert.deepEqual(bad.diagnostics.map(d => d.rendered), native(wrong));
   await bare.close();
   const clarinet = spawnSync(process.env.CLARINET || 'clarinet', ['--version'], {encoding: 'utf8'});
   if (clarinet.stdout?.trim() === 'clarinet 4.3.0') {
     const full = new Server();
     const validated = structured(await call(full, 'lucid_check', {files: {'Coin.luc': source}}));
     assert.equal(validated.clarinet, true);
+    assert.equal(structured(await modules(full, math)).ok, true);
+    const checked = structured(await modules(full, wrong));
+    assert.deepEqual(checked.diagnostics.map(d => d.rendered), native(wrong));
     await full.close();
   }
 }

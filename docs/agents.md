@@ -10,7 +10,7 @@
 |---|---|
 | `lucid_docs_search` | The sections of the documentation that answer a query, the first three in full, and the Lucid of a Clarity or Solidity name it holds |
 | `lucid_docs_read` | A page or a section in Markdown, or the table of contents |
-| `lucid_check` | The diagnostics of `lucidc check` on a project or a contract, each with the address of the section that explains it; the Clarity, on request |
+| `lucid_check` | The diagnostics of `lucidc check` on a project, a contract or a module, each with the address of the section that explains it; the Clarity, on request |
 | `lucid_format` | A source in the layout of `lucidc fmt` |
 | `lucid_from_clarity` | The files of the Lucid project that `lucidc import` writes from a Clarity contract, given or deployed |
 | `lucid_new` | The files of a project that `lucidc new` writes from a template |

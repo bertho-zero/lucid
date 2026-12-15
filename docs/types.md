@@ -195,7 +195,7 @@ contract Tips {
 (define-public (tip (amount uint) (memo (optional (buff 34))))
 ```
 
-Nothing is emitted for an alias: each use is replaced by its type, and the published interface shows the type in full. A diagnostic names the alias, then the type it stands for: `Memo (Buff<34>?)`. A file shares its aliases as it shares its structs, `import { Memo } from "./types/Tips.luc";` ([Modules](imports.md#modules-sharing-structs-and-constants)), except an alias that holds a `Trait<I>`. An alias has no parameters: Lucid has no generics.
+Nothing is emitted for an alias: each use is replaced by its type, and the published interface shows the type in full. A diagnostic names the alias, then the type it stands for: `Memo (Buff<34>?)`. A file shares its aliases as it shares its structs, `import { Memo } from "./types/Tips.luc";` ([Modules](imports.md#modules)), except an alias that holds a `Trait<I>`. An alias has no parameters: Lucid has no generics.
 
 ## What the type checker checks
 

@@ -11,6 +11,7 @@
     { "name": "fallback", "source": "examples/Fallback.luc" },
     { "name": "dao", "source": "examples/Dao.luc" },
     { "name": "council", "source": "examples/Council.luc" },
-    { "name": "bootstrap", "source": "examples/Bootstrap.luc" }
+    { "name": "bootstrap", "source": "examples/Bootstrap.luc" },
+    { "name": "vault", "source": "examples/Vault.luc", "tests": ["examples/Vault.test.luc"] }
   ]
 }

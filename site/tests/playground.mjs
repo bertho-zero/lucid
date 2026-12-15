@@ -254,7 +254,7 @@ try {
   assert.deepEqual(groups, [
     ['New project', [['new=empty', 'Empty'], ['new=clarity', 'From a Clarity contract…']]],
     ['Example projects', [['template=token', 'Clarity Coin — SIP-010 token'], ['template=nft', 'Collectible — NFT'], ['template=marketplace', 'Marketplace — NFT sold for Clarity Coin'], ['template=dao', 'DAO — with its council']]],
-    ['Example contracts', [['example=token', 'Token'], ['example=asset-reader', 'Asset Reader'], ['example=fallback', 'Fallback']]],
+    ['Example contracts', [['example=token', 'Token'], ['example=asset-reader', 'Asset Reader'], ['example=fallback', 'Fallback'], ['example=vault', 'Vault']]],
   ]);
   const keys = groups.flatMap(([, options]) => options.map(([key]) => key));
   assert.equal(await page.locator('#pg-example option').count(), keys.length, 'an example outside the groups');
@@ -301,8 +301,8 @@ try {
     assert.equal(await page.locator('[data-out-code]').textContent(), contract.clarity, `${key}: the Clarity pane does not show the contract in the editor`);
     assert.equal(await page.locator('[data-out-tabs] [aria-selected="true"]').textContent(), `${contract.name}.clar`);
   }
-  assert.equal(contractsBuilt.size, 9, 'the examples do not build the 9 contracts of examples/clarity/');
-  assert.match(await page.locator('[data-about]').textContent(), /lazy fallback/);
+  assert.equal(contractsBuilt.size, 10, 'the examples do not build the 10 contracts of examples/clarity/');
+  assert.match(await page.locator('[data-about]').textContent(), /issues shares/);
   await page.selectOption('#pg-example', 'template=nft');
   assert.equal(await page.locator('[data-about]').textContent(), 'A SIP-009 NFT that its holder can list for sale, the template nft of lucidc new.');
   assert.deepEqual(await page.locator('[data-files] .pg-file__kind').allTextContents(), ['manifest', 'contract collectible', 'module']);
@@ -3478,7 +3478,7 @@ try {
   assert.deepEqual(outside, [], 'requests outside the site');
   const t = v => `${Math.round(v)} ms`;
   const token1 = timings.validations.find(v => v.accepted && v.contracts === 1);
-  console.log(`playground: ${keys.length} entries in ${groups.length} groups (2 new projects, Empty and From a Clarity contract…, 4 templates of lucidc new, without deny_warnings, and 3 examples of one contract) built to the 9 contracts of examples/clarity/, the select within a narrow screen; errors underlined and listed with their file in a contract (src/Token.luc:${line}:${column}), a module and lucid.json, a missing dependency at its source; ` +
+  console.log(`playground: ${keys.length} entries in ${groups.length} groups (2 new projects, Empty and From a Clarity contract…, 4 templates of lucidc new, without deny_warnings, and 4 examples of one contract) built to the 10 contracts of examples/clarity/, the select within a narrow screen; errors underlined and listed with their file in a contract (src/Token.luc:${line}:${column}), a module and lucid.json, a missing dependency at its source; ` +
     `a warning listed with the Clarity built (${warningAt}), refused once lucid.json denies warnings; ` +
     `New contract and Add to lucid.json in the manifest's layout, a rename and a deletion with it, undone, and so for a test file, said the tests of its contract; a project's link and 3 links of the old playground opened; a link of ${length.toLocaleString('en')} characters given up for a .zip built by lucidc build to the page's Clarity; a draft kept, a link of other changes opened as a project, once, the draft's link as the draft, reset and undone, and one that denies warnings kept; ` +
     `Clarinet's check loaded by itself while they compiled, then the token validated with no click and the SDK loaded, mint, balance and a refused mint called, its error named by its constant, the marketplace validated (3 contracts) and collectible called, an error named with its doc in Lucid and in Clarity and a native error alone, a recursion refused by lucidc at its call (${recursionAt}); a failed load of each retried; nothing loaded under save-data until the button; ` +

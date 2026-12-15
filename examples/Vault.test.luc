@@ -1,0 +1,48 @@
+/// Properties and an invariant of the vault and of the arithmetic that it copies from
+/// `lib/Math.luc`, which `lucidc test` runs with Rendezvous.
+test Vault {
+    const MAX_UINT = 340282366920938463463374607431768211455u;
+
+    /// `mul_div_down` is `a * b / c` rounded down whenever `a * b` fits in a uint and `c` is not 0.
+    property mul_div_down_rounds_down(a: uint, b: uint, c: uint) {
+        assume(c > 0 && (a == 0 || b <= MAX_UINT / a));
+        let q = mul_div_down(a, b, c);
+        assert(q * c <= a * b && a * b - q * c < c);
+    }
+
+    /// `mul_div_up` is `a * b / c` rounded up whenever `a * b` fits in a uint and `c` is not 0.
+    property mul_div_up_rounds_up(a: uint, b: uint, c: uint) {
+        assume(c > 0 && (a == 0 || b <= MAX_UINT / a));
+        let product = a * b;
+        let q = mul_div_up(a, b, c);
+        if product == 0 {
+            assert(q == 0);
+        } else {
+            assert(q > 0 && (q - 1) * c < product && product - (q - 1) * c <= c);
+        }
+    }
+
+    /// `min` is the smaller of its arguments.
+    property min_is_the_smaller(a: uint, b: uint) {
+        let m = min(a, b);
+        assert(m <= a && m <= b && (m == a || m == b));
+    }
+
+    /// The µSTX that `cost_of` asks for get at least the shares asked for.
+    property the_cost_buys_the_shares(count: uint) {
+        assume(count < 1_000_000_000_000);
+        assert(shares_for(cost_of(count)) >= count);
+    }
+
+    /// A deposit withdrawn at once pays back no more than it deposited.
+    property a_round_trip_pays_no_more(amount: uint) {
+        assume(amount < 1_000_000_000_000 && shares_for(amount) > 0);
+        let count = deposit(amount)?;
+        assert(withdraw(count)? <= amount);
+    }
+
+    /// The vault holds STX while there are shares, so that `shares_for` never divides by 0.
+    invariant shares_are_backed {
+        share.total_supply() == 0 || assets() > 0
+    }
+}

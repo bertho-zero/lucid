@@ -1,0 +1,30 @@
+// Arithmetic on uint, rounded down or up, for the contracts that import it.
+
+/// The smaller of `a` and `b`.
+fn min(a: uint, b: uint): uint {
+    return if a < b { a } else { b };
+}
+
+/// The larger of `a` and `b`.
+fn max(a: uint, b: uint): uint {
+    return if a > b { a } else { b };
+}
+
+/// `a / b` rounded up: the least `q` such that `q * b >= a`. Aborts when `b` is 0, as `/` does.
+fn div_up(a: uint, b: uint): uint {
+    let q = a / b;
+    return if a % b == 0 { q } else { q + 1 };
+}
+
+/// `a * b / c` rounded down: the greatest `q` such that `q * c <= a * b`. Aborts when `c` is 0, and
+/// when `a * b` exceeds the largest uint, 2^128 - 1, even if the result would not: two factors
+/// below 2^64 never do.
+fn mul_div_down(a: uint, b: uint, c: uint): uint {
+    return a * b / c;
+}
+
+/// `a * b / c` rounded up: the least `q` such that `q * c >= a * b`. Aborts when `c` is 0, and when
+/// `a * b` exceeds the largest uint, as `mul_div_down` does.
+fn mul_div_up(a: uint, b: uint, c: uint): uint {
+    return div_up(a * b, c);
+}

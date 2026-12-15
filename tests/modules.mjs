@@ -35,6 +35,8 @@ import { temporaryFolder } from './temporary.mjs';
 //      module, once. Step 23i: the module checked alone, `lucidc check lib/Math.luc`; an error
 //      of a function that two contracts import under two names, once, under its own; an error of
 //      a function that no contract imports, whenever a build reads the module.
+//   5. The library of the examples, examples/lib/Math.luc (step 23j): `min`, `max`, `div_up`,
+//      `mul_div_down` and `mul_div_up` in simnet against a model in BigInt, their aborts included.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const compiler = resolve(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = process.env.CLARINET?.includes('/') ? resolve(process.env.CLARINET) : (process.env.CLARINET || 'clarinet');
@@ -378,11 +380,68 @@ try {
       [`${math}:${maxLine}:12: error: return type: \`max\` is declared to return uint, but this value is of type bool`], unused);
     writeFileSync(math, library);
   }
+
+  // 5. The library of the examples, examples/lib/Math.luc, against a model in BigInt: each of its
+  // functions, copied into a contract and called in simnet, on the edges of uint and on values of
+  // every magnitude, gives the result of the model, or aborts where the model says it does.
+  let modelled = 0;
+  {
+    const project = join(tmp, 'math');
+    mkdirSync(join(project, 'lib'), { recursive: true });
+    cpSync(join(root, 'examples', 'lib', 'Math.luc'), join(project, 'lib', 'Math.luc'));
+    const two = (name, f) => `    readonly fn ${name}_of(a: uint, b: uint): uint {\n        return ${f}(a, b);\n    }\n`;
+    const three = (name, f) => `    readonly fn ${name}_of(a: uint, b: uint, c: uint): uint {\n        return ${f}(a, b, c);\n    }\n`;
+    writeFileSync(join(project, 'Check.luc'), 'import { min, max, div_up, mul_div_down, mul_div_up } from "./lib/Math.luc";\n\ncontract Check {\n' +
+      two('min', 'min') + two('max', 'max') + two('div_up', 'div_up') + three('mul_div_down', 'mul_div_down') + three('mul_div_up', 'mul_div_up') + '}\n');
+    writeFileSync(join(project, 'lucid.json'), '{ "contracts": [{ "name": "check", "source": "Check.luc" }] }\n');
+    const manifest = run(['build', '--manifest', join(project, 'lucid.json'), '--deny-warnings']);
+    const vm = await initSimnet(manifest, true);
+    const MAX = (1n << 128n) - 1n;
+    const ceil = (n, d) => n / d + (n % d === 0n ? 0n : 1n);
+    // The model: the result, or `null` where the function aborts.
+    const model = {
+      'min-of': (a, b) => (a < b ? a : b),
+      'max-of': (a, b) => (a > b ? a : b),
+      'div-up-of': (a, b) => (b === 0n ? null : ceil(a, b)),
+      'mul-div-down-of': (a, b, c) => (a * b > MAX || c === 0n ? null : (a * b) / c),
+      'mul-div-up-of': (a, b, c) => (a * b > MAX || c === 0n ? null : ceil(a * b, c)),
+    };
+    const edges = [0n, 1n, 2n, 3n, 7n, 10n ** 6n, (1n << 64n) - 1n, 1n << 64n, (1n << 64n) + 1n, 1n << 127n, MAX - 1n, MAX];
+    // Values of every magnitude, from a seeded generator: the same run each time.
+    let seed = 2026n;
+    const next = () => (seed = (seed * 6364136223846793005n + 1442695040888963407n) & ((1n << 64n) - 1n));
+    const random = () => ((next() << 64n) | next()) >> (next() % 129n);
+    // An abort throws, after the VM has printed its trace, which is left out.
+    const call = (name, args) => {
+      const [log, error] = [console.log, console.error];
+      console.log = console.error = () => {};
+      try {
+        const result = vm.callReadOnlyFn('check', name, args.map(v => Cl.uint(v)), vm.deployer).result;
+        return result.type === 'uint' ? BigInt(result.value) : JSON.stringify(result);
+      } catch {
+        return null;
+      } finally {
+        [console.log, console.error] = [log, error];
+      }
+    };
+    for (const [name, f] of Object.entries(model)) {
+      const cases = [];
+      if (f.length === 2) {
+        for (const a of edges) for (const b of edges) cases.push([a, b]);
+      } else {
+        for (const a of edges) for (const b of edges) for (const c of [0n, 1n, 3n, 10n ** 6n, 1n << 64n, MAX]) cases.push([a, b, c]);
+      }
+      for (let i = 0; i < 300; i++) cases.push(Array.from({ length: f.length }, random));
+      for (const args of cases) assert.equal(call(name, args), f(...args), `${name}(${args.join(', ')})`);
+      modelled += cases.length;
+    }
+  }
   console.log(`Modules · structs and constants shared and copied in order, contracts imported by name (read-only call ` +
     `from a readonly function, ==, trait argument), traits implemented, --dep File.luc, recompilation, cycles, ` +
     `unused imports and doc comments of a library · ${refused} forms refused at the exact position (modules/invalid) · ` +
     `functions of a module copied once into two contracts, called in simnet, a warning and an error of a copy in the module · ` +
-    `the module checked alone, an error of a function imported under two names once, one of a function not imported`);
+    `the module checked alone, an error of a function imported under two names once, one of a function not imported · ` +
+    `the library of the examples against its model on ${modelled} calls`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
