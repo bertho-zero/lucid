@@ -238,30 +238,8 @@ pub fn analyse(
                 None => setup.fail(message),
             });
         }
-        let interface = source
-            .ok()
-            .and_then(|source| names::Interface::from_clarity(&source));
-        // The `.json` beside the source types its results when it is the contract's interface,
-        // which holds `functions` (v0.15); without them, it gives the epoch and the version only.
-        let json = sources
-            .read(&beside)
-            .ok()
-            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
-        let typed = json
-            .as_ref()
-            .filter(|json| json.get("functions").is_some())
-            .map(names::Interface::from_contract_interface);
-        let interface = match (interface, typed) {
-            (_, Some(Err(e))) => Err(e),
-            (Some(interface), Some(Ok(typed))) => interface.typed_by(typed).map(Some),
-            (interface, _) => Ok(interface),
-        }
-        .map_err(|e| setup.fail(format!("{}: {e}", beside.display())))?;
-        // Its version of Clarity, which the `.json` gives in both forms.
-        let interface = interface.map(|i| names::Interface {
-            clarity: json.as_ref().and_then(names::clarity_version),
-            ..i
-        });
+        let interface = dependency(source.ok(), &beside, sources)
+            .map_err(|e| setup.fail(format!("{}: {e}", beside.display())))?;
         if known.contracts.insert(id.clone(), interface).is_some() {
             let message = if names::contract_id(id) && parsed.iter().any(|p| p.name == *id) {
                 format!(
@@ -274,6 +252,62 @@ pub fn analyse(
             return Err(refused("dependencies", Some(i), message));
         }
     }
+    Ok(analysed(parsed, known, version))
+}
+// The interface of a dependency, from its Clarity source and the `.json` beside it, `beside`.
+fn dependency(
+    source: Option<String>,
+    beside: &Path,
+    sources: &Sources,
+) -> Result<Option<names::Interface>, String> {
+    let interface = source.and_then(|source| names::Interface::from_clarity(&source));
+    // The `.json` beside the source types its results when it is the contract's interface,
+    // which holds `functions` (v0.15); without them, it gives the epoch and the version only.
+    let json = sources
+        .read(beside)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let typed = json
+        .as_ref()
+        .filter(|json| json.get("functions").is_some())
+        .map(names::Interface::from_contract_interface);
+    let interface = match (interface, typed) {
+        (_, Some(Err(e))) => Err(e),
+        (Some(interface), Some(Ok(typed))) => interface.typed_by(typed).map(Some),
+        (interface, _) => Ok(interface),
+    }?;
+    // Its version of Clarity, which the `.json` gives in both forms.
+    Ok(interface.map(|i| names::Interface {
+        clarity: json.as_ref().and_then(names::clarity_version),
+        ..i
+    }))
+}
+// The contracts of a build as a module that imports a contract or a trait is checked against
+// alone (v0.23, step 23k; modules.rs): those of the project by name, whose interface is that of
+// their Lucid, read later, and the dependencies with theirs. A dependency that cannot be read is
+// known by name only there: the build reports it, once.
+pub fn externals(
+    contracts: &[String],
+    deps: &[(String, PathBuf)],
+    sources: &Sources,
+) -> names::Externals {
+    let mut known = names::Externals::default();
+    for name in contracts {
+        known.contracts.insert(name.clone(), None);
+    }
+    for (id, path) in deps {
+        if names::provided(id).is_some() {
+            continue;
+        }
+        let beside = path.with_extension("json");
+        let interface = dependency(sources.read(path).ok(), &beside, sources);
+        known.contracts.insert(id.clone(), interface.ok().flatten());
+    }
+    known
+}
+// The contracts parsed, checked, lowered and linted against the contracts `known`, each with its
+// test files.
+pub fn analysed(parsed: Vec<Parsed>, mut known: names::Externals, version: u8) -> Vec<Analysed> {
     let typed = check_types(&parsed, &mut known);
     let mut analysed = vec![];
     for (p, typed) in parsed.into_iter().zip(typed) {
@@ -357,7 +391,7 @@ pub fn analyse(
             tested: p.tested.zip(merged),
         });
     }
-    Ok(analysed)
+    analysed
 }
 
 // What the test files of a contract give (v0.20): their forms and the interface of the simnet

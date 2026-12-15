@@ -2133,6 +2133,19 @@ impl<'a> Lower<'a> {
     // `trait` or in a `clarity` block, like any definition.
     fn trait_named(&self, n: &Name) -> Result<Option<String>> {
         if let Some(symbol) = self.globals.get(&n.text) {
+            // A trait that a copied function of a module names, brought without being imported
+            // (v0.23, step 23k): named by the copy only, as a hidden constant is.
+            if let (Origin::Hidden { from, by, kinds }, false) = (&symbol.origin, self.copying) {
+                return Err(Self::names_error(
+                    n,
+                    format!(
+                        "`{n}` is not imported: the imported {} `{by}` uses the {} {from}, \
+                         copied under this name. To name it, import the trait from its \
+                         contract, as that file does",
+                        kinds.1, kinds.0
+                    ),
+                ));
+            }
             if !n.exact && symbol.role == Role::Trait && symbol.lucid.as_ref() == Some(&n.text) {
                 return Ok(Some(n.text.clone()));
             }

@@ -337,17 +337,8 @@ impl<'a> Parser<'a> {
             if let Some(at) = abi {
                 return fail(at, "`@abi(kebab)` is written before `contract`");
             }
-            // A library: structs and constants, which other files import.
-            if let Some(import) = imports
-                .iter()
-                .find(|i| matches!(i.from, Source::Contract(_)))
-            {
-                return fail(
-                    import.at,
-                    "a file without `contract` imports the structs, constants and functions of \
-                     other files; a contract or a trait is imported by the contract that uses it",
-                );
-            }
+            // A library: structs, constants and functions, which other files import; since v0.23
+            // (step 23k) it imports contracts and traits as a contract does, for its functions.
             let mut attributes = attributes;
             let mut at = attributes_at;
             let mut from = from;

@@ -279,7 +279,7 @@ The examples hold such a library, [lib/Math.luc](../examples/lib/Math.luc): `min
 
 ### What a function of a module reads
 
-A function of a module reads its parameters and bindings, the constants, structs, type aliases and functions of its module and of the modules that it imports, and the standard library, `tx.sender`, `block.height` or `stx.transfer` included; in a copy, `contract.self` is the contract that holds it. Any contract may import the function, so the state of the contract is not among its names: the contract gives it as an argument, as `Exchange` gives `bps`.
+A function of a module reads its parameters and bindings, the constants, structs, type aliases and functions of its module and of the modules that it imports, the contracts and the traits that its module imports, and the standard library, `tx.sender`, `block.height` or `stx.transfer` included; in a copy, `contract.self` is the contract that holds it. Any contract may import the function, so the state of the contract is not among its names: the contract gives it as an argument, as `Exchange` gives `bps`.
 
 ```lucid file=lib/Fees.luc
 import { mul_div_up } from "./Math.luc";
@@ -326,9 +326,78 @@ What a module cannot know is refused in its functions:
 | Written in a function of a module | Refused, because |
 |---|---|
 | A name of the contract: a `state` variable, a map, a token, a function | The module does not know which contract imports it: the contract gives the value as an argument |
-| A call of a contract, `oracle.price(id)` | A module imports no contract: the contract makes the call and gives its result |
-| A type `Trait<I>` | A module imports no trait, for the same reason |
 | A `clarity { }` block | The compiler cannot check that its names are those of the module, not of the contract |
+
+### Calling a contract from a module
+
+A module imports a deployed contract as a contract does, before its declarations, and its functions call it. The copy calls the contract written out, as the contract's own call does:
+
+```lucid file=lib/Prices.luc
+// lib/Prices.luc: values at the price of the oracle.
+import oracle from .oracle;
+
+/// The value of `quantity` units of the asset `id`.
+fn value_of(id: uint, quantity: uint): uint {
+    return oracle.price(id) * quantity;
+}
+```
+
+```lucid file=Quotes.luc
+import { value_of } from "./lib/Prices.luc";
+
+contract Quotes {
+    readonly fn quote(id: uint, quantity: uint): uint {
+        return value_of(id, quantity);
+    }
+}
+```
+
+```clarity
+(define-private (value-of (id uint) (quantity uint))
+  (* (contract-call? .oracle price id) quantity))
+
+(define-read-only (quote (id uint) (quantity uint))
+  (value-of id quantity))
+```
+
+The contract must be one that the build knows, as for a contract's import: a contract of the project, a dependency, or one that [Clarinet provides](#the-contracts-that-clarinet-provides). Otherwise the import is refused at its name, in the module.
+
+### A trait as a parameter in a module
+
+A function of a module takes a trait that its module imports, `Trait<Sip010>`, and calls it. A contract that copies the function holds the `use-trait` of that trait once: under its own alias when it imports the same trait, under the alias of the module otherwise.
+
+```lucid file=lib/Balances.luc
+// lib/Balances.luc: balances in any SIP-010 token.
+import { sip_010_trait as Sip010 } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;
+
+/// The balance of `who` in `token`.
+fn balance_in(token: Trait<Sip010>, who: principal): Result<uint, uint> {
+    return token.get_balance(who);
+}
+```
+
+```lucid
+import { sip_010_trait as Fungible } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;
+import { balance_in } from "./lib/Balances.luc";
+
+contract Wallet {
+    public fn held(token: Trait<Fungible>): Result<uint, uint> {
+        return balance_in(token, tx.sender);
+    }
+}
+```
+
+```clarity
+(use-trait Fungible 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard.sip-010-trait)
+
+(define-private (balance-in (token <Fungible>) (who principal))
+  (contract-call? token get-balance who))
+
+(define-public (held (token <Fungible>))
+  (balance-in token tx-sender))
+```
+
+A call through a trait counts as a write for Clarity: a `readonly` function of the contract cannot call `balance_in`, and the error stands at that call. A trait that a copy brings is not in the scope of the contract, as a constant copied for a function is not: to name it in its own functions, the contract imports it.
 
 ### Checked alone, and in each copy
 
@@ -336,7 +405,9 @@ A module is checked on its own whenever a build reads it, and by `lucidc check l
 
 | Checked once, in the module | Checked in each copy |
 |---|---|
-| Its names, each body against the types that it declares, recursion, the `@error` list of each function | A call from a `readonly` function: a function that transfers STX is refused there |
+| Its names, the contracts and the traits that it imports, each body against the types that it declares, recursion, the `@error` list of each function | A call from a `readonly` function: a function that transfers STX or calls through a trait is refused there |
 | Each error once per build, at its line in the module | Its names against the contract's, the warnings, which `@allow` before `contract` silences, and Clarinet's validation |
+
+Alone, a module knows the contracts of the build: a dependency, or a contract that Clarinet provides, with the types of its functions; a contract of the project by its name only, its calls typed in each copy. `lucidc check lib/Prices.luc` takes the dependencies with `--dep`, as for a contract checked alone.
 
 A diagnostic of a copy stands at its line in the module, once, whatever the number of contracts that copy it.

@@ -47,7 +47,7 @@
 // Any other block (Clarity, diagnostics or text with no program before it or after a fragment,
 // shell commands, JSON) is not checked, and counted with its reason. The contracts a snippet calls or whose
 // traits it imports are given by docs/deps/*.clar (`--dep`), chosen by the names the snippet
-// writes.
+// writes, and those that the files without `contract` of the page that it imports write.
 //
 // Usage: node tests/docs.mjs [--list]   (--list prints each block and what was done with it)
 //        node tests/docs.mjs --programs   prints the programs it compiles, one JSON per line, and
@@ -178,8 +178,9 @@ try {
     const used = new Set();
     // The diagnostics of the hidden programs before the next one, which shows them all.
     let pending = '';
-    // The contracts of the page given with `file=`, by deployment name.
-    const contracts = [];
+    // The contracts of the page given with `file=`, by deployment name; its files without
+    // `contract`, by path.
+    const contracts = [], modules = [];
     // The files of the page are written first: any snippet of the page may import them, and
     // name its contracts.
     for (const b of all.filter(b => b.info === 'lucid' && b.attributes.file)) {
@@ -188,7 +189,19 @@ try {
       writeFileSync(path, b.text);
       const label = b.text.match(/^(?:@\S+\s+)*contract\s+(\w+)/m)?.[1];
       if (label) contracts.push({name: label.replace(/(?<!^)([A-Z])/g, '-$1').toLowerCase(), path: b.attributes.file, text: b.text});
+      else modules.push({path: b.attributes.file, text: b.text});
     }
+    // A text followed by those of the modules of the page that it imports, theirs included.
+    const reading = (text, seen = new Set()) => {
+      let out = text;
+      for (const m of modules) {
+        const file = m.path.split('/').pop();
+        if (seen.has(m.path) || !new RegExp(`from "[^"]*\\b${file.replace(/\./g, '\\.')}"`).test(text)) continue;
+        seen.add(m.path);
+        out += '\n' + reading(m.text, seen);
+      }
+      return out;
+    };
     for (const [index, b] of all.entries()) {
       if (used.has(index)) continue;
       const where = `${page}:${b.line}`;
@@ -284,11 +297,11 @@ try {
       const mode = b.attributes['doc-comments'];
       const emission = mode ? ['--doc-comments', mode] : [];
       if (programs) {
-        const program = {where, name, refused: b.kind === 'error', args: [...emission, ...dependencies(b.text, others)], files: snapshot(workspace)};
+        const program = {where, name, refused: b.kind === 'error', args: [...emission, ...dependencies(reading(b.text), others)], files: snapshot(workspace)};
         console.log(JSON.stringify(program));
         continue;
       }
-      const run = spawnSync(compiler, [name, '--clarinet', clarinet, ...format, ...emission, ...dependencies(b.text, others)], {cwd: workspace, encoding: 'utf8'});
+      const run = spawnSync(compiler, [name, '--clarinet', clarinet, ...format, ...emission, ...dependencies(reading(b.text), others)], {cwd: workspace, encoding: 'utf8'});
       const problem = message => failures.push(`${where}: ${message}`);
       if (b.hidden) counts.hidden++;
       if (b.kind === 'error') {
@@ -316,7 +329,7 @@ try {
         }
       } else if (shown && shown.info === 'markdown') {
         counts.references++;
-        const doc = spawnSync(compiler, ['doc', name, ...dependencies(b.text, others)], {cwd: workspace, encoding: 'utf8'});
+        const doc = spawnSync(compiler, ['doc', name, ...dependencies(reading(b.text), others)], {cwd: workspace, encoding: 'utf8'});
         if (doc.status !== 0 || doc.stdout !== shown.text) problem(`the reference (line ${shown.line}) is not what \`lucidc doc\` writes:\n--- shown:\n${shown.text}--- produced:\n${doc.stdout}${doc.stderr}`);
       } else if (shown) {
         counts.diagnostics++;

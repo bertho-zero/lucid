@@ -1,0 +1,44 @@
+import { sip_010_trait as Sip010 } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;
+
+// A SIP-010 token that only the deployer mints.
+contract Coin implements Sip010 {
+    token coin: Fungible;
+    const OWNER = tx.sender;
+    const ERR_OWNER_ONLY = err(100);
+    const ERR_NOT_OWNER = err(101);
+
+    readonly fn get_balance(who: principal): Result<uint, uint> {
+        return ok(coin.balance_of(who));
+    }
+    readonly fn get_total_supply(): Result<uint, uint> {
+        return ok(coin.total_supply());
+    }
+    readonly fn get_name(): Result<Ascii<32>, uint> {
+        return ok("Coin");
+    }
+    readonly fn get_symbol(): Result<Ascii<32>, uint> {
+        return ok("COIN");
+    }
+    readonly fn get_decimals(): Result<uint, uint> {
+        return ok(6);
+    }
+    readonly fn get_token_uri(): Result<Utf8<256>?, uint> {
+        return ok(none);
+    }
+
+    public fn mint(amount: uint, recipient: principal): Result<bool, uint> {
+        require(tx.sender == OWNER, ERR_OWNER_ONLY);
+        return coin.mint(amount, recipient);
+    }
+
+    public fn transfer(
+        amount: uint,
+        sender: principal,
+        recipient: principal,
+        memo: Buff<34>?,
+    ): Result<bool, uint> {
+        require(tx.sender == sender, ERR_NOT_OWNER);
+        coin.transfer(amount, sender, recipient)?;
+        return ok(true);
+    }
+}

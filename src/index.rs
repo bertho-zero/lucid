@@ -503,7 +503,11 @@ impl Walker<'_> {
             }
             Use(n, _) => {
                 self.declare(n, true);
-                self.record(n.at, n.at, n.end(), "trait", &n.text, d);
+                // A trait brought for a copied function of a module (v0.23, step 23k) is named
+                // in the module, where its import is.
+                if !hidden {
+                    self.record(n.at, n.at, n.end(), "trait", &n.text, d);
+                }
             }
             Struct(name, _) => {
                 self.types.entry(name.clone()).or_insert(d.at);

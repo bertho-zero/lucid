@@ -1,4 +1,4 @@
-// A trait parameter, refused in a function of a module.
+// A trait that the module does not import, refused in a function of a module.
 fn read(source: Trait<Reader>): uint {
     return 1u;
 }

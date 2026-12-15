@@ -1,0 +1,10 @@
+// A trait that a copied function brings with it is not in the scope of the contract.
+// --dep traits=../lib/traits.clar
+// expected 7:31: error: `Reader` is not imported: the imported function `read_from` uses the trait `Reader` of `TraitCall.luc` (line 2), copied under this name. To name it, import the trait from its contract, as that file does
+import { read_from } from "./functions/TraitCall.luc";
+
+contract Probe {
+    public fn f(source: Trait<Reader>): Result<uint, uint> {
+        return read_from(source);
+    }
+}

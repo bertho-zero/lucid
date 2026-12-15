@@ -1,0 +1,20 @@
+import oracle from 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.oracle;
+import { sip_010_trait as Fungible } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;
+import coin from .coin;
+import { value_of, worth } from "./lib/Feed.luc";
+
+// The contract imports the oracle and the trait that the module imports: one `use-trait`, under
+// its own alias.
+contract Desk {
+    readonly fn quote(amount: uint): uint {
+        return value_of(amount);
+    }
+
+    readonly fn price(): uint {
+        return oracle.get_price();
+    }
+
+    public fn holdings(token: Trait<Fungible>, who: principal): Result<uint, uint> {
+        return worth(token, coin, who);
+    }
+}

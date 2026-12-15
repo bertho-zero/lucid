@@ -37,6 +37,11 @@ import { temporaryFolder } from './temporary.mjs';
 //      a function that no contract imports, whenever a build reads the module.
 //   5. The library of the examples, examples/lib/Math.luc (step 23j): `min`, `max`, `div_up`,
 //      `mul_div_down` and `mul_div_up` in simnet against a model in BigInt, their aborts included.
+//   6. Calls and traits in the functions of a module (step 23k): modules/calls, a module that
+//      imports a dependency (its `.clar` and its interface) and the SIP-010 trait, its functions
+//      copied into a contract that imports the same contract and the same trait, and into one
+//      that imports neither, which holds the trait hidden; built, called in simnet against a token
+//      of the project; the module checked alone, with and without the dependency.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const compiler = resolve(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = process.env.CLARINET?.includes('/') ? resolve(process.env.CLARINET) : (process.env.CLARINET || 'clarinet');
@@ -436,12 +441,61 @@ try {
       modelled += cases.length;
     }
   }
+  // 6. Calls and traits in the functions of a module.
+  {
+    const project = join(tmp, 'calls'), feed = join(project, 'lib', 'Feed.luc');
+    cpSync(join(root, 'tests', 'modules', 'calls'), project, { recursive: true });
+    const oracle = 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.oracle';
+    const sip010 = "'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard.sip-010-trait";
+    const manifest = run(['build', '--manifest', join(project, 'lucid.json'), '--epoch', '4.1', '--deny-warnings']);
+    const contracts = join(dirname(manifest), 'contracts');
+    const desk = compact(text(join(contracts, 'desk.clar'))), ledger = compact(text(join(contracts, 'ledger.clar')));
+    // `desk` imports the trait as `Fungible`: one `use-trait`, which the copies name; the oracle is
+    // called written out, from the copy as from the contract.
+    assert.ok(desk.startsWith(`(use-trait Fungible ${sip010}) (define-private (value-of (amount uint)) ` +
+      `(* (contract-call? '${oracle} get-price) amount)) (define-private (balance-in (token <Fungible>) (who principal)) ` +
+      '(contract-call? token get-balance who)) (define-private (worth (token <Fungible>) (trusted principal) (who principal)) ' +
+      '(begin (asserts! (is-eq (contract-of token) trusted) (err u403))'), desk);
+    assert.equal(desk.split('(use-trait ').length, 2, desk);
+    assert.ok(desk.includes(`(define-read-only (price) (contract-call? '${oracle} get-price))`), desk);
+    // `ledger` imports neither: the trait comes with `balance_in`, under its alias in the module.
+    assert.equal(ledger.trim(), `(use-trait Sip010 ${sip010}) (define-private (balance-in (token <Sip010>) (who principal)) ` +
+      '(contract-call? token get-balance who)) (define-public (mine) (balance-in .coin tx-sender))', ledger);
+    const vm = await initSimnet(manifest, true);
+    const coin = Cl.contractPrincipal(vm.deployer, 'coin');
+    const read = (contract, method, args) => vm.callReadOnlyFn(contract, method, args, vm.deployer).result;
+    const call = (contract, method, args) => vm.callPublicFn(contract, method, args, vm.deployer).result;
+    assert.deepEqual(call('coin', 'mint', [Cl.uint(500), Cl.standardPrincipal(vm.deployer)]), Cl.ok(Cl.bool(true)));
+    assert.deepEqual(read('desk', 'quote', [Cl.uint(3)]), Cl.uint(300));
+    assert.deepEqual(call(oracle, 'set-price', [Cl.uint(7)]), Cl.ok(Cl.bool(true)));
+    assert.deepEqual(read('desk', 'quote', [Cl.uint(3)]), Cl.uint(21));
+    assert.deepEqual(read('desk', 'price', []), Cl.uint(7));
+    assert.deepEqual(call('desk', 'holdings', [coin, Cl.standardPrincipal(vm.deployer)]), Cl.ok(Cl.uint(3500)));
+    assert.deepEqual(call('ledger', 'mine', []), Cl.ok(Cl.uint(500)));
+    // The module checked alone: the dependency named by its id, known by name only without it,
+    // typed with it; a contract of the same deployer, unknown out of the build, at its import.
+    const alone = args => spawnSync(compiler, ['check', feed, ...args], options);
+    const dep = ['--dep', `${oracle}=${join(project, 'deps', oracle + '.clar')}`];
+    for (const args of [[], dep]) assert.deepEqual([alone(args).status, alone(args).stderr], [0, ''], args.join(' '));
+    const library = text(feed);
+    writeFileSync(feed, library.replace('return oracle.get_price() * amount;', 'return oracle.get_price() > amount;'));
+    const typed = alone(dep);
+    assert.equal(typed.status, 1, typed.stderr);
+    assert.match(typed.stderr, new RegExp(`^${feed}:7:12: error: return type: \`value_of\` is declared to return uint, but this value is of type bool`), typed.stderr);
+    writeFileSync(feed, library.replace(`import oracle from '${oracle};`, 'import oracle from .feed;'));
+    const unknown = check(['build', '--manifest', join(project, 'lucid.json')], /error: /);
+    assert.deepEqual(unknown.split('\n').filter(l => / error: /.test(l)),
+      [`${feed}:2:21: error: unknown contract \`feed\`: neither a contract of the project nor a dependency of this name; available names: coin, desk, ledger. ` +
+        'A dependency is declared with --dep NAME=file.clar or in `dependencies` of the manifest'], unknown);
+    writeFileSync(feed, library);
+  }
   console.log(`Modules · structs and constants shared and copied in order, contracts imported by name (read-only call ` +
     `from a readonly function, ==, trait argument), traits implemented, --dep File.luc, recompilation, cycles, ` +
     `unused imports and doc comments of a library · ${refused} forms refused at the exact position (modules/invalid) · ` +
     `functions of a module copied once into two contracts, called in simnet, a warning and an error of a copy in the module · ` +
     `the module checked alone, an error of a function imported under two names once, one of a function not imported · ` +
-    `the library of the examples against its model on ${modelled} calls`);
+    `the library of the examples against its model on ${modelled} calls · ` +
+    `a module that calls a dependency and takes a SIP-010 trait, copied into a contract that imports both and one that imports neither, in simnet`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

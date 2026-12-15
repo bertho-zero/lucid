@@ -2382,8 +2382,9 @@ pub const ON_DECLARATIONS: &[&str] = &[
 // lint whose Clarity has no Lucid range. The closest `@allow(clarinet:<lint>)` silences it:
 // before the statements that hold it, the declaration (a function, a constant…), `contract`;
 // one that silences nothing is `unused-allow`, as for the warnings of Lucid. Not relayed:
-// `unused_const` for an imported constant, which `unused-import` reports, and the claim of `noop`
-// that `(- x)` has no effect (it is the opposite of `x`, which `-x` writes).
+// `unused_const` for an imported constant, which `unused-import` reports, `unused_trait` for a
+// trait brought hidden for a copied function of a module, and the claim of `noop` that `(- x)`
+// has no effect (it is the opposite of `x`, which `-x` writes).
 pub fn relay(
     module: &Module,
     program: &crate::clarity::Document,
@@ -2434,6 +2435,11 @@ pub fn relay(
         if let Some((d, ..)) = declared {
             // `unused-import` reports an imported constant that the contract never uses.
             if lint.lint == "unused_const" && matches!(d.origin, Origin::Imported { .. }) {
+                continue;
+            }
+            // A trait that a copied function of a module brings, not imported by the contract
+            // (v0.23, step 23k): the contract has no import to change.
+            if lint.lint == "unused_trait" && matches!(d.origin, Origin::Hidden { .. }) {
                 continue;
             }
         }

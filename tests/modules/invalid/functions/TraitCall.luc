@@ -1,0 +1,6 @@
+// A call through a trait in a function of a module: a write, which a copy is checked for.
+import { reader as Reader } from .traits;
+
+fn read_from(source: Trait<Reader>): Result<uint, uint> {
+    return source.read(7u);
+}

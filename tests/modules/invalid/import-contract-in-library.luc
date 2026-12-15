@@ -1,6 +1,6 @@
-// A library imports from files only.
+// A module imports a contract and its traits as a contract does: a trait that the contract defines.
 // --dep traits=../lib/traits.clar
-// expected 4:1: error: a file without `contract` imports the structs, constants and functions of other files; a contract or a trait is imported by the contract that uses it
-import traits from .traits;
+// expected functions/Imports.luc:2:10: error: `writer` is absent from the traits of `.traits`; available names: reader
+import { write } from "./functions/Imports.luc";
 
-struct Order { id: uint }
+contract Probe {}

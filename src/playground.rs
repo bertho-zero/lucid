@@ -1160,6 +1160,11 @@ fn run_module(input: Input) -> (Vec<serde_json::Value>, Vec<Diagnostic>) {
     }
     let file = PathBuf::from(&input.file);
     modules.sources.open(&file, input.source);
+    // The contracts that it calls (v0.23, step 23k), as `lucidc check Math.luc --dep` gives them.
+    let (lucid, deps): (Vec<_>, Vec<_>) = (input.dependencies.into_iter())
+        .map(|d| (d.name, PathBuf::from(d.file)))
+        .partition(|(_, path)| path.extension().is_some_and(|e| e == "luc"));
+    crate::known_to_modules(&mut modules, lucid.iter().map(|(n, _)| n), &deps);
     match crate::module_warnings(&file, &mut modules) {
         Ok(warnings) => (vec![], warnings),
         Err(failure) => (vec![], failure.0),

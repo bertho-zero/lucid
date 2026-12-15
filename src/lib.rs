@@ -821,10 +821,10 @@ fn module_alone(options: &FileOptions) -> std::result::Result<bool, Failure> {
         .ok()
         .and_then(|text| parser::Parser::parse_partial(&text).0)
         .is_some_and(|m| m.library);
-    if library && (options.name.is_some() || !options.deps.is_empty()) {
+    if library && options.name.is_some() {
         return Err(Stage::Cli.fail(format!(
-            "{} has no `contract`: it is checked alone, without --contract-name and --dep, which \
-             name a contract and the contracts it calls",
+            "{} has no `contract`: it is checked alone, without --contract-name, which names a \
+             contract; --dep gives the contracts that it calls",
             options.input.display()
         )));
     }
@@ -838,6 +838,10 @@ fn module_alone(options: &FileOptions) -> std::result::Result<bool, Failure> {
 fn checked_module(options: &FileOptions) -> Result<Vec<Diagnostic>, Failure> {
     let mut modules = modules::Modules::default();
     modules.emission = options.emission;
+    // The contracts that it calls, given as a contract checked alone gives them (v0.23, step 23k).
+    let (lucid, deps): (Vec<_>, Vec<_>) = (options.deps.iter().cloned())
+        .partition(|(_, path)| path.extension().is_some_and(|e| e == "luc"));
+    known_to_modules(&mut modules, lucid.iter().map(|(n, _)| n), &deps);
     module_warnings(&options.input, &mut modules)
 }
 // The file without `contract` at `input` read through `modules` and checked alone; its warnings.
@@ -1063,6 +1067,17 @@ fn compile_input(
     let contracts = compile(parsed, &deps, version, None, modules, 1)?;
     Ok((contracts, deps, lucid))
 }
+// The contracts of a build given to the modules that it reads (v0.23, step 23k): those written in
+// Lucid by name, and the Clarity dependencies, which a module that imports a contract or a trait
+// is checked against.
+fn known_to_modules<'a>(
+    modules: &mut modules::Modules,
+    lucid: impl Iterator<Item = &'a String>,
+    deps: &[(String, PathBuf)],
+) {
+    modules.contracts = lucid.cloned().collect();
+    modules.dependencies = deps.to_vec();
+}
 // The input of `lucidc FILE.luc` and the contracts of its `--dep` read, the input first; its
 // Clarity dependencies and its Lucid ones.
 fn read_input(
@@ -1073,13 +1088,24 @@ fn read_input(
     modules: &mut modules::Modules,
 ) -> Result<(Vec<Parsed>, Dependencies, Dependencies), Failure> {
     modules.emission = emission;
-    let mut loaded = vec![Parsed::load(input.to_owned(), name, modules, Stage::Cli)];
     // `--dep NAME=File.luc`: a Lucid contract the input calls, compiled and validated with
     // it, under the deployment name NAME. Only the input is written. Each one is read even when
     // another fails (v0.14).
     let (lucid, deps): (Vec<_>, Vec<_>) = deps
         .into_iter()
         .partition(|(_, path)| path.extension().is_some_and(|e| e == "luc"));
+    // The input by its name, which its label gives when no name is given.
+    let label = name.clone().or_else(|| {
+        let source = modules.sources.read(input).ok()?;
+        let module = parser::Parser::parse_partial(&source).0?;
+        (!module.library).then(|| names::label(&module.name.text))
+    });
+    known_to_modules(
+        modules,
+        label.iter().chain(lucid.iter().map(|(n, _)| n)),
+        &deps,
+    );
+    let mut loaded = vec![Parsed::load(input.to_owned(), name, modules, Stage::Cli)];
     for (dependency, path) in &lucid {
         if dependency.contains('.') {
             let refusal = Diagnostic::error(
@@ -5635,8 +5661,6 @@ contract Sample {
              "imports are written at the top of the file, before `contract`"),
             ("struct Quote { a: uint } import { X } from \"./a.luc\";", "import {",
              "imports are written at the top of the file, before the declarations"),
-            ("import coin from .clarity_coin; struct Quote { a: uint }", "import coin",
-             "a file without `contract` imports the structs, constants and functions of other files"),
             ("struct Quote { a: uint } contract Example {}", "contract Example",
              "`contract` after declarations"),
             ("state total: uint = 0u;", "state", "a file without `contract` declares structs, constants and functions, for other files to import; a state variable belongs to a contract"),
@@ -5897,15 +5921,140 @@ fn quote(amount: uint): uint { return fee(amount, 30u) + up(amount, 1u, 3u); }
             "{warnings:?}"
         );
     }
+    // A module that calls a deployed contract and takes a trait (v0.23, step 23k).
+    const FEED: &str = "import oracle from 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.oracle;
+import { sip_010_trait as Sip010 } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;
+const ORACLE = 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.oracle;
+fn price(): uint { return oracle.get_price(); }
+fn balance(t: Trait<Sip010>): Result<uint, uint> { return t.get_balance(tx.sender); }
+fn issuer(t: Trait<Sip010>): principal { return contract.of(t); }
+fn reset(): Result<bool, uint> { return ORACLE.set_price(1u); }
+";
+    #[test]
+    fn a_function_of_a_module_calls_contracts_and_takes_traits() {
+        const SIP010: &str =
+            "'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard.sip-010-trait";
+        let compiled = |main: &str, others: &[(&str, &str)]| {
+            let mut all = vec![("lib/Feed.luc", FEED), ("main.luc", main)];
+            all.extend_from_slice(others);
+            let (code, warnings) = files(&all, "main.luc").unwrap();
+            (
+                code.split_whitespace().collect::<Vec<_>>().join(" "),
+                warnings,
+            )
+        };
+        // The contract imports the same trait: the copy names it by the contract's alias, one
+        // `use-trait`; the oracle is called written out, as from the contract.
+        let (code, warnings) = compiled(
+            "import { sip_010_trait as Fungible } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;
+            import { price, balance, issuer } from \"./lib/Feed.luc\";
+            contract Example {
+                readonly fn p(): uint { return price(); }
+                public fn b(t: Trait<Fungible>): Result<uint, uint> { return balance(t); }
+                public fn i(t: Trait<Fungible>): Result<principal, uint> { return ok(issuer(t)); }
+            }",
+            &[],
+        );
+        assert!(
+            code.starts_with(&format!("(use-trait Fungible {SIP010}) (define-private (price) (contract-call? 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.oracle get-price)) (define-private (balance (t <Fungible>)) (contract-call? t get-balance tx-sender)) (define-private (issuer (t <Fungible>)) (contract-of t))")),
+            "{code}"
+        );
+        assert_eq!(code.matches("(use-trait ").count(), 1, "{code}");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        // It imports none: the trait comes hidden, under the alias of the module; two modules that
+        // import it under two aliases give one `use-trait`, the first.
+        let other = "import { sip_010_trait as Token } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;\nfn supply(t: Trait<Token>): Result<uint, uint> { return t.get_total_supply(); }\n";
+        let (code, _) = compiled(
+            "import { balance } from \"./lib/Feed.luc\";
+            import { supply } from \"./lib/Other.luc\";
+            contract Example {
+                public fn b(): Result<uint, uint> { return ok(balance(.coin)? + supply(.coin)?); }
+            }",
+            &[("lib/Other.luc", other)],
+        );
+        assert!(
+            code.starts_with(&format!(
+                "(use-trait Sip010 {SIP010}) (define-private (balance (t <Sip010>))"
+            )),
+            "{code}"
+        );
+        assert!(
+            code.contains("(define-private (supply (t <Sip010>))"),
+            "{code}"
+        );
+        assert_eq!(code.matches("(use-trait ").count(), 1, "{code}");
+        // What only a copy says, at its place in the contract.
+        for (main, message) in [
+            ("import { sip_010_trait as F } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard; import { balance } from \"./lib/Feed.luc\"; contract Example { readonly fn f(t: Trait<F>): Result<uint, uint> { return balance(t); } }",
+             "`balance` (line 1) calls a contract through a trait at line 5 of `Feed.luc`, but `f` is declared readonly"),
+            ("import { reset } from \"./lib/Feed.luc\"; contract Example { readonly fn f(): bool { return reset().is_ok(); } }",
+             "`reset` (line 1) calls `'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.oracle` through constant `ORACLE` at line 7 of `Feed.luc`, but `f` is declared readonly"),
+            ("import { balance } from \"./lib/Feed.luc\"; contract Example { public fn f(t: Trait<Sip010>): Result<uint, uint> { return balance(t); } }",
+             "`Sip010` is not imported: the imported function `balance` uses the trait `Sip010` of `Feed.luc` (line 2), copied under this name. To name it, import the trait from its contract, as that file does"),
+            ("import { nft_trait as Sip010 } from 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait; import { balance } from \"./lib/Feed.luc\"; contract Example { public fn f(t: Trait<Sip010>): Result<uint, uint> { return ok(1u); } }",
+             "the trait `Sip010` of `Feed.luc` (line 2), copied because the imported function `balance` uses it, takes the Clarity name `Sip010`, already held by the imported trait `Sip010` (line 1); import `Sip010` under another name with `as`"),
+        ] {
+            let error = files(&[("lib/Feed.luc", FEED), ("main.luc", main)], "main.luc").unwrap_err();
+            assert!(error.contains(message), "{main}\n{error}");
+        }
+        // A contract or a trait that no function names: `unused-import`, in the module.
+        let unused = FEED.replace("fn price(): uint { return oracle.get_price(); }", "");
+        let unused = unused
+            .replace("t: Trait<Sip010>", "t: principal")
+            .replace("t.get_balance(tx.sender)", "ok(1u)")
+            .replace("contract.of(t)", "t");
+        let (_, warnings) = compiled("import { reset } from \"./lib/Feed.luc\"; contract Example { public fn f(): Result<bool, uint> { return reset(); } }", &[("lib/Feed.luc", &unused)]);
+        let first: Vec<&str> = warnings.iter().filter_map(|w| w.lines().next()).collect();
+        assert_eq!(
+            first,
+            [
+                "lib/Feed.luc:1:8: warning[unused-import]: `oracle` is imported and never used; remove it from the import",
+                "lib/Feed.luc:2:27: warning[unused-import]: `Sip010` is imported and never used; remove it from the import",
+            ]
+        );
+    }
+    // Clarinet's `unused_trait` on the `use-trait` of a trait brought hidden for a copy is not
+    // relayed: the contract has no import to change; on a trait that it imports, it is.
+    #[test]
+    fn unused_trait_is_not_relayed_for_a_trait_brought_for_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("lib")).unwrap();
+        fs::write(dir.path().join("lib/Feed.luc"), FEED).unwrap();
+        for (main, alias, relayed) in [
+            ("import { balance } from \"./lib/Feed.luc\"; contract Example { public fn b(): Result<uint, uint> { return balance(.coin); } }", "Sip010", false),
+            ("import { sip_010_trait as Fungible } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard; import { balance } from \"./lib/Feed.luc\"; contract Example { public fn b(): Result<uint, uint> { return balance(.coin); } }", "Fungible", true),
+        ] {
+            let path = dir.path().join("main.luc");
+            fs::write(&path, main).unwrap();
+            let module = modules::Modules::default().contract(&path, main).unwrap();
+            let typed = typer::check(&module, None);
+            let built = lower::lower(&module.source, 7, &module, None, &typed).unwrap();
+            let text = &built.program.text;
+            let at = text.find("(use-trait").unwrap();
+            let line = text[..at].matches('\n').count() + 1;
+            let lint = lint::Relayed {
+                lint: "unused_trait".into(),
+                message: format!("imported trait `{alias}` only appears in private functions, so cannot be used"),
+                suggestion: None,
+                line,
+                column: 1,
+                end_line: line,
+                end_column: 10,
+            };
+            let found = lint::relay(&module, &built.program, "example", &[lint]);
+            assert_eq!(found.len(), usize::from(relayed), "{main}");
+        }
+    }
     #[test]
     fn a_function_of_a_module_reads_the_names_of_its_module_only() {
         for (lib, message) in [
             ("fn f(a: uint): uint { return a + total; }", "lib/M.luc:1:34: error: unknown value `total`"),
             ("fn f(a: uint): uint { return helpr(a); }\nfn helper(a: uint): uint { return a; }", "lib/M.luc:1:30: error: unknown function `helpr`; close name: function `helper` (line 2)"),
             ("fn f(a: uint): uint { return clarity<uint> { (+ a u1) }; }", "lib/M.luc:1:30: error: a `clarity` block is not available in a function of a module"),
-            ("fn f(a: uint): Result<bool, uint> { return .coin.transfer(a); }", "lib/M.luc:1:44: error: a call of a contract is not available in a function of a module"),
-            ("const COIN = .coin;\nfn f(a: uint): Result<bool, uint> { return COIN.transfer(a); }", "lib/M.luc:2:44: error: a call of a contract is not available in a function of a module"),
-            ("fn f(t: Trait<Reader>): uint { return 1u; }", "lib/M.luc:1:9: error: `Trait<…>` is not available in a function of a module"),
+            // A contract that the build knows, a trait that the module imports (v0.23, step 23k).
+            ("fn f(a: uint): Result<bool, uint> { return .coin.transfer(a); }", "lib/M.luc:1:45: error: unknown contract `coin`: neither a contract of the project nor a dependency of this name"),
+            ("import coin from .coin;\nfn f(a: uint): Result<bool, uint> { return coin.transfer(a); }", "lib/M.luc:1:19: error: unknown contract `coin`"),
+            ("fn f(t: Trait<Reader>): uint { return 1u; }", "lib/M.luc:1:15: error: unknown trait `Reader`"),
             ("const OWNER = tx.sender;\nfn f(): principal { return OWNER; }", "lib/M.luc:2:28: error: the constant `OWNER` cannot be copied with the function: its value is not fixed"),
             ("fn f(): uint { return 1u; }\nfn f(): uint { return 2u; }", "lib/M.luc:2:4: error: duplicate name `f`: the function `f` (line 1) already has it"),
             ("@allow(unused-binding)\nfn f(): uint { return 1u; }", "lib/M.luc:1:1: error: `@allow(…)` is written before an import in a file without `contract`"),

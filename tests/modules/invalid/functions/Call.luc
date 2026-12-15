@@ -1,4 +1,4 @@
-// A call of a contract, refused in a function of a module.
+// A call of a contract that the build does not know, refused at its place in the module.
 fn pay(amount: uint): Result<bool, uint> {
     return .coin.transfer(amount);
 }

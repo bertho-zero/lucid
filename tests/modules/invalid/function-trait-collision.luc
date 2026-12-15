@@ -1,0 +1,11 @@
+// A trait that a copied function brings with it takes its alias in the contract.
+// --dep traits=../lib/traits.clar
+// expected 5:10: error: the trait `Reader` of `TraitCall.luc` (line 2), copied because the imported function `read_from` uses it, takes the Clarity name `Reader`, already held by the imported trait `Reader` (line 4); import `Reader` under another name with `as`
+import { sip_010_trait as Reader } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;
+import { read_from } from "./functions/TraitCall.luc";
+
+contract Probe {
+    public fn f(token: Trait<Reader>): Result<uint, uint> {
+        return token.get_balance(tx.sender);
+    }
+}

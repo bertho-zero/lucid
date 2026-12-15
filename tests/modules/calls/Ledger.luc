@@ -1,0 +1,8 @@
+import { balance_in } from "./lib/Feed.luc";
+
+// The trait of `balance_in` comes with it, which only that private copy names.
+contract Ledger {
+    public fn mine(): Result<uint, uint> {
+        return balance_in(.coin, tx.sender);
+    }
+}

@@ -1,5 +1,5 @@
-// A call of a contract in a function of a module.
-// expected functions/Call.luc:3:12: error: a call of a contract is not available in a function of a module: a module imports no contract; call it from the contract that imports the function, and give the result as an argument
+// A call of a contract in a function of a module: a contract that the build knows.
+// expected functions/Call.luc:3:13: error: unknown contract `coin`: neither a contract of the project nor a dependency of this name; available names: probe. A dependency is declared with --dep NAME=file.clar or in `dependencies` of the manifest
 import { pay } from "./functions/Call.luc";
 
 contract Probe {}

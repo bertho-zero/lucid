@@ -2719,6 +2719,89 @@ mod tests {
     // the declaration in the module, the definition leads there, the signature help and the
     // completion of an import read it; in the module, its functions are no private functions, and
     // a module given alone is checked alone.
+    // A module that imports a contract and a trait (v0.23, step 23k): in the module, the hover
+    // and the definition of each, the completion of the contract's functions; in a contract, the
+    // signature of a function that takes the trait.
+    #[test]
+    fn a_module_that_calls_a_contract_answers_as_a_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            path
+        };
+        write(
+            "lucid.json",
+            r#"{"contracts": [{"name": "desk", "source": "Desk.luc"}],
+                "dependencies": [{"name": "oracle", "source": "deps/oracle.clar"}]}"#,
+        );
+        write("deps/oracle.clar", "(define-read-only (get-price) u100)\n");
+        let feed = "import oracle from .oracle;\nimport { sip_010_trait as Sip010 } from \
+                    'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;\n\nfn \
+                    price(): uint {\n    return oracle.get_price();\n}\n\nfn balance(t: \
+                    Trait<Sip010>): Result<uint, uint> {\n    return t.get_balance(tx.sender);\n}\n";
+        let feed_path = write("lib/Feed.luc", feed);
+        let text = "import { price, balance } from \"./lib/Feed.luc\";\n\ncontract Desk {\n    \
+                    readonly fn p(): uint {\n        return price();\n    }\n\n    public fn \
+                    b(): Result<uint, uint> {\n        return balance(.oracle);\n    }\n}\n";
+        let desk = write("Desk.luc", text);
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
+        client.notify("textDocument/didOpen", opened(&desk, text));
+        let found = client.diagnostics(&desk, |_| true);
+        assert!(found.is_empty(), "{found:?}");
+        let hover = |client: &mut Client, path: &Path, text: &str, needle: &str, nth: usize| {
+            let found = client.request("textDocument/hover", at(path, text, needle, nth, 1));
+            found["contents"]["value"].as_str().unwrap_or("").to_owned()
+        };
+        assert_eq!(
+            hover(&mut client, &desk, text, "balance(.", 0),
+            "```lucid\nfn balance(t: Trait<Sip010>): Result<uint, uint>\n```\n\nFrom `./lib/Feed.luc`."
+        );
+        client.notify("textDocument/didOpen", opened(&feed_path, feed));
+        let found = client.diagnostics(&feed_path, |_| true);
+        assert!(found.is_empty(), "{found:?}");
+        let in_feed = |client: &mut Client, needle: &str, nth: usize| {
+            hover(client, &feed_path, feed, needle, nth)
+        };
+        // As in a contract that imports them.
+        assert_eq!(
+            in_feed(&mut client, "oracle.get", 0),
+            "```lucid\ncontract .oracle\n```"
+        );
+        assert_eq!(
+            in_feed(&mut client, "get_price", 0),
+            "```clarity\n(define-read-only (get-price) u100)\n```"
+        );
+        assert_eq!(
+            in_feed(&mut client, "Sip010>", 0),
+            "```lucid\ntrait Sip010\n```"
+        );
+        let definition = |client: &mut Client, needle: &str| {
+            place(&client.request(
+                "textDocument/definition",
+                at(&feed_path, feed, needle, 0, 1),
+            ))
+        };
+        assert_eq!(
+            definition(&mut client, "oracle.get"),
+            ("oracle.clar".to_owned(), 1, 1)
+        );
+        assert_eq!(
+            definition(&mut client, "get_price"),
+            ("oracle.clar".to_owned(), 1, 20)
+        );
+        let found = client.request(
+            "textDocument/completion",
+            at(&feed_path, feed, "get_price", 0, 0),
+        );
+        let labels: Vec<String> = (found.as_array().unwrap().iter())
+            .map(|i| i["label"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(labels, ["get_price"]);
+        client.stop();
+    }
+
     #[test]
     fn a_module_of_functions_answers_as_a_contract() {
         let dir = tempfile::tempdir().unwrap();

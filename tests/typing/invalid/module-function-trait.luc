@@ -1,0 +1,11 @@
+// A function of a module that calls a contract through a trait, called from a readonly function.
+// --dep traits=../../modules/lib/traits.clar
+// expected 9:16: error: `read_from(source)` writes: `read_from` (line 5) calls a contract through a trait at line 5 of `TraitCall.luc`, but `f` is declared readonly: a readonly function writes nothing, and Clarity counts a call through a trait as a write: the contract called is only known when the function runs. Declare it `public` or `private`
+import { reader as Reader } from .traits;
+import { read_from } from "../../modules/invalid/functions/TraitCall.luc";
+
+contract Probe {
+    readonly fn f(source: Trait<Reader>): Result<uint, uint> {
+        return read_from(source);
+    }
+}

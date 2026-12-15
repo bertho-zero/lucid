@@ -1,10 +1,11 @@
 // Imports of files (v0.12). Any `.luc` file is a module: it shares its structs and its pure
 // constants with the files that import them, `import { Quote, ERR_X } from "./Sale.luc";`.
 // A file without `contract` (a library) holds only these and, since v0.23 (step 23h), functions,
-// `fn name(…): T { … }`, which each contract that imports one copies as a private function; a
-// contract file shares its structs and its constants. The functions of a contract, its state,
-// maps, tokens and traits are never imported from a file: they belong to a deployed contract,
-// imported by its name (`import coin from .clarity_coin;`, parser.rs).
+// `fn name(…): T { … }`, which each contract that imports one copies as a private function, and
+// which call the contracts and take the traits that it imports (step 23k); a contract file shares
+// its structs and its constants. The functions of a contract, its state, maps, tokens and traits
+// are never imported from a file: they belong to a deployed contract, imported by its name
+// (`import coin from .clarity_coin;`, parser.rs).
 use crate::diagnostics::Stage;
 use crate::docs::{self, Mode};
 use crate::{ast::*, diagnostic, diagnostic_on, failure, parser::Parser, syntax, Failure};
@@ -13,6 +14,29 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 type FileResult<T> = std::result::Result<T, Failure>;
+// The constants of a file, each shared or refused with why.
+type Values = BTreeMap<String, std::result::Result<Rc<Shared>, String>>;
+// A trait by the contract that defines it and its name there (v0.23, step 23k): the same trait
+// imported by a module and by a contract, under two aliases or one, is one `use-trait`.
+type TraitKey = (Option<String>, String, String);
+fn trait_key(path: &TraitPath) -> TraitKey {
+    (
+        path.contract.address.clone(),
+        crate::lower::unresolved(&path.contract.name),
+        crate::lower::unresolved(&path.name),
+    )
+}
+// The traits that the declarations of a file import, by their key, each under its alias.
+fn aliases(decls: &[Decl]) -> BTreeMap<TraitKey, String> {
+    let mut out = BTreeMap::new();
+    for d in decls {
+        if let DeclKind::Use(alias, path) = &d.kind {
+            out.entry(trait_key(path))
+                .or_insert_with(|| alias.text.clone());
+        }
+    }
+    out
+}
 
 // What a file shares with the files that import it.
 struct Exports {
@@ -78,6 +102,9 @@ pub struct SharedFn {
     // likewise, each known by its file and its name there (`Modules::functions`).
     constants: Vec<(String, Rc<Shared>)>,
     calls: Vec<(String, (PathBuf, String))>,
+    // The traits that its types name (v0.23, step 23k), by the alias that its file imports them
+    // under: the copy names each as the contract does, or brings it hidden.
+    traits: Vec<(String, TraitPath)>,
     // The structs and the type aliases that its file declares or imports, expanded: the copy
     // writes their types.
     types: Rc<BTreeMap<String, Type>>,
@@ -137,6 +164,11 @@ pub struct Modules {
     pub emission: Mode,
     // Where the sources are read (v0.14): the texts given, the disk otherwise (analysis.rs).
     pub sources: crate::analysis::Sources,
+    // The contracts of the build that reads the modules (v0.23, step 23k), which a module that
+    // imports a contract or a trait is checked against: those of the project, by name, and the
+    // dependencies. Out of any build, the module knows the contracts of the compiler only.
+    pub contracts: Vec<String>,
+    pub dependencies: Vec<(String, PathBuf)>,
 }
 
 impl Modules {
@@ -180,7 +212,14 @@ impl Modules {
         let imported = self.imports(path, source, &module);
         self.loading.pop();
         let imported = imported?;
-        let copied = Self::declarations(path, source, &imported, self.emission, &self.functions)?;
+        let traits = aliases(&module.decls);
+        let copied = Self::declarations(
+            (path, source),
+            &imported,
+            traits,
+            self.emission,
+            &self.functions,
+        )?;
         let (declarations, merged, segments) = copied;
         let at = module.preamble();
         module.decls.splice(at..at, declarations);
@@ -292,10 +331,12 @@ impl Modules {
     // after those it calls. A constant or a function that an imported one uses is copied too,
     // under its name, without being in the scope of the source. Also the source of the contract
     // followed by the text of each library whose functions it copies, and where each stands.
+    // `traits`: the traits that the contract imports, by their key (`trait_key`), each under its
+    // alias, which a copied function names them by (v0.23, step 23k).
     fn declarations(
-        path: &Path,
-        source: &str,
+        (path, source): (&Path, &str),
         imported: &Imported,
+        traits: BTreeMap<TraitKey, String>,
         emission: Mode,
         registry: &BTreeMap<(PathBuf, String), Rc<SharedFn>>,
     ) -> FileResult<Copied> {
@@ -357,6 +398,8 @@ impl Modules {
             segments: vec![],
             parsed: BTreeMap::new(),
             functions: vec![],
+            traits,
+            uses: vec![],
         };
         for (local, shared) in order {
             copy.constant(shared, local, (0, 0), "constant")?;
@@ -364,7 +407,10 @@ impl Modules {
         for (local, f) in functions {
             copy.function(f, local, (0, 0))?;
         }
-        let (merged, segments, functions) = (copy.merged, copy.segments, copy.functions);
+        let (merged, segments, functions, uses) =
+            (copy.merged, copy.segments, copy.functions, copy.uses);
+        // The traits brought hidden first, as the contract's own `use-trait` are.
+        decls.splice(0..0, uses);
         decls.extend(functions);
         Ok((decls, merged, segments))
     }
@@ -375,16 +421,28 @@ impl Modules {
         let at_line = |at: At| source[..at.min(source.len())].matches('\n').count() + 1;
         // The names bound by the imports of contracts: a name is imported once.
         let mut bound: BTreeMap<String, At> = BTreeMap::new();
-        for import in &module.imports {
-            let Source::Contract(_) = import.from else {
+        for (index, import) in module.imports.iter().enumerate() {
+            let Source::Contract(contract) = &import.from else {
                 continue;
             };
-            for name in import
-                .binding
-                .iter()
-                .chain(import.items.iter().map(Item::local))
-            {
+            // Each with whether the file reads it (v0.23, step 23k): `unused-import` in a module,
+            // whose functions name the contract (the parser marks it) and the traits.
+            let binding = (import.binding.iter()).map(|n| (n, import.used));
+            let traits = (import.items.iter()).map(|i| (i.local(), false));
+            for (name, used) in binding.chain(traits) {
                 bound.entry(name.text.clone()).or_insert(name.at);
+                imported.items.push(ItemInfo {
+                    import: index,
+                    local: name.text.clone(),
+                    at: name.at,
+                    end: name.end(),
+                    from: format!(
+                        "{}.{}",
+                        contract.address.as_deref().unwrap_or(""),
+                        contract.name
+                    ),
+                    used,
+                });
             }
         }
         let mut files: BTreeMap<PathBuf, At> = BTreeMap::new();
@@ -687,9 +745,15 @@ impl Modules {
         )
         .collect();
         let mut module = Parser::parse_all(source).map_err(|e| syntax(path, source, &e))?;
+        // The contracts and the traits that it imports (v0.23, step 23k), checked at their place
+        // there as a contract's imports are.
+        let (imports, others): (Vec<Decl>, Vec<Decl>) = (std::mem::take(&mut module.decls)
+            .into_iter())
+        .partition(|d| matches!(d.kind, DeclKind::Contract(..) | DeclKind::Use(..)));
+        let traits = aliases(&imports);
         // Its functions, read again by the copy, and its structs and type aliases, which the
         // copies write expanded, kept for the index of its names (index.rs) once it is checked.
-        let (own, types): (Vec<Decl>, Vec<Decl>) = (std::mem::take(&mut module.decls).into_iter())
+        let (own, types): (Vec<Decl>, Vec<Decl>) = (others.into_iter())
             .filter(|d| d.origin == Origin::Source)
             .filter(|d| {
                 matches!(
@@ -698,7 +762,8 @@ impl Modules {
                 )
             })
             .partition(|d| matches!(d.kind, DeclKind::Fn(..)));
-        let mut decls = vec![];
+        let preamble = imports.len();
+        let mut decls = imports;
         let mut copy = Copy {
             path,
             source,
@@ -711,6 +776,8 @@ impl Modules {
             segments: vec![],
             parsed: BTreeMap::from([(canonical.to_owned(), own)]),
             functions: vec![],
+            traits,
+            uses: vec![],
         };
         let mut constants = constants;
         constants.sort_by_key(|c| c.name.at);
@@ -722,7 +789,9 @@ impl Modules {
         for f in functions {
             copy.function(f, &f.name.text, (0, 0))?;
         }
-        let (merged, segments, functions) = (copy.merged, copy.segments, copy.functions);
+        let (merged, segments, functions, uses) =
+            (copy.merged, copy.segments, copy.functions, copy.uses);
+        decls.splice(preamble..preamble, uses);
         decls.extend(functions);
         module.decls = decls;
         module.source = merged.into();
@@ -741,8 +810,8 @@ impl Modules {
             tested: None,
         };
         let version = crate::clarity_version(crate::EPOCH).expect("the target");
-        let mut analysed =
-            crate::analysis::analyse(vec![parsed], &[], &[], version, None, &self.sources)?;
+        let known = crate::analysis::externals(&self.contracts, &self.dependencies, &self.sources);
+        let mut analysed = crate::analysis::analysed(vec![parsed], known, version);
         let mut checked = analysed.remove(0);
         checked.module.decls.extend(types);
         Ok(checked)
@@ -764,6 +833,13 @@ impl Modules {
         let mut values = BTreeMap::new();
         let mut others = BTreeMap::new();
         let mut fns = vec![];
+        // The traits that the file imports, by alias, which its functions name (v0.23, step 23k).
+        let traits: BTreeMap<String, TraitPath> = (module.decls.iter())
+            .filter_map(|d| match &d.kind {
+                DeclKind::Use(alias, path) => Some((alias.text.clone(), path.clone())),
+                _ => None,
+            })
+            .collect();
         for d in module.decls {
             if d.origin != Origin::Source {
                 continue;
@@ -846,8 +922,13 @@ impl Modules {
             let _ = constants.constant(name);
         }
         let done = std::mem::take(&mut constants.done);
-        let functions =
-            Self::functions((path, canonical, source), fns, &done, imported, &mut scope)?;
+        let functions = Self::functions(
+            (path, canonical, source),
+            fns,
+            (&done, &traits),
+            imported,
+            &mut scope,
+        )?;
         let mut shared = BTreeMap::new();
         let mut refused = BTreeMap::new();
         for (name, result) in done {
@@ -877,13 +958,13 @@ impl Modules {
 
     // The functions of a library (v0.23), checked in its scope: each name that a body reads is a
     // binding of the function, or a constant, a function, a struct or a type alias of the file or
-    // of the files it imports, or a word of the standard library; a `clarity` block, a call of a
-    // contract and a trait parameter are refused, a library importing no contract. Every error
-    // of every function, each at its place in the file.
+    // of the files it imports, or a word of the standard library; each trait that a type names,
+    // one that the file imports (step 23k). A `clarity` block is refused. Every error of every
+    // function, each at its place in the file.
     fn functions(
         (path, canonical, source): (&Path, &Path, &str),
         fns: Vec<Decl>,
-        constants: &BTreeMap<String, std::result::Result<Rc<Shared>, String>>,
+        (constants, traits): (&Values, &BTreeMap<String, TraitPath>),
         imported: &mut Imported,
         scope: &mut Scope,
     ) -> FileResult<BTreeMap<String, Rc<SharedFn>>> {
@@ -918,24 +999,27 @@ impl Modules {
         let types = Rc::new(scope.resolved.clone());
         let text: Rc<str> = source.into();
         let mut out = BTreeMap::new();
+        // A trait stands in the type of a function, not in a struct nor in a type alias.
+        scope.traits = true;
         for mut d in fns {
             let DeclKind::Fn(_, n, params, ret, body) = &mut d.kind else {
                 continue;
             };
             let mut walk = Body {
                 constants,
+                traits,
                 functions: &own,
                 imported: &mut *imported,
                 scope: &mut *scope,
                 canonical,
-                source,
                 line: &line,
                 uses: vec![],
                 calls: vec![],
+                named: vec![],
                 errors: vec![],
             };
             visit_fn(&mut walk, params, ret, body, n.at);
-            let (uses, calls, found) = (walk.uses, walk.calls, walk.errors);
+            let (uses, calls, named, found) = (walk.uses, walk.calls, walk.named, walk.errors);
             if !found.is_empty() {
                 errors.extend(found);
                 continue;
@@ -948,6 +1032,7 @@ impl Modules {
                     name: n.clone(),
                     constants: uses,
                     calls,
+                    traits: named,
                     types: types.clone(),
                     shown: path.to_owned(),
                     text: text.clone(),
@@ -1267,6 +1352,10 @@ struct Copy<'a> {
     segments: Vec<TestFile>,
     parsed: BTreeMap<PathBuf, Vec<Decl>>,
     functions: Vec<Decl>,
+    // The traits that the contract names, by their key, each under its alias: its own imports,
+    // then those brought hidden (`uses`) for a copied function (v0.23, step 23k).
+    traits: BTreeMap<TraitKey, String>,
+    uses: Vec<Decl>,
 }
 impl Copy<'_> {
     // The name of a constant in the contract, copied there first if it is not yet. A constant
@@ -1393,6 +1482,11 @@ impl Copy<'_> {
             let name = self.function(&callee, &local, (at, end))?;
             rename.insert(used.clone(), name);
         }
+        let mut traits = BTreeMap::new();
+        for (alias, path) in &f.traits {
+            let name = self.used_trait(f, alias, path, &local, (at, end));
+            traits.insert(alias.clone(), name);
+        }
         let mut decl = self.read(f);
         let DeclKind::Fn(visibility, name, params, ret, body) = &mut decl.kind else {
             unreachable!("a function of a library")
@@ -1406,11 +1500,50 @@ impl Copy<'_> {
         let mut renamer = Renamer {
             rename: &rename,
             types: &f.types,
+            traits: &traits,
         };
         visit_fn(&mut renamer, params, ret, body, decl.at);
         decl.origin = origin;
         self.functions.push(decl);
         Ok(local)
+    }
+    // The alias of a trait that the function `f` names by `alias` (v0.23, step 23k): the contract's
+    // when it imports the same trait, else `alias`, under which it is brought hidden, standing
+    // where the function that uses it (`by`) does (`place`), as a constant copied for it does.
+    fn used_trait(
+        &mut self,
+        f: &SharedFn,
+        alias: &str,
+        path: &TraitPath,
+        by: &str,
+        place: (At, At),
+    ) -> String {
+        let key = trait_key(path);
+        if let Some(name) = self.traits.get(&key) {
+            return name.clone();
+        }
+        let file = f.shown.file_name().map_or_else(
+            || f.shown.display().to_string(),
+            |f| f.to_string_lossy().into_owned(),
+        );
+        let line = f.text[..path.name.at.min(f.text.len())]
+            .matches('\n')
+            .count()
+            + 1;
+        let mut trait_path = path.clone();
+        trait_path.contract.name.at = place.0;
+        trait_path.name.at = place.0;
+        self.uses.push(Decl::new(
+            place.0,
+            DeclKind::Use(Name::new(place.0, alias.to_owned(), false), trait_path),
+            Origin::Hidden {
+                from: format!("`{alias}` of `{file}` (line {line})"),
+                by: by.to_owned(),
+                kinds: ("trait", "function"),
+            },
+        ));
+        self.traits.insert(key, alias.to_owned());
+        alias.to_owned()
     }
     // The declaration of `f` read in the text of its file, placed after the contract's source and
     // the files placed before it.
@@ -1493,6 +1626,9 @@ struct Scope {
     // The names of imported structs and type aliases that were read.
     read: BTreeSet<String>,
     imported: BTreeSet<String>,
+    // Reading the types of the functions of a library (v0.23, step 23k), where a trait that the
+    // file imports stands (`Body::ty`).
+    traits: bool,
 }
 // The structs of a file, their fields expanded; its type aliases, expanded; and the type aliases
 // that cannot be shared (a trait), with why.
@@ -1603,6 +1739,7 @@ impl Scope {
                 n.clone(),
                 args.iter().map(|t| self.ty(t, at)).collect::<Result<_>>()?,
             ),
+            Type::Trait(_) if self.traits => ty.clone(),
             Type::Trait(_) => return fail(
                 at,
                 "`Trait` belongs to the contract that imports the trait; a file shares data types",
@@ -1617,13 +1754,8 @@ fn text_start(source: &str) -> At {
 
 // ---- The functions of a library (v0.23, step 23h) ----
 
-const TRAIT_TYPE: &str = "`Trait<…>` is not available in a function of a module: a module imports \
-    no trait; declare the function in the contract that imports the trait";
 const CLARITY_BLOCK: &str = "a `clarity` block is not available in a function of a module: write \
     the expression in Lucid, or declare the function in the contract";
-const CONTRACT_CALL: &str = "a call of a contract is not available in a function of a module: a \
-    module imports no contract; call it from the contract that imports the function, and give \
-    the result as an argument";
 
 // An error at a name or an expression of a library.
 fn error_on(x: &impl Spanned, message: String) -> Error {
@@ -1805,16 +1937,19 @@ fn visit_expr(v: &mut dyn Visit, e: &mut Expr, scope: &mut InScope) {
 // A function of a library read in its scope (`Modules::functions`): the constants and the
 // functions it names, and the errors.
 struct Body<'a, 'b> {
-    constants: &'a BTreeMap<String, std::result::Result<Rc<Shared>, String>>,
+    constants: &'a Values,
+    // The traits that the file imports, by alias (v0.23, step 23k).
+    traits: &'a BTreeMap<String, TraitPath>,
     // The functions of the file, by name, at the position of the name.
     functions: &'a BTreeMap<String, At>,
     imported: &'b mut Imported,
     scope: &'b mut Scope,
     canonical: &'a Path,
-    source: &'a str,
     line: &'a dyn Fn(At) -> usize,
     uses: Vec<(String, Rc<Shared>)>,
     calls: Vec<(String, (PathBuf, String))>,
+    // The traits that its types name.
+    named: Vec<(String, TraitPath)>,
     errors: Vec<Error>,
 }
 impl Body<'_, '_> {
@@ -1896,23 +2031,36 @@ impl Body<'_, '_> {
         }
         self.errors.push(e);
     }
-    // Whether `n`, a constant of the file or imported, holds a contract (`const COIN = .coin;`),
-    // whose methods a call reaches.
-    fn contract(&self, n: &Name) -> bool {
-        fn holds(shared: &Shared) -> bool {
-            match &shared.value.kind {
-                ExprKind::Path(_) => true,
-                ExprKind::Name(n) => (shared.uses.iter())
-                    .find(|(used, _)| *used == n.text)
-                    .is_some_and(|(_, s)| holds(s)),
-                _ => false,
+    // Each trait that `t` names, one that the file imports: recorded once.
+    fn traits(&mut self, t: &Type) {
+        match t {
+            Type::Trait(n) => {
+                if self.named.iter().any(|(alias, _)| *alias == n.text) {
+                    return;
+                }
+                match self.traits.get(&n.text).filter(|_| !n.exact) {
+                    Some(path) => {
+                        self.imported.mark(&n.text);
+                        self.named.push((n.text.clone(), path.clone()));
+                    }
+                    // As in a contract (lower.rs).
+                    None => self
+                        .errors
+                        .push(error_on(n, format!("unknown trait `{n}`"))),
+                }
             }
+            Type::Tuple(fields) => {
+                for (_, t) in fields.iter() {
+                    self.traits(t);
+                }
+            }
+            Type::Form(_, args) => {
+                for t in args {
+                    self.traits(t);
+                }
+            }
+            Type::Named(_) | Type::Alias(_) | Type::Bound(_) => {}
         }
-        let shared = match self.constants.get(&n.text) {
-            Some(Ok(shared)) => Some(shared),
-            _ => self.imported.constants.get(&n.text),
-        };
-        shared.is_some_and(|s| holds(s))
     }
 }
 impl Visit for Body<'_, '_> {
@@ -1942,39 +2090,13 @@ impl Visit for Body<'_, '_> {
         };
         self.unknown(n, message, scope);
     }
-    fn expr(&mut self, e: &Expr, scope: &InScope) {
-        match &e.kind {
-            ExprKind::Native(..) => self.errors.push(error_on(e, CLARITY_BLOCK.to_owned())),
-            ExprKind::Call(target, _) => {
-                let ExprKind::Member(base, _) = &target.kind else {
-                    return;
-                };
-                let contract = match &base.kind {
-                    ExprKind::Path(_) => true,
-                    ExprKind::Name(n) => !local(scope, n) && self.contract(n),
-                    _ => false,
-                };
-                if contract {
-                    self.errors
-                        .push(error_on(&**target, CONTRACT_CALL.to_owned()));
-                }
-            }
-            _ => {}
+    fn expr(&mut self, e: &Expr, _scope: &InScope) {
+        if let ExprKind::Native(..) = &e.kind {
+            self.errors.push(error_on(e, CLARITY_BLOCK.to_owned()));
         }
     }
     fn ty(&mut self, t: &mut Type, at: At) {
-        if let Type::Trait(n) = t {
-            // From `Trait` to `>`, which the type does not keep.
-            let start = self.source[..n.at.min(self.source.len())].rfind("Trait");
-            let end = self.source[n.end().min(self.source.len())..].find('>');
-            self.errors.push(Error {
-                at: start.unwrap_or(n.at),
-                end: Some(end.map_or(n.end(), |i| n.end() + i + 1)),
-                message: TRAIT_TYPE.to_owned(),
-                ..Error::default()
-            });
-            return;
-        }
+        self.traits(t);
         if let Err(e) = self.scope.ty(t, at) {
             self.errors.push(e);
         }
@@ -1989,6 +2111,8 @@ impl Visit for Body<'_, '_> {
 struct Renamer<'a> {
     rename: &'a BTreeMap<String, String>,
     types: &'a BTreeMap<String, Type>,
+    // Each trait under its alias in the contract (v0.23, step 23k).
+    traits: &'a BTreeMap<String, String>,
 }
 impl Visit for Renamer<'_> {
     fn name(&mut self, n: &mut Name, used: Use, scope: &InScope) {
@@ -2000,23 +2124,32 @@ impl Visit for Renamer<'_> {
         }
     }
     fn ty(&mut self, t: &mut Type, _at: At) {
-        *t = expanded(t, self.types);
+        *t = expanded(t, self.types, self.traits);
     }
 }
-// A type of a library written with the structs and the type aliases expanded.
-fn expanded(t: &Type, types: &BTreeMap<String, Type>) -> Type {
+// A type of a library written with the structs and the type aliases expanded, and each trait under
+// its alias in the contract.
+fn expanded(t: &Type, types: &BTreeMap<String, Type>, traits: &BTreeMap<String, String>) -> Type {
     match t {
         Type::Named(n) | Type::Alias(n) => types.get(n).cloned().unwrap_or_else(|| t.clone()),
         Type::Tuple(fields) => Type::Tuple(Rc::new(
             fields
                 .iter()
-                .map(|(n, t)| (n.clone(), expanded(t, types)))
+                .map(|(n, t)| (n.clone(), expanded(t, types, traits)))
                 .collect(),
         )),
-        Type::Form(n, args) => {
-            Type::Form(n.clone(), args.iter().map(|t| expanded(t, types)).collect())
+        Type::Form(n, args) => Type::Form(
+            n.clone(),
+            args.iter().map(|t| expanded(t, types, traits)).collect(),
+        ),
+        Type::Trait(n) => {
+            let mut n = n.clone();
+            if let Some(alias) = traits.get(&n.text) {
+                n.text = alias.clone();
+            }
+            Type::Trait(n)
         }
-        Type::Trait(_) | Type::Bound(_) => t.clone(),
+        Type::Bound(_) => t.clone(),
     }
 }
 

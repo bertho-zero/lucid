@@ -1,0 +1,6 @@
+// A trait that the contract imported does not define, refused at the import in the module.
+import { writer as Writer } from .traits;
+
+fn write(target: Trait<Writer>): uint {
+    return 1u;
+}

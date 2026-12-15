@@ -1,0 +1,13 @@
+{
+  "contracts": [
+    { "name": "coin", "source": "Coin.luc" },
+    { "name": "desk", "source": "Desk.luc" },
+    { "name": "ledger", "source": "Ledger.luc" }
+  ],
+  "dependencies": [
+    {
+      "name": "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.oracle",
+      "source": "deps/SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.oracle.clar"
+    }
+  ]
+}

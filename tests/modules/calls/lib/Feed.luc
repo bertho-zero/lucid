@@ -1,0 +1,20 @@
+// lib/Feed.luc: prices and balances that the functions of a module read from deployed contracts.
+import oracle from 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.oracle;
+import { sip_010_trait as Sip010 } from 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard;
+
+/// The value of `amount` units at the price of the oracle.
+fn value_of(amount: uint): uint {
+    return oracle.get_price() * amount;
+}
+
+/// The balance of `who` in `token`.
+fn balance_in(token: Trait<Sip010>, who: principal): Result<uint, uint> {
+    return token.get_balance(who);
+}
+
+/// The value of the balance of `who` in `token`, when `token` is `trusted`.
+fn worth(token: Trait<Sip010>, trusted: principal, who: principal): Result<uint, uint> {
+    require(contract.of(token) == trusted, err(403));
+    let held = balance_in(token, who)?;
+    return ok(value_of(held));
+}

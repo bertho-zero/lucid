@@ -889,6 +889,13 @@ pub fn setup(
 pub fn read(setup: &Setup, modules: &mut crate::modules::Modules) -> Vec<Result<Parsed, Failure>> {
     modules.allow = setup.allow.clone();
     modules.emission = setup.emission;
+    // What a module that imports a contract or a trait is checked against (v0.23, step 23k).
+    modules.contracts = setup
+        .contracts
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    modules.dependencies = setup.deps.clone();
     setup
         .contracts
         .iter()

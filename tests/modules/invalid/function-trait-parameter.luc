@@ -1,5 +1,5 @@
-// A trait parameter of a function of a module.
-// expected functions/Traits.luc:2:17: error: `Trait<…>` is not available in a function of a module: a module imports no trait; declare the function in the contract that imports the trait
+// A trait parameter of a function of a module: a trait that the module imports.
+// expected functions/Traits.luc:2:23: error: unknown trait `Reader`
 import { read } from "./functions/Traits.luc";
 
 contract Probe {}
