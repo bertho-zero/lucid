@@ -460,6 +460,8 @@ pub struct Subject<'a> {
     pub params: &'a [(Name, Type)],
     // For a function, the error constants it returns, which its `@error` list must give.
     pub errors: Option<&'a ErrorSet>,
+    // A function of a module (v0.23), which calls the functions of its module.
+    pub module: bool,
 }
 impl<'a> Subject<'a> {
     pub fn of(kind: Documented) -> Self {
@@ -468,6 +470,7 @@ impl<'a> Subject<'a> {
             owner: None,
             params: &[],
             errors: None,
+            module: false,
         }
     }
     pub fn function(kind: Documented, owner: &'a Name, params: &'a [(Name, Type)]) -> Self {
@@ -476,6 +479,7 @@ impl<'a> Subject<'a> {
             owner: Some(owner),
             params,
             errors: None,
+            module: false,
         }
     }
     // `transfer`, or the method `price`.
@@ -963,18 +967,30 @@ fn error_list(
             {
                 continue;
             }
+            let called = match subject.module {
+                true => "the functions it calls",
+                false => "the functions of the contract it calls",
+            };
             out.push(Finding {
                 name: DOC_ERRORS,
                 at: *at,
                 end: at + name.len(),
                 message: format!(
                     "`@error {name}`: {owner} never returns it, neither directly nor through \
-                     the functions of the contract it calls; remove the line"
+                     {called}; remove the line"
                 ),
             });
         }
     }
     out
+}
+// `doc-errors` alone, for a function of a library checked alone (v0.23, step 23i, modules.rs
+// `alone`): the other warnings of its doc comment are its file's (`library`).
+pub fn error_list_of(doc: &Doc, subject: &Subject, scope: &Scope, src: &str) -> Vec<Finding> {
+    match subject.errors {
+        Some(set) => error_list(&doc.read(), subject, set, scope, src),
+        None => vec![],
+    }
 }
 // The `doc-tag`, `doc-reference` and `doc-errors` warnings of the doc comment of `subject`,
 // whose names are looked up in `scope`.
@@ -1116,8 +1132,8 @@ pub fn library(module: &Module) -> Vec<Finding> {
             },
             DeclKind::Struct(..) => Documented::Struct,
             DeclKind::Alias(..) => Documented::Alias,
-            // A function of the library (v0.23): its `@error` list is not compared with the
-            // errors it returns, which only its copy in a contract computes.
+            // A function of the library (v0.23): its `@error` list is compared with the errors
+            // it returns where the library is checked alone (modules.rs, `alone`).
             DeclKind::Fn(_, n, params, ..) => {
                 if let Some(doc) = &d.doc {
                     let subject = Subject::function(Documented::Function, n, params);

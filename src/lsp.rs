@@ -1045,13 +1045,21 @@ impl Server {
             Context::Name(_) => {
                 let local = index
                     .definitions()
-                    .find(|d| d.name == name && d.kind.ends_with(" fn"));
+                    .find(|d| d.name == name && ide::function(d.kind));
+                // A function imported from a module (v0.23): its signature as declared there.
+                let declared = local.and_then(|d| match &d.goes {
+                    Some(Target::Shared(file, shared)) => {
+                        Some(ide::declared_in(self, &path, file, shared)?.1)
+                    }
+                    _ => None,
+                });
+                let local = declared.as_ref().or(local);
                 match local.and_then(|d| lucid_signature(name, d.ty.as_deref()?)) {
                     Some(signature) => vec![signature],
                     None => stdlib_signatures(name),
                 }
             }
-            Context::Member(Before::Family(_)) | Context::Nothing => vec![],
+            Context::Member(Before::Family(_)) | Context::Import(_) | Context::Nothing => vec![],
         };
         if signatures.is_empty() {
             return None;
@@ -1287,6 +1295,7 @@ fn item(i: complete::Item) -> lsp::CompletionItem {
         Kind::Property => lsp::CompletionItemKind::PROPERTY,
         Kind::Variable => lsp::CompletionItemKind::VARIABLE,
         Kind::Constant => lsp::CompletionItemKind::CONSTANT,
+        Kind::Struct => lsp::CompletionItemKind::STRUCT,
     };
     lsp::CompletionItem {
         label: i.label,
@@ -1363,12 +1372,15 @@ fn analysed(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis
     };
     // `manifest`: the setup of the manifest of a project, where its errors stand.
     let (parsed, unread, deps, version, epoch, manifest) = match scope {
+        // A file without `contract` checked alone (v0.23, step 23i), as `lucidc check` checks
+        // it: its index typed when it has functions.
         Scope::Module(path) => {
-            let text = sources.read(path).unwrap_or_default();
-            if let Err(errors) = Parser::parse_all(&text) {
-                found.extend(crate::syntax(path, &text, &errors).0);
-            }
-            return failed(found);
+            found.extend(alone(&mut modules, path));
+            return Analysis {
+                found: crate::once(found),
+                indexes: library_indexes(&modules),
+                ..Default::default()
+            };
         }
         Scope::File(path) => {
             let version = crate::clarity_version(crate::EPOCH).expect("the target");
@@ -1417,10 +1429,13 @@ fn analysed(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis
                 .chain(setup.contracts.iter().map(|(_, p)| key(p)))
                 .chain(setup.tests.iter().flatten().map(|(p, _)| key(p)))
                 .collect();
+            // A module that no contract reads, checked alone (v0.23, step 23i).
             for document in documents.iter().filter(|d| !read.contains(*d)) {
                 let text = sources.read(document).unwrap_or_default();
-                if let Err(errors) = Parser::parse_all(&text) {
-                    found.extend(crate::syntax(document, &text, &errors).0);
+                match Parser::parse_all(&text) {
+                    Err(errors) => found.extend(crate::syntax(document, &text, &errors).0),
+                    Ok(module) if module.library => found.extend(alone(&mut modules, document)),
+                    Ok(_) => {}
                 }
             }
             (
@@ -1458,6 +1473,7 @@ fn analysed(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis
     };
     let indexes = (ide::indexes(&analysed).into_iter())
         .map(|(path, text, index)| (key(&path), text, index))
+        .chain(library_indexes(&modules))
         .collect();
     for a in &analysed {
         found.extend(a.errors.iter().cloned());
@@ -1468,6 +1484,8 @@ fn analysed(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis
         );
     }
     found.extend(modules.warnings.iter().cloned());
+    // A diagnostic of the copy of a function of a module that two contracts give alike, once.
+    let found = crate::once(found);
     let accepted = unread
         .is_empty()
         .then(|| analysis::outcome(analysed, &[], usize::MAX).ok())
@@ -1483,6 +1501,29 @@ fn analysed(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis
         places,
         ..Default::default()
     }
+}
+
+// The diagnostics of a file without `contract` checked alone (v0.23, step 23i): its errors and
+// those of the files it reads, or the warnings of its declarations and of its functions.
+fn alone(modules: &mut Modules, path: &Path) -> Vec<Found> {
+    let before = modules.warnings.len();
+    match modules.library(path) {
+        Err(failure) => failure.0,
+        Ok(()) => {
+            let checked = modules.libraries.last().filter(|a| a.path == path);
+            let own = checked
+                .into_iter()
+                .flat_map(|a| (a.warnings.iter()).map(|d| crate::placed(&a.path, &a.module, d)));
+            own.chain(modules.warnings[before..].iter().cloned())
+                .collect()
+        }
+    }
+}
+// The index of each library with functions that the analysis checked alone.
+fn library_indexes(modules: &Modules) -> Vec<(PathBuf, String, Index)> {
+    (ide::libraries(&modules.libraries).into_iter())
+        .map(|(path, text, index)| (key(&path), text, index))
+        .collect()
 }
 
 // The thread that runs Clarinet, `tool`, one save after the other; of the saves of a scope that
@@ -2671,6 +2712,169 @@ mod tests {
                 other => panic!("unexpected {other:?}"),
             }
         }
+        client.stop();
+    }
+
+    // A module of functions (v0.23, step 23i): in a contract that imports them, the hover shows
+    // the declaration in the module, the definition leads there, the signature help and the
+    // completion of an import read it; in the module, its functions are no private functions, and
+    // a module given alone is checked alone.
+    #[test]
+    fn a_module_of_functions_answers_as_a_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            path
+        };
+        write(
+            "lucid.json",
+            r#"{"contracts": [{"name": "pool", "source": "Pool.luc"}]}"#,
+        );
+        let math = "/// The basis points in one.\nconst BPS = 10_000u;\n\n/// `a * b / c`, rounded \
+                    up.\nfn mul_div_up(a: uint, b: uint, c: uint): uint {\n    return div_up(a * b, \
+                    c);\n}\n\n/// `a / b`, rounded up.\nfn div_up(a: uint, b: uint): uint {\n    \
+                    return if a == 0u { 0u } else { (a - 1u) / b + 1u };\n}\n\nfn fee(amount: \
+                    uint): uint {\n    let charged = mul_div_up(amount, 30u, BPS);\n    return \
+                    charged;\n}\n";
+        let math_path = write("lib/Math.luc", math);
+        let text = "import { mul_div_up as ceil, fee } from \"./lib/Math.luc\";\n\ncontract Pool {\n    \
+                    readonly fn half(x: uint): uint {\n        return ceil(x, 1u, 2u) + fee(x);\n    \
+                    }\n}\n";
+        let pool = write("Pool.luc", text);
+        let mut client = Client::start(dir.path(), Path::new(NO_CLARINET), &[]);
+        client.notify("textDocument/didOpen", opened(&pool, text));
+        let found = client.diagnostics(&pool, |_| true);
+        assert!(found.is_empty(), "{found:?}");
+        let hover = |client: &mut Client, path: &Path, text: &str, needle: &str, nth: usize| {
+            let found = client.request("textDocument/hover", at(path, text, needle, nth, 1));
+            found["contents"]["value"].as_str().unwrap_or("").to_owned()
+        };
+        let up = "```lucid\nfn mul_div_up(a: uint, b: uint, c: uint): uint\n```\n\n`a * b / c`, \
+                  rounded up.\n\nFrom `./lib/Math.luc`.";
+        // The function called under its local name, and the name imported.
+        assert_eq!(hover(&mut client, &pool, text, "ceil(x", 0), up);
+        assert_eq!(hover(&mut client, &pool, text, "mul_div_up", 0), up);
+        assert_eq!(
+            hover(&mut client, &pool, text, "fee(x", 0),
+            "```lucid\nfn fee(amount: uint): uint\n```\n\nFrom `./lib/Math.luc`."
+        );
+        let definition = |client: &mut Client, needle: &str, nth: usize| {
+            place(&client.request("textDocument/definition", at(&pool, text, needle, nth, 1)))
+        };
+        let file = |name: &str, line, column| (name.to_owned(), line, column);
+        assert_eq!(definition(&mut client, "ceil(x", 0), file("Math.luc", 5, 4));
+        assert_eq!(
+            definition(&mut client, "mul_div_up", 0),
+            file("Math.luc", 5, 4)
+        );
+        let found = client.request("textDocument/signatureHelp", at(&pool, text, "x, 1u", 0, 0));
+        assert_eq!(
+            found["signatures"][0]["label"],
+            "ceil(a: uint, b: uint, c: uint): uint"
+        );
+        // In the contract, the imported functions are proposed; in the braces of the import, what
+        // the module declares.
+        let labels = |found: &Value| -> Vec<(String, String)> {
+            let mut out: Vec<(String, String)> = (found.as_array().unwrap().iter())
+                .map(|i| {
+                    (
+                        i["label"].as_str().unwrap().to_owned(),
+                        i["detail"].as_str().unwrap_or("").to_owned(),
+                    )
+                })
+                .collect();
+            out.sort();
+            out
+        };
+        let found = client.request("textDocument/completion", at(&pool, text, "ceil(x", 0, 0));
+        let found = labels(&found);
+        assert!(
+            found.contains(&(
+                "ceil".into(),
+                "fn ceil(a: uint, b: uint, c: uint): uint".into()
+            )),
+            "{found:?}"
+        );
+        let found = client.request("textDocument/completion", at(&pool, text, " fee }", 0, 1));
+        assert_eq!(
+            labels(&found),
+            [
+                ("BPS".to_owned(), "const BPS: uint".to_owned()),
+                (
+                    "div_up".to_owned(),
+                    "fn div_up(a: uint, b: uint): uint".to_owned()
+                ),
+                ("fee".to_owned(), "fn fee(amount: uint): uint".to_owned()),
+                (
+                    "mul_div_up".to_owned(),
+                    "fn mul_div_up(a: uint, b: uint, c: uint): uint".to_owned()
+                ),
+            ]
+        );
+
+        // The module, open: no diagnostic; its functions typed, a function and not a private one.
+        client.notify("textDocument/didOpen", opened(&math_path, math));
+        let found = client.diagnostics(&math_path, |_| true);
+        assert!(found.is_empty(), "{found:?}");
+        assert_eq!(
+            hover(&mut client, &math_path, math, " div_up(a", 0),
+            "```lucid\nfn div_up(a: uint, b: uint): uint\n```\n\n`a / b`, rounded up."
+        );
+        assert_eq!(
+            hover(&mut client, &math_path, math, "charged", 1),
+            "```lucid\n(binding) charged: uint\n```"
+        );
+        let found = client.request("textDocument/documentSymbol", document(&math_path));
+        let symbols: Vec<String> = (found.as_array().unwrap().iter())
+            .map(|s| {
+                format!(
+                    "{} {}",
+                    s["detail"].as_str().unwrap(),
+                    s["name"].as_str().unwrap()
+                )
+            })
+            .collect();
+        assert_eq!(
+            symbols,
+            ["const BPS", "fn mul_div_up", "fn div_up", "fn fee"]
+        );
+        let found = client.request("textDocument/semanticTokens/full", document(&math_path));
+        assert!(
+            found["data"].as_array().is_some_and(|d| !d.is_empty()),
+            "{found}"
+        );
+        // The types of a constant and of a binding written without one.
+        let found: Vec<(u64, String)> = (hints(&mut client, &math_path, lines(0, 20)).into_iter())
+            .map(|(line, _, label, _)| (line, label))
+            .collect();
+        assert_eq!(found, [(1, ": uint".to_owned()), (14, ": uint".to_owned())]);
+        client.stop();
+
+        // A module alone, out of any project: its type errors and its warnings, at their place.
+        let alone = tempfile::tempdir().unwrap();
+        let path = alone.path().join("Alone.luc");
+        let wrong = "fn f(a: uint): bool {\n    let unused = 1u;\n    return a + 1u;\n}\n";
+        fs::write(&path, wrong).unwrap();
+        let mut client = Client::start(alone.path(), Path::new(NO_CLARINET), &[]);
+        client.notify("textDocument/didOpen", opened(&path, wrong));
+        let found = client.diagnostics(&path, |d| !d.is_empty());
+        let found: Vec<(u32, String)> = (found.iter())
+            .map(|d| (d.range.start.line, code(d)))
+            .collect();
+        assert_eq!(found, [(2, "types".to_owned())], "{found:?}");
+        let fixed = wrong.replace("a + 1u", "a > 1u");
+        client.notify("textDocument/didChange", changed(&path, 2, &fixed));
+        let found = client.diagnostics(&path, |_| true);
+        let found: Vec<(u32, String)> = (found.iter())
+            .map(|d| (d.range.start.line, code(d)))
+            .collect();
+        assert_eq!(found, [(1, "unused-binding".to_owned())], "{found:?}");
+        assert_eq!(
+            hover(&mut client, &path, &fixed, "f(a", 0),
+            "```lucid\nfn f(a: uint): bool\n```"
+        );
         client.stop();
     }
 

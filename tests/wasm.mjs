@@ -1231,7 +1231,8 @@ const importSorted = [...importTimes].sort((a, b) => a - b);
 
 // Hover and completion (v0.21, step 21c): `hover` and `complete`, which answer from the last build,
 // against the real `lucidc lsp`, spoken to over its standard input and output as an editor speaks to
-// it, on the examples and Esbee: each file of the project open in the server, as the page shows it;
+// it, on the examples, Esbee and the project of the functions of a module (v0.23, step 23i): each
+// file of the project open in the server, as the page shows it;
 // at every name, the same Markdown and the same range (the server's in UTF-16, the module's in
 // characters); at every name and after every `.`, the same items, label, kind and detail. Each
 // project is built in the module first. A contract that its manifest does not list, which the
@@ -1292,11 +1293,11 @@ const lspRange = (text, {start, end}) => {
   const at = ({line, column}) => ({line: line - 1, character: [...text.split('\n')[line - 1] ?? ''].slice(0, column - 1).join('').length});
   return {start: at(start), end: at(end)};
 };
-const KINDS = {1: 'text', 3: 'function', 2: 'method', 5: 'field', 6: 'variable', 9: 'module', 10: 'property', 14: 'keyword', 21: 'constant'};
+const KINDS = {1: 'text', 3: 'function', 2: 'method', 5: 'field', 6: 'variable', 9: 'module', 10: 'property', 14: 'keyword', 21: 'constant', 22: 'struct'};
 const itemsOf = items => items ? items.map(i => [i.label, typeof i.kind === 'string' ? i.kind : KINDS[i.kind], i.detail ?? '']) : null;
 const hoverTally = {projects: 0, files: 0, names: 0, hovers: 0, completions: 0, items: 0};
 const hoverTimes = [], completeTimes = [];
-for (const where of ['lucid.json', join('corpus', 'esbee-bond-staker', 'lucid.json')]) {
+for (const where of ['lucid.json', join('corpus', 'esbee-bond-staker', 'lucid.json'), join('tests', 'modules', 'functions', 'lucid.json')]) {
   const i = projects.findIndex(p => p.where === where);
   const p = projects[i], input = inputs[i];
   const problem = message => failures.push(`${where} (hover and completion): ${message}`);
@@ -1574,7 +1575,7 @@ console.log(`wasm: the import, ${importCasesTally.runs} imports of the ${caseFil
   `import: median ${importSorted[importSorted.length >> 1].toFixed(1)} ms, max ${importSorted.at(-1).toFixed(1)} ms`);
 console.log(`wasm: made yours, ${ownTally.runs} runs of lucidc own and of the module: ${ownTally.made} made yours, the same files after and the same report, ${ownTally.refused} refused with the same diagnostics`);
 console.log(`wasm: into a project, ${intoTally.runs} conversions by lucidc import --into and by the module: ${intoTally.converted} converted, the same files after (${intoTally.files} written or removed) and the same report, ${intoTally.refused} refused with the same diagnostics`);
-console.log(`wasm: hover and completion, ${hoverTally.projects} projects (the examples and Esbee), ${hoverTally.files} files open in lucidc lsp: at ${hoverTally.names} names, the same ${hoverTally.hovers} hovers, Markdown and range, and none elsewhere; ` +
+console.log(`wasm: hover and completion, ${hoverTally.projects} projects (the examples, Esbee and the functions of a module), ${hoverTally.files} files open in lucidc lsp: at ${hoverTally.names} names, the same ${hoverTally.hovers} hovers, Markdown and range, and none elsewhere; ` +
   `at those names and after each \`.\`, the same ${hoverTally.completions} completions (${hoverTally.items} items) · ` +
   `hover: median ${ms(hoverSorted[hoverSorted.length >> 1])}, max ${ms(hoverSorted.at(-1))}; complete: median ${ms(completeSorted[completeSorted.length >> 1])}, max ${ms(completeSorted.at(-1))}`);
 console.log(`wasm: the documentation, given to the module from lucidc docs export (${docsTally.bytes} bytes, ${docsTally.gzip} gzip): ${docsTally.queries} searches of the evaluation (every query in the default scope, those written by hand in all), the same JSON as lucidc docs search and the same first five sections (${docsTally.top5}); ${docsTally.reads} reads, the same JSON as lucidc docs read`);

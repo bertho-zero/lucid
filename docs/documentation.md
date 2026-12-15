@@ -215,7 +215,7 @@ Vault.luc:26:16: warning[doc-errors]: `@error ERR_OWNER_ONLY`: `withdraw` never 
     |                ^^^^^^^^^^^^^^
 ```
 
-A function returns the error of each `require`, `?? return` and `return`, and of each branch of its value, wherever they stand; it also returns the errors of a function of the contract whose response it passes on with `?` or returns. The errors of native operations, such as the codes of `stx.transfer`, and of other contracts are not constants of the contract, and are left out. An exit whose error no constant names, such as `err(7)` written in place or a response rebuilt by a `match`, leaves the list open: then only the constants it leaves out are reported.
+A function returns the error of each `require`, `?? return` and `return`, and of each branch of its value, wherever they stand; it also returns the errors of a function of the contract, or of a module that it imports, whose response it passes on with `?` or returns. The list of a function of a module is compared in the module, where it is checked alone ([Checking without writing](project.md#checking-without-writing)), and only the `allow` of `lucid.json` silences that warning. The errors of native operations, such as the codes of `stx.transfer`, and of other contracts are not constants of the contract, and are left out. An exit whose error no constant names, such as `err(7)` written in place or a response rebuilt by a `match`, leaves the list open: then only the constants it leaves out are reported.
 
 The reference of the contract and the hover of an editor show these errors for each function, with their values ([The reference of a contract](#the-reference-of-a-contract)).
 

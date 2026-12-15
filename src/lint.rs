@@ -403,9 +403,13 @@ pub fn lint<'a>(
             l.body = None;
         } else if let DeclKind::Fn(..) = d.kind {
             // The copy of a function of a library (v0.23), checked in the contract as if
-            // written there; its doc comments are its file's.
+            // written there; its doc comments are its file's. In the library checked alone
+            // (step 23i, modules.rs `alone`), its `@error` list against the errors it returns.
             l.body = Some("a function");
             l.declaration(d);
+            if module.library && matches!(d.origin, Origin::Imported { .. }) {
+                l.error_list(d);
+            }
             l.body = None;
         }
         for nested in deep {
@@ -439,7 +443,10 @@ pub fn lint<'a>(
     }
     l.strays_within(0, module.source.len());
     l.unchecked_senders(module);
-    l.unused_imports(module);
+    // A library checked alone (v0.23, modules.rs `alone`): its imports are its file's.
+    if !module.library {
+        l.unused_imports(module);
+    }
     l.unused_allows();
     l.out.sort_by_key(|d| (d.at, d.end));
     l.out
@@ -533,6 +540,18 @@ impl<'a> Lint<'a> {
             .filter(|_| kind == Documented::Struct)
         {
             self.doc(doc, &Subject::of(Documented::Field));
+        }
+    }
+    // `doc-errors` for a function of a library checked alone.
+    fn error_list(&mut self, d: &Decl) {
+        let (DeclKind::Fn(_, n, params, ..), Some(doc)) = (&d.kind, &d.doc) else {
+            return;
+        };
+        let mut subject = Subject::function(Documented::Function, n, params);
+        subject.errors = self.errors.get(&n.text);
+        subject.module = true;
+        for f in docs::error_list_of(doc, &subject, &self.scope, self.source) {
+            self.warn(f.name, f.at, f.end, f.message);
         }
     }
     fn doc(&mut self, doc: &Doc, subject: &Subject) {

@@ -46,6 +46,16 @@ pub fn references(analysed: &[Analysed]) -> Vec<Reference> {
         .map(|a| Reference::of(a, Path::new("")))
         .collect()
 }
+// The index of each library with functions checked alone (v0.23, step 23i, modules.rs `alone`),
+// with its text: its functions and its constants typed.
+pub fn libraries(checked: &[Analysed]) -> Vec<(PathBuf, String, Index)> {
+    (checked.iter())
+        .map(|a| {
+            let index = index::index(&a.module, Some(&a.typed));
+            (a.path.clone(), a.source.clone(), index)
+        })
+        .collect()
+}
 // The same indexes, from the references of the contracts, which the playground keeps too.
 pub fn indexed(analysed: &[Analysed], references: &[Reference]) -> Vec<(PathBuf, String, Index)> {
     let mut indexes: Vec<(PathBuf, String, Index)> = analysed
@@ -114,7 +124,17 @@ pub fn hover(ws: &dyn Workspace, path: &Path, here: usize) -> Option<Hover> {
     }
     let found = index.at(here)?.clone();
     let markdown = match &found.target {
-        Target::Declared(key) => described(index.declaration(*key)?),
+        // A function imported from a module (v0.23): its declaration there, as for a function
+        // of another contract.
+        Target::Declared(key) => {
+            let d = index.declaration(*key)?;
+            match &d.goes {
+                Some(Target::Shared(file, name)) if matches!(d.kind, "fn" | "import") => {
+                    shared(ws, path, file, name).unwrap_or_else(|| described(d))
+                }
+                _ => described(d),
+            }
+        }
         // The words of a test file (v0.20).
         Target::Std(key) if matches!(key.as_str(), "assume" | "assert" | "called") => {
             let (shown, said) = match key.as_str() {
@@ -191,13 +211,66 @@ pub fn hover(ws: &dyn Workspace, path: &Path, here: usize) -> Option<Hover> {
                 .unwrap_or_else(|| format!("```lucid\n{}.{name}\n```", written(contract)))
         }
         Target::File(path) => format!("```lucid\n\"{path}\"\n```"),
-        Target::Shared(path, name) => format!("```lucid\n{name}\n```\nfrom `{path}`"),
+        // A name of a module: its declaration there; a constant, a struct or a type alias that
+        // the contract copies, as the contract knows it.
+        Target::Shared(file, name) => {
+            let copied = (index.declaration(found.at))
+                .filter(|d| matches!(d.kind, "const" | "struct" | "type"))
+                .map(|d| format!("{}\n\nFrom `{file}`.", described(d)));
+            copied
+                .or_else(|| shared(ws, path, file, name))
+                .unwrap_or_else(|| format!("```lucid\n{name}\n```\nfrom `{file}`"))
+        }
     };
     Some(Hover {
         markdown,
         at: found.at,
         end: found.end,
     })
+}
+
+// The declaration of `name` in the module that the file `from` imports as `written` (v0.23): in
+// its index, typed when a build checked it, or else read from its text; through the modules
+// that it imports in turn. With the file that declares it.
+pub fn declared_in(
+    ws: &dyn Workspace,
+    from: &Path,
+    written: &str,
+    name: &str,
+) -> Option<(PathBuf, index::Declared)> {
+    let mut file = crate::modules::joined(from.parent()?, written);
+    let mut name = name.to_owned();
+    for _ in 0..8 {
+        let (text, index) = view(ws, &file)?;
+        let own = |d: &&index::Declared| {
+            d.name == name && matches!(d.kind, "fn" | "const" | "struct" | "type")
+        };
+        if let Some(d) = index.declared.values().find(own) {
+            return Some((file, d.clone()));
+        }
+        // A name that the file imports in turn.
+        let module = Parser::parse_partial(&text).0?;
+        let (next, item) = module.imports.iter().find_map(|i| match &i.from {
+            crate::ast::Source::File(_, path) => (i.items.iter())
+                .find(|item| item.local().text == name)
+                .map(|item| (path.clone(), item.name.text.clone())),
+            _ => None,
+        })?;
+        file = crate::modules::joined(file.parent()?, &next);
+        name = item;
+    }
+    None
+}
+// The hover of a name of a module (v0.23): its declaration, then its doc comment, then the
+// module, as the file `from` reaches it.
+fn shared(ws: &dyn Workspace, from: &Path, written: &str, name: &str) -> Option<String> {
+    let (file, d) = declared_in(ws, from, written, name)?;
+    let folder = from.parent().unwrap_or(Path::new(""));
+    let shown = match file.strip_prefix(folder) {
+        Ok(inside) => format!("./{}", inside.display()),
+        Err(_) => written.to_owned(),
+    };
+    Some(format!("{}\n\nFrom `{shown}`.", described(&d)))
 }
 
 // What may be written at the byte `at` of `text`, the text of `path` (v0.14, step 14b-8): after
@@ -216,6 +289,7 @@ pub fn completion(
     let (index, here) = memory(ws, path, text, start);
     let items = match context {
         Context::Nothing => return None,
+        Context::Import(written) => imported(ws, path, &written),
         Context::Member(Before::Root(root)) => complete::root_members(&root),
         Context::Member(Before::Family(family)) => complete::properties(&family),
         Context::Member(Before::Contract(contract)) => functions(ws, path, &contract),
@@ -268,7 +342,7 @@ fn members(
         return vec![];
     };
     // A function is called, and only a function.
-    if *called != d.kind.ends_with(" fn") {
+    if *called != function(d.kind) {
         return vec![];
     }
     if names.len() == 1 {
@@ -304,6 +378,20 @@ fn members(
         }
     }
     complete::value_members(&ty)
+}
+// What a module offers to `import { … } from "./x.luc"` (v0.23, step 23i): its functions, with
+// their signatures, its constants, its structs and its type aliases.
+fn imported(ws: &dyn Workspace, from: &Path, written: &str) -> Vec<complete::Item> {
+    let Some(file) = from.parent().map(|f| crate::modules::joined(f, written)) else {
+        return vec![];
+    };
+    let Some((_, index)) = view(ws, &file) else {
+        return vec![];
+    };
+    (index.declared.values())
+        .filter(|d| matches!(d.kind, "fn" | "const" | "struct" | "type"))
+        .map(named)
+        .collect()
 }
 // The functions that a contract of the project or a Clarity dependency offers to another
 // contract, with their signatures.
@@ -439,7 +527,7 @@ pub fn declaration(interface: &Interface, name: &str) -> Option<String> {
 fn described(d: &index::Declared) -> String {
     let shown = match (&d.ty, d.kind, &d.publishes) {
         (_, kind, Some(p)) => format!("{kind} {}{}", d.name, p.declared),
-        (Some(ty), kind, None) if kind.ends_with(" fn") => format!("{kind} {}{ty}", d.name),
+        (Some(ty), kind, None) if function(kind) => format!("{kind} {}{ty}", d.name),
         (Some(ty), "parameter" | "binding", _) => format!("({}) {}: {ty}", d.kind, d.name),
         (None, "parameter" | "binding", _) => format!("({}) {}", d.kind, d.name),
         (Some(ty), kind, _) => format!("{kind} {}: {ty}", d.name),
@@ -459,12 +547,13 @@ fn named(d: &index::Declared) -> complete::Item {
     use complete::Kind;
     let kind = match d.kind {
         "const" | "clarity" => Kind::Constant,
-        "public fn" | "readonly fn" | "private fn" => Kind::Function,
+        "public fn" | "readonly fn" | "private fn" | "fn" => Kind::Function,
         "contract" | "import" => Kind::Module,
+        "struct" | "type" => Kind::Struct,
         _ => Kind::Variable,
     };
     let detail = match (&d.ty, d.kind) {
-        (Some(ty), kind) if kind.ends_with(" fn") => format!("{kind} {}{ty}", d.name),
+        (Some(ty), kind) if function(kind) => format!("{kind} {}{ty}", d.name),
         (Some(ty), kind) => format!("{kind} {}: {ty}", d.name),
         (None, kind) => format!("{kind} {}", d.name),
     };
@@ -473,6 +562,10 @@ fn named(d: &index::Declared) -> complete::Item {
         kind,
         detail: Some(detail),
     }
+}
+// Whether a kind of the index is a function: of a contract, or of a module (`fn`, v0.23).
+pub fn function(kind: &str) -> bool {
+    kind == "fn" || kind.ends_with(" fn")
 }
 // Where the byte `at` of `after` was in `before`: the same before the edit that turned one into
 // the other, shifted after it, and at its start inside it.

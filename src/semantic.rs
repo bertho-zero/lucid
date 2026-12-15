@@ -34,12 +34,15 @@ const LIBRARY: u32 = 4;
 
 // The type and the modifiers of a name of `text`, as far as the index knows it.
 fn classify(index: &Index, text: &str, u: &Use) -> Option<(u32, u32)> {
-    // A name imported from a file, by its spelling: a type in PascalCase, a constant in capitals.
+    // A name imported from a file, by its spelling: a type in PascalCase, a constant in capitals,
+    // a function in snake_case (v0.23).
     let spelled = |name: &str| {
-        if name.chars().any(|c| c.is_ascii_lowercase()) {
+        if !name.chars().any(|c| c.is_ascii_lowercase()) {
+            Some((kind("variable"), READONLY))
+        } else if name.starts_with(|c: char| c.is_ascii_uppercase()) {
             Some((kind("type"), 0))
         } else {
-            Some((kind("variable"), READONLY))
+            Some((kind("function"), 0))
         }
     };
     match &u.target {
@@ -50,7 +53,7 @@ fn classify(index: &Index, text: &str, u: &Use) -> Option<(u32, u32)> {
                 "parameter" => (kind("parameter"), 0),
                 "const" => (kind("variable"), READONLY),
                 "binding" | "state" | "map" | "token" => (kind("variable"), 0),
-                "public fn" | "readonly fn" | "private fn" | "property" | "invariant" => {
+                "public fn" | "readonly fn" | "private fn" | "fn" | "property" | "invariant" => {
                     (kind("function"), 0)
                 }
                 "struct" => (kind("struct"), 0),

@@ -32,7 +32,9 @@ import { temporaryFolder } from './temporary.mjs';
 //      functions of lib/Math.luc, one of them through lib/Fees.luc, built and called in simnet;
 //      each function copied once, after those it calls, a parameter named like a declaration of
 //      the contract published under another name; a warning and an error of a copy in the
-//      module, once.
+//      module, once. Step 23i: the module checked alone, `lucidc check lib/Math.luc`; an error
+//      of a function that two contracts import under two names, once, under its own; an error of
+//      a function that no contract imports, whenever a build reads the module.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const compiler = resolve(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = process.env.CLARINET?.includes('/') ? resolve(process.env.CLARINET) : (process.env.CLARINET || 'clarinet');
@@ -348,12 +350,39 @@ try {
     const refusal = check(args, /error: /);
     assert.deepEqual(refusal.split('\n').filter(l => / error: /.test(l)),
       [`${math}:${line}:12: error: return type: \`fee\` is declared to return uint, but this value is of type bool`], refusal);
+    // The module checked alone: nothing to say of it, nor of the one that imports it; then its
+    // warning, and its error.
+    writeFileSync(math, library);
+    const alone = file => spawnSync(compiler, ['check', join(project, 'lib', file)], options);
+    for (const file of ['Math.luc', 'Fees.luc']) assert.deepEqual([alone(file).status, alone(file).stderr], [0, ''], file);
+    writeFileSync(math, library.replace('fn fee(amount: uint, bps: uint): uint {', '$&\n    let unused = 1u;'));
+    const own = alone('Math.luc');
+    assert.equal(own.status, 0, own.stderr);
+    assert.match(own.stderr, new RegExp(`^${math}:${line}:9: warning\\[unused-binding\\]`), own.stderr);
+    writeFileSync(math, library.replace('return mul_div_up(amount, bps, BPS);', 'return amount > bps;'));
+    const wrong = alone('Math.luc');
+    assert.equal(wrong.status, 1, wrong.stderr);
+    assert.match(wrong.stderr, new RegExp(`^${math}:${line}:12: error: return type: \`fee\``), wrong.stderr);
+    // `mul_div_up`, which `Pool.luc` imports as `ceil` and `Router.luc` under its name: one error,
+    // under its name. `max`, which `Router.luc` does not use: refused in its build, which reads
+    // the module.
+    const upLine = library.split('\n').findIndex(l => l.startsWith('fn mul_div_up(')) + 2;
+    writeFileSync(math, library.replace('return div_up(a * b, c);', 'return a > b;'));
+    const twice = check(args, /error: /);
+    assert.deepEqual(twice.split('\n').filter(l => / error: /.test(l)),
+      [`${math}:${upLine}:12: error: return type: \`mul_div_up\` is declared to return uint, but this value is of type bool`], twice);
+    const maxLine = library.split('\n').findIndex(l => l.startsWith('fn max(')) + 2;
+    writeFileSync(math, library.replace('return if a > b { a } else { b };', 'return a > b;'));
+    const unused = check(['check', join(project, 'Router.luc')], /error: /);
+    assert.deepEqual(unused.split('\n').filter(l => / error: /.test(l)),
+      [`${math}:${maxLine}:12: error: return type: \`max\` is declared to return uint, but this value is of type bool`], unused);
     writeFileSync(math, library);
   }
   console.log(`Modules · structs and constants shared and copied in order, contracts imported by name (read-only call ` +
     `from a readonly function, ==, trait argument), traits implemented, --dep File.luc, recompilation, cycles, ` +
     `unused imports and doc comments of a library · ${refused} forms refused at the exact position (modules/invalid) · ` +
-    `functions of a module copied once into two contracts, called in simnet, a warning and an error of a copy in the module`);
+    `functions of a module copied once into two contracts, called in simnet, a warning and an error of a copy in the module · ` +
+    `the module checked alone, an error of a function imported under two names once, one of a function not imported`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

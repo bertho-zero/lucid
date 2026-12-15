@@ -47,8 +47,10 @@ impl ErrorSet {
 // name in the source, is an error constant, or holds an error code.
 pub fn sets(module: &Module, typed: &Typed, scope: &Scope) -> BTreeMap<String, ErrorSet> {
     let mut functions = BTreeMap::new();
+    // Those of its source, and the copies of the functions of a module (v0.23), whose errors a
+    // function of the contract returns when it passes their response on.
     for d in &module.decls {
-        if let (DeclKind::Fn(_, n, _, _, body), Origin::Source) = (&d.kind, &d.origin) {
+        if let DeclKind::Fn(_, n, _, _, body) = &d.kind {
             functions.insert(n.text.clone(), body);
         }
     }

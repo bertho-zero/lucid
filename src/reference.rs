@@ -212,6 +212,76 @@ pub struct Field {
     pub doc: Option<Text>,
 }
 
+// The reference of a file without `contract` (v0.23, step 23i): its functions, each with its
+// signature as declared and its doc comment, and its constants. A contract that imports a
+// function holds a private copy of it, which its own reference leaves out, as its other private
+// functions.
+#[derive(Debug, Serialize)]
+pub struct ModuleReference {
+    pub file: String,
+    pub functions: Vec<ModuleFunction>,
+    pub constants: Vec<ModuleConstant>,
+}
+#[derive(Debug, Serialize)]
+pub struct ModuleFunction {
+    pub name: String,
+    // `fn mul_div(a: uint, b: uint, c: uint): uint`.
+    pub signature: String,
+    pub doc: Option<Text>,
+}
+#[derive(Debug, Serialize)]
+pub struct ModuleConstant {
+    pub name: String,
+    // As Lucid writes it, when it is written or known.
+    #[serde(rename = "type")]
+    pub ty: Option<String>,
+    // As the file writes it.
+    pub value: String,
+    pub doc: Option<Text>,
+}
+impl ModuleReference {
+    // The reference of `module`, the file at `file` as written; `checked`, its analysis alone
+    // when it has functions (modules.rs, `alone`), which types its constants.
+    pub fn of(module: &Module, file: &Path, checked: Option<&Analysed>) -> ModuleReference {
+        let src: &str = &module.source;
+        let mut out = ModuleReference {
+            file: file.display().to_string(),
+            functions: vec![],
+            constants: vec![],
+        };
+        for d in module.decls.iter().filter(|d| d.origin == Origin::Source) {
+            match &d.kind {
+                DeclKind::Fn(_, n, params, result, _) => {
+                    let params: Vec<String> = (params.iter())
+                        .map(|(p, t)| format!("{p}: {}", spelled(t)))
+                        .collect();
+                    out.functions.push(ModuleFunction {
+                        name: n.to_string(),
+                        signature: format!("fn {n}({}): {}", params.join(", "), spelled(result)),
+                        doc: d.doc.as_ref().map(Text::read),
+                    });
+                }
+                DeclKind::Const(n, annotation, value) => {
+                    let typed = checked.and_then(|a| a.typed.values.get(&n.clarity()));
+                    let ty = match annotation {
+                        Some(t) => Some(spelled(t)),
+                        None => typed.filter(|t| !t.is_unknown()).map(written),
+                    };
+                    let value = src.get(value.at..value.end).unwrap_or("…");
+                    out.constants.push(ModuleConstant {
+                        name: n.to_string(),
+                        ty,
+                        value: value.split_whitespace().collect::<Vec<_>>().join(" "),
+                        doc: d.doc.as_ref().map(Text::read),
+                    });
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
 // ---- The doc comments ----
 
 impl Text {
@@ -1072,7 +1142,7 @@ fn returned(e: &ErrorEntry, link: &dyn Fn(&str) -> String) -> String {
 // Starlight derive from it; a link of a doc leads to the heading of the item it names, or to
 // the section of a constant, an error, a variable, a map or a token; a name that the reference
 // does not document is written as code.
-pub fn markdown(references: &[Reference]) -> String {
+pub fn markdown(references: &[Reference], modules: &[ModuleReference]) -> String {
     // Twice: the anchors that the first pass gives the headings are those the links need.
     let mut page = Page::default();
     for (i, r) in references.iter().enumerate() {
@@ -1085,6 +1155,9 @@ pub fn markdown(references: &[Reference]) -> String {
     };
     for (i, r) in references.iter().enumerate() {
         page.contract(i, r);
+    }
+    for m in modules {
+        page.module(m);
     }
     format!("{}\n", page.out.trim_end())
 }
@@ -1328,6 +1401,53 @@ impl Page {
         }
         for p in shown {
             self.paragraph(&p);
+        }
+    }
+    // A file without `contract` (v0.23): its functions, then its constants; a link of a doc
+    // comment as code.
+    fn module(&mut self, m: &ModuleReference) {
+        let name = Path::new(&m.file)
+            .file_name()
+            .map_or(m.file.clone(), |n| n.to_string_lossy().into_owned());
+        self.heading(1, &name, false, None);
+        self.paragraph(&format!(
+            "A module, {}: a contract that imports one of its functions holds a private copy of \
+             it.",
+            names::code(&m.file)
+        ));
+        if !m.functions.is_empty() {
+            self.heading(2, "Functions", false, None);
+        }
+        for f in &m.functions {
+            self.heading(3, &f.name, true, None);
+            let mut shown = vec![names::code(&f.signature)];
+            let text = f.doc.clone().unwrap_or_default();
+            let params: Vec<String> = text.params.keys().cloned().collect();
+            shown.extend(described(&text, &params, &as_code));
+            for p in shown {
+                self.paragraph(&p);
+            }
+        }
+        if !m.constants.is_empty() {
+            self.heading(2, "Constants", false, None);
+            let mut rows = vec![
+                "| Constant | Type | Value | Description |".to_owned(),
+                "|---|---|---|---|".to_owned(),
+            ];
+            for c in &m.constants {
+                let summary = c
+                    .doc
+                    .as_ref()
+                    .map_or(String::new(), |d| linked(&d.summary, &as_code));
+                rows.push(format!(
+                    "| {} | {} | {} | {} |",
+                    cell(&names::code(&c.name)),
+                    cell(&c.ty.as_deref().map_or(String::new(), names::code)),
+                    cell(&names::code(&c.value)),
+                    cell(&summary)
+                ));
+            }
+            self.paragraph(&rows.join("\n"));
         }
     }
     // The error catalogue: one row per error, by value.
@@ -1618,7 +1738,7 @@ pub fn written(ty: &Ty) -> String {
 // ---- JSON ----
 
 // The references as one JSON object, `{"schema":1,"type":"doc",…}`, on one line.
-pub fn json(references: &[Reference]) -> String {
+pub fn json(references: &[Reference], modules: &[ModuleReference]) -> String {
     #[derive(Serialize)]
     struct Document<'a> {
         schema: u32,
@@ -1626,12 +1746,14 @@ pub fn json(references: &[Reference]) -> String {
         kind: &'static str,
         compiler: &'static str,
         contracts: &'a [Reference],
+        modules: &'a [ModuleReference],
     }
     let document = Document {
         schema: 1,
         kind: "doc",
         compiler: env!("CARGO_PKG_VERSION"),
         contracts: references,
+        modules,
     };
     serde_json::to_string(&document).expect("a reference is serialisable")
 }
@@ -1930,7 +2052,7 @@ contract Vault {
     // document is code.
     #[test]
     fn the_markdown_links_the_names_it_documents() {
-        let page = markdown(&[vault()]);
+        let page = markdown(&[vault()], &[]);
         let section = |from: &str, to: &str| {
             let start = page.find(from).unwrap_or_else(|| panic!("{from}\n{page}"));
             let end = page[start..].find(to).map_or(page.len(), |i| start + i);
@@ -1967,10 +2089,55 @@ contract Vault {
         ));
     }
 
+    // The reference of a file without `contract` (v0.23, step 23i): each function with its
+    // signature as declared and its doc, each constant with its type, written or checked.
+    #[test]
+    fn a_module_lists_its_functions_and_its_constants() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Math.luc");
+        let text = "struct Pair { a: uint, b: uint }\n/// The basis points in one.\nconst BPS = \
+                    10_000u;\nconst ZERO: uint = 0u;\n\n/// The first of `p`, scaled.\n/// @param p \
+                    The pair.\nfn scaled(p: Pair): uint {\n    return p.a * BPS;\n}\n";
+        std::fs::write(&path, text).unwrap();
+        let mut modules = Modules::default();
+        modules.library(&path).unwrap();
+        let module = crate::parser::Parser::parse_all(text).unwrap();
+        let m = ModuleReference::of(&module, Path::new("lib/Math.luc"), modules.libraries.last());
+        assert_eq!(m.functions[0].signature, "fn scaled(p: Pair): uint");
+        let doc = m.functions[0].doc.as_ref().unwrap();
+        assert_eq!(
+            (doc.summary.as_str(), &doc.params["p"][..]),
+            ("The first of `p`, scaled.", "The pair.")
+        );
+        let constants: Vec<(&str, Option<&str>, &str)> = (m.constants.iter())
+            .map(|c| (c.name.as_str(), c.ty.as_deref(), c.value.as_str()))
+            .collect();
+        assert_eq!(
+            constants,
+            [
+                ("BPS", Some("uint"), "10_000u"),
+                ("ZERO", Some("uint"), "0u")
+            ]
+        );
+        let page = markdown(&[], std::slice::from_ref(&m));
+        assert!(
+            page.starts_with("# Math.luc\n\nA module, `lib/Math.luc`: ")
+                && page.contains("### `scaled`\n\n`fn scaled(p: Pair): uint`\n\nThe first of `p`, scaled.\n\nParameters:\n\n- `p`: The pair.\n")
+                && page.contains("| `BPS` | `uint` | `10_000u` | The basis points in one. |"),
+            "{page}"
+        );
+        let json: Json = serde_json::from_str(&json(&[], &[m])).unwrap();
+        assert_eq!(json["contracts"], serde_json::json!([]));
+        assert_eq!(
+            json["modules"][0]["constants"][1],
+            serde_json::json!({"name": "ZERO", "type": "uint", "value": "0u", "doc": null})
+        );
+    }
+
     // The JSON: one object, the fields of each item in their order.
     #[test]
     fn the_json_is_one_object() {
-        let json: Json = serde_json::from_str(&json(&[vault()])).unwrap();
+        let json: Json = serde_json::from_str(&json(&[vault()], &[])).unwrap();
         assert_eq!(
             (&json["schema"], &json["type"], &json["compiler"]),
             (

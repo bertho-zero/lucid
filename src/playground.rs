@@ -1317,7 +1317,12 @@ fn project_contracts(
         Some(&setup),
         &modules.sources,
     );
-    let catalogues = keep(analysed.as_deref().ok(), places, keep_analysis);
+    let catalogues = keep(
+        analysed.as_deref().ok(),
+        &modules.libraries,
+        places,
+        keep_analysis,
+    );
     if let Some(failure) = failure {
         return Err(failure);
     }
@@ -1387,13 +1392,16 @@ fn given(files: &BTreeMap<String, String>) {
 // `remember`: false for a build that keeps nothing, an agent's tool (step 22h).
 fn keep(
     analysed: Option<&[analysis::Analysed]>,
+    libraries: &[analysis::Analysed],
     places: Vec<(String, PathBuf)>,
     remember: bool,
 ) -> Catalogues {
     let analysed = analysed.unwrap_or_default();
     let references = ide::references(analysed);
     if remember {
-        let indexes = ide::indexed(analysed, &references);
+        let mut indexes = ide::indexed(analysed, &references);
+        // The libraries with functions, each checked alone (v0.23, step 23i).
+        indexes.extend(ide::libraries(libraries));
         KEPT.with_borrow_mut(|kept| {
             for (path, text, index) in indexes {
                 kept.indexes.insert(plain(&path), (text, Rc::new(index)));

@@ -115,7 +115,10 @@ The pin is an exact version, never a range, so that the published Clarity can al
 ```bash
 lucidc check                       # the project of lucid.json
 lucidc check src/ClarityCoin.luc   # one contract, as lucidc FILE.luc compiles it
+lucidc check src/lib/Math.luc      # a module alone
 ```
+
+A file without `contract`, a module, is checked alone: read as a build reads it, with the modules it imports, its functions type-checked against the types they declare, their `@error` lists compared with the errors they return, and its warnings reported. Its errors are those of every build that reads it, reported once, whatever number of contracts import it. What depends on the contract is checked in each contract that copies a function, then by Clarinet: whether a `readonly` function may call it, its names against those of the contract, and the `@allow` before `contract` that silences a warning of the copy ([Functions of a module](imports.md#functions-of-a-module)).
 
 `lucidc check` is what an editor runs on a save ([Editors](editors.md)); `lucidc build --check` is what a continuous integration runs, as it compares the published files too. `lucidc test` checks the project likewise, then runs the properties and the invariants of its test files ([Running them](properties.md#running-them)).
 
@@ -145,7 +148,7 @@ fixed Counter.luc: 1 name written as declared (lucid-name)
 
 ## The reference of a project
 
-`lucidc doc` writes the reference of the contracts of `lucid.json` in Markdown, from their doc comments: their functions with their signatures and the errors they return, the catalogue of their errors by value, their storage. `lucidc doc FILE.luc` writes that of one contract, `-o FILE` writes it to a file, and `--message-format json` gives it as JSON ([The reference of a contract](documentation.md#the-reference-of-a-contract)).
+`lucidc doc` writes the reference of the contracts of `lucid.json` in Markdown, from their doc comments: their functions with their signatures and the errors they return, the catalogue of their errors by value, their storage. `lucidc doc FILE.luc` writes that of one contract, `-o FILE` writes it to a file, and `--message-format json` gives it as JSON ([The reference of a contract](documentation.md#the-reference-of-a-contract)). Given a module, `lucidc doc` writes its functions with their signatures and doc comments, and its constants; the reference of a contract leaves out the functions that it copies, which are private.
 
 ## Searching the documentation
 

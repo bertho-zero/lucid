@@ -162,6 +162,10 @@ without INPUT.luc, `lucidc build` on the project of lucid.json (its pin, `allow`
 the same options. For an editor, on each save; `lucidc build --check` compares the
 published Clarity instead.
 
+INPUT.luc without `contract`, a module, is checked alone: read as a build reads it, its
+functions type-checked against the types that they declare, with their warnings and those of
+its doc comments. Clarinet validates each function in the contracts that copy it.
+
 --fix first writes in the sources the suggestions of the diagnostics that are exact: a
 reference written under the Clarity name of a declaration takes its Lucid name, `total`
 becoming `amount` for `@name(\"total\") state amount`. A name that is only close to one
@@ -184,7 +188,9 @@ signatures in Lucid and in Clarity, their parameters and the errors that each re
 catalogue of its errors by value, its constants, variables, maps and tokens, the traits it
 defines and the types its signatures name. The contracts are compiled as `lucidc check`
 compiles them, Clarinet apart, and their errors are reported as it reports them; their
-warnings are written to standard error. `lucidc docs` searches the documentation of Lucid
+warnings are written to standard error. INPUT.luc without `contract`, a module: its
+functions with their signatures and doc comments, and its constants, once checked as
+`lucidc check` checks it. `lucidc docs` searches the documentation of Lucid
 itself instead.
 
 Options:
@@ -784,6 +790,15 @@ fn check(args: Vec<String>) -> std::result::Result<(), Failure> {
         let Some(options) = file_options(rest.into_iter(), Output::Nothing)? else {
             return Ok(());
         };
+        if module_alone(&options)? {
+            if fix {
+                let input = options.input.canonicalize().ok();
+                let stages = || checked_module(&options).map(|_| ());
+                fix::report(&fix::fix(stages, |file| file.canonicalize().ok() == input)?);
+            }
+            let warnings = checked_module(&options)?;
+            return report_diagnostics(warnings, options.deny);
+        }
         if fix {
             fix::report(&fix_input(&options)?);
         }
@@ -797,6 +812,63 @@ fn check(args: Vec<String>) -> std::result::Result<(), Failure> {
         }
         project::run(options, project::Command::Check)
     }
+}
+// Whether the input of `lucidc check INPUT.luc` is a file without `contract` (v0.23, step 23i),
+// checked alone; such a file is checked with no contract to name nor to call.
+#[cfg(feature = "cli")]
+fn module_alone(options: &FileOptions) -> std::result::Result<bool, Failure> {
+    let library = fs::read_to_string(&options.input)
+        .ok()
+        .and_then(|text| parser::Parser::parse_partial(&text).0)
+        .is_some_and(|m| m.library);
+    if library && (options.name.is_some() || !options.deps.is_empty()) {
+        return Err(Stage::Cli.fail(format!(
+            "{} has no `contract`: it is checked alone, without --contract-name and --dep, which \
+             name a contract and the contracts it calls",
+            options.input.display()
+        )));
+    }
+    Ok(library)
+}
+// A file without `contract` checked alone (v0.23, step 23i): its errors and those of the files it
+// imports, as a build that reads it reports them; or the warnings of its own declarations and of
+// its functions, then those of the files it reads. Clarinet validates its functions where a
+// contract copies them.
+#[cfg(feature = "cli")]
+fn checked_module(options: &FileOptions) -> Result<Vec<Diagnostic>, Failure> {
+    let mut modules = modules::Modules::default();
+    modules.emission = options.emission;
+    module_warnings(&options.input, &mut modules)
+}
+// The file without `contract` at `input` read through `modules` and checked alone; its warnings.
+fn module_warnings(
+    input: &Path,
+    modules: &mut modules::Modules,
+) -> Result<Vec<Diagnostic>, Failure> {
+    modules.library(input)?;
+    let own = (modules
+        .libraries
+        .last()
+        .filter(|a| a.path == input)
+        .into_iter())
+    .flat_map(|a| (a.warnings.iter()).map(|d| placed(&a.path, &a.module, d)));
+    Ok(once(own.chain(modules.warnings.iter().cloned())))
+}
+// Writes warnings found without an error, as `report_warnings` does; `--deny-warnings` refuses
+// them.
+#[cfg(feature = "cli")]
+fn report_diagnostics(warnings: Vec<Diagnostic>, deny: bool) -> Result<(), Failure> {
+    if warnings.is_empty() {
+        return Ok(());
+    }
+    if !deny {
+        diagnostics::print(&warnings);
+        return Ok(());
+    }
+    let count = warnings.len();
+    Err(Failure(
+        warnings.into_iter().chain([deny_refusal(count)]).collect(),
+    ))
 }
 // `lucidc check INPUT.luc --fix`: the stages of Lucid on the input and its `--dep`, Clarinet
 // apart, run again after each round of edits; only the input is edited.
@@ -871,6 +943,7 @@ fn doc(mut args: impl Iterator<Item = String>) -> std::result::Result<(), Failur
         }
     }
     let mut modules = modules::Modules::default();
+    let mut libraries = vec![];
     let references = match input {
         Some(input) => {
             if manifest.is_some() || contract.is_some() {
@@ -880,13 +953,43 @@ fn doc(mut args: impl Iterator<Item = String>) -> std::result::Result<(), Failur
                     input.display()
                 )));
             }
-            let version = clarity_version(EPOCH).expect("the target");
-            let (parsed, deps, _) = read_input(&input, name, deps, docs::Mode::None, &mut modules)?;
-            let analysed = analysis::analyse(parsed, &[], &deps, version, None, &modules.sources)?;
-            let reference = reference::Reference::of(&analysed[0], Path::new(""));
-            let contracts = analysis::outcome(analysed, &modules.warnings, 1)?;
-            report_warnings(&contracts[..1], &modules.warnings, false)?;
-            vec![reference]
+            // A file without `contract` (v0.23, step 23i): its reference, once checked alone as
+            // `lucidc check` checks it.
+            let options = FileOptions {
+                input: input.clone(),
+                output: None,
+                name,
+                epoch: EPOCH.to_owned(),
+                deps,
+                clarinet: PathBuf::new(),
+                deny: false,
+                check: false,
+                emission: docs::Mode::None,
+            };
+            if module_alone(&options)? {
+                let warnings = module_warnings(&input, &mut modules)?;
+                let text = modules
+                    .sources
+                    .read(&input)
+                    .map_err(|e| cli(e.to_string()))?;
+                let module =
+                    parser::Parser::parse_all(&text).map_err(|e| syntax(&input, &text, &e))?;
+                let checked = modules.libraries.last().filter(|a| a.path == input);
+                libraries.push(reference::ModuleReference::of(&module, &input, checked));
+                report_diagnostics(warnings, false)?;
+                vec![]
+            } else {
+                let FileOptions { name, deps, .. } = options;
+                let version = clarity_version(EPOCH).expect("the target");
+                let (parsed, deps, _) =
+                    read_input(&input, name, deps, docs::Mode::None, &mut modules)?;
+                let analysed =
+                    analysis::analyse(parsed, &[], &deps, version, None, &modules.sources)?;
+                let reference = reference::Reference::of(&analysed[0], Path::new(""));
+                let contracts = analysis::outcome(analysed, &modules.warnings, 1)?;
+                report_warnings(&contracts[..1], &modules.warnings, false)?;
+                vec![reference]
+            }
         }
         None => {
             if name.is_some() || !deps.is_empty() {
@@ -932,8 +1035,8 @@ fn doc(mut args: impl Iterator<Item = String>) -> std::result::Result<(), Failur
         }
     };
     let text = match json {
-        true => reference::json(&references) + "\n",
-        false => reference::markdown(&references),
+        true => reference::json(&references, &libraries) + "\n",
+        false => reference::markdown(&references, &libraries),
     };
     match output {
         Some(path) => fs::write(&path, text).map_err(|e| cli(format!("{}: {e}", path.display()))),
@@ -5673,7 +5776,6 @@ fn div_up(a: uint, b: uint): uint { return if a == 0u { 0u } else { (a - 1u) / b
 fn fee(amount: uint, bps: uint): uint { return mul_div_up(amount, bps, BPS); }
 fn ratio(p: Pair): uint { return mul_div_down(p.a, BPS, p.b); }
 fn pay(amount: uint, to: principal): Result<bool, uint> { return stx.transfer(amount, tx.sender, to); }
-fn wrong(a: uint): bool { return a + 1u; }
 ";
     const FEES: &str = "import { fee, mul_div_up as up } from \"./Math.luc\";
 fn quote(amount: uint): uint { return fee(amount, 30u) + up(amount, 1u, 3u); }
@@ -5703,9 +5805,7 @@ fn quote(amount: uint): uint { return fee(amount, 30u) + up(amount, 1u, 3u); }
         let (code, _) = files(&[lib[0], ("main.luc", plain)], "main.luc").unwrap();
         assert!(!code.contains("define-private"), "{code}");
         for (main, message) in [
-            // The diagnostics of a copy stand in its file.
-            ("import { wrong } from \"./lib/Math.luc\"; contract Example { readonly fn f(): bool { return wrong(1u); } }",
-             "lib/Math.luc:9:34: error: return type: `wrong` is declared to return bool, but this value is of type uint"),
+            // What only the copy says: a function that pays, called from a readonly function.
             ("import { pay } from \"./lib/Math.luc\"; contract Example { readonly fn f(): bool { return pay(1u, tx.sender).is_ok(); } }",
              "main.luc:1:89: error: `pay(1u, tx.sender)` writes: `pay` (line 1) transfers STX at line 8 of `Math.luc`, but `f` is declared readonly"),
             // A function copied for another is not in the scope of the contract.
@@ -5717,6 +5817,85 @@ fn quote(amount: uint): uint { return fee(amount, 30u) + up(amount, 1u, 3u); }
             let error = files(&[lib[0], ("main.luc", main)], "main.luc").unwrap_err();
             assert!(error.contains(message), "{main}\n{error}");
         }
+    }
+    // A library checked alone (v0.23, step 23i): its errors stand in it under its own names,
+    // whatever imports it, whether a function or not; `Modules::library` gives its warnings, and
+    // accepts what only a copy refuses.
+    #[test]
+    fn a_module_is_checked_alone() {
+        let wrong = format!(
+            "{MATH}fn wrong(a: uint): bool {{\n    let unused = 1u;\n    return a + 1u;\n}}\n"
+        );
+        let lib = ("lib/Math.luc", wrong.as_str());
+        let expected = "lib/Math.luc:11:12: error: return type: `wrong` is declared to return bool, but this value is of type uint";
+        for main in [
+            "import { wrong as w } from \"./lib/Math.luc\"; contract Example { readonly fn f(): bool { return w(1u); } }",
+            "import { BPS } from \"./lib/Math.luc\"; contract Example { readonly fn f(): uint { return BPS; } }",
+            "import { quote } from \"./lib/Fees.luc\"; contract Example { readonly fn f(): uint { return quote(1u); } }",
+        ] {
+            let error = files(&[lib, ("lib/Fees.luc", FEES), ("main.luc", main)], "main.luc").unwrap_err();
+            assert!(error.starts_with(expected), "{main}\n{error}");
+            assert_eq!(error.matches("error:").count(), 1, "{error}");
+        }
+        // Alone: its warnings at their place, through the file that imports it too; a function
+        // that pays is no error.
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("lib")).unwrap();
+        let unused = MATH.replace(
+            "{ return a * b / c; }",
+            "{ let unused = 1u; return a * b / c; }",
+        );
+        fs::write(dir.path().join("lib/Math.luc"), &unused).unwrap();
+        fs::write(dir.path().join("lib/Fees.luc"), FEES).unwrap();
+        for (file, functions) in [("lib/Math.luc", 1), ("lib/Fees.luc", 2)] {
+            let mut modules = modules::Modules::default();
+            modules.library(&dir.path().join(file)).unwrap();
+            assert_eq!(modules.libraries.len(), functions);
+            let checked = modules.libraries.last().unwrap();
+            let warnings: Vec<String> = (checked.warnings.iter())
+                .map(|d| placed(&checked.path, &checked.module, d).human())
+                .collect();
+            // `Fees.luc` copies `fee` and `mul_div_up`: the body of `mul_div_down` is `Math.luc`'s.
+            let expected = usize::from(file == "lib/Math.luc");
+            assert_eq!(warnings.len(), expected, "{warnings:?}");
+            if let Some(w) = warnings.first() {
+                assert!(
+                    w.contains("lib/Math.luc:3:56: warning[unused-binding]"),
+                    "{w}"
+                );
+            }
+        }
+        let mut modules = modules::Modules::default();
+        let error = modules
+            .library(&dir.path().join("lib/Missing.luc"))
+            .unwrap_err();
+        assert!(error.to_string().contains("Missing.luc"), "{error}");
+        // The `@error` list of a function against the errors that it returns, once in a build,
+        // with the warnings of the library.
+        let errors = "const ERR_ZERO = err(100u);\nconst ERR_BIG = err(101u);\n/// Divides.\n/// \
+                      @error ERR_BIG Too big.\nfn div(a: uint, b: uint): Result<uint, uint> {\n    \
+                      if b == 0u {\n        return ERR_ZERO;\n    }\n    return ok(a / b);\n}\n";
+        let main = "import { div } from \"./lib/E.luc\"; contract Example { readonly fn f(): Result<uint, uint> { return div(1u, 2u); } }";
+        let (_, warnings) =
+            files(&[("lib/E.luc", errors), ("main.luc", main)], "main.luc").unwrap();
+        let first: Vec<&str> = warnings.iter().filter_map(|w| w.lines().next()).collect();
+        assert_eq!(
+            first,
+            [
+                "lib/E.luc:4:5: warning[doc-errors]: the doc of `div` lists its errors but not `ERR_ZERO`, which `div` returns at line 7 (`return ERR_ZERO;`): add `@error ERR_ZERO`",
+                "lib/E.luc:4:12: warning[doc-errors]: `@error ERR_BIG`: `div` never returns it, neither directly nor through the functions it calls; remove the line",
+            ]
+        );
+        // A function of the contract returns the errors of the copy whose response it returns.
+        let fixed = errors.replace("@error ERR_BIG Too big.", "@error ERR_ZERO");
+        let main = "import { div, ERR_ZERO } from \"./lib/E.luc\"; contract Example {\n/// Divides.\n/// @error ERR_ZERO\nreadonly fn f(b: uint): Result<uint, uint> { return div(1u, b); }\n/// Not.\n/// @error ERR_ZERO\nreadonly fn g(b: uint): Result<uint, uint> { return ok(b); } }";
+        let (_, warnings) =
+            files(&[("lib/E.luc", &fixed), ("main.luc", main)], "main.luc").unwrap();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with("`@error ERR_ZERO`: `g` never returns it"),
+            "{warnings:?}"
+        );
     }
     #[test]
     fn a_function_of_a_module_reads_the_names_of_its_module_only() {

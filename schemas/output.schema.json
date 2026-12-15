@@ -157,15 +157,49 @@
     },
 
     "doc": {
-      "description": "The reference of the contracts of a project, `lucidc doc`.",
+      "description": "The reference of the contracts of a project, `lucidc doc`, or of a file without `contract`.",
       "type": "object",
       "properties": {
         "schema": { "$ref": "#/$defs/schema" },
         "type": { "const": "doc" },
         "compiler": { "$ref": "#/$defs/version" },
-        "contracts": { "type": "array", "items": { "$ref": "#/$defs/reference" } }
+        "contracts": { "type": "array", "items": { "$ref": "#/$defs/reference" } },
+        "modules": { "type": "array", "items": { "$ref": "#/$defs/module-reference" } }
       },
-      "required": ["schema", "type", "compiler", "contracts"]
+      "required": ["schema", "type", "compiler", "contracts", "modules"]
+    },
+    "module-reference": {
+      "description": "The reference of a file without `contract`: its functions and its constants.",
+      "type": "object",
+      "properties": {
+        "file": { "type": "string" },
+        "functions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "signature": { "description": "As declared, `fn name(a: T): R`.", "type": "string" },
+              "doc": { "$ref": "#/$defs/text-or-null" }
+            },
+            "required": ["name", "signature", "doc"]
+          }
+        },
+        "constants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "type": { "description": "As Lucid writes it; null when neither written nor known.", "type": ["string", "null"] },
+              "value": { "description": "As the file writes it.", "type": "string" },
+              "doc": { "$ref": "#/$defs/text-or-null" }
+            },
+            "required": ["name", "type", "value", "doc"]
+          }
+        }
+      },
+      "required": ["file", "functions", "constants"]
     },
     "reference": {
       "description": "The reference of a contract.",

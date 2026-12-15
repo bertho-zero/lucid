@@ -126,6 +126,10 @@ pub struct Modules {
     loading: Vec<(PathBuf, PathBuf)>,
     // The warnings of the libraries read (`unused-import`), once per build.
     pub warnings: Vec<crate::Diagnostic>,
+    // The libraries with functions read, each checked alone (v0.23, step 23i, `alone`), in the
+    // order they were read: what `lucidc check` of a library reports, and the index of the
+    // language server.
+    pub libraries: Vec<crate::analysis::Analysed>,
     // The `allow` of the manifest.
     pub allow: Vec<String>,
     // What the published Clarity holds of the doc comments: the doc of an imported constant is
@@ -163,9 +167,9 @@ impl Modules {
                 path,
                 source,
                 at,
-                "this file has no `contract`: it is a module, whose structs and constants other \
-                 files import (`import { … } from \"./file.luc\";`). Compile a file that holds a \
-                 `contract`",
+                "this file has no `contract`: it is a module, whose structs, constants and \
+                 functions other files import (`import { … } from \"./file.luc\";`). Compile a \
+                 file that holds a `contract`; `lucidc check` checks a module alone",
             ));
         }
         let canonical = self
@@ -609,15 +613,139 @@ impl Modules {
             vec![]
         };
         let exports = Self::exports(path, canonical, &source, module, &mut imported)?;
-        if exports.1 {
-            self.unused(path, &source, &imported, &exports.2, documented);
-        }
         for f in exports.0.functions.values() {
             self.functions.insert(f.id(), f.clone());
+        }
+        // A library of functions checked alone (v0.23, step 23i): its errors are those of every
+        // build that reads it, as those of its scope, reported once.
+        if !exports.0.functions.is_empty() {
+            let checked = self.alone(path, canonical, &source, &exports.0)?;
+            if !checked.errors.is_empty() {
+                return Err(Failure(checked.errors));
+            }
+            // Its `@error` lists against the errors that its functions return, with the other
+            // warnings of its doc comments; those of their bodies are the copies'.
+            let listed = (checked.warnings.iter())
+                .filter(|d| d.severity == crate::typer::Severity::Warning(docs::DOC_ERRORS))
+                .map(|d| crate::placed(&checked.path, &checked.module, d));
+            self.warnings.extend(listed);
+            self.libraries.push(checked);
+        }
+        if exports.1 {
+            self.unused(path, &source, &imported, &exports.2, documented);
         }
         let exports = Rc::new(exports.0);
         self.loaded.insert(canonical.to_owned(), exports.clone());
         Ok(exports)
+    }
+
+    // A file without `contract` given alone (v0.23, step 23i), `lucidc check Math.luc`: read as a
+    // build reads it, its functions checked in it. With functions, it is the last of `libraries`,
+    // after those that it imports.
+    pub fn library(&mut self, path: &Path) -> FileResult<()> {
+        let canonical = self
+            .sources
+            .canonical(path)
+            .unwrap_or_else(|_| path.to_owned());
+        self.load(&canonical, path).map(|_| ())
+    }
+
+    // The library of `path` checked alone (v0.23, step 23i): a contract without declarations of
+    // its own that holds each function of the library and each of its constants whose text gives
+    // the type, copied as a contract that imports them copies them, but at their place in the file
+    // (its text is the source of the contract), with what they use of the libraries that it
+    // imports. The type checker, the lowering and the warnings run on it as on a contract; Clarinet
+    // does not. A diagnostic stands in the library, or in the library that it imports whose
+    // function or constant it is about.
+    fn alone(
+        &self,
+        path: &Path,
+        canonical: &Path,
+        source: &str,
+        exports: &Exports,
+    ) -> FileResult<crate::analysis::Analysed> {
+        let shown = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |f| f.to_string_lossy().into_owned(),
+        );
+        let origin = |n: &Name| Origin::Imported {
+            at: n.at,
+            end: n.end(),
+            from: format!("\"./{shown}\""),
+        };
+        let constants: Vec<&Rc<Shared>> = (exports.constants.values())
+            .filter(|c| c.file == canonical && c.untyped.is_none())
+            .collect();
+        let functions: Vec<&Rc<SharedFn>> = exports.functions.values().collect();
+        let named = (constants
+            .iter()
+            .map(|c| (c.id(), (c.name.text.clone(), origin(&c.name)))))
+        .chain(
+            functions
+                .iter()
+                .map(|f| (f.id(), (f.name.text.clone(), origin(&f.name)))),
+        )
+        .collect();
+        let mut module = Parser::parse_all(source).map_err(|e| syntax(path, source, &e))?;
+        // Its functions, read again by the copy, and its structs and type aliases, which the
+        // copies write expanded, kept for the index of its names (index.rs) once it is checked.
+        let (own, types): (Vec<Decl>, Vec<Decl>) = (std::mem::take(&mut module.decls).into_iter())
+            .filter(|d| d.origin == Origin::Source)
+            .filter(|d| {
+                matches!(
+                    d.kind,
+                    DeclKind::Fn(..) | DeclKind::Struct(..) | DeclKind::Alias(..)
+                )
+            })
+            .partition(|d| matches!(d.kind, DeclKind::Fn(..)));
+        let mut decls = vec![];
+        let mut copy = Copy {
+            path,
+            source,
+            emission: self.emission,
+            named,
+            done: BTreeSet::new(),
+            decls: &mut decls,
+            registry: &self.functions,
+            merged: source.to_owned(),
+            segments: vec![],
+            parsed: BTreeMap::from([(canonical.to_owned(), own)]),
+            functions: vec![],
+        };
+        let mut constants = constants;
+        constants.sort_by_key(|c| c.name.at);
+        for c in constants {
+            copy.constant(c, &c.name.text, (0, 0), "constant")?;
+        }
+        let mut functions = functions;
+        functions.sort_by_key(|f| f.name.at);
+        for f in functions {
+            copy.function(f, &f.name.text, (0, 0))?;
+        }
+        let (merged, segments, functions) = (copy.merged, copy.segments, copy.functions);
+        decls.extend(functions);
+        module.decls = decls;
+        module.source = merged.into();
+        module.segments = segments;
+        module.resolved = true;
+        // Its doc comments and its imports are its file's (`unused`).
+        module.strays = vec![];
+        module.allow = self.allow.iter().map(|a| Allow::implied(a)).collect();
+        module.emission = self.emission;
+        let parsed = crate::Parsed {
+            name: "module".to_owned(),
+            path: path.to_owned(),
+            source: source.to_owned(),
+            module,
+            entry: None,
+            tested: None,
+        };
+        let version = crate::clarity_version(crate::EPOCH).expect("the target");
+        let mut analysed =
+            crate::analysis::analyse(vec![parsed], &[], &[], version, None, &self.sources)?;
+        let mut checked = analysed.remove(0);
+        checked.module.decls.extend(types);
+        Ok(checked)
     }
 
     // The structs and the pure constants of a file, read with the names it imports. Also

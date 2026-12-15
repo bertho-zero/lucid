@@ -3,7 +3,8 @@
 // function of the published Clarity is in the reference, and every error constant in the
 // catalogue with its value; the Markdown has a heading per function and a row per error of the
 // JSON; nothing is written on the error output. `-o`, `--contract`, a contract compiled alone with
-// its `--dep`, the error codes of a converted contract, and a project that does not compile.
+// its `--dep`, the error codes of a converted contract, a project that does not compile, and a
+// module of functions (v0.23, step 23i), its functions not in the reference of its importers.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {readFileSync, writeFileSync} from 'node:fs';
@@ -136,5 +137,34 @@ assert.deepEqual(found.map(d => [d.severity, d.file, d.range.start.line]), [['er
 // `--manifest` with a contract given is refused.
 assert.equal(run(['Bare.luc', '--manifest', 'lucid.json'], temporary).status, 1);
 
+// A module of functions (v0.23, step 23i): each function with its signature as declared and its
+// doc comment, its constants; in the reference of a contract that imports some, none of the
+// private copies.
+const functions = join(root, 'tests/modules/functions');
+const library = (() => {
+  const done = run(['lib/Math.luc', '--message-format', 'json'], functions);
+  assert.equal(done.status, 0, done.stderr);
+  assert.equal(done.stderr, '');
+  const json = output(JSON.parse(done.stdout), 'doc lib/Math.luc');
+  assert.deepEqual(json.contracts, []);
+  return json.modules;
+})();
+assert.deepEqual(library.map(m => m.file), ['lib/Math.luc']);
+assert.deepEqual(library[0].functions.map(f => f.signature), [
+  'fn mul_div_down(a: uint, b: uint, c: uint): uint', 'fn mul_div_up(a: uint, b: uint, c: uint): uint',
+  'fn div_up(a: uint, b: uint): uint', 'fn min(a: uint, b: uint): uint', 'fn max(a: uint, b: uint): uint',
+  'fn fee(amount: uint, bps: uint): uint']);
+assert.equal(library[0].functions[1].doc.summary, '`a * b / c`, rounded up.');
+assert.equal(library[0].functions[3].doc, null);
+assert.deepEqual(library[0].constants.map(c => [c.name, c.type, c.value]), [['BPS', 'uint', '10_000u']]);
+const page = run(['lib/Math.luc'], functions);
+assert.equal(page.status, 0, page.stderr);
+assert.ok(page.stdout.startsWith('# Math.luc\n\n'), page.stdout);
+for (const f of library[0].functions) assert.ok(page.stdout.includes(`\n### \`${f.name}\`\n\n\`${f.signature}\`\n`), f.name);
+const pool = reference(['--contract', 'pool'], functions);
+assert.deepEqual(pool[0].functions.map(f => f.name), ['deposit', 'shares', 'shares_up', 'charged', 'scale']);
+assert.deepEqual(reference([], functions).map(c => c.name), ['pool', 'router']);
+
+
 console.log(`doc: ${counts.contracts} contracts of 2 projects, ${counts.functions} functions and ${counts.errors} errors ` +
-  'against their published Clarity; -o, --contract, a contract alone, error codes, a project refused');
+  'against their published Clarity; -o, --contract, a contract alone, error codes, a project refused, a module of functions');

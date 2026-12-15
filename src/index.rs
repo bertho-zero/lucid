@@ -68,7 +68,8 @@ pub struct Declared {
     // Its name in the file.
     pub at: At,
     pub end: At,
-    // What it is, as Lucid writes it: `const`, `state`, `public fn`…, `parameter` or `binding`.
+    // What it is, as Lucid writes it: `const`, `state`, `public fn`…, `fn` for a function of a
+    // module (v0.23), `parameter` or `binding`.
     pub kind: &'static str,
     pub name: String,
     // The Clarity name of a definition of the contract, by which another contract calls it.
@@ -161,6 +162,7 @@ impl Index {
                     | "public fn"
                     | "readonly fn"
                     | "private fn"
+                    | "fn"
                     | "contract"
                     | "import"
                     | "clarity"
@@ -262,6 +264,12 @@ type Locals = BTreeMap<String, (String, String, At)>;
 
 struct Walker<'a> {
     src: &'a str,
+    // A file without `contract` checked alone (v0.23, modules.rs `alone`): its declarations are
+    // copies, standing in its text.
+    library: bool,
+    // The names imported from files, by their local name: the path as written, the name there.
+    // A name that a library imports and does not declare designates its declaration there.
+    shared: BTreeMap<String, (String, String)>,
     typed: Option<&'a Typed>,
     // Where the return type of each function ends (`Module::results`).
     results: &'a [(At, At)],
@@ -273,8 +281,22 @@ struct Walker<'a> {
 
 // The index of `module`, with the types of `typed` when the checker ran on it.
 pub fn index(module: &Module, typed: Option<&Typed>) -> Index {
+    let shared = (module.imports.iter())
+        .filter_map(|i| match &i.from {
+            Source::File(_, path) => Some((path, &i.items)),
+            Source::Contract(_) => None,
+        })
+        .flat_map(|(path, items)| {
+            items.iter().map(move |item| {
+                let target = (path.clone(), item.name.text.clone());
+                (item.local().text.clone(), target)
+            })
+        })
+        .collect();
     let mut w = Walker {
         src: &module.source,
+        library: module.library,
+        shared,
         typed,
         results: &module.results,
         globals: BTreeMap::new(),
@@ -294,8 +316,10 @@ pub fn index(module: &Module, typed: Option<&Typed>) -> Index {
     for n in &module.types {
         w.type_name(n);
     }
-    for d in module.decls.iter().filter(|d| d.origin == Origin::Source) {
-        w.body(d);
+    for d in &module.decls {
+        if w.own(d) {
+            w.body(d);
+        }
     }
     let mut out = w.out;
     out.init = module
@@ -311,6 +335,10 @@ pub fn index(module: &Module, typed: Option<&Typed>) -> Index {
 }
 
 impl Walker<'_> {
+    // A declaration of the text: of the source, or of a library checked alone.
+    fn own(&self, d: &Decl) -> bool {
+        d.origin == Origin::Source || (self.library && matches!(d.origin, Origin::Imported { .. }))
+    }
     fn push(&mut self, at: At, end: At, target: Target) {
         if at < end && end <= self.src.len() {
             self.out.uses.push(Use { at, end, target });
@@ -356,8 +384,11 @@ impl Walker<'_> {
             (DeclKind::Const(n, ..), Some(typed))
             | (DeclKind::State(n, ..), Some(typed))
             | (DeclKind::Map(n, ..), Some(typed))
-            | (DeclKind::Nft(n, _), Some(typed))
-            | (DeclKind::Fn(_, n, ..), Some(typed)) => typed.declared.get(&n.clarity()).cloned(),
+            | (DeclKind::Nft(n, _), Some(typed)) => typed.declared.get(&n.clarity()).cloned(),
+            // A function of a module (v0.23): its signature as written in its file, types named
+            // as there.
+            (DeclKind::Fn(_, n, ..), _) if kind == "fn" && self.own(d) => self.signature(n),
+            (DeclKind::Fn(_, n, ..), Some(typed)) => typed.declared.get(&n.clarity()).cloned(),
             _ => None,
         };
         let value = match (&d.kind, self.typed) {
@@ -410,9 +441,22 @@ impl Walker<'_> {
                 publishes,
             },
         );
-        if d.origin == Origin::Source && at < end {
+        if self.own(d) && at < end {
             self.push(at, end, Target::Declared(key));
         }
+    }
+    // The parameters and the return type of the function named `n`, as its text writes them,
+    // on one line: `(a: uint, b: uint): uint`.
+    fn signature(&self, n: &Name) -> Option<String> {
+        let &(_, end) = self.results.iter().find(|(at, _)| *at == n.at)?;
+        let text = self.src.get(n.end()..end)?;
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        Some(
+            line.replace("( ", "(")
+                .replace(", )", ")")
+                .replace(",)", ")")
+                .replace(" )", ")"),
+        )
     }
     // A declaration of the module: in the definitions, and in the index.
     fn declaration(&mut self, module: &Module, d: &Decl) {
@@ -442,6 +486,14 @@ impl Walker<'_> {
                     Fn(visibility, ..) => match visibility.as_str() {
                         "public" => "public fn",
                         "readonly" => "readonly fn",
+                        // A function of a module (v0.23): in its file, or imported into a
+                        // contract, which holds a private copy of it.
+                        _ if self.library
+                            || visibility.is_empty()
+                            || matches!(d.origin, Origin::Imported { .. }) =>
+                        {
+                            "fn"
+                        }
                         _ => "private fn",
                     },
                     Trait(..) => "trait",
@@ -507,7 +559,7 @@ impl Walker<'_> {
             };
             let key = match &d.kind {
                 Struct(..) => d.at,
-                Const(n, ..) | Alias(n, _) | Contract(n, _) | Use(n, _) => n.at,
+                Const(n, ..) | Alias(n, _) | Contract(n, _) | Use(n, _) | Fn(_, n, ..) => n.at,
                 _ => return,
             };
             if let Some(declared) = self.out.declared.get_mut(&key) {
@@ -587,6 +639,8 @@ impl Walker<'_> {
         };
         if let Some(at) = declared {
             self.push(n.at, n.end(), Target::Declared(at));
+        } else if let Some((path, name)) = self.imported_name(n).filter(|_| !n.exact) {
+            self.push(n.at, n.end(), Target::Shared(path, name));
         }
     }
     // Where `name` is written after the keyword at `at`.
@@ -807,11 +861,19 @@ impl Walker<'_> {
     }
     // A name read: its declaration, or the standard library when it names a function there.
     fn name(&mut self, n: &Name, locals: &Locals, called: bool) {
-        match self.resolve(n, locals) {
-            Some(at) => self.push(n.at, n.end(), Target::Declared(at)),
+        if let Some(at) = self.resolve(n, locals) {
+            return self.push(n.at, n.end(), Target::Declared(at));
+        }
+        let unbound = !n.exact && !locals.contains_key(&n.key());
+        match self.imported_name(n).filter(|_| unbound) {
+            Some((path, name)) => self.push(n.at, n.end(), Target::Shared(path, name)),
             None if called && !n.exact => self.push(n.at, n.end(), Target::Std(n.text.clone())),
             None => {}
         }
+    }
+    // A name that the file imports from another file, by its local name.
+    fn imported_name(&self, n: &Name) -> Option<(String, String)> {
+        self.shared.get(&n.text).cloned()
     }
     // `base.member`: a definition of a contract, a member of a root, a method of a value when it
     // is called; a field otherwise, which the index leaves out.
@@ -984,8 +1046,9 @@ pub fn symbols(module: &Module) -> Vec<Symbol> {
             State(n, ..) => symbol(n, "state", d, vec![]),
             Map(n, ..) => symbol(n, "map", d, vec![]),
             Ft(n, _) | Nft(n, _) => symbol(n, "token", d, vec![]),
+            // A function of a module (v0.23) has no visibility: its detail is its kind.
             Fn(visibility, n, ..) => Symbol {
-                detail: Some(visibility.clone()),
+                detail: (!visibility.is_empty()).then(|| visibility.clone()),
                 ..symbol(n, "fn", d, vec![])
             },
             Alias(n, _) => symbol(n, "type", d, vec![]),

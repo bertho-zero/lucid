@@ -17,6 +17,9 @@ pub enum Context {
     Member(Receiver),
     // A name, at that place.
     Name(Place),
+    // A name between the braces of `import { … } from "./x.luc"` (v0.23, step 23i): what the
+    // module of that path, as written, declares.
+    Import(String),
     // Nothing: the cursor is in a comment or a string.
     Nothing,
 }
@@ -53,6 +56,7 @@ pub enum Kind {
     Property,
     Variable,
     Constant,
+    Struct,
 }
 impl Kind {
     // Its name, as the playground gives it (playground.rs, `complete`).
@@ -66,6 +70,7 @@ impl Kind {
             Kind::Property => "property",
             Kind::Variable => "variable",
             Kind::Constant => "constant",
+            Kind::Struct => "struct",
         }
     }
 }
@@ -118,6 +123,12 @@ pub fn context(text: &str, offset: usize, library: bool) -> (usize, Context) {
     let Some(depth) = depth(&text[..start]) else {
         return (start, Context::Nothing);
     };
+    if let Some(written) = import(text, start) {
+        return match written {
+            Some(written) => (start, Context::Import(written)),
+            None => (start, Context::Nothing),
+        };
+    }
     if text[..start].ends_with('.') {
         return match receiver(text, start - 1) {
             Some(r) => (start, Context::Member(r)),
@@ -130,6 +141,29 @@ pub fn context(text: &str, offset: usize, library: bool) -> (usize, Context) {
         _ => Place::Body,
     };
     (start, Context::Name(place))
+}
+
+// Whether `at` stands between the braces of an import, and then the path of the file that it
+// imports, `"./x.luc"` as written; `None` for an import of a contract, or one not written yet.
+fn import(text: &str, at: usize) -> Option<Option<String>> {
+    let before = &text[..at];
+    let open = before.rfind('{')?;
+    if before[open..].contains('}') {
+        return None;
+    }
+    let head = before[..open].trim_end();
+    let word = head.strip_suffix("import")?;
+    if word.ends_with(identifier) {
+        return None;
+    }
+    let after = &text[at..];
+    let written = after
+        .find(['}', '{', ';'])
+        .filter(|&close| after[close..].starts_with('}'))
+        .and_then(|close| after[close + 1..].trim_start().strip_prefix("from"))
+        .and_then(|rest| rest.trim_start().strip_prefix('"'))
+        .and_then(|quoted| Some(quoted[..quoted.find('"')?].to_owned()));
+    Some(written)
 }
 
 // The depth of the braces at the end of `text`, outside its comments and strings; `None` when it
@@ -525,6 +559,27 @@ mod tests {
         assert_eq!(
             member("/* a { */ tx."),
             Context::Member(Receiver::Root("tx".into()))
+        );
+        // Between the braces of an import of a file (v0.23): what the file declares; of a
+        // contract, or before its path is written, nothing.
+        let import = |before: &str, after: &str| {
+            let text = format!("{before}{after}");
+            context(&text, before.len(), false).1
+        };
+        let math = Context::Import("./lib/Math.luc".into());
+        assert_eq!(import("import { mu", " } from \"./lib/Math.luc\";"), math);
+        assert_eq!(
+            import(
+                "import { fee, ",
+                "\n} from \"./lib/Math.luc\";\ncontract C {}"
+            ),
+            math
+        );
+        assert_eq!(import("import { Trait", " } from .coin;"), Context::Nothing);
+        assert_eq!(import("import { mu", "\ncontract C {}"), Context::Nothing);
+        assert_eq!(
+            import("reimport { mu", " } from \"./a.luc\";"),
+            Context::Name(Place::Contract)
         );
         // The word that the cursor ends, and a position beyond the text or inside a character.
         let (start, _) = context("let x = abc", 11, false);
