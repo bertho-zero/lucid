@@ -1,0 +1,9 @@
+// A function copied for an imported one is not in the scope of the contract.
+// expected 7:16: error: `div_up` is not imported: the imported function `mul_div_up` uses the function `div_up` of `Math.luc` (line 18), copied under this name. To read it, add it to the import of `mul_div_up`
+import { fee } from "../functions/lib/Math.luc";
+
+contract Probe {
+    readonly fn f(): uint {
+        return div_up(fee(1u, 2u), 2u);
+    }
+}

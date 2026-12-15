@@ -1,0 +1,36 @@
+// Arithmetic shared by the contracts of the project: each contract that imports a function holds a
+// private copy of it, with the functions and the constants that it uses.
+
+/// The basis points in one.
+const BPS = 10_000u;
+
+/// `a * b / c`, rounded down.
+fn mul_div_down(a: uint, b: uint, c: uint): uint {
+    return a * b / c;
+}
+
+/// `a * b / c`, rounded up.
+fn mul_div_up(a: uint, b: uint, c: uint): uint {
+    return div_up(a * b, c);
+}
+
+/// `a / b`, rounded up.
+fn div_up(a: uint, b: uint): uint {
+    if a == 0u {
+        return 0u;
+    }
+    return (a - 1u) / b + 1u;
+}
+
+fn min(a: uint, b: uint): uint {
+    return if a < b { a } else { b };
+}
+
+fn max(a: uint, b: uint): uint {
+    return if a > b { a } else { b };
+}
+
+/// The fee of `amount` at `bps` basis points, rounded up.
+fn fee(amount: uint, bps: uint): uint {
+    return mul_div_up(amount, bps, BPS);
+}

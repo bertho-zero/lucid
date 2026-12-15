@@ -12,6 +12,10 @@ const ALLOW_PLACE: &str =
     "`@allow(…)` is written before a function, a constant, a state variable, \
     a map or a token, before a statement, before an import, or before `contract` for the whole \
     contract";
+// `@allow` in a file without `contract`, before a declaration or a statement (v0.23).
+const LIBRARY_ALLOW: &str = "`@allow(…)` is written before an import in a file without \
+    `contract`: the `allow` of lucid.json silences a warning of its declarations, and the \
+    `@allow` before `contract` a warning of the copy of a function in that contract";
 // Clarity has neither closures nor loops: both are refused with what to write instead.
 const NO_ANONYMOUS_FUNCTION: &str = "Lucid has no anonymous functions: Clarity has neither \
     closures nor functions as values, and a function cannot read the bindings of the one that \
@@ -190,6 +194,9 @@ pub struct Parser<'a> {
     // `assert` are statements and `return`, `require` and `?? return` are refused.
     testing: bool,
     in_property: bool,
+    // Reading a file without `contract` (v0.23, step 23h), whose functions are written `fn`, and
+    // where `@allow` is written before an import only.
+    library: bool,
 }
 // The words that start a declaration and nothing else: a line that starts with one of them is
 // where the parser resumes after an error (`recover`). `state`, `map`, `type` and `token` are
@@ -337,13 +344,14 @@ impl<'a> Parser<'a> {
             {
                 return fail(
                     import.at,
-                    "a file without `contract` imports the structs and constants of other \
-                     files; a contract or a trait is imported by the contract that uses it",
+                    "a file without `contract` imports the structs, constants and functions of \
+                     other files; a contract or a trait is imported by the contract that uses it",
                 );
             }
             let mut attributes = attributes;
             let mut at = attributes_at;
             let mut from = from;
+            p.library = true;
             while p.t.kind != Kind::End {
                 let depth = p.depth;
                 match p.library_member(at, from, std::mem::take(&mut attributes)) {
@@ -353,6 +361,7 @@ impl<'a> Parser<'a> {
                 at = p.t.at;
                 from = p.t.gap;
             }
+            p.library = false;
             (Name::new(0, "", false), true, vec![])
         };
         for import in &mut imports {
@@ -379,6 +388,7 @@ impl<'a> Parser<'a> {
             results: std::mem::take(&mut p.results),
             issuer: None,
             tests: None,
+            segments: vec![],
         })
     }
     // A test file (v0.20), `test C { … }`: the properties, invariants, private functions and
@@ -450,6 +460,7 @@ impl<'a> Parser<'a> {
                 first: 0,
                 files: vec![],
             }),
+            segments: vec![],
         })
     }
     // A declaration of a test file, with its attributes: a property, an invariant, a private
@@ -521,6 +532,7 @@ impl<'a> Parser<'a> {
             in_init: false,
             testing: false,
             in_property: false,
+            library: false,
         };
         p.gap(p.t.gap, p.t.at);
         Ok(p)
@@ -560,6 +572,11 @@ impl<'a> Parser<'a> {
             }
         }
     }
+    // A library placed at `at` in `src` (v0.23, step 23h), after the source of a contract that
+    // copies its functions, whose positions are those of `src` (modules.rs, `Copy::read`).
+    pub fn parse_at(src: &'a str, at: At) -> std::result::Result<Module, Vec<Error>> {
+        Self::parse_tests(src, at, &[])
+    }
     // A declaration of a contract, with its attributes; `label`: the name of the contract.
     fn member(&mut self, label: &Name) -> Result<Decl> {
         let at = self.t.at;
@@ -581,11 +598,7 @@ impl<'a> Parser<'a> {
         // In a file without `contract`, the `allow` of the manifest silences the warnings of the
         // declarations, as no `contract` holds them.
         if !attributes.allow.is_empty() {
-            return fail(
-                at,
-                "`@allow(…)` is written before an import in a file without `contract`: the \
-                 `allow` of lucid.json silences a warning of its declarations",
-            );
+            return fail(at, LIBRARY_ALLOW);
         }
         self.declaration(at, from, attributes)
     }
@@ -629,7 +642,10 @@ impl<'a> Parser<'a> {
                 break Some(t.gap);
             }
             let after = t.at > start && t.at >= error_at;
-            let word = matches!(t.kind, Kind::Word) && DECLARATION_WORDS.contains(&t.text.as_str());
+            // `fn` starts a function of a library (v0.23), and a method in a trait elsewhere.
+            let word = matches!(t.kind, Kind::Word)
+                && (DECLARATION_WORDS.contains(&t.text.as_str())
+                    || (self.library && t.text == "fn"));
             let named =
                 matches!(t.kind, Kind::Word) && DECLARATION_NAMES.contains(&t.text.as_str()) && {
                     let mut ahead = lex.clone();
@@ -1185,11 +1201,24 @@ impl<'a> Parser<'a> {
         }
         Ok(())
     }
-    // What a library cannot hold: it declares structs and constants.
+    // What a library cannot hold: it declares structs, constants and functions (v0.23).
     fn library_misplaced(&mut self) -> Result<()> {
         let at = self.t.at;
-        if self.is("struct") || self.is("const") || self.is("type") {
+        if self.is("struct") || self.is("const") || self.is("type") || self.is("fn") {
             return Ok(());
+        }
+        if matches!(self.t.text.as_str(), "public" | "private" | "readonly")
+            && self.t.kind == Kind::Word
+            && self.lex.clone().next()?.text == "fn"
+        {
+            return fail(
+                at,
+                format!(
+                    "a function of a file without `contract` is written `fn name(…): T {{ … }}`, \
+                     without `{}`: each contract that imports it holds a private copy of it",
+                    self.t.text
+                ),
+            );
         }
         if self.is("import") {
             let message = self.import_type()?.unwrap_or_else(|| {
@@ -1209,7 +1238,6 @@ impl<'a> Parser<'a> {
         }
         let what =
             match self.t.text.as_str() {
-                "public" | "private" | "readonly" | "fn" => "a function",
                 "state" => "a state variable",
                 "map" => "a map",
                 "token" => "a token",
@@ -1225,7 +1253,7 @@ impl<'a> Parser<'a> {
                     return fail(
                         at,
                         format!(
-                            "expected `contract`, `struct`, `type` or `const`, found `{}`",
+                            "expected `contract`, `struct`, `type`, `const` or `fn`, found `{}`",
                             self.t.text
                         ),
                     )
@@ -1234,8 +1262,8 @@ impl<'a> Parser<'a> {
         fail(
             at,
             format!(
-                "a file without `contract` declares structs and constants, for other files to \
-                 import; {what} belongs to a contract"
+                "a file without `contract` declares structs, constants and functions, for other \
+                 files to import; {what} belongs to a contract"
             ),
         )
     }
@@ -1859,6 +1887,24 @@ impl<'a> Parser<'a> {
                 }
                 Trait(n, fns)
             }
+            // `fn name(…): T { … }` (v0.23, step 23h): a function of a file without `contract`,
+            // copied into each contract that imports it as a private function.
+            "fn" if self.library => {
+                let name = self.declared(Place::Definition)?;
+                let p = self.params("private")?;
+                self.expect(":")?;
+                let t = self.ty()?;
+                self.results.push((name.at, self.t.gap));
+                Fn(tag, name, p, t, self.block()?)
+            }
+            "fn" => {
+                return fail(
+                    at,
+                    "a function of a contract is written with its visibility: `public fn`, \
+                     `readonly fn` or `private fn`; `fn` alone declares a function of a file \
+                     without `contract`",
+                )
+            }
             "public" | "readonly" | "private" => {
                 self.expect("fn")?;
                 let name = self.declared(Place::Definition)?;
@@ -2302,6 +2348,10 @@ impl<'a> Parser<'a> {
             }
             let at = self.t.at;
             Self::relayed_on_declaration(&attributes.allow, "a statement")?;
+            if let (Some(first), true) = (attributes.allow.first(), self.library) {
+                let at = first.at.map_or(at, |(at, _)| at);
+                return fail(at, LIBRARY_ALLOW);
+            }
             if !attributes.allow.is_empty() {
                 if self.is("}") {
                     return fail(

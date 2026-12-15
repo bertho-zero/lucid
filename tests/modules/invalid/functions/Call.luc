@@ -1,0 +1,4 @@
+// A call of a contract, refused in a function of a module.
+fn pay(amount: uint): Result<bool, uint> {
+    return .coin.transfer(amount);
+}

@@ -1,0 +1,4 @@
+// A `clarity` block, refused in a function of a module.
+fn next(a: uint): uint {
+    return clarity<uint> { (+ a u1) };
+}

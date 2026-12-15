@@ -1,0 +1,9 @@
+// A function of a module that moves STX, called from a readonly function.
+// expected 7:16: error: `pay(1u, to)` writes: `pay` (line 3) transfers STX at line 3 of `Pay.luc`, but `f` is declared readonly: a readonly function writes nothing. Declare it `public` or `private`
+import { pay } from "../../modules/invalid/functions/Pay.luc";
+
+contract Probe {
+    readonly fn f(to: principal): bool {
+        return pay(1u, to).is_ok();
+    }
+}

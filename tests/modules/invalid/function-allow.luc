@@ -1,0 +1,5 @@
+// `@allow` before a function of a module.
+// expected functions/Allowed.luc:2:1: error: `@allow(…)` is written before an import in a file without `contract`: the `allow` of lucid.json silences a warning of its declarations, and the `@allow` before `contract` a warning of the copy of a function in that contract
+import { one } from "./functions/Allowed.luc";
+
+contract Probe {}

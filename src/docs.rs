@@ -1116,6 +1116,15 @@ pub fn library(module: &Module) -> Vec<Finding> {
             },
             DeclKind::Struct(..) => Documented::Struct,
             DeclKind::Alias(..) => Documented::Alias,
+            // A function of the library (v0.23): its `@error` list is not compared with the
+            // errors it returns, which only its copy in a contract computes.
+            DeclKind::Fn(_, n, params, ..) => {
+                if let Some(doc) = &d.doc {
+                    let subject = Subject::function(Documented::Function, n, params);
+                    out.extend(check(doc, &subject, &scope, src));
+                }
+                continue;
+            }
             _ => continue,
         };
         if let Some(doc) = &d.doc {
@@ -1125,7 +1134,13 @@ pub fn library(module: &Module) -> Vec<Finding> {
             out.extend(check(doc, &Subject::of(Documented::Field), &scope, src));
         }
     }
-    out.extend(module.strays.iter().map(|s| stray(s, None, false)));
+    // A stray in the body of a function (v0.23) says so.
+    let body = |at: At| {
+        (module.decls.iter())
+            .any(|d| matches!(d.kind, DeclKind::Fn(..)) && d.at <= at && at < d.end)
+            .then_some("a function")
+    };
+    out.extend(module.strays.iter().map(|s| stray(s, body(s.at), false)));
     out.sort_by_key(|f| (f.at, f.end));
     out
 }

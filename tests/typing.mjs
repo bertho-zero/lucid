@@ -1,8 +1,10 @@
 // Diagnostics suite of the type checker.
 //
 // typing/invalid/*.luc: one invalid program per file, one type error each. The line
-// `// expected LINE:COLUMN: error: message` gives the required diagnostic, and a line
-// `// --dep NAME=file.clar` a dependency, relative to the folder. For each file:
+// `// expected LINE:COLUMN: error: message` gives the required diagnostic, `// expected
+// FILE:LINE:COLUMN: error: message` one in FILE, relative to the folder, a module whose function
+// the program copies; a line `// --dep NAME=file.clar` a dependency, relative to the folder. For
+// each file:
 //   1. the type checker answers before Clarinet (the given Clarinet binary does not exist: if it
 //      were called, the error would say that Clarinet is required) with this message, at this
 //      position, and nothing else;
@@ -56,15 +58,18 @@ try {
     const typed = await run([file, '--clarinet', join(temporary, 'clarinet-absent'), ...deps]);
     assert.equal(typed.status, 1, name + ': ' + typed.stderr);
     assert.equal(typed.stdout, '', name);
-    // Its error; the warnings, computed whatever the errors since v0.14, follow it.
-    const diagnostics = typed.stderr.split('\n').filter(l => l.startsWith(file + ':')).map(l => l.slice(file.length + 1)).filter(l => /^\d+:\d+: error: /.test(l));
+    // Its error, in the file or in a module; the warnings, computed whatever the errors since
+    // v0.14, follow it.
+    const [, other, wanted] = expected[0].match(/^(?:([^\d][^:]*):)?(.*)$/);
+    const where = other ? dirname(file) + '/' + other : file;
+    const diagnostics = typed.stderr.split('\n').filter(l => / error: /.test(l) && /^\S+:\d+:\d+: error: /.test(l));
     assert.equal(diagnostics.length, 1, name + ': exactly one error expected\n' + typed.stderr);
-    assert.ok(diagnostics[0].startsWith(expected[0]), `${name}\n  expected: ${expected[0]}\n  found:    ${diagnostics[0]}`);
+    assert.ok(diagnostics[0].startsWith(where + ':' + wanted), `${name}\n  expected: ${where}:${wanted}\n  found:    ${diagnostics[0]}`);
     assert.doesNotMatch(typed.stderr, /Clarinet|generated contract|Lucid annotation/, name);
     // The diagnostic shows the faulty line and underlines the expression.
-    const [line, column] = expected[0].split(':').map(Number);
+    const [line, column] = wanted.split(':').map(Number);
     const shown = typed.stderr.split('\n');
-    assert.equal(shown[1], ` ${line} | ` + readFileSync(file, 'utf8').split('\n')[line - 1], name);
+    assert.equal(shown[1], ` ${line} | ` + readFileSync(where, 'utf8').split('\n')[line - 1], name);
     assert.match(shown[2], new RegExp(`^ {${String(line).length + 1}} \\| {${column}}\\^+$`), name + '\n' + typed.stderr);
     // 2. Clarinet alone refuses too.
     const oracle = await run([file, '--clarinet', clarinet, ...deps], {LUCID_TYPER: 'off'});

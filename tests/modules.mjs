@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initSimnet } from '@stacks/clarinet-sdk';
@@ -24,9 +24,15 @@ import { temporaryFolder } from './temporary.mjs';
 //      (`allow`), the refusals of --dep and of the manifest for a Lucid dependency.
 //   3. modules/invalid/*.luc: one refused form per file, the old forms included. The line
 //      `// expected LINE:COLUMN: error: message` gives the required diagnostic: the compiler
-//      answers before Clarinet (the given binary does not exist), with this diagnostic only.
-//      `// --dep NAME=file` declares a dependency, relative to the folder; the files they
-//      import are in modules/lib.
+//      answers before Clarinet (the given binary does not exist), with this diagnostic only;
+//      `// expected FILE:LINE:COLUMN: error: message`, a diagnostic in FILE, relative to the
+//      folder, a module that the file imports. `// --dep NAME=file` declares a dependency,
+//      relative to the folder; the files they import are in modules/lib.
+//   4. The functions of a module (v0.23, step 23h): modules/functions, two contracts that import
+//      functions of lib/Math.luc, one of them through lib/Fees.luc, built and called in simnet;
+//      each function copied once, after those it calls, a parameter named like a declaration of
+//      the contract published under another name; a warning and an error of a copy in the
+//      module, once.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const compiler = resolve(process.env.LUCIDC || join(root, 'target/release/lucidc'));
 const clarinet = process.env.CLARINET?.includes('/') ? resolve(process.env.CLARINET) : (process.env.CLARINET || 'clarinet');
@@ -117,10 +123,14 @@ function checkRefusals() {
     const result = spawnSync(compiler, [file, '--clarinet', join(tmp, 'clarinet-absent'), ...deps], { encoding: 'utf8' });
     assert.equal(result.status, 1, name + ': ' + result.stderr);
     assert.equal(result.stdout, '', name);
-    // Its error; the warnings, computed whatever the errors since v0.14, follow it.
-    const diagnostics = result.stderr.split('\n').filter(l => l.startsWith(file + ':')).map(l => l.slice(file.length + 1)).filter(l => /^\d+:\d+: error: /.test(l));
+    // Its error, in the file or in a module that it imports; the warnings, computed whatever the
+    // errors since v0.14, follow it.
+    const [, other, wanted] = expected[0].match(/^(?:([^\d][^:]*):)?(.*)$/);
+    const where = other ? folder + '/' + other : file;
+    const diagnostics = result.stderr.split('\n').filter(l => / error: /.test(l) && /^\S+:\d+:\d+: error: /.test(l));
     assert.equal(diagnostics.length, 1, name + ': exactly one error expected\n' + result.stderr);
-    assert.equal(diagnostics[0], expected[0], name);
+    assert.ok(diagnostics[0].startsWith(where + ':'), name + ': expected in ' + where + '\n' + result.stderr);
+    assert.equal(diagnostics[0].slice(where.length + 1), wanted, name);
     assert.doesNotMatch(result.stderr, /clarinet-absent|generated contract|Lucid annotation/, name);
   }
   return files.length;
@@ -214,7 +224,7 @@ try {
     ['struct Offer { p: Missing }', /\/types\/Sale\.luc:1:1: error: unknown type `Missing`$/m],
     ['struct Offer { p: Offer }', /\/types\/Sale\.luc:1:\d+: error: recursive struct `Offer`/],
     ['struct Offer { p: uint }\nstruct Offer { q: uint }', /\/types\/Sale\.luc:2:1: error: duplicate type `Offer`/],
-    ['state count: uint = 0u;', /\/types\/Sale\.luc:1:1: error: a file without `contract` declares structs and constants, for other files to import; a state variable belongs to a contract$/m],
+    ['state count: uint = 0u;', /\/types\/Sale\.luc:1:1: error: a file without `contract` declares structs, constants and functions, for other files to import; a state variable belongs to a contract$/m],
     ['import { Price } from "./missing.luc";', /\/types\/Sale\.luc:1:23: error: import "\.\/missing\.luc": No such file or directory/],
     ['import { Price } from "./money types.luc";\nstruct Offer { a: Price }', /\/shop\.luc:1:26: error: `Tag` is not declared in "\.\/types\/Sale\.luc"; available names: Offer$/m],
     ['module Sale { struct Offer { a: uint } }', /\/types\/Sale\.luc:1:1: error: `module` no longer exists since v0\.12/],
@@ -290,9 +300,60 @@ try {
   // 3. One refused form per file. The contract they import from compiles.
   run([join(root, 'tests', 'modules', 'lib', 'Seller.luc'), '-o', join(tmp, 'seller.clar')]);
   const refused = checkRefusals();
+
+  // 4. The functions of a module.
+  {
+    const project = join(tmp, 'functions'), math = join(project, 'lib', 'Math.luc');
+    cpSync(join(root, 'tests', 'modules', 'functions'), project, { recursive: true });
+    const args = ['build', '--manifest', join(project, 'lucid.json')];
+    const manifest = run([...args, '--epoch', '4.1']);
+    const contracts = join(dirname(manifest), 'contracts');
+    const pool = compact(text(join(contracts, 'pool.clar'))), router = compact(text(join(contracts, 'router.clar')));
+    // The constants, then the functions in the order of the imports, each after those it calls:
+    // `div_up`, which `mul_div_up` calls, copied under its name; `mul_div_up` under its local name,
+    // which `fee` calls too; `amount`, a parameter of `fee` named like the state variable of the
+    // contract, published as `amount-1` in the copy.
+    assert.ok(pool.startsWith('(define-constant BPS u10000) (define-private (mul-div-down (a uint) (b uint) (c uint)) (/ (* a b) c)) ' +
+      '(define-private (div-up (a uint) (b uint)) (begin (asserts! (not (is-eq a u0)) u0) (+ (/ (- a u1) b) u1))) ' +
+      '(define-private (ceil (a uint) (b uint) (c uint)) (div-up (* a b) c)) (define-private (max (a uint) (b uint)) (if (> a b) a b)) ' +
+      '(define-private (fee (amount-1 uint) (bps uint)) (ceil amount-1 bps BPS)) (define-data-var amount uint u0)'), pool);
+    // `mul_div_up`, imported and reached through `quote` and `fee` of another module: one copy;
+    // `min` and `fee`, which `quote` uses, copied under their names, `BPS` with `fee`.
+    assert.ok(router.startsWith('(define-constant BPS u10000) (define-private (min '), router);
+    for (const name of ['min', 'div-up', 'mul-div-up', 'fee', 'quote']) assert.equal(router.split(`(define-private (${name} `).length, 2, name + '\n' + router);
+    assert.ok(router.includes('(define-read-only (half (amount uint)) (mul-div-up amount u1 u2))'), router);
+    const vm = await initSimnet(manifest, true);
+    const read = (contract, method, args) => vm.callReadOnlyFn(contract, method, args, vm.deployer).result;
+    assert.deepEqual(vm.callPublicFn('pool', 'deposit', [Cl.uint(30)], vm.deployer).result, Cl.ok(Cl.uint(30)));
+    assert.deepEqual(read('pool', 'shares', [Cl.uint(7), Cl.uint(100)]), Cl.uint(23));
+    assert.deepEqual(read('pool', 'shares-up', [Cl.uint(7), Cl.uint(100)]), Cl.uint(24));
+    assert.deepEqual(read('pool', 'shares-up', [Cl.uint(3), Cl.uint(100)]), Cl.uint(10));
+    assert.deepEqual(read('pool', 'charged', [Cl.uint(1000)]), Cl.uint(3));
+    assert.deepEqual(read('pool', 'charged', [Cl.uint(1001)]), Cl.uint(4));
+    assert.deepEqual(read('pool', 'scale', []), Cl.uint(10000));
+    assert.deepEqual(read('router', 'route', [Cl.uint(1000)]), Cl.tuple({ paid: Cl.uint(997), charged: Cl.uint(3) }));
+    assert.deepEqual(read('router', 'route', [Cl.uint(1_000_000)]), Cl.tuple({ paid: Cl.uint(999_900), charged: Cl.uint(100) }));
+    assert.deepEqual(read('router', 'half', [Cl.uint(7)]), Cl.uint(4));
+    assert.deepEqual(read('router', 'half', [Cl.uint(0)]), Cl.uint(0));
+    // A warning and an error of the copy of `fee`, which both contracts copy: in the module, at
+    // their line there, once.
+    const library = text(math);
+    const line = library.split('\n').findIndex(l => l.startsWith('fn fee(')) + 2;
+    writeFileSync(math, library.replace('fn fee(amount: uint, bps: uint): uint {', '$&\n    let unused = 1u;'));
+    const warned = spawnSync(compiler, [...args, '--clarinet', clarinet], options);
+    assert.equal(warned.status, 0, warned.stderr);
+    assert.deepEqual(warned.stderr.split('\n').filter(l => /warning\[/.test(l)),
+      [`${math}:${line}:9: warning[unused-binding]: \`unused\` is never read; to ignore the value on purpose, write \`_unused\` or \`_\``], warned.stderr);
+    writeFileSync(math, library.replace('return mul_div_up(amount, bps, BPS);', 'return amount > bps;'));
+    const refusal = check(args, /error: /);
+    assert.deepEqual(refusal.split('\n').filter(l => / error: /.test(l)),
+      [`${math}:${line}:12: error: return type: \`fee\` is declared to return uint, but this value is of type bool`], refusal);
+    writeFileSync(math, library);
+  }
   console.log(`Modules · structs and constants shared and copied in order, contracts imported by name (read-only call ` +
     `from a readonly function, ==, trait argument), traits implemented, --dep File.luc, recompilation, cycles, ` +
-    `unused imports and doc comments of a library · ${refused} forms refused at the exact position (modules/invalid)`);
+    `unused imports and doc comments of a library · ${refused} forms refused at the exact position (modules/invalid) · ` +
+    `functions of a module copied once into two contracts, called in simnet, a warning and an error of a copy in the module`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

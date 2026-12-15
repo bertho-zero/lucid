@@ -76,9 +76,10 @@ impl Symbol {
                 self.role.label(),
                 self.source
             ),
-            Origin::Hidden { from, by } => {
-                format!("the constant {from}, copied because the imported constant `{by}` uses it")
-            }
+            Origin::Hidden { from, by, kinds } => format!(
+                "the {} {from}, copied because the imported {} `{by}` uses it",
+                kinds.0, kinds.1
+            ),
             _ => format!("the {} `{}` (line {line})", self.role.label(), self.source),
         }
     }
@@ -834,6 +835,9 @@ pub struct Output {
     // deployment, no `clarity` block running any (v0.18): where an exit that stops the
     // deployment in Clarinet's check stands (clarinet.rs, `stopped`).
     pub init: Option<At>,
+    // The libraries whose functions the contract copies (v0.23), after its text in the source
+    // (ast.rs, `Module::segments`): where an error of Clarinet in a copy stands.
+    pub segments: Vec<TestFile>,
     // Each name of the source that the lowering resolved, by its position, and the position of
     // the declaration it designates (v0.14, step 14b-7): what the tests check the index of the
     // names (index.rs) against.
@@ -904,6 +908,8 @@ struct Lower<'a> {
     // The test files of the module (v0.20); the property being lowered, with the length of its
     // longest failure so far; whether an invariant is, where `called(f)` reads the context.
     tests: Option<&'a Tests>,
+    // The files whose text follows the contract's in `src` (ast.rs, `Module::files`).
+    files: Vec<TestFile>,
     property: Option<Option<usize>>,
     invariant: bool,
     // Each property lowered, by its Clarity name, with the length of its longest failure.
@@ -998,6 +1004,7 @@ pub fn lower(
         simnet: None,
         deep,
         init,
+        segments: module.segments.clone(),
         #[cfg(test)]
         resolved: l.resolved.take().into_iter().collect(),
     })
@@ -1222,6 +1229,7 @@ impl<'a> Lower<'a> {
             issuer: module.issuer.as_deref(),
             space: "",
             tests: module.tests.as_ref(),
+            files: module.files(),
             property: None,
             invariant: false,
             failures: vec![],
@@ -1242,7 +1250,7 @@ impl<'a> Lower<'a> {
         }
     }
     fn line(&self, at: At) -> usize {
-        line_at(self.src, self.tests, at)
+        line_at(self.src, &self.files, at)
     }
     // Clarity name of a field: converted, never reserved (a field lives in its tuple). The
     // parser has checked its form, or that its backticks hold a name without Lucid spelling.
@@ -1462,9 +1470,9 @@ impl<'a> Lower<'a> {
             if imported(&first.origin) || imported(origin) {
                 let held = first.described(self.line(first.at));
                 let subject = match origin {
-                    Origin::Hidden { from, by } => format!(
-                        "the constant {from}, copied because the imported constant `{by}` uses \
-                         it,"
+                    Origin::Hidden { from, by, kinds } => format!(
+                        "the {} {from}, copied because the imported {} `{by}` uses it,",
+                        kinds.0, kinds.1
                     ),
                     Origin::Imported { .. } => format!("the imported `{source}`"),
                     _ => format!("`{source}`"),
@@ -1901,13 +1909,13 @@ impl<'a> Lower<'a> {
             if let Some(lucid) = symbol.lucid.as_ref().filter(|lucid| **lucid != n.text) {
                 return Err(self.misspelled(n, symbol.role.label(), lucid, symbol.at));
             }
-            if let (Origin::Hidden { from, by }, false) = (&symbol.origin, self.copying) {
+            if let (Origin::Hidden { from, by, kinds }, false) = (&symbol.origin, self.copying) {
                 return Err(Self::names_error(
                     n,
                     format!(
-                        "`{n}` is not imported: the imported constant `{by}` uses the constant \
-                         {from}, copied under this name. To read it, add it to the import of \
-                         `{by}`"
+                        "`{n}` is not imported: the imported {} `{by}` uses the {} {from}, \
+                         copied under this name. To read it, add it to the import of `{by}`",
+                        kinds.1, kinds.0
                     ),
                 ));
             }
@@ -2197,7 +2205,11 @@ impl<'a> Lower<'a> {
                 ),
             );
         }
-        if let Some(symbol) = self.renamed.get(&key).and_then(|p| self.globals.get(p)) {
+        // In the copy of a function of a module (v0.23), a reference finds the binding by its
+        // spelling first, and the copy publishes it under another name when it collides
+        // (modules.rs, `Collisions`).
+        let renamed = self.renamed.get(&key).filter(|_| !self.copying);
+        if let Some(symbol) = renamed.and_then(|p| self.globals.get(p)) {
             return fail_on(
                 &n,
                 format!(
@@ -2678,6 +2690,9 @@ impl<'a> Lower<'a> {
                 vec![atom(at, n.clarity()), self.ty(t, at)?],
             ),
             Fn(vis, name, p, ret, b) => {
+                // A function of a module copied into the contract (v0.23) reads the names copied
+                // with it.
+                self.copying = matches!(d.origin, Origin::Imported { .. } | Origin::Hidden { .. });
                 let n = &name.clarity();
                 if vis == "public"
                     && !matches!(self.underlying(ret), Type::Form(k, _) if k == "Result")
@@ -2750,6 +2765,7 @@ impl<'a> Lower<'a> {
                         ],
                     ));
                 }
+                self.copying = false;
                 app(at, op, vec![sig, body])
             }
             Use(n, path) => app(

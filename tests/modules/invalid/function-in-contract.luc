@@ -1,0 +1,7 @@
+// A function of a contract says its visibility.
+// expected 4:5: error: a function of a contract is written with its visibility: `public fn`, `readonly fn` or `private fn`; `fn` alone declares a function of a file without `contract`
+contract Probe {
+    fn one(): uint {
+        return 1u;
+    }
+}

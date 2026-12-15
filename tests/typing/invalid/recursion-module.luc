@@ -1,0 +1,9 @@
+// Recursion through the functions of a module, refused as in a contract.
+// expected ../../modules/invalid/functions/Loop.luc:3:12: error: recursive call `pong → ping → pong`: Clarity has no recursion, and refuses a function that calls itself, directly or through other functions; a list is walked with `map`, `filter` or `fold`
+import { ping } from "../../modules/invalid/functions/Loop.luc";
+
+contract Probe {
+    readonly fn f(): uint {
+        return ping(1u);
+    }
+}

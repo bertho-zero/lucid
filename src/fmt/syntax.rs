@@ -571,8 +571,12 @@ impl<'a> Reader<'a> {
                 let close = self.sym("}")?;
                 parts.push(braces(open, items, &close_lead, close));
             }
-            "public" | "readonly" | "private" => {
-                parts.extend([text(" "), self.word()?, text(" "), self.word()?]);
+            // `fn name(…): T { … }`, a function of a file without `contract` (v0.23).
+            "public" | "readonly" | "private" | "fn" => {
+                if tag != "fn" {
+                    parts.extend([text(" "), self.word()?]);
+                }
+                parts.extend([text(" "), self.word()?]);
                 let start = flat_width(&concat(parts.clone()));
                 let (params, empty) = self.params()?;
                 parts.extend([params, self.sym(":")?, text(" ")]);

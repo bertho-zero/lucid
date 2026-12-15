@@ -1231,7 +1231,7 @@
       },
       "visibility": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "visibility",
@@ -2098,6 +2098,10 @@
         },
         {
           "type": "contract_declaration",
+          "named": true
+        },
+        {
+          "type": "function_declaration",
           "named": true
         },
         {

@@ -277,16 +277,22 @@ pub fn analyse(
     let typed = check_types(&parsed, &mut known);
     let mut analysed = vec![];
     for (p, typed) in parsed.into_iter().zip(typed) {
-        let mut built = lower::lower(&p.source, version, &p.module, Some(&known), &typed);
+        // The source of the contract, followed by the libraries whose functions it copies
+        // (v0.23), where a diagnostic of a copy stands in its file.
+        let src = &p.module.source;
+        let files = &p.module.segments;
+        let mut built = lower::lower(src, version, &p.module, Some(&known), &typed);
         let mut errors = match &built {
-            Err(e) => failure(Stage::Lowering, &p.path, &p.source, e).0,
+            Err(e) => (failure(Stage::Lowering, &p.path, src, e).0.into_iter())
+                .map(|d| relocated(d, &p.path, files))
+                .collect(),
             // The type errors, then the cycles that Clarity would refuse (v0.16, step 16e),
             // found in the Clarity of the contract.
             Ok(built) if typer_reports() => typed
                 .errors
                 .iter()
                 .chain(&recursion::check(&p.module, &built.program))
-                .map(|d| located(&p.path, &p.source, d))
+                .map(|d| crate::placed(&p.path, &p.module, d))
                 .collect(),
             Ok(_) => vec![],
         };
@@ -372,7 +378,8 @@ fn tested(module: &ast::Module, path: &Path, version: u8, known: &names::Externa
     };
     let typed = typer::check(module, Some(known));
     let lowered = lower::tests(&src, version, module, Some(known), &typed);
-    let place = |d: Diagnostic| relocated(d, path, tests);
+    let files = module.files();
+    let place = |d: Diagnostic| relocated(d, path, &files);
     let errors: Vec<Diagnostic> = match &lowered {
         Err(e) => failure(Stage::Lowering, path, &src, e).0,
         Ok(_) if typer_reports() => (typed.errors.iter())
@@ -442,14 +449,15 @@ fn simnet_interface(
     }
     interface
 }
-// A diagnostic of a contract merged with its test files, `tests`, moved into the test file that
-// holds it, with the places it names; one of the contract's text stays there.
-pub fn relocated(mut d: Diagnostic, path: &Path, tests: &ast::Tests) -> Diagnostic {
+// A diagnostic of a contract merged with the files of `files`, its test files and the libraries
+// whose functions it copies (v0.23), moved into the file that holds it, with the places it names;
+// one of the contract's text stays there.
+pub fn relocated(mut d: Diagnostic, path: &Path, files: &[ast::TestFile]) -> Diagnostic {
     let moved = |l: &mut crate::diagnostics::Location| {
         if l.file != path {
             return;
         }
-        let Some(file) = tests.file(l.start.offset) else {
+        let Some(file) = ast::placed(files, l.start.offset) else {
             return;
         };
         let start = l.start.offset - file.base;
@@ -494,18 +502,19 @@ pub fn outcome(
         .iter()
         .take(reported)
         .flat_map(|a| {
-            let own = a.warnings.iter().map(|d| located(&a.path, &a.source, d));
+            let own = (a.warnings.iter()).map(|d| crate::placed(&a.path, &a.module, d));
             own.chain(a.test_warnings.iter().cloned())
         })
         .collect();
-    Err(Failure(
+    // A diagnostic of the copy of a function of a library (v0.23) that two contracts give alike
+    // is reported once.
+    Err(Failure(crate::once(
         analysed
             .into_iter()
             .flat_map(|a| a.errors)
             .chain(libraries.iter().cloned())
-            .chain(warnings)
-            .collect(),
-    ))
+            .chain(warnings),
+    )))
 }
 
 #[cfg(test)]

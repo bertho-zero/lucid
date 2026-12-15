@@ -1,0 +1,6 @@
+{
+  "contracts": [
+    { "name": "pool", "source": "Pool.luc" },
+    { "name": "router", "source": "Router.luc" }
+  ]
+}

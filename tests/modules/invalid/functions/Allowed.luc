@@ -1,0 +1,5 @@
+// `@allow` before a function of a module, refused as before a constant.
+@allow(unused-binding)
+fn one(): uint {
+    return 1u;
+}

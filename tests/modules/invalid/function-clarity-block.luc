@@ -1,0 +1,5 @@
+// A `clarity` block in a function of a module.
+// expected functions/Clarity.luc:3:12: error: a `clarity` block is not available in a function of a module: write the expression in Lucid, or declare the function in the contract
+import { next } from "./functions/Clarity.luc";
+
+contract Probe {}

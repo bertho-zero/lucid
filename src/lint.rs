@@ -401,6 +401,12 @@ pub fn lint<'a>(
             l.docs(d);
             l.strays_within(d.at, d.end);
             l.body = None;
+        } else if let DeclKind::Fn(..) = d.kind {
+            // The copy of a function of a library (v0.23), checked in the contract as if
+            // written there; its doc comments are its file's.
+            l.body = Some("a function");
+            l.declaration(d);
+            l.body = None;
         }
         for nested in deep {
             l.deep(d, nested);
@@ -411,7 +417,12 @@ pub fn lint<'a>(
         let DeclKind::Fn(visibility, n, ..) = &d.kind else {
             continue;
         };
-        if visibility == "private" && l.globals.get(&n.clarity()).is_some_and(|g| !g.used) {
+        // An imported function never called is `unused-import`; a copied one is called.
+        let copied = d.origin != Origin::Source;
+        if visibility == "private"
+            && !copied
+            && l.globals.get(&n.clarity()).is_some_and(|g| !g.used)
+        {
             let mark = l.allowed.len();
             l.allowed.extend(allowed);
             l.warn(
@@ -1535,7 +1546,7 @@ struct Walk<'a> {
 }
 impl<'a> Senders<'a, '_> {
     fn line(&self, at: At) -> usize {
-        line_at(&self.module.source, self.module.tests.as_ref(), at)
+        line_at(&self.module.source, &self.module.files(), at)
     }
     fn written(&self, x: &Expr) -> String {
         let text = self.module.source.get(x.at..x.end).unwrap_or("…");

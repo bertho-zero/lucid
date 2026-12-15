@@ -287,15 +287,23 @@ pub struct Module {
     // A test file, `test C { … }` (v0.20): read alone, its declarations; merged after the
     // contract `C` that it extends in the simnet (modules.rs, `tested`), where they start.
     pub tests: Option<Tests>,
+    // The files without `contract` whose functions the contract copies (v0.23, step 23h): the
+    // text of each follows the contract's in `source`, after a newline, where the copies of its
+    // functions stand, so that a diagnostic in a copy stands in its file. Before those of the
+    // test files.
+    pub segments: Vec<TestFile>,
 }
 // The declarations of the test files of a contract, after its own in `decls` from `first`, and
-// the files they come from: the text of each follows the contract's in `source`, after a newline.
+// the files they come from: the text of each follows the contract's in `source`, after a newline,
+// and after the modules whose functions it copies (`Module::segments`).
 pub struct Tests {
     // The keyword `test` of a test file read alone.
     pub at: At,
     pub first: usize,
     pub files: Vec<TestFile>,
 }
+// A file whose text follows the contract's in the source of a module: a test file (v0.20), or a
+// module whose functions the contract copies (v0.23).
 #[derive(Clone, Debug)]
 pub struct TestFile {
     // Where its text starts and ends in the source of the module.
@@ -313,16 +321,42 @@ impl Tests {
         self.files.iter().find(|f| f.base <= at && at <= f.end)
     }
 }
-// The line of `at` in `source`, from 1, or in the test file that holds it (v0.20): what a message
-// names as `(line N)`.
-pub fn line_at(source: &str, tests: Option<&Tests>, at: At) -> usize {
-    let (text, at) = match tests.and_then(|t| t.file(at)) {
+// The line of `at` in `source`, from 1, or in the file of `files` that holds it, a test file
+// (v0.20) or a module whose functions the contract copies (v0.23): what a message names as
+// `(line N)`.
+pub fn line_at(source: &str, files: &[TestFile], at: At) -> usize {
+    let (text, at) = match placed(files, at) {
         Some(f) => (&f.source[..], at - f.base),
         None => (source, at),
     };
     text[..at.min(text.len())].matches('\n').count() + 1
 }
+// Where `at` stands, as a message of the contract names it: `line N`, or `line N of `Math.luc``
+// in a library whose function the contract copies (v0.23, `Module::segments`).
+pub fn line_in(source: &str, segments: &[TestFile], at: At) -> String {
+    let line = line_at(source, segments, at);
+    match placed(segments, at) {
+        Some(f) => {
+            let path = std::path::Path::new(&f.shown);
+            let name = path
+                .file_name()
+                .map_or(f.shown.clone(), |n| n.to_string_lossy().into_owned());
+            format!("line {line} of `{name}`")
+        }
+        None => format!("line {line}"),
+    }
+}
+// The file of `files` that holds `at`, a position of the merged source.
+pub fn placed(files: &[TestFile], at: At) -> Option<&TestFile> {
+    files.iter().find(|f| f.base <= at && at <= f.end)
+}
 impl Module {
+    // The files whose text follows the contract's in `source`: the modules whose functions it
+    // copies, then its test files.
+    pub fn files(&self) -> Vec<TestFile> {
+        let tests = self.tests.iter().flat_map(|t| t.files.iter());
+        self.segments.iter().chain(tests).cloned().collect()
+    }
     // Where the declarations imported from files are inserted: after those of the header and
     // of the imports of contracts.
     pub fn preamble(&self) -> usize {
@@ -372,10 +406,20 @@ pub enum Origin {
     Header(Option<String>),
     // An import, by the position of the local name in it; `from` is the path or the contract
     // as written.
-    Imported { at: At, end: At, from: String },
+    Imported {
+        at: At,
+        end: At,
+        from: String,
+    },
     // A constant that an imported constant uses (`by`), copied without being imported: its
-    // name is in the Clarity of the contract, not in the scope of the source.
-    Hidden { from: String, by: String },
+    // name is in the Clarity of the contract, not in the scope of the source. Since v0.23, a
+    // function or a constant that an imported function uses, likewise: `kinds` says what each
+    // is, `("constant", "constant")`, `("function", "function")`…
+    Hidden {
+        from: String,
+        by: String,
+        kinds: (&'static str, &'static str),
+    },
 }
 // A warning silenced by `@allow(name)`. `at` is where the name is written, for the warning
 // `unused-allow` when it silences nothing; `None` for a warning silenced by the manifest

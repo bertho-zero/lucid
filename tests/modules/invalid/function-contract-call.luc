@@ -1,0 +1,5 @@
+// A call of a contract in a function of a module.
+// expected functions/Call.luc:3:12: error: a call of a contract is not available in a function of a module: a module imports no contract; call it from the contract that imports the function, and give the result as an argument
+import { pay } from "./functions/Call.luc";
+
+contract Probe {}

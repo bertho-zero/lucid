@@ -1,10 +1,10 @@
 # Imports and traits
 
-Imports, at the top of a file, bring in the contracts it calls, the traits it uses and the structs and constants that other files share; a trait lets a function take any contract that implements it.
+Imports, at the top of a file, bring in the contracts it calls, the traits it uses and the structs, constants and functions that other files share; a trait lets a function take any contract that implements it.
 
 ## Imports
 
-An import from a contract path, `.name` or `'ADDRESS.name`, brings in a deployed contract and the traits it defines. An import from a file path, between double quotes, brings in the structs, type aliases and constants of another source file. Imports come first, before `contract`:
+An import from a contract path, `.name` or `'ADDRESS.name`, brings in a deployed contract and the traits it defines. An import from a file path, between double quotes, brings in the structs, type aliases and constants of another source file, and the functions of a module. Imports come first, before `contract`:
 
 ```lucid fragment
 import { Range, ERR_ZERO_PRICE as ERR_PRICE } from "./types/Errors.luc";
@@ -165,7 +165,7 @@ The caller chooses the contract, and any contract that implements the trait will
 
 ## Modules: sharing structs and constants
 
-A file shares its structs, type aliases and constants with the files that import them. A file without `contract` holds only these: it is a module. Structs and aliases are replaced by their type; each constant is copied into each contract that imports it, with the constants its value names.
+A file shares its structs, type aliases and constants with the files that import them. A file without `contract` holds only these and [functions](#functions-of-a-module): it is a module. Structs and aliases are replaced by their type; each constant is copied into each contract that imports it, with the constants its value names.
 
 ```lucid file=types/Errors.luc
 // types/Errors.luc: error codes and limits shared by the contracts of a project.
@@ -231,4 +231,49 @@ Market.luc:1:10: error: constant `LOOSE` of "./types/Errors.luc" (line 8) has an
    |          ^^^^^
 ```
 
-A constant is shared only when its value is the same wherever it is evaluated: literals, `ok`, `err`, `some`, `none`, tuples, lists, principals and operators on them. `const OWNER = tx.sender;` is not. Functions, variables, maps, tokens and traits are never imported from a file: they belong to a deployed contract, which is imported by name and called. A module stays a source file: only contracts appear in `lucid.json`.
+A constant is shared only when its value is the same wherever it is evaluated: literals, `ok`, `err`, `some`, `none`, tuples, lists, principals and operators on them. `const OWNER = tx.sender;` is not. The functions of a contract, its variables, maps, tokens and traits are never imported from a file: they belong to a deployed contract, which is imported by name and called. A module stays a source file: only contracts appear in `lucid.json`.
+
+### Functions of a module
+
+A module declares functions without a visibility, `fn name(…): T { … }`. A contract imports one as it imports a constant, under its name or another with `as`, and holds a private copy of it, with the functions and the constants that it uses, each copied once:
+
+```lucid file=lib/Math.luc
+// lib/Math.luc: arithmetic shared by the contracts of a project.
+
+/// `a / b`, rounded up.
+fn div_up(a: uint, b: uint): uint {
+    if a == 0u {
+        return 0u;
+    }
+    return (a - 1u) / b + 1u;
+}
+
+/// `a * b / c`, rounded up.
+fn mul_div_up(a: uint, b: uint, c: uint): uint {
+    return div_up(a * b, c);
+}
+```
+
+```lucid file=Vault.luc
+import { mul_div_up } from "./lib/Math.luc";
+
+contract Vault {
+    readonly fn shares(amount: uint, supply: uint, assets: uint): uint {
+        return mul_div_up(amount, supply, assets);
+    }
+}
+```
+
+```clarity
+(define-private (div-up (a uint) (b uint))
+  (begin
+    (asserts! (not (is-eq a u0)) u0)
+    (+ (/ (- a u1) b) u1)))
+
+(define-private (mul-div-up (a uint) (b uint) (c uint))
+  (div-up (* a b) c))
+```
+
+A function of a module reads only its parameters and bindings, the constants, structs, type aliases and functions of its module and of the modules that it imports, and the standard library: a name of the contract that imports it is unknown there, and the contract gives it as an argument. A `clarity` block, a call of a contract and a `Trait<…>` are refused in it, as a module imports no contract.
+
+Each copy is checked in the contract as if written there: a function that transfers STX is refused from a `readonly` function, recursion is refused, and the warnings apply; a diagnostic of the copy stands at its line in the module. `div_up`, copied because `mul_div_up` calls it, is not in the scope of `Vault`: to call it, `Vault` imports it. A parameter or a binding of the copy named like a declaration of the contract takes another Clarity name in the copy, its name followed by `-1`, or the first number free: with `state amount`, a parameter `amount` is `amount-1` there.

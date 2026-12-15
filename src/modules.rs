@@ -1,8 +1,10 @@
 // Imports of files (v0.12). Any `.luc` file is a module: it shares its structs and its pure
 // constants with the files that import them, `import { Quote, ERR_X } from "./Sale.luc";`.
-// A file without `contract` (a library) holds only these; a contract file shares them too.
-// Functions, state, maps, tokens and traits are never imported from a file: they belong to a
-// deployed contract, imported by its name (`import coin from .clarity_coin;`, parser.rs).
+// A file without `contract` (a library) holds only these and, since v0.23 (step 23h), functions,
+// `fn name(…): T { … }`, which each contract that imports one copies as a private function; a
+// contract file shares its structs and its constants. The functions of a contract, its state,
+// maps, tokens and traits are never imported from a file: they belong to a deployed contract,
+// imported by its name (`import coin from .clarity_coin;`, parser.rs).
 use crate::diagnostics::Stage;
 use crate::docs::{self, Mode};
 use crate::{ast::*, diagnostic, diagnostic_on, failure, parser::Parser, syntax, Failure};
@@ -24,6 +26,8 @@ struct Exports {
     constants: BTreeMap<String, Rc<Shared>>,
     // Its constants that cannot be shared, and why.
     refused: BTreeMap<String, String>,
+    // The functions of a library (v0.23).
+    functions: BTreeMap<String, Rc<SharedFn>>,
     // What else it declares, by name, for a message: "a function", "a map"…
     others: BTreeMap<String, &'static str>,
 }
@@ -61,12 +65,45 @@ impl Shared {
         format!("`{}` of `{file}` (line {})", self.name.text, self.line)
     }
 }
+// A function of a library (v0.23, step 23h), `fn name(…): T { … }`: each contract that imports
+// it, or a function that uses it, holds a copy, `(define-private …)`, read again from the text of
+// its file placed after the contract's in the source of the contract (`Module::segments`), so
+// that a diagnostic of the copy stands in its file. It reads only the names of its file and of
+// the files that it imports, which the copy names as the contract does.
+pub struct SharedFn {
+    file: PathBuf,
+    name: Name,
+    line: usize,
+    // The constants that its body names, by the name it gives them in its file; the functions,
+    // likewise, each known by its file and its name there (`Modules::functions`).
+    constants: Vec<(String, Rc<Shared>)>,
+    calls: Vec<(String, (PathBuf, String))>,
+    // The structs and the type aliases that its file declares or imports, expanded: the copy
+    // writes their types.
+    types: Rc<BTreeMap<String, Type>>,
+    // Its file as the diagnostics name it, and its text.
+    shown: PathBuf,
+    text: Rc<str>,
+}
+impl SharedFn {
+    fn id(&self) -> (PathBuf, String) {
+        (self.file.clone(), self.name.text.clone())
+    }
+    fn shown(&self) -> String {
+        let file = self.file.file_name().map_or_else(
+            || self.file.display().to_string(),
+            |f| f.to_string_lossy().into_owned(),
+        );
+        format!("`{}` of `{file}` (line {})", self.name.text, self.line)
+    }
+}
 // The names the imports of one file bind, and where.
 #[derive(Default)]
 struct Imported {
     structs: BTreeMap<String, Fields>,
     aliases: BTreeMap<String, Type>,
     constants: BTreeMap<String, Rc<Shared>>,
+    functions: BTreeMap<String, Rc<SharedFn>>,
     // Every imported name: its import (index), its position, the path as written, whether
     // the file reads it.
     items: Vec<ItemInfo>,
@@ -83,6 +120,8 @@ struct ItemInfo {
 #[derive(Default)]
 pub struct Modules {
     loaded: BTreeMap<PathBuf, Rc<Exports>>,
+    // The functions of the libraries read, by their file and their name (v0.23).
+    functions: BTreeMap<(PathBuf, String), Rc<SharedFn>>,
     // The files being read, canonical, and as the diagnostics name them.
     loading: Vec<(PathBuf, PathBuf)>,
     // The warnings of the libraries read (`unused-import`), once per build.
@@ -137,9 +176,22 @@ impl Modules {
         let imported = self.imports(path, source, &module);
         self.loading.pop();
         let imported = imported?;
-        let declarations = Self::declarations(path, source, &imported, self.emission)?;
+        let copied = Self::declarations(path, source, &imported, self.emission, &self.functions)?;
+        let (declarations, merged, segments) = copied;
         let at = module.preamble();
         module.decls.splice(at..at, declarations);
+        if !segments.is_empty() {
+            let taken = clarity_names(&module.decls);
+            for d in &mut module.decls {
+                if let (DeclKind::Fn(_, _, params, ret, body), false) =
+                    (&mut d.kind, d.origin == Origin::Source)
+                {
+                    rebind(params, ret, body, d.at, &taken);
+                }
+            }
+            module.source = merged.into();
+            module.segments = segments;
+        }
         module.resolved = true;
         Ok(module)
     }
@@ -155,7 +207,8 @@ impl Modules {
         files: &[(PathBuf, String, String)],
     ) -> FileResult<Module> {
         let mut module = self.contract(path, source)?;
-        let mut merged = source.to_owned();
+        // After the modules whose functions the contract copies (v0.23).
+        let mut merged = module.source.to_string();
         let mut tests = vec![];
         for (test, shown, text) in files {
             merged.push('\n');
@@ -230,15 +283,18 @@ impl Modules {
         Ok(module)
     }
 
-    // The structs and the constants a contract imports, as its declarations: the structs, then
-    // the constants in the order of their dependencies. A constant that an imported constant
-    // uses is copied too, under its name, without being in the scope of the source.
+    // The structs, the constants and the functions a contract imports, as its declarations: the
+    // structs, the constants in the order of their dependencies, then the functions (v0.23), each
+    // after those it calls. A constant or a function that an imported one uses is copied too,
+    // under its name, without being in the scope of the source. Also the source of the contract
+    // followed by the text of each library whose functions it copies, and where each stands.
     fn declarations(
         path: &Path,
         source: &str,
         imported: &Imported,
         emission: Mode,
-    ) -> FileResult<Vec<Decl>> {
+        registry: &BTreeMap<(PathBuf, String), Rc<SharedFn>>,
+    ) -> FileResult<Copied> {
         let mut decls = vec![];
         let item = |local: &str| {
             imported
@@ -272,14 +328,19 @@ impl Modules {
                 origin(i),
             ));
         }
-        // The constants imported by name: their name in the contract, and their import.
-        let named: BTreeMap<(PathBuf, String), (String, Origin)> = imported
-            .constants
-            .iter()
+        // The constants and the functions imported by name: their name in the contract, and their
+        // import.
+        let named: BTreeMap<(PathBuf, String), (String, Origin)> = (imported.constants.iter())
             .map(|(local, shared)| (shared.id(), (local.clone(), origin(item(local)))))
+            .chain(
+                (imported.functions.iter())
+                    .map(|(local, f)| (f.id(), (local.clone(), origin(item(local))))),
+            )
             .collect();
         let mut order: Vec<(&String, &Rc<Shared>)> = imported.constants.iter().collect();
         order.sort_by_key(|(local, _)| item(local).at);
+        let mut functions: Vec<(&String, &Rc<SharedFn>)> = imported.functions.iter().collect();
+        functions.sort_by_key(|(local, _)| item(local).at);
         let mut copy = Copy {
             path,
             source,
@@ -287,11 +348,21 @@ impl Modules {
             named,
             done: BTreeSet::new(),
             decls: &mut decls,
+            registry,
+            merged: source.to_owned(),
+            segments: vec![],
+            parsed: BTreeMap::new(),
+            functions: vec![],
         };
         for (local, shared) in order {
-            copy.constant(shared, local, (0, 0))?;
+            copy.constant(shared, local, (0, 0), "constant")?;
         }
-        Ok(decls)
+        for (local, f) in functions {
+            copy.function(f, local, (0, 0))?;
+        }
+        let (merged, segments, functions) = (copy.merged, copy.segments, copy.functions);
+        decls.extend(functions);
+        Ok((decls, merged, segments))
     }
 
     // Reads the files a file imports, and binds the names it imports from them.
@@ -447,6 +518,20 @@ impl Modules {
                     return fail(format!(
                         "constant `{name}` of {written} cannot be imported: {why}"
                     ));
+                } else if let Some(f) = exports.functions.get(name) {
+                    alias(names::other_problem(&local.text, false).or_else(|| {
+                        names::is_constant(&local.text)
+                            .then(|| format!("`{local}`: all capitals are reserved for constants"))
+                    }))?;
+                    if let Some((first, _)) =
+                        (imported.functions.iter()).find(|(_, other)| other.id() == f.id())
+                    {
+                        return fail(format!(
+                            "duplicate import: the function `{name}` is already imported as \
+                             `{first}`"
+                        ));
+                    }
+                    imported.functions.insert(local.text.clone(), f.clone());
                 } else if let Some(what) = exports.others.get(name) {
                     let advice = if *what == "a trait" {
                         format!(
@@ -455,10 +540,18 @@ impl Modules {
                             names::type_spelling(name)
                         )
                     } else {
-                        "a function, a variable, a map or a token belongs to a deployed \
-                         contract: import the contract, `import name from .contract;`, and \
-                         call it"
-                            .to_owned()
+                        let moved = match *what {
+                            "a function" => {
+                                "; a function that reads none of them can move to a file \
+                                 without `contract`, which shares its functions"
+                            }
+                            _ => "",
+                        };
+                        format!(
+                            "a function, a variable, a map or a token belongs to a deployed \
+                             contract: import the contract, `import name from .contract;`, and \
+                             call it{moved}"
+                        )
                     };
                     return fail(format!(
                         "`{name}` is {what} of {written}: a file shares its structs and its \
@@ -472,11 +565,12 @@ impl Modules {
                         .chain(exports.refused_aliases.keys())
                         .chain(exports.constants.keys())
                         .chain(exports.refused.keys())
+                        .chain(exports.functions.keys())
                         .cloned()
                         .collect();
                     return fail(format!(
                         "`{name}` is not declared in {written}; {}",
-                        names::hint(name, &known, "struct, type alias or constant")
+                        names::hint(name, &known, "struct, type alias, constant or function")
                     ));
                 }
                 bound.insert(local.text.clone(), local.at);
@@ -518,6 +612,9 @@ impl Modules {
         if exports.1 {
             self.unused(path, &source, &imported, &exports.2, documented);
         }
+        for f in exports.0.functions.values() {
+            self.functions.insert(f.id(), f.clone());
+        }
         let exports = Rc::new(exports.0);
         self.loaded.insert(canonical.to_owned(), exports.clone());
         Ok(exports)
@@ -538,8 +635,13 @@ impl Modules {
         let mut structs = vec![];
         let mut values = BTreeMap::new();
         let mut others = BTreeMap::new();
+        let mut fns = vec![];
         for d in module.decls {
             if d.origin != Origin::Source {
+                continue;
+            }
+            if library && matches!(d.kind, DeclKind::Fn(..)) {
+                fns.push(d);
                 continue;
             }
             match d.kind {
@@ -615,9 +717,12 @@ impl Modules {
         for name in &names {
             let _ = constants.constant(name);
         }
+        let done = std::mem::take(&mut constants.done);
+        let functions =
+            Self::functions((path, canonical, source), fns, &done, imported, &mut scope)?;
         let mut shared = BTreeMap::new();
         let mut refused = BTreeMap::new();
-        for (name, result) in constants.done {
+        for (name, result) in done {
             match result {
                 Ok(constant) => {
                     shared.insert(name, constant);
@@ -634,6 +739,7 @@ impl Modules {
                 refused_aliases,
                 constants: shared,
                 refused,
+                functions,
                 others,
             },
             library,
@@ -641,8 +747,98 @@ impl Modules {
         ))
     }
 
-    // `unused-import` in a library: an imported name that none of its structs and constants
-    // reads. `@allow(unused-import)` before the import, or the `allow` of the manifest,
+    // The functions of a library (v0.23), checked in its scope: each name that a body reads is a
+    // binding of the function, or a constant, a function, a struct or a type alias of the file or
+    // of the files it imports, or a word of the standard library; a `clarity` block, a call of a
+    // contract and a trait parameter are refused, a library importing no contract. Every error
+    // of every function, each at its place in the file.
+    fn functions(
+        (path, canonical, source): (&Path, &Path, &str),
+        fns: Vec<Decl>,
+        constants: &BTreeMap<String, std::result::Result<Rc<Shared>, String>>,
+        imported: &mut Imported,
+        scope: &mut Scope,
+    ) -> FileResult<BTreeMap<String, Rc<SharedFn>>> {
+        let line = |at: At| source[..at.min(source.len())].matches('\n').count() + 1;
+        let mut errors = vec![];
+        let mut own: BTreeMap<String, At> = BTreeMap::new();
+        for d in &fns {
+            let DeclKind::Fn(_, n, ..) = &d.kind else {
+                continue;
+            };
+            if let Some(item) = imported.items.iter().find(|i| i.local == n.text) {
+                errors.push(error_on(
+                    n,
+                    format!(
+                        "`{n}` is already imported (line {}); rename the function, or import it \
+                         under another name with `as`",
+                        line(item.at)
+                    ),
+                ));
+            } else if let Some(&first) = own.get(&n.text) {
+                errors.push(error_on(
+                    n,
+                    format!(
+                        "duplicate name `{n}`: the function `{n}` (line {}) already has it; \
+                         rename the function",
+                        line(first)
+                    ),
+                ));
+            }
+            own.entry(n.text.clone()).or_insert(n.at);
+        }
+        let types = Rc::new(scope.resolved.clone());
+        let text: Rc<str> = source.into();
+        let mut out = BTreeMap::new();
+        for mut d in fns {
+            let DeclKind::Fn(_, n, params, ret, body) = &mut d.kind else {
+                continue;
+            };
+            let mut walk = Body {
+                constants,
+                functions: &own,
+                imported: &mut *imported,
+                scope: &mut *scope,
+                canonical,
+                source,
+                line: &line,
+                uses: vec![],
+                calls: vec![],
+                errors: vec![],
+            };
+            visit_fn(&mut walk, params, ret, body, n.at);
+            let (uses, calls, found) = (walk.uses, walk.calls, walk.errors);
+            if !found.is_empty() {
+                errors.extend(found);
+                continue;
+            }
+            out.insert(
+                n.text.clone(),
+                Rc::new(SharedFn {
+                    file: canonical.to_owned(),
+                    line: line(n.at),
+                    name: n.clone(),
+                    constants: uses,
+                    calls,
+                    types: types.clone(),
+                    shown: path.to_owned(),
+                    text: text.clone(),
+                }),
+            );
+        }
+        if errors.is_empty() {
+            return Ok(out);
+        }
+        errors.sort_by_key(|e| e.at);
+        Err(Failure(
+            (errors.iter())
+                .flat_map(|e| failure(Stage::Imports, path, source, e).0)
+                .collect(),
+        ))
+    }
+
+    // `unused-import` in a library: an imported name that none of its structs, constants and
+    // functions reads. `@allow(unused-import)` before the import, or the `allow` of the manifest,
     // silences it; an `@allow` before an import that silences nothing is `unused-allow`.
     // Also the warnings of the doc comments of the library (`documented`), which only the `allow`
     // of the manifest silences: a library has no `contract` to write `@allow` before.
@@ -921,22 +1117,41 @@ fn untyped(e: &Expr) -> Option<String> {
     }
 }
 
-// Copies imported constants into a contract, the constants they use first.
+// The declarations copied into a contract, its source followed by the libraries whose functions
+// it copies, and where each of these stands in it.
+type Copied = (Vec<Decl>, String, Vec<TestFile>);
+// Copies imported constants and functions into a contract, the constants and the functions they
+// use first.
 struct Copy<'a> {
     path: &'a Path,
     source: &'a str,
     emission: Mode,
-    // The constants imported by name: their name in the contract and their import. Any other
-    // is copied under its own name.
+    // The constants and the functions imported by name: their name in the contract and their
+    // import. Any other is copied under its own name.
     named: BTreeMap<(PathBuf, String), (String, Origin)>,
     done: BTreeSet<(PathBuf, String)>,
     decls: &'a mut Vec<Decl>,
+    // The functions of the libraries read (v0.23).
+    registry: &'a BTreeMap<(PathBuf, String), Rc<SharedFn>>,
+    // The source of the contract followed by the text of each library whose functions it copies,
+    // where each stands, and the functions of each, read there.
+    merged: String,
+    segments: Vec<TestFile>,
+    parsed: BTreeMap<PathBuf, Vec<Decl>>,
+    functions: Vec<Decl>,
 }
 impl Copy<'_> {
     // The name of a constant in the contract, copied there first if it is not yet. A constant
     // imported by name stands at its name in the import; one copied for another (`by`) stands
     // where that one does (`place`).
-    fn constant(&mut self, shared: &Rc<Shared>, by: &str, place: (At, At)) -> FileResult<String> {
+    // `user`: what `by` is, a constant or a function (v0.23).
+    fn constant(
+        &mut self,
+        shared: &Rc<Shared>,
+        by: &str,
+        place: (At, At),
+        user: &'static str,
+    ) -> FileResult<String> {
         let id = shared.id();
         let (local, origin) = match self.named.get(&id) {
             Some((local, origin)) => (local.clone(), origin.clone()),
@@ -945,6 +1160,7 @@ impl Copy<'_> {
                 Origin::Hidden {
                     from: shared.shown(),
                     by: by.to_owned(),
+                    kinds: ("constant", user),
                 },
             ),
         };
@@ -957,14 +1173,15 @@ impl Copy<'_> {
         };
         let mut rename = BTreeMap::new();
         for (used, dependency) in &shared.uses {
-            let name = self.constant(dependency, &local, (at, end))?;
+            let name = self.constant(dependency, &local, (at, end), "constant")?;
             rename.insert(used.clone(), name);
         }
         if let Some(literal) = &shared.untyped {
             let subject = match &origin {
-                Origin::Hidden { by, .. } => format!(
-                    "constant {}, which the imported constant `{by}` uses,",
-                    shared.shown()
+                Origin::Hidden { by, kinds, .. } => format!(
+                    "constant {}, which the imported {} `{by}` uses,",
+                    shared.shown(),
+                    kinds.1
                 ),
                 Origin::Imported { from, .. } => format!(
                     "constant `{}` of {from} (line {})",
@@ -1013,6 +1230,87 @@ impl Copy<'_> {
         decl.doc = shared.doc.clone();
         self.decls.push(decl);
         Ok(local)
+    }
+    // The name of a function in the contract, copied there first if it is not yet (v0.23), with
+    // the constants and the functions it uses; as for a constant, one imported by name stands at
+    // its name in the import, one copied for another (`by`) where that one does (`place`). Its
+    // parameters, its type and its body stand in the text of its file, after the contract's.
+    fn function(&mut self, f: &Rc<SharedFn>, by: &str, place: (At, At)) -> FileResult<String> {
+        let id = f.id();
+        let (local, origin) = match self.named.get(&id) {
+            Some((local, origin)) => (local.clone(), origin.clone()),
+            None => (
+                f.name.text.clone(),
+                Origin::Hidden {
+                    from: f.shown(),
+                    by: by.to_owned(),
+                    kinds: ("function", "function"),
+                },
+            ),
+        };
+        if !self.done.insert(id) {
+            return Ok(local);
+        }
+        let (at, end) = match &origin {
+            Origin::Imported { at, end, .. } => (*at, *end),
+            _ => place,
+        };
+        let mut rename = BTreeMap::new();
+        for (used, constant) in &f.constants {
+            let name = self.constant(constant, &local, (at, end), "function")?;
+            rename.insert(used.clone(), name);
+        }
+        for (used, callee) in &f.calls {
+            let callee = self.registry.get(callee).cloned().expect("a function read");
+            let name = self.function(&callee, &local, (at, end))?;
+            rename.insert(used.clone(), name);
+        }
+        let mut decl = self.read(f);
+        let DeclKind::Fn(visibility, name, params, ret, body) = &mut decl.kind else {
+            unreachable!("a function of a library")
+        };
+        let mut copied = Name::new(at, local.clone(), false);
+        if local == f.name.text {
+            copied.published = f.name.published.clone();
+        }
+        *name = copied;
+        *visibility = "private".to_owned();
+        let mut renamer = Renamer {
+            rename: &rename,
+            types: &f.types,
+        };
+        visit_fn(&mut renamer, params, ret, body, decl.at);
+        decl.origin = origin;
+        self.functions.push(decl);
+        Ok(local)
+    }
+    // The declaration of `f` read in the text of its file, placed after the contract's source and
+    // the files placed before it.
+    fn read(&mut self, f: &SharedFn) -> Decl {
+        if !self.parsed.contains_key(&f.file) {
+            self.merged.push('\n');
+            let base = self.merged.len();
+            self.merged.push_str(&f.text);
+            let end = self.merged.len();
+            let parsed = Parser::parse_at(&self.merged[..end], base)
+                .unwrap_or_else(|_| unreachable!("a library read"));
+            self.segments.push(TestFile {
+                base,
+                end,
+                shown: f.shown.display().to_string(),
+                path: f.shown.clone(),
+                source: f.text.as_ref().into(),
+            });
+            let fns = (parsed.decls.into_iter())
+                .filter(|d| d.origin == Origin::Source && matches!(d.kind, DeclKind::Fn(..)))
+                .collect();
+            self.parsed.insert(f.file.clone(), fns);
+        }
+        let fns = self.parsed.get_mut(&f.file).expect("parsed");
+        let i = (fns.iter())
+            .position(|d| matches!(&d.kind, DeclKind::Fn(_, n, ..) if n.text == f.name.text))
+            .expect("a function of its file");
+        fns.swap_remove(i)
     }
 }
 
@@ -1187,4 +1485,497 @@ impl Scope {
 // Where the text of a file starts, after its spaces.
 fn text_start(source: &str) -> At {
     source.len() - source.trim_start().len()
+}
+
+// ---- The functions of a library (v0.23, step 23h) ----
+
+const TRAIT_TYPE: &str = "`Trait<…>` is not available in a function of a module: a module imports \
+    no trait; declare the function in the contract that imports the trait";
+const CLARITY_BLOCK: &str = "a `clarity` block is not available in a function of a module: write \
+    the expression in Lucid, or declare the function in the contract";
+const CONTRACT_CALL: &str = "a call of a contract is not available in a function of a module: a \
+    module imports no contract; call it from the contract that imports the function, and give \
+    the result as an argument";
+
+// An error at a name or an expression of a library.
+fn error_on(x: &impl Spanned, message: String) -> Error {
+    let (at, end) = x.span();
+    Error {
+        at,
+        end: Some(end),
+        message,
+        ..Error::default()
+    }
+}
+
+// What a name of a function is where it stands: a binding it introduces, a name it reads, or a
+// function it calls.
+#[derive(Clone, Copy, PartialEq)]
+enum Use {
+    Bound,
+    Read,
+    Called,
+}
+// The bindings in scope, by the key of their spelling (`Name::key`), each with its position.
+type InScope = Vec<(String, At)>;
+fn local(scope: &InScope, n: &Name) -> bool {
+    let key = n.key();
+    scope.iter().any(|(k, _)| *k == key)
+}
+// What a walk of a function does with its names, its expressions and its types.
+trait Visit {
+    fn name(&mut self, n: &mut Name, used: Use, scope: &InScope);
+    fn expr(&mut self, _e: &Expr, _scope: &InScope) {}
+    fn ty(&mut self, _t: &mut Type, _at: At) {}
+}
+// The parameters, the type and the body of a function, in the order of the source.
+fn visit_fn(v: &mut dyn Visit, params: &mut Params, ret: &mut Type, body: &mut Block, at: At) {
+    let mut scope = vec![];
+    for (n, t) in params.iter_mut() {
+        v.ty(t, n.at);
+        bind(v, n, &mut scope);
+    }
+    v.ty(ret, at);
+    visit_block(v, body, &mut scope);
+}
+fn bind(v: &mut dyn Visit, n: &mut Name, scope: &mut InScope) {
+    if n.placeholder() {
+        return;
+    }
+    v.name(n, Use::Bound, scope);
+    scope.push((n.key(), n.at));
+}
+fn visit_block(v: &mut dyn Visit, b: &mut Block, scope: &mut InScope) {
+    let mark = scope.len();
+    for s in &mut b.stmts {
+        match s {
+            Stmt::Let(_, n, t, e) => {
+                if let Some(t) = t {
+                    v.ty(t, n.at);
+                }
+                visit_expr(v, e, scope);
+                bind(v, n, scope);
+            }
+            Stmt::Store(_, place, _, e) | Stmt::Require(_, place, e) => {
+                visit_expr(v, place, scope);
+                visit_expr(v, e, scope);
+            }
+            Stmt::If(c) => visit_cond(v, c, scope),
+            Stmt::Eval(e) | Stmt::Check(_, _, e) => visit_expr(v, e, scope),
+        }
+    }
+    visit_expr(v, &mut b.tail, scope);
+    scope.truncate(mark);
+}
+fn visit_cond(v: &mut dyn Visit, c: &mut Cond, scope: &mut InScope) {
+    let mark = scope.len();
+    let mut other = None;
+    match &mut c.test {
+        Test::Bool(e) => visit_expr(v, e, scope),
+        Test::Let {
+            binding,
+            subject,
+            other: o,
+            ..
+        } => {
+            visit_expr(v, subject, scope);
+            bind(v, binding, scope);
+            other = o.as_mut();
+        }
+    }
+    visit_block(v, &mut c.then, scope);
+    scope.truncate(mark);
+    if let Some(o) = other {
+        bind(v, o, scope);
+    }
+    match &mut c.otherwise {
+        Some(Else::If(next)) => visit_cond(v, next, scope),
+        Some(Else::Block(b)) => visit_block(v, b, scope),
+        None => {}
+    }
+    scope.truncate(mark);
+}
+fn visit_expr(v: &mut dyn Visit, e: &mut Expr, scope: &mut InScope) {
+    use ExprKind::*;
+    v.expr(e, scope);
+    let at = e.at;
+    match &mut e.kind {
+        Namespace(_) | Literal(_) | Path(_) | Intrinsic(_) | Native(..) => {}
+        Name(n) => v.name(n, Use::Read, scope),
+        Member(x, _) | Unary(_, x) | Try(x) | Force(x) => visit_expr(v, x, scope),
+        Index(x, y) | Binary(_, x, y) | Unwrap(x, y) => {
+            visit_expr(v, x, scope);
+            visit_expr(v, y, scope);
+        }
+        Call(target, args) => {
+            match &mut target.kind {
+                Name(n) => v.name(n, Use::Called, scope),
+                _ => visit_expr(v, target, scope),
+            }
+            for a in args {
+                visit_expr(v, a, scope);
+            }
+        }
+        List(items) => {
+            for x in items {
+                visit_expr(v, x, scope);
+            }
+        }
+        Branch(c, then, otherwise) => {
+            visit_expr(v, c, scope);
+            visit_block(v, then, scope);
+            visit_block(v, otherwise, scope);
+        }
+        Match(x, arms, _) => {
+            visit_expr(v, x, scope);
+            let arm = |v: &mut dyn Visit, a: &mut BoundArm, scope: &mut InScope| {
+                let mark = scope.len();
+                bind(v, &mut a.name, scope);
+                visit_block(v, &mut a.body, scope);
+                scope.truncate(mark);
+            };
+            match &mut **arms {
+                MatchArms::Optional { some, none } => {
+                    arm(v, some, scope);
+                    visit_block(v, none, scope);
+                }
+                MatchArms::Response { ok, err } => {
+                    arm(v, ok, scope);
+                    arm(v, err, scope);
+                }
+            }
+        }
+        Tuple(fields) => {
+            for (_, x) in fields {
+                visit_expr(v, x, scope);
+            }
+        }
+        Spread(base, fields, _) => {
+            visit_expr(v, base, scope);
+            for (_, x) in fields {
+                visit_expr(v, x, scope);
+            }
+        }
+        Assets(assets) => {
+            if let Some(owner) = &mut assets.owner {
+                visit_expr(v, owner, scope);
+            }
+            for a in &mut assets.allowances {
+                for x in a.args.iter_mut().flatten() {
+                    visit_expr(v, x, scope);
+                }
+            }
+            visit_block(v, &mut assets.body, scope);
+        }
+        Decode(t, x) => {
+            v.ty(t, at);
+            visit_expr(v, x, scope);
+        }
+    }
+}
+
+// A function of a library read in its scope (`Modules::functions`): the constants and the
+// functions it names, and the errors.
+struct Body<'a, 'b> {
+    constants: &'a BTreeMap<String, std::result::Result<Rc<Shared>, String>>,
+    // The functions of the file, by name, at the position of the name.
+    functions: &'a BTreeMap<String, At>,
+    imported: &'b mut Imported,
+    scope: &'b mut Scope,
+    canonical: &'a Path,
+    source: &'a str,
+    line: &'a dyn Fn(At) -> usize,
+    uses: Vec<(String, Rc<Shared>)>,
+    calls: Vec<(String, (PathBuf, String))>,
+    errors: Vec<Error>,
+}
+impl Body<'_, '_> {
+    // A name of the file or of its imports, recorded as a use, once: whether it is one.
+    fn found(&mut self, n: &Name) -> bool {
+        let text = &n.text;
+        if self.uses.iter().any(|(u, _)| u == text) || self.calls.iter().any(|(c, _)| c == text) {
+            return true;
+        }
+        if let Some(constant) = self.constants.get(text) {
+            match constant {
+                Ok(shared) => self.uses.push((text.clone(), shared.clone())),
+                Err(why) => self.errors.push(error_on(
+                    n,
+                    format!("the constant `{n}` cannot be copied with the function: {why}"),
+                )),
+            }
+            return true;
+        }
+        if let Some(shared) = self.imported.constants.get(text).cloned() {
+            self.imported.mark(text);
+            self.uses.push((text.clone(), shared));
+            return true;
+        }
+        if self.functions.contains_key(text) {
+            let id = (self.canonical.to_owned(), text.clone());
+            self.calls.push((text.clone(), id));
+            return true;
+        }
+        if let Some(f) = self.imported.functions.get(text).cloned() {
+            self.imported.mark(text);
+            self.calls.push((text.clone(), f.id()));
+            return true;
+        }
+        false
+    }
+    // An unknown name, with the name of the scope close to it (lower.rs, `unknown`).
+    fn unknown(&mut self, n: &Name, message: String, scope: &InScope) {
+        let mut candidates: Vec<(&str, String, Option<usize>)> = vec![];
+        for (key, at) in scope {
+            candidates.push(("binding", key.replace('-', "_"), Some((self.line)(*at))));
+        }
+        for (name, c) in self.constants {
+            if let Ok(shared) = c {
+                candidates.push(("constant", name.clone(), Some(shared.line)));
+            }
+        }
+        for (name, at) in self.functions {
+            candidates.push(("function", name.clone(), Some((self.line)(*at))));
+        }
+        for item in &self.imported.items {
+            if self.imported.constants.contains_key(&item.local)
+                || self.imported.functions.contains_key(&item.local)
+            {
+                candidates.push((
+                    "imported name",
+                    item.local.clone(),
+                    Some((self.line)(item.at)),
+                ));
+            }
+        }
+        candidates.retain(|c| !c.1.starts_with('_'));
+        let chosen = names::closest(&n.text, candidates.iter().map(|c| c.1.as_str()));
+        let mut e = error_on(n, message);
+        if let Some(chosen) = chosen.map(str::to_owned) {
+            let (label, spelled, line) = candidates
+                .into_iter()
+                .find(|c| c.1 == chosen)
+                .expect("a candidate");
+            let line = line.map_or(String::new(), |l| format!(" (line {l})"));
+            e.message = format!(
+                "{}; close name: {label} {}{line}",
+                e.message,
+                names::code(&spelled)
+            );
+            e.names_mut().replacement = Some(spelled);
+        } else {
+            e.names_mut();
+        }
+        self.errors.push(e);
+    }
+    // Whether `n`, a constant of the file or imported, holds a contract (`const COIN = .coin;`),
+    // whose methods a call reaches.
+    fn contract(&self, n: &Name) -> bool {
+        fn holds(shared: &Shared) -> bool {
+            match &shared.value.kind {
+                ExprKind::Path(_) => true,
+                ExprKind::Name(n) => (shared.uses.iter())
+                    .find(|(used, _)| *used == n.text)
+                    .is_some_and(|(_, s)| holds(s)),
+                _ => false,
+            }
+        }
+        let shared = match self.constants.get(&n.text) {
+            Some(Ok(shared)) => Some(shared),
+            _ => self.imported.constants.get(&n.text),
+        };
+        shared.is_some_and(|s| holds(s))
+    }
+}
+impl Visit for Body<'_, '_> {
+    fn name(&mut self, n: &mut Name, used: Use, scope: &InScope) {
+        if used == Use::Bound || local(scope, n) {
+            return;
+        }
+        if used == Use::Called
+            && !n.exact
+            && matches!(
+                n.text.as_str(),
+                "ok" | "err" | "some" | "print" | "to_consensus_buff"
+            )
+        {
+            return;
+        }
+        // A root or a function of the standard library misplaced: the copy says what it is.
+        if !n.exact && names::reserved(&n.text) {
+            return;
+        }
+        if !n.exact && self.found(n) {
+            return;
+        }
+        let message = match used {
+            Use::Called => format!("unknown function `{n}`"),
+            _ => format!("unknown value `{n}`"),
+        };
+        self.unknown(n, message, scope);
+    }
+    fn expr(&mut self, e: &Expr, scope: &InScope) {
+        match &e.kind {
+            ExprKind::Native(..) => self.errors.push(error_on(e, CLARITY_BLOCK.to_owned())),
+            ExprKind::Call(target, _) => {
+                let ExprKind::Member(base, _) = &target.kind else {
+                    return;
+                };
+                let contract = match &base.kind {
+                    ExprKind::Path(_) => true,
+                    ExprKind::Name(n) => !local(scope, n) && self.contract(n),
+                    _ => false,
+                };
+                if contract {
+                    self.errors
+                        .push(error_on(&**target, CONTRACT_CALL.to_owned()));
+                }
+            }
+            _ => {}
+        }
+    }
+    fn ty(&mut self, t: &mut Type, at: At) {
+        if let Type::Trait(n) = t {
+            // From `Trait` to `>`, which the type does not keep.
+            let start = self.source[..n.at.min(self.source.len())].rfind("Trait");
+            let end = self.source[n.end().min(self.source.len())..].find('>');
+            self.errors.push(Error {
+                at: start.unwrap_or(n.at),
+                end: Some(end.map_or(n.end(), |i| n.end() + i + 1)),
+                message: TRAIT_TYPE.to_owned(),
+                ..Error::default()
+            });
+            return;
+        }
+        if let Err(e) = self.scope.ty(t, at) {
+            self.errors.push(e);
+        }
+        for n in std::mem::take(&mut self.scope.read) {
+            self.imported.mark(&n);
+        }
+    }
+}
+
+// The copy of a function in a contract: each constant and function it names under its name in
+// the contract, each struct and type alias expanded.
+struct Renamer<'a> {
+    rename: &'a BTreeMap<String, String>,
+    types: &'a BTreeMap<String, Type>,
+}
+impl Visit for Renamer<'_> {
+    fn name(&mut self, n: &mut Name, used: Use, scope: &InScope) {
+        if used == Use::Bound || n.exact || local(scope, n) {
+            return;
+        }
+        if let Some(local) = self.rename.get(&n.text) {
+            n.text = local.clone();
+        }
+    }
+    fn ty(&mut self, t: &mut Type, _at: At) {
+        *t = expanded(t, self.types);
+    }
+}
+// A type of a library written with the structs and the type aliases expanded.
+fn expanded(t: &Type, types: &BTreeMap<String, Type>) -> Type {
+    match t {
+        Type::Named(n) | Type::Alias(n) => types.get(n).cloned().unwrap_or_else(|| t.clone()),
+        Type::Tuple(fields) => Type::Tuple(Rc::new(
+            fields
+                .iter()
+                .map(|(n, t)| (n.clone(), expanded(t, types)))
+                .collect(),
+        )),
+        Type::Form(n, args) => {
+            Type::Form(n.clone(), args.iter().map(|t| expanded(t, types)).collect())
+        }
+        Type::Trait(_) | Type::Bound(_) => t.clone(),
+    }
+}
+
+// The names that the declarations of a contract take in its Clarity, and the keys of the
+// spellings that `@name` publishes under another name, which a binding cannot take either.
+fn clarity_names(decls: &[Decl]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for d in decls {
+        match &d.kind {
+            DeclKind::Const(n, ..)
+            | DeclKind::State(n, ..)
+            | DeclKind::Map(n, ..)
+            | DeclKind::Ft(n, _)
+            | DeclKind::Nft(n, _)
+            | DeclKind::Fn(_, n, ..)
+            | DeclKind::Trait(n, _)
+            | DeclKind::Contract(n, _) => {
+                out.insert(n.clarity());
+                out.insert(n.key());
+            }
+            DeclKind::Native(forms) => {
+                for f in forms {
+                    let named = match (f.head(), f.items.get(1)) {
+                        ("define-public" | "define-private" | "define-read-only", Some(sig)) => {
+                            sig.items.first()
+                        }
+                        (head, named) if head.starts_with("define-") => named,
+                        _ => None,
+                    };
+                    if let Some(n) = named {
+                        out.insert(n.text.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+// Collisions: a parameter or a binding of the copy of a function whose Clarity name a declaration
+// of the contract takes (`taken`), which Clarity would refuse, is published in the copy under
+// that name followed by `-1`, or the first number that makes it free, in the copy only: its
+// references find it by its spelling. The same binding gets the same name in each copy of the
+// function in a contract.
+fn rebind(params: &mut Params, ret: &mut Type, body: &mut Block, at: At, taken: &BTreeSet<String>) {
+    struct Bindings(BTreeSet<String>);
+    impl Visit for Bindings {
+        fn name(&mut self, n: &mut Name, used: Use, _: &InScope) {
+            if used == Use::Bound {
+                self.0.insert(n.clarity());
+            }
+        }
+    }
+    struct Rebind<'a> {
+        taken: &'a BTreeSet<String>,
+        bound: BTreeSet<String>,
+        fresh: BTreeMap<String, String>,
+    }
+    impl Visit for Rebind<'_> {
+        fn name(&mut self, n: &mut Name, used: Use, _: &InScope) {
+            let clarity = n.clarity();
+            if used != Use::Bound
+                || !(self.taken.contains(&clarity) || self.taken.contains(&n.key()))
+            {
+                return;
+            }
+            let fresh = match self.fresh.get(&clarity) {
+                Some(fresh) => fresh.clone(),
+                None => {
+                    let fresh = (1..)
+                        .map(|i| format!("{clarity}-{i}"))
+                        .find(|f| !self.taken.contains(f) && !self.bound.contains(f))
+                        .expect("a free name");
+                    self.bound.insert(fresh.clone());
+                    self.fresh.insert(clarity, fresh.clone());
+                    fresh
+                }
+            };
+            n.published = Some((n.at, fresh));
+        }
+    }
+    let mut bindings = Bindings(BTreeSet::new());
+    visit_fn(&mut bindings, params, ret, body, at);
+    let mut rebind = Rebind {
+        taken,
+        bound: bindings.0,
+        fresh: BTreeMap::new(),
+    };
+    visit_fn(&mut rebind, params, ret, body, at);
 }

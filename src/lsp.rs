@@ -709,7 +709,7 @@ impl Server {
                     let lints = lints.get(&c.name).map_or(&[][..], Vec::as_slice);
                     lint::relay(&c.module, &c.built.program, &c.name, lints)
                         .into_iter()
-                        .map(|d| crate::located(&c.path, &c.source, &d))
+                        .map(|d| crate::placed(&c.path, &c.module, &d))
                 })
                 .collect(),
         };
@@ -1464,7 +1464,7 @@ fn analysed(scope: &Scope, sources: &Sources, documents: &[PathBuf]) -> Analysis
         found.extend(
             a.warnings
                 .iter()
-                .map(|d| crate::located(&a.path, &a.source, d)),
+                .map(|d| crate::placed(&a.path, &a.module, d)),
         );
     }
     found.extend(modules.warnings.iter().cloned());

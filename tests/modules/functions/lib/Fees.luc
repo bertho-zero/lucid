@@ -1,0 +1,9 @@
+import { fee, min } from "./Math.luc";
+
+struct Quote { paid: uint, charged: uint }
+
+/// What `amount` pays, its fee at `bps` basis points capped at `cap`.
+fn quote(amount: uint, bps: uint, cap: uint): Quote {
+    let charged = min(fee(amount, bps), cap);
+    return { paid: amount - charged, charged: charged };
+}

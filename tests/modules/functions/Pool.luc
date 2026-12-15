@@ -1,0 +1,23 @@
+import { mul_div_down, mul_div_up as ceil, max, fee, BPS } from "./lib/Math.luc";
+
+contract Pool {
+    // `amount` is also a parameter of `fee`, which the copy publishes under another name.
+    state amount: uint = 0u;
+
+    public fn deposit(value: uint): Result<uint, uint> {
+        amount += value;
+        return ok(amount);
+    }
+    readonly fn shares(value: uint, supply: uint): uint {
+        return mul_div_down(value, supply, max(amount, 1u));
+    }
+    readonly fn shares_up(value: uint, supply: uint): uint {
+        return ceil(value, supply, max(amount, 1u));
+    }
+    readonly fn charged(value: uint): uint {
+        return fee(value, 30u);
+    }
+    readonly fn scale(): uint {
+        return BPS;
+    }
+}

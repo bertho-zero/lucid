@@ -1,0 +1,4 @@
+// A name of the contract that imports the function is unknown in the module.
+fn grown(a: uint): uint {
+    return a + total;
+}

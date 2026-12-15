@@ -1,0 +1,11 @@
+// A function of a module reads the names of its module, not those of the contract.
+// expected functions/State.luc:3:16: error: unknown value `total`
+import { grown } from "./functions/State.luc";
+
+contract Probe {
+    state total: uint = 0u;
+
+    readonly fn f(): uint {
+        return grown(total);
+    }
+}

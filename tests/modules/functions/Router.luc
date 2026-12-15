@@ -1,0 +1,11 @@
+import { quote, Quote } from "./lib/Fees.luc";
+import { mul_div_up } from "./lib/Math.luc";
+
+contract Router {
+    readonly fn route(amount: uint): Quote {
+        return quote(amount, 30u, 100u);
+    }
+    readonly fn half(amount: uint): uint {
+        return mul_div_up(amount, 1u, 2u);
+    }
+}

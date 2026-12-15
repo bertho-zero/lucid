@@ -1,0 +1,12 @@
+// A function copied for an imported one takes its Clarity name.
+// expected 6:16: error: `div_up` takes the Clarity name `div-up`, already held by the function `div_up` of `Math.luc` (line 18), copied because the imported function `mul_div_up` uses it; rename the declaration, or import `div_up` under another name with `as`
+import { fee } from "../functions/lib/Math.luc";
+
+contract Probe {
+    private fn div_up(a: uint): uint {
+        return a;
+    }
+    readonly fn f(): uint {
+        return div_up(fee(1u, 2u));
+    }
+}

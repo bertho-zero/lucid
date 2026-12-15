@@ -41,6 +41,40 @@ const LIMIT: uint = 10u;
     type: (primitive_type)
     value: (integer)))
 
+========================================
+A module: a function, without visibility
+========================================
+
+/// `a * b / c`, rounded down.
+fn mul_div(a: uint, b: uint, c: uint): uint {
+    return a * b / c;
+}
+
+---
+
+(source_file
+  (doc_comment)
+  (function_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (primitive_type))
+      (parameter
+        name: (identifier)
+        type: (primitive_type))
+      (parameter
+        name: (identifier)
+        type: (primitive_type)))
+    return_type: (primitive_type)
+    body: (block
+      (return_statement
+        value: (binary_expression
+          left: (binary_expression
+            left: (identifier)
+            right: (identifier))
+          right: (identifier))))))
+
 ===================================================
 Contract imports: by name, with traits, traits only
 ===================================================

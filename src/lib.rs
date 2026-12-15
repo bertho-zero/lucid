@@ -460,14 +460,26 @@ fn relay(
 // The warnings that a compilation reports: those of `libraries`, the files without `contract`
 // that the contracts import, then those of `contracts`.
 fn warnings_of(contracts: &[Contract], libraries: &[Diagnostic]) -> Vec<Diagnostic> {
-    libraries
+    let all: Vec<Diagnostic> = libraries
         .iter()
         .cloned()
         .chain(contracts.iter().flat_map(|c| {
-            let own = c.warnings.iter().map(|d| located(&c.path, &c.source, d));
+            let own = c.warnings.iter().map(|d| placed(&c.path, &c.module, d));
             own.chain(c.test_warnings.iter().cloned())
         }))
-        .collect()
+        .collect();
+    once(all)
+}
+// The diagnostics, each once: the copies of a function of a library in two contracts (v0.23)
+// give the same diagnostic in the library.
+fn once(diagnostics: impl IntoIterator<Item = Diagnostic>) -> Vec<Diagnostic> {
+    let mut out: Vec<Diagnostic> = vec![];
+    for d in diagnostics {
+        if !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    out
 }
 // Writes the warnings on the error output, once Clarinet has validated the contracts:
 // a warning is about a program that compiles. They only stop the build, before anything
@@ -507,17 +519,22 @@ fn deny_refusal(count: usize) -> Diagnostic {
 // known only once it has validated the contracts.
 fn with_warnings(failure: Failure, contracts: &[Contract], libraries: &[Diagnostic]) -> Failure {
     let warnings = contracts.iter().flat_map(|c| {
-        let own = c.warnings.iter().map(|d| located(&c.path, &c.source, d));
+        let own = c.warnings.iter().map(|d| placed(&c.path, &c.module, d));
         own.chain(c.test_warnings.iter().cloned())
     });
-    Failure(
+    Failure(once(
         failure
             .0
             .into_iter()
             .chain(libraries.iter().cloned())
-            .chain(warnings)
-            .collect(),
-    )
+            .chain(warnings),
+    ))
+}
+// A type error or a warning of a contract, at its range: in the contract, or in the library whose
+// function it copies (v0.23), where the copy of that function stands.
+fn placed(path: &Path, module: &ast::Module, d: &typer::Diagnostic) -> Diagnostic {
+    let d = located(path, &module.source, d);
+    analysis::relocated(d, path, &module.segments)
 }
 // A type error or a warning of a source, at its range. A warning is introduced by
 // `warning[name]` instead of `error`. The only errors kept as a `typer::Diagnostic` are those of
@@ -5516,10 +5533,10 @@ contract Sample {
             ("struct Quote { a: uint } import { X } from \"./a.luc\";", "import {",
              "imports are written at the top of the file, before the declarations"),
             ("import coin from .clarity_coin; struct Quote { a: uint }", "import coin",
-             "a file without `contract` imports the structs and constants of other files"),
+             "a file without `contract` imports the structs, constants and functions of other files"),
             ("struct Quote { a: uint } contract Example {}", "contract Example",
              "`contract` after declarations"),
-            ("state total: uint = 0u;", "state", "a file without `contract` declares structs and constants, for other files to import; a state variable belongs to a contract"),
+            ("state total: uint = 0u;", "state", "a file without `contract` declares structs, constants and functions, for other files to import; a state variable belongs to a contract"),
             ("struct Quote { a: uint }\n@allow(xor-power) const X: uint = 10 ^ 2u;", "@allow",
              "`@allow(…)` is written before an import in a file without `contract`: the `allow` of lucid.json silences a warning of its declarations"),
             ("import coin from \"./a.luc\"; contract Example {}", "coin from",
@@ -5631,9 +5648,9 @@ contract Sample {
             .contract(&path, &source)
             .map_err(|f| f.to_string().replace(&folder, ""))?;
         let typed = typer::check(&module, None);
-        let out = lower::lower(&source, 7, &module, None, &typed).map_err(|e| e.message)?;
+        let out = lower::lower(&module.source, 7, &module, None, &typed).map_err(|e| e.message)?;
         if let Some(e) = typed.errors.first() {
-            return Err(e.message.clone());
+            return Err(placed(&path, &module, e).human().replace(&folder, ""));
         }
         let mut warnings: Vec<String> = modules
             .warnings
@@ -5646,6 +5663,94 @@ contract Sample {
                 .map(|d| d.message),
         );
         Ok((out.program.text, warnings))
+    }
+    // A library of functions (v0.23, step 23h), and one that uses it.
+    const MATH: &str = "const BPS = 10_000u;
+struct Pair { a: uint, b: uint }
+fn mul_div_down(a: uint, b: uint, c: uint): uint { return a * b / c; }
+fn mul_div_up(a: uint, b: uint, c: uint): uint { return div_up(a * b, c); }
+fn div_up(a: uint, b: uint): uint { return if a == 0u { 0u } else { (a - 1u) / b + 1u }; }
+fn fee(amount: uint, bps: uint): uint { return mul_div_up(amount, bps, BPS); }
+fn ratio(p: Pair): uint { return mul_div_down(p.a, BPS, p.b); }
+fn pay(amount: uint, to: principal): Result<bool, uint> { return stx.transfer(amount, tx.sender, to); }
+fn wrong(a: uint): bool { return a + 1u; }
+";
+    const FEES: &str = "import { fee, mul_div_up as up } from \"./Math.luc\";
+fn quote(amount: uint): uint { return fee(amount, 30u) + up(amount, 1u, 3u); }
+";
+    #[test]
+    fn functions_of_a_module_are_copied_with_what_they_use_once() {
+        let main = "import { quote } from \"./lib/Fees.luc\";
+            import { mul_div_up as ceil, ratio } from \"./lib/Math.luc\";
+            contract Example {
+                state amount: uint = 0u;
+                readonly fn f(x: uint): uint { return quote(x) + ceil(x, 2u, 3u) + ratio({ a: x, b: 2u }); }
+            }";
+        let lib = [("lib/Math.luc", MATH), ("lib/Fees.luc", FEES)];
+        let (code, warnings) = files(&[lib[0], lib[1], ("main.luc", main)], "main.luc").unwrap();
+        let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
+        // The constants first, then the functions, each after those it calls, once: `mul_div_up`
+        // under its local name, which `fee` and `quote` call too; `amount`, a parameter of `fee`,
+        // published under another name, as the contract declares `amount`.
+        assert!(
+            code.starts_with("(define-constant BPS u10000) (define-private (div-up (a uint) (b uint)) (if (is-eq a u0) u0 (+ (/ (- a u1) b) u1))) (define-private (ceil (a uint) (b uint) (c uint)) (div-up (* a b) c)) (define-private (fee (amount-1 uint) (bps uint)) (ceil amount-1 bps BPS)) (define-private (quote (amount-1 uint)) (+ (fee amount-1 u30) (ceil amount-1 u1 u3))) (define-private (mul-div-down (a uint) (b uint) (c uint)) (/ (* a b) c)) (define-private (ratio (p { a: uint, b: uint })) (mul-div-down (get a p) BPS (get b p))) (define-data-var amount uint u0)"),
+            "{code}"
+        );
+        assert_eq!(code.matches("(define-private (ceil ").count(), 1, "{code}");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        // A program that imports no function: its source is its text alone.
+        let plain = "import { BPS } from \"./lib/Math.luc\"; contract Example { readonly fn f(): uint { return BPS; } }";
+        let (code, _) = files(&[lib[0], ("main.luc", plain)], "main.luc").unwrap();
+        assert!(!code.contains("define-private"), "{code}");
+        for (main, message) in [
+            // The diagnostics of a copy stand in its file.
+            ("import { wrong } from \"./lib/Math.luc\"; contract Example { readonly fn f(): bool { return wrong(1u); } }",
+             "lib/Math.luc:9:34: error: return type: `wrong` is declared to return bool, but this value is of type uint"),
+            ("import { pay } from \"./lib/Math.luc\"; contract Example { readonly fn f(): bool { return pay(1u, tx.sender).is_ok(); } }",
+             "main.luc:1:89: error: `pay(1u, tx.sender)` writes: `pay` (line 1) transfers STX at line 8 of `Math.luc`, but `f` is declared readonly"),
+            // A function copied for another is not in the scope of the contract.
+            ("import { fee } from \"./lib/Math.luc\"; contract Example { readonly fn f(): uint { return div_up(1u, 2u); } }",
+             "`div_up` is not imported: the imported function `mul_div_up` uses the function `div_up` of `Math.luc` (line 5), copied under this name. To read it, add it to the import of `mul_div_up`"),
+            ("import { fee } from \"./lib/Math.luc\"; contract Example { private fn div_up(): uint { return 1u; } readonly fn f(): uint { return div_up() + fee(1u, 2u); } }",
+             "`div_up` takes the Clarity name `div-up`, already held by the function `div_up` of `Math.luc` (line 5), copied because the imported function `mul_div_up` uses it; rename the declaration, or import `div_up` under another name with `as`"),
+        ] {
+            let error = files(&[lib[0], ("main.luc", main)], "main.luc").unwrap_err();
+            assert!(error.contains(message), "{main}\n{error}");
+        }
+    }
+    #[test]
+    fn a_function_of_a_module_reads_the_names_of_its_module_only() {
+        for (lib, message) in [
+            ("fn f(a: uint): uint { return a + total; }", "lib/M.luc:1:34: error: unknown value `total`"),
+            ("fn f(a: uint): uint { return helpr(a); }\nfn helper(a: uint): uint { return a; }", "lib/M.luc:1:30: error: unknown function `helpr`; close name: function `helper` (line 2)"),
+            ("fn f(a: uint): uint { return clarity<uint> { (+ a u1) }; }", "lib/M.luc:1:30: error: a `clarity` block is not available in a function of a module"),
+            ("fn f(a: uint): Result<bool, uint> { return .coin.transfer(a); }", "lib/M.luc:1:44: error: a call of a contract is not available in a function of a module"),
+            ("const COIN = .coin;\nfn f(a: uint): Result<bool, uint> { return COIN.transfer(a); }", "lib/M.luc:2:44: error: a call of a contract is not available in a function of a module"),
+            ("fn f(t: Trait<Reader>): uint { return 1u; }", "lib/M.luc:1:9: error: `Trait<…>` is not available in a function of a module"),
+            ("const OWNER = tx.sender;\nfn f(): principal { return OWNER; }", "lib/M.luc:2:28: error: the constant `OWNER` cannot be copied with the function: its value is not fixed"),
+            ("fn f(): uint { return 1u; }\nfn f(): uint { return 2u; }", "lib/M.luc:2:4: error: duplicate name `f`: the function `f` (line 1) already has it"),
+            ("@allow(unused-binding)\nfn f(): uint { return 1u; }", "lib/M.luc:1:1: error: `@allow(…)` is written before an import in a file without `contract`"),
+            ("fn f(): uint {\n    @allow(unused-binding)\n    let x = 1u;\n    return 2u;\n}", "lib/M.luc:2:12: error: `@allow(…)` is written before an import in a file without `contract`"),
+            ("private fn f(): uint { return 1u; }", "lib/M.luc:1:1: error: a function of a file without `contract` is written `fn name(…): T { … }`, without `private`"),
+        ] {
+            let main = "import { f } from \"./lib/M.luc\"; contract Example { state total: uint = 0u; readonly fn g(): uint { return total; } }";
+            let error = files(&[("lib/M.luc", lib), ("main.luc", main)], "main.luc").unwrap_err();
+            assert!(error.contains(message), "{lib}\n{error}");
+        }
+        let error = files(
+            &[(
+                "main.luc",
+                "contract Example { fn f(): uint { return 1u; } }",
+            )],
+            "main.luc",
+        )
+        .unwrap_err();
+        assert!(
+            error.contains(
+                "main.luc:1:20: error: a function of a contract is written with its visibility"
+            ),
+            "{error}"
+        );
     }
     const LIMITS: &str = "struct Range { low: uint, high: uint }
         const BASE = 10u;

@@ -69,7 +69,7 @@ To reproduce: `node tests/costs.mjs measurements.json`, its dependencies install
 
 ### Rust unit tests
 
-The 406 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
+The 408 Rust tests check the modules of the compiler one by one; [Running the tests](testing.md#the-rust-tests) lists them by file. Among what they establish:
 
 - **Names convert without loss.** 9,840 generated Clarity names, nearly 11,000 generated Lucid spellings and the 390 names of the corpus and its dependencies make the round trip, character for character.
 - **The editor agrees with the compiler.** On every contract of the repository, each of the 5,399 names that the compiler resolves designates the same declaration in the index of the language server.
@@ -218,7 +218,11 @@ Imports give the same Clarity whether a contract is built in its project or alon
 - a trait imported and implemented, its `use-trait` emitted only where a type names it;
 - the contract compiled alone, with `--dep NAME=File.luc`, giving the Clarity of the project.
 
-It then checks the change of a module, the protection of the sources against `-o`, errors in a module at their position, import cycles, `unused-import` in a module, and the refusals of a Lucid dependency given with an address. [modules/invalid](../tests/modules/invalid) holds 39 refused programs.
+It then checks the change of a module, the protection of the sources against `-o`, errors in a module at their position, import cycles, `unused-import` in a module, and the refusals of a Lucid dependency given with an address.
+
+A second project, [modules/functions](../tests/modules/functions), holds two contracts that import the functions of [Math.luc](../tests/modules/functions/lib/Math.luc), one of them through another module, built with Clarinet and called in simnet: each function copied once, after those it calls, under its local name, with the constant it reads; a parameter named like a state variable of the contract published under another name; a warning and a type error of a function that both contracts copy reported once, at their line in the module.
+
+[modules/invalid](../tests/modules/invalid) holds 47 refused programs, among them a `clarity` block, a call of a contract, a `Trait<…>` and a name of the contract in a function of a module, `@allow` before one, and a function copied for another called or redeclared by the contract; [tests/typing/invalid](../tests/typing/invalid) holds a function of a module that transfers STX called from a `readonly` function, and two that call each other.
 
 ### Control
 
@@ -306,7 +310,7 @@ Names are published as [Naming](naming.md) says, and called by those names. The 
 
 ### Type errors
 
-Each type error that the type checker reports, Clarinet reports too. [tests/typing/invalid](../tests/typing/invalid) holds 207 programs, one type error each, with its message and position in a comment (`// expected LINE:COLUMN: error: message`). The suite checks that the type checker refuses each one, then, with the type checker silent (`LUCID_TYPER=off`), that Clarinet refuses it too. Ten of them are recursions, which Clarinet refuses without a position: a function that calls itself, cycles through two and three functions, through `map`, `filter` and `fold` and through a private function, a constant that reads itself through a function, and the two names that Clarity reads as a function, a property and a type ([Recursion](contracts.md#recursion)); [NotRecursive.luc](../tests/typing/valid/NotRecursive.luc), among the valid programs, holds names that look like a recursion and are none.
+Each type error that the type checker reports, Clarinet reports too. [tests/typing/invalid](../tests/typing/invalid) holds 209 programs, one type error each, with its message and position in a comment (`// expected LINE:COLUMN: error: message`, or `// expected FILE:LINE:COLUMN: error: message` in a module whose function the program copies). The suite checks that the type checker refuses each one, then, with the type checker silent (`LUCID_TYPER=off`), that Clarinet refuses it too. Eleven of them are recursions, which Clarinet refuses without a position: a function that calls itself, cycles through two and three functions, through `map`, `filter` and `fold`, through a private function and through two functions of a module, a constant that reads itself through a function, and the two names that Clarity reads as a function, a property and a type ([Recursion](contracts.md#recursion)); [NotRecursive.luc](../tests/typing/valid/NotRecursive.luc), among the valid programs, holds names that look like a recursion and are none.
 
 ### Warnings
 
@@ -316,7 +320,7 @@ For the lints of Clarinet, [Placed.luc](../tests/warnings/clarinet/Placed.luc) c
 
 ### Diagnostics as JSON
 
-The JSON format says exactly what the human format says. `tests/messages.mjs` compiles in both formats each refused program of the suites, 407, and each file of [tests/warnings](../tests/warnings), 22, and checks:
+The JSON format says exactly what the human format says. `tests/messages.mjs` compiles in both formats each refused program of the suites, 417, and each file of [tests/warnings](../tests/warnings), 22, and checks:
 
 - the same exit status and standard output, each JSON line a complete object of schema 1, valid against its [JSON Schema](#json-schemas), its `rendered` texts the human output;
 - each range within its file, its lines and columns in agreement with its offsets;
@@ -326,7 +330,7 @@ The JSON format says exactly what the human format says. `tests/messages.mjs` co
 - `suggestions` and `related`, errors without a position, the errors of a manifest at their place in it, a project, and one diagnostic of each stage but `format`, which no source is known to cause;
 - the problem matcher of the continuous integration, which reads each human first line as its JSON says.
 
-In this edition, 593 diagnostics, 585 of them with a range, and 9 errors with a code.
+In this edition, 603 diagnostics, 595 of them with a range, and 9 errors with a code.
 
 ### JSON Schemas
 

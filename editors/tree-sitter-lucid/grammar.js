@@ -124,9 +124,14 @@ module.exports = grammar({
       seq('implements', commaSep1(choice(alias($.identifier, $.type_identifier), $.trait_path))),
     declaration_list: ($) => seq('{', repeat($._declaration), '}'),
 
-    // What a module shares.
+    // What a module shares: since v0.23, functions too, written `fn` without a visibility.
     _shared_declaration: ($) =>
-      choice($.struct_declaration, $.type_alias_declaration, $.constant_declaration),
+      choice(
+        $.struct_declaration,
+        $.type_alias_declaration,
+        $.constant_declaration,
+        $.function_declaration,
+      ),
 
     _declaration: ($) =>
       choice(
@@ -157,10 +162,12 @@ module.exports = grammar({
 
     visibility: (_) => choice('public', 'private', 'readonly'),
 
+    // A function of a contract has a visibility; one of a module has none (v0.23), which the
+    // compiler requires of each.
     function_declaration: ($) =>
       seq(
         repeat($.attribute),
-        field('visibility', $.visibility),
+        optional(field('visibility', $.visibility)),
         'fn',
         field('name', $._name),
         field('parameters', $.parameters),

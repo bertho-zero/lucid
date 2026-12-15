@@ -1,4 +1,4 @@
-// A library declares structs and constants only.
-// expected 4:1: error: a file without `contract` declares structs and constants, for other files to import; a function belongs to a contract
+// A function of a library is written `fn`, without a visibility.
+// expected 4:1: error: a function of a file without `contract` is written `fn name(…): T { … }`, without `readonly`: each contract that imports it holds a private copy of it
 struct Order { id: uint }
 readonly fn first(): uint { return 1u; }

@@ -202,6 +202,26 @@ pub fn errors(
                     ));
                     continue;
                 }
+                // In a library whose function the contract copies (v0.23), at its place there.
+                let segments = &c.built().segments;
+                if let Some(file) = crate::ast::placed(segments, at) {
+                    let at = at - file.base;
+                    let end = match range {
+                        Some((start, end)) if start == at + file.base && end > start => {
+                            end.min(file.end) - file.base
+                        }
+                        _ => crate::lexer::Lexer::token_end(&file.source, at),
+                    };
+                    messages.push(Diagnostic::at(
+                        &file.path,
+                        &file.source,
+                        (at, end),
+                        Severity::Error,
+                        Stage::Clarinet,
+                        message,
+                    ));
+                    continue;
+                }
                 let end = match range {
                     Some((start, end)) if start == at && end > at => end,
                     _ => crate::lexer::Lexer::token_end(c.source(), at),

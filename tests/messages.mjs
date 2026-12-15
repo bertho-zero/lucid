@@ -163,10 +163,12 @@ try {
     const label = file.slice(here.length + 1);
     assert.equal(human.status, 1, label);
     const all = compare(label, human, json);
-    const expected = readFileSync(file, 'utf8').match(/^\/\/ expected (\d+):(\d+): /m);
-    const own = all.find(d => d.file === file);
+    // At its position in the file, or in a module that it imports (`// expected FILE:L:C: …`).
+    const expected = readFileSync(file, 'utf8').match(/^\/\/ expected (?:([^\d][^:]*):)?(\d+):(\d+): /m);
+    const where = expected[1] ? resolve(dirname(file), expected[1]) : file;
+    const own = all.find(d => resolve(d.file) === where);
     assert.ok(own, `${label}: no diagnostic in the file`);
-    assert.deepEqual([own.range.start.line, own.range.start.column], [Number(expected[1]), Number(expected[2])], label);
+    assert.deepEqual([own.range.start.line, own.range.start.column], [Number(expected[2]), Number(expected[3])], label);
     // The type errors, which Clarinet confirms, are in tests/typing/invalid; the other folders
     // hold forms that the compiler refuses before its type checker reports.
     const expectedOrigins = label.startsWith('typing/') ? ['types'] : ['syntax', 'imports', 'names', 'lowering'];

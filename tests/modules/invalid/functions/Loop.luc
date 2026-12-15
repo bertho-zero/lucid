@@ -1,0 +1,8 @@
+// Two functions that call each other: Clarity has no recursion.
+fn ping(a: uint): uint {
+    return pong(a);
+}
+
+fn pong(a: uint): uint {
+    return ping(a);
+}

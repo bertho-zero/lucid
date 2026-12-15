@@ -604,6 +604,10 @@ struct Checker<'a> {
     // test files (v0.20), where a line that a message names is counted.
     source: &'a str,
     tests: Option<&'a Tests>,
+    // The files whose text follows the contract's in `source` (ast.rs, `Module::files`), and
+    // among them the libraries whose functions the contract copies.
+    files: Vec<TestFile>,
+    segments: Vec<TestFile>,
 }
 // The function `map`, `filter` or `fold` applies: one of the contract, or a native one.
 enum Callee {
@@ -872,11 +876,15 @@ impl<'a> Checker<'a> {
             missing: BTreeSet::new(),
             source: "",
             tests: None,
+            files: vec![],
+            segments: vec![],
         }
     }
     fn run(&mut self, module: &'a Module) {
         self.source = &module.source;
         self.tests = module.tests.as_ref();
+        self.files = module.files();
+        self.segments = module.segments.clone();
         for d in &module.decls {
             self.collect(d);
         }
@@ -1773,7 +1781,7 @@ impl<'a> Checker<'a> {
     // ---- Effects ----
 
     fn line(&self, at: At) -> usize {
-        line_at(self.source, self.tests, at)
+        line_at(self.source, &self.files, at)
     }
     fn effect(&mut self, e: &Expr, effect: Effect) {
         let written = self.written(e);
@@ -1874,7 +1882,10 @@ impl<'a> Checker<'a> {
         for site in self.sites(key).iter() {
             found = match &site.effect {
                 Effect::Writes(what, reason) => Some((
-                    format!("{what} at line {}", self.line(site.at)),
+                    format!(
+                        "{what} at {}",
+                        line_in(self.source, &self.segments, site.at)
+                    ),
                     reason.clone(),
                 )),
                 Effect::Calls(callee) => self.writes(callee).map(|(how, reason)| {

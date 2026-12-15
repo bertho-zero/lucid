@@ -47,8 +47,11 @@ tests/naming/invalid/type-name.luc
 tests/naming/invalid/uint-literal-field.luc
 tests/naming/invalid/uint-literal-name.luc
 
-# placement and form: what an import, a file or a form may hold (2)
+# placement and form: what an import, a file or a form may hold (5)
+tests/modules/invalid/function-in-contract.luc
+tests/modules/invalid/functions/Allowed.luc
 tests/modules/invalid/import-contract-in-library.luc
+tests/modules/invalid/library-function.luc
 tests/storage/invalid/token-identifier-type.luc
 
 # shape: the branches and the end of a block (13)

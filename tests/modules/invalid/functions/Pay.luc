@@ -1,0 +1,4 @@
+// A function that moves STX.
+fn pay(amount: uint, to: principal): Result<bool, uint> {
+    return stx.transfer(amount, tx.sender, to);
+}
