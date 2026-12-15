@@ -404,9 +404,8 @@ A trait that the contract defines, usable in its own signatures, ranked by the f
 
 Ideas for DeFi projects of several contracts, raised by an agent writing a protocol of the kind of Pendle in Lucid; none is a candidate yet.
 
-- *Constants per instance.* Two entries of `lucid.json` may share a source; a value of a constant given per entry, `"constants": { "FEE_BPS": 30 }`, would write another Clarity for each, the only parameters that Clarity allows, having no arguments at deployment. Deployment itself stays Clarinet's. A value per instance would replace only a constant of the contract's own source, never one of a module, so that a function of a module stays the same in every instance. Two maturities of that protocol also differ by the contract they import, and `contract-call?` takes a contract written out, not a constant: imports per instance too, to study with it.
 - *The hash of a contract of the project, known at the build.* `contract.hash(p)` compiles to `contract-hash?`, so an allow-list of implementations is written already; a constant holding the hash of a contract of the project, from its published Clarity, would give its value, if it is proven equal, byte for byte, to the hash that the chain computes of the deployed code.
-- *Composition of contracts at compile time*, beyond traits and calls: too vague to judge; the first two cover what it would serve.
+- *Composition of contracts at compile time*, beyond traits and calls: too vague to judge; the functions of a module (23h–23k) cover what it would serve.
 
 ## Horizon — a chain that runs WebAssembly
 
@@ -449,6 +448,7 @@ The draft vision of Clarity vNEXT describes a Stacks chain that runs WebAssembly
 | A configurable formatter | The formatter ends the debates of style |
 | Mocked tests | The simnet is the oracle: tests run the produced Clarity on the VM |
 | The dependencies published at their height on mainnet in the chain of the check (step 19a, 44 projects) | Their shared dependency mints at deployment under a lower bound on `block-height`: the plan would need an empty batch per block up to the height of the last dependency, 147,297 at the median of the projects measured and 9.6 million at most |
+| Instances of one source in `lucid.json`, constants declared without value and imports given per entry (study of 2026-12-15) | On mainnet, 0.4 % of the deployers and about 4 % of the deployments (749 groups by deployer, numbered versions among them), a quarter of the deployers of 10 contracts or more; where it occurs the called contract varies more than the constants (416 groups against 276). A registry read by `contract.self`, `init`, or a generated source committed and reviewed already serve it, where instances would ask every tool (editor, `verify`, `deps`, the playground, the schemas) to know them for good, then values per network and code per instance |
 
 ## Towards v1 — stabilise the public surface
 
