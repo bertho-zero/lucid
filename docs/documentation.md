@@ -306,7 +306,10 @@ Vault.luc:1:17: error: `µ` cannot be published in the Clarity: a deploy transac
 lucidc doc                     # the contracts of lucid.json, on standard output
 lucidc doc -o REFERENCE.md     # into a file
 lucidc doc src/Vault.luc       # one contract, as lucidc FILE.luc compiles it
+lucidc doc src/lib/Math.luc    # a module: its functions and its constants
 ```
+
+The reference of a [module](imports.md#modules) gives its functions, with their signatures and doc comments, and its constants; as JSON, it stands in `modules`. The reference of a contract leaves out the functions that it copies from a module, which are private.
 
 ```lucid
 /// A vault that holds STX for its depositors.

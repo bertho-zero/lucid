@@ -1,7 +1,7 @@
 {
   "name": "lucid",
   "displayName": "Lucid",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "description": "Lucid, a language for Stacks smart contracts that compiles to Clarity: the documentation and the checks of lucidc as tools (lucidc mcp), its language server for .luc files (lucidc lsp), and a skill for writing Lucid. Runs the lucidc of the PATH.",
   "author": { "name": "bertho-zero", "url": "https://github.com/bertho-zero" },
   "homepage": "https://bertho-zero.github.io/lucid/docs/agents/",

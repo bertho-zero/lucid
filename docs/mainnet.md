@@ -1,6 +1,6 @@
 # The mainnet, imported
 
-What [`lucidc import`](import.md) gives on the contracts deployed on Stacks mainnet, measured with lucidc 0.19.0 on a sample of 2,000 families of contracts. An estimated 94.9 % of the families import with no `clarity` block, and 97.9 % of the deployments; none fails for a fault of the import, and in the simnet 1,816 of 1,827 behave as their original on every call generated.
+What [`lucidc import`](import.md) gives on the contracts deployed on Stacks mainnet, measured with lucidc 0.23.0 on a sample of 2,000 families of contracts. An estimated 94.9 % of the families import with no `clarity` block, and 97.9 % of the deployments; none fails for a fault of the import, and in the simnet 1,816 of 1,827 behave as their original on every call generated.
 
 A family is a template: the deployments whose sources differ only by their literals, a name or an amount. Mainnet holds 140,621 successful deployments in 20,950 families, and a few templates weigh most: the 200 largest families hold 70.5 % of the deployments, the largest alone 44,458. Each figure is given both ways, by families and by deployments. The figures are aggregates: no contract of mainnet is quoted or named here, and the repository holds none of their sources.
 
@@ -69,7 +69,7 @@ What has no exact form in Clarity 7 refuses the import, at its line, and nothing
 
 ## Faults of the import
 
-None. The import's own check accepts each of the 1,828 contracts that it writes, and the Clarity that lucidc writes for each deploys in Clarity 7, but for the sBTC token, which the simnet already holds. No definition stays in a block for a fault of the import: each block has one of the reasons [above](#what-stays-in-clarity).
+None. The import's own check and Clarinet's check of the import accept each of the 1,828 contracts that it writes, and the Clarity that lucidc writes for each deploys in Clarity 7, but for the sBTC token, which the simnet already holds. No definition stays in a block for a fault of the import: each block has one of the reasons [above](#what-stays-in-clarity).
 
 ## Does the Lucid behave as the original?
 
@@ -105,21 +105,22 @@ The Lucid is not at fault: lucidc refuses none of the 56, and the simnet validat
 
 | | Time |
 |---|---:|
-| `lucidc import` from a node copied on disk, one contract at a time: median | 42 ms |
-| 9 in 10 under | 377 ms |
-| A contract with no dependency, median | 16 ms |
-| A contract with dependencies, median | 86 ms |
-| The slowest: a contract of 152 lines whose project holds 610 dependencies | 3.5 s |
-| The largest source, 3,581 lines | 190 ms |
-| A contract with 1,961 forms run at deployment, all in `init` | 70 ms |
-| `lucidc build` with Clarinet, median | 264 ms |
+| `lucidc import` from a node copied on disk, one contract at a time, Clarinet checking the project: median | 307 ms |
+| 9 in 10 under | 901 ms |
+| A contract with no dependency, median | 270 ms |
+| A contract with dependencies, median | 391 ms |
+| The slowest: a contract of 152 lines whose project holds 610 dependencies | 9.9 s |
+| The largest source, 3,581 lines | 568 ms |
+| A contract with 1,961 forms run at deployment, all in `init` | 493 ms |
+| `lucidc import` without Clarinet, median | 45 ms |
+| `lucidc build` with Clarinet, median | 269 ms |
 
 ## How it was measured
 
 - **The archive.** Every deployment of mainnet up to block 9,676,252 (December 8, 2026), as Hiro's API returns it: 140,621 successful, in 20,950 families. It is kept outside the repository, with the scripts that read it.
 - **The sample.** The 200 largest families (99,171 deployments), all measured, and 1,800 drawn at random among the 20,750 others with Python's `random.Random("v017-sample").sample`. One contract per family, its first deployment. 98 families are left out: 95 whose original does not deploy in a fresh simnet, and 3 boot contracts; the estimates assume that they would import as the others.
-- **The node.** Each contract of the sample and every contract that it names, transitively, 6,853 in all, deployed in mainnet order in one simnet of the Clarinet SDK 4.2.0, each in its epoch and version of Clarity, which gives its interface; then served from disk as a Stacks node serves them.
-- **The import.** `lucidc import ADDRESS.name --api file://…`, by lucidc 0.19.0, then `lucidc build` in the folder written, with Clarinet 4.2.0, with no network; a build that Clarinet stops to fetch a contract from Hiro's API is built again with it. A project that Clarinet cannot validate is built again without Clarinet, and the dependency that its errors name is read.
+- **The node.** Each contract of the sample and every contract that it names, transitively, 6,853 in all, deployed in mainnet order in one simnet of the Clarinet SDK 4.3.0, each in its epoch and version of Clarity, which gives its interface; then served from disk as a Stacks node serves them.
+- **The import.** `lucidc import ADDRESS.name --api file://…`, by lucidc 0.23.0, with Clarinet 4.3.0 in the `PATH`, which checks the project before the import writes it ([Checking the import](import.md#checking-the-import)), then `lucidc build` in the folder written, with Clarinet; both with no network. Imported again without Clarinet, each contract gives the same exit and the same files. A project that Clarinet cannot validate is built again without Clarinet, and the dependency that its errors name is read.
 - **The round trip.** Two simnets with the same dependencies, deployed in mainnet order: the original in its epoch and version, the Clarity of lucidc in epoch 4.1, at the same address. The events of the two deployments and the data variables right after them are compared; then each public and read-only function is called twice, by the deployer and by another account, with four values for each scalar type, an empty and a one-element list, `none` and `some`, then the read-only functions once more. The results, the events and the STX balances are compared, the timestamps masked.
 - **The estimates.** Over the families: the 200 largest as measured, and the share of the random families applied to the 20,750 others, with its 95 % Wilson interval. Over the deployments: each family weighted by its size, the random families by a ratio estimate.
 

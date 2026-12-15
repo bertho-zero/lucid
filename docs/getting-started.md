@@ -10,8 +10,8 @@ macOS:
 
 ```bash
 archive=lucidc-darwin-arm64.tar.gz    # Intel: lucidc-darwin-x64.tar.gz
-curl -fsSLO https://github.com/bertho-zero/lucid/releases/download/v0.22.0/$archive
-curl -fsSL https://github.com/bertho-zero/lucid/releases/download/v0.22.0/SHA256SUMS | grep $archive | shasum -a 256 -c
+curl -fsSLO https://github.com/bertho-zero/lucid/releases/download/v0.23.0/$archive
+curl -fsSL https://github.com/bertho-zero/lucid/releases/download/v0.23.0/SHA256SUMS | grep $archive | shasum -a 256 -c
 mkdir -p ~/.local/bin && tar -xzf $archive -C ~/.local/bin lucidc
 ```
 
@@ -19,17 +19,17 @@ Linux, where the binary is static, so it runs on any distribution:
 
 ```bash
 archive=lucidc-linux-x64.tar.gz    # arm64: lucidc-linux-arm64.tar.gz
-curl -fsSLO https://github.com/bertho-zero/lucid/releases/download/v0.22.0/$archive
-curl -fsSL https://github.com/bertho-zero/lucid/releases/download/v0.22.0/SHA256SUMS | grep $archive | sha256sum -c
+curl -fsSLO https://github.com/bertho-zero/lucid/releases/download/v0.23.0/$archive
+curl -fsSL https://github.com/bertho-zero/lucid/releases/download/v0.23.0/SHA256SUMS | grep $archive | sha256sum -c
 mkdir -p ~/.local/bin && tar -xzf $archive -C ~/.local/bin lucidc
 ```
 
-`lucidc --version` then prints `lucidc 0.22.0`. Downloaded with a browser rather than `curl`, the archive is quarantined by macOS, which then refuses to run `lucidc`: `xattr -d com.apple.quarantine ~/.local/bin/lucidc` lifts it.
+`lucidc --version` then prints `lucidc 0.23.0`. Downloaded with a browser rather than `curl`, the archive is quarantined by macOS, which then refuses to run `lucidc`: `xattr -d com.apple.quarantine ~/.local/bin/lucidc` lifts it.
 
 To build it from source instead, with Rust 1.100 or later from [rustup](https://rustup.rs):
 
 ```bash
-cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.22.0 lucidc
+cargo install --locked --git https://github.com/bertho-zero/lucid --tag v0.23.0 lucidc
 ```
 
 For VS Code alone, the extension is enough: on macOS and Linux, and in WSL on Windows, its package holds `lucidc` ([Editors](editors.md#vs-code)). The commands of this page need the `lucidc` installed above.

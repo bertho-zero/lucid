@@ -10,8 +10,8 @@ It is not yet on the Visual Studio Marketplace nor on Open VSX. Each release att
 
 ```bash
 vsix=lucid-vscode-darwin-arm64.vsix    # or lucid-vscode-darwin-x64.vsix, lucid-vscode-linux-x64.vsix, lucid-vscode-linux-arm64.vsix
-curl -fsSLO https://github.com/bertho-zero/lucid/releases/download/v0.22.0/$vsix
-curl -fsSL https://github.com/bertho-zero/lucid/releases/download/v0.22.0/SHA256SUMS | grep $vsix | shasum -a 256 -c    # Linux: sha256sum -c
+curl -fsSLO https://github.com/bertho-zero/lucid/releases/download/v0.23.0/$vsix
+curl -fsSL https://github.com/bertho-zero/lucid/releases/download/v0.23.0/SHA256SUMS | grep $vsix | shasum -a 256 -c    # Linux: sha256sum -c
 code --install-extension $vsix
 ```
 
