@@ -340,7 +340,7 @@ In this edition, 607 diagnostics, 599 of them with a range, and 9 errors with a 
 
 The JSON Schemas of [schemas/](../schemas) describe what lucidc reads and writes, as far as a schema can say it: the manifest, the JSON of `--message-format json`, and the interface beside a dependency. `tests/schemas.mjs` compiles them in the strict mode of Ajv, a validator of JSON Schemas, where a keyword that it does not know fails, and checks:
 
-- the 10 `lucid.json` and the 5 interfaces beside a dependency of the repository, and the 9 blocks of JSON of the documentation, valid;
+- the 12 `lucid.json` and the 6 interfaces beside a dependency of the repository, and the 9 blocks of JSON of the documentation, valid;
 - what `lucidc check --fix` writes, with a fix and without, and the tables of contents of `lucidc docs`, valid; the same with a field more, another `type` or `schema`, an error named as a warning, or a warning without its name, refused. The suites read the schema of the output closed, each object refusing the fields that it does not name, where the one published is open to a field that a later lucidc adds: a field more is taken by it;
 - 31 manifests given to `lucidc check`, Clarinet apart, 6 accepted and 25 refused: the schema of the manifest gives the verdict of lucidc on each. What a schema cannot tell is valid for it and refused by lucidc: a source missing, a name given twice, a pin of another version than the compiler's.
 
