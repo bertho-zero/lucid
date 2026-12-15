@@ -91,6 +91,8 @@ contract Bank {
 
 `?? 0` is the value of an absent entry ([Reporting errors](errors.md)). `+=` does not apply to a map entry, since the entry may be absent: the compiler asks for the form above.
 
+On a map whose values are optional, `Map<K, V?>`, `m[k] = none;` stores `none`, `(map-set m k none)`: the entry stays, and `m[k]` is `some(none)`. To remove it, write `m.delete(k)` ([below](#insert-and-delete)).
+
 ## Insert and delete
 
 `m.insert(k, v)` writes only when the key is new, and says whether it wrote: `true`, or `false` with nothing written when the key was already there. `m.delete(k)` removes an entry and returns `true` if it existed.
@@ -183,6 +185,8 @@ contract Dao {
 There is no `proposals[id].executed = true`: the entry may be absent, and `?? return` says what happens then.
 
 The spread can also come last: `{ topic: "deposit", ...record }` is `(merge { topic: "deposit" } record)`, which is how an event names its topic before the record it prints. Either way the later part wins, as in `merge`: `{ ...config, paused: true }` sets `paused`, and `{ paused: true, ...config }` keeps the one of `config`.
+
+The parts are evaluated in the order written. In `config = { ...config, fee: bump() };`, `config` is read before the call, so a write that `bump` makes to `config` is lost. Call it first: `let fee = bump();`, then `config = { ...config, fee: fee };`.
 
 A field that the base does not have is added. Stored into a map, a misspelled field would be a new one, so the compiler refuses it and names the close field:
 

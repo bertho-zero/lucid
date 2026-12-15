@@ -81,6 +81,8 @@ Each build writes a new folder, `build/4.1/gen-…/`, with the Clarity, the `Cla
 
 `build/` changes at each build and is not committed. The files to commit and deploy are those of `out_dir`, written once the build is published: here `contracts/clarity-coin.clar`, in the folder that a Clarinet project reads. The copy of a contract under `build/` holds after it the forms of its test files, marked for the simnet only; `out_dir` never holds them.
 
+A build writes only the contracts that the manifest names. Another file of `out_dir` stays there, and `lucidc build --check` does not see it: a contract renamed or removed leaves its old `.clar`, which can still be deployed. Remove it with the contract.
+
 ## Checking the published Clarity
 
 `lucidc build --check` compiles and validates the project as `lucidc build` does, then compares each file of `out_dir` with the Clarity compiled now, and writes nothing. A file that differs is reported at its first difference, by its absolute path, and the exit status is 1:
@@ -253,7 +255,7 @@ $ lucidc deps check
 1 dependency of lucid.json, as deployed
 ```
 
-`lucidc deps add`, `lucidc deps check`, `lucidc verify`, `lucidc import` and `lucidc abi diff` are the only commands that use the network, through `curl`. A build reads the files, and names the command that fetches a missing one.
+`lucidc deps add`, `lucidc deps check`, `lucidc verify`, `lucidc import` and `lucidc abi diff` are the only commands that use the network, through `curl` and over HTTPS only. A build reads the files, and names the command that fetches a missing one.
 
 The [playground](https://bertho-zero.github.io/lucid/playground/) fetches the same way, from your browser: *Add dependency* writes what `lucidc deps add` writes, and *Call it from Lucid*, in *New project*, fetches a contract into a new project for the run panel to call. Its simnet starts empty, not from the state of the contract on chain.
 

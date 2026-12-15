@@ -31,7 +31,7 @@
 | [Control flow](control-flow.md) | `if`, guards, statements in branches, `if let`, where `return` can end a block, guards in `as contract`, the depth of the produced Clarity |
 | [Lists](lists.md) | `map`, `filter` and `fold` with a named function, a list of responses, `as_max_len`, reading an element |
 | [Asset outflows](assets.md) | `as contract` and `restrict assets`: the allowances, `all_assets_unsafe`, the value of the block, the end of its body |
-| [Imports and traits](imports.md) | Imports, calling another contract, the contracts that Clarinet provides, traits, a trait as a parameter, sharing structs and constants between files |
+| [Imports and traits](imports.md) | Imports, calling another contract, the contracts that Clarinet provides, traits, a trait as a parameter, sharing structs, constants and functions between files |
 | [Naming](naming.md) | Names in snake_case published in kebab-case, constants and type names, `@name("…")`, ignored bindings, the names of other contracts, collisions, deployment names |
 | [Documenting a contract](documentation.md) | `///` doc comments, the tags `@param` and `@error`, links, the errors a function returns, doc comments in the published Clarity, the reference that `lucidc doc` writes and its error catalogue |
 | [Properties and invariants](properties.md) | Test files, `property`, `assume` and `assert`, `?` in a property, `invariant` and `called`, `lucidc test` with Rendezvous, a project with dependencies, the names that Rendezvous reads |
@@ -53,7 +53,7 @@
 | Page | Content |
 |---|---|
 | [Standard library](stdlib.md) | STX and the context of a call, blocks read at a height, consensus encoding, methods of values, hashes and conversions, `r.ok()` and `r.err()`, bitwise operators and powers, signatures, Bitcoin and principals, `clarity::` |
-| [Warnings](warnings.md) | Each of the twenty warnings with its example, the lints of Clarinet that Lucid relays, `--deny-warnings`, `@allow(…)` and the `allow` field of the manifest |
+| [Warnings](warnings.md) | Each warning with its example, the lints of Clarinet that Lucid relays, `--deny-warnings`, `@allow(…)` and the `allow` field of the manifest |
 
 The site adds pages generated from the compiler: the Clarity primitives, where a Clarity name is looked up for its Lucid form, the command line and the contracts that the compiler knows. Its Warnings page opens with the table of the warnings, from the compiler too.
 

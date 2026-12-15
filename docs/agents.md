@@ -61,7 +61,7 @@ The release of each version holds `lucid.mcpb`, an MCP Bundle of `lucidc mcp` fo
 
 ## On the site
 
-Each page of the site registers tools with WebMCP, a draft of the W3C's Web Machine Learning Community Group, for the agent of a browser that reads it. They run in the page, on the compiler for WebAssembly and the documentation of the site, each loaded at the first call that needs it.
+Each page of the site registers tools with WebMCP for the agent of a browser that reads it. They run in the page, on the compiler for WebAssembly and the documentation of the site, each loaded at the first call that needs it.
 
 | Pages | Tools |
 |---|---|
@@ -82,7 +82,7 @@ On a page, `lucid_from_clarity` takes the Clarity of a contract; the playground'
 
 The playground shows what the agent does: the editor opens the file written, the run panel shows the call, and the line under the bar names the action, with *Undo* after a write, a delete, a dependency added, contracts converted into the project or a contract made yours, and *Back to* the project shown before when the agent opens another. That project stays in the browser, as when the select opens another. The files of a project opened from a link, or converted from mainnet, are someone else's code: the tools that return them mark their output as untrusted. The tools read nothing but the page's project and the documentation, and ask the network for nothing but the site's own files and the contracts that `lucid_playground_import` fetches from Hiro's API.
 
-The built-in browser of ChatGPT's desktop app gives these tools to its agents, ChatGPT Work and Codex. Chrome and Edge test WebMCP in an origin trial, which a site joins with a token of its own; this site has none, so Chrome gives its tools to an agent only once WebMCP is turned on for testing, at `chrome://flags/#enable-webmcp-testing`.
+An agent gets these tools from a browser that implements WebMCP. This site joins no origin trial: where a browser offers WebMCP only through one, the tools reach its agent only once WebMCP is turned on for testing.
 
 ## Without a server
 

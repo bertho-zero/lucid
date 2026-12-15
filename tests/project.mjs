@@ -75,10 +75,10 @@ try {
 
   const single = [servicePath, '--contract-name', 'service', '--dep', 'raw=' + join(project, raw.source), '--clarinet', clarinet];
   assert.match(execFileSync(compiler, [...single, '--epoch', '4.1'], opts), /contract-call\? \.raw read/);
-  const retired = /lucidc: error: epoch 4\.0 \(Clarity 6\) is retired: since v0\.8, Lucid generates only Clarity 7 \(epoch 4\.1\)/;
+  const retired = /lucidc: error: epoch 4\.0 \(Clarity 6\) is retired: Lucid generates only Clarity 7 \(epoch 4\.1\)/;
   rejects(retired, '--epoch', '4.0');
   save({...config, epoch: '4.0'});
-  misplaced(/^epoch 4\.0 \(Clarity 6\) is retired: since v0\.8, Lucid generates only Clarity 7 \(epoch 4\.1\)/, '"4.0"');
+  misplaced(/^epoch 4\.0 \(Clarity 6\) is retired: Lucid generates only Clarity 7 \(epoch 4\.1\)/, '"4.0"');
   save(config);
   const refused = spawnSync(compiler, [...single, '--epoch', '4.0'], opts);
   assert.equal(refused.status, 1);

@@ -23,7 +23,7 @@ export const home = {
     title: 'Mistakes are caught where you make them.',
     lede: 'The compiler is also the language server. It checks names and types as you type, and answers in Lucid terms, before Clarinet runs.',
     points: [
-      'Errors land on the faulty expression, in a millisecond or two.',
+      'Errors land on the faulty expression as you type.',
       '{Warnings} warnings flag code that compiles but often hides a defect.',
       'Clarinet’s lints come back on save, at the Lucid line.',
     ],
@@ -57,7 +57,7 @@ export const home = {
   proof: {
     title: 'Measured, not claimed.',
     lede: '`lucidc import` turns a deployed Clarity contract into a Lucid project. This is what it gives on the contracts of mainnet.',
-    same: 'Called with the same generated arguments as its original, each imported contract gives the same results, events and STX balances, except where it reads its own code hash or a block height, which no second deployment shares.',
+    same: 'Called with the same generated arguments as its original, each contract imported from a sample of mainnet gives the same results, events and STX balances, except where it reads its own code hash or a block height, which no second deployment shares.',
     sameLink: { text: 'How each was compared', href: '/docs/mainnet/#does-the-lucid-behave-as-the-original' },
     sentence: 'The type checker against Clarinet, the contracts ported from mainnet and the programs of the guide are tested on every change.',
     links: [{ text: 'How Lucid is verified', href: '/docs/verification/' }, { text: 'Why Lucid', href: '/why/' }],
@@ -139,7 +139,6 @@ export const why = {
       'One target: Clarity 7, at epoch 4.1. A Lucid contract can still call contracts deployed in earlier versions.',
       'Clarinet 4.3.0 is required: it validates every contract the compiler writes.',
       'Before 1.0, the language changes in breaking ways: a removed form is refused, most often with a message that gives the new one. The [changelog](repo:CHANGELOG.md) records each change.',
-      'Lucid is young: no contract written in it runs on mainnet yet.',
       'The compiler runs on macOS and Linux, and in WSL on Windows; the playground runs it in the browser.',
     ],
   },
@@ -166,7 +165,7 @@ export const editors = {
     'Semantic colours for each kind of name',
   ],
   // The configurations are those of docs/editors.md, read from it at build time.
-  vscode: { title: 'VS Code', text: '« Lucid for Stacks » is the client of `lucidc lsp`. It is not yet on the Visual Studio Marketplace or Open VSX: install the `.vsix` of your platform from a release. On macOS and Linux, it holds `lucidc`; on Windows, install it in WSL.', after: '`lucid.path` names another compiler than the one it holds; `lucid.clarinetOnSave` runs Clarinet on save; `lucid.inlayHints.published` and `lucid.inlayHints.bindings` show the type a function publishes when it is another one, and the type of a binding written without one.' },
+  vscode: { title: 'VS Code', text: '« Lucid for Stacks » is the client of `lucidc lsp`. Install the `.vsix` of your platform from a release. On macOS and Linux, it holds `lucidc`; on Windows, install it in WSL.', after: '`lucid.path` names another compiler than the one it holds; `lucid.clarinetOnSave` runs Clarinet on save; `lucid.inlayHints.published` and `lucid.inlayHints.bindings` show the type a function publishes when it is another one, and the type of a binding written without one.' },
   neovim: { title: 'Neovim', text: 'Neovim 0.11 or later, with its own client, in `init.lua`.' },
   helix: { title: 'Helix', text: 'In `languages.toml`, the server, then the language that uses it.' },
   more: 'All the details, the tree-sitter grammar and the other editors: [Editors](/docs/editors/) in the docs. An agent in the editor, Copilot, Cursor’s or Zed’s, takes the compiler and its documentation as tools through `lucidc mcp`: [Agents](/docs/agents/). The Neovim and Helix configurations follow the documentation of each editor; they have not been tried in either.',

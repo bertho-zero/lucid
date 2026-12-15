@@ -121,7 +121,7 @@ contract PriceFeed {
 
 **Three kinds of height.** `block.height` counts Stacks blocks, `block.tenure_height` tenures and `block.burn_height` Bitcoin blocks. `block.info` and `block.tenure_info` take a Stacks block height: `block.tenure_info(h)` is the tenure of block `h`, not tenure number `h`. `block.burn_info` takes a Bitcoin block height. In simnet the three advance together, so a test does not catch a height of the wrong kind; the warning [`height-domain`](warnings.md#height-domain) reports the clear cases.
 
-**Two clocks.** `block.info(h).time` is the time that the miner set on the Stacks block. `block.tenure_info(h).time` is the time of the Bitcoin block that started its tenure, accurate to about two hours.
+**Two clocks.** `block.info(h).time` is the time that the miner set on the Stacks block. `block.tenure_info(h).time` is the time of the Bitcoin block that started its tenure, accurate to about two hours, and can be earlier than that of the tenure before.
 
 Each property read is one call, which Clarity charges, so `block.info(h)` alone is not a value. `block_reward` is `none` until the reward matures, at least 101 blocks later on mainnet. In the simnet of Clarinet 4.3.0, reading `miner_spend_winner` stops the call with an internal error. A function named like a property that it reads, `time`, is refused as recursive, since Clarity reads the property as the name of the function ([Recursion](contracts.md#recursion)): name it `block_time`.
 
@@ -316,6 +316,7 @@ What to know:
 - **Hashing an integer hashes its 16 bytes, little-endian**, not the 32 bytes, big-endian, of Solidity's `abi.encodePacked`. A principal is hashed through its encoding, `to_consensus_buff(p)`.
 - **`to_ascii` writes the text of the value.** On a number, its digits; on a buffer, its hex (`0x68656c6c6f.to_ascii()` is `ok("0x68656c6c6f")`, not `"hello"`); on a principal, its address. Clarity's `to-ascii?` on a number gives `"u5"`, which Lucid never writes.
 - **`is_standard` tests the network, not the kind of principal.** It is true for a principal that can spend on this network (SP or SM on mainnet, ST or SN on a testnet), a contract included.
+- **`destruct` aborts on a contract name longer than 40 characters.** Only a principal stored before epoch 4.1 can hold such a name, and `from_consensus_buff<principal>` decodes such a principal to `none`.
 - **The aborts stop the transaction**, as an overflow does: check the value first when it comes from a user.
 
 The receiver must have the type that the method reads, and the compiler says what to write otherwise:

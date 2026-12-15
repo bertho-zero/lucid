@@ -369,7 +369,7 @@ Since v0.8, Lucid generates only Clarity 7, at epoch 4.1; the Clarity 6 target (
 - Remove `--epoch 4.0` from commands and scripts. The `--epoch` option remains, for the next version of Clarity, with `4.1` as the only accepted value. `--epoch 4.0` is refused:
 
   ```text
-  epoch 4.0 (Clarity 6) is retired: since v0.8, Lucid generates only Clarity 7 (epoch 4.1); remove `--epoch 4.0` or the `epoch` field of the manifest, or give 4.1
+  epoch 4.0 (Clarity 6) is retired: Lucid generates only Clarity 7 (epoch 4.1); remove `--epoch 4.0` or the `epoch` field of the manifest, or give 4.1
   ```
 
 - In `lucid.json`, remove `"epoch": "4.0"` or write `"4.1"`. The field remains optional; `"4.0"` is refused with the same message.

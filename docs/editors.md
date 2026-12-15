@@ -6,7 +6,7 @@ The compiler is also the language server of Lucid, `lucidc lsp`. VS Code has an 
 
 The extension « Lucid for Stacks », [editors/vscode](../editors/vscode/README.md), is the client of the language server. It shows the errors and warnings of Lucid as you type, those of Clarinet when you save, and gives the hover, the inlay hints, the definition, the outline, completion, signature help and formatting. It highlights Lucid, also in the ```` ```lucid ```` blocks of Markdown and with the Clarity of a `clarity` block.
 
-It is not yet on the Visual Studio Marketplace nor on Open VSX. Each release attaches its packages: on macOS and Linux, the one of the platform holds `lucidc`, so the extension is all that the editor needs for Lucid, Clarinet apart. Download it, check it against the `SHA256SUMS` of the release, and install it:
+Each release attaches its packages: on macOS and Linux, the one of the platform holds `lucidc`, so the extension is all that the editor needs for Lucid, Clarinet apart. Download it, check it against the `SHA256SUMS` of the release, and install it:
 
 ```bash
 vsix=lucid-vscode-darwin-arm64.vsix    # or lucid-vscode-darwin-x64.vsix, lucid-vscode-linux-x64.vsix, lucid-vscode-linux-arm64.vsix
@@ -57,7 +57,7 @@ In `lucid.json`, the extension completes the keys and the names of the warnings 
 - goes to the definition of a name, across the files, the contracts of the project and the Clarity dependencies;
 - gives the outline of a document, the completion after `.`, of the names in scope and of what a module declares between the braces of its import, the signature of the call being written, and the kind of each name for its colour.
 
-A document belongs to the project of the nearest `lucid.json` that lists it, as a contract or as a test file, and the whole project is checked, the errors of the manifest included; a contract that no manifest lists is checked alone, as `lucidc check FILE.luc` does, and so is a module that no contract of a project imports. In its `initializationOptions`, a client can pass `{"clarinetOnSave": false}` so that Clarinet does not run on save, and `{"inlayHints": {"published": false, "bindings": false}}` to leave out either kind of inlay hint. References and renaming are not there yet.
+A document belongs to the project of the nearest `lucid.json` that lists it, as a contract or as a test file, and the whole project is checked, the errors of the manifest included; a contract that no manifest lists is checked alone, as `lucidc check FILE.luc` does, and so is a module that no contract of a project imports. In its `initializationOptions`, a client can pass `{"clarinetOnSave": false}` so that Clarinet does not run on save, and `{"inlayHints": {"published": false, "bindings": false}}` to leave out either kind of inlay hint. The server gives neither references nor renaming.
 
 ### The type a function publishes
 
@@ -94,7 +94,7 @@ The hover of `deposit` adds `Published: Result<bool, _>` and why: `err(…)` nev
 
 ## Neovim and Helix
 
-Neither editor needs a client to install: each starts `lucidc lsp` for the `.luc` files once configured. The configurations below follow the documentation of each editor; they were not tried in either.
+Neither editor needs a client to install: each starts `lucidc lsp` for the `.luc` files once configured. The configurations below follow the documentation of each editor; they have not been tried in either.
 
 **Neovim** 0.11 or later, with its own client, in `init.lua`. `vim.lsp.buf.format()` formats the buffer.
 
@@ -175,7 +175,9 @@ name = "lucid"
 source = { git = "https://github.com/bertho-zero/lucid", rev = "COMMIT", subpath = "editors/tree-sitter-lucid" }
 ```
 
-**Zed** loads a tree-sitter grammar through an extension of its own, which Lucid does not have yet.
+Like those of the language server, these configurations follow the documentation of each editor and have not been tried in either.
+
+**Zed** loads a tree-sitter grammar through an extension of its own; Lucid has none.
 
 ## GitHub
 

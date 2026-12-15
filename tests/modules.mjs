@@ -236,7 +236,7 @@ try {
     ['state count: uint = 0u;', /\/types\/Sale\.luc:1:1: error: a file without `contract` declares structs, constants and functions, for other files to import; a state variable belongs to a contract$/m],
     ['import { Price } from "./missing.luc";', /\/types\/Sale\.luc:1:23: error: import "\.\/missing\.luc": No such file or directory/],
     ['import { Price } from "./money types.luc";\nstruct Offer { a: Price }', /\/shop\.luc:1:26: error: `Tag` is not declared in "\.\/types\/Sale\.luc"; available names: Offer$/m],
-    ['module Sale { struct Offer { a: uint } }', /\/types\/Sale\.luc:1:1: error: `module` no longer exists since v0\.12/],
+    ['module Sale { struct Offer { a: uint } }', /\/types\/Sale\.luc:1:1: error: a module is not declared with `module`/],
     ['contract Sale { struct Offer { a: uint } }', /\/shop\.luc:1:26: error: `Tag` is not declared in "\.\/types\/Sale\.luc"/],
   ]) {
     write('types/Sale.luc', source);

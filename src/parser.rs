@@ -1137,13 +1137,13 @@ impl<'a> Parser<'a> {
         let statement = &rest[..rest.find(';').map_or(rest.len(), |end| end + 1)];
         let rewrite = statement.replacen("type", "", 1);
         Ok(Some(format!(
-            "`import type` is written `import` since v0.12, at the top of the file: `{}`",
+            "`import type` is written `import`, at the top of the file: `{}`",
             rewrite.split_whitespace().collect::<Vec<_>>().join(" ")
         )))
     }
     // `module Sale { … }`, the form of the type modules until v0.11.
     fn module_form(&self) -> String {
-        "`module` no longer exists since v0.12: a file without `contract` is a module. Write \
+        "a module is not declared with `module`: a file without `contract` is a module. Write \
          its structs and constants at the top level of the file, without `module … {` and its \
          closing `}`"
             .to_owned()
@@ -1172,7 +1172,7 @@ impl<'a> Parser<'a> {
             return fail(
                 at,
                 format!(
-                    "`use` is replaced by an import at the top of the file since v0.12: \
+                    "`use` is written as an import at the top of the file: \
                      `import {{ {name} as {alias} }} from {contract};`, before `contract`"
                 ),
             );
@@ -1185,7 +1185,7 @@ impl<'a> Parser<'a> {
             return fail(
                 at,
                 format!(
-                    "`implements` is written in the header of the contract since v0.12: \
+                    "`implements` is written in the header of the contract: \
                      `contract {label} implements {path} {{`"
                 ),
             );
@@ -2161,7 +2161,7 @@ impl<'a> Parser<'a> {
                 return fail(
                     *at,
                     if place == Place::Field {
-                        "`@name(\"…\")` is not yet written on a field: write the Clarity name \
+                        "`@name(\"…\")` is not written on a field: write the Clarity name \
                          of the field between backticks, for example `` `Raw_Field`: uint ``"
                     } else {
                         NAME_PLACE

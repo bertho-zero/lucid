@@ -366,6 +366,8 @@ A check of the caller is a `require`, a guard or an exit before the operation wh
 
 Checking another parameter than the sender, `require(tx.sender == recipient, …)`, is still flagged. When something else authorises the call, a signature or an allowance, say so with `@allow(unchecked-sender)`.
 
+A sender taken from a field of a parameter is not flagged: `coin.transfer(m.amount, m.from, m.to)`, where `m` is a struct given as a parameter, gives no warning, though the same transfer from a parameter `sender` does. Check such a sender yourself.
+
 ### `unused-import`
 
 A name imported that the file never uses: a struct, a type alias, a constant, a contract imported by name or a trait.

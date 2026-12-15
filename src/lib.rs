@@ -222,7 +222,7 @@ fn clarity_version(epoch: &str) -> Result<u8, String> {
     match epoch {
         EPOCH => Ok(7),
         "4.0" => Err(
-            "epoch 4.0 (Clarity 6) is retired: since v0.8, Lucid generates only Clarity 7 \
+            "epoch 4.0 (Clarity 6) is retired: Lucid generates only Clarity 7 \
              (epoch 4.1); remove `--epoch 4.0` or the `epoch` field of the manifest, or \
              give 4.1"
                 .into(),
@@ -1373,7 +1373,7 @@ mod tests {
         assert_eq!(clarity_version("4.1"), Ok(7));
         assert_eq!(clarity_version(EPOCH), Ok(7));
         let retired = clarity_version("4.0").unwrap_err();
-        assert!(retired.contains("since v0.8, Lucid generates only Clarity 7"));
+        assert!(retired.contains("is retired: Lucid generates only Clarity 7"));
         for other in ["3.3", "4.2", "7", ""] {
             let error = clarity_version(other).unwrap_err();
             assert!(
@@ -1574,7 +1574,7 @@ mod tests {
             ("@name(\"a\") @name(\"b\") state c: uint = 0u;", "@name(\"b\")", "duplicate `@name(\"…\")`"),
             ("@name(\"S2\") struct S { a: uint }", "@name", "`@name(\"…\")` is written before a published declaration"),
             ("readonly fn f(a: { @name(\"x\") b: uint }): uint { return 1u; }", "@name",
-             "`@name(\"…\")` is not yet written on a field"),
+             "`@name(\"…\")` is not written on a field"),
             ("trait i { fn run(@name(\"x\") a: uint): Result<bool, uint>; }", "@name", "is written before a published declaration"),
             // Collisions are checked on both names.
             ("@name(\"total\") state amount: uint = 0u; state total: uint = 0u;", "total: uint",
@@ -5648,15 +5648,15 @@ contract Sample {
         let known = known();
         for (src, at, message) in [
             ("contract Example { use Sip from .traits::sip-010-trait; }", "use Sip",
-             "`use` is replaced by an import at the top of the file since v0.12: `import { sip-010-trait as Sip } from .traits;`, before `contract`"),
+             "`use` is written as an import at the top of the file: `import { sip-010-trait as Sip } from .traits;`, before `contract`"),
             ("contract Example { implements .traits::sip_010_trait; }", "implements .",
-             "`implements` is written in the header of the contract since v0.12: `contract Example implements .traits::sip_010_trait {`"),
+             "`implements` is written in the header of the contract: `contract Example implements .traits::sip_010_trait {`"),
             ("import type { Quote, Tag as Label } from \"./types.luc\"; contract Example {}", "import type",
-             "`import type` is written `import` since v0.12, at the top of the file: `import { Quote, Tag as Label } from \"./types.luc\";`"),
+             "`import type` is written `import`, at the top of the file: `import { Quote, Tag as Label } from \"./types.luc\";`"),
             ("contract Example { import type { Quote } from \"./t.luc\"; }", "import type",
-             "`import type` is written `import` since v0.12"),
+             "`import type` is written `import`"),
             ("module Sale { struct Quote { a: uint } }", "module Sale",
-             "`module` no longer exists since v0.12: a file without `contract` is a module"),
+             "a module is not declared with `module`: a file without `contract` is a module"),
             ("contract Example { import coin from .clarity_coin; }", "import coin",
              "imports are written at the top of the file, before `contract`"),
             ("struct Quote { a: uint } import { X } from \"./a.luc\";", "import {",

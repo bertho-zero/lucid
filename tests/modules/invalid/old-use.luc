@@ -1,6 +1,6 @@
 // `use` inside the contract, the form until v0.11.
 // --dep traits=../lib/traits.clar
-// expected 5:5: error: `use` is replaced by an import at the top of the file since v0.12: `import { reader as Reader } from .traits;`, before `contract`
+// expected 5:5: error: `use` is written as an import at the top of the file: `import { reader as Reader } from .traits;`, before `contract`
 contract Probe {
     use Reader from .traits::reader;
 

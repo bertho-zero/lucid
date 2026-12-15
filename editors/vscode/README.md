@@ -28,7 +28,7 @@ On macOS (Apple silicon, Intel) and Linux (x86-64, arm64), the extension holds *
 
 ## The language server
 
-The extension is the client of the language server of the compiler, `lucidc lsp`, which it starts in a trusted workspace ([Language server and editors](https://bertho-zero.github.io/lucid/docs/editors/)):
+The extension is the client of the language server of the compiler, `lucidc lsp`, which it starts in a trusted workspace ([Editors](https://bertho-zero.github.io/lucid/docs/editors/)):
 
 - a `.luc` file is checked as you type, by every stage of Lucid, with the other open files: the whole project of the nearest `lucid.json` when that manifest lists the file or when the file has no `contract`, the file alone otherwise;
 - when it is saved, Clarinet checks it in the background, as `lucidc check` does, and its diagnostics stay until the next save;

@@ -276,7 +276,7 @@ contract Counter {
 
 A link becomes the name it publishes, between backticks, and `@param step text` becomes `@param step; text`, where Clarigen's documentation generator reads it. A struct and a type alias publish nothing, since Clarity has no definition for them.
 
-A published comment is paid for at every call. Each byte of a contract, comments included, costs one runtime unit and one byte read at every call that loads it: on the documented Clarity Coin, `summary` makes a transfer cost 10.6 % more, and `full` 32.9 % ([measured](verification.md#doc-comments-in-the-published-clarity)).
+A published comment is paid for at every call. Each byte of a contract, comments included, costs one runtime unit and one byte read at every call that loads it ([measured](verification.md#doc-comments-in-the-published-clarity)).
 
 A deploy transaction carries printable ASCII only, comments included, and Clarinet reads a comment line that starts with `#[` or holds `@format-ignore` as a directive. In the modes that publish them, such lines are errors, at their position:
 

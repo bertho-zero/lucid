@@ -223,7 +223,7 @@
     {
       "name": "lucid_new",
       "title": "Start a Lucid project",
-      "description": "Return the files of a new Lucid project, by path, as `lucidc new NAME --template TEMPLATE` writes them but its AGENTS.md, without writing them: lucid.json, pinned to this compiler, the template's Lucid sources in src/, examples of the compiler, a README and a .gitignore. Templates: `token`, a SIP-010 fungible token with its properties; `nft`, a SIP-009 NFT that its holder can list for sale; `marketplace`, that NFT bought with that token; `dao`, a DAO, its council and its first proposal.",
+      "description": "Return the files of a new Lucid project, by path, as `lucidc new NAME --template TEMPLATE` writes them but its AGENTS.md, without writing them: lucid.json, pinned to this compiler, the template's Lucid sources in src/, which are the compiler's examples, a README and a .gitignore. Templates: `token`, a SIP-010 fungible token with its properties; `nft`, a SIP-009 NFT that its holder can list for sale; `marketplace`, that NFT bought with that token; `dao`, a DAO, its council and its first proposal.",
       "hosts": ["mcp", "web"],
       "handler": "lucidc",
       "command": "lucidc new NAME --template TEMPLATE",
